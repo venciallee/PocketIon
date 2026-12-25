@@ -2,7 +2,7 @@
 work, and then say exactly which side to update — with both version numbers — and keep a way out.
 
   A  desktopBehind     PC works but a feature needs a newer PC: a slim banner (× hides it for this PC version) and the
-                       feature's entry shows "Needs PC update" in place. Chat and approvals never stop.
+                       feature's entry shows "Needs an update" in place. Chat and approvals never stop.
   B  desktopTooOld     PC older than the minimum: centred card "Update Antigravity on your computer", PC vs minimum,
                        the steps, Check again · Switch host · Browse offline.
   C  appTooOld         PC newer than this app was tested with AND a core call fails to decode: centred card
@@ -35,7 +35,7 @@ def host_pill(th, state='online'):
         inner = f'{dot(tone(th, "coral"), 8)}MacBook Pro<span style="color: {t["sec"]}; font-weight: 500">· Offline</span>'
     else:
         inner = f'{dot(tone(th, "emerald"), 8)}MacBook Pro'
-    return gpill(th, inner + ic('chev_d', 14, t['sec'], 2.4), 'Host: MacBook Pro', h=40, fs=15)
+    return gpill(th, inner + ic('chev_d', 14, t['sec'], 2.4), 'Host: MacBook Pro', h=44, pad='0 16px', fs=15, extra='gap: 8px;')
 
 
 def ios_top(th, state='online'):
@@ -118,26 +118,25 @@ def steps_sheet(th):
     t = T[th]
     feats = ''.join(f'<span style="height: 26px; padding: 0 10px; border-radius: 13px; border: 1px solid {t["hair2"]}; font-size: 13px; display: inline-flex; align-items: center">{f}</span>'
                     for f in ('Automations', 'Fork conversation', 'Branches'))
-    inner = (f'<div style="display: flex; align-items: center; justify-content: space-between"><span style="font-size: 17px; font-weight: 700">Update Antigravity on MacBook Pro</span>'
-             f'{gbtn(th, ic("close", 16, sw=2.4), "Close", size=36, nested=True)}</div>'
+    inner = (sheet_top(th, 'ios', 'Update Antigravity', sub='on MacBook Pro')
              + versions_box(th, [('MacBook Pro now', tnum(PC_A, tone(th, 'amber', True))), ('Recommended', tnum(PC_REC))])
              + f'<div style="display: flex; flex-direction: column; gap: 10px">{steps_list(th)}</div>'
              + f'<div style="display: flex; flex-direction: column; gap: 8px"><span style="font-size: 13px; font-weight: 600; color: {t["sec"]}">Turns on</span><div style="display: flex; gap: 6px; flex-wrap: wrap">{feats}</div></div>'
-             + f'<div style="display: flex; gap: 8px">{cta(th, "Copy steps", "tonal", icon="copy", h=46, fs=15, extra="flex: 1")}{cta(th, "Done", "mono", h=46, fs=15, extra="flex: 1")}</div>')
-    sheet = (f'<section aria-label="Update Antigravity on MacBook Pro" style="position: absolute; left: 8px; right: 8px; bottom: 8px; z-index: 5; border-radius: 34px; padding: 10px 20px 24px; box-sizing: border-box; '
-             f'display: flex; flex-direction: column; gap: 16px; {lg_sheet(th)}"><div style="align-self: center; width: 36px; height: 5px; border-radius: 3px; background: {t["hair2"]}"></div>{inner}</section>')
+             + f'<div style="display: flex">{cta(th, "Copy steps", "tonal", icon="copy", h=50, fs=17, extra="flex: 1")}</div>')
+    sheet = (f'<section aria-label="Update Antigravity on MacBook Pro" style="position: absolute; left: 8px; right: 8px; bottom: 8px; z-index: 5; border-radius: 44px; padding: 6px 16px 20px; box-sizing: border-box; '
+             f'display: flex; flex-direction: column; gap: 16px; {lg_sheet(th)}"><div style="height: 5px"></div>{inner}</section>')
     return state_a(th) + f'<div aria-hidden="true" style="position: absolute; inset: 0; background: {t["scrim"]}; z-index: 4"></div>' + sheet
 
 
 def feature_entry(th):
-    """A, in place: the feature's own entry is greyed with "Needs PC update"; tap → the same steps sheet."""
+    """A, in place: the feature's own entry is greyed with "Needs an update"; tap → the same steps sheet."""
     t = T[th]
     row = lambda g, tn, title, sub, trail, dim=False: (
         f'<div style="display: flex; align-items: center; gap: 12px; min-height: 58px; padding: 0 14px 0 16px; {"opacity: 1" if not dim else ""}">'
         f'<span style="{"opacity: 0.45;" if dim else ""}">{badge(th, tn, g)}</span><span style="flex: 1; min-width: 0; display: flex; flex-direction: column; {"opacity: 0.5;" if dim else ""}">'
         f'<span style="font-size: 16px; font-weight: 600">{title}</span><span style="font-size: 13px; color: {t["sec"]}">{sub}</span></span>{trail}</div>')
     need = (f'<a href="v2-ios-compat-steps.dc.html" style="height: 28px; padding: 0 10px; border-radius: 14px; background: {rgba(tone(th, "amber"), 0.14)}; color: {tone(th, "amber", True)}; '
-            f'font-size: 12.5px; font-weight: 600; display: flex; align-items: center; text-decoration: none; white-space: nowrap">Needs PC update</a>')
+            f'font-size: 12.5px; font-weight: 600; display: flex; align-items: center; text-decoration: none; white-space: nowrap">Needs an update</a>')
     chev = ic('chev_r', 16, t['muted'], 2.2)
     card_ = (f'<div style="border-radius: 22px; {lg_card(th)}; overflow: hidden">'
              + row('folder', 'neutral', 'Folder', 'Attach a workspace directory', chev)
@@ -236,11 +235,9 @@ def state_cache(th):
 # ---------------------------------------------------------------- Android (dark): A banner, B dialog, D dialog
 def and_base(extra=''):
     t = T['dark']
-    items = [f'<div style="align-self: flex-end; max-width: 300px; border-radius: 20px 20px 4px 20px; background: #222326; padding: 12px 16px; font-size: 16px">Add a retry budget per tenant to the limiter.</div>',
+    items = [f'<div style="align-self: flex-end; max-width: 300px; border-radius: 20px 20px 4px 20px; background: #18191B; padding: 10px 14px; font-size: 16px">Add a retry budget per tenant to the limiter.</div>',
              f'<p style="margin: 0; font-size: 16px; line-height: 1.45; color: {t["body"]}">Done. Each tenant gets 3 retries per minute; the tests cover the budget running out.</p>']
-    hdr = (f'<div style="position: absolute; left: 4px; right: 4px; top: 40px; height: 64px; display: flex; align-items: center; gap: 4px">'
-           f'{A.icon_btn(ic("arrow_back", 24, sw=2), "Back")}<div style="flex: 1; display: flex; flex-direction: column"><span style="font-size: 22px">Add rate limiter</span>'
-           f'<span style="font-size: 14px; color: {t["sec"]}">ledger-svc · main</span></div>{A.icon_btn(ic("more_v", 22), "More options")}</div>')
+    hdr = A.chat_bar()
     return hdr + extra + (f'<div style="position: absolute; left: 16px; right: 16px; top: 112px; bottom: 100px; display: flex; flex-direction: column; justify-content: flex-end; gap: 12px">{"".join(items)}</div>'
                           + A.input_bar('Reply…', running=False))
 
@@ -288,7 +285,7 @@ def and_d():
                                    'PocketIon reached MacBook Pro but couldn’t read which Antigravity it runs. Check that both are up to date, then retry.', inner, acts)
 
 
-AND = dict(family="Inter, Roboto, system-ui, sans-serif", font_size=16)
+AND = dict(family="Roboto, Inter, system-ui, sans-serif", font_size=16)
 for th in ('dark', 'light'):
     sx = '' if th == 'dark' else '-light'
     page(f'v2-ios-compat-banner{sx}', 'PocketIon v2 · PC behind · banner', state_a(th), W, H, th)
@@ -318,7 +315,7 @@ D = T['dark']
 table_rows = [('Host unreachable', '—', '—', 'Offline', 'Red dot on the host pill, “Reconnecting…” live line. Never a version card.'),
               ('Reachable', 'can’t read it', 'handshake decode fails', 'D · Verify both', 'Neutral card: both sides, error code, Retry · Copy diagnostics.'),
               ('Reachable', f'&lt; minimum ({PC_MIN})', '—', 'B · PC too old', 'Blocking card: Update Antigravity on your computer.'),
-              ('Reachable', '≥ minimum, &lt; a feature’s version', 'works', 'A · PC behind', 'Banner (× hides it for this PC version) + “Needs PC update” on that feature.'),
+              ('Reachable', '≥ minimum, &lt; a feature’s version', 'works', 'A · PC behind', 'Banner (× hides it for this PC version) + “Needs an update” on that feature.'),
               ('Reachable', f'&gt; tested ceiling ({APP_CEIL})', 'works', 'Silent', 'Nothing on screen. Settings › System: “Newer than this app was tested with · Update”.'),
               ('Reachable', f'&gt; tested ceiling', 'core call fails to decode', 'C · PocketIon too old', 'Blocking card: Update PocketIon (App Store / TestFlight / Google Play).'),
               ('Reachable', 'in range', 'core call fails to decode', 'D · Verify both', 'Don’t blame either side: the same neutral card.')]
@@ -332,7 +329,7 @@ ARROW = (f'<div aria-hidden="true" style="flex: none; width: 24px; align-self: c
 gap = '<div style="width: 26px; flex: none"></div>'
 row1 = (mini('A', 'PC behind', 'Chat and approvals keep working. A slim banner says what’s missing; × hides it until the PC’s version changes.', state_a('dark'))
         + ARROW + mini('A', 'How to update', 'Compact sheet: now vs recommended, three steps, what it turns on. Copy steps.', steps_sheet('dark'))
-        + gap + mini('A', 'In place', 'The feature’s own entry is greyed with “Needs PC update”; tap → the same sheet.',
+        + gap + mini('A', 'In place', 'The feature’s own entry is greyed with “Needs an update”; tap → the same sheet.',
                      ios_home('dark') + f'<div aria-hidden="true" style="position: absolute; inset: 0; background: {D["scrim"]}; z-index: 4"></div>'
                      f'<section style="position: absolute; left: 8px; right: 8px; bottom: 8px; z-index: 5; border-radius: 34px; padding: 18px 16px 24px; display: flex; flex-direction: column; gap: 12px; {lg_sheet("dark")}">'
                      f'<span style="font-size: 17px; font-weight: 700; padding: 0 4px">Add Context</span>{feature_entry("dark")}</section>')

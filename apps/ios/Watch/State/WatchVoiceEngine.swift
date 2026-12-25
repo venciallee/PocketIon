@@ -18,9 +18,7 @@ private final class WatchPCM16Buffer: @unchecked Sendable {
 
     private struct Storage {
         var bytes = Data()
-        var hasDetectedSpeech = false
-        var lastSpeechAt: TimeInterval = 0
-        var startedAt: TimeInterval = 0
+        var timing = WatchCaptureTiming(startedAt: 0)
     }
 
     let maxByteCount: Int
@@ -33,28 +31,39 @@ private final class WatchPCM16Buffer: @unchecked Sendable {
         let now = Date().timeIntervalSinceReferenceDate
         lock.withLock { storage in
             storage.bytes.removeAll(keepingCapacity: true)
-            storage.hasDetectedSpeech = false
-            storage.lastSpeechAt = now
-            storage.startedAt = now
+            storage.timing = WatchCaptureTiming(startedAt: now)
         }
     }
 
-    func append(_ data: Data, rmsLevel: Float) -> (hasSpeech: Bool, silenceDuration: TimeInterval, totalDuration: TimeInterval) {
+    func setPaused(_ isPaused: Bool) {
+        let now = Date().timeIntervalSinceReferenceDate
+        lock.withLock { storage in
+            if isPaused {
+                storage.timing.pause(at: now)
+            } else {
+                storage.timing.resume(at: now)
+            }
+        }
+    }
+
+    /// Returns whether the recording should end now, or `nil` when it is paused and nothing was kept.
+    func append(
+        _ data: Data,
+        rmsLevel: Float,
+        maxSilence: TimeInterval,
+        maxDuration: TimeInterval
+    ) -> Bool? {
         let now = Date().timeIntervalSinceReferenceDate
         return lock.withLock { storage in
+            guard !storage.timing.isPaused else { return nil }
             let remaining = max(0, maxByteCount - storage.bytes.count)
             if remaining > 0 {
                 storage.bytes.append(data.prefix(remaining))
             }
             if rmsLevel > 0.045 {
-                storage.hasDetectedSpeech = true
-                storage.lastSpeechAt = now
+                storage.timing.heardSpeech(at: now)
             }
-            return (
-                storage.hasDetectedSpeech,
-                now - storage.lastSpeechAt,
-                now - storage.startedAt
-            )
+            return storage.timing.shouldFinish(at: now, maxSilence: maxSilence, maxDuration: maxDuration)
         }
     }
 
@@ -139,10 +148,10 @@ public final class WatchVoiceEngine {
     private let meterLock = OSAllocatedUnfairLock(
         initialState: [CGFloat]([0.25, 0.45, 0.80, 0.35, 0.95, 0.65, 0.80, 0.45, 0.45, 0.45, 0.30])
     )
-    private let mutedFlagLock = OSAllocatedUnfairLock(initialState: false)
     public var interruptedFromPhase: WatchVoiceSessionPhase? = nil
     public var statusHint: String? = nil
     public var lastSpokenText: String? = nil
+    public private(set) var isAudioSessionActive: Bool = false
 
     public var onAutoCaptureReady: (@MainActor (Data, WatchVoiceCapturePurpose) -> Void)? = nil
     public var onFallbackDictationRequested: (@MainActor () -> Void)? = nil
@@ -175,6 +184,7 @@ public final class WatchVoiceEngine {
             if self.phase == .speaking {
                 self.phase = .idle
             }
+            self.deactivateAudioSessionIfIdle()
             completion?()
         }
         installAudioInterruptionObserver()
@@ -192,7 +202,6 @@ public final class WatchVoiceEngine {
         interruptedFromPhase = nil
         statusHint = nil
         isMuted = false
-        mutedFlagLock.withLock { $0 = false }
         autoFinalizeTriggered = false
 
         if isVerificationMode {
@@ -228,16 +237,37 @@ public final class WatchVoiceEngine {
 
     public func toggleMute() {
         isMuted.toggle()
-        let muted = isMuted
-        mutedFlagLock.withLock { $0 = muted }
-        if muted && phase == .listening {
-            let flat = Array(repeating: CGFloat(0.2), count: 11)
-            waveformLevels = flat
-            meterLock.withLock { $0 = flat }
-            statusHint = "Microphone muted"
-        } else if !muted && phase == .listening {
+        guard phase == .listening else { return }
+        if isMuted {
+            pauseCapture()
+        } else {
             statusHint = nil
+            resumeCapture()
         }
+    }
+
+    /// Turns the microphone off while muted. What was said before is kept.
+    private func pauseCapture() {
+        captureBuffer.setPaused(true)
+        #if canImport(AVFoundation) && os(watchOS)
+        audioEngine?.pause()
+        #endif
+        let flat = Array(repeating: CGFloat(0.2), count: 11)
+        waveformLevels = flat
+        meterLock.withLock { $0 = flat }
+        statusHint = "Microphone muted"
+    }
+
+    private func resumeCapture() {
+        #if canImport(AVFoundation) && os(watchOS)
+        do {
+            try audioEngine?.start()
+        } catch {
+            handleCaptureStartFailure()
+            return
+        }
+        #endif
+        captureBuffer.setPaused(false)
     }
 
     /// Thread-safe snapshot of the live 11-bar waveform levels for smooth 30fps `Canvas` rendering
@@ -249,7 +279,7 @@ public final class WatchVoiceEngine {
     /// Stops live microphone capture and returns the captured 8kHz mono Int16 PCM payload.
     public func stopCaptureAndCollectPCM() -> Data {
         #if canImport(AVFoundation) && os(watchOS)
-        tearDownAudioEngine()
+        tearDownAudioEngine(deactivateSession: true)
         #endif
         let pcm = captureBuffer.drain()
         if phase == .listening {
@@ -260,9 +290,10 @@ public final class WatchVoiceEngine {
 
     public func cancelAll() {
         #if canImport(AVFoundation) && os(watchOS)
-        tearDownAudioEngine()
+        tearDownAudioEngine(deactivateSession: false)
         #endif
         stopSpeaking()
+        deactivateAudioSessionIfIdle()
         _ = captureBuffer.drain()
         interruptedFromPhase = nil
         statusHint = nil
@@ -273,7 +304,7 @@ public final class WatchVoiceEngine {
 
     public func simulateInterruption(from priorPhase: WatchVoiceSessionPhase = .listening) {
         #if canImport(AVFoundation) && os(watchOS)
-        tearDownAudioEngine()
+        tearDownAudioEngine(deactivateSession: true)
         #endif
         interruptedFromPhase = priorPhase
         phase = .interrupted
@@ -329,6 +360,7 @@ public final class WatchVoiceEngine {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playback, mode: .default, options: [.duckOthers])
             try session.setActive(true)
+            isAudioSessionActive = true
         } catch {
             // Non-fatal: AVSpeechSynthesizer still attempts system output route.
         }
@@ -355,6 +387,28 @@ public final class WatchVoiceEngine {
         if phase == .speaking {
             phase = .idle
         }
+        deactivateAudioSessionIfIdle()
+    }
+
+    /// Releases the shared watchOS `AVAudioSession` once neither capture nor speech synthesis
+    /// is active so the audio DSP and Bluetooth audio assertions can sleep between interactions.
+    private func deactivateAudioSessionIfIdle() {
+        #if canImport(AVFoundation) && os(watchOS)
+        guard isAudioSessionActive,
+              audioEngine == nil,
+              !speechSynthesizer.isSpeaking,
+              !speechSynthesizer.isPaused else {
+            return
+        }
+        isAudioSessionActive = false
+        do {
+            try AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        } catch {
+            // Non-fatal: watchOS may already have deactivated the session.
+        }
+        #else
+        isAudioSessionActive = false
+        #endif
     }
 
     // MARK: - Native watchOS System Dictation Fallback (Zero Extra Tap)
@@ -399,18 +453,20 @@ public final class WatchVoiceEngine {
     }
 
     private func beginAudioEngineCapture(purpose: WatchVoiceCapturePurpose) {
-        tearDownAudioEngine()
+        tearDownAudioEngine(deactivateSession: false)
         captureBuffer.reset()
 
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playAndRecord, mode: .default, options: [.duckOthers])
             try session.setActive(true)
+            isAudioSessionActive = true
 
             let engine = AVAudioEngine()
             let inputNode = engine.inputNode
             let inputFormat = inputNode.outputFormat(forBus: 0)
             guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
+                deactivateAudioSessionIfIdle()
                 phase = .idle
                 statusHint = "Microphone unavailable · using dictation"
                 onFallbackDictationRequested?()
@@ -429,7 +485,6 @@ public final class WatchVoiceEngine {
             let maxDurationSec: TimeInterval = (purpose == .approvalConfirmation) ? 4.2 : 10.0
 
             let meterLockRef = meterLock
-            let mutedLockRef = mutedFlagLock
             Self.installPCMInputTap(
                 on: inputNode,
                 inputFormat: inputFormat,
@@ -437,13 +492,13 @@ public final class WatchVoiceEngine {
                 converter: converter
             ) { [weak self] pcmChunk, rms in
                 guard !pcmChunk.isEmpty else { return }
-                let stats = bufferRef.append(pcmChunk, rmsLevel: rms)
-                let mutedNow = mutedLockRef.withLock { $0 }
-                if !mutedNow {
-                    Self.pushWaveformMeterLocked(rms: CGFloat(rms), into: meterLockRef)
-                }
-                let shouldAutoFinish = (stats.hasSpeech && stats.silenceDuration >= maxSilenceSec)
-                    || stats.totalDuration >= maxDurationSec
+                guard let shouldAutoFinish = bufferRef.append(
+                    pcmChunk,
+                    rmsLevel: rms,
+                    maxSilence: maxSilenceSec,
+                    maxDuration: maxDurationSec
+                ) else { return }
+                Self.pushWaveformMeterLocked(rms: CGFloat(rms), into: meterLockRef)
                 if shouldAutoFinish {
                     Task { @MainActor [weak self] in
                         guard let self, self.phase == .listening, !self.isMuted, !self.autoFinalizeTriggered else {
@@ -463,15 +518,21 @@ public final class WatchVoiceEngine {
             self.audioEngine = engine
             self.hasInstalledTap = true
             self.phase = .listening
+            // Muted while the microphone was still starting.
+            if isMuted { pauseCapture() }
         } catch {
-            tearDownAudioEngine()
-            phase = .idle
-            statusHint = "Audio start failed · using dictation"
-            onFallbackDictationRequested?()
+            handleCaptureStartFailure()
         }
     }
 
-    private func tearDownAudioEngine() {
+    private func handleCaptureStartFailure() {
+        tearDownAudioEngine(deactivateSession: true)
+        phase = .idle
+        statusHint = "Audio start failed · using dictation"
+        onFallbackDictationRequested?()
+    }
+
+    private func tearDownAudioEngine(deactivateSession: Bool = true) {
         if let engine = audioEngine {
             if hasInstalledTap {
                 engine.inputNode.removeTap(onBus: 0)
@@ -482,6 +543,9 @@ public final class WatchVoiceEngine {
             }
         }
         audioEngine = nil
+        if deactivateSession {
+            deactivateAudioSessionIfIdle()
+        }
     }
 
     private nonisolated static func installPCMInputTap(
@@ -584,7 +648,7 @@ public final class WatchVoiceEngine {
                 case .began:
                     if self.phase == .listening || self.phase == .speaking {
                         self.interruptedFromPhase = self.phase
-                        self.tearDownAudioEngine()
+                        self.tearDownAudioEngine(deactivateSession: true)
                         if self.speechSynthesizer.isSpeaking {
                             self.speechSynthesizer.pauseSpeaking(at: .immediate)
                         }
@@ -593,7 +657,9 @@ public final class WatchVoiceEngine {
                     }
                 case .ended:
                     let options = AVAudioSession.InterruptionOptions(rawValue: optionsRaw ?? 0)
-                    if options.contains(.shouldResume), self.phase == .interrupted {
+                    // Going on with a recording turns the microphone back on, so a muted user has to ask for it.
+                    let mayResume = !self.isMuted || self.interruptedFromPhase == .speaking
+                    if options.contains(.shouldResume), mayResume, self.phase == .interrupted {
                         self.resumeAfterInterruption(isVerificationMode: false, canStreamToPhone: true)
                     } else if self.phase == .interrupted {
                         self.statusHint = "Tap Resume to continue"

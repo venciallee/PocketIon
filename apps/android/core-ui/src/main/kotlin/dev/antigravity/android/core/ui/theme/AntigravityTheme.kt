@@ -28,6 +28,22 @@ import androidx.compose.ui.unit.sp
 import dev.antigravity.android.core.ui.motion.LocalReducedMotion
 import dev.antigravity.android.core.ui.motion.rememberPrefersReducedMotion
 
+private val BrandRingStopsLight = listOf(
+    0f to Color(0xFF1746C4),
+    0.35f to Color(0xFF255CE6),
+    0.66f to Color(0xFF6A9DFF),
+    0.76f to Color(0xFFF6CF73),
+    1f to Color(0xFFE8A81E),
+)
+
+private val BrandRingStopsDark = listOf(
+    0f to Color(0xFF3F6FF5),
+    0.35f to Color(0xFF6F9DFF),
+    0.66f to Color(0xFFC3D6FF),
+    0.76f to Color(0xFFFBE7B4),
+    1f to Color(0xFFF7C750),
+)
+
 /**
  * Extended PocketIon v2 semantic design tokens providing 1:1 color & status parity across
  * Obsidian Dark (`#08090A` / `#131416`) and Porcelain Light (`#F4F5F7` / `#FFFFFF`) themes
@@ -95,7 +111,7 @@ data class AntigravityExtendedColors(
     val inkMarkHighlight: Color = if (isDark) Color(0xFFFFF3D6) else Color(0xFF4A3000),
     val surfaceInput: Color = if (isDark) Color(0xFF131416) else Color(0xFFFFFFFF),
     val surfaceBadge: Color = if (isDark) Color(0xFF1D1E20) else Color(0xFFEEF0F3),
-    val sheetHandle: Color = if (isDark) Color.White.copy(alpha = 0.24f) else Color(0xFF0C0D10).copy(alpha = 0.18f),
+    val sheetHandle: Color = if (isDark) Color(0xFF808288) else Color(0xFF0C0D10).copy(alpha = 0.18f),
     val composerStopBackground: Color = if (isDark) Color(0xFF1D1E20) else Color(0xFFEEF0F3),
     val composerStopIcon: Color = if (isDark) Color(0xFFF07167) else Color(0xFFCF372E),
     val composerOuterRim: Color = if (isDark) Color.White.copy(alpha = 0.09f) else Color(0xFF0C0D10).copy(alpha = 0.10f),
@@ -142,6 +158,11 @@ data class AntigravityExtendedColors(
     val switchActiveTrack: Color = Color(0xFF34C77B),
     /** Brand progress ring stroke (`#F0F1F4` dark / `#0C0D10` light, Board 002). */
     val brandRingStroke: Color = if (isDark) Color(0xFFF0F1F4) else Color(0xFF0C0D10),
+    /**
+     * The ring of the mark, blue and gold at its gap: `mark.ring` in `assets/brand/icon-spec.json`. The gold is in this
+     * ring and nowhere else.
+     */
+    val brandRingStops: List<Pair<Float, Color>> = if (isDark) BrandRingStopsDark else BrandRingStopsLight,
     /** Brand progress ring subtle track (Board 002). */
     val brandRingTrack: Color = if (isDark) Color(0xFFF0F1F4).copy(alpha = 0.16f) else Color(0xFF0C0D10).copy(alpha = 0.16f),
 
@@ -166,7 +187,71 @@ data class AntigravityExtendedColors(
     val stepsRailLine: Color = if (isDark) Color.White.copy(alpha = 0.14f) else Color(0xFF0C0D10).copy(alpha = 0.13f),
     /** Steps v4 completed dot fill (`muted` at 0.75 dark / 0.60 light). */
     val stepsRailDoneDot: Color = if (isDark) Color(0xFF808288).copy(alpha = 0.75f) else Color(0xFF686B72).copy(alpha = 0.60f),
+
+    // -------------------------------------------------------------------------
+    // What a reply holds (`v2-ds-chat-render`): text has no frame, what opens has one plain surface
+    // -------------------------------------------------------------------------
+    /** The one surface for code, files, plugins, sound, diagrams and loading. No border. */
+    val surfaceReply: Color = if (isDark) Color(0xFF1B1C1E) else Color(0xFFECEEF1),
+    /** Line under a table head, the bar of a quote and the edge of a still column. [cardBorder] is the plain hairline. */
+    val hairlineStrong: Color = if (isDark) Color.White.copy(alpha = 0.14f) else Color(0xFF0C0D10).copy(alpha = 0.16f),
+    /** Code and keys in a sentence. */
+    val surfaceInlineChip: Color = if (isDark) Color.White.copy(alpha = 0.11f) else Color(0xFF0C0D10).copy(alpha = 0.06f),
+    /** The Expand capsule. */
+    val surfaceCapsule: Color = if (isDark) Color(0xFFF4F5F6).copy(alpha = 0.11f) else Color(0xFF0C0D10).copy(alpha = 0.07f),
+
+    // -------------------------------------------------------------------------
+    // What can be picked or filled in
+    // -------------------------------------------------------------------------
+    /** The picked part of a segmented control, and its ink. The ink also names the open conversation in the drawer. */
+    val surfaceSegmentSelected: Color = if (isDark) Color(0xFF2E3545) else Color(0xFF255CE6).copy(alpha = 0.14f),
+    val inkSelected: Color = if (isDark) Color(0xFFD6E3FF) else Color(0xFF255CE6),
+    /** The picked row on a sheet. */
+    val surfaceRowSelected: Color = if (isDark) Color(0xFF2B2C2F) else Color(0xFFE8F0FF),
+    /** A menu that floats over the page. */
+    val surfaceMenu: Color = if (isDark) Color(0xFF2B2C2F) else Color(0xFFFFFFFF),
+    /** Around a segmented control and a text field. */
+    val outlineControl: Color = if (isDark) Color.White.copy(alpha = 0.12f) else Color(0xFF0C0D10).copy(alpha = 0.10f),
+    val outlineField: Color = if (isDark) Color(0xFF5E6066) else Color(0xFF0C0D10).copy(alpha = 0.32f),
+    /** Line numbers beside code: quieter than any text. */
+    val inkLineNumber: Color = if (isDark) Color(0xFF5E6066) else Color(0xFF9A9CA3),
 ) {
+    /** The one button a row can carry, and the bars of a sound still to come. */
+    val surfaceRowButton: Color
+        get() = inkReading.copy(alpha = 0.08f)
+
+    /** A finished task's box. */
+    val surfaceTaskDone: Color
+        get() = inkReading.copy(alpha = 0.14f)
+
+    /** Marked words: a wash behind them, the words keep their ink. */
+    val surfaceMarkedText: Color
+        get() = slotAmber.copy(alpha = 0.28f)
+
+    /** Under what opens. */
+    val linkUnderline: Color
+        get() = slotIonBlueText.copy(alpha = 0.5f)
+
+    /** Markers of a list. */
+    val inkMarker: Color
+        get() = inkMuted.copy(alpha = 0.8f)
+
+    /** The scroll indicator of a wide table. */
+    val scrollIndicator: Color
+        get() = inkReading.copy(alpha = 0.35f)
+
+    /** Behind a video that has no picture yet, in both themes. */
+    val videoPosterStart: Color
+        get() = Color(0xFF26304A)
+    val videoPosterEnd: Color
+        get() = Color(0xFF11141C)
+
+    /** An added / a removed line. */
+    val surfaceLineAdded: Color
+        get() = slotEmerald.copy(alpha = 0.12f)
+    val surfaceLineRemoved: Color
+        get() = slotCoral.copy(alpha = 0.12f)
+
     /** Alias for long body text (Board 001 Body: `#D4D6DA` / `#2A2C31`). */
     val inkBody: Color
         get() = inkLabel

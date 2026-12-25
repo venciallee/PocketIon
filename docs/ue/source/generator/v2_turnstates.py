@@ -57,10 +57,10 @@ def dock():
 
 
 def composer(running, placeholder=None):
-    act = (f'<span style="width: 30px; height: 30px; border-radius: 15px; display: flex; align-items: center; justify-content: center; {glass_in(th)}"><span style="width: 10px; height: 10px; border-radius: 3px; background: {tone(th, "coral")}"></span></span>'
-           if running else f'<span style="width: 30px; display: flex; justify-content: center; color: {SEC}">{ic("mic", 16)}</span>')
-    return (f'<div style="margin: 0 10px; height: 40px; border-radius: 20px; display: flex; align-items: center; gap: 6px; padding: 0 5px 0 10px; {glass(th)}">'
-            f'{ic("plus", 16)}<span style="flex: 1; font-size: 12.5px; color: {MUT}">{placeholder or ("Queue a message…" if running else "Ask anything…")}</span>{act}</div>')
+    act = (f'<span style="width: 28px; height: 28px; border-radius: 14px; display: flex; align-items: center; justify-content: center; {glass_in(th)}"><span style="width: 10px; height: 10px; border-radius: 3px; background: {tone(th, "coral")}"></span></span>'
+           if running else f'<span style="width: 28px; display: flex; justify-content: center; color: {INK}">{ic("mic", 19, sw=2)}</span>')
+    return (f'<div style="margin: 0 10px; height: 40px; border-radius: 20px; display: flex; align-items: center; gap: 6px; padding: 0 5px; {glass(th)}">'
+            f'<span style="width: 28px; display: flex; justify-content: center">{ic("plus", 19, sw=2)}</span><span style="flex: 1; font-size: 12.5px; color: {MUT}">{placeholder or ("Queue a message…" if running else "Ask anything…")}</span>{act}</div>')
 
 
 def phone(label, sub, strip_kind, stream_items, bottom, running=True, bad=False, placeholder=None):
@@ -78,7 +78,7 @@ import v2_process as PR
 K = 0.86
 current = PR.live(th, 'Searching the host folders for the 504', k=K, clock='11:29')
 current_e = PR.live(th, 'Searching the host folders for the 504', earlier=18, k=K, clock='11:29')
-current_plan = PR.live(th, 'Running the load test at 2000 rps', k=K, clock='11:29')
+current_plan = PR.live(th, 'Running the load test at 2000 rps', k=K, clock='11:29', under=plan_card())
 done_row = PR.summary(th, 'done', 'Worked for 11m 29s', open_=False, k=K)
 answer = f'<p style="margin: 0; font-size: 13px; line-height: 1.5; color: {t["body"]}">The 504 comes from SearchFiles timing out on large folders. I added a 10 s limit and a retry…</p>'
 stopped = PR.summary(th, 'stopped', 'Stopped after 2m 10s', open_=False, k=K)
@@ -95,8 +95,8 @@ panels = [
     bad_phone,
     phone('① Running', 'No top strip. The turn ends in one grey live line: spinner, what the agent is doing in its own words, and the turn clock — like Antigravity desktop.',
           'work', user + [current_e], '', True),
-    phone('② Running with a plan', 'The plan sits right above the live line and is the progress: no bar, no count elsewhere. It follows the turn, not a step group.',
-          'plan', [bubble('Add a rate limiter, then load test.'), plan_card(), current_plan], '', True),
+    phone('② Running with a plan', 'Tap the live line: the plan is the first thing under it, then the steps. Closed, only the line shows. No bar, no count elsewhere.',
+          'plan', [bubble('Add a rate limiter, then load test.'), current_plan], '', True),
     phone('③ Needs approval', 'The panel above the composer is the only signal: question, command, Deny · Allow. No strip, no divider, no badge, no host line. Typing instead = deny and tell the agent.',
           'ask', [bubble('Add a rate limiter, then load test.'), earlier(6)], dock(), True, placeholder='Or tell the agent what to do instead…'),
     phone('④ Done', 'The live line becomes one grey summary line; the answer follows.',
@@ -107,7 +107,7 @@ rules = [
     ('One focus per state', 'Running → the live line at the bottom of the turn. Needs you → the approval panel above the composer. Idle → the composer. Nothing at the top of the screen in any state (如无必要，勿增实体).'),
     ('Live line', 'Spinner + the agent’s own sentence (toolSummary / latest focus) + the turn clock, muted: “Searching the host folders for the 504  11:29”. 13/500 sec. No card, no “Working…” label, no second spinner.'),
     ('One clock', 'Elapsed = now − turn start from the host (trailing group <code>startedAt</code>), on the live line only. Opening a running chat shows 11:29, never 0:01.'),
-    ('Plan (TODO)', 'As on Antigravity desktop: one hairline box, a row per item — ✓ done (grey), the current item in ink with a spinner, ○ to do (grey). From the agent’s update_steps; no plan, nothing drawn. One per turn: the latest snapshot right above the live line, whichever step group it arrived in. It is the progress — no bar or count elsewhere. Finished turns fold it into the summary line (“Worked for 5m 53s · Plan 7/7 ›”).'),
+    ('Plan (TODO)', 'Part of the steps, never a card beside them: a row per item, no box — ✓ done (grey), the current item in ink with a spinner, ○ to do. From the agent’s update_steps; no plan, nothing drawn. One per turn: the latest snapshot, first under the turn’s line once that is opened — the same place and look while the turn runs and after it. No bar or count elsewhere. Finished turns fold it into the summary line (“Worked for 5m 53s · Plan 7/7 ›”).'),
     ('Needs approval', 'v3 approval panel (v2-ios-chat): the question as title, a risk line only when risky, the command whole and wrapped at spaces, Deny · Allow; when the host can remember the answer, “Allow in this chat · Always allow” under them (see v2-ds-approve-scopes). The composer placeholder reads “Or tell the agent what to do instead…”.'),
     ('Done', 'One grey line: “Worked for 11m 29s” ›. No card, no glyph, no counts. Opening it shows one sentence per step (v2-ds-turn-expanded).'),
     ('Stopped / failed', '“Stopped after 2m 10s” (neutral). A failed run: “Failed after …” and the error message the agent wrote; no extra card.'),

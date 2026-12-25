@@ -73,6 +73,8 @@ PHONE_SCREEN_CATALOG: list[tuple[str, str, str]] = [
     ("ue12-turn-diff-review", "Changed Files & Diff", "All changed files in one scroll, sticky headers & line comments"),
     ("ue12-turn-diff-review-light", "Changed Files & Diff (Light)", "Light mode changed files & inline line comments"),
     ("ue13-live-activity-spec", "Live Activity / Live Updates", "7-state Dynamic Island / ProgressStyle showcase"),
+    ("ue13b-dynamic-island-compact", "Dynamic Island (Live Compact)", "Real system Dynamic Island on Home Screen"),
+    ("ue13c-dynamic-island-expanded", "Dynamic Island (Live Expanded)", "Real long-pressed Dynamic Island on Home Screen"),
     ("ue13b-live-update-notification", "Live Update (System Shade)", "Real Android notification shade Live Update"),
     ("ue14-rules-and-skills", "Rules, Skills & Plugins", "Token budget & project plugin toggles"),
     ("ue15-settings", "Settings", "Hosts, appearance, language & permissions"),
@@ -122,9 +124,6 @@ SKIP_SOURCE_STEMS = {
     "REAL_SIMULATOR_LIGHT_DARK_COMPARISON",
     "WATCH_8_SCREENS_OVERVIEW",
     "WATCH_REF_VS_SIM_COMPARISON",
-    # The simulator capture shows an empty Home Screen: no Live Activity in the island.
-    "UE13B_DYNAMIC_ISLAND_COMPACT",
-    "UE13C_DYNAMIC_ISLAND_EXPANDED",
 }
 
 
@@ -184,18 +183,17 @@ def is_blank_frame(img_path: Path) -> bool:
                 stat = ImageStat.Stat(body)
                 if max(stat.stddev) < 3.0:
                     return True
-                # Detect UILaunchScreen splash (legacy white OR Obsidian Dark)
+                # Detect UILaunchScreen splash (legacy white OR Obsidian Dark). The name stands at the bottom, so the
+                # band below the mark ends above it.
                 upper = rgb.crop((0, int(h * 0.10), w, int(h * 0.28)))
                 mid_lower = rgb.crop((0, int(h * 0.60), w, int(h * 0.78)))
-                lower = rgb.crop((0, int(h * 0.72), w, int(h * 0.90)))
                 u_stat = ImageStat.Stat(upper)
                 ml_stat = ImageStat.Stat(mid_lower)
-                l_stat = ImageStat.Stat(lower)
                 if (
                     max(u_stat.stddev) < 2.0
-                    and max(l_stat.stddev) < 2.0
+                    and max(ml_stat.stddev) < 2.0
                     and min(u_stat.mean) > 240.0
-                    and min(l_stat.mean) > 240.0
+                    and min(ml_stat.mean) > 240.0
                 ):
                     return True
                 if (

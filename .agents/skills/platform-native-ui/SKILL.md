@@ -5,6 +5,8 @@ description: Domain UI, capsule-first geometry, color budget, material, and moda
 
 # Platform-Native UI Intent
 
+Start with [`docs/ue/STANDARD.md`](../../../docs/ue/STANDARD.md): what wins, which part is for what, and every size, colour, word, time and motion. It is made from `specs/ue/ue-spec.json`. Where this page and the standard disagree, the standard counts.
+
 1. **System-Native Materials & Physics**: Use each OS generation's native material, sheet container, and interruptible spring physics (passing gesture release velocity into settle springs). Respect Reduce Motion, Reduce Transparency, Dynamic Type, and RTL. Never mix conditional mounting (`.transition`) with manual `.offset` on the same layer, and never clip settling springs with fixed unmount timers.
 2. **Capsule-First Chrome & 85/8/7 Color Budget**: Use full-pill capsule geometry (`Capsule()` / `RoundedCornerShape(100.dp)`) for primary/destructive CTAs (`>= 48pt/dp`), quick actions, selectors, status badges, and icon carriers (`AntigravityIconBadge`). Keep ~85% of every screen in neutral Obsidian Dark / Ion Porcelain Light surfaces; reserve Ion Blue for primary CTAs and active running energy (anti-blue-flood) and draw semantic chromatic accents strictly from existing DesignSystem / `core-ui` theme tokens (never ad-hoc inline hexes). Maintain `>= 44pt` (iOS) / `48dp` (Android) touch targets.
 3. **OS-Generation Boundaries**:

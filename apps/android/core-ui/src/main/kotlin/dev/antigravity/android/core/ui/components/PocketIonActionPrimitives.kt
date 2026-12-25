@@ -28,11 +28,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
@@ -58,6 +55,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.motion.antigravityTactilePress
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
@@ -94,6 +92,8 @@ fun PocketIonPrimaryButton(
     isLoading: Boolean = false,
     leadingIcon: ImageVector? = null,
     contentDescription: String? = null,
+    /** The room beside the label when a board asks for more than [size] gives. */
+    horizontalPadding: Dp? = null,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
@@ -109,6 +109,7 @@ fun PocketIonPrimaryButton(
         isLoading = isLoading,
         leadingIcon = leadingIcon,
         contentDescription = contentDescription,
+        horizontalPadding = horizontalPadding,
     )
 }
 
@@ -125,13 +126,16 @@ fun PocketIonSecondaryButton(
     isLoading: Boolean = false,
     leadingIcon: ImageVector? = null,
     contentDescription: String? = null,
+    containerColor: Color = LocalPocketIonStyle.current.colors.tonalButtonBackground,
+    /** The room beside the label when a board asks for more than [size] gives. */
+    horizontalPadding: Dp? = null,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     PocketIonCapsuleButtonCore(
         text = text,
         onClick = onClick,
-        containerColor = colors.tonalButtonBackground,
+        containerColor = containerColor,
         contentColor = if (enabled) colors.tonalButtonForeground else colors.inkMuted,
         borderColor = Color.Transparent,
         modifier = modifier,
@@ -140,6 +144,7 @@ fun PocketIonSecondaryButton(
         isLoading = isLoading,
         leadingIcon = leadingIcon,
         contentDescription = contentDescription,
+        horizontalPadding = horizontalPadding,
     )
 }
 
@@ -219,6 +224,7 @@ private fun PocketIonCapsuleButtonCore(
     isLoading: Boolean,
     leadingIcon: ImageVector?,
     contentDescription: String?,
+    horizontalPadding: Dp? = null,
 ) {
     val style = LocalPocketIonStyle.current
     val metrics = style.metrics
@@ -231,7 +237,7 @@ private fun PocketIonCapsuleButtonCore(
         PocketIonButtonSize.REGULAR_48 -> metrics.ctaHeight
         PocketIonButtonSize.SMALL_40 -> metrics.buttonSmallHeight
     }
-    val horizontalPadding = when (size) {
+    val sidePadding = horizontalPadding ?: when (size) {
         PocketIonButtonSize.MEDIUM_56 -> metrics.buttonMediumHorizontalPadding
         PocketIonButtonSize.REGULAR_48 -> metrics.ctaHorizontalPadding
         PocketIonButtonSize.SMALL_40 -> metrics.buttonSmallHorizontalPadding
@@ -274,7 +280,7 @@ private fun PocketIonCapsuleButtonCore(
         Row(
             modifier = Modifier
                 .defaultMinSize(minHeight = visualHeight)
-                .padding(horizontal = horizontalPadding),
+                .padding(horizontal = sidePadding),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(spacing.s8, Alignment.CenterHorizontally),
         ) {
@@ -540,7 +546,7 @@ fun PocketIonOutlinedChip(
             )
             if (showDropdownChevron) {
                 Icon(
-                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                    imageVector = LineGlyphs.ChevronDown,
                     contentDescription = null,
                     tint = colors.inkSecondary,
                     modifier = Modifier.size(style.iconSizes.badge),
@@ -703,7 +709,7 @@ fun PocketIonComposerChrome(
                         modifier = Modifier.size(metrics.minTouchTarget),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Add,
+                            imageVector = LineGlyphs.Plus,
                             contentDescription = addContentDescription,
                             tint = colors.inkReading,
                             modifier = Modifier.size(style.iconSizes.composer),
@@ -726,7 +732,7 @@ fun PocketIonComposerChrome(
                             modifier = Modifier.size(metrics.minTouchTarget),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Mic,
+                                imageVector = LineGlyphs.Mic,
                                 contentDescription = micContentDescription,
                                 tint = colors.inkSecondary,
                                 modifier = Modifier.size(style.iconSizes.composer),
@@ -840,7 +846,7 @@ private fun PocketIonComposerMorphingActionButton(
 
                     PocketIonComposerActionMode.MIC -> {
                         Icon(
-                            imageVector = Icons.Rounded.Mic,
+                            imageVector = LineGlyphs.Mic,
                             contentDescription = null,
                             tint = colors.inkSecondary,
                             modifier = Modifier.size(style.iconSizes.composer),

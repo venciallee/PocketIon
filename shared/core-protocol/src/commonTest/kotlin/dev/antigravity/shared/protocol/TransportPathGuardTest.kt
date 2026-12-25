@@ -307,4 +307,11 @@ class TransportPathGuardTest {
         assertEquals(PathVerdict.UNKNOWN, fixture.guard.verifyNow())
         assertEquals(0, fixture.first.pings)
     }
+
+    @Test
+    fun aRepeatGetsTheRestOfTheLimitButAtLeastHalf() {
+        assertEquals(6_000L, repeatTimeoutMs(limitMs = 8_000L, spentMs = 2_000L))
+        assertEquals(4_000L, repeatTimeoutMs(limitMs = 8_000L, spentMs = 7_500L))
+        assertEquals(8_000L, repeatTimeoutMs(limitMs = 8_000L, spentMs = -500L), "The clock moved back")
+    }
 }

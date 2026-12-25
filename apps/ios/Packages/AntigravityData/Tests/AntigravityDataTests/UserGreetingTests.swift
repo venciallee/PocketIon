@@ -29,11 +29,11 @@ final class UserGreetingTests: XCTestCase {
         // Greeting copy renders real name when present, or clean nameless fallback
         XCTAssertEqual(
             UserGreetingFormatter.homeHeroGreeting(displayName: "Vencial Lee"),
-            "Welcome back, Vencial."
+            "Welcome back, Vencial"
         )
         XCTAssertEqual(
             UserGreetingFormatter.homeHeroGreeting(displayName: nil),
-            "Welcome back."
+            "Welcome back"
         )
         XCTAssertEqual(
             UserGreetingFormatter.homeHeroSubtitle(),
@@ -41,24 +41,24 @@ final class UserGreetingTests: XCTestCase {
         )
         XCTAssertEqual(
             UserGreetingFormatter.compactBackdropGreeting(displayName: "Vencial Lee"),
-            "Welcome back, Vencial."
+            "Welcome back, Vencial"
         )
         XCTAssertEqual(
             UserGreetingFormatter.compactBackdropGreeting(displayName: nil),
-            "Welcome back."
+            "Welcome back"
         )
         XCTAssertEqual(
             UserGreetingFormatter.addContextBackdropGreeting(displayName: nil),
-            "Welcome back."
+            "Welcome back"
         )
         // Chinese greeting copy renders real name when present, or clean nameless fallback
         XCTAssertEqual(
             UserGreetingFormatter.homeHeroGreeting(displayName: "Vencial Lee", language: .zhHans),
-            "欢迎回来，Vencial。"
+            "欢迎回来，Vencial"
         )
         XCTAssertEqual(
             UserGreetingFormatter.homeHeroGreeting(displayName: nil, language: .zhHans),
-            "欢迎回来。"
+            "欢迎回来"
         )
         XCTAssertEqual(
             UserGreetingFormatter.homeHeroSubtitle(language: .zhHans),
@@ -66,15 +66,15 @@ final class UserGreetingTests: XCTestCase {
         )
         XCTAssertEqual(
             UserGreetingFormatter.compactBackdropGreeting(displayName: "Vencial Lee", language: .zhHans),
-            "欢迎回来，Vencial。"
+            "欢迎回来，Vencial"
         )
         XCTAssertEqual(
             UserGreetingFormatter.compactBackdropGreeting(displayName: nil, language: .zhHans),
-            "欢迎回来。"
+            "欢迎回来"
         )
         XCTAssertEqual(
             UserGreetingFormatter.addContextBackdropGreeting(displayName: nil, language: .zhHans),
-            "欢迎回来。"
+            "欢迎回来"
         )
     }
 
@@ -116,7 +116,7 @@ final class UserGreetingTests: XCTestCase {
         // Fresh live store must NEVER display mock "Alex"
         XCTAssertNil(liveStore.userDisplayName)
         XCTAssertFalse(liveStore.homeHeroGreetingText.contains("Alex"))
-        XCTAssertEqual(liveStore.homeHeroGreetingText, "Welcome back.")
+        XCTAssertEqual(liveStore.homeHeroGreetingText, "Welcome back")
         XCTAssertEqual(liveStore.homeHeroSubtitleText, "Your personal dev agent")
 
         // Refreshing via KMP engine populates real name and persists it
@@ -126,15 +126,15 @@ final class UserGreetingTests: XCTestCase {
         await liveStore.refreshUserProfile()
 
         XCTAssertEqual(liveStore.userDisplayName, "Vencial")
-        XCTAssertEqual(liveStore.homeHeroGreetingText, "Welcome back, Vencial.")
+        XCTAssertEqual(liveStore.homeHeroGreetingText, "Welcome back, Vencial")
         XCTAssertFalse(liveStore.homeHeroGreetingText.contains("Alex"))
 
         // Switching app language updates hero greeting and subtitle immediately
         liveStore.setAppLanguage(.zhHans)
-        XCTAssertEqual(liveStore.homeHeroGreetingText, "欢迎回来，Vencial。")
+        XCTAssertEqual(liveStore.homeHeroGreetingText, "欢迎回来，Vencial")
         XCTAssertEqual(liveStore.homeHeroSubtitleText, "你的个人助理")
         liveStore.setAppLanguage(.english)
-        XCTAssertEqual(liveStore.homeHeroGreetingText, "Welcome back, Vencial.")
+        XCTAssertEqual(liveStore.homeHeroGreetingText, "Welcome back, Vencial")
         XCTAssertEqual(liveStore.homeHeroSubtitleText, "Your personal dev agent")
 
         // Cold-starting a new live store immediately restores the cached real name
@@ -145,18 +145,47 @@ final class UserGreetingTests: XCTestCase {
             preferencesStore: prefs
         )
         XCTAssertEqual(restarted.userDisplayName, "Vencial")
-        XCTAssertEqual(restarted.homeHeroGreetingText, "Welcome back, Vencial.")
+        XCTAssertEqual(restarted.homeHeroGreetingText, "Welcome back, Vencial")
 
         // Disconnect clears cached name cleanly
         await liveStore.disconnectBackendAndClearKeychain()
         XCTAssertNil(liveStore.userDisplayName)
-        XCTAssertEqual(liveStore.homeHeroGreetingText, "Welcome back.")
+        XCTAssertEqual(liveStore.homeHeroGreetingText, "Welcome back")
 
         // ESDD verification store keeps deterministic "Alex" fixture
         let verifyStore = AntigravitySessionStore.makeESDDVerificationStore()
-        XCTAssertEqual(verifyStore.homeHeroGreetingText, "Welcome back, Alex.")
+        XCTAssertEqual(verifyStore.homeHeroGreetingText, "Welcome back, Alex")
         XCTAssertEqual(verifyStore.homeHeroSubtitleText, "Your personal dev agent")
         XCTAssertFalse(verifyStore.isInteractiveDemoMode)
+    }
+
+    /// Without a relay the handshake has no version: it comes with the answer that also has the name.
+    @MainActor
+    func testProfileAnswerAlsoShowsTheVersionOfADirectComputer() async {
+        let store = AntigravitySessionStore.makeLiveStore(
+            secretStore: InMemorySecretStore(),
+            networkMonitor: NoopNetworkReachabilityMonitor(),
+            powerStateProvider: StaticPowerStateProvider(),
+            preferencesStore: InMemoryPreferencesStore()
+        )
+        let host = RemoteHostInstance(
+            instanceId: "direct-127.0.0.1",
+            hostname: "demo-mac",
+            channel: .directHost,
+            endpointURL: URL(string: "http://127.0.0.1:42100")!,
+            isOnline: true
+        )
+        store.activeHost = host
+        store.hosts = [host]
+        store.kmpEngine = StubUserProfileKmpEngine(returnedName: "Alex", version: "v99.1.0-v2", hostKey: host.instanceId)
+        store.hasPairedBackend = true
+        XCTAssertEqual(store.desktopVersionCompatibility.settingsStatus, .checkVersions)
+
+        await store.refreshUserProfile()
+
+        XCTAssertEqual(store.activeHost.version, "v99.1.0-v2")
+        XCTAssertEqual(store.hosts.first?.version, "v99.1.0-v2")
+        XCTAssertEqual(store.desktopVersionCompatibility.settingsStatus, .updateApp)
     }
 
     @MainActor
@@ -232,7 +261,11 @@ final class UserGreetingTests: XCTestCase {
 
 private final class StubUserProfileKmpEngine: AntigravityKmpEnginePort, @unchecked Sendable {
     let returnedName: String?
-    init(returnedName: String?) { self.returnedName = returnedName }
+    private let profiles: [String: HostCapabilityProfile]
+    init(returnedName: String?, version: String? = nil, hostKey: String = "") {
+        self.returnedName = returnedName
+        profiles = version.map { [hostKey: HostCapabilityProfile(hostKey: hostKey, reportedVersion: $0)] } ?? [:]
+    }
 
     var engineName: String { "StubKmp" }
     func connectDirectLan(endpointURLString: String, csrfToken: String, certSHA256: String?, hostName: String, isRestoringSavedSession: Bool) async throws -> BackendHandshakeResult { throw AntigravityRPCError.invalidEndpoint }
@@ -251,4 +284,5 @@ private final class StubUserProfileKmpEngine: AntigravityKmpEnginePort, @uncheck
     func onForeground() async {}
     func disconnectAndClearCredentials() async {}
     func fetchUserDisplayName() async -> String? { returnedName }
+    func allCapabilityProfiles() async -> [String: HostCapabilityProfile] { profiles }
 }

@@ -87,7 +87,7 @@ TEXT = [
     txt('List', f'{BUL}Bucket per client<br>{BUL}Refills each second<br>{BUL}Bursts up to 2×'), txt('Numbered', '1. Add the bucket<br>2. Wire the config<br>3. Run the load test'),
     txt('Tasks', f'{T_("done")}Add the bucket<br>{T_("now")}Run the load test<br>{T_("todo")}Write the docs', 'Done, doing, to do'), txt('Paragraphs', ['The limiter is merged.', 'The load test is next.'], 'A gap of 8 between them'),
     txt('Code, files, paths', f'{C("limiter.go:42")} reads {C("config.yaml")}. Try {C("make test")}.', 'Names only, never a path'),
-    txt('Web links', 'See the rate limit guide, or docs.github.com.', 'Their words. A bare address: the host'), txt('Other links', 'Same as in Retry budget and PR #12. The plan is in Limits.', 'Chat, pull request, Drive: their words'),
+    txt('Web links', 'See the rate limit guide, or docs.github.com.', 'Their words. A bare address: the site'), txt('Other links', 'Same as in Retry budget and PR #12. The plan is in Limits.', 'Chat, pull request, Drive: their words'),
     txt('Keys, short formulas', f'Press {C("⌃C")} to stop. Cost: {C("O(log n)")}.', 'Set like code'), txt('Struck out', 'The limit is <s>2000</s> 1000 per second.', 'Kept: it changes the meaning'),
     txt('Underline, highlight, @', 'Ask @dana before you raise the limit.', 'Plain words'), txt('Quote', '“Keep the old limit for one more week.”', 'In quotation marks'),
     txt('Collapsed section', 'Why not a sliding window', 'Its title only'),

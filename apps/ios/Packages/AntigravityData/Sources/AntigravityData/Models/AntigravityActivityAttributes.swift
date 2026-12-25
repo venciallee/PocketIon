@@ -70,6 +70,8 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
         public var totalSteps: Int?
         public var isCloud: Bool?
         public var hostName: String?
+        /// Lets a running row count up by itself, without an update for every tick.
+        public var startedAt: Date?
         public var finishedAt: Date?
         public var isJustRead: Bool?
         public var shownAt: Date?
@@ -84,6 +86,7 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
             totalSteps: Int? = nil,
             isCloud: Bool? = nil,
             hostName: String? = nil,
+            startedAt: Date? = nil,
             finishedAt: Date? = nil,
             isJustRead: Bool? = nil,
             shownAt: Date? = nil
@@ -97,6 +100,7 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
             self.totalSteps = totalSteps
             self.isCloud = isCloud
             self.hostName = hostName
+            self.startedAt = startedAt
             self.finishedAt = finishedAt
             self.isJustRead = isJustRead
             self.shownAt = shownAt
@@ -113,6 +117,8 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
         public var activeToolAction: String
         public var pendingApprovalCommand: String?
         public var pendingApprovalStepIndex: Int?
+        /// Names the request shown on the card (see `ApprovalRequestReference`) for Allow and Deny to send back.
+        public var pendingApprovalRequestId: String?
         public var elapsedSeconds: Int
         public var additions: Int
         public var deletions: Int
@@ -163,6 +169,8 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
         public var frontTotalSteps: Int?
         /// True when `activeToolAction` is a monospaced command fallback (only when command display is opted in).
         public var activeToolActionIsMonospaced: Bool?
+        /// The answer that is on its way to the computer. Set from the tap until the computer has replied.
+        public var processingAction: UserActionKind?
 
         public init(
             statusRaw: String,
@@ -171,6 +179,7 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
             activeToolAction: String,
             pendingApprovalCommand: String? = nil,
             pendingApprovalStepIndex: Int? = nil,
+            pendingApprovalRequestId: String? = nil,
             elapsedSeconds: Int = 161,
             additions: Int = 128,
             deletions: Int = 14,
@@ -199,7 +208,8 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
             frontPhase: Phase? = nil,
             frontCurrentStepIndex: Int? = nil,
             frontTotalSteps: Int? = nil,
-            activeToolActionIsMonospaced: Bool? = nil
+            activeToolActionIsMonospaced: Bool? = nil,
+            processingAction: UserActionKind? = nil
         ) {
             self.statusRaw = statusRaw
             self.currentStepIndex = currentStepIndex
@@ -207,6 +217,7 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
             self.activeToolAction = activeToolAction
             self.pendingApprovalCommand = pendingApprovalCommand
             self.pendingApprovalStepIndex = pendingApprovalStepIndex
+            self.pendingApprovalRequestId = pendingApprovalRequestId
             self.elapsedSeconds = elapsedSeconds
             self.additions = additions
             self.deletions = deletions
@@ -236,6 +247,7 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
             self.frontCurrentStepIndex = frontCurrentStepIndex
             self.frontTotalSteps = frontTotalSteps
             self.activeToolActionIsMonospaced = activeToolActionIsMonospaced
+            self.processingAction = processingAction
         }
 
         public var phase: Phase {
@@ -602,8 +614,9 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
             if isStale && canRenderStaleForFocus {
                 return isChinese ? "后台未实时同步 · 点击查看" : "Not live in background · Tap to check"
             }
-            if let feedback = actionFeedback?.trimmingCharacters(in: .whitespacesAndNewlines), !feedback.isEmpty {
-                return feedback
+            switch tapStatus(isChinese: isChinese) {
+            case .sending(let label), .failed(let label), .confirmed(let label): return label
+            case nil: break
             }
             switch phase {
             case .waitingApproval:
@@ -640,6 +653,7 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
             let currentWaiting = effectiveWaitingCount
             let currentRunning = effectiveRunningCount
             next.actionFeedbackIsError = !rpcSucceeded
+            next.processingAction = nil
 
             switch action {
             case .approve:
@@ -649,13 +663,14 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
                 next.runningTaskCount = nextRunning
                 next.pendingApprovalCommand = nil
                 next.pendingApprovalStepIndex = nil
+                next.pendingApprovalRequestId = nil
                 next.hasPendingCommandApproval = false
                 next.isJustAllowed = rpcSucceeded
                 next.isJustRead = false
                 next.statusRaw = "CORTEX_STEP_STATUS_IN_PROGRESS"
                 next.startedAt = next.startedAt ?? now
                 let label = rpcSucceeded
-                    ? (isChinese ? "已允许" : "Allowed")
+                    ? action.confirmationLabel(isChinese: isChinese)
                     : (isChinese ? "已排队确认 · 打开 App 同步" : "Approval queued · Open app to sync")
                 next.actionFeedback = label
                 next.activeToolAction = label
@@ -665,6 +680,7 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
                 next.waitingTaskCount = remainingWaiting
                 next.pendingApprovalCommand = nil
                 next.pendingApprovalStepIndex = nil
+                next.pendingApprovalRequestId = nil
                 next.hasPendingCommandApproval = false
                 next.isJustAllowed = false
                 next.isJustRead = false
@@ -675,7 +691,7 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
                     next.startedAt = nil
                 }
                 let label = rpcSucceeded
-                    ? (isChinese ? "已拒绝" : "Denied")
+                    ? action.confirmationLabel(isChinese: isChinese)
                     : (isChinese ? "已排队拒绝 · 打开 App 同步" : "Deny queued · Open app to sync")
                 next.actionFeedback = label
                 next.activeToolAction = label
@@ -685,6 +701,7 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
                 next.runningTaskCount = remainingRunning
                 next.pendingApprovalCommand = nil
                 next.pendingApprovalStepIndex = nil
+                next.pendingApprovalRequestId = nil
                 next.hasPendingCommandApproval = false
                 next.isJustAllowed = false
                 next.isJustRead = false
@@ -693,7 +710,7 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
                     next.startedAt = nil
                 }
                 let label = rpcSucceeded
-                    ? (isChinese ? "已停止" : "Stopped")
+                    ? action.confirmationLabel(isChinese: isChinese)
                     : (isChinese ? "已排队停止 · 打开 App 同步" : "Stop queued · Open app to sync")
                 next.actionFeedback = label
                 next.activeToolAction = label
@@ -701,7 +718,7 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
             case .markRead:
                 next.isJustRead = true
                 next.isJustAllowed = false
-                next.actionFeedback = isChinese ? "已读" : "Read"
+                next.actionFeedback = action.confirmationLabel(isChinese: isChinese)
                 next.actionFeedbackIsError = false
 
             case .next:
@@ -711,9 +728,45 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
         }
 
         public var formattedElapsed: String {
-            let mins = max(0, elapsedSeconds) / 60
-            let secs = max(0, elapsedSeconds) % 60
-            return String(format: "%d:%02d", mins, secs)
+            Self.clockLabel(seconds: elapsedSeconds)
+        }
+
+        private static func clockLabel(seconds: Int) -> String {
+            String(format: "%d:%02d", max(0, seconds) / 60, max(0, seconds) % 60)
+        }
+
+        /// Sets the clocks that count up by themselves to the time they show at `now`. A paused card draws
+        /// them as text, and they would jump back to the time of the last update.
+        public func stoppingClocks(at now: Date) -> ContentState {
+            func seconds(since start: Date) -> Int { max(1, Int(now.timeIntervalSince(start))) }
+            var copy = self
+            if let startedAt { copy.elapsedSeconds = seconds(since: startedAt) }
+            copy.topAgents = copy.topAgents?.map { item in
+                guard item.phase == .running, let startedAt = item.startedAt else { return item }
+                var row = item
+                row.trailingLabel = Self.clockLabel(seconds: seconds(since: startedAt))
+                return row
+            }
+            return copy
+        }
+
+        /// Whether both states look the same on screen, so that an unchanged poll sends no update. Clocks
+        /// that count up by themselves are left out; one that is drawn as text still needs its updates.
+        public func semanticBroadcastEquals(_ other: ContentState) -> Bool {
+            withoutRunningClocks == other.withoutRunningClocks
+        }
+
+        private var withoutRunningClocks: ContentState {
+            var copy = self
+            copy.shownAt = nil
+            if copy.startedAt != nil { copy.elapsedSeconds = 0 }
+            copy.topAgents = copy.topAgents?.map { item in
+                var row = item
+                row.shownAt = nil
+                if row.phase == .running, row.startedAt != nil { row.trailingLabel = "" }
+                return row
+            }
+            return copy
         }
 
         /// Ensures the serialized JSON payload stays strictly under ActivityKit's 4 KB limit.
@@ -748,7 +801,7 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
 
             // Second pass: drop optional command & trim multi-agent list progressively.
             trimmed.pendingApprovalCommand = nil
-            trimmed.actionFeedback = nil
+            if trimmed.actionFeedbackIsError != true { trimmed.actionFeedback = nil }
             if var agents = trimmed.topAgents {
                 while agents.count > 0 {
                     agents.removeLast()

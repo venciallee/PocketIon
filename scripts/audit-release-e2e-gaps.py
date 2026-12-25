@@ -134,9 +134,11 @@ def detect_default_base_ref(repo_root: Path, head_ref: str = "HEAD") -> tuple[st
 
 def inventory_existing_e2e_tests(repo_root: Path) -> dict[str, list[str]]:
     ios_tests: list[str] = []
-    ios_file = repo_root / "tests" / "ios-ui" / "AntigravityInteractiveUITests.swift"
-    if ios_file.is_file():
-        ios_tests = re.findall(r"func\s+(test\w+)\s*\(\)", ios_file.read_text(encoding="utf-8", errors="ignore"))
+    for name in ("AntigravityInteractiveUITests.swift", "AntigravityMediaEmbedUITests.swift"):
+        ios_file = repo_root / "tests" / "ios-ui" / name
+        if ios_file.is_file():
+            text = ios_file.read_text(encoding="utf-8", errors="ignore")
+            ios_tests.extend(re.findall(r"func\s+(test\w+)\s*\(\)", text))
 
     watch_tests: list[str] = []
     watch_file = repo_root / "tests" / "watchos-ui" / "PocketIonWatchUITests.swift"

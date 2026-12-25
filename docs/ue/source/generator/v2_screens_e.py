@@ -3,7 +3,9 @@ from v2_dsl import *
 import v2_ios as I
 import v2_android as A
 from v2_screens_b import head, bub, P, stream
-from v2_screens_d import idle_comp
+from v2_screens_d import idle_comp, rich
+import v2_chat_render as R
+from v2_chat_kit import Chat
 
 OUT_NAMES = []
 
@@ -52,40 +54,16 @@ def page_with(items, plat, kind=None):
 
 
 # ================================================================== 1 · callouts, math, footnotes
-def callout(kind, glyph, color, text, plat):
-    return f'<div style="border-radius: {14 if plat == "ios" else 12}px; background: {rgba(color, 0.09)}; border-left: 3px solid {color}; padding: 9px 12px; display: flex; gap: 9px; font-size: 13.5px; line-height: 1.45"><span style="color: {color}; flex: none; padding-top: 2px">{fi(glyph, 15, color)}</span><span><b style="color: {color}">{kind}</b> · {text}</span></div>'
-
-
 def rich_callouts(plat):
-    math = C(plat, f'<div style="text-align: center; font-family: \'Times New Roman\', serif; font-size: 19px; font-style: italic; padding: 6px 0">tokens(t) = min(<span style="font-style: normal">B</span>, tokens<sub>0</sub> + r · Δt)</div><span style="font-size: 11.5px; color: {SEC}; text-align: right">LaTeX · scroll if wider</span>')
-    foot = f'<div style="border-top: 1px solid {t["hair"]}; padding-top: 8px; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: {SEC}; line-height: 1.45"><span><sup style="color: {BLt}">1</sup> vegeta report, staging, 2000 rps × 30 s.</span><span><sup style="color: {BLt}">2</sup> Redis 7.2 cluster, 3 shards.</span></div>'
-    items = [bub('How does the bucket refill?', plat),
-             P(f'Each tenant’s bucket refills continuously<sup style="color: {BLt}">1</sup>:', plat), math,
-             callout('Note', 'info', BL, 'Burst is the bucket size, not a rate.', plat),
-             callout('Tip', 'sparkle', EM, 'Start burst at 20% of the per-second rate.', plat),
-             callout('Important', 'doc', VI, 'Limits reload without a restart.', plat),
-             callout('Warning', 'warn', AM, 'Redis must be reachable from every pod<sup>2</sup>.', plat),
-             callout('Caution', 'xmark', CO, 'Setting rate to 0 blocks the tenant.', plat), foot]
-    return page_with(items, plat)
+    return rich(plat, R.s_callouts)
 
 
 B({'id': 'rich-callouts', 'name': 'Callouts · math · footnotes', 'custom': rich_callouts})
 
 
 # ================================================================== 2 · images, carousel, plugin card, details
-def shot(w, h, label, tint='#E9EDF5'):
-    bars = ''.join(f'<span style="flex: 1; height: {v}%; border-radius: 2px 2px 0 0; background: {"#255CE6" if i == 4 else "#B8C6E8"}"></span>' for i, v in enumerate([30, 52, 70, 60, 92, 48, 34]))
-    return f'<div style="width: {w}px; height: {h}px; border-radius: 12px; background: {tint}; padding: 10px; box-sizing: border-box; display: flex; flex-direction: column; gap: 6px; flex: none; color: #0C0D10"><b style="font-size: 11px">{label}</b><div style="flex: 1; display: flex; align-items: flex-end; gap: 4px">{bars}</div></div>'
-
-
 def rich_media(plat):
-    img = C(plat, shot(330 if plat == 'ios' else 350, 150, 'p99 by tenant') + f'<span style="font-size: 12px; color: {SEC}">load-test-p99.png · tap to zoom</span>', pad='8px')
-    loading = C(plat, f'<div style="height: 70px; border-radius: 12px; background: {t["well"]}; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 13px; color: {SEC}">{arc(th, 14)}Loading flamegraph.png…</div>', pad='8px')
-    carousel = C(plat, f'<div style="display: flex; justify-content: space-between; font-size: 12.5px; color: {SEC}"><span style="font-weight: 600; color: {INK}">Carousel · 3</span><span>2 / 3</span></div><div style="display: flex; gap: 8px; overflow: hidden">{shot(150, 96, "Before", "#F5E3E1")}{shot(150, 96, "After", "#E1F2E9")}{shot(150, 96, "Diff", "#E9EDF5")}</div><div style="display: flex; justify-content: center; gap: 5px">{dot(t["muted"], 6)}{dot(INK, 6)}{dot(t["muted"], 6)}</div>')
-    plugin = C(plat, row(lead(('badge', 'cyan', 'puzzle'), plat), 'Metrics', 'Plugin · Connect in Antigravity Plugins', f'<span style="height: 28px; padding: 0 10px; border-radius: 14px; background: rgba(255,255,255,0.08); font-size: 12.5px; font-weight: 600; display: flex; align-items: center">Open</span>'))
-    details = C(plat, f'<div style="display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600">{chev("d")}<span style="flex: 1">Why not in-memory?</span></div><p style="margin: 0 0 0 22px; font-size: 13.5px; line-height: 1.45; color: {BODY}">Six pods each keep their own bucket, so a tenant could burst 6× the limit.</p>')
-    items = [bub('Show me before and after.', plat), img, loading, carousel, plugin, details]
-    return page_with(items, plat)
+    return rich(plat, R.s_media)
 
 
 B({'id': 'rich-media', 'name': 'Images · carousel · plugin · details', 'custom': rich_media})
@@ -93,16 +71,21 @@ B({'id': 'rich-media', 'name': 'Images · carousel · plugin · details', 'custo
 
 # ================================================================== 3 · file embeds: PDF, video, audio, long code
 def rich_embeds(plat):
-    pdf = C(plat, row(fi('doc', 18, CO), 'rfc-rate-limits.pdf', '12 pages · 1.4 MB', f'<span style="font-size: 12.5px; font-weight: 600; color: {INK}">Open Preview</span>')
-            + f'<div style="display: flex; gap: 6px">{"".join(f"<span style=\"width: 52px; height: 60px; border-radius: 6px; background: #F7F8FA; flex: none; padding: 8px 6px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px\">{chr(10).join(f'<span style=\"height: 3px; border-radius: 2px; background: #C9CCD2; width: {w}%\"></span>' for w in (80, 95, 70, 90))}</span>" for _ in range(4))}</div>', pad='12px')
-    video = C(plat, f'<div style="position: relative; height: 120px; border-radius: 12px; background: linear-gradient(135deg, #1A2033, #0B0C10); display: flex; align-items: center; justify-content: center"><span style="width: 46px; height: 46px; border-radius: 23px; {glass(th, True)}; display: flex; align-items: center; justify-content: center">{fi("play", 20, INK)}</span><span style="position: absolute; left: 10px; bottom: 8px; {MONO}; font-size: 11.5px">0:00 / 0:42</span><span style="position: absolute; right: 10px; bottom: 8px; font-size: 11.5px; color: {SEC}">browser-recording.webm</span></div>', pad='8px')
-    audio = C(plat, f'<div style="display: flex; align-items: center; gap: 10px"><span style="width: 36px; height: 36px; border-radius: 18px; background: {t["cta_bg"]}; display: flex; align-items: center; justify-content: center; flex: none">{fi("play", 16, t["cta_fg"])}</span><div style="flex: 1; display: flex; align-items: center; gap: 2px; height: 26px">{"".join(f"<span style=\"flex: 1; height: {h}px; border-radius: 1px; background: {INK if i < 14 else t['muted']}\"></span>" for i, h in enumerate([6,10,16,22,14,8,18,24,12,6,10,20,16,8,12,18,10,6,14,20,12,8,6,10]))}</div><span style="{MONO}; font-size: 11.5px; color: {SEC}">0:12</span></div><span style="font-size: 12px; color: {SEC}">standup-notes.m4a</span>')
-    code = C(plat, f'''<div style="display: flex; align-items: center; gap: 8px; font-size: 12.5px">{lang('go', 14, th)}<span style="flex: 1; {MONO}">internal/middleware/ratelimit.go</span><span style="color: {SEC}; white-space: nowrap">Copy path</span></div>
-      <pre style="margin: 0; {MONO}; font-size: 11.5px; line-height: 1.5; color: {BODY}; background: {t['code']}; border-radius: 10px; padding: 8px 10px">package middleware
+    return rich(plat, R.s_embeds)
 
-import "net/http"</pre><div style="display: flex; justify-content: space-between; font-size: 12px; color: {SEC}"><span>Showing 1–120 of 1,840 lines</span><span style="font-weight: 600; color: {INK}">Load more (+2 MB)</span></div>''')
-    items = [pdf, video, audio, code]
-    return page_with(items, plat)
+
+def rich_table(plat):
+    return rich(plat, R.s_table)
+
+
+B({'id': 'rich-table', 'name': 'A table with many columns', 'custom': rich_table})
+
+
+def table_full(plat):
+    return R.full_table(Chat(th, plat))
+
+
+B({'id': 'table-full', 'name': 'Table · full screen', 'custom': table_full})
 
 
 B({'id': 'rich-embeds', 'name': 'PDF · video · audio · file preview', 'custom': rich_embeds})
@@ -122,7 +105,7 @@ def steps_tools(plat):
         PR.row(th, 'Queried p99 latency for the last hour · metrics', PR.chev(th, 'r')),
         PR.row(th, 'Ran the Verify workflow · 4 phases', PR.chev(th, 'r')),
         PR.row(th, '3 agents split the work · 3 done', PR.chev(th, 'r')),
-        PR.row(th, 'Read redis.io · Rate limiting with Redis', PR.chev(th, 'x')))
+        PR.row(th, 'Read docs.example.dev · Rate limiting', PR.chev(th, 'x')))
     head_ = PR.summary(th, 'done', '8 earlier steps', '', open_=True)
     block = f'<div style="display: flex; flex-direction: column; gap: 2px">{head_}{rows}</div>'
     live = PR.live(th, 'Load testing /transfers at 2000 rps…', clock='2m 41s')
@@ -139,7 +122,7 @@ def steps_plan(plat):
     steps = [('done', 'Read router and middleware'), ('done', 'Add token bucket + Redis store'), ('done', 'Wire into POST /transfers'), ('done', 'Table-driven tests with -race'),
              ('run', 'Load test at 2000 rps'), ('todo', 'Write PR description'), ('todo', 'Open PR')]
     mark_ = {'done': ic('check', 14, EM, 2.8), 'run': arc(th, 13), 'todo': f'<span style="width: 10px; height: 10px; border-radius: 5px; border: 1.5px solid {t["muted"]}"></span>'}
-    # Progress lives only in the status strip; the plan card is the list itself (no second bar / count).
+    # Progress lives only in the status strip; the plan is the list itself, under the opened line (no second bar / count).
     import v2_process as PR
     PR.PLAT = 'and' if plat == 'and' else 'ios'
     plan = PR.plan(th, steps, href=f'v2-{"ios" if plat == "ios" else "and"}-artifacts.dc.html')
@@ -147,9 +130,9 @@ def steps_plan(plat):
     # v3: workflows, subagents and swarms are steps like any other — one grey sentence in the step list,
     # never a card of their own. The running one is the live line.
     PR.PLAT = 'and' if plat == 'and' else 'ios'
-    live = PR.live(th, 'Load testing in a subagent…', clock='2m 41s')
+    live = PR.live(th, 'Load testing in a subagent…', clock='2m 41s', under=plan)
     PR.PLAT = 'ios'
-    items = [P('Load test is next. Here’s the plan:', plat), plan, live]
+    items = [P('Load test is next.', plat), live]
     return page_with(items, plat, 'running')
 
 
@@ -175,7 +158,7 @@ def steps_asks(plat):
     """Several asks waiting: one panel at a time, with "1 of 3". After an answer the next one slides in.
     The same panel for every kind of ask (command, browser action, URL, tool). Answered asks leave one grey line."""
     import v2_approval as AP
-    panel = AP.panel(th, plat, 'Allow fetching this URL?', ['https://raw.githubusercontent.com/acme/ledger-config/main/limits.yaml'], count='1 of 3')
+    panel = AP.panel(th, plat, 'Allow fetching this URL?', ['https://files.ledger.example/config/main/limits.yaml'], count='1 of 3')
     items = [bub('Check the shared limits file, then set up a p99 alert.', plat), _line(plat, 'You allowed vegeta attack -rate=2000/s'),
              P('Next I’ll read the shared limits file and add the alert.', plat)]
     if plat == 'ios':

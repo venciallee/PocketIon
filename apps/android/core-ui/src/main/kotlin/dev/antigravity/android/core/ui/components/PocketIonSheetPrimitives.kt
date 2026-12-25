@@ -56,18 +56,25 @@ fun PocketIonSheetHeader(
     closeTestTag: String? = null,
     closeContentDescription: String = tr("Close", "关闭"),
     trailingContent: (@Composable RowScope.() -> Unit)? = null,
+    /** Puts the title and the close glyph on the same lines as the cards below. */
+    alignToContentEdge: Boolean = false,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val spacing = style.spacing
+    val closeGlyphInset = (style.metrics.minTouchTarget - style.iconSizes.composer) / 2
 
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = style.metrics.minTouchTarget)
-            .padding(start = spacing.s12, end = spacing.s4),
+            .then(
+                if (alignToContentEdge) {
+                    Modifier.defaultMinSize(minHeight = style.metrics.minTouchTarget)
+                } else {
+                    Modifier.padding(start = spacing.s12)
+                },
+            ),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(spacing.s4),
     ) {
         Column(
             modifier = Modifier
@@ -111,15 +118,41 @@ fun PocketIonSheetHeader(
                 contentDescription = closeContentDescription,
                 onClick = onClose,
                 iconSize = style.iconSizes.composer,
-                modifier = if (closeTestTag != null) Modifier.testTag(closeTestTag) else Modifier,
+                modifier = Modifier
+                    .then(if (alignToContentEdge) Modifier.overhangEnd(closeGlyphInset) else Modifier)
+                    .then(if (closeTestTag != null) Modifier.testTag(closeTestTag) else Modifier),
             )
         }
     }
 }
 
+/** The small title above a group of rows or a field on a sheet or a settings page. */
+@Composable
+fun PocketIonGroupCaption(
+    text: String,
+    modifier: Modifier = Modifier,
+    trailingContent: (@Composable RowScope.() -> Unit)? = null,
+) {
+    val style = LocalPocketIonStyle.current
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = style.spacing.s16),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = text,
+            style = style.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = style.colors.inkSecondary,
+            modifier = Modifier.weight(1f),
+        )
+        trailingContent?.invoke(this)
+    }
+}
+
 /**
  * Full PocketIon v2 modal bottom sheet primitive built on [AntigravityMaterialSheetContainer]
- * (`shadowElevation = 0.dp`, single-source `28dp` top corners, `36×4dp` drag handle, hairline rim,
+ * (`shadowElevation = 0.dp`, single-source `28dp` top corners, `32×4dp` drag handle, hairline rim,
  * Board 153 spring/scrim motion, and standardized [PocketIonSheetHeader]).
  *
  * Feature screens should prefer this wrapper over hand-rolling sheet headers, padding, or scrims.
@@ -148,6 +181,7 @@ fun PocketIonModalSheet(
     animated: Boolean = true,
     backdrop: (@Composable BoxScope.() -> Unit)? = null,
     headerTrailingContent: (@Composable RowScope.() -> Unit)? = null,
+    alignHeaderToContentEdge: Boolean = false,
     footer: (@Composable ColumnScope.() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -182,6 +216,7 @@ fun PocketIonModalSheet(
                 onClose = onDismiss,
                 closeTestTag = closeTestTag,
                 trailingContent = headerTrailingContent,
+                alignToContentEdge = alignHeaderToContentEdge,
             )
 
             content()
@@ -211,7 +246,7 @@ fun PocketIonFloatingMenu(
     AntigravityMaterialElevatedPopupSurface(
         modifier = modifier,
         cornerRadius = cornerRadius,
-        containerColor = colors.surfacePopover,
+        containerColor = colors.surfaceMenu,
     ) {
         Column(
             modifier = Modifier

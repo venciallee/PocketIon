@@ -131,6 +131,173 @@ final class AutomationSearchAndCloud403Tests: XCTestCase {
         XCTAssertEqual(page.summaries[0].workspaceUri, "")
     }
 
+    func testDirectCloudListConversationsFiltersSubagentsAndHiddenInternalAndRollsUpActiveChild() {
+        let parentFullId = "v1/default/jetski_remote_agents_3p_devbox/11111111-aaaa-bbbb-cccc-000000000001"
+        let parentBareId = "11111111-aaaa-bbbb-cccc-000000000001"
+        let idleParentId = "v1/default/jetski_remote_agents_3p_devbox/22222222-aaaa-bbbb-cccc-000000000002"
+        let bgTaskConvId = "v1/default/jetski_remote_agents_3p_devbox/33333333-aaaa-bbbb-cccc-000000000003"
+
+        // 1. Running child subagent arrives BEFORE its parent, referencing bare parent UUID
+        var runningSubagent = Data()
+        runningSubagent.append(pbStr(1, "Subagent"))
+        runningSubagent.append(pbVarint(2, 4))
+        runningSubagent.append(pbStr(4, "v1/default/jetski_remote_agents_3p_devbox/sub-active-1"))
+        runningSubagent.append(pbVarint(5, 2)) // RUNNING
+        runningSubagent.append(pbLen(17, pbStr(5, parentBareId) + pbLen(8, pbStr(1, "research") + pbStr(2, "MCP Events Code Researcher"))))
+
+        // 2. Completed subagent of idleParentId must be hidden and MUST NOT mark idleParentId running
+        var finishedSubagent = Data()
+        finishedSubagent.append(pbStr(1, "MCP Apps Code Researcher"))
+        finishedSubagent.append(pbVarint(2, 12))
+        finishedSubagent.append(pbStr(4, "v1/default/jetski_remote_agents_3p_devbox/sub-done-2"))
+        finishedSubagent.append(pbVarint(5, 1))
+        finishedSubagent.append(pbLen(17, pbStr(5, idleParentId)))
+
+        // 3. Subagent with only subagent_spec (no parent_conversation_id)
+        var specOnlySubagent = Data()
+        specOnlySubagent.append(pbStr(1, "Skills Researcher"))
+        specOnlySubagent.append(pbVarint(2, 3))
+        specOnlySubagent.append(pbStr(4, "v1/default/jetski_remote_agents_3p_devbox/sub-spec-3"))
+        specOnlySubagent.append(pbVarint(5, 1))
+        specOnlySubagent.append(pbLen(17, pbLen(8, pbStr(1, "research"))))
+
+        // 4. Subagent flagged only via CortexTrajectorySource.SUBAGENT (16)
+        var sourceOnlySubagent = Data()
+        sourceOnlySubagent.append(pbStr(1, "Source Subagent"))
+        sourceOnlySubagent.append(pbVarint(2, 2))
+        sourceOnlySubagent.append(pbStr(4, "v1/default/jetski_remote_agents_3p_devbox/sub-src-4"))
+        sourceOnlySubagent.append(pbVarint(5, 1))
+        sourceOnlySubagent.append(pbVarint(20, 16))
+
+        // 5. Hidden internal via trajectory_metadata.source_metadata.hide_from_conversation_list = true
+        var hiddenSourceMeta = Data()
+        hiddenSourceMeta.append(pbStr(1, "Hidden Tool Task"))
+        hiddenSourceMeta.append(pbVarint(2, 2))
+        hiddenSourceMeta.append(pbStr(4, "v1/default/jetski_remote_agents_3p_devbox/hidden-5"))
+        hiddenSourceMeta.append(pbVarint(5, 1))
+        hiddenSourceMeta.append(pbLen(17, pbLen(12, pbVarint(3, 1))))
+
+        // 6. Battle-mode fork (trajectory_metadata.is_battle_mode_fork = true)
+        var battleFork = Data()
+        battleFork.append(pbStr(1, "Battle Fork"))
+        battleFork.append(pbVarint(2, 2))
+        battleFork.append(pbStr(4, "v1/default/jetski_remote_agents_3p_devbox/battle-6"))
+        battleFork.append(pbVarint(5, 1))
+        battleFork.append(pbLen(17, pbVarint(16, 1)))
+
+        // 7. Side question (22) and commit-message generation (23)
+        var sideQuestion = Data()
+        sideQuestion.append(pbStr(1, "Side Question"))
+        sideQuestion.append(pbVarint(2, 2))
+        sideQuestion.append(pbStr(4, "v1/default/jetski_remote_agents_3p_devbox/side-7"))
+        sideQuestion.append(pbVarint(5, 1))
+        sideQuestion.append(pbVarint(22, 22))
+
+        var commitGen = Data()
+        commitGen.append(pbStr(1, "Commit Msg"))
+        commitGen.append(pbVarint(2, 1))
+        commitGen.append(pbStr(4, "v1/default/jetski_remote_agents_3p_devbox/commit-8"))
+        commitGen.append(pbVarint(5, 1))
+        commitGen.append(pbVarint(22, 23))
+
+        // 8. Visible parent conversations
+        var activeParent = Data()
+        activeParent.append(pbStr(1, "Research MCP Progress"))
+        activeParent.append(pbVarint(2, 9))
+        activeParent.append(pbStr(4, parentFullId))
+        activeParent.append(pbVarint(5, 1))
+        activeParent.append(pbLen(15, pbVarint(8, 1)))
+
+        var idleParent = Data()
+        idleParent.append(pbStr(1, "Finished Research"))
+        idleParent.append(pbVarint(2, 8))
+        idleParent.append(pbStr(4, idleParentId))
+        idleParent.append(pbVarint(5, 1))
+
+        var bgTaskConv = Data()
+        bgTaskConv.append(pbStr(1, "Background Worker"))
+        bgTaskConv.append(pbVarint(2, 6))
+        bgTaskConv.append(pbStr(4, bgTaskConvId))
+        bgTaskConv.append(pbVarint(5, 1))
+        bgTaskConv.append(pbVarint(21, 1))
+        bgTaskConv.append(pbVarint(29, 2))
+
+        var listResp = Data()
+        for entry in [
+            runningSubagent,
+            finishedSubagent,
+            specOnlySubagent,
+            sourceOnlySubagent,
+            hiddenSourceMeta,
+            battleFork,
+            sideQuestion,
+            commitGen,
+            activeParent,
+            idleParent,
+            bgTaskConv
+        ] {
+            listResp.append(pbLen(1, entry))
+        }
+
+        let page = DirectOnePlatformCodec.decodeListConversationsResponse(listResp)
+        XCTAssertEqual(
+            page.summaries.map(\.cascadeId),
+            [parentFullId, idleParentId, bgTaskConvId],
+            "All subagent, battle-fork, hidden source_metadata, side-question, and commit-message entries must be excluded"
+        )
+
+        let decodedActiveParent = page.summaries[0]
+        XCTAssertTrue(decodedActiveParent.hasRunningSubagents, "Active child subagent must roll up onto matching parent")
+        XCTAssertFalse(decodedActiveParent.isUnread, "Running subagent rollup must suppress unread badge")
+        XCTAssertTrue(decodedActiveParent.hasAuthoritativeActivityState)
+
+        let decodedIdleParent = page.summaries[1]
+        XCTAssertFalse(decodedIdleParent.hasRunningSubagents, "Finished child subagent must not mark parent running")
+
+        let decodedBg = page.summaries[2]
+        XCTAssertTrue(decodedBg.notFullyIdle)
+        XCTAssertEqual(decodedBg.backgroundTaskCount, 2)
+        XCTAssertTrue(decodedBg.isBackgroundWorking)
+        XCTAssertFalse(decodedBg.isUnread)
+        XCTAssertTrue(decodedBg.hasAuthoritativeActivityState)
+
+        // JSON decoder parity: subagentSpec, SUBAGENT source, and nested trajectoryMetadata.sourceMetadata.hideFromConversationList
+        XCTAssertNil(
+            AntigravityRPCClient.decodeTrajectorySummaryEntry(
+                cascadeId: "json-subagent-spec",
+                value: .object([
+                    "summary": .string("Subagent"),
+                    "stepCount": .int(2),
+                    "trajectoryMetadata": .object([
+                        "subagentSpec": .object(["role": .string("Code Researcher")])
+                    ])
+                ])
+            )
+        )
+        XCTAssertNil(
+            AntigravityRPCClient.decodeTrajectorySummaryEntry(
+                cascadeId: "json-subagent-source",
+                value: .object([
+                    "summary": .string("Subagent"),
+                    "stepCount": .int(2),
+                    "source": .string("CORTEX_TRAJECTORY_SOURCE_SUBAGENT")
+                ])
+            )
+        )
+        XCTAssertNil(
+            AntigravityRPCClient.decodeTrajectorySummaryEntry(
+                cascadeId: "json-nested-hide",
+                value: .object([
+                    "summary": .string("Hidden"),
+                    "stepCount": .int(2),
+                    "trajectoryMetadata": .object([
+                        "sourceMetadata": .object(["hideFromConversationList": .bool(true)])
+                    ])
+                ])
+            )
+        )
+    }
+
     // MARK: - 2. Poisoned Local Cache Self-Healing & Local Project Resolution
 
     @MainActor
@@ -1477,14 +1644,17 @@ final class AutomationSearchAndCloud403Tests: XCTestCase {
         XCTAssertEqual(afterCreate.create, 1, "ManageSidecar CREATE must execute once")
         XCTAssertEqual(afterCreate.enable, 0, "Must skip redundant ManageSidecar ENABLE when CREATE confirms enabled")
 
-        // Let background post-create silent refresh settle before measuring Run Now RPC counts.
-        try? await Task.sleep(nanoseconds: 120_000_000)
+        // Let the background post-create silent refresh finish before measuring Run Now RPC counts.
+        for _ in 0..<400 where store.lastAutomationsSyncAt == nil {
+            try? await Task.sleep(nanoseconds: 25_000_000)
+        }
+        XCTAssertNotNil(store.lastAutomationsSyncAt, "The post-create silent refresh must finish")
         let beforeRun = counter.snapshot()
 
         // 3. Run Now must fire ManageSidecar(RUN_NOW) and detect the new run via single-sidecar GetSidecarEvents
         //    without running a full GetSidecars or ListTriggers sweep.
         store.triggerAutomationNow("water-reminder-1")
-        for _ in 0..<40 {
+        for _ in 0..<400 {
             if store.automations.first(where: { $0.id == "water-reminder-1" })?.lastRunCascadeId == "cas-water-run-1" {
                 break
             }

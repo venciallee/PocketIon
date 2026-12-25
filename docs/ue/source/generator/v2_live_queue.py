@@ -25,10 +25,10 @@ CI = dict(t='Fix flaky CI retry', w='pocketion', h='MacBook Pro')
 
 # ---------------------------------------------------------------- the mark
 def mark_(kind, size):
-    if kind == 'unread': return ring(size, 1, QUIET, TRK, prompt_color=SILVER, dot_color=BLU)
+    if kind == 'unread': return ring(size, 1, SILVER, TRK, dot_color=EMR)
     if kind == 'needs': return ring(size, .6, SILVER, TRK, dot_color=AMB)
     if kind == 'failed': return ring(size, .6, SILVER, TRK, dot_color=COR)
-    if kind == 'done': return ring(size, 1, EMR, TRK, prompt_color=SILVER)
+    if kind == 'done': return ring(size, 1, SILVER, TRK)
     if kind == 'stale': return ring(size, .6, SEC, TRK)
     return ring(size, .6, SILVER, TRK)
 
@@ -38,7 +38,7 @@ def trail(kind, text=''):
     if kind == 'needs': return f'<span style="width: 24px; height: 24px; border-radius: 12px; background: rgba(242,184,102,0.18); display: flex; align-items: center; justify-content: center">{fi("terminal", 14, AMB)}</span>'
     if kind == 'done': return ic('check', 18, EMR, 3)
     if kind == 'failed': return dot(COR, 8)
-    c = {'unread': BLU, 'stale': SEC}.get(kind, INK)
+    c = {'unread': EMR, 'stale': SEC}.get(kind, INK)
     return f'<span style="{MONO}; font-size: 14px; font-weight: 600; color: {c}">{text}</span>'
 
 
@@ -111,7 +111,7 @@ def bottom(kind, z=False, solo=False, cmd=False):
         return col(8, words_(CI), row(stat(tr('Failed', '运行失败', z), '#F48A81', tr('5m', '5 分钟', z)), pbtn(tr('Mark read', '标为已读', z), True, 'check')))
     if kind == 'stale':
         return col(8, words_(DARK_), row(stat(tr('Not live', '未实时同步', z), BODY, tr('4 of 7, 9m ago', '9 分钟前 4/7', z))))
-    return col(8, words_(CI), row(stat(tr('New reply', '新回复', z), BLU, tr('5m', '5 分钟', z)), pbtn(tr('Mark read', '标为已读', z), True, 'check')))
+    return col(8, words_(CI), row(stat(tr('New reply', '新回复', z), EMR, tr('5m', '5 分钟', z)), pbtn(tr('Mark read', '标为已读', z), True, 'check')))
 
 
 MK = {'needs': 'needs', 'running': 'running', 'unread': 'unread', 'read': 'done', 'failed': 'failed', 'stale': 'stale'}
@@ -134,7 +134,7 @@ LOCK = 'background: rgba(24,25,27,0.92); box-shadow: 0 0 0 1px rgba(255,255,255,
 
 def lock_one(kind='unread', z=False):
     age = tr('5m', '5 分钟', z)
-    row = {'unread': f'<div style="display: flex; align-items: center; gap: 8px">{stat(tr("New reply", "新回复", z), BLU)}{pbtn(tr("Mark read", "标为已读", z), True, "check", 34)}</div>',
+    row = {'unread': f'<div style="display: flex; align-items: center; gap: 8px">{stat(tr("New reply", "新回复", z), EMR)}{pbtn(tr("Mark read", "标为已读", z), True, "check", 34)}</div>',
            'read': f'<div style="display: flex; align-items: center; gap: 7px; height: 34px; font-size: 13px; font-weight: 600; color: {EMR}">{ic("check", 13, EMR, 3.2)}{tr("Read", "已读", z)}</div>'}[kind]
     return (f'<div class="lock" style="width: 371px; border-radius: 24px; {LOCK}; padding: 14px; box-sizing: border-box; display: flex; flex-direction: column; gap: 10px; color: {INK}"><div style="display: flex; align-items: center; gap: 10px">{mark_("unread" if kind == "unread" else "done", 32)}'
             f'<span style="flex: 1; min-width: 0">{words_(CI, 15, 12)}</span><span style="font-size: 13px; color: {SEC}; {TAB}">{age}</span></div>{row}</div>')
@@ -157,7 +157,7 @@ def lock_many(z=False, rows=3, read=False):
 
 
 # ---------------------------------------------------------------- Android: system templates only
-AF = 'font-family: Inter, Roboto, system-ui, sans-serif'
+AF = 'font-family: Roboto, Inter, system-ui, sans-serif'
 
 
 def chip(kind, text):
@@ -182,13 +182,13 @@ def note_(kind, i=1, n=1, z=False, public=False, old=False, cmd=False, w=372):
     h = 4 if old else 6
     if old:
         frac = {'needs': 4 / 7, 'running': 4 / 7, 'unread': 1, 'read': 1}[kind]
-        c = {'needs': AMB, 'running': BLU, 'unread': BLU, 'read': EMR}[kind]
+        c = {'needs': AMB, 'running': BLU, 'unread': EMR, 'read': EMR}[kind]
         bar = f'<span aria-hidden="true" style="height: {h}px; border-radius: 2px; background: linear-gradient(90deg, {c} {frac * 100:.0f}%, {trk} 0)"></span>'
     else:
-        bar = {'needs': segs(4, AMB, h=h, track=trk), 'running': segs(4, None, h=h, track=trk), 'unread': segs(7, h=h), 'read': segs(7, c=EMR, h=h)}[kind]
+        bar = {'needs': segs(4, AMB, h=h, track=trk), 'running': segs(4, None, h=h, track=trk), 'unread': segs(7, c=EMR, h=h), 'read': segs(7, c=EMR, h=h)}[kind]
     when = {'needs': tr('now', '现在', z), 'running': tr('now', '现在', z), 'unread': tr('5m', '5 分钟', z), 'read': tr('now', '现在', z)}[kind]
     sub = it['h'] if public else f'{it["w"]} · {it["h"]}'
-    small = {'needs': AMB, 'running': BLU, 'unread': BLU, 'read': EMR}[kind]
+    small = {'needs': AMB, 'running': BLU, 'unread': EMR, 'read': EMR}[kind]
     head_ = (f'<div style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: #B9BCC4"><span style="width: 20px; height: 20px; border-radius: 10px; background: {small}; display: flex; align-items: center; justify-content: center">{mark(13, "#0B0C0E", 2.6)}</span>'
              f'<span style="{CUT}">PocketIon · {sub} · {when}</span></div>')
     return (f'<div class="and" style="width: {w}px; border-radius: 28px; background: #1E2023; padding: 14px 16px; box-sizing: border-box; display: flex; flex-direction: column; gap: 9px; color: {INK}; {AF}">{head_}'
@@ -197,7 +197,7 @@ def note_(kind, i=1, n=1, z=False, public=False, old=False, cmd=False, w=372):
 
 def folded(w=372):
     """A normal notification, folded by the system: name, state, time. The buttons come when it is opened."""
-    return (f'<div class="and" style="width: {w}px; border-radius: 28px; background: #1E2023; padding: 13px 16px; box-sizing: border-box; display: flex; align-items: center; gap: 12px; color: {INK}; {AF}"><span style="width: 24px; height: 24px; border-radius: 12px; background: {BLU}; display: flex; align-items: center; justify-content: center; flex: none">{mark(15, "#0B0C0E", 2.6)}</span>'
+    return (f'<div class="and" style="width: {w}px; border-radius: 28px; background: #1E2023; padding: 13px 16px; box-sizing: border-box; display: flex; align-items: center; gap: 12px; color: {INK}; {AF}"><span style="width: 24px; height: 24px; border-radius: 12px; background: {EMR}; display: flex; align-items: center; justify-content: center; flex: none">{mark(15, "#0B0C0E", 2.6)}</span>'
             f'<span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px"><span style="font-size: 15px; font-weight: 600; {CUT}">{CI["t"]} <span style="font-size: 12px; font-weight: 400; color: #B9BCC4">· 5m</span></span><span style="font-size: 14px; color: #C9CCD3">New reply</span></span>{ic("chev_d", 16, "#B9BCC4", 2.2)}</div>')
 
 
@@ -301,14 +301,12 @@ def spec():
     queue = (f'<div style="display: flex; align-items: center; gap: 18px; padding: 16px 22px; border-radius: 20px; background: #101114; border: 1px solid {D["hair"]}; width: fit-content">{G("needs", "Needs you")}{ar}{G("running", "Running")}{ar}{G("failed", "Failed")}{ar}{G("unread", "Unread")}'
              f'<span style="font-size: 13px; color: {SEC}; margin-left: 14px">Newest first in each group. A failed run is an unread one, with a coral dot. Nine at most.</span></div>')
     cm = lambda t, s, *a: cell(t, s, compact(*a), 230, 52)
-    comp = (row(cm('Running', 'Its own progress', 'running', '4/7'), cm('Several running', 'The front one. No steps known: how many run', 'running', '2'), cm('Needs you', 'Always this while anything waits, whatever you flipped to', 'needs'), cm('Unread', 'How many, in blue', 'unread', '1'), cm('Several unread', '', 'unread', '3'), cm('Just read, or done', '', 'done'), gap=46))
+    comp = (row(cm('Running', 'Its own progress', 'running', '4/7'), cm('Several running', 'The front one. No steps known: how many run', 'running', '2'), cm('Needs you', 'Always this while anything waits, whatever you flipped to', 'needs'), cm('Unread', 'How many, in green', 'unread', '1'), cm('Several unread', '', 'unread', '3'), cm('Just read, or done', '', 'done'), gap=46))
     mn = lambda t, k: cell(t, '', f'<div style="display: flex; align-items: center; gap: 14px">{minimal(k)}{minimal(k, 28, 28, 18)}</div>', 120, 18)
     big = lambda x, cap: f'<div style="display: flex; flex-direction: column; align-items: center; gap: 8px; font-size: 12px; color: {SEC}"><span style="width: 92px; height: 92px; border-radius: 46px; background: #000; box-shadow: 0 0 0 1px rgba(255,255,255,.09); display: flex; align-items: center; justify-content: center">{x}</span>{cap}</div>'
-    dotonly = lambda s: ring(s, 1, SILVER, TRK, dot_color=BLU)
     mini = (row(mn('Running', 'running'), mn('Needs you', 'needs'), mn('Unread', 'unread'), mn('Failed', 'failed'), mn('Read, done', 'done'),
-                f'<div style="display: flex; gap: 22px; align-items: flex-start; padding-left: 34px; border-left: 1px solid {D["hair"]}">{big(mark_("running", 56), "Running")}{big(dotonly(56), "Unread, dot only")}{big(mark_("unread", 56), "<b style=color:#F4F5F6>Unread, quiet ring</b>")}'
-                f'<div style="display: flex; flex-direction: column; align-items: center; gap: 8px; font-size: 12px; color: {SEC}"><span style="filter: grayscale(1); display: flex; gap: 12px; height: 92px; align-items: center">{minimal("needs")}{minimal("unread")}</span>Without colour</div>'
-                f'<span style="width: 330px; font-size: 13px; line-height: 1.5; color: {BODY}"><b>Quiet ring.</b> At 22 pt the dot is 5 pt wide. Without seeing colour, amber and blue look the same. So an unread mark also rests: the ring drops to 45%, the prompt stays bright. Working is bright, finished is quiet.</span></div>', gap=22))
+                f'<div style="display: flex; gap: 22px; align-items: flex-start; padding-left: 34px; border-left: 1px solid {D["hair"]}">{big(mark_("running", 56), "Running")}{big(mark_("needs", 56), "Needs you")}{big(mark_("unread", 56), "Unread")}'
+                f'<span style="width: 390px; font-size: 13px; line-height: 1.5; color: {BODY}"><b>One mark, one dot.</b> The mark always has its colours: blue, and gold at the gap. The dot says what is going on, in the colours of the lists in the app: amber needs you, green unread, coral failed. None while it runs, and once you have read it the dot goes out. When the computer isn’t connected, all of it is grey. The dot is small: 3.8 of 24, where the ring’s line is 2.2. It sits in the gap and touches nothing. Beside it the number, the terminal or the check says the same without colour.</span></div>', gap=22))
     tz = lambda w, c: f'<span aria-hidden="true" style="position: absolute; right: 16px; top: 4px; width: {w}px; height: 40px; border: 1px dashed {c}; border-radius: 4px; box-sizing: border-box"></span>'
     optA = f'<div style="position: relative">{island("unread", 2, 3, opt="A")}{tz(64, DASH)}</div>'
     optB = f'<div style="position: relative">{island("unread", 2, 3)}{tz(64, DASH)}</div>'
@@ -322,7 +320,7 @@ def spec():
                    ('Timer', 'In the status line', 'In the status line. With one conversation it stays top right')], [130, None, None]) + '</div>', wrap=False)
     ex = lambda t, s, *a, **k: cell(t, s, island(*a, **k), 371)
     exp1 = row(ex('One · Needs you', 'As today: timer top right, no pill', 'needs', guide=True), ex('One · Running', '', 'running', guide=True), ex('One · Unread', 'Nothing top right', 'unread', guide=True), cell('One · Read', '3 s, then it is gone', island('read'), 371), gap=38)
-    exp2 = row(ex('Several · Needs you', 'The time moves next to the status', 'needs', 1, 3), ex('Several · Running', 'Stop stays in the app', 'running', 2, 3), ex('Several · Unread', 'New reply, never its text', 'unread', 3, 3), cell('Several · Read', '0.8 s, no buttons, then the next one', island('read', 3, 3, trail_=''), 371), gap=38)
+    exp2 = row(ex('Several · Needs you', 'The time moves next to the status', 'needs', 1, 3), ex('Several · Running', 'Stop stays in the app', 'running', 2, 3), ex('Several · Unread', 'New reply, never its text', 'unread', 3, 3), cell('Several · Read', '0.4 s, no buttons, then the next one', island('read', 3, 3, trail_=''), 371), gap=38)
     exp3 = row(ex('Commands shown', 'Only if turned on in Settings', 'needs', 1, 3, cmd=True), ex('Commands shown · Running', '', 'running', 2, 3, cmd=True), ex('Failed', 'Same button', 'failed', 3, 3), ex('Not live', 'iOS paused the app. › wakes it, and it asks again', 'stale', 2, 3), gap=38)
     exz = row(ex('简体中文', '', 'needs', 1, 3, z=True), ex('&nbsp;', '', 'running', 2, 3, z=True), ex('&nbsp;', '', 'unread', 3, 3, z=True), cell('&nbsp;', '', island('read', z=True), 371), gap=38)
     lock = row(cell('One · Unread', 'No bar: it is finished. 105 high', lock_one(), 371), cell('One · Read', '3 s, then it is gone', lock_one('read'), 371), cell('Several', 'Up to three rows, so no flipping here', lock_many(), 371), cell('Several · 简体中文', '', lock_many(True), 371), gap=38)
@@ -339,7 +337,7 @@ def spec():
              + ''.join(f'<div style="border-radius: 16px; background: #1E2023; padding: 6px 16px; position: relative; {AF}">{act_row(*a)}<span style="position: absolute; left: 6px; top: 10px; width: 96px; height: 36px; border-radius: 18px; border: 1.5px solid {EMR}; box-sizing: border-box"></span></div>' for a in (('Next (2/3)', 'Stop'), ('Next (1/3)', 'Deny', 'Allow')))
              + '</div><div style="flex: 1">' + table(['', 'Android 16', 'Android 10 to 15'], [
                  ('Template', 'ProgressStyle, one segment per step', 'BigTextStyle and setProgress'),
-                 ('Bar', 'Done blue, the step that waits amber. Unread: all blue. Read: all emerald', 'One colour, the same meaning'),
+                 ('Bar', 'Done blue, the step that waits amber. Finished: all green', 'One colour, the same meaning'),
                  ('Chip', 'Only while something waits or runs: Approve, 4/7. Never for unread', 'None'),
                  ('Buttons', 'Text only, drawn by the system. We choose words, order, and which ask for unlock: Allow, Mark read', 'Same'),
                  ('Only unread left', 'No longer a Live Update: no chip, no foreground service. Same card and buttons, until you read it or swipe it away', 'The same')], [120, None, None]) + '</div></div>')
@@ -349,15 +347,15 @@ def spec():
     cs = lambda *a: f'<div style="height: 88px; display: flex; align-items: center">{small(compact(*a, guide=False), .8, 230, 37)}</div>'
     maps = '<div style="display: flex; flex-direction: column; gap: 34px">' + ''.join((
         story('Flip', 'Goes round. Changes nothing but the card', S('needs', 1, 3), arrow('›'), S('running', 2, 3), arrow('›'), S('unread', 3, 3), arrow('› back to the first'), S('needs', 1, 3)),
-        story('Mark read, more left', 'The one after it takes over; the count follows', S('unread', 3, 3), arrow('Mark read'), S('read', 3, 3, trail_=''), arrow('0.8 s'), S('needs', 1, 2), arrow('›'), S('running', 2, 2)),
-        story('The last one', 'Two become one: the pill leaves, the time returns', S('unread', 2, 2), arrow('Mark read'), S('running'), arrow('It finishes'), S('unread'), arrow('Mark read'), S('read'), arrow('3 s', 60), gone('Gone')),
+        story('Mark read, more left', 'The one after it takes over; the count follows', S('unread', 3, 3), arrow('Mark read'), S('read', 3, 3, trail_=''), arrow('0.4 s'), S('needs', 1, 2), arrow('›'), S('running', 2, 2)),
+        story('The last one', 'Two become one: the pill leaves, the time returns', S('unread', 2, 2), arrow('Mark read'), S('running'), arrow('It finishes'), S('unread'), arrow('Mark read'), S('read'), arrow('1 s', 60), gone('Gone')),
         story('Only unread, when you leave', 'Starts as the app goes to the background', cs('unread', '2'), arrow('Touch and hold'), S('unread', 1, 2), arrow('30 min, or you open the app'), gone('Ends. The unread list keeps them')))) + '</div>'
     zn = (f'<div style="display: flex; gap: 40px"><div style="position: relative; width: 371px; flex: none">{island("needs", 1, 3)}{zone(290, 4, 68, 40, BLU, 1)}{zone(196, 84, 66, 38, SEC, 3)}{zone(266, 84, 90, 38, "#F4F5F6", 4)}{zone(10, 46, 180, 78, "#6B7FA8", 5)}</div>'
           f'<div style="position: relative; width: 371px; flex: none">{island("unread", 3, 3)}{zone(290, 4, 68, 40, BLU, 1)}{zone(237, 84, 119, 38, EMR, 2)}{zone(10, 46, 220, 78, "#6B7FA8", 5)}</div><div style="flex: 1">'
           + table(['', 'What it does', 'Opens the app'], [
               ('1 · 2/3 ›', 'Next card at once, from the queue saved on the phone; then asks the hosts for news', 'No'),
               ('2 · Mark read', 'That conversation only, always to read, never a toggle. Its notification goes too', 'No'),
-              ('3 · Deny', 'Then the front of the queue', 'No'), ('4 · Allow', 'iOS: runs here, shows Allowed for 4 s. Android: unlock, then opens it, as today', 'Android only'),
+              ('3 · Deny', 'Shows Denying… until the computer has confirmed, then the front of the queue', 'No'), ('4 · Allow', 'iOS: runs here, shows Allowing… until the computer has confirmed, then Allowed for 4 s. Android: unlock, then opens it, as today', 'Android only'),
               ('5 · Anywhere else', 'That conversation. Opening it marks it read', 'Yes'),
               ('Compact, chip', 'The front of the queue, the one it shows', 'Yes')], [130, None, 110]) + '</div></div>')
     edge = table(['When', 'Then'], [
@@ -396,9 +394,9 @@ if __name__ == '__main__':
     page('v2-ios-live-lock', 'PocketIon v4 · Live queue, Lock Screen', ios_lock(lock_many()), W, H, 'dark')
     page('v2-ios-live-lock-unread', 'PocketIon v4 · Lock Screen, one unread', ios_lock(lock_one()), W, H, 'dark')
     page('v2-ios-live-motion', 'PocketIon v4 · Live queue, in motion (17 s loop)', motion(), W, H, 'dark')
-    kw = dict(family='Inter, Roboto, system-ui, sans-serif', font_size=16)
+    kw = dict(family='Roboto, Inter, system-ui, sans-serif', font_size=16)
     page('v2-and-live-needs', 'PocketIon v4 · Android live queue, needs you', and_shade(chip('needs', 'Approve'), note_('needs', 1, 3, w=388)), AW, AH, 'dark', **kw)
     page('v2-and-live-unread', 'PocketIon v4 · Android live queue, unread', and_shade('', note_('unread', 1, 2, w=388)), AW, AH, 'dark', **kw)
     page('v2-and-live-lock', 'PocketIon v4 · Android live queue, locked', and_lock(note_('needs', 1, 3, public=True, w=388)), AW, AH, 'dark', **kw)
-    page('v2-ds-live-queue', 'PocketIon v4 · Live queue', spec(), 1720, 5750, 'dark')
+    page('v2-ds-live-queue', 'PocketIon v4 · Live queue', spec(), 1720, 5784, 'dark')
     print('live queue ok')

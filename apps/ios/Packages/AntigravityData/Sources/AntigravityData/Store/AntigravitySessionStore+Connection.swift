@@ -696,7 +696,7 @@ extension AntigravitySessionStore {
         shouldClearCookiesOnNextCloudReauth = false
         connectionErrorText = nil
         if !allInstances.isEmpty {
-            availableRelayInstances = allInstances
+            availableRelayInstances = withoutRemovedHosts(allInstances)
         }
         let trimmedAuth = matchedAuthUser.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedAuth.isEmpty {
@@ -1385,6 +1385,10 @@ extension AntigravitySessionStore {
             endpointURL: url,
             isOnline: true
         )
+        if !isRestoringSavedSession {
+            // The user chose this computer again.
+            removedRelayHosts[hostInstance.instanceId] = nil
+        }
         let liveSetter = liveCookieSetter
         let liveRenewer = liveSessionRenewer
         let candidateClient = AntigravityRPCClient(
@@ -1531,7 +1535,7 @@ extension AntigravitySessionStore {
                 latencyMs: handshake.latencyMs
             )
 
-            availableRelayInstances = handshake.availableRelayInstances
+            availableRelayInstances = withoutRemovedHosts(handshake.availableRelayInstances)
             activeAuthUser = finalAuthUser
             applyVerifiedLiveConnection(
                 host: verifiedHost,
@@ -1626,6 +1630,11 @@ extension AntigravitySessionStore {
             ).sanitizedForCloudRelayStorage(stripSessionCookie: true)
             persistPairedHostLaunchHint(from: savedCredentials)
             await secretStore.saveCredentials(savedCredentials)
+
+            if removedRelayHosts[finalUuid] != nil {
+                // Removed while this connection was being made.
+                await forgetHost(finalUuid, hostnames: [finalHostName], isRelayHost: true)
+            }
 
             if let deepLinkConv, !deepLinkConv.isEmpty {
                 selectCascade(deepLinkConv)
@@ -1815,6 +1824,8 @@ extension AntigravitySessionStore {
     public func disconnectBackendAndClearKeychain() async {
         kmpDisplayStatusByHost.removeAll()
         pendingApprovalChecks.removeAll()
+        approvalCheckProgressByCascadeId.removeAll()
+        approvalCheckRounds.removeAll()
         let prevOrigin = RemoteHostInstance.parseRemoteControlTarget(activeHost.endpointURL.absoluteString)?.relayOrigin
             ?? SAPISIDHashGenerator.defaultOrigin
         let prevAuth = activeAuthUser
@@ -1830,6 +1841,7 @@ extension AntigravitySessionStore {
         hostSwitchTask = nil
         kmpConnectionStateTask?.cancel()
         kmpConnectionStateTask = nil
+        stopKmpFailedListSubscription()
         kmpChatDeliveryStateTask?.cancel()
         kmpChatDeliveryStateTask = nil
         kmpTrackedFailedSendCascadeIds.removeAll()
@@ -1890,6 +1902,7 @@ extension AntigravitySessionStore {
         inFlightSendCountByChainKey.removeAll()
         syncObservedInFlightSendCascadeIds()
         displayItemsCacheByCascadeId.removeAll()
+        foldedTimelineByCascadeId.removeAll()
         stepsStreamingDigestCacheByCascadeId.removeAll()
         migratedCascadeIdByDraftId.removeAll()
         migratedSourceCascadeIdByNewId.removeAll()
@@ -1923,11 +1936,12 @@ extension AntigravitySessionStore {
         lastStreamReopenAttemptAt = .distantPast
         pendingOutboxCount = 0
         connectionLifecyclePhase = .disconnected
-        lastAutomationsSyncAt = nil
+        resetAutomationReadStatus()
         activeAutomationsLoadCount = 0
         isLoadingAutomations = false
         isMutatingAutomation = false
         automationsErrorText = nil
+        automationSetupIssue = nil
         isAutomationsAuthExpired = false
         resetCloudTriggerAuthState()
         hostCapabilitiesByKey.removeAll()
@@ -1968,6 +1982,7 @@ extension AntigravitySessionStore {
         lastConfirmedOnlineAtByHostId.removeAll()
         summaryRevisionByHostKey.removeAll()
         confirmedSyncedAtByHostKey.removeAll()
+        failedListHostKeys = []
         deviceSwitchTelemetry.clear()
         isRefreshingRelayHosts = false
         if !isVerificationMode {
@@ -2245,6 +2260,7 @@ extension AntigravitySessionStore {
         verifyingTargetHostId = nil
         kmpConnectionStateTask?.cancel()
         kmpConnectionStateTask = nil
+        stopKmpFailedListSubscription()
         kmpChatDeliveryStateTask?.cancel()
         kmpChatDeliveryStateTask = nil
         outboxAutoReplayTask?.cancel()
@@ -2592,7 +2608,7 @@ extension AntigravitySessionStore {
                 )
             }
         }
-        if admitAuxMetadata && userDisplayName == nil &&
+        if userDisplayName == nil &&
             (activeHost.channel != .cloudRelay || isLiveBackendConnected || hasAnyOnlineLocalHost) {
             Task { [weak self] in
                 await self?.refreshUserProfile()
@@ -2780,12 +2796,14 @@ extension AntigravitySessionStore {
             startKmpConnectionStateSubscriptionIfNeeded()
             return
         }
-        var offlineHost = host
+        let wasRemoved = removedRelayHosts[host.instanceId] != nil
+        // Removed while this connection was being made: keep the computer that took its place.
+        var offlineHost = wasRemoved ? activeHost : host
         offlineHost.isOnline = false
         activeHost = offlineHost
         if let existingIdx = hosts.firstIndex(where: { $0.instanceId == offlineHost.instanceId }) {
             hosts[existingIdx] = offlineHost
-        } else {
+        } else if !wasRemoved {
             hosts.insert(offlineHost, at: 0)
         }
 
@@ -3108,7 +3126,7 @@ extension AntigravitySessionStore {
     }
 
     /// Demotes cached `.inProgress`/`.pending` summaries belonging to an offline/disconnected host
-    /// to `.unspecified` with honest `"Last synced while running"` copy.
+    /// to `.unspecified` with honest `"Last synced while running"` copy. Home keeps their rows.
     public func applyHostOfflineStaleRunningCopy(
         instanceUuid: String? = nil,
         hostname: String? = nil,
@@ -3140,6 +3158,7 @@ extension AntigravitySessionStore {
                 updated[idx].hasActivity = false
                 updated[idx].hasRunningSubagents = false
                 updated[idx].backgroundTaskCount = 0
+                updated[idx].wasRunningWhenHostWasLost = s.isEffectivelyRunning && !updated[idx].isEffectivelyRunning
                 if s.status != .pending {
                     updated[idx].statusSubtitle = Self.formatStaleRunningStatusSubtitle(
                         for: s,
@@ -4475,6 +4494,10 @@ extension AntigravitySessionStore {
             updatedHost.version = handshake.serverVersion
         } else if let reported = handshake.hostCapabilities.reportedVersion, !reported.isEmpty {
             updatedHost.version = reported
+        } else if updatedHost.version.isEmpty,
+                  let known = hosts.first(where: { $0.instanceId == updatedHost.instanceId })?.version {
+            // Until the computer tells its version again, the last known one stays.
+            updatedHost.version = known
         }
         activeHost = updatedHost
         if let existingIdx = hosts.firstIndex(where: { $0.instanceId == updatedHost.instanceId }) {
@@ -4800,16 +4823,16 @@ extension AntigravitySessionStore {
             ? mergedIncomingSummaries.filter(\.isCloud).map(\.updatedAt).min()
             : nil
         let now = Date()
-        let preservedOfflineSummaries = existingSummariesBeforeConnect.filter { existing in
+        let preservedOfflineSummaries = existingSummariesBeforeConnect.compactMap { existing -> CascadeSummary? in
             if incomingSummaryIds.contains(existing.cascadeId) || matchedExistingIds.contains(existing.cascadeId) {
                 recentlyCreatedCascadeExpiryById.removeValue(forKey: existing.cascadeId)
-                return false
+                return nil
             }
             if shouldPreserveLocalSummaryDuringRefresh(existing, now: now) {
-                return true
+                return existing
             }
             if existing.isCloud, let oldestIncomingCloudDate, existing.updatedAt <= oldestIncomingCloudDate {
-                return true
+                return existing.withoutLostRun()
             }
             let key = Self.projectionHostKey(
                 isCloud: existing.isCloud,
@@ -4818,7 +4841,7 @@ extension AntigravitySessionStore {
                 fallbackHostId: updatedHost.instanceId,
                 fallbackHostName: updatedHost.hostname
             )
-            return !refreshedSummaryHostKeys.contains(key)
+            return refreshedSummaryHostKeys.contains(key) ? nil : existing
         }
         let preservedOfflineProjects = existingProjectsBeforeConnect.filter { existing in
             let key = Self.projectionHostKey(
@@ -4982,7 +5005,7 @@ extension AntigravitySessionStore {
         automationsErrorText = nil
         isAutomationsAuthExpired = false
         resetCloudTriggerAuthState()
-        lastAutomationsSyncAt = nil
+        resetAutomationReadStatus()
         if !wasAlreadyPaired {
             automations = []
         }
@@ -5071,7 +5094,7 @@ extension AntigravitySessionStore {
         }
 
         startKmpConnectionStateSubscriptionIfNeeded()
-        startSummarySubscriptionStream()
+        startSummarySubscriptionStream(isFullSyncUnderway: needsDeferredInitialSync)
         let canSyncActiveChat = hostOnline
             || isSummaryHostOnline(activeSummary)
             || (isActiveSessionCloud && isCloudRelay && cloudOnline && isDeviceNetworkReachable)
@@ -5096,7 +5119,14 @@ extension AntigravitySessionStore {
     /// `AntigravityRPCClient` ONLY when KMP does not support native user profile).
     public func refreshUserProfile() async {
         guard !isVerificationMode || hasPairedBackend || isLiveBackendConnected else { return }
-        if shouldShedAuxiliaryMetadata(forTarget: activeLocalOriginInstanceUuid) {
+        let target = activeLocalOriginInstanceUuid
+        if userDisplayName == nil {
+            // While the name is missing, this small read also goes out on a slow link and in Low Power
+            // Mode. The first handshake counts as the link's response time, so after a slow one the
+            // greeting would otherwise stay without a name.
+            guard !isNetworkingSuspended, isDeviceNetworkReachable,
+                  kmpEngine?.shouldAdmitRequest(hostId: target, isInteractiveOrEssential: true) ?? true else { return }
+        } else if shouldShedAuxiliaryMetadata(forTarget: target) {
             return
         }
         let knownLocalCloudHostOffline = activeHost.channel == .cloudRelay
@@ -5106,6 +5136,7 @@ extension AntigravitySessionStore {
         if knownLocalCloudHostOffline {
             return
         }
+        let generation = hostSwitchGeneration
         var resolvedName: String? = nil
         if let engine = kmpEngine {
             resolvedName = await engine.fetchUserDisplayName()
@@ -5121,6 +5152,11 @@ extension AntigravitySessionStore {
            let client = rpcClient {
             resolvedName = await client.fetchUserProfile()?.displayName
         }
+        // A late answer must not bring back the name after a disconnect.
+        guard hostSwitchGeneration == generation else { return }
+        // The same answer tells the computer's version, which a handshake without a relay does not have.
+        await refreshHostCapabilitiesFromClient()
+        guard hostSwitchGeneration == generation else { return }
         if let clean = UserGreetingFormatter.formatGreetingName(resolvedName) {
             userDisplayName = clean
             if !isVerificationMode {

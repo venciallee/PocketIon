@@ -58,10 +58,10 @@ public enum LiveQueueActivityPolicy {
     public static let unreadOnlyExpiryInterval: TimeInterval = 30 * 60
 
     /// Delay after tapping "Mark read" before switching to the next card in the queue.
-    public static let markReadNextCardDelay: TimeInterval = 0.8
+    public static let markReadNextCardDelay: TimeInterval = 0.4
 
     /// Delay after tapping "Mark read" on the last card in the queue before ending the activity.
-    public static let markReadLastItemEndDelay: TimeInterval = 3.0
+    public static let markReadLastItemEndDelay: TimeInterval = 1.0
 
     public static func fingerprint(for item: LiveQueueItem) -> String {
         let epochMs = Int64((item.updatedAt.timeIntervalSince1970 * 1000.0).rounded())

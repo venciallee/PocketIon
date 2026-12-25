@@ -26,6 +26,7 @@ import importlib.util
 import json
 import os
 import platform
+import re
 import secrets
 import shutil
 import subprocess
@@ -63,6 +64,9 @@ APPEARANCE_VARIANT_CAPTURES: list[tuple[str, str, str]] = [
     ("SETTINGS_LIGHT", "settings", "light"),
 ]
 
+# Written by AntigravityShowcaseUITests only when the island is visibly on screen.
+DYNAMIC_ISLAND_STEMS = ("UE13B_DYNAMIC_ISLAND_COMPACT", "UE13C_DYNAMIC_ISLAND_EXPANDED")
+
 # Extra non-ESDD feature showcase captures run in full/release mode
 # Tuple format: (output_stem, --ui-showcase argument, --ui-appearance argument)
 SHOWCASE_EXTRA_CAPTURES: list[tuple[str, str, str]] = [
@@ -88,18 +92,17 @@ def _is_blank_screenshot(shot_path: Path) -> bool:
             if max(ImageStat.Stat(body).stddev) < 3.0:
                 return True
             # Detect UILaunchScreen splash (legacy white OR Obsidian Dark):
-            # Centered app icon surrounded by uniform solid bands above and below it.
+            # Centered app icon surrounded by uniform solid bands above and below it. The name stands at the bottom,
+            # so the band below ends above it.
             upper = rgb.crop((0, int(h * 0.10), w, int(h * 0.28)))
             mid_lower = rgb.crop((0, int(h * 0.60), w, int(h * 0.78)))
-            lower = rgb.crop((0, int(h * 0.72), w, int(h * 0.90)))
             u_stat = ImageStat.Stat(upper)
             ml_stat = ImageStat.Stat(mid_lower)
-            l_stat = ImageStat.Stat(lower)
             if (
                 max(u_stat.stddev) < 2.0
-                and max(l_stat.stddev) < 2.0
+                and max(ml_stat.stddev) < 2.0
                 and min(u_stat.mean) > 240.0
-                and min(l_stat.mean) > 240.0
+                and min(ml_stat.mean) > 240.0
             ):
                 return True
             if (
@@ -377,6 +380,11 @@ def _stream_command(cmd: list[str], cwd: Path, log_path: Path) -> None:
             raise subprocess.CalledProcessError(ret, cmd)
 
 
+def _failed_uitests(log: str) -> list[str]:
+    """`Class/method` of every test case that a xcodebuild log reports as failed, in the order they ran."""
+    return list(dict.fromkeys("/".join(match) for match in re.findall(r"Test Case '-\[\w+\.(\w+) (\w+)\]' failed", log)))
+
+
 def _resolve_execution_config(args: argparse.Namespace, repo_root: Path, all_state_ids: list[str]) -> dict[str, Any]:
     sys.path.insert(0, str(repo_root / "verification"))
     import e2e_impact_planner as planner
@@ -432,7 +440,12 @@ def _resolve_execution_config(args: argparse.Namespace, repo_root: Path, all_sta
         elif raw_tests == ["all"]:
             xcuitests = list(planner.ALL_XCUITESTS)
         else:
+            unknown = [t for t in raw_tests if t not in planner.ALL_XCUITESTS]
+            if unknown:
+                # xcodebuild passes when a name matches no test.
+                raise SystemExit(f"No such UI test: {', '.join(unknown)}")
             xcuitests = raw_tests
+            run_watchos_sim = False
 
     if args.screens is not None:
         s_val = args.screens.strip()
@@ -442,6 +455,9 @@ def _resolve_execution_config(args: argparse.Namespace, repo_root: Path, all_sta
             screens = list(all_state_ids)
         else:
             screens = [s.strip() for s in s_val.split(",") if s.strip()]
+
+    if args.skip_watch:
+        run_watchos_sim = False
 
     if args.skip_live_rpc:
         run_live_rpc = False
@@ -580,6 +596,9 @@ def main() -> None:
     parser.add_argument("--screens", default=None, help="Comma-separated UE state IDs, 'all', or 'none'")
     parser.add_argument("--skip-live-rpc", action="store_true", help="Skip Step 4 Live Connect-RPC App Handshake")
     parser.add_argument("--run-live-rpc", action="store_true", help="Force Step 4 Live Connect-RPC App Handshake")
+    parser.add_argument(
+        "--skip-watch", action="store_true", help="Skip the Apple Watch suite (CI runs it in its own job)"
+    )
     parser.add_argument("--base", default=None, help="Git base ref when using --mode auto")
     parser.add_argument("--head", default=None, help="Git head ref when using --mode auto")
     args = parser.parse_args()
@@ -807,7 +826,6 @@ def main() -> None:
         ensure_app_installed()
         t_uitest = time.monotonic()
         xcresult_path = out_dir / f"{UITEST_TARGET}.xcresult"
-        shutil.rmtree(xcresult_path, ignore_errors=True)
         if cfg["allTestsSelected"]:
             only_testing_flags = [f"-only-testing:{UITEST_TARGET}"]
             test_desc = f"ALL {len(cfg['xcuitests'])}/{total_xcuitests} XCUITest cases"
@@ -818,30 +836,40 @@ def main() -> None:
             test_desc = f"{len(cfg['xcuitests'])}/{total_xcuitests} scoped XCUITest case(s): {', '.join(cfg['xcuitests'])}"
 
         print(f"=== [3c/5] Running Real XCUITest Suite ({test_desc}) on {sim_name} ===", flush=True)
-        uitest_cmd = [
-            "xcodebuild",
-            "test-without-building",
-            "-project",
-            "PocketIon.xcodeproj",
-            "-scheme",
-            APP_SCHEME,
-            "-destination",
-            f"id={udid}",
-            "-derivedDataPath",
-            str(derived),
-            *only_testing_flags,
-            "-retry-tests-on-failure",
-            "-test-iterations",
-            "2",
-            "-test-repetition-relaunch-enabled",
-            "YES",
-            "-resultBundlePath",
-            str(xcresult_path),
-            "CODE_SIGN_IDENTITY=-",
-            "CODE_SIGNING_REQUIRED=NO",
-            "AD_HOC_CODE_SIGNING_ALLOWED=YES",
-        ]
-        _stream_command(uitest_cmd, repo_root, out_dir / "uitests.log")
+
+        def run_uitests(test_flags: list[str], result_path: Path, log_name: str) -> None:
+            shutil.rmtree(result_path, ignore_errors=True)
+            uitest_cmd = [
+                "xcodebuild",
+                "test-without-building",
+                "-project",
+                "PocketIon.xcodeproj",
+                "-scheme",
+                APP_SCHEME,
+                "-destination",
+                f"id={udid}",
+                "-derivedDataPath",
+                str(derived),
+                *test_flags,
+                "-resultBundlePath",
+                str(result_path),
+                "CODE_SIGN_IDENTITY=-",
+                "CODE_SIGNING_REQUIRED=NO",
+                "AD_HOC_CODE_SIGNING_ALLOWED=YES",
+            ]
+            _stream_command(uitest_cmd, repo_root, out_dir / log_name)
+
+        try:
+            run_uitests(only_testing_flags, xcresult_path, "uitests.log")
+        except subprocess.CalledProcessError:
+            # xcodebuild's own -retry-tests-on-failure repeats the whole suite, which takes longer than the job may.
+            failed = _failed_uitests((out_dir / "uitests.log").read_text(encoding="utf-8"))
+            print(f"  [RETRY] Once more: {', '.join(failed) or 'the whole suite, no single test failed'}", flush=True)
+            run_uitests(
+                [f"-only-testing:{UITEST_TARGET}/{test}" for test in failed] or only_testing_flags,
+                out_dir / f"{UITEST_TARGET}-retry.xcresult",
+                "uitests-retry.log",
+            )
         timings["xcuitests"] = round(time.monotonic() - t_uitest, 2)
         print(f"  [PASS] Real XCUITest Suite ({test_desc}) succeeded in {timings['xcuitests']}s.", flush=True)
     else:
@@ -923,6 +951,7 @@ def main() -> None:
     # Step 5: Capture impacted UE screens (or all 20 + Light/Dark visual verification in full/release mode)
     captured_state_ids: list[str] = []
     captured_appearance_variants: list[str] = []
+    dynamic_island_failed = False
     all_screen_entries = list(ir.get("states", [])) + list(ir.get("extendedScreens", []))
     screens_to_capture = list(cfg["screens"])
     if cfg["allScreensSelected"]:
@@ -1048,6 +1077,10 @@ def main() -> None:
             subprocess.run(["xcrun", "simctl", "ui", udid, "appearance", "dark"], check=False)
             di_xcresult = out_dir / "DynamicIslandShowcase.xcresult"
             shutil.rmtree(di_xcresult, ignore_errors=True)
+            # A capture left over from an earlier run must never stand in for this one.
+            for stem in DYNAMIC_ISLAND_STEMS:
+                (out_dir / f"{stem}.png").unlink(missing_ok=True)
+                (out_dir / f"NOT_VISIBLE_{stem}.png").unlink(missing_ok=True)
             di_env = dict(os.environ)
             di_env["TEST_RUNNER_ANTIGRAVITY_CAPTURE_LIVE_DI"] = "1"
             di_env["TEST_RUNNER_ANTIGRAVITY_DI_OUT_DIR"] = str(out_dir.resolve())
@@ -1070,7 +1103,7 @@ def main() -> None:
                 "AD_HOC_CODE_SIGNING_ALLOWED=YES",
             ]
             di_proc = subprocess.run(di_cmd, cwd=repo_root, env=di_env, capture_output=True, text=True, check=False)
-            if not (out_dir / "UE13B_DYNAMIC_ISLAND_COMPACT.png").is_file() and di_xcresult.exists():
+            if di_xcresult.exists() and not all((out_dir / f"{s}.png").is_file() for s in DYNAMIC_ISLAND_STEMS):
                 export_dir = out_dir / "_di_attachments"
                 shutil.rmtree(export_dir, ignore_errors=True)
                 export_dir.mkdir(parents=True, exist_ok=True)
@@ -1100,19 +1133,24 @@ def main() -> None:
                                 src = export_dir / exported if exported else None
                                 if not src or not src.is_file():
                                     continue
-                                if "UE13B_DYNAMIC_ISLAND_COMPACT" in suggested:
-                                    shutil.copy2(src, out_dir / "UE13B_DYNAMIC_ISLAND_COMPACT.png")
-                                elif "UE13C_DYNAMIC_ISLAND_EXPANDED" in suggested:
-                                    shutil.copy2(src, out_dir / "UE13C_DYNAMIC_ISLAND_EXPANDED.png")
+                                for stem in DYNAMIC_ISLAND_STEMS:
+                                    if stem in suggested:
+                                        # The test marks frames without a visible island; keep them for diagnosis only.
+                                        prefix = "NOT_VISIBLE_" if "NOT_VISIBLE" in suggested else ""
+                                        shutil.copy2(src, out_dir / f"{prefix}{stem}.png")
                     except Exception:
                         pass
                 shutil.rmtree(export_dir, ignore_errors=True)
-            compact_ok = (out_dir / "UE13B_DYNAMIC_ISLAND_COMPACT.png").is_file()
-            expanded_ok = (out_dir / "UE13C_DYNAMIC_ISLAND_EXPANDED.png").is_file()
+            compact_ok, expanded_ok = ((out_dir / f"{stem}.png").is_file() for stem in DYNAMIC_ISLAND_STEMS)
             print(
                 f"  [DYNAMIC ISLAND] rc={di_proc.returncode}, compact={compact_ok}, expanded={expanded_ok}",
                 flush=True,
             )
+            if di_proc.returncode != 0 or not compact_ok or not expanded_ok:
+                di_output = (di_proc.stdout + di_proc.stderr).splitlines()
+                di_errors = [line for line in di_output if "error:" in line]
+                print("\n".join(di_errors or di_output[-40:]), flush=True)
+                dynamic_island_failed = True
 
             timings["appearanceScreenshots"] = round(time.monotonic() - t_appearance, 2)
 
@@ -1153,6 +1191,7 @@ def main() -> None:
     manifest = {
         "mode": cfg["mode"],
         "simMode": cfg["simMode"],
+        "dynamicIslandCaptureFailed": dynamic_island_failed,
         "isRelease": cfg["isRelease"],
         "simulatorName": sim_name,
         "simulatorRuntime": sim_runtime,
@@ -1169,6 +1208,8 @@ def main() -> None:
         "timingsSec": timings,
     }
     (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    if dynamic_island_failed:
+        raise SystemExit("[FAIL] No Live Activity was captured in the Dynamic Island; see [5b-di/5] above.")
     print(
         f"\n[PASS] iOS Simulator E2E Verified (mode={cfg['mode']}, XCUITests={len(cfg['xcuitests'])}/{total_xcuitests}, "
         f"LiveRPC={cfg['runLiveAppRPC']}, Screens={len(captured_state_ids)}/{total_screens}, "

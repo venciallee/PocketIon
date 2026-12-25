@@ -7,6 +7,8 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,13 +30,13 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -65,10 +67,15 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.core.ui.components.AntigravityFileIcon
 import dev.antigravity.android.core.ui.components.AntigravityFileIconContainer
 import dev.antigravity.android.core.ui.components.AntigravityMaterialSheetContainer
+import dev.antigravity.android.core.ui.components.LocalEmbedResourceMoreLoader
+import dev.antigravity.android.core.ui.components.LocalEmbedResourceResolver
+import dev.antigravity.android.core.ui.components.MarkdownAgentEmbedCard
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
+import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
 import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
 import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
+import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.motion.antigravityTactilePress
 import dev.antigravity.android.core.ui.theme.AntigravityExtendedColors
@@ -76,9 +83,12 @@ import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.DiffLoadFailure
+import dev.antigravity.shared.markdown.MarkdownEmbedKind
 import dev.antigravity.shared.model.CodeActionPayload
 import dev.antigravity.shared.model.DiffLine
+import dev.antigravity.shared.model.EmbedResourceSource
 import dev.antigravity.shared.model.FilePatchDiff
+import dev.antigravity.shared.model.ResolvedEmbedResource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -148,6 +158,10 @@ fun SingleFileDiffSheet(
     val hasValidFilePath = remember(effectiveFilePath) {
         !CodeActionPayload.isPlaceholderUri(effectiveFilePath)
     }
+    val embedKind = remember(effectiveFilePath) {
+        MarkdownEmbedKind.detect(effectiveFilePath)
+    }
+    val isBinaryMediaFile = embedKind.isBinaryRichPreview
     val displayPath = remember(effectiveFilePath, hasValidFilePath) {
         if (hasValidFilePath) FilePatchDiff.cleanDisplayFilePath(effectiveFilePath) else ""
     }
@@ -220,9 +234,27 @@ fun SingleFileDiffSheet(
             else -> emptyList()
         }
     }
-    val resolvedTextContent = remember(matchedCodeAction, matchedViewFile) {
+    var displayMode by remember(filePath) { mutableStateOf(SingleFileDisplayMode.DIFF) }
+    var remoteResource by remember(filePath) { mutableStateOf<ResolvedEmbedResource?>(null) }
+    var isLoadingRemote by remember(filePath) { mutableStateOf(false) }
+    var hasFinishedInitialLoad by remember(filePath) { mutableStateOf(false) }
+    var loadFailure by remember(filePath) { mutableStateOf<DiffLoadFailure?>(null) }
+    var didCopy by remember(filePath) { mutableStateOf(false) }
+
+    val resolvedTextContent = remember(matchedCodeAction, matchedViewFile, remoteResource) {
         matchedCodeAction?.fileContent?.takeIf { it.isNotEmpty() }
             ?: matchedViewFile?.fileContent?.takeIf { it.isNotEmpty() }
+            ?: remoteResource?.textContent?.takeIf { it.isNotEmpty() }
+    }
+    val resolvedRichResource = remember(remoteResource) {
+        remoteResource?.takeIf { res ->
+            val isPlayable = res.binaryData != null || res.source == EmbedResourceSource.DIRECT_NETWORK
+            (res.isImage && isPlayable) ||
+                (res.isVideo && isPlayable) ||
+                (res.isAudio && isPlayable) ||
+                (res.isPdf && res.binaryData != null) ||
+                (res.isDocument && res.binaryData?.isNotEmpty() == true)
+        }
     }
 
     val additionsCount = remember(matchedCodeAction, matchedPatch, resolvedDiffLines) {
@@ -242,12 +274,6 @@ fun SingleFileDiffSheet(
         }
     }
 
-    var displayMode by remember(filePath) { mutableStateOf(SingleFileDisplayMode.DIFF) }
-    var isLoadingRemote by remember(filePath) { mutableStateOf(false) }
-    var hasFinishedInitialLoad by remember(filePath) { mutableStateOf(false) }
-    var loadFailure by remember(filePath) { mutableStateOf<DiffLoadFailure?>(null) }
-    var didCopy by remember(filePath) { mutableStateOf(false) }
-
     val canToggleDiffAndContent = resolvedDiffLines.isNotEmpty() && resolvedTextContent != null
     val effectiveMode = when {
         resolvedDiffLines.isNotEmpty() && (displayMode == SingleFileDisplayMode.DIFF || resolvedTextContent == null) ->
@@ -258,14 +284,17 @@ fun SingleFileDiffSheet(
 
     val latestResolvedDiffLines by rememberUpdatedState(resolvedDiffLines)
     val latestResolvedTextContent by rememberUpdatedState(resolvedTextContent)
+    val latestResolvedRichResource by rememberUpdatedState(resolvedRichResource)
     val latestHasValidFilePath by rememberUpdatedState(hasValidFilePath)
+    val latestEffectiveFilePath by rememberUpdatedState(effectiveFilePath)
+    val latestIsBinaryMediaFile by rememberUpdatedState(isBinaryMediaFile)
     val loadIfNeeded: suspend (Boolean) -> Unit = { forceTurnDiffReload ->
         val cascadeId = activeCascadeId
         try {
             if (!coordinator.isVerificationMode && cascadeId.isNotBlank()) {
                 loadFailure = null
                 val needsStepRepair = !latestHasValidFilePath ||
-                    (latestResolvedDiffLines.isEmpty() && latestResolvedTextContent == null)
+                    (latestResolvedDiffLines.isEmpty() && latestResolvedTextContent == null && latestResolvedRichResource == null)
                 if (stepIndex != null && needsStepRepair) {
                     isLoadingRemote = true
                     try {
@@ -273,32 +302,71 @@ fun SingleFileDiffSheet(
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Throwable) {
-                        // Best effort: the diff request below reports its own failure.
+                        // Best effort: the diff/embed request below reports its own failure.
                     }
                 }
-                val hasNoDiffs = coordinator.reviewStore.state.value.diffs.isEmpty()
-                if (latestResolvedDiffLines.isEmpty() && (forceTurnDiffReload || hasNoDiffs)) {
-                    isLoadingRemote = true
-                    val matchedSummary = coordinator.conversationSyncStore.state.value.summaries.firstOrNull {
-                        it.cascadeId == cascadeId ||
-                            dev.antigravity.shared.model.AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, cascadeId)
+                if (latestIsBinaryMediaFile) {
+                    if (latestHasValidFilePath && (forceTurnDiffReload || latestResolvedRichResource == null)) {
+                        isLoadingRemote = true
+                        val fetched = try {
+                            coordinator.resolveEmbedResource(uri = latestEffectiveFilePath, cascadeId = cascadeId)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Throwable) {
+                            null
+                        }
+                        if (fetched != null) {
+                            remoteResource = fetched
+                        }
                     }
-                    coordinator.reviewStore.refreshTurnDiff(
-                        client = coordinator.connectionStore.activeClient(),
-                        cascadeId = cascadeId,
-                        fallbackSteps = coordinator.chatState.value.activeSteps,
-                        instanceUuidOverride = matchedSummary?.originInstanceUuid,
-                        isCloudHint = matchedSummary?.isCloud == true,
-                    )
-                }
-                if (latestResolvedDiffLines.isEmpty() && latestResolvedTextContent == null) {
-                    loadFailure = coordinator.reviewStore.state.value.turnDiffLoadFailure
+                } else {
+                    val hasNoDiffs = coordinator.reviewStore.state.value.diffs.isEmpty()
+                    if (latestResolvedDiffLines.isEmpty() && (forceTurnDiffReload || hasNoDiffs)) {
+                        isLoadingRemote = true
+                        val matchedSummary = coordinator.conversationSyncStore.state.value.summaries.firstOrNull {
+                            it.cascadeId == cascadeId ||
+                                dev.antigravity.shared.model.AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, cascadeId)
+                        }
+                        coordinator.reviewStore.refreshTurnDiff(
+                            client = coordinator.connectionStore.activeClient(),
+                            cascadeId = cascadeId,
+                            fallbackSteps = coordinator.chatState.value.activeSteps,
+                            instanceUuidOverride = matchedSummary?.originInstanceUuid,
+                            isCloudHint = matchedSummary?.isCloud == true,
+                        )
+                    }
+                    if (latestResolvedDiffLines.isEmpty() &&
+                        latestResolvedTextContent == null &&
+                        latestResolvedRichResource == null &&
+                        latestHasValidFilePath
+                    ) {
+                        isLoadingRemote = true
+                        val fetched = try {
+                            coordinator.resolveEmbedResource(uri = latestEffectiveFilePath, cascadeId = cascadeId)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Throwable) {
+                            null
+                        }
+                        if (fetched != null) {
+                            remoteResource = fetched
+                        }
+                    }
+                    if (latestResolvedDiffLines.isEmpty() &&
+                        latestResolvedTextContent == null &&
+                        latestResolvedRichResource == null &&
+                        remoteResource == null
+                    ) {
+                        loadFailure = coordinator.reviewStore.state.value.turnDiffLoadFailure
+                    }
                 }
             }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Throwable) {
-            loadFailure = coordinator.reviewStore.state.value.turnDiffLoadFailure
+            if (!latestIsBinaryMediaFile) {
+                loadFailure = coordinator.reviewStore.state.value.turnDiffLoadFailure
+            }
         } finally {
             isLoadingRemote = false
             hasFinishedInitialLoad = true
@@ -377,7 +445,7 @@ fun SingleFileDiffSheet(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.testTag("single-file-diff-title"),
                     )
-                    if (directoryPrefix.isNotEmpty() || additionsCount > 0 || deletionsCount > 0 || matchedViewFile != null) {
+                    if (directoryPrefix.isNotEmpty() || additionsCount > 0 || deletionsCount > 0 || (matchedViewFile != null && !isBinaryMediaFile)) {
                         Text(
                             text = buildAnnotatedString {
                                 if (directoryPrefix.isNotEmpty()) {
@@ -404,7 +472,7 @@ fun SingleFileDiffSheet(
                                             append("−$deletionsCount")
                                         }
                                     }
-                                } else if (matchedViewFile != null) {
+                                } else if (matchedViewFile != null && !isBinaryMediaFile) {
                                     if (directoryPrefix.isNotEmpty()) {
                                         withStyle(SpanStyle(color = colors.inkSecondary)) {
                                             append(" · ")
@@ -525,6 +593,41 @@ fun SingleFileDiffSheet(
                         }
                     }
 
+                    resolvedRichResource != null && hasValidFilePath -> {
+                        val embedResolver = remember(coordinator, activeCascadeId) {
+                            val fn: suspend (String) -> ResolvedEmbedResource? = { uri ->
+                                coordinator.resolveEmbedResource(uri = uri, cascadeId = activeCascadeId)
+                            }
+                            fn
+                        }
+                        val embedMoreLoader = remember(coordinator, activeCascadeId) {
+                            val fn: suspend (ResolvedEmbedResource) -> ResolvedEmbedResource? = { current ->
+                                coordinator.loadMoreEmbedResource(current = current, cascadeId = activeCascadeId)
+                            }
+                            fn
+                        }
+                        CompositionLocalProvider(
+                            LocalEmbedResourceResolver provides embedResolver,
+                            LocalEmbedResourceMoreLoader provides embedMoreLoader,
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(colors.surfaceSheetContainer)
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(spacing.s16)
+                                    .testTag("single-file-rich-preview"),
+                            ) {
+                                MarkdownAgentEmbedCard(
+                                    src = effectiveFilePath,
+                                    explicitTitle = fileName,
+                                    kind = embedKind,
+                                    isStreamingIncomplete = false,
+                                )
+                            }
+                        }
+                    }
+
                     isLoading -> {
                         DiffLoadingSkeleton(
                             label = tr("Loading file changes…", "正在加载文件变更…"),
@@ -580,14 +683,29 @@ fun SingleFileDiffSheet(
                             }
                             Spacer(modifier = Modifier.height(spacing.s8))
                             Text(
-                                text = tr(
-                                    "Line-by-line patch content was not included by this host for this step.",
-                                    "当前主机未返回此步骤的逐行变更内容。",
-                                ),
+                                text = if (isBinaryMediaFile) {
+                                    tr(
+                                        "Preview unavailable for this file from this host.",
+                                        "当前主机暂未返回此文件的预览内容。",
+                                    )
+                                } else {
+                                    tr(
+                                        "Line-by-line patch content was not included by this host for this step.",
+                                        "当前主机未返回此步骤的逐行变更内容。",
+                                    )
+                                },
                                 style = style.typography.secondary,
                                 color = colors.inkMuted,
                                 textAlign = TextAlign.Center,
                             )
+                            if (isBinaryMediaFile && hasValidFilePath && !coordinator.isVerificationMode) {
+                                Spacer(modifier = Modifier.height(spacing.s14))
+                                PocketIonPrimaryButton(
+                                    text = tr("Retry", "重试"),
+                                    onClick = { scope.launch { loadIfNeeded(true) } },
+                                    size = PocketIonButtonSize.SMALL_40,
+                                )
+                            }
                             if (hasValidFilePath) {
                                 Spacer(modifier = Modifier.height(spacing.s14))
                                 PocketIonSecondaryButton(
@@ -645,7 +763,7 @@ fun SingleFileDiffSheet(
                         color = colors.inkReading,
                     )
                     Icon(
-                        imageVector = Icons.Rounded.ChevronRight,
+                        imageVector = LineGlyphs.ChevronRight,
                         contentDescription = null,
                         tint = colors.inkSecondary,
                         modifier = Modifier.size(style.iconSizes.row),
@@ -760,32 +878,27 @@ internal fun UnifiedDiffCodeRow(
                     drawRect(color = stripeColor, size = Size(2.dp.toPx(), size.height))
                 }
             }
-            .padding(
-                start = spacing.s4,
-                end = spacing.s12,
-                top = spacing.s2,
-                bottom = spacing.s2,
-            ),
+            .padding(end = spacing.s12, top = spacing.s4, bottom = spacing.s4),
         verticalAlignment = Alignment.Top,
     ) {
         Text(
             text = line.displayLineNumber?.toString().orEmpty(),
             style = style.typography.monoCompact,
-            color = colors.inkMuted,
+            color = colors.inkLineNumber,
             textAlign = TextAlign.End,
             modifier = Modifier
-                .width(36.dp)
+                .width(DiffNumberColumn)
                 .padding(end = spacing.s10),
         )
         Text(
             text = signSymbol,
-            style = style.typography.mono.copy(fontWeight = FontWeight.SemiBold),
+            style = style.typography.mono12,
             color = signColor,
-            modifier = Modifier.width(14.dp),
+            modifier = Modifier.width(DiffSignColumn),
         )
         Text(
             text = highlightedCode,
-            style = style.typography.mono,
+            style = style.typography.mono12,
             color = colors.inkBody,
             modifier = Modifier.weight(1f),
         )
@@ -804,27 +917,31 @@ private fun SingleFilePlainCodeRow(
         modifier = Modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = spacing.s24)
-            .padding(start = spacing.s4, end = spacing.s12, top = spacing.s2, bottom = spacing.s2),
+            .padding(end = spacing.s12, top = spacing.s4, bottom = spacing.s4),
         verticalAlignment = Alignment.Top,
     ) {
         Text(
             text = lineNumber.toString(),
             style = style.typography.monoCompact,
-            color = colors.inkMuted,
+            color = colors.inkLineNumber,
             textAlign = TextAlign.End,
             modifier = Modifier
-                .width(36.dp)
+                .width(DiffNumberColumn)
                 .padding(end = spacing.s10),
         )
-        Spacer(modifier = Modifier.width(14.dp))
+        Spacer(modifier = Modifier.width(DiffSignColumn))
         Text(
             text = text.ifEmpty { " " },
-            style = style.typography.mono,
+            style = style.typography.mono12,
             color = colors.inkBody,
             modifier = Modifier.weight(1f),
         )
     }
 }
+
+/** Line number with its 10dp gap, then the sign; code starts 60dp in. */
+private val DiffNumberColumn = 46.dp
+private val DiffSignColumn = 14.dp
 
 private val DIFF_SYNTAX_KEYWORDS: Set<String> = setOf(
     "type", "struct", "const", "func", "defer", "return", "if", "else", "for", "var", "let", "val", "fun",

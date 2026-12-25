@@ -41,21 +41,21 @@ old_dock = (f'<section style="position: absolute; left: 12px; right: 12px; botto
             f'<code style="display: block; {MONO}; font-size: 12px; line-height: 1.5; color: {BODY}; background: {t["code"]}; border-radius: 12px; padding: 10px 11px 30px; overflow-wrap: anywhere">{PATH}</code>'
             f'<div style="display: flex; gap: 8px"><span style="width: 96px; height: 50px; border-radius: 25px; display: flex; align-items: center; justify-content: center; font-size: 17px; font-weight: 600; {glass_in(th)}">Deny</span>'
             f'<span style="flex: 1; height: 50px; border-radius: 25px; display: flex; align-items: center; justify-content: center; font-size: 17px; font-weight: 600; {glass_prominent(th)}">Allow</span></div></section>')
-now = (mist(th, 150) + I.nav_chat(th, 'Claude Design UE update') + stream([p('CI passed: 7 checks, 0 failed.'), bub('Apply the new UE and open the PR.'), old_card, old_div], 330)
+now = (mist(th, 150) + I.nav_chat(th, 'Token refresh after sleep') + stream([p('CI passed: 7 checks, 0 failed.'), bub('Refresh the token on wake, then open the PR.'), old_card, old_div], 330)
        + old_dock + old_strip + I.composer_running(th, 'Ask anything…'))
 
 # ---------------------------------------------------------------- ✓ waiting
-wait = (mist(th, 150) + I.nav_chat(th, 'Claude Design UE update')
-        + stream([p('CI passed: 7 checks, 0 failed.'), bub('Apply the new UE and open the PR.'), PR.summary(th, 'failed', 'Failed after 10m 48s', '', '1 failed', open_=False),
+wait = (mist(th, 150) + I.nav_chat(th, 'Token refresh after sleep')
+        + stream([p('CI passed: 7 checks, 0 failed.'), bub('Refresh the token on wake, then open the PR.'), PR.summary(th, 'failed', 'Failed after 10m 48s', '', '1 failed', open_=False),
                   p('Launch and the model chip are done. I need to update the brand skill next.')], 316)
         + AP.panel(th, 'ios', 'Allow write access to this path?', [PATH], mono=True) + I.composer_running(th, AP.PLACEHOLDER))
 
 # ---------------------------------------------------------------- ✓ running
 plan = PR.plan(th, [('done', 'Inspect brand skill, launch and model chip'), ('done', 'Implement the v2 launch screen'), ('done', 'Implement the composer model chip'),
                     ('run', 'Run brand, unit and guardrail checks'), ('todo', 'Open PR, watch CI and merge')])
-run = (mist(th, 150) + I.nav_chat(th, 'Claude Design UE update')
-       + stream([bub('Apply the new UE and open the PR.'), PR.summary(th, 'done', 'Worked for 4m', open_=False), p('Applied the package to a clean worktree; local checks pass.'),
-                 plan, PR.live(th, 'Running the guardrail script for the launch assets', earlier=12, clock='7m 6s')], 96)
+run = (mist(th, 150) + I.nav_chat(th, 'Token refresh after sleep')
+       + stream([bub('Refresh the token on wake, then open the PR.'), PR.summary(th, 'done', 'Worked for 4m', open_=False), p('Applied the package to a clean worktree; local checks pass.'),
+                 PR.live(th, 'Running the guardrail script for the launch assets', clock='7m 6s', under=plan)], 96)
        + I.composer_running(th))
 
 
@@ -71,7 +71,7 @@ def mini(body, label, sub, bad=False):
 
 phones = (mini(now, 'Now in the app', 'Four things say “waiting”: the strip, the divider, the panel and the badge. A card, a host line, Details, a step count and a file count around one question.', True)
           + mini(wait, 'Needs you', 'One question, what it touches, two buttons. The turn above is grey text. Type in the composer instead to say no and tell the agent what to do.')
-          + mini(run, 'Running', 'No strip. The plan is the progress; the live line is the only spinner, with the turn clock — like Antigravity desktop.'))
+          + mini(run, 'Running', 'No strip. One live line with the turn clock; tap it for the plan and the steps under it.'))
 
 removed = ['Top status strip (Working / Needs approval / segments / clock)', '“Waiting for your approval below” divider', 'Icon badges on asks and steps',
            'Host / mode line and Edit · Details on the approval', 'Face ID / fingerprint on Allow and Approve all', 'Approve-all sheet, checkboxes, toasts, “Approving…”',
@@ -88,7 +88,7 @@ rules = [
     ('Ask', 'Question as title · risk line only if risky · the subject whole, wrapped at spaces (8 lines, then “Show all N lines”) · Deny · Allow, and when the host can remember it “Allow in this chat · Always allow” under them, one tap each (nothing behind a long-press). Typing = deny + tell the agent. Several asks: one at a time, “1 of 3”. A question from the agent uses the same panel: choices + Submit; typing = your own answer.'),
     ('Queue', 'A message sent while it runs is your own bubble at the end of the chat, dimmed, “Sends after this turn · Send now”. Several stay several. Tap one to take it back. Stop sends them next.'),
     ('Work', 'Each step is one grey sentence in the agent’s words. Finished turn = “Worked for 4m ›”. Opened command = whole command + last lines + Copy · Full screen.'),
-    ('Plan', 'Latest update_steps of the turn, right above the live line. It is the progress.'),
+    ('Plan', 'Latest update_steps of the turn, first under its line once that is opened — while it runs and after it. Never a card beside the steps.'),
     ('Messages', 'Copy · Fork · Good · Bad only under the latest reply; older replies and your own messages: long-press.'),
     ('Colour', 'Ink for the answer and the one primary button; grey for process; amber for “needs you”; coral and emerald for status tokens only.'),
     ('One way in', 'Every action has one entry: Artifacts in •••, model in the composer, Approve all on Home, steering in the composer.'),

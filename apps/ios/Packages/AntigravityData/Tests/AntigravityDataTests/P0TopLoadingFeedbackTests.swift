@@ -706,4 +706,235 @@ struct P0TopLoadingFeedbackTests {
         #expect(!store.isSyncingLatestSteps)
         #expect(store.historyPaginationTopState(for: cidA).phase == .idle)
     }
+
+    // MARK: - Cancelled history loads
+
+    @MainActor
+    private func evaluateAtTop(_ store: AntigravitySessionStore, cascadeId: String, oldest: Int, total: Int) -> ChatHistoryPagingDecision {
+        store.historyPagingEngine.evaluate(
+            scope: store.currentPagingScopeKey(for: cascadeId),
+            viewport: ViewportScrollSignals(
+                viewportHeightPts: 800,
+                distanceToLocalTopPts: 0,
+                upwardVelocityPtsPerSec: 0,
+                isPinnedToBottom: false,
+                hasSettledInitialScroll: true
+            ),
+            steps: StepWindowMetrics(
+                oldestLoadedStepIndex: oldest,
+                oldestContiguousCachedStepIndex: oldest,
+                knownTotalStepCount: total,
+                hasUnloadedServerHistoryPrefix: true,
+                loadedStepsNotEmpty: true
+            ),
+            localWindow: LocalDisplayWindowMetrics(
+                totalLocalDisplayItemCount: 3,
+                hiddenLocalPrefixItemCount: 0,
+                estimatedHiddenPrefixHeightPts: 0
+            ),
+            env: store.currentPagingEnvironmentState(for: cascadeId)
+        )
+    }
+
+    @Test("Engine cancels an explicit load while the same chat stays selected -> spinner clears and the next pull loads")
+    @MainActor
+    func engineCancelledExplicitLoadClearsSpinnerAndAllowsNextLoad() async {
+        let cid = "cas-explicit-cancelled"
+        let shouldCancel = ControllableClockBox(initialMs: 1) // 1 = cancel, 0 = succeed
+        let engine = TopFeedbackMockKmpEngine()
+        engine.asyncPageHandler = { cascadeId, beforeIdx, pageSize, _ in
+            if shouldCancel.now() == 1 { throw CancellationError() }
+            let start = max(0, beforeIdx - pageSize)
+            return makeSyntheticSteps(cascadeId: cascadeId, range: start..<beforeIdx, labelPrefix: "History")
+        }
+        let store = makeTestStore(cascadeId: cid, initialRange: 170..<180, knownTotalStepCount: 180, engine: engine)
+
+        let cancelled = store.requestEarlierHistoryPage(
+            cascadeId: cid,
+            triggerSource: .explicitTopOrRetry,
+            beforeStepIndex: 170,
+            pageSize: 90,
+            applyToVisibleTimeline: true
+        )
+        #expect(store.historyPaginationTopState(for: cid).phase == .loadingRemote)
+        await cancelled?.value
+
+        #expect(store.historyPaginationTopState(for: cid).phase == .idle)
+        #expect(store.loadingEarlierHistoryCascadeId == nil)
+        #expect(store.earlierHistoryLoadFailureByCascadeId[cid] == nil)
+        let decision = evaluateAtTop(store, cascadeId: cid, oldest: 170, total: 180)
+        #expect(decision.remotePrefetchPlan.action == .explicitLoad)
+
+        shouldCancel.set(0)
+        let retried = store.requestEarlierHistoryPage(
+            cascadeId: cid,
+            triggerSource: .explicitTopOrRetry,
+            beforeStepIndex: 170,
+            pageSize: 90,
+            applyToVisibleTimeline: true
+        )
+        await retried?.value
+        #expect((store.stepsByCascadeId[cid]?.first?.stepIndex ?? 170) < 170)
+        #expect(store.stepsByCascadeId[cid]?.last?.stepIndex == 179)
+        #expect(store.historyPaginationTopState(for: cid).phase == .idle)
+    }
+
+    @Test("Engine cancels a silent prefetch the user was already waiting on -> spinner clears")
+    @MainActor
+    func engineCancelledPromotedPrefetchClearsSpinner() async {
+        let cid = "cas-promoted-cancelled"
+        let gate = AsyncBarrierGate()
+        let engine = TopFeedbackMockKmpEngine()
+        engine.asyncPageHandler = { _, _, _, _ in
+            await gate.arriveAndWait()
+            throw CancellationError()
+        }
+        let store = makeTestStore(cascadeId: cid, initialRange: 160..<218, knownTotalStepCount: 218, engine: engine)
+        _ = store.requestEarlierHistoryPage(
+            cascadeId: cid,
+            triggerSource: .scrollProgress,
+            beforeStepIndex: 160,
+            pageSize: 60,
+            applyToVisibleTimeline: false
+        )
+        await gate.waitForEntryCount(1)
+        let promoted = store.requestEarlierHistoryPage(
+            cascadeId: cid,
+            triggerSource: .explicitTopOrRetry,
+            beforeStepIndex: 160,
+            pageSize: 60,
+            applyToVisibleTimeline: true
+        )
+        #expect(store.historyPaginationTopState(for: cid).phase == .loadingRemote)
+
+        await gate.release()
+        await promoted?.value
+        #expect(store.historyPaginationTopState(for: cid).phase == .idle)
+        #expect(store.loadingEarlierHistoryCascadeId == nil)
+    }
+
+    @Test("A cancelled opening backfill runs again on the next open")
+    @MainActor
+    func cancelledOpeningBackfillRunsAgain() async {
+        let cid = "cas-backfill-cancelled"
+        let shouldCancel = ControllableClockBox(initialMs: 1) // 1 = cancel, 0 = succeed
+        let engine = TopFeedbackMockKmpEngine()
+        engine.asyncPageHandler = { cascadeId, beforeIdx, pageSize, _ in
+            if shouldCancel.now() == 1 { throw CancellationError() }
+            let start = max(0, beforeIdx - pageSize)
+            return makeSyntheticSteps(cascadeId: cascadeId, range: start..<beforeIdx, labelPrefix: "History")
+        }
+        let store = makeTestStore(cascadeId: cid, initialRange: 0..<0, knownTotalStepCount: 180, engine: engine)
+        store.isVerificationMode = false
+        let toolTail = (170..<180).map { idx in
+            CascadeStep(
+                cascadeId: cid,
+                stepIndex: idx,
+                type: .viewFile,
+                status: .done,
+                createdAt: Date(timeIntervalSince1970: 1_750_000_000 + Double(idx)),
+                viewFile: ViewFilePayload(fileUri: "file:///Users/dev/demo/File\(idx).swift", startLine: 1, endLine: 40)
+            )
+        }
+        store.confirmedServerStepsByCascadeId[cid] = toolTail
+        store.stepsByCascadeId[cid] = toolTail
+
+        store.scheduleInitialWindowBackfillIfNeeded(cascadeId: cid, loadedSteps: toolTail, summary: store.routingSummary(for: cid))
+        await store.processOnlyInitialBackfillTask?.value
+        #expect(await engine.recorder.loadEarlierCalls.count == 1)
+        #expect(store.stepsByCascadeId[cid]?.first?.stepIndex == 170)
+        #expect(store.historyPaginationTopState(for: cid).phase == .idle)
+
+        shouldCancel.set(0)
+        store.scheduleInitialWindowBackfillIfNeeded(cascadeId: cid, loadedSteps: toolTail, summary: store.routingSummary(for: cid))
+        await store.processOnlyInitialBackfillTask?.value
+        #expect(await engine.recorder.loadEarlierCalls.count == 2)
+        #expect((store.stepsByCascadeId[cid]?.first?.stepIndex ?? 170) < 170)
+    }
+
+    @Test("With the chat open, a dropped opening backfill runs once more and then stops")
+    @MainActor
+    func droppedOpeningBackfillDoesNotRepeatOnEveryLiveUpdate() async {
+        let cid = "cas-backfill-dropped"
+        let engine = TopFeedbackMockKmpEngine()
+        engine.asyncPageHandler = { _, _, _, _ in throw CancellationError() }
+        let store = makeTestStore(cascadeId: cid, initialRange: 0..<0, knownTotalStepCount: 180, engine: engine)
+        store.isVerificationMode = false
+        let toolTail = (170..<180).map { idx in
+            CascadeStep(
+                cascadeId: cid,
+                stepIndex: idx,
+                type: .viewFile,
+                status: .done,
+                createdAt: Date(timeIntervalSince1970: 1_750_000_000 + Double(idx)),
+                viewFile: ViewFilePayload(fileUri: "file:///Users/dev/demo/File\(idx).swift", startLine: 1, endLine: 40)
+            )
+        }
+        store.confirmedServerStepsByCascadeId[cid] = toolTail
+        store.stepsByCascadeId[cid] = toolTail
+
+        // Every live update of a running turn asks for the backfill again.
+        for _ in 0..<6 {
+            store.scheduleInitialWindowBackfillIfNeeded(cascadeId: cid, loadedSteps: toolTail, summary: store.routingSummary(for: cid))
+            await store.processOnlyInitialBackfillTask?.value
+        }
+        #expect(await engine.recorder.loadEarlierCalls.count == 2)
+        #expect(store.historyPaginationTopState(for: cid).phase == .idle)
+    }
+
+    @Test("A load under an earlier host never shows as the load of the current one")
+    func topStateBelongsToExactScope() {
+        let engine = ChatHistoryScrollPagingEngine()
+        func scope(host: String, generation: Int64) -> ChatPagingScopeKey {
+            ChatPagingScopeKey(
+                accountKey: "acct",
+                channel: "cloudRelay",
+                hostId: host,
+                cascadeId: "cas-two-hosts",
+                connectionGeneration: generation
+            )
+        }
+        let range = StepInterval(startInclusive: 80, endExclusive: 170)
+        engine.markRemoteRequestStarted(
+            scope: scope(host: "old", generation: 1),
+            range: range,
+            triggerSource: .explicitTopOrRetry,
+            oldestLoadedStepIndex: 170
+        )
+        #expect(engine.topStateFor(scope: scope(host: "old", generation: 1)).phase == .loadingRemote)
+        #expect(engine.topStateFor(scope: scope(host: "new", generation: 1)).phase == .idle)
+        #expect(engine.topStateFor(scope: scope(host: "old", generation: 2)).phase == .idle)
+    }
+
+    @Test("A late cancellation never clears a newer load")
+    func lateCancellationKeepsNewerLoad() {
+        let engine = ChatHistoryScrollPagingEngine()
+        func scope(generation: Int64) -> ChatPagingScopeKey {
+            ChatPagingScopeKey(
+                accountKey: "acct",
+                channel: "cloudRelay",
+                hostId: "host",
+                cascadeId: "cas-late-cancel",
+                connectionGeneration: generation
+            )
+        }
+        let range = StepInterval(startInclusive: 80, endExclusive: 170)
+        engine.markRemoteRequestStarted(scope: scope(generation: 1), range: range, triggerSource: .explicitTopOrRetry, oldestLoadedStepIndex: 170)
+        engine.markRemoteRequestStarted(scope: scope(generation: 2), range: range, triggerSource: .explicitTopOrRetry, oldestLoadedStepIndex: 170)
+
+        // Same range, older connection.
+        engine.markRemoteRequestCancelled(scope: scope(generation: 1), range: range, networkTier: .weak)
+        #expect(engine.topStateFor(cascadeId: "cas-late-cancel").phase == .loadingRemote)
+        // Same connection, another range; and a speculative-only cancel.
+        engine.markRemoteRequestCancelled(
+            scope: scope(generation: 2),
+            range: StepInterval(startInclusive: 130, endExclusive: 170),
+            networkTier: .weak
+        )
+        engine.markRemoteRequestCancelled(scope: scope(generation: 2), range: nil, networkTier: .weak)
+        #expect(engine.topStateFor(cascadeId: "cas-late-cancel").phase == .loadingRemote)
+
+        engine.markRemoteRequestCancelled(scope: scope(generation: 2), range: range, networkTier: .weak)
+        #expect(engine.topStateFor(cascadeId: "cas-late-cancel").phase == .idle)
+    }
 }

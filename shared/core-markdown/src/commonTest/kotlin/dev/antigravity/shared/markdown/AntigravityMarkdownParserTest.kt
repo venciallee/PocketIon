@@ -287,6 +287,22 @@ class AntigravityMarkdownParserTest {
         assertEquals(MarkdownEmbedKind.SIDECAR, MarkdownEmbedKind.detect("sidecar://panel.png"))
         assertEquals(MarkdownEmbedKind.DOCUMENT, MarkdownEmbedKind.detect("file:///Users/dev/report.docx"))
         assertEquals(MarkdownEmbedKind.WEB_URL, MarkdownEmbedKind.detect("https://example.com/report.docx"))
+
+        // Binary rich-preview vs view-file routing classification
+        assertTrue(MarkdownEmbedKind.detect("file:///Users/dev/brain/final_step_24.png").isBinaryRichPreview)
+        assertTrue(MarkdownEmbedKind.detect("file:///Users/dev/demo.mp4").isBinaryRichPreview)
+        assertTrue(MarkdownEmbedKind.detect("file:///Users/dev/voice-note.mp3").isBinaryRichPreview)
+        assertTrue(MarkdownEmbedKind.detect("file:///Users/dev/spec.pdf").isBinaryRichPreview)
+        assertTrue(MarkdownEmbedKind.detect("file:///Users/dev/report.docx").isBinaryRichPreview)
+        assertFalse(MarkdownEmbedKind.detect("/Users/dev/widget.html").isBinaryRichPreview)
+        assertFalse(MarkdownEmbedKind.detect("/Users/dev/diagram.svg").isBinaryRichPreview)
+        assertFalse(MarkdownEmbedKind.detect("file:///Users/dev/main.kt").isBinaryRichPreview)
+
+        assertTrue(MarkdownEmbedKind.detect("file:///Users/dev/brain/final_step_24.png").prefersRichPreviewForViewFile)
+        assertTrue(MarkdownEmbedKind.detect("/Users/dev/widget.html").prefersRichPreviewForViewFile)
+        assertTrue(MarkdownEmbedKind.detect("/Users/dev/diagram.svg").prefersRichPreviewForViewFile)
+        assertFalse(MarkdownEmbedKind.detect("file:///Users/dev/walkthrough.md").prefersRichPreviewForViewFile)
+        assertFalse(MarkdownEmbedKind.detect("file:///Users/dev/main.kt").prefersRichPreviewForViewFile)
     }
 
     @Test

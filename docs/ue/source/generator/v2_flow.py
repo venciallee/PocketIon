@@ -5,7 +5,9 @@ import io, contextlib, os, re
 from v2common import *
 with contextlib.redirect_stdout(io.StringIO()):
     import v2_ios as I
+    import v2_screens_b as SB
 import v2_process as PR
+import v2_approval as AP
 
 th = 'dark'
 t = T[th]
@@ -37,6 +39,16 @@ def done_body():
             + mist(th, 150) + I.nav_chat(th) + stream + comp + '</div>')
 
 
+def asks_body():
+    """One question with one answer, inside the same task. Several questions with several answers: v2-ios-ask-question."""
+    opts = [('Redis', 'Shared across pods; we already run it for sessions.', True), ('In-memory', 'Simplest, but limits drift when pods scale.', False),
+            ('Postgres', 'Durable, but adds a write per request.', False)]
+    items = [SB.bub('Add a token-bucket limiter to POST /transfers.', 'ios'), SB.P('The plan is approved. One decision before I write the store:', 'ios')]
+    return (f'<div style="width: {W}px; height: {H}px; position: relative; overflow: hidden; background: {t["canvas"]}; color: {INK}; font-family: Inter, system-ui, -apple-system, sans-serif; font-size: 15px; line-height: 1.38">'
+            + mist(th, 150) + I.nav_chat(th) + SB.stream(items, 'ios', bottom=440) + AP.question_panel(th, 'ios', 'Where should per-tenant limits live?', opts)
+            + I.composer_running(th, AP.QUESTION_PLACEHOLDER) + '</div>')
+
+
 def phone(n, title, see, do, body):
     w, h = round(W * S), round(H * S)
     return (f'<div style="width: {w}px; flex: none; display: flex; flex-direction: column; gap: 10px">'
@@ -53,8 +65,8 @@ ARROW = (f'<div aria-hidden="true" style="flex: none; width: 28px; align-self: c
 steps = [
     ('①', 'Home', 'One row says what needs you. Nothing else competes.', 'Tap the row', board_body('v2-ios-home')),
     ('②', 'Needs you', 'The question, what it touches, Deny · Allow — right above the composer.', 'Allow  ·  or type what to do instead', board_body('v2-ios-chat')),
-    ('③', 'Running', 'The plan is the progress; one live line with the clock. Nothing to do.', 'Watch, or leave — it keeps going', board_body('v2-ios-steps-plan')),
-    ('④', 'It asks', 'One question in the same place as the approval. Its pick is first.', 'Pick · Submit  ·  or type your own', board_body('v2-ios-ask-question')),
+    ('③', 'Running', 'One live line with the clock; tapped, the plan and the steps are under it. Nothing to do.', 'Watch, or leave — it keeps going', board_body('v2-ios-steps-plan')),
+    ('④', 'It asks', 'One question in the same place as the approval. Its pick is first.', 'Pick · Submit  ·  or type your own', asks_body()),
     ('⑤', 'Done', '“Worked for 6m ›” folds the work. The answer and its actions.', 'Read · reply', done_body()),
 ]
 row = ARROW.join(phone(*s) for s in steps)

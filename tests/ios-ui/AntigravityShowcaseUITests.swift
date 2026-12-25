@@ -1,8 +1,26 @@
+import CoreGraphics
 import XCTest
 
 /// Opt-in UI test used exclusively by `ios-simulator-runner.py --mode full` to capture
 /// the real iOS System Dynamic Island (Compact & Expanded) on SpringBoard Home Screen.
+///
+/// Fails when the Live Activity does not start or when either capture does not visibly show the island,
+/// so a blank Home Screen can never pass as a showcase image.
 final class AntigravityShowcaseUITests: XCTestCase {
+    /// Normalized screen region, measured on real captures (the idle island is not drawn in screenshots).
+    private struct Region {
+        let x: ClosedRange<Double>
+        let y: ClosedRange<Double>
+
+        /// The compact pill around the camera cutout.
+        static let compactPill = Region(x: 0.30...0.70, y: 0.022...0.052)
+        /// Compact leading / trailing content on either side of the cutout.
+        static let compactLeading = Region(x: 0.28...0.38, y: 0.022...0.052)
+        static let compactTrailing = Region(x: 0.62...0.72, y: 0.022...0.052)
+        /// The expanded card, which covers the first row of Home Screen icons.
+        static let expandedCard = Region(x: 0.06...0.94, y: 0.03...0.18)
+    }
+
     @MainActor
     func testShowcaseSystemDynamicIsland() throws {
         let env = ProcessInfo.processInfo.environment
@@ -10,42 +28,113 @@ final class AntigravityShowcaseUITests: XCTestCase {
             env["ANTIGRAVITY_CAPTURE_LIVE_DI"] == "1",
             "Opt-in real Dynamic Island showcase capture only"
         )
+        continueAfterFailure = false
 
         let app = XCUIApplication()
         app.launchArguments = ["--ui-showcase", "UE13B_LIVE_ACTIVITY_LIVE", "--ui-appearance", "dark"]
         app.launch()
-        RunLoop.current.run(until: Date().addingTimeInterval(2.5))
+
+        let status = app.descendants(matching: .any)["showcase-live-activity-status"].firstMatch
+        XCTAssertTrue(status.waitForExistence(timeout: 20), "The Live Activity showcase scene did not open")
+        let settled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label != 'pending'"), object: status)
+        _ = XCTWaiter.wait(for: [settled], timeout: 15)
+        XCTAssertEqual(status.label, "active", "The showcase Live Activity did not start")
 
         // Transition to real iOS Home Screen so ActivityKit surfaces the Compact Dynamic Island pill.
         XCUIDevice.shared.press(.home)
-        RunLoop.current.run(until: Date().addingTimeInterval(1.8))
-
         let outDir = env["ANTIGRAVITY_DI_OUT_DIR"]
-        let compactShot = XCUIScreen.main.screenshot()
-        let compactAttachment = XCTAttachment(screenshot: compactShot)
-        compactAttachment.name = "UE13B_DYNAMIC_ISLAND_COMPACT"
-        compactAttachment.lifetime = .keepAlways
-        add(compactAttachment)
-        if let outDir, !outDir.isEmpty {
-            let url = URL(fileURLWithPath: outDir).appendingPathComponent("UE13B_DYNAMIC_ISLAND_COMPACT.png")
-            try? compactShot.pngRepresentation.write(to: url, options: .atomic)
+        try capture("UE13B_DYNAMIC_ISLAND_COMPACT", outDir: outDir) { image in
+            let pill = try Self.measure(image, .compactPill)
+            let leading = try Self.measure(image, .compactLeading)
+            let trailing = try Self.measure(image, .compactTrailing)
+            return (
+                pill.black >= 0.6 && leading.bright >= 0.01 && trailing.bright >= 0.01,
+                "pill=\(pill) leading=\(leading) trailing=\(trailing)"
+            )
         }
 
         // Press-and-hold the real top Dynamic Island capsule on SpringBoard to expand it.
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.032)).press(forDuration: 0.9)
-        RunLoop.current.run(until: Date().addingTimeInterval(1.4))
-
-        let expandedShot = XCUIScreen.main.screenshot()
-        let expandedAttachment = XCTAttachment(screenshot: expandedShot)
-        expandedAttachment.name = "UE13C_DYNAMIC_ISLAND_EXPANDED"
-        expandedAttachment.lifetime = .keepAlways
-        add(expandedAttachment)
-        if let outDir, !outDir.isEmpty {
-            let url = URL(fileURLWithPath: outDir).appendingPathComponent("UE13C_DYNAMIC_ISLAND_EXPANDED.png")
-            try? expandedShot.pngRepresentation.write(to: url, options: .atomic)
+        try capture("UE13C_DYNAMIC_ISLAND_EXPANDED", outDir: outDir) { image in
+            let card = try Self.measure(image, .expandedCard)
+            return (card.black >= 0.4 && card.bright >= 0.05, "card=\(card)")
         }
 
         springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65)).tap()
+    }
+
+    /// Screenshots until `isVisible` accepts a frame, lets the animation settle, then saves the final frame.
+    /// On timeout the last frame is attached to the test report but never written to `outDir`.
+    @MainActor
+    private func capture(
+        _ name: String,
+        outDir: String?,
+        isVisible: (CGImage) throws -> (Bool, String)
+    ) throws {
+        let deadline = Date().addingTimeInterval(8)
+        var result: (visible: Bool, detail: String)
+        var shot: XCUIScreenshot
+        repeat {
+            RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+            shot = XCUIScreen.main.screenshot()
+            result = try isVisible(XCTUnwrap(shot.image.cgImage))
+        } while !result.visible && Date() < deadline
+
+        if result.visible {
+            RunLoop.current.run(until: Date().addingTimeInterval(1.0))
+            shot = XCUIScreen.main.screenshot()
+            result = try isVisible(XCTUnwrap(shot.image.cgImage))
+        }
+
+        let attachment = XCTAttachment(screenshot: shot)
+        attachment.name = result.visible ? name : "NOT_VISIBLE_\(name)"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+
+        XCTAssertTrue(result.visible, "\(name): no Live Activity is visible in the Dynamic Island (\(result.detail))")
+        if let outDir, !outDir.isEmpty {
+            let url = URL(fileURLWithPath: outDir).appendingPathComponent("\(name).png")
+            try shot.pngRepresentation.write(to: url, options: .atomic)
+        }
+    }
+
+    /// Share of pure-black (island background) and bright (island content) pixels in `region`.
+    private static func measure(_ image: CGImage, _ region: Region) throws -> (black: Double, bright: Double) {
+        let full = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        let rect = CGRect(
+            x: full.width * region.x.lowerBound,
+            y: full.height * region.y.lowerBound,
+            width: full.width * (region.x.upperBound - region.x.lowerBound),
+            height: full.height * (region.y.upperBound - region.y.lowerBound)
+        ).integral
+        let crop = try XCTUnwrap(image.cropping(to: rect))
+        let width = crop.width
+        let height = crop.height
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(
+                data: buffer.baseAddress,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: width * 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+            ) else { return false }
+            context.draw(crop, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        XCTAssertTrue(drawn, "Could not read screenshot pixels")
+
+        var black = 0
+        var bright = 0
+        for index in stride(from: 0, to: pixels.count, by: 4) {
+            let peak = max(pixels[index], pixels[index + 1], pixels[index + 2])
+            if peak <= 8 { black += 1 }
+            if peak >= 120 { bright += 1 }
+        }
+        let total = Double(width * height)
+        return (Double(black) / total, Double(bright) / total)
     }
 }

@@ -6,7 +6,6 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -25,7 +24,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -35,20 +33,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -72,7 +64,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -90,18 +81,23 @@ import dev.antigravity.android.core.ui.components.PocketIonListRow
 import dev.antigravity.android.core.ui.components.PocketIonModalDialog
 import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonRowRhythm
+import dev.antigravity.android.core.ui.components.PocketIonSegmentedControl
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedGroup
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
 import dev.antigravity.android.core.ui.components.PocketIonSheetHeader
+import dev.antigravity.android.core.ui.components.PocketIonSwitch
 import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
 import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
 import dev.antigravity.android.core.ui.components.pocketIonSegmentedShape
+import dev.antigravity.android.core.ui.icons.LineGlyphs
+import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.motion.antigravityTactilePress
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.android.core.ui.theme.wholeLines
 import dev.antigravity.android.ui.home.AgentsHomeScreen
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.AppLanguage
@@ -352,9 +348,9 @@ fun ModelAndModeSheetScreen(
                                         )
                                     } else {
                                         Icon(
-                                            imageVector = Icons.Rounded.Refresh,
+                                            imageVector = LineGlyphs.Refresh,
                                             contentDescription = tr("Refresh models", "刷新模型列表"),
-                                            tint = colors.inkSecondary,
+                                            tint = colors.inkReading,
                                             modifier = Modifier.size(style.iconSizes.toolbar),
                                         )
                                     }
@@ -454,50 +450,37 @@ fun ModelAndModeSheetScreen(
                             ) {
                                 // Live sync banner when paired but live account catalog hasn't arrived yet
                                 if (isLivePairedMode && !settingsState.hasLiveModelCatalog) {
-                                    Surface(
+                                    val isSyncing = settingsState.isRefreshingModels || connectionState.isConnecting
+                                    Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
+                                            .padding(horizontal = spacing.s4)
                                             .testTag("model-sync-status-banner"),
-                                        shape = RoundedCornerShape(radii.segmentedRow),
-                                        color = colors.surfacePopover,
-                                        border = BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
-                                        shadowElevation = 0.dp,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(spacing.s10),
                                     ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = spacing.s14, vertical = spacing.s10),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(spacing.s10),
-                                        ) {
-                                            if (settingsState.isRefreshingModels || connectionState.isConnecting) {
-                                                PocketIonBrandRingSpinner(
-                                                    size = style.iconSizes.badge,
-                                                    tint = colors.slotIonBlue,
-                                                )
-                                                Text(
-                                                    text = tr(
-                                                        "Syncing your account's model list...",
-                                                        "正在同步当前账号的模型列表…",
-                                                    ),
-                                                    style = style.typography.secondary,
-                                                    color = colors.inkSecondary,
-                                                )
-                                            } else {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Refresh,
-                                                    contentDescription = null,
-                                                    tint = colors.inkSecondary,
-                                                    modifier = Modifier.size(style.iconSizes.badge),
-                                                )
-                                                Text(
-                                                    text = tr(
-                                                        "Showing default catalog · Tap Refresh to sync account models",
-                                                        "当前为默认列表 · 点击刷新以同步账号模型",
-                                                    ),
-                                                    style = style.typography.secondary,
-                                                    color = colors.inkSecondary,
-                                                )
-                                            }
+                                        if (isSyncing) {
+                                            PocketIonBrandRingSpinner(size = spacing.s16, tint = colors.slotIonBlue)
+                                        } else {
+                                            Icon(
+                                                imageVector = SolidGlyphs.Info,
+                                                contentDescription = null,
+                                                tint = colors.inkMuted,
+                                                modifier = Modifier.size(spacing.s16),
+                                            )
                                         }
+                                        Text(
+                                            text = if (isSyncing) {
+                                                tr("Syncing your account's model list...", "正在同步当前账号的模型列表…")
+                                            } else {
+                                                tr(
+                                                    "Showing default catalog · Tap Refresh to sync account models",
+                                                    "当前为默认列表 · 点击刷新以同步账号模型",
+                                                )
+                                            },
+                                            style = style.typography.bodyMedium,
+                                            color = colors.inkSecondary,
+                                        )
                                     }
                                 }
 
@@ -552,37 +535,28 @@ fun ModelAndModeSheetScreen(
                                     )
                                 }
 
-                                // 3. Unselected Primary Models in Android 16 M3 Expressive Segmented Stack
-                                if (unselectedPrimaryModels.isNotEmpty()) {
+                                // 3. The other models; "More models" is the last row of their group
+                                val hasMoreModels = extraModels.isNotEmpty()
+                                if (unselectedPrimaryModels.isNotEmpty() || hasMoreModels) {
+                                    val selectModel: (CascadeModelConfig) -> Unit = { model ->
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        coordinator.settingsStore.selectModelForConversation(
+                                            cascadeId = scopedCascadeId,
+                                            modelId = model.modelId,
+                                        )
+                                    }
+                                    val showsExtraModels = showMoreModels && unselectedExtraModels.isNotEmpty()
+                                    val rowCount = unselectedPrimaryModels.size + if (hasMoreModels) 1 else 0
                                     PocketIonSegmentedGroup {
                                         unselectedPrimaryModels.forEachIndexed { index, model ->
-                                            val position = PocketIonSegmentedPosition.forIndex(
-                                                index = index,
-                                                count = unselectedPrimaryModels.size,
-                                            )
                                             UnselectedModelSegmentedRow(
                                                 model = model,
-                                                position = position,
-                                                onClick = {
-                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    coordinator.settingsStore.selectModelForConversation(
-                                                        cascadeId = scopedCascadeId,
-                                                        modelId = model.modelId,
-                                                    )
-                                                },
+                                                position = PocketIonSegmentedPosition.forIndex(index, rowCount),
+                                                onClick = { selectModel(model) },
                                             )
                                         }
-                                    }
-                                }
-
-                                // 4. Expandable Extra Models (`More models`)
-                                if (extraModels.isNotEmpty()) {
-                                    Column(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalArrangement = Arrangement.spacedBy(spacing.s8),
-                                    ) {
                                         AnimatedVisibility(
-                                            visible = showMoreModels && unselectedExtraModels.isNotEmpty(),
+                                            visible = showsExtraModels,
                                             enter = AntigravityMotion.Disclosure.expandEnterTransition(
                                                 profile = designProfile,
                                                 reducedMotion = reducedMotion,
@@ -593,60 +567,33 @@ fun ModelAndModeSheetScreen(
                                         ) {
                                             PocketIonSegmentedGroup {
                                                 unselectedExtraModels.forEachIndexed { index, extra ->
-                                                    val position = PocketIonSegmentedPosition.forIndex(
-                                                        index = index,
-                                                        count = unselectedExtraModels.size,
-                                                    )
                                                     UnselectedModelSegmentedRow(
                                                         model = extra,
-                                                        position = position,
-                                                        onClick = {
-                                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                            coordinator.settingsStore.selectModelForConversation(
-                                                                cascadeId = scopedCascadeId,
-                                                                modelId = extra.modelId,
-                                                            )
+                                                        position = if (index == 0 && unselectedPrimaryModels.isEmpty()) {
+                                                            PocketIonSegmentedPosition.TOP
+                                                        } else {
+                                                            PocketIonSegmentedPosition.MIDDLE
                                                         },
+                                                        onClick = { selectModel(extra) },
                                                     )
                                                 }
                                             }
                                         }
-
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clip(RoundedCornerShape(radii.segmentedRow))
-                                                .clickable(role = Role.Button) { showMoreModels = !showMoreModels }
-                                                .defaultMinSize(minHeight = style.metrics.minTouchTarget)
-                                                .padding(horizontal = spacing.s16, vertical = spacing.s10)
-                                                .testTag("btn-more-models"),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Text(
-                                                text = if (showMoreModels) {
-                                                    tr("Fewer models", "收起更多模型")
+                                        if (hasMoreModels) {
+                                            MoreModelsRow(
+                                                isExpanded = showMoreModels,
+                                                position = if (rowCount == 1 && !showsExtraModels) {
+                                                    PocketIonSegmentedPosition.SINGLE
                                                 } else {
-                                                    tr("More models", "更多模型")
+                                                    PocketIonSegmentedPosition.BOTTOM
                                                 },
-                                                style = style.typography.titleSmall,
-                                                color = colors.inkSecondary,
-                                                modifier = Modifier.weight(1f),
-                                            )
-                                            Icon(
-                                                imageVector = if (showMoreModels) {
-                                                    Icons.Rounded.KeyboardArrowUp
-                                                } else {
-                                                    Icons.Rounded.KeyboardArrowDown
-                                                },
-                                                contentDescription = null,
-                                                tint = colors.inkMuted,
-                                                modifier = Modifier.size(style.iconSizes.row),
+                                                onClick = { showMoreModels = !showMoreModels },
                                             )
                                         }
                                     }
                                 }
 
-                                // 5. Unavailable / Paid-Plan Models
+                                // 4. Unavailable / Paid-Plan Models
                                 if (disabledModels.isNotEmpty()) {
                                     Column(
                                         modifier = Modifier
@@ -714,7 +661,7 @@ fun ModelAndModeSheetScreen(
                                     }
                                 }
 
-                                // 6. Compact 2-Column Quota Strip (`Weekly quota` + `Resets in`, `099` / `v2-and-model.png`)
+                                // 5. Compact 2-Column Quota Strip (`Weekly quota` + `Resets in`, `099` / `v2-and-model.png`)
                                 val compactResetValue = remember(quota, lang) {
                                     extractCompactResetDuration(quota.resolvedGeminiFiveHourResetText(lang))
                                 }
@@ -723,7 +670,7 @@ fun ModelAndModeSheetScreen(
                                     horizontalArrangement = Arrangement.spacedBy(spacing.s10),
                                 ) {
                                     QuotaMetricTile(
-                                        icon = Icons.Rounded.Schedule,
+                                        icon = SolidGlyphs.Clock,
                                         value = "${quota.geminiWeeklyPercent.coerceIn(0, 100)}%",
                                         label = tr("Weekly quota", "每周额度"),
                                         onClick = openUsageSubpage,
@@ -732,7 +679,7 @@ fun ModelAndModeSheetScreen(
                                             .testTag("btn-view-usage"),
                                     )
                                     QuotaMetricTile(
-                                        icon = Icons.Rounded.Bolt,
+                                        icon = SolidGlyphs.Bolt,
                                         value = compactResetValue
                                             ?: "${quota.geminiFiveHourPercent.coerceIn(0, 100)}%",
                                         label = if (compactResetValue != null) {
@@ -750,7 +697,7 @@ fun ModelAndModeSheetScreen(
                                         "Applies from your next message, in this conversation.",
                                         "将从本会话的下一条消息开始生效。",
                                     ),
-                                    style = style.typography.secondary,
+                                    style = style.typography.bodyMedium,
                                     color = colors.inkSecondary,
                                     modifier = Modifier.padding(horizontal = spacing.s4),
                                 )
@@ -867,7 +814,7 @@ private fun OrchestratorSwitchCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable(role = Role.Switch) { onToggle(!checked) }
-                .padding(horizontal = spacing.s16, vertical = spacing.s14),
+                .padding(horizontal = spacing.s16, vertical = spacing.s12),
             verticalArrangement = Arrangement.spacedBy(spacing.s12),
         ) {
             Row(
@@ -876,7 +823,7 @@ private fun OrchestratorSwitchCard(
                 horizontalArrangement = Arrangement.spacedBy(spacing.s16),
             ) {
                 PocketIonLeadingIconBox(
-                    icon = Icons.Rounded.AutoAwesome,
+                    icon = SolidGlyphs.Sparkle,
                     slot = PocketIonAccentSlot.ION_BLUE,
                 )
                 Column(
@@ -898,17 +845,9 @@ private fun OrchestratorSwitchCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Switch(
+                PocketIonSwitch(
                     checked = checked,
                     onCheckedChange = onToggle,
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = colors.monochromeCtaForeground,
-                        checkedTrackColor = colors.switchActiveTrack,
-                        checkedBorderColor = Color.Transparent,
-                        uncheckedThumbColor = colors.inkMuted,
-                        uncheckedTrackColor = colors.surfaceWell,
-                        uncheckedBorderColor = colors.inkMuted,
-                    ),
                 )
             }
 
@@ -925,16 +864,12 @@ private fun OrchestratorSwitchCard(
                     animationSpec = AntigravityMotion.ModelSwitch.effortGrowSizeSpec(reducedMotion),
                 ),
             ) {
-                OutlinedSegmentedRadioRow(
-                    items = orchestratorModels.map { preset ->
-                        OutlinedSegmentOption(
-                            label = preset.shortOrchestratorRoleLabel,
-                            accessibilityLabel = preset.shortOrchestratorRoleLabel,
-                            selected = preset.containsModelId(selectedModelId),
-                            testTag = "orchestrator-chip-${preset.shortOrchestratorRoleLabel.lowercase()}",
-                            onClick = { onSelectPreset(preset.modelId) },
-                        )
-                    },
+                PocketIonSegmentedControl(
+                    options = orchestratorModels,
+                    selectedOption = orchestratorModels.firstOrNull { it.containsModelId(selectedModelId) },
+                    labelFor = { preset -> preset.shortOrchestratorRoleLabel },
+                    onSelect = { preset -> onSelectPreset(preset.modelId) },
+                    optionTestTag = { preset -> "orchestrator-chip-${preset.shortOrchestratorRoleLabel.lowercase()}" },
                 )
             }
         }
@@ -953,7 +888,6 @@ private fun SelectedModelEffortCard(
     val lang = LocalAppLanguage.current
     val shape = RoundedCornerShape(style.radii.card)
     val subtitle = model.subtitle.trim().takeIf { it.isNotEmpty() }
-    val nonNewTag = model.badgeTag?.takeIf { it.isNotBlank() && !it.equals("New", ignoreCase = true) }
 
     Surface(
         modifier = Modifier
@@ -968,7 +902,7 @@ private fun SelectedModelEffortCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = spacing.s16, vertical = spacing.s14),
-            verticalArrangement = Arrangement.spacedBy(spacing.s10),
+            verticalArrangement = Arrangement.spacedBy(spacing.s8),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -991,37 +925,12 @@ private fun SelectedModelEffortCard(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false),
                         )
-                        if (model.isNewBadge && !model.isDisabled) {
-                            Surface(
-                                shape = CircleShape,
-                                color = Color.Transparent,
-                                border = BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
-                            ) {
-                                Text(
-                                    text = tr("New", "新"),
-                                    style = style.typography.labelSmall,
-                                    color = colors.inkSecondary,
-                                    modifier = Modifier.padding(horizontal = spacing.s6, vertical = spacing.s2),
-                                )
-                            }
-                        } else if (nonNewTag != null) {
-                            Surface(
-                                shape = CircleShape,
-                                color = colors.surfaceWell,
-                            ) {
-                                Text(
-                                    text = nonNewTag,
-                                    style = style.typography.labelSmall,
-                                    color = colors.inkSecondary,
-                                    modifier = Modifier.padding(horizontal = spacing.s6, vertical = spacing.s2),
-                                )
-                            }
-                        }
+                        ModelBadge(model)
                     }
                     if (subtitle != null) {
                         Text(
                             text = subtitle,
-                            style = style.typography.secondary,
+                            style = style.typography.bodyMedium,
                             color = colors.inkSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -1037,16 +946,12 @@ private fun SelectedModelEffortCard(
             }
 
             if (model.supportsEffortAdjustment) {
-                OutlinedSegmentedRadioRow(
-                    items = model.supportedEfforts.map { level ->
-                        OutlinedSegmentOption(
-                            label = effortDisplayLabel(level, lang),
-                            accessibilityLabel = effortDisplayLabel(level, lang),
-                            selected = selectedEffort == level,
-                            testTag = "effort-chip-${level.name.lowercase()}",
-                            onClick = { onSelectEffort(level) },
-                        )
-                    },
+                PocketIonSegmentedControl(
+                    options = model.supportedEfforts,
+                    selectedOption = selectedEffort,
+                    labelFor = { level -> effortDisplayLabel(level, lang) },
+                    onSelect = onSelectEffort,
+                    optionTestTag = { level -> "effort-chip-${level.name.lowercase()}" },
                 )
             }
         }
@@ -1065,7 +970,6 @@ private fun UnselectedModelSegmentedRow(
     val interactionSource = remember { MutableInteractionSource() }
     val shape = pocketIonSegmentedShape(position)
     val subtitle = model.subtitle.trim().takeIf { it.isNotEmpty() }
-    val nonNewTag = model.badgeTag?.takeIf { it.isNotBlank() && !it.equals("New", ignoreCase = true) }
 
     Surface(
         onClick = onClick,
@@ -1112,32 +1016,7 @@ private fun UnselectedModelSegmentedRow(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
-                    if (model.isNewBadge && !model.isDisabled) {
-                        Surface(
-                            shape = CircleShape,
-                            color = Color.Transparent,
-                            border = BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
-                        ) {
-                            Text(
-                                text = tr("New", "新"),
-                                style = style.typography.labelSmall,
-                                color = colors.inkSecondary,
-                                modifier = Modifier.padding(horizontal = spacing.s6, vertical = spacing.s2),
-                            )
-                        }
-                    } else if (nonNewTag != null) {
-                        Surface(
-                            shape = CircleShape,
-                            color = colors.surfaceWell,
-                        ) {
-                            Text(
-                                text = nonNewTag,
-                                style = style.typography.labelSmall,
-                                color = colors.inkSecondary,
-                                modifier = Modifier.padding(horizontal = spacing.s6, vertical = spacing.s2),
-                            )
-                        }
-                    }
+                    ModelBadge(model)
                 }
                 if (subtitle != null) {
                     Text(
@@ -1153,103 +1032,63 @@ private fun UnselectedModelSegmentedRow(
     }
 }
 
-internal data class OutlinedSegmentOption(
-    val label: String,
-    val accessibilityLabel: String,
-    val selected: Boolean,
-    val testTag: String,
-    val onClick: () -> Unit,
-)
-
-/**
- * M3 Outlined Segmented Radio Row (`40dp` height, `20dp` pill radius, `1dp` border & internal dividers,
- * leading `16dp` check on active segment, Board 099 / 101 / 102 / 160).
- */
+/** "New" is outlined, any other tag of a model sits on a fill. */
 @Composable
-internal fun OutlinedSegmentedRadioRow(
-    items: List<OutlinedSegmentOption>,
-    modifier: Modifier = Modifier,
+private fun ModelBadge(model: CascadeModelConfig) {
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val isNew = model.isNewBadge && !model.isDisabled
+    val text = if (isNew) {
+        tr("New", "新")
+    } else {
+        model.badgeTag?.takeIf { it.isNotBlank() && !it.equals("New", ignoreCase = true) } ?: return
+    }
+    Surface(
+        shape = RoundedCornerShape(style.spacing.s6),
+        color = if (isNew) Color.Transparent else colors.surfaceWell,
+        border = if (isNew) BorderStroke(style.metrics.dividerThickness, colors.hairlineStrong) else null,
+    ) {
+        Text(
+            text = text,
+            style = style.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold).wholeLines(),
+            color = colors.inkSecondary,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = style.spacing.s8, vertical = style.spacing.s2),
+        )
+    }
+}
+
+@Composable
+private fun MoreModelsRow(
+    isExpanded: Boolean,
+    position: PocketIonSegmentedPosition,
+    onClick: () -> Unit,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
-    val metrics = style.metrics
-    val spacing = style.spacing
-    val reducedMotion = style.reducedMotion
-    val shape = RoundedCornerShape(style.radii.buttonSmall)
-
     Row(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxWidth()
-            .height(metrics.buttonSmallHeight)
-            .clip(shape)
-            .border(metrics.dividerThickness, colors.cardBorder, shape),
+            .clip(pocketIonSegmentedShape(position))
+            .background(colors.surfacePopover)
+            .clickable(role = Role.Button, onClick = onClick)
+            .defaultMinSize(minHeight = style.spacing.androidRowSingleLineHeight)
+            .padding(horizontal = style.spacing.s16)
+            .testTag("btn-more-models"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        items.forEachIndexed { index, item ->
-            val segmentBg by animateColorAsState(
-                targetValue = if (item.selected) {
-                    colors.slotIonBlue.copy(alpha = if (colors.isDark) 0.22f else 0.14f)
-                } else {
-                    Color.Transparent
-                },
-                animationSpec = AntigravityMotion.Springs.fastEffects(reducedMotion = reducedMotion),
-                label = "outlinedSegmentBg",
-            )
-            val segmentFg by animateColorAsState(
-                targetValue = if (item.selected) {
-                    if (colors.isDark) colors.inkReading else colors.slotIonBlueText
-                } else {
-                    colors.inkBody
-                },
-                animationSpec = AntigravityMotion.Springs.fastEffects(reducedMotion = reducedMotion),
-                label = "outlinedSegmentFg",
-            )
-
-            if (index > 0) {
-                Box(
-                    modifier = Modifier
-                        .width(metrics.dividerThickness)
-                        .height(metrics.buttonSmallHeight)
-                        .background(colors.cardBorder),
-                )
-            }
-
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(metrics.buttonSmallHeight)
-                    .background(segmentBg)
-                    .clickable(role = Role.RadioButton, onClick = item.onClick)
-                    .semantics {
-                        selected = item.selected
-                        role = Role.RadioButton
-                        contentDescription = item.accessibilityLabel
-                    }
-                    .padding(horizontal = spacing.s4)
-                    .testTag(item.testTag),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(spacing.s4, Alignment.CenterHorizontally),
-            ) {
-                if (item.selected) {
-                    Icon(
-                        imageVector = Icons.Rounded.Check,
-                        contentDescription = null,
-                        tint = segmentFg,
-                        modifier = Modifier.size(style.iconSizes.badge),
-                    )
-                }
-                Text(
-                    text = item.label,
-                    style = style.typography.labelLarge.copy(
-                        fontWeight = if (item.selected) FontWeight.SemiBold else FontWeight.Medium,
-                    ),
-                    color = segmentFg,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
+        Text(
+            text = if (isExpanded) tr("Fewer models", "收起更多模型") else tr("More models", "更多模型"),
+            style = style.typography.titleMedium,
+            color = colors.inkSecondary,
+            modifier = Modifier.weight(1f),
+        )
+        Icon(
+            imageVector = if (isExpanded) LineGlyphs.ChevronUp else LineGlyphs.ChevronDown,
+            contentDescription = null,
+            tint = colors.inkSecondary,
+            modifier = Modifier.size(style.iconSizes.toolbar),
+        )
     }
 }
 
@@ -1298,14 +1137,17 @@ private fun QuotaMetricTile(
             ) {
                 Text(
                     text = value,
-                    style = style.typography.bodyEmphasis.copy(fontFeatureSettings = "tnum"),
+                    style = style.typography.titleMedium.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        fontFeatureSettings = "tnum",
+                    ),
                     color = colors.inkReading,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text = label,
-                    style = style.typography.secondary,
+                    style = style.typography.bodySmall,
                     color = colors.inkSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

@@ -89,6 +89,51 @@ public struct AutomationRunRecord: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
+/// Automations that could be read, plus the hosts whose automations could not.
+public struct AutomationListResult: Sendable, Equatable {
+    public let items: [AutomationItem]
+    public let unavailableHosts: [UnavailableAutomationHost]
+
+    public init(items: [AutomationItem], unavailableHosts: [UnavailableAutomationHost] = []) {
+        self.items = items
+        self.unavailableHosts = unavailableHosts
+    }
+
+    /// Adds back what `previous` had for the hosts that could not be read this time.
+    public func itemsKeepingUnavailable(from previous: [AutomationItem]) -> [AutomationItem] {
+        guard !unavailableHosts.isEmpty else { return items }
+        let unavailableUuids = Set(unavailableHosts.map(\.instanceUuid))
+        let readKeys = Set(items.map { [$0.originInstanceUuid ?? "", $0.id] })
+        return items + previous.filter { item in
+            guard let origin = item.originInstanceUuid, unavailableUuids.contains(origin) else { return false }
+            return !readKeys.contains([origin, item.id])
+        }
+    }
+}
+
+public struct UnavailableAutomationHost: Sendable, Equatable {
+    public let instanceUuid: String
+    public let name: String
+    /// The host is known to be offline, so nothing went wrong; its automations are just not readable now.
+    public let isOffline: Bool
+    /// The host refused the read because the Google sign-in expired.
+    public let needsSignIn: Bool
+
+    public init(instanceUuid: String, name: String, isOffline: Bool = false, needsSignIn: Bool = false) {
+        self.instanceUuid = instanceUuid
+        self.name = name
+        self.isOffline = isOffline
+        self.needsSignIn = needsSignIn
+    }
+}
+
+public extension AutomationItem {
+    static let awaitingRunReportText = "Triggered · just now"
+
+    /// The host accepted "Run Now" but has not reported a run yet.
+    var isAwaitingRunReport: Bool { lastRunText == Self.awaitingRunReportText }
+}
+
 /// Scheduled, event-triggered, or paused background agent automation (`UE04`, `UE06`, `UE06B`, `UE06C`).
 /// Maps directly to Antigravity 2.0 native Sidecars (`GetSidecars`, `GetSidecarEvents`, `ManageSidecar`).
 public struct AutomationItem: Codable, Sendable, Equatable, Identifiable {
@@ -120,6 +165,10 @@ public struct AutomationItem: Codable, Sendable, Equatable, Identifiable {
     public var recentRuns: [AutomationRunRecord]
     public var optionId: String?
     public var credentialExpirationTimeEpochMs: Int64?
+    /// The model as the host stores it (`--model=…`), `nil` for the host's default. `modelLabel` is only its short name.
+    public var modelArg: String?
+    /// Only on the answer to a create: what the computer refused right after it. Never saved, and a list never has it.
+    public var setupIssue: AutomationSetupIssue?
 
     public init(
         id: String,
@@ -147,7 +196,9 @@ public struct AutomationItem: Codable, Sendable, Equatable, Identifiable {
         timezoneLabel: String = "America/Los_Angeles (PDT)",
         recentRuns: [AutomationRunRecord] = [],
         optionId: String? = nil,
-        credentialExpirationTimeEpochMs: Int64? = nil
+        credentialExpirationTimeEpochMs: Int64? = nil,
+        modelArg: String? = nil,
+        setupIssue: AutomationSetupIssue? = nil
     ) {
         self.id = id
         self.title = title
@@ -175,6 +226,8 @@ public struct AutomationItem: Codable, Sendable, Equatable, Identifiable {
         self.recentRuns = recentRuns
         self.optionId = optionId
         self.credentialExpirationTimeEpochMs = credentialExpirationTimeEpochMs
+        self.modelArg = modelArg
+        self.setupIssue = setupIssue
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -183,7 +236,7 @@ public struct AutomationItem: Codable, Sendable, Equatable, Identifiable {
         case descriptionText, prompt, cronExpression, projectId, allProjects
         case modelLabel, lastRunCascadeId, lastError, isEnabled, isScheduleBuiltin
         case originInstanceUuid, repeatsLabel, timeLabel, timezoneLabel, recentRuns
-        case optionId, credentialExpirationTimeEpochMs
+        case optionId, credentialExpirationTimeEpochMs, modelArg
     }
 
     public init(from decoder: Decoder) throws {
@@ -216,6 +269,7 @@ public struct AutomationItem: Codable, Sendable, Equatable, Identifiable {
         self.recentRuns = try c.decodeIfPresent([AutomationRunRecord].self, forKey: .recentRuns) ?? []
         self.optionId = try c.decodeIfPresent(String.self, forKey: .optionId)
         self.credentialExpirationTimeEpochMs = try c.decodeIfPresent(Int64.self, forKey: .credentialExpirationTimeEpochMs)
+        self.modelArg = try c.decodeIfPresent(String.self, forKey: .modelArg)
     }
 
     public var category: AutomationSectionKind {
@@ -231,6 +285,76 @@ public struct AutomationItem: Codable, Sendable, Equatable, Identifiable {
     public var lastRunLabel: String {
         get { lastRunText }
         set { lastRunText = newValue }
+    }
+}
+
+/// An automation that exists, but without its project or not turned on, because the computer refused that after creating
+/// it. Creating it again would make a second one, so it is kept and the user is told what is missing.
+/// Parity with `AutomationSetupIssue` in `AutomationModels.kt`.
+public struct AutomationSetupIssue: Sendable, Equatable {
+    public var automationId: String
+    public var title: String
+    /// The project the computer did not set, `nil` when the project is fine.
+    public var missingProject: String?
+    public var isNotEnabled: Bool
+    /// What the computer answered. An expired sign-in is reported by the list, which is read right after a create.
+    public var detail: String
+
+    public init(
+        automationId: String,
+        title: String,
+        missingProject: String? = nil,
+        isNotEnabled: Bool = false,
+        detail: String = ""
+    ) {
+        self.automationId = automationId
+        self.title = title
+        self.missingProject = missingProject
+        self.isNotEnabled = isNotEnabled
+        self.detail = detail
+    }
+
+    /// What is still missing according to `items`, `nil` when nothing is. A list without the automation says nothing.
+    public func stillOpen(in items: [AutomationItem]) -> AutomationSetupIssue? {
+        guard let item = items.first(where: { $0.id == automationId }) else { return self }
+        var open = self
+        if item.projectId != nil || item.allProjects { open.missingProject = nil }
+        if item.isEnabled { open.isNotEnabled = false }
+        return open.nilIfSettled
+    }
+
+    /// What is left once the user turns the automation on. If that fails, it is reported as the error of that action.
+    public var withoutEnabling: AutomationSetupIssue? {
+        var open = self
+        open.isNotEnabled = false
+        return open.nilIfSettled
+    }
+
+    private var nilIfSettled: AutomationSetupIssue? { missingProject != nil || isNotEnabled ? self : nil }
+
+    /// What is missing and how to get it, then the computer's own words. Parity with `automationSetupMessage` on Android.
+    public func message(in language: AppLanguage) -> String {
+        let project = missingProject.map {
+            $0.caseInsensitiveCompare("All projects") == .orderedSame ? language.t("all projects", "所有项目") : $0
+        }
+        let summary: String
+        if let project, isNotEnabled {
+            summary = language.t(
+                "“\(title)” was created, but your computer couldn't link it to \(project) or turn it on. Edit it to pick the project again, then tap Resume.",
+                "“\(title)”已创建，但你的电脑没能把它关联到“\(project)”，也没能启用它。请编辑它、重新选择项目，再点“恢复”。"
+            )
+        } else if let project {
+            summary = language.t(
+                "“\(title)” was created, but your computer couldn't link it to \(project). Edit it to pick the project again.",
+                "“\(title)”已创建，但你的电脑没能把它关联到“\(project)”。请编辑它，重新选择项目。"
+            )
+        } else {
+            summary = language.t(
+                "“\(title)” was created, but your computer couldn't turn it on, so it won't run yet. Tap Resume to try again.",
+                "“\(title)”已创建，但你的电脑没能启用它，所以它还不会运行。点“恢复”再试一次。"
+            )
+        }
+        return detail.isEmpty ? summary : "\(summary)\n\(detail)"
     }
 }
 
@@ -567,6 +691,17 @@ public enum AutomationScheduleCodec: Sendable {
         }
 
         return (cron, prompt, modelLabel)
+    }
+
+    /// The model a schedule was saved with, exactly as the host wrote it: `--model=X` or `--model X`.
+    public static func modelArgument(in args: [String]) -> String? {
+        let flags = args.prefix { $0 != "--" }
+        guard let index = flags.firstIndex(where: { $0 == "--model" || $0.hasPrefix("--model=") }) else { return nil }
+        let value = flags[index] == "--model"
+            ? (index + 1 < flags.endIndex ? flags[index + 1] : "")
+            : String(flags[index].dropFirst("--model=".count))
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
     }
 
     private static func extractModelLabel(fromArg arg: String, nextArg: String?) -> String? {

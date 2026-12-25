@@ -52,7 +52,11 @@ public struct AntigravityApp: App {
                 let defaults = UserDefaults.standard
                 defaults.removeObject(forKey: "antigravity.ios.composerDrafts.v1")
                 defaults.removeObject(forKey: "antigravity.ios.selectedProjectByScope.v1")
+                defaults.removeObject(forKey: "antigravity.ios.permissionPreset.local")
+                defaults.removeObject(forKey: "antigravity.ios.permissionPreset.remote")
                 defaults.removeObject(forKey: "antigravity.kmp.composerDrafts.v1")
+                // Without this, a test can pass on the name that an earlier test saved.
+                defaults.removeObject(forKey: "antigravity.userDisplayName.v1")
                 // The on-disk projection cache (Swift LocalProjectionStore and KMP kmp_storage) also
                 // survives a relaunch. A summary cached by the previous test, or by the previous
                 // iteration of the same test, can then win over the mock server's fresh one (the mock's
@@ -736,7 +740,7 @@ private final class ShortBackgroundGraceCoordinator {
                 if !store.isAppInForeground {
                     store.suspendNetworkingForBackground()
                 }
-                ShortBackgroundGraceCoordinator.shared.endTaskIfNeeded()
+                ShortBackgroundGraceCoordinator.shared.finish(store: store)
             }
         }
         guard taskId != .invalid else {
@@ -745,7 +749,7 @@ private final class ShortBackgroundGraceCoordinator {
         }
         backgroundTaskId = taskId
         store.scheduleBackgroundSuspensionWithGrace {
-            ShortBackgroundGraceCoordinator.shared.endTaskIfNeeded()
+            ShortBackgroundGraceCoordinator.shared.finish(store: store)
         }
         #else
         store.suspendNetworkingForBackground()
@@ -754,6 +758,13 @@ private final class ShortBackgroundGraceCoordinator {
 
     func cancel(store: AntigravitySessionStore) {
         store.cancelPendingBackgroundSuspension()
+        endTaskIfNeeded()
+    }
+
+    private func finish(store: AntigravitySessionStore) {
+        if !store.isAppInForeground {
+            WatchConnectivityBridge.shared.flushHeldBackPush()
+        }
         endTaskIfNeeded()
     }
 

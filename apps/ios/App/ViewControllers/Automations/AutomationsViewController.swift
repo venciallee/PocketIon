@@ -15,11 +15,7 @@ public struct AutomationsViewController: View {
         public let id: String
         public var title: String
         public var subtitle: String
-        public var nextRunText: String
-        public var lastRunText: String
-        public var needsReview: Bool
         public let cardAccessibilityId: String
-        public let playAccessibilityId: String
     }
 
     private enum AutomationSectionFilter: String, CaseIterable, Identifiable {
@@ -49,7 +45,6 @@ public struct AutomationsViewController: View {
     @State private var isPausedResumed: Bool = false
     @State private var isShowingEditorSheet: Bool = false
     @State private var isShowingGoogleSignIn: Bool = false
-    @State private var editingAutomation: AutomationItem? = nil
     @State private var sectionFilter: AutomationSectionFilter = .all
     @State private var deletingAutomation: AutomationItem? = nil
     @State private var isPullRefreshing: Bool = false
@@ -58,32 +53,14 @@ public struct AutomationsViewController: View {
         ScheduledAutomationCardModel(
             id: "auto-nightly-audit",
             title: "Nightly dependency audit",
-            subtitle: "Daily at 2:00 AM · next tonight",
-            nextRunText: "Tonight, 02:00",
-            lastRunText: "Succeeded · 22h ago",
-            needsReview: false,
-            cardAccessibilityId: "automation-card-nightly",
-            playAccessibilityId: "btn-run-nightly"
-        ),
-        ScheduledAutomationCardModel(
-            id: "auto-weekly-flaky",
-            title: "Weekly flaky-test report",
-            subtitle: "Mondays at 9:00 AM",
-            nextRunText: "Mon, 09:00",
-            lastRunText: "Needs review · 2d",
-            needsReview: true,
-            cardAccessibilityId: "automation-card-flaky",
-            playAccessibilityId: "btn-run-flaky"
+            subtitle: "Daily at 02:00 · ledger-svc · Flash",
+            cardAccessibilityId: "automation-card-nightly"
         ),
         ScheduledAutomationCardModel(
             id: "auto-standup-summary",
             title: "Standup summary",
-            subtitle: "Weekdays at 9:30 AM · web-console",
-            nextRunText: "Tomorrow, 09:30",
-            lastRunText: "Succeeded · 6h ago",
-            needsReview: false,
-            cardAccessibilityId: "automation-card-standup",
-            playAccessibilityId: "btn-run-standup"
+            subtitle: "Weekdays at 09:30 · Flash",
+            cardAccessibilityId: "automation-card-standup"
         )
     ]
 
@@ -113,89 +90,78 @@ public struct AutomationsViewController: View {
                 || store.connectionStatusText == "Google Sign-In Expired")
     }
 
-    private var visibleFilterOptions: [AutomationSectionFilter] {
-        let hasAlwaysOn = isLiveMode ? !store.alwaysOnAutomations.isEmpty : true
-        return hasAlwaysOn
-            ? [.all, .scheduled, .alwaysOn, .paused]
-            : [.all, .scheduled, .paused]
+    private var sectionCounts: (scheduled: Int, alwaysOn: Int, paused: Int) {
+        guard isLiveMode else { return (scheduledAutomations.count, 0, isPausedResumed ? 0 : 1) }
+        return (store.scheduledAutomations.count, store.alwaysOnAutomations.count, store.pausedAutomations.count)
     }
 
-    private var runningHostLabel: (text: String, isOffline: Bool) {
-        guard isLiveMode else {
-            return (lang.t("Running on MacBook Pro", "运行主机：MacBook Pro"), false)
-        }
+    private var showsFilters: Bool {
+        let counts = sectionCounts
+        return AutomationListPresentation.showsFilters(
+            scheduledCount: counts.scheduled,
+            alwaysOnCount: counts.alwaysOn,
+            pausedCount: counts.paused
+        )
+    }
+
+    /// A filter for each kind there is; without filters the page always shows everything.
+    private var visibleFilterOptions: [AutomationSectionFilter] {
+        let counts = sectionCounts
+        return [.all]
+            + (counts.scheduled > 0 ? [.scheduled] : [])
+            + (counts.alwaysOn > 0 ? [.alwaysOn] : [])
+            + (counts.paused > 0 ? [.paused] : [])
+    }
+
+    private var activeFilter: AutomationSectionFilter {
+        showsFilters && visibleFilterOptions.contains(sectionFilter) ? sectionFilter : .all
+    }
+
+    /// Which computer the list belongs to, with the dot that says whether it can be reached.
+    private var hostLabel: (name: String, slot: PocketIonAccentSlot) {
+        guard isLiveMode else { return hostLabel(store.activeHost.hostname, isOnline: true) }
         let pairedHosts = store.pairedLocalHosts
-        let onlineLocalCount = pairedHosts.filter {
+        let onlineHosts = pairedHosts.filter {
             store.isLocalHostOnline(instanceId: $0.instanceId, hostname: $0.hostname)
-        }.count
-        switch store.selectedHostScope {
-        case .localHost(let scopeId, let scopeName):
-            let displayName = scopeName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                ? (store.activeHost.hostname.isEmpty ? lang.t("Host", "主机") : store.activeHost.hostname)
-                : scopeName
-            let isOnline = store.isLocalHostOnline(instanceId: scopeId, hostname: displayName)
-            if isOnline {
-                return (lang.t("Running on \(displayName)", "运行主机：\(displayName)"), false)
-            }
-            return (lang.t("\(displayName) offline", "\(displayName) 已离线"), true)
-        case .allHosts:
-            if pairedHosts.count > 1 {
-                if onlineLocalCount > 0 {
-                    return (
-                        lang.t("All hosts · \(onlineLocalCount) online", "全部主机 · \(onlineLocalCount) 台在线"),
-                        false
-                    )
-                }
-                if store.isCloudOnlyConnected {
-                    return (lang.t("Running on Cloud", "运行主机：云端"), false)
-                }
-                return (lang.t("All hosts offline", "全部主机已离线"), true)
-            }
-        case .antigravityCloud:
-            if onlineLocalCount > 0 && pairedHosts.count > 1 {
-                return (
-                    lang.t("All hosts · \(onlineLocalCount) online", "全部主机 · \(onlineLocalCount) 台在线"),
-                    false
-                )
-            }
-            if store.isCloudOnline || store.isCloudOnlyConnected {
-                return (lang.t("Running on Cloud", "运行主机：云端"), false)
-            }
         }
-        let activeHostOnline = store.isLocalHostOnline(
+        if case .localHost(let id, let name) = store.selectedHostScope {
+            let displayName = name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? store.activeHost.hostname
+                : name
+            let isOnline = store.isLocalHostOnline(instanceId: id, hostname: displayName)
+            return hostLabel(displayName, isOnline: isOnline)
+        }
+        if pairedHosts.count > 1 && !store.isCloudOnlyConnected {
+            return hostLabel(lang.t("All hosts", "全部主机"), isOnline: !onlineHosts.isEmpty)
+        }
+        let isActiveHostOnline = store.isLocalHostOnline(
             instanceId: store.activeHost.instanceId,
             hostname: store.activeHost.hostname
         )
-        let fallbackOnlineHost = activeHostOnline
-            ? nil
-            : pairedHosts.first(where: {
-                store.isLocalHostOnline(instanceId: $0.instanceId, hostname: $0.hostname)
-            })
-        if let onlineName = activeHostOnline ? store.activeHost.hostname : fallbackOnlineHost?.hostname,
-           !onlineName.isEmpty {
-            return (lang.t("Running on \(onlineName)", "运行主机：\(onlineName)"), false)
+        if isActiveHostOnline { return hostLabel(store.activeHost.hostname, isOnline: true) }
+        if let online = onlineHosts.first { return hostLabel(online.hostname, isOnline: true) }
+        if store.isCloudOnlyConnected { return hostLabel(lang.t("Cloud", "云端"), isOnline: true) }
+        return hostLabel(store.activeHost.hostname, isOnline: false)
+    }
+
+    /// An online computer is just its name; only a missing one gets a word and a colour.
+    private func hostLabel(_ name: String, isOnline: Bool) -> (name: String, slot: PocketIonAccentSlot) {
+        let shown = name.isEmpty ? lang.t("Host", "主机") : name
+        guard !isOnline else { return (shown, .emerald) }
+        return (lang.t("\(shown) · Offline", "\(shown) · 离线"), .amber)
+    }
+
+    @ViewBuilder
+    private var hostAccessory: some View {
+        if showsHostScopeSwitcher {
+            hostScopeSwitcherMenu
+        } else {
+            PocketIonHostLabel(hostLabel.name, slot: hostLabel.slot)
         }
-        if store.isCloudOnlyConnected {
-            return (lang.t("Running on Cloud", "运行主机：云端"), false)
-        }
-        let host = store.activeHost.hostname.isEmpty ? lang.t("Host", "主机") : store.activeHost.hostname
-        return (lang.t("\(host) offline", "\(host) 已离线"), true)
     }
 
     private var showsHostScopeSwitcher: Bool {
         isLiveMode && store.pairedLocalHosts.count > 1
-    }
-
-    private var activeHostScopeChipLabel: String {
-        switch store.selectedHostScope {
-        case .allHosts:
-            return lang.t("All hosts", "全部主机")
-        case .antigravityCloud:
-            return lang.t("Cloud", "云端")
-        case .localHost(_, let name):
-            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-            return trimmed.isEmpty ? lang.t("Host", "主机") : trimmed
-        }
     }
 
     private var hasMultiOriginAutomations: Bool {
@@ -217,46 +183,30 @@ public struct AutomationsViewController: View {
         if origin == DirectOnePlatformCodec.cloudTriggerOriginUuid {
             return lang.t("Cloud", "云端")
         }
-        if let inst = store.availableRelayInstances.first(where: { $0.uuid == origin }), !inst.name.isEmpty {
-            return inst.name
-        }
-        if let host = store.pairedLocalHosts.first(where: { $0.instanceId == origin }), !host.hostname.isEmpty {
-            return host.hostname
-        }
-        if store.activeHost.instanceId == origin, !store.activeHost.hostname.isEmpty {
-            return store.activeHost.hostname
-        }
-        return nil
+        return store.automationHostName(originInstanceUuid: origin)
     }
 
     public var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
-                Text(lang.t("Automations", "自动化"))
-                    .pocketIonFont(.title1, maxPointSize: 34)
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                    .padding(.horizontal, PocketIonSpacing.s4)
-                    .accessibilityAddTraits(.isHeader)
-
+            VStack(alignment: .leading, spacing: showsFilters ? PocketIonSpacing.s16 : PocketIonSpacing.s20) {
                 if isLiveMode {
                     liveAutomationsBody
                 } else {
-                    filterPillsStrip
+                    if showsFilters { filterPillsStrip }
                     createWithPromptCard
                     verificationScheduledSection
-                    verificationAlwaysOnSection
                     verificationPausedSection
                 }
             }
             .padding(.horizontal, PocketIonSpacing.s16)
-            .padding(.top, PocketIonSpacing.s4)
+            .padding(.top, PocketIonSpacing.s10)
             .padding(.bottom, PocketIonSpacing.s28)
             .antigravityPullToRefreshStyle()
         }
         .scrollBounceBehavior(.always, axes: .vertical)
         .antigravitySoftTopScrollEdge()
         .safeAreaInset(edge: .top, spacing: 0) {
-            topFloatingToolbar
+            pageBar
         }
         .antigravityRefreshable {
             isPullRefreshing = true
@@ -311,51 +261,12 @@ public struct AutomationsViewController: View {
         .sheet(isPresented: $isShowingEditorSheet) {
             AutomationEditorSheetView(
                 store: store,
-                editingItem: editingAutomation,
                 initialPromptSeed: quickPromptText,
-                onRequestSignIn: {
-                    isShowingEditorSheet = false
-                    isShowingGoogleSignIn = true
-                },
-                onDismiss: {
-                    isShowingEditorSheet = false
-                    editingAutomation = nil
-                }
+                onDismiss: { isShowingEditorSheet = false }
             )
             .pocketIonModalSheetPresentation(preset: .largeOnly)
         }
-        .sheet(isPresented: $isShowingGoogleSignIn) {
-            let targetURL = store.lastScannedRelayURL.isEmpty
-                ? store.activeHost.endpointURL.absoluteString
-                : store.lastScannedRelayURL
-            CloudRelaySignInSheet(
-                targetRelayURLString: targetURL.isEmpty ? SAPISIDHashGenerator.defaultOrigin : targetURL,
-                clearExistingSession: true,
-                onAuthenticated: { cookieHeader, finalURL, detectedAuthUser, detectedRelayApiKey in
-                    let effectiveURL = RemoteHostInstance.resolveEffectiveRelayTarget(
-                        scannedInput: targetURL,
-                        webViewFinalURL: finalURL
-                    )
-                    store.beginCloudRelayReauthReconnect(targetRelayURLString: effectiveURL)
-                    isShowingGoogleSignIn = false
-                    Task {
-                        let ok = await store.connectCloudRelay(
-                            relayURLString: effectiveURL,
-                            sessionCookie: cookieHeader,
-                            authUser: detectedAuthUser,
-                            relayApiKey: detectedRelayApiKey,
-                            ignoreCachedRelayApiKey: (detectedRelayApiKey?.isEmpty == false)
-                        )
-                        if ok {
-                            await store.refreshAutomations()
-                        }
-                    }
-                },
-                onDismiss: {
-                    isShowingGoogleSignIn = false
-                }
-            )
-        }
+        .automationSignInSheet(isPresented: $isShowingGoogleSignIn, store: store)
         .alert(
             lang.t("Delete Task", "删除任务"),
             isPresented: Binding(
@@ -381,7 +292,7 @@ public struct AutomationsViewController: View {
         }
     }
 
-    // MARK: - 1. Floating Glass Top Bar (Board 118: Sidebar Left + Plus Right)
+    // MARK: - 1. Page Bar (UE v2-ds-pages: sidebar, title, plus)
 
     private func triggerOpenAutomationDetail(_ id: String) {
         AntigravityHaptics.selection()
@@ -392,40 +303,35 @@ public struct AutomationsViewController: View {
         }
     }
 
-    private var topFloatingToolbar: some View {
-        AntigravityGlassEffectGroup(spacing: PocketIonSpacing.s8) {
-            HStack(spacing: PocketIonSpacing.s8) {
-                AntigravityGlassIconButton(
-                    systemImage: "sidebar.left",
-                    diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                    iconSize: PocketIonMetrics.IconSize.toolbar,
-                    accessibilityLabel: lang.t("Open sidebar", "打开侧边栏"),
-                    accessibilityIdentifier: PocketIonAccessibilityID.Home.sidebarButton
-                ) {
-                    if let onOpenSidebar {
-                        onOpenSidebar()
-                    } else {
-                        store.isSidebarPresented = true
-                    }
-                }
-
-                Spacer(minLength: PocketIonSpacing.s8)
-
-                AntigravityGlassIconButton(
-                    systemImage: "plus",
-                    diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                    iconSize: PocketIonMetrics.IconSize.toolbar - 1,
-                    accessibilityLabel: lang.t("New Automation", "新建自动化"),
-                    accessibilityIdentifier: "btn-automations-new"
-                ) {
-                    editingAutomation = nil
-                    isShowingEditorSheet = true
+    private var pageBar: some View {
+        PocketIonPageBar(
+            title: lang.t("Automations", "自动化"),
+            keepsButtonsBesideSystemBar: true
+        ) {
+            AntigravityGlassIconButton(
+                systemImage: "sidebar.left",
+                diameter: PocketIonMetrics.GlassControl.iconButtonSize,
+                iconSize: PocketIonMetrics.IconSize.toolbar,
+                accessibilityLabel: lang.t("Open sidebar", "打开侧边栏"),
+                accessibilityIdentifier: PocketIonAccessibilityID.Home.sidebarButton
+            ) {
+                if let onOpenSidebar {
+                    onOpenSidebar()
+                } else {
+                    store.isSidebarPresented = true
                 }
             }
+        } trailing: {
+            AntigravityGlassIconButton(
+                systemImage: "plus",
+                diameter: PocketIonMetrics.GlassControl.iconButtonSize,
+                iconSize: PocketIonMetrics.IconSize.toolbar - 1,
+                accessibilityLabel: lang.t("New Automation", "新建自动化"),
+                accessibilityIdentifier: "btn-automations-new"
+            ) {
+                isShowingEditorSheet = true
+            }
         }
-        .padding(.horizontal, PocketIonSpacing.s12)
-        .padding(.top, PocketIonSpacing.s6)
-        .padding(.bottom, PocketIonSpacing.s6)
     }
 
     // MARK: - 2. Inline Filter Pills & Create with Prompt Card
@@ -436,17 +342,13 @@ public struct AutomationsViewController: View {
                 ForEach(visibleFilterOptions) { option in
                     PocketIonFilterPill(
                         option.localizedTitle(for: lang),
-                        isSelected: sectionFilter == option,
+                        isSelected: activeFilter == option,
                         accessibilityIdentifier: "filter-automation-\(option.rawValue.lowercased().replacingOccurrences(of: " ", with: "-"))"
                     ) {
                         withAnimation(AntigravityMotion.selectionPill(reduceMotion: reduceMotion)) {
                             sectionFilter = option
                         }
                     }
-                }
-
-                if showsHostScopeSwitcher {
-                    hostScopeSwitcherMenu
                 }
             }
         }
@@ -490,30 +392,8 @@ public struct AutomationsViewController: View {
                 }
             }
         } label: {
-            HStack(spacing: PocketIonSpacing.s4) {
-                Image(systemName: "desktopcomputer")
-                    .font(.system(size: 12, weight: .semibold))
-                Text(activeHostScopeChipLabel)
-                    .pocketIonFont(.footnote, maxPointSize: 15)
-                    .lineLimit(1)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 10, weight: .semibold))
-            }
-            .foregroundStyle(
-                store.selectedHostScope == .allHosts
-                    ? AntigravityTheme.inkSecondary
-                    : AntigravityTheme.inkReading
-            )
-            .padding(.horizontal, PocketIonSpacing.s12)
-            .padding(.vertical, PocketIonSpacing.s6)
-            .background(
-                Capsule(style: .continuous)
-                    .fill(AntigravityTheme.surfaceElevated)
-            )
-            .overlay(
-                Capsule(style: .continuous)
-                    .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
-            )
+            PocketIonHostLabel(hostLabel.name, slot: hostLabel.slot, isMenu: true)
+                .contentShape(Rectangle())
         }
         .accessibilityIdentifier("automations-host-scope-picker")
     }
@@ -523,13 +403,15 @@ public struct AutomationsViewController: View {
         return PocketIonGroupedCard {
             VStack(alignment: .leading, spacing: PocketIonSpacing.s4) {
                 Text(lang.t("Create with Prompt", "用提示词创建"))
-                    .pocketIonFont(.caption1, maxPointSize: 15)
+                    .pocketIonFont(.footnote, maxPointSize: 16)
                     .foregroundStyle(AntigravityTheme.inkSecondary)
 
                 HStack(spacing: PocketIonSpacing.s8) {
                     TextField(
                         lang.t("Every weekday at 9, summarize…", "每个工作日 9 点汇总变更…"),
-                        text: $quickPromptText
+                        text: $quickPromptText,
+                        prompt: Text(lang.t("Every weekday at 9, summarize…", "每个工作日 9 点汇总变更…"))
+                            .foregroundStyle(AntigravityTheme.inkMuted)
                     )
                     .pocketIonFont(.callout, maxPointSize: 19)
                     .foregroundStyle(AntigravityTheme.inkReading)
@@ -541,7 +423,7 @@ public struct AutomationsViewController: View {
                     }
                     .accessibilityIdentifier("automation-prompt-input")
 
-                    if !trimmed.isEmpty || !isLiveMode {
+                    if !trimmed.isEmpty {
                         PocketIonCapsuleButton(
                             lang.t("Create", "创建"),
                             role: .prominent,
@@ -553,8 +435,8 @@ public struct AutomationsViewController: View {
                     }
                 }
             }
-            .padding(.horizontal, PocketIonSpacing.s14)
-            .padding(.vertical, PocketIonSpacing.s10)
+            .padding(.horizontal, PocketIonSpacing.s16)
+            .padding(.vertical, PocketIonSpacing.s12)
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("btn-automations-create-with-prompt")
@@ -574,15 +456,11 @@ public struct AutomationsViewController: View {
 
     @ViewBuilder
     private var verificationScheduledSection: some View {
-        if (sectionFilter == .all || sectionFilter == .scheduled) && !scheduledAutomations.isEmpty {
-            VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
-                PocketIonSectionEyebrow(lang.t("Scheduled · \(scheduledAutomations.count)", "定时运行 · \(scheduledAutomations.count)")) {
-                    Text(runningHostLabel.text)
-                        .pocketIonFont(.footnote, maxPointSize: 15)
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                        .lineLimit(1)
-                }
-
+        if (activeFilter == .all || activeFilter == .scheduled) && !scheduledAutomations.isEmpty {
+            PocketIonPageSection(
+                lang.t("Scheduled · \(scheduledAutomations.count)", "定时运行 · \(scheduledAutomations.count)"),
+                trailing: { hostAccessory }
+            ) {
                 PocketIonGroupedCard {
                     ForEach(Array(scheduledAutomations.enumerated()), id: \.element.id) { idx, item in
                         Button {
@@ -608,47 +486,16 @@ public struct AutomationsViewController: View {
     }
 
     @ViewBuilder
-    private var verificationAlwaysOnSection: some View {
-        if sectionFilter == .alwaysOn {
-            VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
-                PocketIonSectionEyebrow(lang.t("Always on · 1", "常驻运行 · 1"))
-
-                PocketIonGroupedCard {
-                    Button {
-                        triggerOpenAutomationDetail("auto-triage-pr")
-                    } label: {
-                        PocketIonListRow(
-                            leading: .badge(systemName: "bolt.fill", slot: .emerald),
-                            title: "Triage new pull requests",
-                            subtitle: "On PR opened · web-console",
-                            showsChevron: true
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("automation-card-always-on")
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
     private var verificationPausedSection: some View {
-        if (sectionFilter == .all || sectionFilter == .paused) && !isPausedResumed {
-            VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
-                PocketIonSectionEyebrow(lang.t("Paused · 1", "已暂停 · 1"))
-
+        if (activeFilter == .all || activeFilter == .paused) && !isPausedResumed {
+            PocketIonPageSection(lang.t("Paused · 1", "已暂停 · 1")) {
                 PocketIonGroupedCard {
                     PocketIonListRow(
                         leading: .badge(systemName: "clock.fill", slot: .neutral),
                         title: "Bundle size watch",
-                        subtitle: "Weekdays at 8:00 AM · web-console"
+                        subtitle: "Weekdays at 08:00 · web-console"
                     ) {
-                        PocketIonCapsuleButton(
-                            lang.t("Resume", "恢复"),
-                            role: .secondary,
-                            size: .compact,
-                            accessibilityIdentifier: "btn-resume-paused"
-                        ) {
+                        resumeButton(accessibilityIdentifier: "btn-resume-paused") {
                             withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
                                 isPausedResumed = true
                             }
@@ -659,12 +506,47 @@ public struct AutomationsViewController: View {
         }
     }
 
+    /// Paused is said by its section; the row only offers the way out of it.
+    private func resumeButton(accessibilityIdentifier: String, action: @escaping () -> Void) -> some View {
+        Button {
+            AntigravityHaptics.selection()
+            action()
+        } label: {
+            Text(lang.t("Resume", "恢复"))
+                .pocketIonFont(.footnoteSemibold, maxPointSize: 16)
+                .foregroundStyle(AntigravityTheme.inkReading)
+                .lineLimit(1)
+                .padding(.horizontal, PocketIonSpacing.s14)
+                .frame(height: PocketIonMetrics.FilterPill.height)
+                .background(Capsule().fill(AntigravityTheme.surfaceWell))
+                .frame(minHeight: PocketIonMetrics.minTouchTargetPt)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.97, pressedOpacity: 0.86))
+        .accessibilityIdentifier(accessibilityIdentifier)
+    }
+
     // MARK: - 4. Live Backend Automations View (Board 118 + Shipped Cloud / Always-On Parity)
 
     @ViewBuilder
     private var liveAutomationsBody: some View {
         if let err = store.automationsErrorText, !err.isEmpty {
             automationErrorBanner(err)
+        } else if showsUnavailableHostsNotice {
+            automationErrorBanner(
+                unavailableHostsMessage,
+                needsSignIn: !store.signInRequiredAutomationHostNames.isEmpty
+            )
+        }
+
+        if let issue = store.automationSetupIssue {
+            dismissibleNotice(
+                issue.message(in: store.appearancePreferences.language),
+                systemImage: "exclamationmark.triangle.fill",
+                slot: .coral,
+                accessibilityIdentifier: "banner-automation-setup-issue",
+                onDismiss: store.dismissAutomationSetupIssue
+            )
         }
 
         if let notice = store.cloudTriggerAuthNotice, !notice.isEmpty {
@@ -697,113 +579,142 @@ public struct AutomationsViewController: View {
                 }
             } else {
                 if showsHostScopeSwitcher {
-                    HStack {
-                        hostScopeSwitcherMenu
-                        Spacer(minLength: 0)
-                    }
+                    hostScopeSwitcherMenu
                 }
                 createWithPromptCard
 
-                PocketIonStateCard(
-                    systemImage: "clock.fill",
-                    slot: .violet,
-                    title: lang.t("No automations yet", "暂无自动化任务"),
-                    message: lang.t(
-                        "Run a prompt on a schedule, like a morning summary of yesterday's changes. Runs show up here.",
-                        "按计划定时执行提示词，例如每天早上汇总昨天的变更。运行记录将显示在此处。"
-                    ),
-                    actionTitle: lang.t("New Automation", "新建自动化"),
-                    actionSystemImage: "plus",
-                    actionRole: .prominent
-                ) {
-                    editingAutomation = nil
-                    isShowingEditorSheet = true
-                }
-                .accessibilityIdentifier("btn-empty-new-automation")
-
                 if store.isLoadingAutomations && !isPullRefreshing {
                     syncingIndicatorRow
+                } else if store.hasCompleteAutomationList {
+                    emptyAutomationsCard
+                } else if !store.hasLoadedAutomations {
+                    if (store.automationsErrorText ?? "").isEmpty { notLoadedRow }
+                } else if !store.offlineAutomationHostNames.isEmpty {
+                    offlineHostsRow
                 }
             }
         } else {
-            filterPillsStrip
+            if showsFilters { filterPillsStrip }
             createWithPromptCard
 
             if store.isLoadingAutomations && !isPullRefreshing {
                 syncingIndicatorRow
             }
 
-            let showScheduled = (sectionFilter == .all || sectionFilter == .scheduled) && !store.scheduledAutomations.isEmpty
-            let showAlwaysOn = (sectionFilter == .all || sectionFilter == .alwaysOn) && !store.alwaysOnAutomations.isEmpty
-            let showPaused = (sectionFilter == .all || sectionFilter == .paused) && !store.pausedAutomations.isEmpty
-
-            if !showScheduled && !showAlwaysOn && !showPaused {
-                PocketIonGroupedCard {
-                    PocketIonListRow(
-                        title: lang.t("No \(sectionFilter.rawValue.lowercased()) automations.", "暂无\(sectionFilter.localizedTitle(for: lang))自动化任务。")
-                    ) {
-                        PocketIonCapsuleButton(
-                            lang.t("Show All", "显示全部"),
-                            role: .secondary,
-                            size: .compact
-                        ) {
-                            sectionFilter = .all
-                        }
-                    }
-                }
-            }
+            let showScheduled = (activeFilter == .all || activeFilter == .scheduled) && !store.scheduledAutomations.isEmpty
+            let showAlwaysOn = (activeFilter == .all || activeFilter == .alwaysOn) && !store.alwaysOnAutomations.isEmpty
+            let showPaused = (activeFilter == .all || activeFilter == .paused) && !store.pausedAutomations.isEmpty
 
             if showScheduled {
-                let hostMeta = runningHostLabel
-                VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
-                    PocketIonSectionEyebrow(lang.t("Scheduled · \(store.scheduledAutomations.count)", "定时运行 · \(store.scheduledAutomations.count)")) {
-                        Text(hostMeta.text)
-                            .pocketIonFont(.footnote, maxPointSize: 15)
-                            .foregroundStyle(hostMeta.isOffline ? PocketIonAccentSlot.amber.textColor : AntigravityTheme.inkSecondary)
-                            .lineLimit(1)
-                    }
-
-                    PocketIonGroupedCard {
-                        ForEach(Array(store.scheduledAutomations.enumerated()), id: \.element.id) { idx, item in
-                            liveScheduledRow(item)
-                            if idx < store.scheduledAutomations.count - 1 {
-                                PocketIonInsetDivider()
-                            }
-                        }
-                    }
-                }
+                liveSection(
+                    title: lang.t("Scheduled · \(store.scheduledAutomations.count)", "定时运行 · \(store.scheduledAutomations.count)"),
+                    items: store.scheduledAutomations,
+                    namesHost: true
+                ) { liveScheduledRow($0) }
             }
 
             if showAlwaysOn {
-                VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
-                    PocketIonSectionEyebrow(lang.t("Always on · \(store.alwaysOnAutomations.count)", "常驻运行 · \(store.alwaysOnAutomations.count)"))
-
-                    PocketIonGroupedCard {
-                        ForEach(Array(store.alwaysOnAutomations.enumerated()), id: \.element.id) { idx, item in
-                            liveAlwaysOnRow(item)
-                            if idx < store.alwaysOnAutomations.count - 1 {
-                                PocketIonInsetDivider()
-                            }
-                        }
-                    }
-                }
+                liveSection(
+                    title: lang.t("Always on · \(store.alwaysOnAutomations.count)", "常驻运行 · \(store.alwaysOnAutomations.count)"),
+                    items: store.alwaysOnAutomations,
+                    namesHost: !showScheduled
+                ) { liveAlwaysOnRow($0) }
             }
 
             if showPaused {
-                VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
-                    PocketIonSectionEyebrow(lang.t("Paused · \(store.pausedAutomations.count)", "已暂停 · \(store.pausedAutomations.count)"))
+                liveSection(
+                    title: lang.t("Paused · \(store.pausedAutomations.count)", "已暂停 · \(store.pausedAutomations.count)"),
+                    items: store.pausedAutomations,
+                    namesHost: !showScheduled && !showAlwaysOn
+                ) { livePausedRow($0) }
+            }
+        }
+    }
 
-                    PocketIonGroupedCard {
-                        ForEach(Array(store.pausedAutomations.enumerated()), id: \.element.id) { idx, item in
-                            livePausedRow(item)
-                            if idx < store.pausedAutomations.count - 1 {
-                                PocketIonInsetDivider()
-                            }
-                        }
+    /// The computer is named once, at the first section on the page.
+    private func liveSection<Row: View>(
+        title: String,
+        items: [AutomationItem],
+        namesHost: Bool,
+        @ViewBuilder row: @escaping (AutomationItem) -> Row
+    ) -> some View {
+        PocketIonPageSection(title, trailing: { if namesHost { hostAccessory } }) {
+            PocketIonGroupedCard {
+                ForEach(Array(items.enumerated()), id: \.element.id) { idx, item in
+                    row(item)
+                    if idx < items.count - 1 {
+                        PocketIonInsetDivider()
                     }
                 }
             }
         }
+    }
+
+    private var showsUnavailableHostsNotice: Bool {
+        let hasUnreadHosts = !store.unavailableAutomationHostNames.isEmpty
+            || !store.signInRequiredAutomationHostNames.isEmpty
+        return hasUnreadHosts && !store.isUnavailableAutomationsNoticeDismissed
+    }
+
+    private var unavailableHostsMessage: String {
+        let signInNames = store.signInRequiredAutomationHostNames
+        if !signInNames.isEmpty {
+            return lang.t(
+                "Sign in to Google again to load automations on \(signInNames.joined(separator: ", ")).",
+                "请重新登录 Google，以加载 \(signInNames.joined(separator: "、")) 上的自动化任务。"
+            )
+        }
+        let names = store.unavailableAutomationHostNames
+        return lang.t(
+            "Couldn't refresh automations on \(names.joined(separator: ", ")). Showing the last known list.",
+            "未能刷新 \(names.joined(separator: "、")) 上的自动化任务，当前显示上次的结果。"
+        )
+    }
+
+    private var notLoadedRow: some View {
+        PocketIonGroupedCard {
+            PocketIonListRow(
+                title: lang.t("Automations haven't loaded yet", "自动化任务尚未加载"),
+                subtitle: lang.t("Waiting for a connection to the host.", "正在等待与主机建立连接。")
+            ) {
+                PocketIonCapsuleButton(lang.t("Retry", "重试"), role: .secondary, size: .compact) {
+                    Task { await store.refreshAutomations() }
+                }
+            }
+        }
+        .accessibilityIdentifier("automations-not-loaded")
+    }
+
+    private var offlineHostsRow: some View {
+        let names = store.offlineAutomationHostNames
+        return PocketIonGroupedCard {
+            PocketIonListRow(
+                title: lang.t("No automations to show", "暂无可显示的自动化任务"),
+                subtitle: lang.t(
+                    "Can't read automations on \(names.joined(separator: ", ")) while offline.",
+                    "\(names.joined(separator: "、")) 离线，无法读取其自动化任务。"
+                )
+            )
+        }
+        .accessibilityIdentifier("automations-hosts-offline")
+    }
+
+    private var emptyAutomationsCard: some View {
+        PocketIonStateCard(
+            systemImage: "clock.fill",
+            slot: .violet,
+            title: lang.t("No automations yet", "暂无自动化任务"),
+            message: lang.t(
+                "Run a prompt on a schedule, like a morning summary of yesterday's changes. Runs show up here.",
+                "按计划定时执行提示词，例如每天早上汇总昨天的变更。运行记录将显示在此处。"
+            ),
+            actionTitle: lang.t("New Automation", "新建自动化"),
+            actionSystemImage: "plus",
+            actionRole: .prominent
+        ) {
+            isShowingEditorSheet = true
+        }
+        .accessibilityIdentifier("btn-empty-new-automation")
     }
 
     private var syncingIndicatorRow: some View {
@@ -817,25 +728,29 @@ public struct AutomationsViewController: View {
                 .pocketIonFont(.footnote, maxPointSize: 15)
                 .foregroundStyle(AntigravityTheme.inkSecondary)
         }
-        .padding(.horizontal, PocketIonSpacing.s4)
         .accessibilityIdentifier("automations-syncing-indicator")
     }
 
     private func compactScheduleSubtitle(for item: AutomationItem) -> String {
+        if item.needsReview, item.section != .scheduled, !item.lastRunText.isEmpty { return item.lastRunText }
         let base: String = {
-            let trimmed = item.scheduleSummary.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty { return trimmed }
+            let summary = AutomationListPresentation.rowSubtitle(
+                scheduleSummary: item.scheduleSummary,
+                projectSlug: item.projectSlug
+            )
+            if !summary.isEmpty { return summary }
             let next = item.nextRunText.trimmingCharacters(in: .whitespacesAndNewlines)
             if !next.isEmpty && next != "Paused" {
                 return lang.t("Next: \(next)", "下次：\(next)")
             }
-            return item.projectSlug
+            return AutomationListPresentation.namesNoProject(item.projectSlug) ? "" : item.projectSlug
         }()
+        // With several computers in one list, the row has to say which one; otherwise the section title does.
         if hasMultiOriginAutomations,
            let hostName = hostDisplayName(for: item),
            !hostName.isEmpty,
            !base.localizedCaseInsensitiveContains(hostName) {
-            return "\(base) · \(hostName)"
+            return base.isEmpty ? hostName : "\(base) · \(hostName)"
         }
         return base
     }
@@ -944,12 +859,7 @@ public struct AutomationsViewController: View {
                     title: item.title,
                     subtitle: compactScheduleSubtitle(for: item)
                 ) {
-                    PocketIonCapsuleButton(
-                        lang.t("Resume", "恢复"),
-                        role: .secondary,
-                        size: .compact,
-                        accessibilityIdentifier: "toggle-automation-\(item.id)"
-                    ) {
+                    resumeButton(accessibilityIdentifier: "toggle-automation-\(item.id)") {
                         store.resumeAutomation(item.id)
                     }
                 }
@@ -985,8 +895,8 @@ public struct AutomationsViewController: View {
 
     // MARK: - 5. Live Cloud Trigger & Error Banners (Preserved in v2 DS Styling)
 
-    private func automationErrorBanner(_ message: String) -> some View {
-        let authExpired = isAuthExpired && store.activeHost.channel == .cloudRelay
+    private func automationErrorBanner(_ message: String, needsSignIn: Bool = false) -> some View {
+        let authExpired = (isAuthExpired || needsSignIn) && store.activeHost.channel == .cloudRelay
         let slot: PocketIonAccentSlot = .coral
         return HStack(alignment: .top, spacing: PocketIonSpacing.s10) {
             Image(systemName: authExpired ? "person.crop.circle.badge.exclamationmark" : "exclamationmark.triangle.fill")
@@ -1022,7 +932,7 @@ public struct AutomationsViewController: View {
             Spacer(minLength: PocketIonSpacing.s4)
 
             Button {
-                store.automationsErrorText = nil
+                store.dismissAutomationsError()
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: PocketIonMetrics.IconSize.inline - 1, weight: .semibold))
@@ -1164,19 +1074,36 @@ public struct AutomationsViewController: View {
         let isSuccess = notice == "Refreshed credentials for all automations."
         let slot: PocketIonAccentSlot = isError ? .coral : (isSuccess ? .emerald : .amber)
         let icon = isError ? "exclamationmark.triangle.fill" : (isSuccess ? "checkmark.circle.fill" : "info.circle.fill")
-        return HStack(alignment: .center, spacing: PocketIonSpacing.s10) {
-            Image(systemName: icon)
+        return dismissibleNotice(
+            localizedCloudTriggerNotice(notice),
+            systemImage: icon,
+            slot: slot,
+            accessibilityIdentifier: "banner-cloud-trigger-auth-notice",
+            onDismiss: store.clearCloudTriggerAuthNotice
+        )
+    }
+
+    /// A line in the list that the user can close.
+    private func dismissibleNotice(
+        _ text: String,
+        systemImage: String,
+        slot: PocketIonAccentSlot,
+        accessibilityIdentifier: String,
+        onDismiss: @escaping () -> Void
+    ) -> some View {
+        HStack(alignment: .center, spacing: PocketIonSpacing.s10) {
+            Image(systemName: systemImage)
                 .font(.system(size: PocketIonMetrics.IconSize.badge, weight: .semibold))
                 .foregroundStyle(slot.glyphColor)
 
-            Text(localizedCloudTriggerNotice(notice))
+            Text(text)
                 .pocketIonFont(.footnote, maxPointSize: 16)
                 .foregroundStyle(AntigravityTheme.inkReading)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
             Button {
-                store.clearCloudTriggerAuthNotice()
+                onDismiss()
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: PocketIonMetrics.IconSize.inline - 1, weight: .semibold))
@@ -1184,6 +1111,7 @@ public struct AutomationsViewController: View {
                     .frame(width: 28, height: 28)
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(lang.t("Dismiss", "关闭"))
         }
         .padding(.horizontal, PocketIonSpacing.s12)
         .padding(.vertical, PocketIonSpacing.s10)
@@ -1196,7 +1124,7 @@ public struct AutomationsViewController: View {
                 .strokeBorder(slot.swatchColor.opacity(0.28), lineWidth: 1)
         )
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("banner-cloud-trigger-auth-notice")
+        .accessibilityIdentifier(accessibilityIdentifier)
     }
 
     private func createInlineAutomation() {
@@ -1204,605 +1132,15 @@ public struct AutomationsViewController: View {
         let title = trimmed.isEmpty ? "Weekday morning summary" : trimmed
         let projectLabel = store.selectedProject?.name.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let subtitle = projectLabel.isEmpty
-            ? "Weekdays at 9:00 AM"
-            : "Weekdays at 9:00 AM · \(projectLabel)"
+            ? "Weekdays at 09:00"
+            : "Weekdays at 09:00 · \(projectLabel)"
         let newCard = ScheduledAutomationCardModel(
             id: "auto-\(scheduledAutomations.count + 1)",
             title: title,
             subtitle: subtitle,
-            nextRunText: "Tomorrow, 09:00",
-            lastRunText: "Scheduled · Ready",
-            needsReview: false,
-            cardAccessibilityId: "automation-card-custom-\(scheduledAutomations.count + 1)",
-            playAccessibilityId: "btn-run-custom-\(scheduledAutomations.count + 1)"
+            cardAccessibilityId: "automation-card-custom-\(scheduledAutomations.count + 1)"
         )
         scheduledAutomations.insert(newCard, at: 0)
         quickPromptText = ""
-    }
-}
-
-// MARK: - Unified v2 Create / Edit Automation Sheet (Board 120)
-
-private struct AutomationEditorSheetView: View {
-    @Bindable var store: AntigravitySessionStore
-    let editingItem: AutomationItem?
-    let onRequestSignIn: () -> Void
-    let onDismiss: () -> Void
-
-    private var lang: AppLanguage { store.appearancePreferences.language }
-
-    private enum TriggerFrequency: String, CaseIterable, Identifiable {
-        case daily = "Every day"
-        case weekdays = "Weekdays"
-        case weekly = "Every week"
-        case hourly = "Every hour"
-
-        var id: String { rawValue }
-
-        func localizedTitle(for lang: AppLanguage) -> String {
-            switch self {
-            case .daily: return lang.t("Every day", "每天")
-            case .weekdays: return lang.t("Weekdays", "工作日")
-            case .weekly: return lang.t("Every week", "每周")
-            case .hourly: return lang.t("Every hour", "每小时")
-            }
-        }
-    }
-
-    private struct TimeSlot: Hashable, Identifiable {
-        let hour: Int
-        let minute: Int
-
-        var id: Int { hour * 60 + minute }
-
-        var label: String {
-            let period = hour < 12 ? "AM" : "PM"
-            let displayHour = (hour % 12 == 0) ? 12 : (hour % 12)
-            return String(format: "%d:%02d %@", displayHour, minute, period)
-        }
-    }
-
-    private static let weekdayItems: [(Int, String, String)] = [
-        (1, "Mon", "周一"), (2, "Tue", "周二"), (3, "Wed", "周三"),
-        (4, "Thu", "周四"), (5, "Fri", "周五"), (6, "Sat", "周六"), (0, "Sun", "周日")
-    ]
-
-    private static let defaultProjectToken = "__default__"
-    private static let allProjectsToken = "__all__"
-
-    @State private var displayName: String
-    @State private var promptText: String
-    @State private var frequency: TriggerFrequency
-    @State private var selectedHour: Int
-    @State private var selectedMinute: Int
-    @State private var selectedWeekday: Int
-    @State private var selectedProjectToken: String
-    @State private var selectedModelArg: String?
-    @State private var selectedModelLabel: String
-    @State private var isSubmitting: Bool = false
-    @State private var submitError: String? = nil
-    @FocusState private var isInstructionsFocused: Bool
-
-    init(
-        store: AntigravitySessionStore,
-        editingItem: AutomationItem?,
-        initialPromptSeed: String = "",
-        onRequestSignIn: @escaping () -> Void = {},
-        onDismiss: @escaping () -> Void
-    ) {
-        self.store = store
-        self.editingItem = editingItem
-        self.onRequestSignIn = onRequestSignIn
-        self.onDismiss = onDismiss
-
-        var initName = ""
-        var initPrompt = ""
-        var initFrequency: TriggerFrequency = .daily
-        var initHour = 9
-        var initMinute = 0
-        var initWeekday = 1
-        var initProjectToken = Self.defaultProjectToken
-        let initModelArg: String? = nil
-        var initModelLabel = store.selectedModelConfig.displayName
-
-        if let item = editingItem {
-            initName = item.title
-            initPrompt = item.prompt.isEmpty ? item.title : item.prompt
-            if let badge = item.modelLabel, !badge.isEmpty {
-                initModelLabel = badge
-            }
-            if item.allProjects {
-                initProjectToken = Self.allProjectsToken
-            } else if !item.projectSlug.isEmpty
-                && item.projectSlug != "This Computer"
-                && item.projectSlug != "This computer"
-                && item.projectSlug != "All projects" {
-                initProjectToken = item.projectSlug
-            }
-
-            let (_, expr) = AutomationScheduleCodec.splitCronAndTimeZone(item.cronExpression)
-            let parts = expr.split(whereSeparator: { $0.isWhitespace }).map(String.init)
-            if parts.count == 5 {
-                let minF = parts[0], hourF = parts[1], dowF = parts[4]
-                if hourF == "*", let m = Int(minF) {
-                    initFrequency = .hourly
-                    initMinute = m
-                } else if let m = Int(minF), let h = Int(hourF) {
-                    initMinute = m
-                    initHour = h
-                    if dowF == "1-5" {
-                        initFrequency = .weekdays
-                    } else if let wd = Int(dowF), (0...7).contains(wd) {
-                        initFrequency = .weekly
-                        initWeekday = wd == 7 ? 0 : wd
-                    } else {
-                        initFrequency = .daily
-                    }
-                }
-            }
-        } else {
-            let trimmedSeed = initialPromptSeed.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmedSeed.isEmpty {
-                let parsed = AutomationScheduleCodec.parseNaturalLanguagePrompt(trimmedSeed)
-                initName = parsed.displayName
-                initPrompt = parsed.prompt
-                let (_, expr) = AutomationScheduleCodec.splitCronAndTimeZone(parsed.cronExpression)
-                let parts = expr.split(whereSeparator: { $0.isWhitespace }).map(String.init)
-                if parts.count == 5 {
-                    if parts[1] == "*", let m = Int(parts[0]) {
-                        initFrequency = .hourly
-                        initMinute = m
-                    } else if let m = Int(parts[0]), let h = Int(parts[1]) {
-                        initMinute = m
-                        initHour = h
-                        if parts[4] == "1-5" {
-                            initFrequency = .weekdays
-                        } else if let wd = Int(parts[4]), (0...7).contains(wd) {
-                            initFrequency = .weekly
-                            initWeekday = wd == 7 ? 0 : wd
-                        } else {
-                            initFrequency = .daily
-                        }
-                    }
-                }
-            }
-        }
-
-        _displayName = State(initialValue: initName)
-        _promptText = State(initialValue: initPrompt)
-        _frequency = State(initialValue: initFrequency)
-        _selectedHour = State(initialValue: initHour)
-        _selectedMinute = State(initialValue: initMinute)
-        _selectedWeekday = State(initialValue: initWeekday)
-        _selectedProjectToken = State(initialValue: initProjectToken)
-        _selectedModelArg = State(initialValue: initModelArg)
-        _selectedModelLabel = State(initialValue: initModelLabel)
-    }
-
-    private var localProjects: [ProjectWorkspace] {
-        store.projects.filter { $0.runtime != .cloud && !$0.isNoProject }
-    }
-
-    private var activeHostDisplayName: String {
-        let trimmed = store.activeHost.hostname.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? lang.t("Desktop", "桌面端") : trimmed
-    }
-
-    private var targetDisplayLabel: String {
-        if selectedProjectToken == Self.defaultProjectToken {
-            return lang.t("This computer", "此电脑")
-        }
-        if selectedProjectToken == Self.allProjectsToken {
-            return lang.t("All projects", "所有项目")
-        }
-        return selectedProjectToken
-    }
-
-    private var timeZoneShortLabel: String {
-        let offsetSec = TimeZone.current.secondsFromGMT()
-        let hours = offsetSec / 3600
-        let mins = abs(offsetSec % 3600) / 60
-        if mins == 0 {
-            return hours >= 0 ? "GMT+\(hours)" : "GMT\(hours)"
-        }
-        return String(format: "GMT%+d:%02d", hours, mins)
-    }
-
-    private var timeSlots: [TimeSlot] {
-        var set = Set<TimeSlot>()
-        for h in 0..<24 {
-            set.insert(TimeSlot(hour: h, minute: 0))
-            set.insert(TimeSlot(hour: h, minute: 30))
-        }
-        set.insert(TimeSlot(hour: selectedHour, minute: selectedMinute))
-        return set.sorted { $0.id < $1.id }
-    }
-
-    private var currentTimeLabel: String {
-        if frequency == .hourly {
-            return String(format: ":%02d", selectedMinute)
-        }
-        return TimeSlot(hour: selectedHour, minute: selectedMinute).label
-    }
-
-    private var computedCronExpression: String {
-        let tzId = TimeZone.current.identifier
-        switch frequency {
-        case .hourly:
-            return "CRON_TZ=\(tzId) \(selectedMinute) * * * *"
-        case .daily:
-            return "CRON_TZ=\(tzId) \(selectedMinute) \(selectedHour) * * *"
-        case .weekdays:
-            return "CRON_TZ=\(tzId) \(selectedMinute) \(selectedHour) * * 1-5"
-        case .weekly:
-            return "CRON_TZ=\(tzId) \(selectedMinute) \(selectedHour) * * \(selectedWeekday)"
-        }
-    }
-
-    private var resolvedProjectParams: (slug: String, projectId: String?, allProjects: Bool) {
-        if selectedProjectToken == Self.allProjectsToken {
-            return ("All projects", nil, true)
-        }
-        if selectedProjectToken == Self.defaultProjectToken {
-            return ("This Computer", nil, false)
-        }
-        let matchedLocalId = localProjects.first(where: { $0.name == selectedProjectToken })?.localProjectId
-        let preservedId = matchedLocalId ?? ((editingItem?.projectSlug == selectedProjectToken) ? editingItem?.projectId : nil)
-        return (selectedProjectToken, preservedId, false)
-    }
-
-    private var hasValidPrompt: Bool {
-        !promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    private var canSubmit: Bool {
-        !isSubmitting && hasValidPrompt
-    }
-
-    var body: some View {
-        PocketIonModalSheet(
-            title: editingItem == nil ? lang.t("New Automation", "新建自动化") : lang.t("Edit Automation", "编辑自动化"),
-            isPresentedAsNativeSheet: true,
-            contentHorizontalPadding: PocketIonSpacing.s14,
-            contentSpacing: PocketIonSpacing.s14,
-            leading: {
-                PocketIonSheetNestedPillButton(
-                    lang.t("Cancel", "取消"),
-                    height: 40
-                ) {
-                    onDismiss()
-                }
-            },
-            trailing: {
-                PocketIonSheetNestedPillButton(
-                    isSubmitting
-                        ? lang.t("Saving…", "保存中…")
-                        : (editingItem == nil ? lang.t("Create", "创建") : lang.t("Save", "保存")),
-                    foregroundColor: canSubmit ? AntigravityTheme.inkReading : AntigravityTheme.inkMuted,
-                    height: 40,
-                    accessibilityIdentifier: "btn-automation-editor-submit"
-                ) {
-                    Task { await submit() }
-                }
-                .disabled(!canSubmit)
-            },
-            content: {
-            if let err = submitError, !err.isEmpty {
-                submitErrorBanner(err)
-            }
-
-            // 1. Name Card
-            PocketIonGroupedCard {
-                VStack(alignment: .leading, spacing: PocketIonSpacing.s4) {
-                    Text(lang.t("Name", "名称"))
-                        .pocketIonFont(.caption1, maxPointSize: 15)
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-
-                    TextField(lang.t("Untitled", "未命名"), text: $displayName)
-                        .pocketIonFont(.callout, maxPointSize: 19)
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .tint(AntigravityTheme.accentPeriwinkle)
-                        .lineLimit(1)
-                }
-                .padding(.horizontal, PocketIonSpacing.s14)
-                .padding(.vertical, PocketIonSpacing.s10)
-            }
-
-            // 2. Host / Model / Project Glass-Nested Group Card (Board 120)
-            PocketIonSheetNestedCard {
-                PocketIonListRow(
-                    leading: .badge(systemName: "laptopcomputer", slot: .emerald),
-                    title: lang.t("This computer", "此电脑"),
-                    trailingValue: activeHostDisplayName,
-                    showsChevron: false,
-                    minHeight: PocketIonSpacing.streamCardMinHeight
-                )
-
-                PocketIonInsetDivider()
-
-                Menu {
-                    Button {
-                        selectedModelArg = nil
-                        selectedModelLabel = store.selectedModelConfig.displayName
-                    } label: {
-                        Text(lang.t("\(store.selectedModelConfig.displayName) (Default)", "\(store.selectedModelConfig.displayName)（默认）"))
-                    }
-                    Divider()
-                    let enabledModels = store.availableModels.filter { !$0.isDisabled }
-                    ForEach(enabledModels) { model in
-                        Button {
-                            selectedModelArg = model.modelId
-                            selectedModelLabel = model.displayName
-                        } label: {
-                            if selectedModelArg == model.modelId {
-                                Label(model.displayName, systemImage: "checkmark")
-                            } else {
-                                Text(model.displayName)
-                            }
-                        }
-                    }
-                } label: {
-                    PocketIonListRow(
-                        leading: .badge(systemName: "sparkles", slot: .neutral),
-                        title: lang.t("Model", "模型"),
-                        trailingValue: selectedModelLabel,
-                        showsChevron: true,
-                        minHeight: PocketIonSpacing.streamCardMinHeight
-                    )
-                }
-
-                PocketIonInsetDivider()
-
-                Menu {
-                    Button(lang.t("This computer", "此电脑")) {
-                        selectedProjectToken = Self.defaultProjectToken
-                    }
-                    Button(lang.t("All projects", "所有项目")) {
-                        selectedProjectToken = Self.allProjectsToken
-                    }
-                    if !localProjects.isEmpty {
-                        Divider()
-                        ForEach(localProjects) { proj in
-                            Button(proj.name) {
-                                selectedProjectToken = proj.name
-                            }
-                        }
-                    }
-                } label: {
-                    PocketIonListRow(
-                        leading: .badge(systemName: "folder.fill", slot: .neutral),
-                        title: lang.t("Project", "项目"),
-                        trailingValue: targetDisplayLabel,
-                        showsChevron: true,
-                        minHeight: PocketIonSpacing.streamCardMinHeight
-                    )
-                }
-            }
-
-            Text(lang.t("Uses your local files and tools. Schedules only.", "使用本地文件与工具，仅支持定时调度。"))
-                .pocketIonFont(.footnote, maxPointSize: 16)
-                .foregroundStyle(AntigravityTheme.inkSecondary)
-                .padding(.horizontal, PocketIonSpacing.s4)
-
-            // 3. Trigger Section
-            PocketIonSectionEyebrow(lang.t("Trigger", "触发方式"))
-
-            PocketIonSheetNestedCard {
-                VStack(alignment: .leading, spacing: PocketIonSpacing.s12) {
-                    HStack(spacing: PocketIonSpacing.s8) {
-                        Image(systemName: "clock")
-                            .font(.system(size: PocketIonMetrics.IconSize.row, weight: .medium))
-                            .foregroundStyle(AntigravityTheme.inkReading)
-                        Text(lang.t("Scheduled", "定时执行"))
-                            .pocketIonFont(.calloutSemibold, maxPointSize: 19)
-                            .foregroundStyle(AntigravityTheme.inkReading)
-                    }
-
-                    HStack(spacing: PocketIonSpacing.s8) {
-                        Menu {
-                            ForEach(TriggerFrequency.allCases) { option in
-                                Button {
-                                    frequency = option
-                                } label: {
-                                    if frequency == option {
-                                        Label(option.localizedTitle(for: lang), systemImage: "checkmark")
-                                    } else {
-                                        Text(option.localizedTitle(for: lang))
-                                    }
-                                }
-                            }
-                        } label: {
-                            schedulePickerPillLabel(frequency.localizedTitle(for: lang))
-                        }
-
-                        Text(lang.t("at", "于"))
-                            .pocketIonFont(.subhead, maxPointSize: 17)
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-
-                        Menu {
-                            if frequency == .hourly {
-                                ForEach(Array(Set([0, 15, 30, 45, selectedMinute])).sorted(), id: \.self) { m in
-                                    Button(String(format: ":%02d", m)) {
-                                        selectedMinute = m
-                                    }
-                                }
-                            } else {
-                                ForEach(timeSlots) { slot in
-                                    Button(slot.label) {
-                                        selectedHour = slot.hour
-                                        selectedMinute = slot.minute
-                                    }
-                                }
-                            }
-                        } label: {
-                            schedulePickerPillLabel(currentTimeLabel)
-                        }
-
-                        Text(timeZoneShortLabel)
-                            .pocketIonFont(.footnote, maxPointSize: 15)
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-
-                        Spacer(minLength: 0)
-                    }
-
-                    if frequency == .weekly {
-                        HStack(spacing: PocketIonSpacing.s6) {
-                            ForEach(Self.weekdayItems, id: \.0) { dayNum, enLabel, zhLabel in
-                                let active = (selectedWeekday == dayNum)
-                                Button {
-                                    AntigravityHaptics.selection()
-                                    selectedWeekday = dayNum
-                                } label: {
-                                    Text(lang.t(enLabel, zhLabel))
-                                        .pocketIonFont(.caption1Bold, maxPointSize: 14)
-                                        .foregroundStyle(active ? AntigravityTheme.pillActiveForeground : AntigravityTheme.inkSecondary)
-                                        .frame(maxWidth: .infinity, minHeight: 30)
-                                        .background(
-                                            Capsule()
-                                                .fill(active ? AntigravityTheme.pillActiveBackground : AntigravityTheme.surfaceWell)
-                                        )
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    }
-                }
-                .padding(.horizontal, PocketIonSpacing.s16)
-                .padding(.vertical, PocketIonSpacing.s14)
-            }
-
-            // 4. Instructions Field Card
-            PocketIonGroupedCard(isHighlighted: isInstructionsFocused) {
-                VStack(alignment: .leading, spacing: PocketIonSpacing.s4) {
-                    Text(lang.t("Instructions", "执行指令"))
-                        .pocketIonFont(.caption1, maxPointSize: 15)
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-
-                    TextField(
-                        lang.t(
-                            "What should the agent do on each run?",
-                            "希望 Agent 在每次运行时做什么？"
-                        ),
-                        text: $promptText,
-                        axis: .vertical
-                    )
-                    .lineLimit(3...8)
-                    .pocketIonFont(.callout, maxPointSize: 19)
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                    .tint(AntigravityTheme.accentPeriwinkle)
-                    .lineSpacing(3)
-                    .focused($isInstructionsFocused)
-                }
-                .padding(.horizontal, PocketIonSpacing.s14)
-                .padding(.vertical, PocketIonSpacing.s10)
-            }
-
-            Text(lang.t("Each run opens a new conversation.", "每次运行都会开启新对话。"))
-                .pocketIonFont(.footnote, maxPointSize: 16)
-                .foregroundStyle(AntigravityTheme.inkSecondary)
-                .padding(.horizontal, PocketIonSpacing.s4)
-        }, footer: {
-            EmptyView()
-        })
-    }
-
-    private func schedulePickerPillLabel(_ title: String) -> some View {
-        HStack(spacing: PocketIonSpacing.s6) {
-            Text(title)
-                .pocketIonFont(.subheadSemibold, maxPointSize: 17)
-                .foregroundStyle(AntigravityTheme.inkReading)
-                .lineLimit(1)
-            Image(systemName: "chevron.down")
-                .font(.system(size: PocketIonMetrics.IconSize.inline - 1, weight: .semibold))
-                .foregroundStyle(AntigravityTheme.inkSecondary)
-        }
-        .padding(.horizontal, PocketIonSpacing.s12)
-        .frame(height: PocketIonMetrics.Button.compactHeight)
-        .pocketIonGlassNestedSurface(.sheetNestedControl, in: Capsule())
-    }
-
-    private func submitErrorBanner(_ err: String) -> some View {
-        let authExpired = store.isAutomationsAuthExpired && store.activeHost.channel == .cloudRelay
-        let slot: PocketIonAccentSlot = .coral
-        return HStack(spacing: PocketIonSpacing.s10) {
-            Image(systemName: authExpired ? "person.crop.circle.badge.exclamationmark" : "exclamationmark.triangle.fill")
-                .foregroundStyle(slot.glyphColor)
-            Text(err)
-                .pocketIonFont(.footnote, maxPointSize: 15)
-                .foregroundStyle(AntigravityTheme.inkReading)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: PocketIonSpacing.s4)
-            if authExpired {
-                PocketIonCapsuleButton(
-                    lang.t("Sign In", "重新登录"),
-                    role: .prominent,
-                    size: .compact
-                ) {
-                    onRequestSignIn()
-                }
-            }
-        }
-        .padding(PocketIonSpacing.s12)
-        .background(
-            RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
-                .fill(slot.softCarrierFill)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
-                .strokeBorder(slot.swatchColor.opacity(0.30), lineWidth: 1)
-        )
-    }
-
-    private func submit() async {
-        guard canSubmit else { return }
-        isSubmitting = true
-        submitError = nil
-        defer { isSubmitting = false }
-
-        let trimmedPrompt = promptText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let rawTitle = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let effectiveTitle: String = {
-            if !rawTitle.isEmpty && rawTitle.caseInsensitiveCompare("Untitled") != .orderedSame {
-                return rawTitle
-            }
-            let firstLine = trimmedPrompt.split(separator: "\n").first.map(String.init) ?? trimmedPrompt
-            return String(firstLine.prefix(48))
-        }()
-
-        let target = resolvedProjectParams
-        let humanSched = AutomationScheduleCodec.humanReadableSchedule(from: computedCronExpression)
-        let desc = "\(humanSched): \(trimmedPrompt)"
-
-        let success: Bool
-        if let existing = editingItem {
-            success = await store.updateAutomation(
-                automationId: existing.id,
-                displayName: effectiveTitle,
-                prompt: trimmedPrompt,
-                cronExpression: computedCronExpression,
-                projectSlug: target.slug,
-                projectId: target.projectId,
-                allProjects: target.allProjects,
-                modelArg: selectedModelArg,
-                description: desc
-            )
-        } else {
-            success = await store.createAutomation(
-                displayName: effectiveTitle,
-                prompt: trimmedPrompt,
-                cronExpression: computedCronExpression,
-                projectSlug: target.slug,
-                projectId: target.projectId,
-                allProjects: target.allProjects,
-                modelArg: selectedModelArg,
-                description: desc,
-                enableImmediately: true
-            )
-        }
-        if success {
-            onDismiss()
-        } else {
-            submitError = store.automationsErrorText ?? lang.t("Failed to save automation.", "保存自动化任务失败。")
-        }
     }
 }

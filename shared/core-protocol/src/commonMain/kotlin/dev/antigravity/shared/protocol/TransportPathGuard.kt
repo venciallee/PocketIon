@@ -35,6 +35,13 @@ internal enum class PathVerdict {
 public class TransportConnectionDeadException(label: String) :
     Exception("The $label connection stopped answering and was replaced")
 
+/**
+ * Time for the one repeat after a dead connection was replaced: what is left of the caller's limit, but at least
+ * half of it, because the first request never arrived.
+ */
+internal fun repeatTimeoutMs(limitMs: Long, spentMs: Long): Long =
+    (limitMs - spentMs).coerceIn(limitMs / 2L, limitMs)
+
 internal data class TransportPathTuning(
     /** A request unanswered for this long triggers a check, unless other responses arrived meanwhile. */
     val stallAfterMs: Long = 2_000L,

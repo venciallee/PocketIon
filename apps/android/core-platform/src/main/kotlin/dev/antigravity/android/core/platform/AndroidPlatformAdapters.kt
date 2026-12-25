@@ -18,6 +18,7 @@ import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.core.content.IntentCompat
@@ -34,6 +35,7 @@ import dev.antigravity.shared.domain.ProjectionStoragePort
 import dev.antigravity.shared.domain.StoredOutbox
 import dev.antigravity.shared.domain.StoredSkillLists
 import dev.antigravity.shared.model.CascadeStep
+import dev.antigravity.shared.model.CloudRelayWebNavigationPolicy
 import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.RemoteHostInstance
 import dev.antigravity.shared.platform.KeyValuePreferencesStore
@@ -1225,6 +1227,13 @@ class AndroidHeadlessCookieRenewer(
                 wv.settings.apply {
                     javaScriptEnabled = true
                     domStorageEnabled = true
+                    allowFileAccess = false
+                    allowContentAccess = false
+                    @Suppress("DEPRECATION")
+                    allowFileAccessFromFileURLs = false
+                    @Suppress("DEPRECATION")
+                    allowUniversalAccessFromFileURLs = false
+                    mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                     userAgentString = CloudRelayCookieBridge.sanitizeUserAgentForGoogleOAuth(userAgentString)
                 }
                 val cookieManager = runCatching { CookieManager.getInstance() }.getOrNull()
@@ -1269,12 +1278,16 @@ class AndroidHeadlessCookieRenewer(
                         val cleanKey = apiKey?.trim().orEmpty()
                         mainHandler.post {
                             if (resultDeferred.isCompleted) return@post
+                            val liveWebUrl = wv.url
+                            if (!CloudRelayWebNavigationPolicy.isTrustedRelayBridgeUrl(liveWebUrl)) {
+                                return@post
+                            }
                             if (cleanUser.isNotEmpty()) {
                                 capturedAuthUser = cleanUser
                             }
                             if (cleanKey.length in 8..128) {
                                 val extracted = SapisidHashGenerator.extractWebApiKey(cleanKey) ?: cleanKey
-                                val isLoopback = SapisidHashGenerator.isLoopbackOrigin(wv.url ?: latestUrl)
+                                val isLoopback = SapisidHashGenerator.isLoopbackOrigin(liveWebUrl ?: latestUrl)
                                 if (isLoopback || SapisidHashGenerator.isPlausibleGoogleApiKey(extracted)) {
                                     if (cleanKind == "apiServiceKey" || cleanKind == "apiServiceVerified") {
                                         verifiedApiKey = extracted
@@ -1299,6 +1312,32 @@ class AndroidHeadlessCookieRenewer(
                 wv.addJavascriptInterface(bridge, JS_BRIDGE_NAME)
 
                 wv.webViewClient = object : WebViewClient() {
+                    private var lastIntentFallbackUrl: String? = null
+
+                    override fun shouldOverrideUrlLoading(
+                        view: WebView?,
+                        request: WebResourceRequest?,
+                    ): Boolean {
+                        val rawUrl = request?.url?.toString()
+                        val isMainFrame = request?.isForMainFrame ?: true
+                        return when (
+                            val decision = CloudRelayWebNavigationPolicy.decide(
+                                rawUrl = rawUrl,
+                                isMainFrame = isMainFrame,
+                            )
+                        ) {
+                            CloudRelayWebNavigationPolicy.Decision.Allow -> false
+                            CloudRelayWebNavigationPolicy.Decision.Block -> true
+                            is CloudRelayWebNavigationPolicy.Decision.LoadFallbackUrl -> {
+                                if (lastIntentFallbackUrl != decision.url) {
+                                    lastIntentFallbackUrl = decision.url
+                                    view?.loadUrl(decision.url)
+                                }
+                                true
+                            }
+                        }
+                    }
+
                     override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                         if (!url.isNullOrBlank()) {
                             latestUrl = url

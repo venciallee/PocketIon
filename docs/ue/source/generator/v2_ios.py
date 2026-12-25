@@ -4,12 +4,11 @@ W, H = 390, 844
 
 
 def chip(th, inner, trail_icon, label, href=None):
-    """One composer chip for files, model and preset: 30pt, r15, 13pt, same fill, trailing x or chevron."""
+    """One composer chip for files, model and preset: 32 high, 13, one grey fill, no border, trailing x or chevron."""
     t = T[th]
     tr = f'<span style="width: 20px; height: 20px; display: flex; align-items: center; justify-content: center; color: {t["sec"]}">{ic(trail_icon, 11 if trail_icon == "close" else 12, sw=2.6)}</span>'
     cbg = 'rgba(255,255,255,0.10)' if th == 'dark' else 'rgba(12,13,16,0.06)'
-    cbd = 'rgba(255,255,255,0.14)' if th == 'dark' else 'rgba(12,13,16,0.10)'
-    st = f'height: 30px; padding: 0 6px 0 8px; border-radius: 15px; background: {cbg}; border: 1px solid {cbd}; display: flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 600; color: {t["ink"]}; text-decoration: none; flex: none; box-sizing: border-box'
+    st = f'height: 32px; padding: 0 6px 0 8px; border-radius: 16px; background: {cbg}; display: flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 600; color: {t["ink"]}; text-decoration: none; flex: none; box-sizing: border-box'
     if href:
         return f'<a href="{href}" aria-label="{label}" style="{st}">{inner}{tr}</a>'
     return f'<span style="{st}">{inner}<button aria-label="{label}" style="display: flex">{tr}</button></span>'
@@ -33,7 +32,7 @@ def nav_chat(th, title='Add rate limiter', sub=None, dot_tone=None, pressed=Fals
     {gbtn(th, ic('sidebar', 21), 'Open sidebar', 'v2-ios-drawer.dc.html')}
     <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; padding-left: 4px">
       <span role="heading" aria-level="1" style="max-width: 100%; font-size: 16px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{title}</span>
-      <a href="v2-ios-chat-info.dc.html" aria-label="Where this runs: MacBook Pro, ledger-svc, branch main" aria-expanded="{str(pressed).lower()}" style="display: flex; align-items: center; gap: 4px; margin: 0 -6px; padding: 1px 6px; border-radius: 8px; font-size: 12px; color: {t['ink'] if pressed else t['sec']}; white-space: nowrap; overflow: hidden; text-decoration: none; {('background: ' + rgba(t['ink'], 0.12) + ';') if pressed else ''}">{sub}{ic('chev_d', 11, t['sec'], 2.6)}</a>
+      <a href="v2-ios-chat-location.dc.html" aria-label="Where this runs: MacBook Pro, ledger-svc, branch main" aria-expanded="{str(pressed).lower()}" style="display: flex; align-items: center; gap: 4px; margin: 0 -6px; padding: 1px 6px; border-radius: 8px; font-size: 12px; color: {t['ink'] if pressed else t['sec']}; white-space: nowrap; overflow: hidden; text-decoration: none; {('background: ' + rgba(t['ink'], 0.12) + ';') if pressed else ''}">{sub}{ic('chev_d', 11, t['sec'], 2.6)}</a>
     </div>
     {gbtn(th, ic('more', 20), 'Conversation options', 'v2-ios-chat-menu.dc.html')}
   </div>'''
@@ -71,7 +70,7 @@ def home(th):
     body = mist(th) + f'''
   <div style="position: absolute; left: 12px; right: 12px; top: 56px; height: 44px; display: flex; align-items: center; justify-content: space-between; z-index: 3">
     {gbtn(th, ic('sidebar', 21), 'Open sidebar', 'v2-ios-drawer.dc.html')}
-    {gpill(th, dot(tone(th,'emerald'), 8) + 'MacBook Pro' + ic('chev_d', 14, t['sec'], 2.4), 'Host: MacBook Pro, online. Switch host', h=40, pad='0 12px 0 14px', fs=14)}
+    {gpill(th, dot(tone(th,'emerald'), 8) + 'MacBook Pro' + ic('chev_d', 14, t['sec'], 2.4), 'Host: MacBook Pro, online. Switch host', h=44, pad='0 16px', fs=15, extra='gap: 8px;')}
     {gbtn(th, ic('search', 20), 'Search conversations')}
   </div>
 
@@ -84,19 +83,11 @@ def home(th):
   </div>
 
   <div style="position: absolute; left: 16px; right: 16px; bottom: 156px; display: flex; flex-direction: column; gap: 8px">
-    {eyebrow(th, 'Needs you')}
+    {list_head(th, 'Needs you · 1', list_action(th, 'approve', 1, 1))}
     <div style="border-radius: 18px; background: {t['card']}; border: 1px solid {t['hair']}; overflow: hidden">
       <a href="v2-ios-chat.dc.html" style="display: flex; align-items: center; gap: 12px; min-height: 58px; padding: 0 14px 0 16px; text-decoration: none">
         {badge(th, 'amber', 'terminal')}
         <span style="flex: 1; min-width: 0; display: flex; flex-direction: column"><span style="font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">Add rate limiter to /transfers</span><span style="font-size: 12.5px; color: {tone(th,'amber',True)}">Run a command · 3m</span></span>
-        {ic('chev_r', 16, t['muted'], 2.2)}
-      </a>
-    </div>
-    {eyebrow(th, 'Running · 1')}
-    <div style="border-radius: 18px; background: {t['card']}; border: 1px solid {t['hair']}; overflow: hidden">
-      <a href="v2-ios-typing.dc.html" style="display: flex; align-items: center; gap: 12px; min-height: 58px; padding: 0 14px 0 16px; text-decoration: none">
-        <span style="width: 34px; height: 28px; display: flex; align-items: center; justify-content: center; flex: none">{arc(th, 16)}</span>
-        <span style="flex: 1; min-width: 0; display: flex; flex-direction: column"><span style="font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">Dark mode for settings page</span><span style="font-size: 12.5px; color: {t['sec']}">Updating the settings screens…</span></span>
         {ic('chev_r', 16, t['muted'], 2.2)}
       </a>
     </div>
@@ -111,7 +102,7 @@ def home(th):
     <span style="flex: 1; min-width: 0; font-size: 15.5px; color: {t['muted']}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">Ask anything, @ files, / actions</span>
     <button aria-label="Dictate" style="width: 42px; height: 42px; display: flex; align-items: center; justify-content: center; color: {t['sec']}">{ic('mic', 21)}</button>
   </div>'''
-    page('v2-ios-home' + ('' if th == 'dark' else '-light'), 'PocketIon v2 · Home', body, W, H, th)
+    page('v2-ios-home' + ('' if th == 'dark' else '-light'), 'PocketIon v2 · Home', margins(body), W, H, th)
 
 
 # ------------------------------------------------------------------ Chat: approval docked in the control layer
@@ -158,118 +149,10 @@ def typing(th='dark'):
     page('v2-ios-typing', 'PocketIon v2 · Composer while running', body, W, H, th)
 
 
-# ------------------------------------------------------------------ Drawer
-def drawer(th='dark'):
-    t = T[th]
-
-    def nav_row(tn, g, label, count, href):
-        return f'<a href="{href}" style="display: flex; align-items: center; gap: 12px; height: 50px; padding: 0 12px; border-radius: 16px; text-decoration: none">{badge(th, tn, g)}<span style="flex: 1; font-size: 16px; font-weight: 500">{label}</span><span style="font-size: 13px; color: {t["sec"]}">{count}</span></a>'
-
-    def conv(title, trail, active=False, href='v2-ios-chat.dc.html'):
-        bg = f'background: {t["bubble"]};' if active else ''
-        return f'<a href="{href}" style="display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 12px 0 46px; border-radius: 14px; text-decoration: none; {bg}"><span style="flex: 1; min-width: 0; font-size: 15px; {"font-weight: 600;" if active else f"color: {t[chr(98)+chr(111)+chr(100)+chr(121)]};"} white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{title}</span>{trail}</a>'
-
-    body = f'''
-  <div aria-hidden="true" style="position: absolute; left: 300px; top: 0; bottom: 0; width: 390px; background: {t['canvas']}; opacity: 0.5"></div>
-  <div aria-hidden="true" style="position: absolute; inset: 0; background: {t['scrim']}"></div>
-  <nav aria-label="Sidebar" style="position: absolute; left: 0; top: 0; bottom: 0; width: 324px; background: {t['drawer']}; border-right: 1px solid {t['hair']}; padding: 56px 10px 24px; box-sizing: border-box; display: flex; flex-direction: column; gap: 6px">
-    <div style="display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 4px 0 6px">
-      {app_icon(th, 30, 8)}<span style="flex: 1; font-size: 18px; font-weight: 700; letter-spacing: -0.01em">PocketIon</span>
-      {gbtn(th, ic('search', 18), 'Search', size=40)}
-    </div>
-    <a href="v2-ios-home.dc.html" style="display: flex; align-items: center; gap: 12px; height: 50px; padding: 0 12px; margin-top: 6px; border-radius: 16px; text-decoration: none"><span aria-hidden="true" style="width: 34px; height: 28px; border-radius: 14px; background: {t['well']}; border: 1px solid {t['hair']}; box-sizing: border-box; display: flex; align-items: center; justify-content: center; color: {t['ink']}; flex: none">{ic('plus', 16, sw=2.4)}</span><span style="flex: 1; font-size: 16px; font-weight: 600">New Conversation</span></a>
-    {nav_row('violet', 'clock', 'Automations', '3', '#')}
-    {nav_row('cyan', 'puzzle', 'Plugins', '2', '#')}
-    <div style="padding: 14px 12px 4px; font-size: 13px; font-weight: 600; color: {t['sec']}">Pinned</div>
-    {conv('Release checklist v2.3', f'<span style="font-size: 12.5px; color: {t["sec"]}">1h</span>').replace('padding: 0 12px 0 46px', 'padding: 0 12px')}
-    <div style="display: flex; align-items: center; padding: 14px 4px 4px 12px; font-size: 13px; font-weight: 600; color: {t['sec']}"><span style="flex: 1">Projects</span>
-      <button aria-label="Display options" style="width: 36px; height: 32px; display: flex; align-items: center; justify-content: center; color: {t['sec']}">{ic('list', 17)}</button>
-      <button aria-label="New project" style="width: 36px; height: 32px; display: flex; align-items: center; justify-content: center; color: {t['sec']}">{ic('plus', 18)}</button>
-    </div>
-    <a href="#" style="display: flex; align-items: center; gap: 12px; height: 40px; padding: 0 12px; text-decoration: none; font-size: 15px; font-weight: 600">{ic('folder', 20, t['sec'])}ledger-svc</a>
-    {conv('Add rate limiter to /transfers', dot(tone(th,'amber'), 8, 'Needs approval'), active=True)}
-    {conv('Fix flaky TestSettlementBatch', dot(tone(th,'blue'), 8, 'Unread'))}
-    {conv('Upgrade to Go 1.25', f'<span style="font-size: 12.5px; color: {t["sec"]}">4h</span>')}
-    <a href="#" style="display: flex; align-items: center; gap: 12px; height: 40px; padding: 0 12px; margin-top: 4px; text-decoration: none; font-size: 15px; font-weight: 600">{ic('folder', 20, t['sec'])}web-console</a>
-    {conv('Dark mode for settings page', arc(th, 14), href='v2-ios-typing.dc.html')}
-    <div style="margin-top: auto; display: flex; flex-direction: column; gap: 2px; border-top: 1px solid {t['hair']}; padding-top: 8px">
-      <a href="#" style="display: flex; align-items: center; gap: 12px; height: 50px; padding: 0 12px; border-radius: 16px; text-decoration: none">{badge(th, 'neutral', 'gear')}<span style="flex: 1; font-size: 16px; font-weight: 500">Settings</span><span style="display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: {t['sec']}">{dot(tone(th,'emerald'), 7)}MacBook Pro</span></a>
-    </div>
-  </nav>'''
-    page('v2-ios-drawer', 'PocketIon v2 · Sidebar', body, W, H, th)
+# The sidebar is drawn in v2_pages.py.
 
 
-# ------------------------------------------------------------------ Artifacts sheet (renamed from Conversation Overview)
-def artifacts(th):
-    t = T[th]
-    sheet_bg = 'rgba(26,27,29,0.86)' if th == 'dark' else 'rgba(249,250,251,0.92)'
-
-    def doc_row(tn, g, title, meta, trail='', last=False):
-        div = '' if last else f'<div style="height: 1px; background: {t["hair"]}; margin-left: 62px"></div>'
-        return f'''<a href="#" style="display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 14px 0 16px; text-decoration: none">{badge(th, tn, g)}<span style="flex: 1; min-width: 0; display: flex; flex-direction: column"><span style="font-size: 15px; font-weight: 600">{title}</span><span style="font-size: 12.5px; color: {t['sec']}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{meta}</span></span>{trail}{ic('chev_r', 15, t['muted'], 2.2)}</a>{div}'''
-
-    def file_row(ext, name, folder, add, rem, tag='', last=False):
-        div = '' if last else f'<div style="height: 1px; background: {t["hair"]}; margin-left: 62px"></div>'
-        tg = f'<span style="height: 18px; padding: 0 6px; border-radius: 9px; background: {t["well"]}; font-size: 11px; font-weight: 600; color: {t["sec"]}; display: inline-flex; align-items: center">{tag}</span>' if tag else ''
-        return f'''<a href="#" style="display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 0 14px 0 16px; text-decoration: none"><span style="width: 34px; height: 28px; border-radius: 14px; background: {t['well']}; border: 1px solid {t['hair']}; box-sizing: border-box; display: flex; align-items: center; justify-content: center; flex: none">{lang(ext, 16, th)}</span><span style="flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.25"><span style="display: flex; align-items: center; gap: 6px"><span style="{MONO}; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{name}</span>{tg}</span><span style="{MONO}; font-size: 11.5px; color: {t['muted']}">{folder}</span></span><span style="{MONO}; font-size: 12.5px"><span style="color: {tone(th,'emerald',True)}">+{add}</span> <span style="color: {tone(th,'coral',True)}">−{rem}</span></span>{ic('chev_r', 15, t['muted'], 2.2)}</a>{div}'''
-
-    seg_ctl = f'''<div role="tablist" aria-label="Filter artifacts" style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; padding: 3px; border-radius: 18px; background: {rgba('#000000',0.28) if th=='dark' else rgba('#0C0D10',0.06)}">
-      <button role="tab" aria-selected="true" style="height: 30px; border-radius: 15px; background: rgba(255,255,255,0.20); box-shadow: inset 0 1px 0 rgba(255,255,255,0.18), 0 1px 3px rgba(0,0,0,0.25); color: {t['ink']}; font-size: 13px; font-weight: 600; text-align: center">All 8</button>
-      <button role="tab" aria-selected="false" style="height: 30px; border-radius: 15px; font-size: 13px; font-weight: 500; color: {t['sec']}; text-align: center">Docs 3</button>
-      <button role="tab" aria-selected="false" style="height: 30px; border-radius: 15px; font-size: 13px; font-weight: 500; color: {t['sec']}; text-align: center">Code 4</button>
-      <button role="tab" aria-selected="false" style="height: 30px; border-radius: 15px; font-size: 13px; font-weight: 500; color: {t['sec']}; text-align: center">Media 1</button>
-    </div>'''
-    total = 128 + 14
-    diffbar = f'<div aria-hidden="true" style="display: flex; height: 4px; border-radius: 2px; overflow: hidden; gap: 2px; margin: 0 16px 6px"><span style="flex: 128; background: {tone(th,"emerald")}"></span><span style="flex: 14; background: {tone(th,"coral")}"></span></div>'
-    review_chip = f'<span style="height: 22px; padding: 0 8px; border-radius: 11px; background: {rgba(tone(th,"amber"),0.16)}; color: {tone(th,"amber",True)}; font-size: 11.5px; font-weight: 700; display: inline-flex; align-items: center; margin-right: 2px">Review</span>'
-    card = f'border-radius: 20px; background: {t["card"]}; border: 1px solid {t["hair"]}; overflow: hidden'
-
-    body = f'''
-  <div aria-hidden="true" style="position: absolute; inset: 0; padding: 56px 16px 0; display: flex; flex-direction: column; gap: 14px">
-    <div style="height: 44px; display: flex; align-items: center; gap: 10px"><span style="width: 44px; height: 44px; border-radius: 22px; background: {t['well']}"></span><span style="font-weight: 600">Add rate limiter</span></div>
-    <div style="align-self: flex-end; width: 240px; height: 58px; border-radius: 20px; background: {t['bubble']}"></div>
-    <div style="height: 14px; width: 300px; border-radius: 7px; background: {t['card']}"></div>
-  </div>
-  <div aria-hidden="true" style="position: absolute; inset: 0; background: {t['scrim']}"></div>
-
-  <section aria-label="Artifacts" style="position: absolute; left: 8px; right: 8px; top: 84px; bottom: 8px; border-radius: 40px; background: {sheet_bg}; backdrop-filter: blur(30px) saturate(180%); -webkit-backdrop-filter: blur(30px) saturate(180%); border: 1px solid {t['hair2']}; box-shadow: inset 0 1px 0 {rgba('#FFFFFF',0.12) if th=='dark' else rgba('#FFFFFF',0.9)}; padding: 8px 12px 16px; box-sizing: border-box; display: flex; flex-direction: column; gap: 12px; overflow: hidden">
-    <span aria-hidden="true" style="align-self: center; width: 36px; height: 5px; border-radius: 3px; background: {t['muted']}; opacity: 0.6"></span>
-    <div style="display: flex; align-items: center; gap: 10px; padding: 0 4px">
-      <span style="flex: 1; display: flex; flex-direction: column"><h2 style="margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.01em">Artifacts</h2><span style="font-size: 13px; color: {t['sec']}">Add rate limiter · 8 items</span></span>
-      {gpill(th, 'Done', None, 'v2-ios-chat.dc.html', h=38, pad='0 16px', fs=15)}
-    </div>
-    {seg_ctl}
-
-    <div style="display: flex; flex-direction: column; gap: 6px">
-      {eyebrow(th, 'Documents')}
-      <div style="{card}">
-        {doc_row('amber', 'doc', 'Rate Limiter Design', 'Draft · 1 diagram · updated 2m', review_chip)}
-        {doc_row('violet', 'doc', 'Implementation Plan', 'v2 · Approved · 2 comments')}
-        {doc_row('emerald', 'doc', 'Walkthrough', 'Ready · 1 recording', last=True)}
-      </div>
-    </div>
-
-    <div style="display: flex; flex-direction: column; gap: 6px">
-      {eyebrow(th, 'Code changes · 4 files', f'<span style="{MONO}"><span style="color: {tone(th,"emerald",True)}">+128</span> <span style="color: {tone(th,"coral",True)}">−14</span></span>')}
-      <div style="{card}; padding-top: 10px">
-        {diffbar}
-        {file_row('go', 'ratelimit.go', 'middleware/', 96, 4)}
-        {file_row('go', 'transfers.go', 'router/', 18, 6)}
-        {file_row('go', 'ratelimit_test.go', 'middleware/', 10, 2, 'test')}
-        {file_row('yaml', 'limits.yaml', 'config/', 4, 2, last=True)}
-        <a href="#" style="display: flex; align-items: center; justify-content: center; gap: 6px; height: 46px; border-top: 1px solid {t['hair']}; font-size: 14.5px; font-weight: 600; text-decoration: none">Review all changes{ic('chev_r', 15, t['sec'], 2.2)}</a>
-      </div>
-    </div>
-
-    <div style="{card}">
-      <a href="#" style="display: flex; align-items: center; gap: 12px; min-height: 58px; padding: 0 14px 0 16px; text-decoration: none">
-        <span aria-hidden="true" style="width: 52px; height: 36px; border-radius: 9px; background: linear-gradient(135deg, {t['well2']}, {t['well']}); border: 1px solid {t['hair']}; display: flex; align-items: center; justify-content: center; color: {t['ink']}; flex: none"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l10-6.5z"/></svg></span>
-        <span style="flex: 1; min-width: 0; display: flex; flex-direction: column"><span style="font-size: 15px; font-weight: 600">Browser recording</span><span style="font-size: 12.5px; color: {t['sec']}">Load test dashboard · 0:42</span></span>
-        {ic('chev_r', 15, t['muted'], 2.2)}
-      </a>
-    </div>
-  </section>'''
-    page('v2-ios-artifacts' + ('' if th == 'dark' else '-light'), 'PocketIon v2 · Artifacts', body, W, H, th)
+# The Artifacts sheet is drawn in v2_popups.py.
 
 
 # ------------------------------------------------------------------ Permission preset popover (risk ramp)
@@ -300,7 +183,7 @@ def permissions(th='dark'):
     <span style="padding: 0 8px; font-size: 16px; color: {t['ink']}">Use 1000/s instead — staging is smaller than prod.</span>
     <div style="display: flex; align-items: center; gap: 4px">
       <span style="width: 38px; height: 38px; display: flex; align-items: center; justify-content: center">{ic('plus', 21, sw=2)}</span>
-      {chip(th, f'Gemini 4 Neon<span style="color: {t["sec"]}; font-weight: 500">High</span>', 'chev_d', 'Model: Gemini 4 Neon, High', '#')}
+      {chip(th, f'Quill 4 Pro<span style="color: {t["sec"]}; font-weight: 500">High</span>', 'chev_d', 'Model: Quill 4 Pro, High', '#')}
       <span style="flex: 1"></span>
       {preset_btn(th, True)}
       <span style="width: 38px; height: 38px; border-radius: 19px; {glass_prominent(th)}; display: flex; align-items: center; justify-content: center">{ic('up', 19, sw=2.5)}</span>
@@ -312,7 +195,5 @@ def permissions(th='dark'):
 for th in ('dark', 'light'):
     home(th)
     chat(th)
-    artifacts(th)
 typing()
-drawer()
 print('ios v2 ok')

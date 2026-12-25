@@ -104,7 +104,10 @@ internal fun buildGlanceWidgetPresentation(
                 val status = when (item.phase) {
                     LiveProgressPhase.WAITING_APPROVAL -> GlanceRowStatus.NEEDS_YOU
                     LiveProgressPhase.RUNNING -> GlanceRowStatus.RUNNING
-                    LiveProgressPhase.COMPLETED -> GlanceRowStatus.DONE
+                    LiveProgressPhase.COMPLETED,
+                    LiveProgressPhase.UNREAD,
+                    LiveProgressPhase.FAILED,
+                    -> GlanceRowStatus.DONE
                 }
                 GlanceWidgetRowModel(
                     cascadeId = item.id,

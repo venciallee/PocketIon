@@ -69,13 +69,16 @@ jobs:
         if: github.event_name != 'pull_request' || steps.plan.outputs.android_unit_and_roborazzi == 'true'
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Run Bidirectional Compatibility & UI Performance Guardrails
+      - name: Run Bidirectional Compatibility, UI Performance & Design Standard Guardrails
         if: github.event_name != 'pull_request' || steps.plan.outputs.android_unit_and_roborazzi == 'true'
         run: |
           set -euo pipefail
           python3 verification/verify_compat_guardrails.py
           python3 verification/verify_ui_perf_guardrails.py --self-test
           python3 verification/verify_ui_perf_guardrails.py
+          python3 scripts/render-ue-spec.py --check
+          python3 verification/verify_ui_standard.py --self-test
+          python3 verification/verify_ui_standard.py
 
       - name: "[PR Fast] Assemble Debug APK & JVM Unit/Compose E2E Tests (Lint runs in parallel)"
         if: (github.event_name != 'pull_request' || steps.plan.outputs.android_unit_and_roborazzi == 'true') && steps.plan.outputs.android_release_and_visual != 'true' && github.event_name == 'pull_request'
@@ -192,8 +195,13 @@ jobs:
           profile: pixel_6
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           disable-animations: true
+          # A slow emulator's "isn't responding" dialog covers the app and takes its taps. The setting stops new ones: an app
+          # that hangs is killed instead. It leaves a dialog from the boot in place, so the launcher is restarted as well.
           script: |
-            ./gradlew :apps:android:app:connectedDebugAndroidTest --no-daemon
+            adb shell settings put global hide_error_dialogs 1
+            adb shell "dumpsys window | grep 'Not Responding' || echo 'No error dialog from the boot'"
+            adb shell am force-stop com.google.android.apps.nexuslauncher
+            ./gradlew :apps:android:app:connectedDebugAndroidTest --no-daemon || { adb logcat -b crash -d -t 200; exit 1; }
             python3 verification/android-emulator-screenshots.py --self-test
             python3 verification/android-emulator-screenshots.py --apk apps/android/app/build/outputs/apk/debug/app-debug.apk --out-dir verification/output/android-emulator
 

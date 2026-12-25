@@ -48,7 +48,7 @@ val repoDefaultVersionName = repoVersionFile
     ?.readText()
     ?.trim()
     ?.takeIf { it.isNotBlank() }
-    ?: "0.0.1"
+    ?: "0.0.3"
 
 val resolvedVersionName = (
     providers.gradleProperty("POCKETION_VERSION_NAME").orNull
@@ -145,6 +145,8 @@ android {
                 System.getProperty("pocketion.perf.strict")?.let { perfStrict ->
                     it.systemProperty("pocketion.perf.strict", perfStrict)
                 }
+                // The mark's colours are checked against it.
+                it.inputs.file(rootProject.file("assets/brand/icon-spec.json"))
                 it.jvmArgs("-Xmx2048m")
                 it.testLogging {
                     events("failed")

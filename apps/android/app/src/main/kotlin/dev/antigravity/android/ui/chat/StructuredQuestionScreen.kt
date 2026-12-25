@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -23,12 +24,8 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -40,14 +37,18 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.core.ui.components.AntigravityBackButton
+import dev.antigravity.android.core.ui.components.PocketIonTopAppBar
+import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
@@ -157,46 +158,17 @@ fun StructuredQuestionScreen(
             .background(colors.canvasObsidian),
         containerColor = colors.canvasObsidian,
         topBar = {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(horizontal = 8.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                AntigravityBackButton(
-                    onClick = onBack,
-                    modifier = Modifier.testTag("btn-question-back"),
-                )
-
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                    Text(
-                        text = headerTitle,
-                        style = style.typography.titleMedium.copy(fontSize = 18.sp),
-                        color = colors.inkReading,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+            PocketIonTopAppBar(
+                title = headerTitle,
+                subtitle = headerSubtitle,
+                modifier = Modifier.statusBarsPadding(),
+                navigationIcon = {
+                    AntigravityBackButton(
+                        onClick = onBack,
+                        modifier = Modifier.testTag("btn-question-back"),
                     )
-                    Text(
-                        text = headerSubtitle,
-                        style = style.typography.bodySmall,
-                        color = colors.inkSecondary,
-                        maxLines = 1,
-                    )
-                }
-
-                IconButton(
-                    onClick = {},
-                    modifier = Modifier.size(48.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.MoreVert,
-                        contentDescription = tr("More", "更多"),
-                        tint = colors.inkReading,
-                    )
-                }
-            }
+                },
+            )
         },
         bottomBar = {
             Column(
@@ -204,8 +176,8 @@ fun StructuredQuestionScreen(
                     .fillMaxWidth()
                     .navigationBarsPadding()
                     .imePadding()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 // UE v3 Simple Docked Question Panel directly above the composer
                 Surface(
@@ -322,8 +294,7 @@ fun StructuredQuestionScreen(
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(28.dp),
-                    color = colors.surfaceElevated,
-                    border = BorderStroke(1.dp, colors.cardBorder),
+                    color = colors.surfacePopover,
                     shadowElevation = 0.dp,
                 ) {
                     Row(
@@ -369,7 +340,7 @@ fun StructuredQuestionScreen(
                             } else if (voiceController.isRecording) {
                                 colors.statusError
                             } else {
-                                colors.surfaceWell
+                                Color.Transparent
                             },
                             shadowElevation = 0.dp,
                             modifier = Modifier
@@ -411,7 +382,7 @@ fun StructuredQuestionScreen(
                                     imageVector = when {
                                         isSendMode -> Icons.Rounded.ArrowUpward
                                         voiceController.isRecording -> Icons.Rounded.Stop
-                                        else -> Icons.Rounded.Mic
+                                        else -> LineGlyphs.Mic
                                     },
                                     contentDescription = when {
                                         isSendMode -> tr("Send reply", "发送回复")
@@ -436,9 +407,9 @@ fun StructuredQuestionScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+                .verticalScroll(rememberScrollState(), reverseScrolling = true)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.Bottom),
         ) {
             // User `/plan` bubble (asymmetric r20/20/4/20 matching v3 chat user bubble)
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
@@ -450,14 +421,16 @@ fun StructuredQuestionScreen(
                         bottomEnd = 4.dp,
                     ),
                     color = colors.surfaceBubble,
-                    border = BorderStroke(1.dp, colors.cardBorder),
                     shadowElevation = 0.dp,
                 ) {
                     Text(
-                        text = "/plan Add an audit log for admin actions",
-                        style = style.typography.body.copy(fontSize = 15.sp),
+                        text = buildAnnotatedString {
+                            withStyle(SpanStyle(color = colors.slotIonBlueText)) { append("/plan") }
+                            append(" Add an audit log for admin actions")
+                        },
+                        style = style.typography.body,
                         color = colors.inkReading,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                     )
                 }
             }
@@ -469,7 +442,7 @@ fun StructuredQuestionScreen(
                     "在起草计划前需要你确认三个问题。点选即可作答，也可以直接在下方输入回答。",
                 ),
                 style = style.typography.body,
-                color = colors.inkReading,
+                color = colors.inkBody,
             )
 
             // Answered Step 1 pill
@@ -482,24 +455,24 @@ fun StructuredQuestionScreen(
                     onClick = { coordinator.chatStore.setActiveQuestionStepIndex(0) },
                     modifier = Modifier.testTag("question-answered-pill-0"),
                     shape = CircleShape,
-                    color = colors.surfaceElevated,
-                    border = BorderStroke(1.dp, colors.cardBorder),
+                    color = colors.surfaceCard,
+                    border = BorderStroke(1.dp, colors.outlineControl),
                     shadowElevation = 0.dp,
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier.height(34.dp).padding(start = 11.dp, end = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Check,
+                            imageVector = LineGlyphs.Tick,
                             contentDescription = null,
                             tint = colors.statusDone,
                             modifier = Modifier.size(16.dp),
                         )
                         Text(
                             text = "${prevStep.shortTabTitle}: $answerText",
-                            style = style.typography.secondary,
+                            style = style.typography.bodyMedium,
                             color = colors.inkReading,
                         )
                     }

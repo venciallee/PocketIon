@@ -193,6 +193,7 @@ struct DesktopCompatUpdateGuideSheet: View {
             contentSpacing: PocketIonSpacing.s16,
             closeAccessibilityLabel: lang.t("Close", "关闭"),
             closeAccessibilityIdentifier: "btn-compat-sheet-close",
+            fitsContent: true,
             onClose: { dismiss() }
         ) {
             PocketIonSheetNestedCard {
@@ -402,7 +403,7 @@ struct ChatDesktopCompatBannerSection: View {
                         }
                     }
                 )
-                .padding(.horizontal, 14)
+                .padding(.horizontal, PocketIonSpacing.pageMargin)
                 .padding(.bottom, 6)
                 .transition(
                     reduceMotion
@@ -426,7 +427,6 @@ struct ChatDesktopCompatBannerSection: View {
                     Task { await store.refreshHostCapabilitiesFromClient() }
                 }
             )
-            .pocketIonModalSheetPresentation(preset: .compactLarge)
         }
     }
 }

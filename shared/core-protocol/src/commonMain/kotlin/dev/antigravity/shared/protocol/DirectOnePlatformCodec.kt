@@ -239,10 +239,19 @@ public object DirectOnePlatformCodec {
 
     // MARK: - 1. Cloud Conversations (`ListConversations`)
 
+    private const val CORTEX_TRAJECTORY_SOURCE_SUBAGENT: Int = 16
+    private const val CORTEX_TRAJECTORY_TYPE_SIDE_QUESTION: Int = 22
+    private const val CORTEX_TRAJECTORY_TYPE_COMMIT_MESSAGE_GENERATION: Int = 23
+
     public data class DirectCloudConversationsPage(
         public val summaries: List<CascadeSummary>,
         public val nextPageToken: String,
     )
+
+    private sealed class DecodedCloudConversationEntry {
+        data class Visible(val summary: CascadeSummary) : DecodedCloudConversationEntry()
+        data class ActiveHiddenChild(val parentIds: List<String>) : DecodedCloudConversationEntry()
+    }
 
     public fun encodeListConversationsRequest(
         pageSize: Int = 100,
@@ -261,13 +270,18 @@ public object DirectOnePlatformCodec {
     ): DirectCloudConversationsPage {
         val r = Reader(data)
         val summaries = mutableListOf<CascadeSummary>()
+        val activeSubagentParentIds = linkedSetOf<String>()
         var nextPageToken = ""
         while (r.hasRemaining) {
             val (field, wire) = r.readTag() ?: break
             when {
                 field == 1 && wire == 2 -> {
                     val sub = r.readLengthDelimited() ?: break
-                    decodeConversationSummary(sub, cloudProjectsById, nowEpochMs)?.let { summaries.add(it) }
+                    when (val decoded = decodeConversationSummaryEntry(sub, cloudProjectsById, nowEpochMs)) {
+                        is DecodedCloudConversationEntry.Visible -> summaries.add(decoded.summary)
+                        is DecodedCloudConversationEntry.ActiveHiddenChild -> activeSubagentParentIds.addAll(decoded.parentIds)
+                        null -> Unit
+                    }
                 }
                 field == 2 && wire == 2 -> {
                     nextPageToken = r.readString().orEmpty()
@@ -275,17 +289,49 @@ public object DirectOnePlatformCodec {
                 else -> r.skipField(wire)
             }
         }
+        val finalSummaries = if (activeSubagentParentIds.isEmpty()) {
+            summaries
+        } else {
+            summaries.map { summary ->
+                val hasActiveChild = activeSubagentParentIds.any { parentKey ->
+                    parentKey == summary.cascadeId ||
+                        AntigravityCloudDetector.matchesCascadeIdentifier(parentKey, summary.cascadeId)
+                }
+                if (!hasActiveChild || summary.hasRunningSubagents) {
+                    summary
+                } else {
+                    val nextUnread = if (summary.status == CortexStepStatus.WAITING || summary.status == CortexStepStatus.BLOCKED) {
+                        summary.isUnread
+                    } else {
+                        false
+                    }
+                    summary.copy(
+                        hasRunningSubagents = true,
+                        isUnread = nextUnread,
+                        hasAuthoritativeActivityState = true,
+                        statusSubtitle = JsonStepAndSummaryDecoder.buildLiveStatusSubtitle(
+                            status = summary.status,
+                            stepCount = summary.stepCount,
+                            isUnread = nextUnread,
+                            isBackgroundWorking = false,
+                            backgroundTaskCount = summary.backgroundTaskCount,
+                            hasRunningSubagents = true,
+                        ),
+                    )
+                }
+            }
+        }
         return DirectCloudConversationsPage(
-            summaries = summaries,
+            summaries = finalSummaries,
             nextPageToken = nextPageToken,
         )
     }
 
-    private fun decodeConversationSummary(
+    private fun decodeConversationSummaryEntry(
         data: ByteArray,
         cloudProjectsById: Map<String, ProjectWorkspace>,
         nowEpochMs: Long,
-    ): CascadeSummary? {
+    ): DecodedCloudConversationEntry? {
         val r = Reader(data)
         var summaryText = ""
         var stepCount = 0
@@ -303,7 +349,21 @@ public object DirectOnePlatformCodec {
         var lastUserViewTimeMs: Long? = null
         var annotProjectId: String? = null
         var metaProjectId: String? = null
+        var parentConversationId: String? = null
+        var rootConversationId: String? = null
+        var toolSourceConversationId: String? = null
+        var hasSubagentSpec = false
+        var hideFromConversationList = false
+        var isBattleModeFork = false
+        var rawHasActiveChildren = false
+        var trajectorySource = 0
+        var rawNotFullyIdle = false
+        var trajectoryType = 0
         var killed = false
+        var rawHasActivity = false
+        var rawBackgroundTaskCount = 0
+        var rawHasRunningSubagents = false
+        var hasExplicitActivityField = false
         var lastUserInputStepIndex = 0
 
         while (r.hasRemaining) {
@@ -381,11 +441,52 @@ public object DirectOnePlatformCodec {
                                 val ts = mr.readLengthDelimited() ?: break
                                 if (createdMs == null) createdMs = decodeTimestampEpochMs(ts)
                             }
+                            mf == 5 && mw == 2 -> {
+                                val p = mr.readString()?.trim()
+                                if (!p.isNullOrEmpty()) parentConversationId = p
+                            }
+                            mf == 6 && mw == 2 -> {
+                                val root = mr.readString()?.trim()
+                                if (!root.isNullOrEmpty()) rootConversationId = root
+                            }
                             mf == 7 && mw == 2 -> {
                                 val uri = mr.readString()?.trim().orEmpty()
                                 if (primaryWorkspaceUri.isEmpty() && uri.isNotEmpty() && !AntigravityCloudDetector.isGenericContainerUri(uri)) {
                                     primaryWorkspaceUri = uri
                                 }
+                            }
+                            mf == 8 && mw == 2 -> {
+                                mr.readLengthDelimited() ?: break
+                                hasSubagentSpec = true
+                            }
+                            mf == 12 && mw == 2 -> {
+                                val srcBytes = mr.readLengthDelimited() ?: break
+                                val sr = Reader(srcBytes)
+                                while (sr.hasRemaining) {
+                                    val (sf, sw) = sr.readTag() ?: break
+                                    when {
+                                        sf == 1 && sw == 2 -> {
+                                            val toolBytes = sr.readLengthDelimited() ?: break
+                                            val tr = Reader(toolBytes)
+                                            while (tr.hasRemaining) {
+                                                val (tf, tw) = tr.readTag() ?: break
+                                                if (tf == 1 && tw == 2) {
+                                                    val cid = tr.readString()?.trim()
+                                                    if (!cid.isNullOrEmpty()) toolSourceConversationId = cid
+                                                } else {
+                                                    tr.skipField(tw)
+                                                }
+                                            }
+                                        }
+                                        sf == 3 && sw == 0 -> {
+                                            if ((sr.readVarint() ?: 0UL) != 0UL) hideFromConversationList = true
+                                        }
+                                        else -> sr.skipField(sw)
+                                    }
+                                }
+                            }
+                            mf == 16 && mw == 0 -> {
+                                if ((mr.readVarint() ?: 0UL) != 0UL) isBattleModeFork = true
                             }
                             mf == 18 && mw == 2 -> {
                                 val p = mr.readString()?.trim()
@@ -395,7 +496,29 @@ public object DirectOnePlatformCodec {
                         }
                     }
                 }
+                field == 18 && wire == 0 -> {
+                    rawHasActiveChildren = (r.readVarint() ?: 0UL) != 0UL
+                    hasExplicitActivityField = true
+                }
+                field == 20 && wire == 0 -> trajectorySource = r.readVarint()?.toInt() ?: 0
+                field == 21 && wire == 0 -> {
+                    rawNotFullyIdle = (r.readVarint() ?: 0UL) != 0UL
+                    hasExplicitActivityField = true
+                }
+                field == 22 && wire == 0 -> trajectoryType = r.readVarint()?.toInt() ?: 0
                 field == 23 && wire == 0 -> killed = (r.readVarint() ?: 0UL) != 0UL
+                field == 26 && wire == 0 -> {
+                    rawHasActivity = (r.readVarint() ?: 0UL) != 0UL
+                    hasExplicitActivityField = true
+                }
+                field == 29 && wire == 0 -> {
+                    rawBackgroundTaskCount = (r.readVarint()?.toInt() ?: 0).coerceAtLeast(0)
+                    hasExplicitActivityField = true
+                }
+                field == 30 && wire == 0 -> {
+                    rawHasRunningSubagents = (r.readVarint() ?: 0UL) != 0UL
+                    hasExplicitActivityField = true
+                }
                 else -> r.skipField(wire)
             }
         }
@@ -404,6 +527,51 @@ public object DirectOnePlatformCodec {
         if (killed && rawRunStatus == 0) return null
 
         val effectiveStepCount = max(stepCount, if (lastUserInputStepIndex > 0) lastUserInputStepIndex + 1 else 0)
+        val status = when {
+            hasWaitingSteps -> CortexStepStatus.WAITING
+            rawRunStatus == 2 || rawRunStatus == 4 -> CortexStepStatus.IN_PROGRESS
+            rawRunStatus == 3 -> CortexStepStatus.CANCELLED
+            rawRunStatus == 1 -> CortexStepStatus.DONE
+            else -> if (effectiveStepCount > 0) CortexStepStatus.DONE else CortexStepStatus.UNSPECIFIED
+        }
+        val notFullyIdle = !killed && rawNotFullyIdle
+        val hasActivity = !killed && rawHasActivity
+        val hasRunningSubagents = !killed && (rawHasRunningSubagents || rawHasActiveChildren)
+        val backgroundTaskCount = if (killed) 0 else rawBackgroundTaskCount
+
+        // Align 1:1 with Antigravity Web Remote Control (`Un`): exclude subagent/child
+        // trajectories, battle-mode forks, hidden internal cascades, side questions, and
+        // commit-message generation cascades from user-facing Cloud conversation lists.
+        val isHiddenInternal = !parentConversationId.isNullOrEmpty() ||
+            hasSubagentSpec ||
+            isBattleModeFork ||
+            hideFromConversationList ||
+            trajectorySource == CORTEX_TRAJECTORY_SOURCE_SUBAGENT ||
+            trajectoryType == CORTEX_TRAJECTORY_TYPE_SIDE_QUESTION ||
+            trajectoryType == CORTEX_TRAJECTORY_TYPE_COMMIT_MESSAGE_GENERATION
+        if (isHiddenInternal) {
+            val childActivelyRunning = !killed &&
+                status != CortexStepStatus.CANCELLED &&
+                status != CortexStepStatus.ERROR &&
+                (status == CortexStepStatus.IN_PROGRESS ||
+                    status == CortexStepStatus.PENDING ||
+                    notFullyIdle ||
+                    hasRunningSubagents)
+            if (!childActivelyRunning) return null
+            val parentIds = buildList {
+                parentConversationId?.let { add(it) }
+                rootConversationId?.takeIf { it != parentConversationId }?.let { add(it) }
+                if (hideFromConversationList) {
+                    toolSourceConversationId?.takeIf { it !in this }?.let { add(it) }
+                }
+            }
+            return if (parentIds.isNotEmpty()) {
+                DecodedCloudConversationEntry.ActiveHiddenChild(parentIds)
+            } else {
+                null
+            }
+        }
+
         val rawProjectId = AntigravityCloudDetector.nonSentinelCloudProjectId(annotProjectId)
             ?: AntigravityCloudDetector.nonSentinelCloudProjectId(metaProjectId)
         val matchedProject = resolveCloudProject(
@@ -439,55 +607,60 @@ public object DirectOnePlatformCodec {
         val hasResolvedTitle = !chosenTitle.isNullOrEmpty()
         val displayTitle = chosenTitle ?: "Cloud Task ${trajectoryId.substringAfterLast('/').take(8)}"
 
-        val status = when {
-            hasWaitingSteps -> CortexStepStatus.WAITING
-            rawRunStatus == 2 || rawRunStatus == 4 -> CortexStepStatus.IN_PROGRESS
-            rawRunStatus == 3 -> CortexStepStatus.CANCELLED
-            rawRunStatus == 1 -> CortexStepStatus.DONE
-            else -> if (effectiveStepCount > 0) CortexStepStatus.DONE else CortexStepStatus.UNSPECIFIED
-        }
-
         val updatedMs = lastModifiedMs ?: createdMs ?: nowEpochMs
+        val isBackgroundWorking = (status == CortexStepStatus.DONE || status == CortexStepStatus.UNSPECIFIED) &&
+            !hasRunningSubagents &&
+            (notFullyIdle || backgroundTaskCount > 0)
         val isUnread = when {
-            status == CortexStepStatus.IN_PROGRESS || status == CortexStepStatus.PENDING -> false
+            status == CortexStepStatus.IN_PROGRESS ||
+                status == CortexStepStatus.PENDING ||
+                notFullyIdle ||
+                hasRunningSubagents ||
+                backgroundTaskCount > 0 -> false
             markedAsUnread || status == CortexStepStatus.WAITING -> true
             lastUserViewTimeMs != null -> (updatedMs - lastUserViewTimeMs) > 500L
             else -> false
         }
 
-        val statusSubtitle = when {
-            status == CortexStepStatus.IN_PROGRESS || status == CortexStepStatus.PENDING -> "Running"
-            status == CortexStepStatus.WAITING || status == CortexStepStatus.BLOCKED -> "Waiting for approval"
-            status == CortexStepStatus.ERROR -> "Needs attention"
-            status == CortexStepStatus.CANCELLED -> "Cancelled"
-            isUnread -> "Unread"
-            effectiveStepCount > 0 -> "$effectiveStepCount steps"
-            else -> "Idle"
-        }
-
-        return CascadeSummary(
-            cascadeId = trajectoryId,
-            title = displayTitle,
-            workspaceUri = if (isUnassigned) "" else effectiveWorkspaceUri,
-            projectSlug = effectiveProjectSlug,
-            branchName = if (isUnassigned) "" else (branchName ?: matchedProject?.activeBranch.orEmpty()),
-            stepCount = effectiveStepCount,
+        val statusSubtitle = JsonStepAndSummaryDecoder.buildLiveStatusSubtitle(
             status = status,
-            updatedAtEpochMs = updatedMs,
-            relativeTimeLabel = formatRelativeTimeLabel(updatedMs, nowEpochMs),
-            statusSubtitle = statusSubtitle,
-            isPinned = isPinned,
-            isArchived = isArchived,
+            stepCount = effectiveStepCount,
             isUnread = isUnread,
-            currentStepIndex = max(1, effectiveStepCount),
-            totalSteps = max(1, effectiveStepCount),
-            isCloud = true,
-            cloudProjectId = if (isUnassigned) null else (matchedProject?.cloudProjectId ?: matchedProject?.id ?: rawProjectId),
-            originInstanceUuid = null,
-            originHostName = "Antigravity",
-            hasResolvedTitle = hasResolvedTitle,
-            lastUserViewTimeEpochMs = lastUserViewTimeMs,
-            hasAuthoritativeAnnotations = true,
+            isBackgroundWorking = isBackgroundWorking,
+            backgroundTaskCount = backgroundTaskCount,
+            hasRunningSubagents = hasRunningSubagents,
+        )
+
+        return DecodedCloudConversationEntry.Visible(
+            CascadeSummary(
+                cascadeId = trajectoryId,
+                title = displayTitle,
+                workspaceUri = if (isUnassigned) "" else effectiveWorkspaceUri,
+                projectSlug = effectiveProjectSlug,
+                branchName = if (isUnassigned) "" else (branchName ?: matchedProject?.activeBranch.orEmpty()),
+                stepCount = effectiveStepCount,
+                status = status,
+                updatedAtEpochMs = updatedMs,
+                relativeTimeLabel = formatRelativeTimeLabel(updatedMs, nowEpochMs),
+                statusSubtitle = statusSubtitle,
+                isPinned = isPinned,
+                isArchived = isArchived,
+                isUnread = isUnread,
+                currentStepIndex = max(1, effectiveStepCount),
+                totalSteps = max(1, effectiveStepCount),
+                isCloud = true,
+                cloudProjectId = if (isUnassigned) null else (matchedProject?.cloudProjectId ?: matchedProject?.id ?: rawProjectId),
+                originInstanceUuid = null,
+                originHostName = "Antigravity",
+                hasResolvedTitle = hasResolvedTitle,
+                lastUserViewTimeEpochMs = lastUserViewTimeMs,
+                notFullyIdle = notFullyIdle,
+                hasActivity = hasActivity,
+                hasRunningSubagents = hasRunningSubagents,
+                backgroundTaskCount = backgroundTaskCount,
+                hasAuthoritativeAnnotations = true,
+                hasAuthoritativeActivityState = hasExplicitActivityField,
+            ),
         )
     }
 

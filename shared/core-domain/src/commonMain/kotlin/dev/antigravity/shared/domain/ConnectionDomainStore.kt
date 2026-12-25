@@ -1,7 +1,9 @@
 package dev.antigravity.shared.domain
 
 import dev.antigravity.shared.model.AgentsHostFilterScope
+import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.AntigravityCloudDetector
+import dev.antigravity.shared.model.HostRemovalFailure
 import dev.antigravity.shared.model.NewProjectOnlineHost
 import dev.antigravity.shared.model.NewProjectTargetResolution
 import dev.antigravity.shared.model.NewProjectTargetResolver
@@ -52,6 +54,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -353,15 +356,19 @@ public data class ConnectionState(
         if (scope == selectedHostScope && (isSwitchingHost || verifyingTargetHostId != null || (isConnecting && !isConnected))) {
             return HostBusinessSyncState.SYNCING
         }
-        if (scope == AgentsHostFilterScope.AntigravityCloud || (scope == AgentsHostFilterScope.AllHosts && isCloudOnlyOnline)) {
+        fun isReconnecting(id: String) = health[id]?.reconnecting == true
+        val isCloudOnly = scope == AgentsHostFilterScope.AllHosts && isCloudOnlyOnline &&
+            availableRelayInstances.none { isReconnecting(it.uuid) } && knownHosts.none { isReconnecting(it.instanceId) }
+        if (scope == AgentsHostFilterScope.AntigravityCloud || isCloudOnly) {
             val online = if (activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY) isCloudOnline else isHostScopeOnline(scope)
             return if (online) health["cloud"]?.syncState ?: HostBusinessSyncState.FRESH else HostBusinessSyncState.UNAVAILABLE
         }
         if (scope == AgentsHostFilterScope.AllHosts) {
             val locals = if (availableRelayInstances.isNotEmpty()) {
-                availableRelayInstances.filter { it.status.isReachable }.map { AgentsHostFilterScope.LocalHost(it.uuid, it.name) }
+                availableRelayInstances.filter { it.status.isReachable || isReconnecting(it.uuid) }
+                    .map { AgentsHostFilterScope.LocalHost(it.uuid, it.name) }
             } else {
-                knownHosts.ifEmpty { listOfNotNull(activeHost) }.filter { it.isOnline }
+                knownHosts.ifEmpty { listOfNotNull(activeHost) }.filter { it.isOnline || isReconnecting(it.instanceId) }
                     .map { AgentsHostFilterScope.LocalHost(it.instanceId, it.hostname) }
             }
             val states = locals.map { displaySyncState(it, health) }
@@ -371,10 +378,11 @@ public data class ConnectionState(
                 else -> HostBusinessSyncState.DEGRADED
             }
         }
-        if (scope !is AgentsHostFilterScope.LocalHost || !isLocalHostOnline(scope.id, scope.name)) {
-            return HostBusinessSyncState.UNAVAILABLE
-        }
+        if (scope !is AgentsHostFilterScope.LocalHost) return HostBusinessSyncState.UNAVAILABLE
         val key = resolveReachableRelayInstance(scope.id, scope.name)?.uuid ?: scope.id
+        // The host list flips to offline at the first dropped tunnel. Until the check ends that is not an answer.
+        if (health[key]?.reconnecting == true) return HostBusinessSyncState.RECONNECTING
+        if (!isLocalHostOnline(scope.id, scope.name)) return HostBusinessSyncState.UNAVAILABLE
         val snapshot = health[key] ?: return HostBusinessSyncState.SYNCING
         return when {
             snapshot.authInvalidated -> HostBusinessSyncState.UNAVAILABLE
@@ -383,6 +391,25 @@ public data class ConnectionState(
                 snapshot.lastFailureReason == null && snapshot.lastTargetRpcSuccessAt == null -> HostBusinessSyncState.SYNCING
             else -> snapshot.syncState
         }
+    }
+
+    /** The state of the device that owns this conversation: the same one the header shows for that device. */
+    public fun displaySyncState(
+        summary: CascadeSummary,
+        health: Map<String, HostSyncHealth>,
+        verification: Boolean = false,
+    ): HostBusinessSyncState {
+        val origin = summary.originInstanceUuid?.trim().orEmpty()
+        val name = summary.originHostName?.trim().orEmpty()
+        // A computer connected without the relay tags its conversations with its name only.
+        val isOfActiveHost = origin.isEmpty() && (name.isEmpty() || name == activeHost?.hostname?.trim())
+        val scope = when {
+            summary.isCloud -> AgentsHostFilterScope.AntigravityCloud
+            isOfActiveHost ->
+                AgentsHostFilterScope.LocalHost(activeHost?.instanceId.orEmpty(), activeHost?.hostname.orEmpty())
+            else -> AgentsHostFilterScope.LocalHost(origin, name)
+        }
+        return displaySyncState(scope, health, verification)
     }
 
     /**
@@ -545,6 +572,9 @@ public class ConnectionDomainStore(
     public var handshakeHardTimeoutMs: Long = DEFAULT_HANDSHAKE_TIMEOUT_MS
     internal var onNetworkRecovered: (() -> Unit)? = null
 
+    /** The phone moved to another network, so whatever was measured on the old one no longer applies. */
+    internal var onNetworkPathChanged: (() -> Unit)? = null
+
     /** Single connection-state evidence arbiter, probe coalescer, and SmartHeartbeat scheduler. */
     public val heartbeatArbiter: SmartHeartbeatCoordinator = SmartHeartbeatCoordinator()
     @kotlin.concurrent.Volatile
@@ -680,6 +710,9 @@ public class ConnectionDomainStore(
     public fun currentHandshakeDiagnostic(): String =
         activeHandshakeClient?.currentHandshakeDiagnostic()?.takeIf { it.isNotBlank() }
             ?: lastHandshakeDiagnostic
+
+    /** Relay computers removed on this device, with the removal time. See [withoutRemovedHosts]. */
+    private val removedRelayHosts = MutableStateFlow<Map<String, Long>>(emptyMap())
 
     private val _state = MutableStateFlow(
         ConnectionState(
@@ -871,6 +904,9 @@ public class ConnectionDomainStore(
             isReachable = status.isSatisfied,
             interfaceChanged = interfaceSwitchedForArbiter,
         )
+        if (interfaceSwitchedForArbiter || (status.isSatisfied && prevStatus?.isSatisfied == false)) {
+            onNetworkPathChanged?.invoke()
+        }
         var shouldNotifyRecovery = false
         var diagnosticEvent: Pair<String, String>? = null
         _state.update { prev ->
@@ -993,8 +1029,7 @@ public class ConnectionDomainStore(
         val resolvedId = instanceId?.trim()?.takeIf { it.isNotEmpty() && it != "unpaired" }
             ?: parsed?.instanceId?.takeIf { it.isNotEmpty() }
             ?: if (channel == RemoteConnectionChannel.DIRECT_HOST) {
-                val hostPart = trimmedUrl.substringAfter("://").substringBefore('/').substringBefore(':')
-                "direct-${hostPart.ifEmpty { "mac" }}"
+                directHostInstanceId(trimmedUrl)
             } else {
                 displayHost
             }
@@ -1078,7 +1113,7 @@ public class ConnectionDomainStore(
 
         val hostPart = trimmed.substringAfter("://").substringBefore('/').substringBefore(':')
         val hostInstance = RemoteHostInstance(
-            instanceId = "direct-${hostPart.ifEmpty { "mac" }}",
+            instanceId = directHostInstanceId(trimmed),
             hostname = hostName,
             channel = RemoteConnectionChannel.DIRECT_HOST,
             endpointUrl = trimmed,
@@ -1119,7 +1154,10 @@ public class ConnectionDomainStore(
             }
             val verifiedHost = hostInstance.copy(
                 hostname = handshake.resolvedHostname?.takeIf { it.isNotBlank() } ?: hostName,
-                version = handshake.serverVersion,
+                // Until the computer tells its version again, the last known one stays.
+                version = handshake.serverVersion.ifBlank {
+                    _state.value.knownHosts.firstOrNull { it.instanceId == hostInstance.instanceId }?.version.orEmpty()
+                },
                 isOnline = handshake.isSelectedHostOnline,
                 latencyMs = handshake.latencyMs,
             )
@@ -1128,6 +1166,7 @@ public class ConnectionDomainStore(
             isOptimisticInitialPairing = false
             if (verifiedHost.isOnline) {
                 recordConfirmedHostOnline(verifiedHost.instanceId)
+                hostSyncHealthTracker.recordTransportState(verifiedHost.instanceId, HostTransportState.ONLINE)
                 if (handshake.latencyMs > 0) {
                     candidate.networkQualityTracker.recordControlRttSample(
                         rttMs = handshake.latencyMs.toLong(),
@@ -1322,6 +1361,10 @@ public class ConnectionDomainStore(
             endpointUrl = canonicalUrl,
             isOnline = true,
         )
+        if (!isRestoringSavedSession) {
+            // The user chose this computer again.
+            removedRelayHosts.update { it - hostInstance.instanceId }
+        }
 
         val generation = ++connectGeneration
         activeHandshakeJob?.cancel(CancellationException("Superseded by newer connect"))
@@ -1418,20 +1461,21 @@ public class ConnectionDomainStore(
                         endpointUrl = resolvedRelayUrl,
                         isOnline = false,
                     )
-                    val resolvedPeers = resolution.allInstances.map { inst ->
-                        RemoteHostInstance(
-                            instanceId = inst.uuid,
-                            hostname = inst.name,
-                            version = inst.version,
-                            channel = RemoteConnectionChannel.CLOUD_RELAY,
-                            endpointUrl = "${originPrefix.trimEnd('/')}/r/${inst.uuid}",
-                            isOnline = inst.status.isReachable,
-                        )
-                    }
                     _state.update { prev ->
                         if (connectGeneration != generation) return@update prev
                         if (isBackgroundRecovery && !resolution.selected.status.isReachable) {
                             return@update prev
+                        }
+                        val listedInstances = withoutRemovedHosts(resolution.allInstances)
+                        val resolvedPeers = listedInstances.map { inst ->
+                            RemoteHostInstance(
+                                instanceId = inst.uuid,
+                                hostname = inst.name,
+                                version = inst.version,
+                                channel = RemoteConnectionChannel.CLOUD_RELAY,
+                                endpointUrl = "${originPrefix.trimEnd('/')}/r/${inst.uuid}",
+                                isOnline = inst.status.isReachable,
+                            )
                         }
                         prev.copy(
                             requiresCloudSignIn = false,
@@ -1442,7 +1486,7 @@ public class ConnectionDomainStore(
                                 incoming = listOf(resolvedHost) + resolvedPeers,
                                 markAbsentCloudRelayOffline = resolvedPeers.isNotEmpty(),
                             ),
-                            availableRelayInstances = resolution.allInstances,
+                            availableRelayInstances = listedInstances,
                             activeAuthUser = resolution.matchedAuthUser.ifBlank { prev.activeAuthUser },
                             statusText = "Syncing · $resolvedName...",
                         )
@@ -1531,7 +1575,7 @@ public class ConnectionDomainStore(
                     connectGeneration = generation,
                 )
             } else {
-                hostSyncHealthTracker.recordTransportState(verifiedHost.instanceId, HostTransportState.OFFLINE)
+                hostSyncHealthTracker.recordHostListOfflineHint(verifiedHost.instanceId)
                 launchResumeTimeline.recordHandshakeTrace(
                     trace = handshake.handshakeTraceSummary ?: candidate.currentHandshakeDiagnostic(),
                     blockingDependency = handshake.targetVerificationSource,
@@ -1554,12 +1598,13 @@ public class ConnectionDomainStore(
                         hostSyncHealthTracker.recordHostListOnlineHint(inst.uuid)
                     }
                 } else {
-                    hostSyncHealthTracker.recordTransportState(inst.uuid, HostTransportState.OFFLINE)
+                    hostSyncHealthTracker.recordHostListOfflineHint(inst.uuid)
                 }
             }
             startNetworkMonitoring()
 
-            val relayHosts = handshake.availableRelayInstances.map { inst ->
+            val listedInstances = withoutRemovedHosts(handshake.availableRelayInstances)
+            val relayHosts = listedInstances.map { inst ->
                 RemoteHostInstance(
                     instanceId = inst.uuid,
                     hostname = inst.name,
@@ -1573,7 +1618,7 @@ public class ConnectionDomainStore(
             val updatedHosts = mergeHostList(
                 existing = _state.value.knownHosts,
                 incoming = listOf(verifiedHost) + relayHosts,
-                markAbsentCloudRelayOffline = handshake.availableRelayInstances.isNotEmpty(),
+                markAbsentCloudRelayOffline = listedInstances.isNotEmpty(),
             )
             projectionStorage.saveKnownHosts(updatedHosts)
             secretStore.saveCredentials(
@@ -1633,12 +1678,13 @@ public class ConnectionDomainStore(
                     },
                     activeHost = verifiedHost,
                     knownHosts = updatedHosts,
-                    availableRelayInstances = handshake.availableRelayInstances,
+                    availableRelayInstances = listedInstances,
                     activeAuthUser = finalAuthUser,
                     lastPingLatencyMs = if (handshake.isSelectedHostOnline) measuredTargetLatencyMs else null,
                     connectGeneration = generation,
                 )
             }
+            forgetHostsRemovedDuringHandshake()
             handshake.copy(resolvedRelayApiKey = finalApiKey)
         } catch (e: Throwable) {
             if (!isLoopbackOrigin && (
@@ -1924,6 +1970,8 @@ public class ConnectionDomainStore(
                     preferredTargetUuid = explicitTargetId ?: selectedLocalTargetId,
                     deadlineBudget = deadlineBudget,
                     prioritizeSelectedTargetOnly = prioritizeSelectedTargetOnly,
+                    // Asking about another host must not send the next message or approval there.
+                    keepsCurrentTarget = probeStartedHostId != (selectedLocalTargetId ?: stateAtStart.activeHost?.instanceId),
                 )
             }
         } catch (e: CancellationException) {
@@ -2006,6 +2054,8 @@ public class ConnectionDomainStore(
                 isConfirmedUnregistered = false,
             )
             recordDiagnosticEvent("soft-offline-pending", "Relay reported host offline; rechecking before UI flip")
+            (result.activeRelayInstance?.uuid ?: probeStartedHostId)?.takeIf { it.isNotBlank() }
+                ?.let(hostSyncHealthTracker::recordHostListOfflineHint)
             return result
         }
 
@@ -2095,14 +2145,16 @@ public class ConnectionDomainStore(
             if (wasOnline) {
                 recordDiagnosticEvent("probe-offline", "Host offline (e2e=$verifyEndToEnd)")
             }
+            targetHostIdResolved?.takeIf { it.isNotBlank() }?.let(hostSyncHealthTracker::recordHostListOfflineHint)
         }
         var hostsToPersist: List<RemoteHostInstance>? = null
         var rotatedHostToPersist: Pair<RelayInstanceInfo, String>? = null
         var rotatedScopeToPersist: AgentsHostFilterScope.LocalHost? = null
         _state.update { prev ->
-            val hasFreshRelaySnapshot = result.availableRelayInstances.isNotEmpty()
+            val listedInstances = withoutRemovedHosts(result.availableRelayInstances)
+            val hasFreshRelaySnapshot = listedInstances.isNotEmpty()
             val nextRelayInstances = if (hasFreshRelaySnapshot) {
-                result.availableRelayInstances
+                listedInstances
             } else {
                 prev.availableRelayInstances
             }
@@ -2269,9 +2321,11 @@ public class ConnectionDomainStore(
                 nextReconnectAtEpochMs = if (isOnlineNow || !prev.isDeviceNetworkReachable) null else prev.nextReconnectAtEpochMs,
             )
         }
-        rotatedScopeToPersist?.let { scope ->
-            preferencesStore.putString(KEY_SELECTED_HOST_SCOPE, "local:${scope.id}|${scope.name}")
+        // Ends "reconnecting", so it comes after the state above: that one may still call the host offline.
+        if (result.isSelectedHostOnline && result.targetVerified && result.targetVerificationSource != "fresh_evidence") {
+            probeTargetId?.let { hostSyncHealthTracker.recordHeartbeatProbeSuccess(it, nowMs = probeResolvedAtMs) }
         }
+        rotatedScopeToPersist?.let { persistSelectedHostScopePreference(it) }
         rotatedHostToPersist?.let { (inst, originPrefix) ->
             try {
                 client.setTargetRelayInstance(inst.uuid, inst.name)
@@ -2342,9 +2396,10 @@ public class ConnectionDomainStore(
             )?.relayOrigin ?: SapisidHashGenerator.DEFAULT_ORIGIN
             val effectiveLatency = latencyMs?.takeIf { it > 0 } ?: prev.lastPingLatencyMs ?: prev.activeHost?.latencyMs ?: 0
 
-            val hasInstanceList = instances.isNotEmpty()
+            val listedInstances = withoutRemovedHosts(instances)
+            val hasInstanceList = listedInstances.isNotEmpty()
             val nextKnownHosts = if (hasInstanceList) {
-                val incomingRelayHosts = instances.map { inst ->
+                val incomingRelayHosts = listedInstances.map { inst ->
                     RemoteHostInstance(
                         instanceId = inst.uuid,
                         hostname = inst.name,
@@ -2371,7 +2426,7 @@ public class ConnectionDomainStore(
             val currentActive = prev.activeHost
             val matchedActive = if (hasInstanceList) {
                 currentActive?.let { active ->
-                    instances.firstOrNull { it.uuid == active.instanceId }
+                    listedInstances.firstOrNull { it.uuid == active.instanceId }
                 }
             } else {
                 null
@@ -2379,9 +2434,9 @@ public class ConnectionDomainStore(
             val nextActive: RemoteHostInstance? = when {
                 !hasInstanceList -> currentActive
                 currentActive == null -> {
-                    val chosen = instances.firstOrNull { it.uuid in succeededSet && it.status.isReachable }
-                        ?: instances.firstOrNull { it.status.isReachable }
-                        ?: instances.firstOrNull()
+                    val chosen = listedInstances.firstOrNull { it.uuid in succeededSet && it.status.isReachable }
+                        ?: listedInstances.firstOrNull { it.status.isReachable }
+                        ?: listedInstances.firstOrNull()
                     chosen?.let { inst ->
                         RemoteHostInstance(
                             instanceId = inst.uuid,
@@ -2402,8 +2457,8 @@ public class ConnectionDomainStore(
                     latencyMs = effectiveLatency,
                 )
                 allowCrossHostPromotion && prev.selectedHostScope !is AgentsHostFilterScope.LocalHost -> {
-                    val onlinePeer = instances.firstOrNull { it.uuid in succeededSet && it.status.isReachable }
-                        ?: instances.firstOrNull { it.status.isReachable }
+                    val onlinePeer = listedInstances.firstOrNull { it.uuid in succeededSet && it.status.isReachable }
+                        ?: listedInstances.firstOrNull { it.status.isReachable }
                     if (onlinePeer != null) {
                         promotedRelayInstance = onlinePeer
                         currentActive.copy(
@@ -2423,7 +2478,7 @@ public class ConnectionDomainStore(
                     }
                 }
                 else -> {
-                    val sameFamilyOnline = instances.firstOrNull { inst ->
+                    val sameFamilyOnline = listedInstances.firstOrNull { inst ->
                         inst.uuid != currentActive.instanceId &&
                             inst.status.isReachable &&
                             currentActive.hostname.isNotBlank() &&
@@ -2455,7 +2510,7 @@ public class ConnectionDomainStore(
             }
             val nextCloudOnline = when {
                 cloudSucceeded == true -> true
-                activeIsOnline || instances.any { it.status.isReachable } -> true
+                activeIsOnline || listedInstances.any { it.status.isReachable } -> true
                 else -> prev.isCloudOnline
             }
             val displayName = nextActive?.hostname?.takeIf { it.isNotBlank() } ?: "Desktop"
@@ -2492,7 +2547,7 @@ public class ConnectionDomainStore(
                 lastPingLatencyMs = if ((activeIsOnline || nextCloudOnline) && effectiveLatency > 0) effectiveLatency else prev.lastPingLatencyMs,
                 activeHost = nextActive,
                 knownHosts = nextKnownHosts,
-                availableRelayInstances = if (hasInstanceList) instances else prev.availableRelayInstances,
+                availableRelayInstances = if (hasInstanceList) listedInstances else prev.availableRelayInstances,
                 selectedHostScope = nextScope,
                 errorText = if (activeIsOnline || nextCloudOnline) null else prev.errorText,
                 statusText = nextStatusText,
@@ -2503,7 +2558,7 @@ public class ConnectionDomainStore(
         promotedRelayInstance?.let { inst ->
             activeClient()?.setTargetRelayInstance(inst.uuid, inst.name)
             if ((_state.value.selectedHostScope as? AgentsHostFilterScope.LocalHost)?.id == inst.uuid) {
-                preferencesStore.putString(KEY_SELECTED_HOST_SCOPE, "local:${inst.uuid}|${inst.name}")
+                persistSelectedHostScopePreference(AgentsHostFilterScope.LocalHost(inst.uuid, inst.name))
             }
         }
         hostsToPersist?.let { updated ->
@@ -2709,6 +2764,7 @@ public class ConnectionDomainStore(
             heartbeatArbiter.setAuthExpired(true)
         } else if (!activeHostId.isNullOrBlank()) {
             heartbeatArbiter.markTargetOffline(activeHostId)
+            recordDirectHostDrop(activeHostId)
         }
         _state.update { prev ->
             val channel = prev.activeHost?.channel
@@ -2771,6 +2827,16 @@ public class ConnectionDomainStore(
         }
     }
 
+    /**
+     * A relay reports a dropped computer in its host list. A direct connection has no such list, so the failed
+     * request itself starts the check. Without a network the phone is what is offline, not the computer.
+     */
+    private fun recordDirectHostDrop(hostId: String) {
+        val state = _state.value
+        val isDirect = state.activeHost?.let { it.channel == RemoteConnectionChannel.DIRECT_HOST && it.instanceId == hostId } == true
+        if (isDirect && state.isDeviceNetworkReachable) hostSyncHealthTracker.recordHostListOfflineHint(hostId)
+    }
+
     public fun markInstanceOffline(
         instanceUuid: String? = null,
         errorMessage: String? = null,
@@ -2811,6 +2877,7 @@ public class ConnectionDomainStore(
         )
         if (!effectiveTargetId.isNullOrBlank()) {
             heartbeatArbiter.markTargetOffline(effectiveTargetId)
+            recordDirectHostDrop(effectiveTargetId)
         }
         _state.update { prev ->
             val targetId = instanceUuid?.takeIf { it.isNotBlank() } ?: prev.activeHost?.instanceId
@@ -2892,6 +2959,12 @@ public class ConnectionDomainStore(
         return nextSelectionGen
     }
 
+    /**
+     * Saves [scope] as the computer to restore on the next launch.
+     *
+     * Returns false if [expectedSelectionGeneration] is not, or while saving stopped being, the current
+     * selection. The saved value is then the newer selection.
+     */
     public fun persistSelectedHostScopePreference(
         scope: AgentsHostFilterScope,
         expectedSelectionGeneration: Long? = null,
@@ -2899,13 +2972,23 @@ public class ConnectionDomainStore(
         if (expectedSelectionGeneration != null && _state.value.selectionGeneration != expectedSelectionGeneration) {
             return false
         }
-        val encoded = when (scope) {
-            AgentsHostFilterScope.AllHosts -> "all"
-            AgentsHostFilterScope.AntigravityCloud -> "cloud"
-            is AgentsHostFilterScope.LocalHost -> "local:${scope.id}|${scope.name}"
+        // Another thread may select and save a newer scope between the check above and the write below.
+        // Whoever writes last checks again, so the saved value always ends up as the current selection.
+        var savedScope = scope
+        while (true) {
+            preferencesStore.putString(KEY_SELECTED_HOST_SCOPE, encodeHostScopePreference(savedScope))
+            val latest = _state.value
+            if (latest.selectedHostScope == savedScope) {
+                return expectedSelectionGeneration == null || latest.selectionGeneration == expectedSelectionGeneration
+            }
+            savedScope = latest.selectedHostScope
         }
-        preferencesStore.putString(KEY_SELECTED_HOST_SCOPE, encoded)
-        return true
+    }
+
+    private fun encodeHostScopePreference(scope: AgentsHostFilterScope): String = when (scope) {
+        AgentsHostFilterScope.AllHosts -> "all"
+        AgentsHostFilterScope.AntigravityCloud -> "cloud"
+        is AgentsHostFilterScope.LocalHost -> "local:${scope.id}|${scope.name}"
     }
 
     public fun updateTargetSwitchStatus(
@@ -3083,7 +3166,8 @@ public class ConnectionDomainStore(
 
     /**
      * Permanently removes an offline local host from Google Cloud Relay (`ApiService/DeleteInstance`)
-     * when applicable, and prunes it from in-memory + persisted host caches.
+     * when applicable, and prunes it from in-memory + persisted host caches. Direct (LAN) hosts
+     * exist only on this device, so removing one never calls the relay.
      *
      * Never deletes an actively reachable host or silently swallows live write RPC errors.
      */
@@ -3105,16 +3189,16 @@ public class ConnectionDomainStore(
         val isOnline = (matchedRelay?.status?.isReachable == true) ||
             (matchedRelay == null && matchedKnown?.isOnline == true && snapshot.isDeviceNetworkReachable)
         if (isOnline) {
-            throw IllegalStateException("Cannot remove an online host. Turn off Remote Control on that computer first.")
+            throw HostNotRemovableException(HostRemovalFailure.HostOnline)
+        }
+        if (!snapshot.canRemoveOfflineHost(cleanId)) {
+            throw HostNotRemovableException(HostRemovalFailure.HostInUse)
         }
 
-        _state.update { it.copy(deletingHostIds = it.deletingHostIds + cleanId, errorText = null) }
+        _state.update { it.copy(deletingHostIds = it.deletingHostIds + cleanId) }
         return try {
-            val isRelayHost = matchedRelay != null ||
-                matchedKnown?.channel == RemoteConnectionChannel.CLOUD_RELAY ||
-                snapshot.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY
             val client = activeClient()
-            if (!isVerificationMode && isRelayHost && client != null) {
+            if (!isVerificationMode && client != null && snapshot.isAccountRelayHost(cleanId)) {
                 client.deleteRelayInstance(cleanId)
             }
             pruneDeletedHostLocally(cleanId)
@@ -3126,15 +3210,8 @@ public class ConnectionDomainStore(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            val msg = when (e) {
-                is AntigravityRpcError.Unauthorized -> "Google sign-in expired. Please sign in again to remove this host."
-                else -> e.message?.takeIf { it.isNotBlank() } ?: "Failed to remove offline host."
-            }
-            _state.update { prev ->
-                prev.copy(
-                    requiresCloudSignIn = prev.requiresCloudSignIn || e is AntigravityRpcError.Unauthorized,
-                    errorText = msg,
-                )
+            if (e is AntigravityRpcError.Unauthorized) {
+                _state.update { it.copy(requiresCloudSignIn = true) }
             }
             recordDiagnosticEvent(
                 code = "host-delete-failed",
@@ -3148,6 +3225,7 @@ public class ConnectionDomainStore(
 
     /**
      * Direct Cloud Relay `ApiService/DeleteInstance` + local KMP cache pruning (used by iOS KMP bridge).
+     * Direct (LAN) hosts skip the relay call and are only pruned locally.
      */
     @Throws(Throwable::class)
     public suspend fun deleteRelayInstance(instanceUuid: String) {
@@ -3156,7 +3234,7 @@ public class ConnectionDomainStore(
             return
         }
         val client = activeClient()
-        if (client != null) {
+        if (client != null && _state.value.isAccountRelayHost(cleanId)) {
             client.deleteRelayInstance(cleanId)
         }
         pruneDeletedHostLocally(cleanId)
@@ -3199,7 +3277,45 @@ public class ConnectionDomainStore(
         }
     }
 
+    /**
+     * Drops computers removed on this device moments ago from [instances]. A list requested before the
+     * removal can arrive after it and must not bring them back. One that is reachable had Remote Control
+     * turned on again, so it is listed as usual.
+     */
+    internal fun withoutRemovedHosts(instances: List<RelayInstanceInfo>): List<RelayInstanceInfo> {
+        if (instances.isEmpty() || removedRelayHosts.value.isEmpty()) return instances
+        val reachableIds = instances.filter { it.status.isReachable }.map { it.uuid }.toSet()
+        val now = currentTimeMillis()
+        val removedIds = removedRelayHosts.updateAndGet { removed ->
+            removed.filter { (id, removedAtMs) ->
+                id !in reachableIds && now - removedAtMs < REMOVED_HOST_MEMORY_MS
+            }
+        }.keys
+        return instances.filterNot { it.uuid in removedIds }
+    }
+
+    /** A handshake saves its hosts in steps, so a removal can finish between two of them. */
+    private suspend fun forgetHostsRemovedDuringHandshake() {
+        val state = _state.value
+        val listedIds = state.knownHosts.map { it.instanceId } + listOfNotNull(state.activeHost?.instanceId)
+        for (id in removedRelayHosts.value.keys.intersect(listedIds.toSet())) {
+            pruneDeletedHostLocally(id)
+        }
+    }
+
     private suspend fun pruneDeletedHostLocally(cleanId: String) {
+        if (_state.value.isAccountRelayHost(cleanId)) {
+            // Before the state update below, so a list written at the same moment already skips it.
+            removedRelayHosts.update { it + (cleanId to currentTimeMillis()) }
+        }
+        // Otherwise the next launch reconnects to the computer that was just removed.
+        val saved = secretStore.loadCredentials()
+        if (saved?.channel == RemoteConnectionChannel.DIRECT_HOST &&
+            directHostInstanceId(saved.endpointUrlString) == cleanId
+        ) {
+            secretStore.clearCredentials()
+        }
+
         var hostsToPersist: List<RemoteHostInstance>? = null
         var nextScopeToPersist: AgentsHostFilterScope? = null
         var replacementActiveHost: RemoteHostInstance? = null
@@ -3298,14 +3414,7 @@ public class ConnectionDomainStore(
                 // Best-effort knownHosts cache persistence.
             }
         }
-        nextScopeToPersist?.let { scope ->
-            val serialized = when (scope) {
-                AgentsHostFilterScope.AllHosts -> "all"
-                AgentsHostFilterScope.AntigravityCloud -> "cloud"
-                is AgentsHostFilterScope.LocalHost -> "local:${scope.id}|${scope.name}"
-            }
-            preferencesStore.putString(KEY_SELECTED_HOST_SCOPE, serialized)
-        }
+        nextScopeToPersist?.let { persistSelectedHostScopePreference(it) }
         replacementActiveHost?.let { nextHost ->
             if (nextHost.channel == RemoteConnectionChannel.CLOUD_RELAY && nextHost.instanceId != "unpaired") {
                 try {
@@ -3337,6 +3446,40 @@ public class ConnectionDomainStore(
         _state.update { it.copy(userDisplayName = clean) }
         if (persist) {
             preferencesStore.putString(KEY_USER_DISPLAY_NAME, clean)
+        }
+    }
+
+    /**
+     * Shows the version [client] learned from the computer's own answers. Without a relay in between the
+     * handshake has none: it comes later, with an answer like the one to `GetUserStatus`.
+     */
+    internal suspend fun publishReportedHostVersion(client: AntigravityKmpRpcClient) {
+        val profile = client.capabilityProfile()
+        val version = profile.reportedVersion?.takeIf { it.isNotBlank() } ?: return
+        if (activeClient() !== client) return
+        var updatedHosts: List<RemoteHostInstance>? = null
+        _state.update { prev ->
+            updatedHosts = null
+            val host = prev.activeHost
+            if (host == null ||
+                host.channel == RemoteConnectionChannel.CLOUD_RELAY ||
+                host.instanceId != profile.hostKey ||
+                host.version == version
+            ) {
+                return@update prev
+            }
+            val hosts = prev.knownHosts.map { if (it.instanceId == host.instanceId) it.copy(version = version) else it }
+            updatedHosts = hosts
+            prev.copy(activeHost = host.copy(version = version), knownHosts = hosts)
+        }
+        updatedHosts?.let { hosts ->
+            try {
+                projectionStorage.saveKnownHosts(hosts)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Shown already; the next connect asks the computer again.
+            }
         }
     }
 
@@ -3550,7 +3693,8 @@ public class ConnectionDomainStore(
                 val incomingIsPlaceholder = host.hostname.isBlank() ||
                     host.hostname == host.instanceId ||
                     host.hostname == "Antigravity Desktop"
-                if (prevHost != null && incomingIsPlaceholder && prevHost.hostname.isNotBlank()) {
+                val incomingWasRemoved = host.instanceId in removedRelayHosts.value
+                if (prevHost != null && (incomingWasRemoved || incomingIsPlaceholder && prevHost.hostname.isNotBlank())) {
                     prevHost.copy(isOnline = false)
                 } else {
                     host.copy(isOnline = false)
@@ -3763,6 +3907,9 @@ public class ConnectionDomainStore(
         internal const val KEY_DIRECT_CLOUD_UNAVAILABLE_PREFIX = "antigravity.cloud.remoteAgentUnavailableUntilMs.v1::"
         internal const val DIRECT_CLOUD_UNAVAILABLE_TTL_MS = 24L * 60L * 60L * 1_000L
         private const val DEFAULT_HANDSHAKE_TIMEOUT_MS = 22_000L
+
+        /** Longer than any relay list request can stay in flight. */
+        private const val REMOVED_HOST_MEMORY_MS = 120_000L
         internal const val MAX_DIAGNOSTIC_EVENTS = 25
 
         internal fun sanitizeDiagnosticDetail(raw: String): String {

@@ -145,9 +145,12 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
         do {
             let kmpScope = KmpModelConverters.toKmpHostScope(hostScope)
             if let stage = DrawerRefreshContext.stage {
-                let result = try await coordinator.traceScopedRefresh(hostScope: kmpScope, skipRelayListRefresh: skipRelayListRefresh, onStage: { event in
-                    stage(event)
-                })
+                let result = try await coordinator.traceScopedRefresh(
+                    hostScope: kmpScope,
+                    skipRelayListRefresh: skipRelayListRefresh,
+                    userInitiated: DrawerRefreshContext.isUserInitiated,
+                    onStage: { event in stage(event) }
+                )
                 return KmpModelConverters.toSwiftFederatedSync(result)
             }
             let result = try await coordinator.refreshWorkspacesAndSummaries(
@@ -156,7 +159,8 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
                 forceInvalidateTargetCache: false,
                 awaitLocalProjectIndex: false,
                 includeJetboxSnapshot: nil,
-                persistShardsAsync: false
+                persistShardsAsync: false,
+                userInitiated: DrawerRefreshContext.isUserInitiated
             )
             return KmpModelConverters.toSwiftFederatedSync(result)
         } catch {
@@ -317,6 +321,10 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
         } catch {
             throw KmpModelConverters.mapKmpError(error)
         }
+    }
+
+    public func markChatOpened(cascadeId: String) {
+        coordinator.markChatOpened(cascadeId: cascadeId)
     }
 
     public var supportsNativeLiveChatStream: Bool { true }
@@ -617,7 +625,9 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
                 decision: kmpDecision,
                 workspaceUri: workspaceUri,
                 instanceUuidOverride: instanceUuidOverride,
-                stepOverride: kmpStep
+                stepOverride: kmpStep,
+                // The store settles the request itself and tells surfaces outside the app.
+                failIfAlreadySettled: true
             )
             return KmpModelConverters.toSwiftInteractionPayload(payload)
         } catch {
@@ -745,6 +755,33 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
                 return nil
             }
             return kmpItems.map(KmpModelConverters.toSwiftAutomation)
+        } catch {
+            throw KmpModelConverters.mapKmpError(error)
+        }
+    }
+
+    public func loadAutomations(
+        includeAllOnlineLocalHosts: Bool,
+        targetInstanceUuid: String?
+    ) async throws -> AntigravityData.AutomationListResult? {
+        do {
+            guard let kmpResult = try await coordinator.loadAutomations(
+                includeAllOnlineLocalHosts: includeAllOnlineLocalHosts,
+                targetInstanceUuid: targetInstanceUuid
+            ) else {
+                return nil
+            }
+            return AntigravityData.AutomationListResult(
+                items: kmpResult.items.map(KmpModelConverters.toSwiftAutomation),
+                unavailableHosts: kmpResult.unavailableHosts.map {
+                    AntigravityData.UnavailableAutomationHost(
+                        instanceUuid: $0.instanceUuid,
+                        name: $0.name,
+                        isOffline: $0.isOffline,
+                        needsSignIn: $0.needsSignIn
+                    )
+                }
+            )
         } catch {
             throw KmpModelConverters.mapKmpError(error)
         }
@@ -882,6 +919,28 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
             continuation.onTermination = { _ in
                 task.cancel()
             }
+        }
+    }
+
+    public var failedConversationListHostKeys: Set<String> {
+        Set(coordinator.syncState.value.failedListStartedAtByHostKey.keys)
+    }
+
+    public func failedConversationListUpdatesStream() -> AsyncStream<Set<String>> {
+        AsyncStream { continuation in
+            let task = Task.detached(priority: .userInitiated) { [self] in
+                var lastYielded: Set<String>?
+                for await syncState in self.coordinator.syncState {
+                    if Task.isCancelled { break }
+                    let hostKeys = Set(syncState.failedListStartedAtByHostKey.keys)
+                    if hostKeys != lastYielded {
+                        lastYielded = hostKeys
+                        continuation.yield(hostKeys)
+                    }
+                }
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in task.cancel() }
         }
     }
 
@@ -1863,14 +1922,18 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
     public func resolveEmbedResource(
         uri: String,
         cascadeId: String?
-    ) async -> AntigravityData.ResolvedEmbedResource? {
-        guard let kmp = try? await coordinator.resolveEmbedResource(
-            uri: uri,
-            cascadeId: cascadeId
-        ) else {
-            return nil
+    ) async throws -> AntigravityData.ResolvedEmbedResource? {
+        do {
+            guard let kmp = try await coordinator.resolveEmbedResource(
+                uri: uri,
+                cascadeId: cascadeId
+            ) else {
+                return nil
+            }
+            return KmpModelConverters.toSwiftResolvedEmbedResource(kmp)
+        } catch {
+            throw KmpModelConverters.mapKmpError(error)
         }
-        return KmpModelConverters.toSwiftResolvedEmbedResource(kmp)
     }
 
     public func fetchEmbedResourceChunk(
@@ -1939,7 +2002,7 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
     public var supportsNativeUserProfile: Bool { false }
     public func handleMemoryPressure(levelCode: Int) {}
     public var hasActiveBackendClient: Bool { false }
-    public func resolveEmbedResource(uri: String, cascadeId: String?) async -> AntigravityData.ResolvedEmbedResource? { nil }
+    public func resolveEmbedResource(uri: String, cascadeId: String?) async throws -> AntigravityData.ResolvedEmbedResource? { nil }
     public func fetchEmbedResourceChunk(uri: String, offset: Int64, cascadeId: String?) async -> AntigravityData.ResolvedEmbedResource? { nil }
     public func refreshSwarmBoard(cascadeId: String, forceRefresh: Bool) async -> AntigravityData.SwarmBoardPayload? { nil }
     public func activateSwarmForConversation(cascadeId: String) async {}

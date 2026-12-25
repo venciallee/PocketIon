@@ -484,6 +484,108 @@ final class ApprovalWaitingAndLoadRetryRegressionTests: XCTestCase {
         store.suspendNetworkingForBackground()
     }
 
+    /// One waiting command on a relay host whose approval reply got lost.
+    private func makeStoreWithLostApproval(
+        _ engine: ApprovalRetryTestKmpEngineDouble, directory: URL
+    ) async -> (store: AntigravitySessionStore, waiting: CascadeStep, summary: CascadeSummary) {
+        let store = AntigravitySessionStore.makeLiveStore(
+            projectionStore: LocalProjectionStore(storageDirectory: directory), secretStore: InMemorySecretStore(),
+            preferencesStore: InMemoryPreferencesStore(), kmpEngine: engine
+        )
+        let waiting = makeWaitingCommandStep(cascadeId: "demo-blip")
+        let summary = CascadeSummary(
+            cascadeId: "demo-blip", title: "Waiting", projectSlug: "sample-repo", workspaceUri: "file:///Users/dev/sample-repo",
+            branchName: "main", status: .waiting, stepCount: waiting.stepIndex + 1, updatedAt: Date(), relativeTimeLabel: "now",
+            statusSubtitle: "Waiting", originInstanceUuid: "host-blip", originHostName: "Demo-Mac"
+        )
+        store.isLiveBackendConnected = true
+        store.hasPairedBackend = true
+        store.summaries = [summary]
+        store.stepsByCascadeId["demo-blip"] = [waiting]
+        store.applyKmpDisplayStatus(["host-blip": .fresh, "host-other": .fresh])
+        store.beginApprovalCheck("demo-blip", step: waiting, summary: summary)
+        return (store, waiting, summary)
+    }
+
+    func testHostThatIsBackIsAskedAboutItsUnconfirmedApprovalOnce() async throws {
+        let dir = makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let engine = ApprovalRetryTestKmpEngineDouble()
+        let (store, waiting, summary) = await makeStoreWithLostApproval(engine, directory: dir)
+        defer { store.suspendNetworkingForBackground() }
+        var done = waiting
+        done.status = .done
+        await engine.setNextResult(steps: [done])
+
+        store.applyKmpDisplayStatus(["host-blip": .reconnecting, "host-other": .unavailable])
+        XCTAssertEqual(store.displaySyncState(for: summary), .reconnecting)
+        // Another host coming back says nothing about this one.
+        store.applyKmpDisplayStatus(["host-blip": .reconnecting, "host-other": .fresh])
+        // Outlast the checks that follow the submission, so only the recovery can settle the approval.
+        let checkId = try XCTUnwrap(store.pendingApprovalChecks["demo-blip"]?.id)
+        for _ in 0..<1_000 where store.approvalCheckRounds[checkId] != nil {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertNil(store.approvalCheckRounds[checkId])
+        XCTAssertTrue(store.approvalNeedsCheck("demo-blip"))
+        let checksWhileLost = await engine.checkApprovalStepCount
+        XCTAssertEqual(checksWhileLost, 0)
+
+        store.applyKmpDisplayStatus(["host-blip": .stale, "host-other": .fresh])
+        for _ in 0..<200 where store.approvalNeedsCheck("demo-blip") {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertFalse(store.approvalNeedsCheck("demo-blip"))
+        let checks = await engine.checkApprovalStepCount
+        XCTAssertEqual(checks, 1)
+        let writes = await engine.writeCount
+        XCTAssertEqual(writes, 0)
+    }
+
+    func testRequestedCheckSaysWhyItDidNotSettleTheApproval() async throws {
+        let dir = makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let engine = ApprovalRetryTestKmpEngineDouble()
+        let (store, waiting, _) = await makeStoreWithLostApproval(engine, directory: dir)
+        defer { store.suspendNetworkingForBackground() }
+
+        let failures: [(Error?, ApprovalCheckFailure)] = [
+            (AntigravityRPCError.httpError(statusCode: 504, body: "timeout"), .timedOut),
+            (AntigravityRPCError.httpError(statusCode: 400, body: "TUNNEL_UNAVAILABLE"), .hostUnreachable),
+            (AntigravityRPCError.unauthorized("expired"), .signInRequired),
+            (nil, .noResult),
+        ]
+        for (error, expected) in failures {
+            await engine.setNextResult(steps: [], error: error)
+            await store.requestApprovalCheck("demo-blip")
+            XCTAssertEqual(store.approvalCheckProgress("demo-blip"), ApprovalCheckProgress(failure: expected))
+        }
+
+        // Nothing is sent to a host that is still being checked, and the user is told so.
+        store.applyKmpDisplayStatus(["host-blip": .reconnecting])
+        let checksBefore = await engine.checkApprovalStepCount
+        await store.requestApprovalCheck("demo-blip")
+        let checksAfter = await engine.checkApprovalStepCount
+        XCTAssertEqual(checksAfter, checksBefore)
+        XCTAssertEqual(store.approvalCheckProgress("demo-blip").failure, .hostUnreachable)
+
+        // The host is back, but the automatic check gets no answer in time: the old reason would be wrong now.
+        await engine.setNextResult(steps: [], error: AntigravityRPCError.httpError(statusCode: 504, body: "timeout"))
+        store.applyKmpDisplayStatus(["host-blip": .fresh])
+        let timedOut = ApprovalCheckProgress(failure: .timedOut)
+        for _ in 0..<1_000 where store.approvalCheckProgress("demo-blip") != timedOut {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertEqual(store.approvalCheckProgress("demo-blip"), timedOut)
+
+        await engine.setNextResult(steps: [waiting])
+        for _ in 0..<1_000 where store.approvalNeedsCheck("demo-blip") {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertFalse(store.approvalNeedsCheck("demo-blip"))
+        XCTAssertEqual(store.approvalCheckProgress("demo-blip"), ApprovalCheckProgress())
+    }
+
     func testBatchCheckIsReadOnlyAndOnlyMatchingWaitingStepUnlocksAction() async throws {
         let dir = makeTempDir()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -682,6 +784,38 @@ final class ApprovalWaitingAndLoadRetryRegressionTests: XCTestCase {
         await store.resetTransportConnectionPoolsForBackgroundAction()
         let reasonsWhileSuspended = await engine.resetPoolReasons
         XCTAssertEqual(reasonsWhileSuspended, ["live-activity-action"])
+    }
+
+    func testTapsInARowReuseTheConnectionUntilTheAppSuspendsAgain() async throws {
+        let dir = makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let engine = ApprovalRetryTestKmpEngineDouble()
+        let store = AntigravitySessionStore.makeLiveStore(
+            projectionStore: LocalProjectionStore(storageDirectory: dir),
+            secretStore: InMemorySecretStore(),
+            preferencesStore: InMemoryPreferencesStore(),
+            kmpEngine: engine
+        )
+        defer { store.suspendNetworkingForBackground() }
+
+        store.suspendNetworkingForBackground()
+        for _ in 0..<3 {
+            await store.ensureBackgroundActionTransportReady(reason: "live-activity-action")
+        }
+        let afterThreeTaps = await engine.resetPoolReasons
+        XCTAssertEqual(afterThreeTaps, ["live-activity-action"])
+
+        store.lastBackgroundActionPoolResetAt = Date().addingTimeInterval(-21)
+        await store.ensureBackgroundActionTransportReady(reason: "live-activity-action")
+        let afterIdle = await engine.resetPoolReasons
+        XCTAssertEqual(afterIdle.count, 2, "A connection that sat idle must not be trusted")
+
+        store.isNetworkingSuspended = false
+        store.suspendNetworkingForBackground()
+        await store.ensureBackgroundActionTransportReady(reason: "live-activity-action")
+        let afterNextSuspension = await engine.resetPoolReasons
+        XCTAssertEqual(afterNextSuspension.count, 3, "Every new suspension needs one fresh connection")
     }
 
     func testAcknowledgedApprovalHoldPreventsStaleLiveStreamFrameFromResurrectingCard() async throws {

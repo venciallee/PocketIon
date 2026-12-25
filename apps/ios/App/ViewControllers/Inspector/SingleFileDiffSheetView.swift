@@ -28,7 +28,7 @@ public struct SingleFileDiffSheetView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var displayMode: DisplayMode = .diff
-    @State private var remoteContent: String? = nil
+    @State private var remoteResource: ResolvedEmbedResource? = nil
     @State private var isLoadingRemote: Bool = false
     /// `false` until the first load pass ends, so the first frame shows a skeleton, not an empty state.
     @State private var hasFinishedInitialLoad: Bool = false
@@ -63,6 +63,14 @@ public struct SingleFileDiffSheetView: View {
 
     private var hasValidFilePath: Bool {
         !CodeActionPayload.isPlaceholderUri(effectiveFilePath)
+    }
+
+    private var embedKind: MarkdownEmbedKind {
+        MarkdownEmbedKind.detect(from: effectiveFilePath)
+    }
+
+    private var isBinaryMediaFile: Bool {
+        embedKind.isBinaryRichPreview
     }
 
     private var displayPath: String {
@@ -153,8 +161,28 @@ public struct SingleFileDiffSheetView: View {
            !cached.isEmpty {
             return cached
         }
-        if let remoteContent, !remoteContent.isEmpty {
-            return remoteContent
+        if let text = remoteResource?.textContent, !text.isEmpty {
+            return text
+        }
+        return nil
+    }
+
+    private var resolvedRichResource: ResolvedEmbedResource? {
+        let candidate: ResolvedEmbedResource? = {
+            if let remoteResource { return remoteResource }
+            if hasValidFilePath, let cached = store.cachedEmbedResource(for: effectiveFilePath) {
+                return cached
+            }
+            return nil
+        }()
+        guard let res = candidate else { return nil }
+        let isPlayable = res.binaryData != nil || res.source == .directNetwork
+        if (res.isImage && isPlayable)
+            || (res.isVideo && isPlayable)
+            || (res.isAudio && isPlayable)
+            || (res.isPDF && res.binaryData != nil)
+            || (res.isDocument && res.binaryData?.isEmpty == false) {
+            return res
         }
         return nil
     }
@@ -233,7 +261,7 @@ public struct SingleFileDiffSheetView: View {
             if canToggle {
                 modeToggleRow(mode: mode)
                     .padding(.horizontal, PocketIonSpacing.s14)
-                    .padding(.bottom, PocketIonSpacing.s10)
+                    .padding(.bottom, PocketIonSpacing.s12)
             }
 
             Rectangle()
@@ -334,7 +362,7 @@ public struct SingleFileDiffSheetView: View {
         }
         .padding(.horizontal, PocketIonSpacing.s14)
         .padding(.top, isEmbeddedInNavigationStack ? PocketIonSpacing.s12 : PocketIonSpacing.s16)
-        .padding(.bottom, canToggle ? PocketIonSpacing.s10 : PocketIonSpacing.s12)
+        .padding(.bottom, PocketIonSpacing.s12)
     }
 
     @ViewBuilder
@@ -352,7 +380,7 @@ public struct SingleFileDiffSheetView: View {
         HStack(spacing: PocketIonSpacing.s4) {
             if !parentDirectory.isEmpty {
                 Text(parentDirectory)
-                    .font(.system(size: 12.5, design: .monospaced))
+                    .font(.system(size: 13, design: .monospaced))
                     .foregroundStyle(AntigravityTheme.inkSecondary)
                     .lineLimit(1)
                     .truncationMode(.head)
@@ -371,7 +399,7 @@ public struct SingleFileDiffSheetView: View {
                     Text("−\(dels)")
                         .foregroundStyle(PocketIonAccentSlot.coral.textColor)
                 }
-            } else if let vf = matchedViewFile {
+            } else if let vf = matchedViewFile, !isBinaryMediaFile {
                 if !parentDirectory.isEmpty {
                     Text("·")
                         .foregroundStyle(AntigravityTheme.inkSecondary)
@@ -380,7 +408,7 @@ public struct SingleFileDiffSheetView: View {
                     .foregroundStyle(AntigravityTheme.inkSecondary)
             }
         }
-        .font(.system(size: 12.5, design: .monospaced))
+        .font(.system(size: 13, design: .monospaced))
         .lineLimit(1)
     }
 
@@ -429,20 +457,29 @@ public struct SingleFileDiffSheetView: View {
             _ = await store.repairStepDetailIfNeeded(stepIndex: idx)
             isLoadingRemote = false
         }
+        if isBinaryMediaFile {
+            if resolvedRichResource == nil && hasValidFilePath {
+                isLoadingRemote = true
+                if let fetched = await store.resolveEmbedResource(uri: effectiveFilePath) {
+                    remoteResource = fetched
+                }
+                isLoadingRemote = false
+            }
+            return
+        }
         if resolvedDiffLines.isEmpty && (forceTurnDiffReload || store.activeTurnDiffs.isEmpty) {
             isLoadingRemote = true
             await store.loadLiveArtifactsAndDiffs(forceRefresh: forceTurnDiffReload)
             isLoadingRemote = false
         }
-        if resolvedDiffLines.isEmpty && resolvedTextContent == nil && hasValidFilePath {
+        if resolvedDiffLines.isEmpty && resolvedTextContent == nil && resolvedRichResource == nil && hasValidFilePath {
             isLoadingRemote = true
-            if let fetched = await store.resolveEmbedResource(uri: effectiveFilePath),
-               let text = fetched.textContent, !text.isEmpty {
-                remoteContent = text
+            if let fetched = await store.resolveEmbedResource(uri: effectiveFilePath) {
+                remoteResource = fetched
             }
             isLoadingRemote = false
         }
-        if resolvedDiffLines.isEmpty && resolvedTextContent == nil {
+        if resolvedDiffLines.isEmpty && resolvedTextContent == nil && resolvedRichResource == nil {
             loadFailure = store.turnDiffLoadFailure
         }
     }
@@ -482,6 +519,19 @@ public struct SingleFileDiffSheetView: View {
                 .padding(.vertical, PocketIonSpacing.s6)
             }
             .background(AntigravityTheme.surfaceCode)
+        } else if resolvedRichResource != nil && hasValidFilePath {
+            ScrollView(.vertical) {
+                MarkdownAgentEmbedCardView(
+                    src: effectiveFilePath,
+                    explicitTitle: fileName,
+                    kind: embedKind,
+                    isStreamingIncomplete: false,
+                    store: store
+                )
+                .padding(PocketIonSpacing.s16)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .accessibilityIdentifier("single-file-rich-preview")
         } else if isLoadingRemote || store.isLoadingTurnDiffs || isAwaitingFirstLoad {
             DiffSkeletonRows(rowCount: 16, seed: 3)
                 .padding(.top, PocketIonSpacing.s8)
@@ -524,12 +574,12 @@ public struct SingleFileDiffSheetView: View {
         HStack(alignment: .firstTextBaseline, spacing: 0) {
             Text("\(lineNumber)")
                 .font(.system(size: 11, design: .monospaced))
-                .foregroundStyle(AntigravityTheme.inkMuted)
+                .foregroundStyle(AntigravityTheme.inkMuted.opacity(0.7))
                 .frame(width: 36, alignment: .trailing)
                 .padding(.trailing, PocketIonSpacing.s12)
 
             Text(text.isEmpty ? " " : text)
-                .font(.system(size: 12.5, design: .monospaced))
+                .font(.system(size: 13, design: .monospaced))
                 .foregroundStyle(AntigravityTheme.inkLabel)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -557,14 +607,30 @@ public struct SingleFileDiffSheetView: View {
                     }
 
                     Text(
-                        lang.t(
-                            "Line-by-line patch content was not included by this host for this step.",
-                            "当前主机未返回此步骤的逐行变更内容。"
-                        )
+                        isBinaryMediaFile
+                            ? lang.t(
+                                "Preview unavailable for this file from this host.",
+                                "当前主机暂未返回此文件的预览内容。"
+                            )
+                            : lang.t(
+                                "Line-by-line patch content was not included by this host for this step.",
+                                "当前主机未返回此步骤的逐行变更内容。"
+                            )
                     )
                     .pocketIonFont(.footnote, maxPointSize: 15)
                     .foregroundStyle(AntigravityTheme.inkMuted)
                     .multilineTextAlignment(.center)
+
+                    if isBinaryMediaFile && hasValidFilePath && !store.isVerificationMode {
+                        PocketIonCapsuleButton(
+                            lang.t("Retry", "重试"),
+                            systemImage: "arrow.clockwise",
+                            role: .prominent,
+                            size: .regular
+                        ) {
+                            Task { await loadIfNeeded(forceTurnDiffReload: true) }
+                        }
+                    }
 
                     if hasValidFilePath {
                         PocketIonCapsuleButton(

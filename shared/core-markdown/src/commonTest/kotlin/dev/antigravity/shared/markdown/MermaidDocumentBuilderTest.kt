@@ -102,4 +102,22 @@ class MermaidDocumentBuilderTest {
         assertTrue(html.contains("finishPinchIfNeeded"))
         assertTrue(html.contains("window.scrollBy"))
     }
+
+    @Test
+    fun buildHtmlDocumentLetsThePageScrollAndShowsWholeArrowLabels() {
+        for (mode in MermaidRenderMode.entries) {
+            val html = MermaidDocumentBuilder.buildHtmlDocument(source = "flowchart LR\n  A -->|yes| B", isDarkMode = false, mode = mode)
+            val css = html.substringAfter("<style>").substringBefore("</style>")
+            // The script follows the page's scrolling, so the body must not scroll by itself.
+            assertFalse(css.substringAfter("html, body {").substringBefore("}").contains("overflow"))
+            assertTrue(css.substringAfter("    html {").substringBefore("}").contains("overflow-x: auto"))
+            // In the conversation nothing is left to scroll below the card, or it would take the drags.
+            assertEquals(
+                mode == MermaidRenderMode.INLINE_READABLE_PAN,
+                css.substringAfter("    body {").substringBefore("}").contains("height: 100vh; overflow-y: clip;")
+            )
+            assertTrue(css.substringAfter(".edgeLabel foreignObject {").substringBefore("}").contains("overflow: visible"))
+            assertTrue(css.substringAfter("span.edgeLabel {").substringBefore("}").contains("display: inline-block"))
+        }
+    }
 }

@@ -94,33 +94,35 @@ def cmd_open(th, text, cmd, lines, above='', code=0, k=1.0):
     return f'<div style="display: flex; flex-direction: column; padding-bottom: {px(6, k)}">{head}{c}{well}{foot}</div>'
 
 
-def live(th, title, earlier=0, k=1.0, clock=None):
+def live(th, title, earlier=0, k=1.0, clock=None, under=None):
     """The one running step at the bottom of a turn: a spinner, the agent's own summary of what it does now
     ("Running the flaky test 200 times…") and the turn's clock, muted, like Antigravity desktop. There is no
-    top status strip, so this line is the only running indicator. The spinner is the only motion."""
+    top status strip, so this line is the only running indicator. The spinner is the only motion.
+    under: tapped, the plan is the first thing under it; the arrow points down."""
     t, SEC, MUT, _ = _c(th)
     e = ''
     if earlier:
         e = (f'<div style="display: flex; align-items: center; gap: {px(4, k)}; min-height: {px(26, k)}; color: {MUT}; font-size: {px(z("meta"), k)}">'
              f'<span>{earlier} earlier steps</span>{chev(th, "r", k)}</div>')
-    return (f'<div style="display: flex; flex-direction: column; flex: none">{e}'
+    row = (f'<div style="display: flex; flex-direction: column; flex: none">{e}'
             f'<div style="display: flex; align-items: center; gap: {px(8, k)}; min-height: {px(z("rowh"), k)}">{arc(th, round(12 * k), 1.8, SEC)}'
             f'<span style="min-width: 0; font-size: {px(z("title"), k)}; font-weight: 500; line-height: 1.4; color: {SEC}">{title}'
-            + (f'<span style="font-weight: 400; color: {MUT}">  {clock}</span>' if clock else '') + '</span></div></div>')
+            + (f'<span style="font-weight: 400; color: {MUT}">  {clock}</span>' if clock else '') + f'</span>{ic("chev_d", 12 if k == 1 else round(12 * k), MUT, 2.4) if under else ""}</div></div>')
+    return f'<div style="display: flex; flex-direction: column">{row}{under}</div>' if under else row
 
 
 def plan(th, items, k=1.0, href=None):
-    """The turn's TODO list (Antigravity update_steps), as on Antigravity desktop: one hairline box (no fill),
-    one row per item — ◉✓ done (muted), the current item in ink with a spinner (the one bright line while
-    running), ○ to do (muted). One per turn, latest snapshot, right above the live line. It is the progress:
-    no count or bar anywhere else. items: [(state, text)] with state done / run / todo."""
+    """The turn's TODO list (Antigravity update_steps). Part of the steps, never a card beside them: no box, one row per item. Done is a
+    quiet disc with a check, the current item is in ink with a spinner, what is left is a ring. One per turn, the latest snapshot, first
+    under the turn's line once that is opened. No count or bar anywhere else. items: [(state, text)] with state done / run / todo."""
     t, SEC, MUT, HAIR = _c(th)
-    ring = lambda inner, col: (f'<span style="width: {px(16, k)}; height: {px(16, k)}; border-radius: 50%; border: 1.4px solid {col}; box-sizing: border-box; '
-                               f'display: flex; align-items: center; justify-content: center">{inner}</span>')
-    mk = {'done': ring(ic('check', round(10 * k), MUT, 3), MUT), 'run': arc(th, round(16 * k), 1.8, t['ink']), 'todo': ring('', MUT)}
-    rows = ''.join(f'<div style="display: flex; align-items: center; gap: {px(10, k)}; min-height: {px(28, k)}; font-size: {px(z("row"), k)}; color: {t["ink"] if s == "run" else MUT}">'
-                   f'<span style="width: {px(16, k)}; display: flex; justify-content: center; flex: none">{mk[s]}</span><span style="min-width: 0">{txt}</span></div>' for s, txt in items)
+    d = px(15, k)
+    mk = {'done': f'<span style="width: {d}; height: {d}; border-radius: 50%; background: {rgba(t["ink"], 0.10).replace("0.10", "0.1")}; display: flex; align-items: center; justify-content: center">{ic("check", round(9 * k), SEC, 3.2)}</span>',
+          'run': arc(th, round(15 * k), 1.8, t['ink']), 'todo': f'<span style="width: {d}; height: {d}; border-radius: 50%; border: 1.5px solid {MUT}; box-sizing: border-box"></span>'}
+    col = {'done': MUT, 'run': t['ink'], 'todo': t['body']}
+    rows = ''.join(f'<div style="display: flex; align-items: center; gap: {px(8, k)}; min-height: {px(28, k)}; font-size: {px(z("row"), k)}; color: {col[s]}">'
+                   f'<span style="width: {d}; display: flex; justify-content: center; flex: none">{mk[s]}</span><span style="min-width: 0">{txt}</span></div>' for s, txt in items)
     tag = 'a' if href else 'div'
     hr = f' href="{href}"' if href else ''
-    return (f'<{tag}{hr} aria-label="Plan" style="display: flex; flex-direction: column; padding: {px(6, k)} {px(12, k)}; border-radius: {px(14, k)}; border: 1px solid {HAIR}; '
+    return (f'<{tag}{hr} aria-label="Plan" style="display: flex; flex-direction: column; padding: 0 0 {px(6, k)} {px(3, k)}; '
             f'text-decoration: none; color: inherit; flex: none">{rows}</{tag}>')

@@ -1,6 +1,7 @@
 package dev.antigravity.shared.model
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 
 @Serializable(with = AutomationSectionKindSerializer::class)
 public enum class AutomationSectionKind(public val displayTitle: String) {
@@ -41,6 +42,12 @@ public object SidecarManageActionSerializer : ResilientEnumSerializer<SidecarMan
     extraMatcher = { raw ->
         SidecarManageAction.entries.firstOrNull { it.wireValue.equals(raw, ignoreCase = true) }
     },
+)
+
+/** Where a saved automation moves to: one project of its computer, or all of them. */
+public data class AutomationProjectChange(
+    public val projectId: String? = null,
+    public val allProjects: Boolean = false,
 )
 
 @Serializable
@@ -108,6 +115,72 @@ public data class AutomationItem(
     public val recentRuns: List<AutomationRunRecord> = emptyList(),
     public val optionId: String? = null,
     public val credentialExpirationTimeEpochMs: Long? = null,
+    /** The model as the host stores it (`--model=…`), `null` for the host's default. [modelLabel] is only its short name. */
+    public val modelArg: String? = null,
+    /** Only on the answer to a create: what the computer refused right after it. A list never has it. */
+    @Transient
+    public val setupIssue: AutomationSetupIssue? = null,
+) {
+    /** The host accepted "Run Now" but has not reported a run yet. */
+    public val isAwaitingRunReport: Boolean
+        get() = lastRunText == AWAITING_RUN_REPORT_TEXT
+
+    public companion object {
+        public const val AWAITING_RUN_REPORT_TEXT: String = "Triggered · just now"
+    }
+}
+
+/**
+ * An automation that exists, but without its project or not turned on, because the computer refused that after creating
+ * it. Creating it again would make a second one, so it is kept and the user is told what is missing.
+ */
+public data class AutomationSetupIssue(
+    public val automationId: String,
+    public val title: String,
+    /** The project the computer did not set, `null` when the project is fine. */
+    public val missingProject: String? = null,
+    public val isNotEnabled: Boolean = false,
+    /** What the computer answered. An expired sign-in is reported by the list, which is read right after a create. */
+    public val detail: String = "",
+) {
+    /** What is still missing according to [items], `null` when nothing is. A list without the automation says nothing. */
+    public fun stillOpenIn(items: List<AutomationItem>): AutomationSetupIssue? {
+        val item = items.firstOrNull { it.id == automationId } ?: return this
+        return copy(
+            missingProject = missingProject.takeIf { item.projectId == null && !item.allProjects },
+            isNotEnabled = isNotEnabled && !item.isEnabled,
+        ).orNullIfSettled()
+    }
+
+    /** What is left once the user turns the automation on. If that fails, it is reported as the error of that action. */
+    public fun withoutEnabling(): AutomationSetupIssue? = copy(isNotEnabled = false).orNullIfSettled()
+
+    private fun orNullIfSettled(): AutomationSetupIssue? = takeIf { missingProject != null || isNotEnabled }
+}
+
+/** Automations that could be read, plus the hosts whose automations could not. */
+public data class AutomationListResult(
+    public val items: List<AutomationItem>,
+    public val unavailableHosts: List<UnavailableAutomationHost> = emptyList(),
+) {
+    /** Adds back what [previous] had for the hosts that could not be read this time. */
+    public fun itemsKeepingUnavailable(previous: List<AutomationItem>): List<AutomationItem> {
+        if (unavailableHosts.isEmpty()) return items
+        val unavailableUuids = unavailableHosts.map { it.instanceUuid }.toSet()
+        val readKeys = items.map { it.originInstanceUuid to it.id }.toSet()
+        return items + previous.filter {
+            it.originInstanceUuid in unavailableUuids && (it.originInstanceUuid to it.id) !in readKeys
+        }
+    }
+}
+
+public data class UnavailableAutomationHost(
+    public val instanceUuid: String,
+    public val name: String,
+    /** The host is known to be offline, so nothing went wrong; its automations are just not readable now. */
+    public val isOffline: Boolean = false,
+    /** The host refused the read because the Google sign-in expired. */
+    public val needsSignIn: Boolean = false,
 )
 
 @Serializable(with = TriggerCredentialExpiryStatusSerializer::class)

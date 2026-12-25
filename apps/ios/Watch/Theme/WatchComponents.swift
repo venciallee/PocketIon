@@ -138,9 +138,12 @@ public struct WatchGlassCircleButton: View {
 /// - Optional pinned bottom dock.
 public struct WatchFrame<LeftControl: View, RightControl: View, BodyContent: View, BottomDock: View>: View {
     public let title: String
+    public var titleAccessibilityId: String
     public var hasBottomDock: Bool
     public var bottomDockClearance: CGFloat?
     public var scrollable: Bool
+    public var usesFullWidthControlRow: Bool
+    public var scrollBehavior: WatchScrollBehavior?
     @ViewBuilder public var leftControl: () -> LeftControl
     @ViewBuilder public var rightControl: () -> RightControl
     @ViewBuilder public var bodyContent: () -> BodyContent
@@ -148,18 +151,24 @@ public struct WatchFrame<LeftControl: View, RightControl: View, BodyContent: Vie
 
     public init(
         title: String,
+        titleAccessibilityId: String = "watch.frame.pageTitle",
         hasBottomDock: Bool = false,
         bottomDockClearance: CGFloat? = nil,
         scrollable: Bool = true,
+        usesFullWidthControlRow: Bool = false,
+        scrollBehavior: WatchScrollBehavior? = nil,
         @ViewBuilder leftControl: @escaping () -> LeftControl,
         @ViewBuilder rightControl: @escaping () -> RightControl,
         @ViewBuilder bodyContent: @escaping () -> BodyContent,
         @ViewBuilder bottomDock: @escaping () -> BottomDock
     ) {
         self.title = title
+        self.titleAccessibilityId = titleAccessibilityId
         self.hasBottomDock = hasBottomDock
         self.bottomDockClearance = bottomDockClearance
         self.scrollable = scrollable
+        self.usesFullWidthControlRow = usesFullWidthControlRow
+        self.scrollBehavior = scrollBehavior
         self.leftControl = leftControl
         self.rightControl = rightControl
         self.bodyContent = bodyContent
@@ -185,22 +194,33 @@ public struct WatchFrame<LeftControl: View, RightControl: View, BodyContent: Vie
                     .accessibilityIdentifier("watch.frame.body")
                     .padding(.top, WatchMetrics.contentStartY)
                     .padding(.bottom, scrollBottomClearance)
+                    .coordinateSpace(.named(WatchScrollBehavior.contentSpace))
                 }
                 .contentMargins(.vertical, 0, for: .scrollContent)
-                .mask(
-                    VStack(spacing: 0) {
-                        Color.clear
-                            .frame(height: WatchMetrics.controlRowY + WatchMetrics.control - WatchMetrics.pair)
-                        LinearGradient(
-                            colors: [.clear, .black],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                        .frame(height: WatchMetrics.group + WatchMetrics.pair)
-                        Color.black
-                    }
-                    .ignoresSafeArea()
-                )
+                .modifier(WatchScrollBehaviorModifier(behavior: scrollBehavior))
+
+                // Static top backdrop scrim: achieves the identical smooth fade under the pinned
+                // control row without forcing an offscreen `.mask` compositing pass on the entire
+                // `ScrollView` whenever rows scroll or animate.
+                WatchBackdropView()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .mask(
+                        VStack(spacing: 0) {
+                            Color.black
+                                .frame(height: WatchMetrics.controlRowY + WatchMetrics.control - WatchMetrics.pair)
+                            LinearGradient(
+                                colors: [.black, .clear],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                            .frame(height: WatchMetrics.group + WatchMetrics.pair)
+                            Color.clear
+                        }
+                        .ignoresSafeArea()
+                    )
+                    .frame(height: WatchMetrics.contentStartY, alignment: .top)
+                    .clipped()
+                    .allowsHitTesting(false)
             } else {
                 VStack(alignment: .leading, spacing: 0) {
                     bodyContent()
@@ -219,7 +239,7 @@ public struct WatchFrame<LeftControl: View, RightControl: View, BodyContent: Vie
                     .foregroundStyle(WatchTheme.soft)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                    .accessibilityIdentifier("watch.frame.pageTitle")
+                    .accessibilityIdentifier(titleAccessibilityId)
                 Spacer(minLength: 64)
             }
             .padding(.leading, WatchMetrics.wordEdge)
@@ -227,10 +247,17 @@ public struct WatchFrame<LeftControl: View, RightControl: View, BodyContent: Vie
             .allowsHitTesting(false)
 
             // Pinned control row (OUTSIDE ScrollView)
-            HStack(spacing: WatchMetrics.sibling) {
-                leftControl()
-                Spacer(minLength: WatchMetrics.sibling)
-                rightControl()
+            Group {
+                if usesFullWidthControlRow {
+                    leftControl()
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    HStack(spacing: WatchMetrics.sibling) {
+                        leftControl()
+                        Spacer(minLength: WatchMetrics.sibling)
+                        rightControl()
+                    }
+                }
             }
             .frame(height: WatchMetrics.control)
             .padding(.horizontal, WatchMetrics.shapeEdge)
@@ -258,6 +285,7 @@ public struct WatchFrame<LeftControl: View, RightControl: View, BodyContent: Vie
 public extension WatchFrame where BottomDock == EmptyView {
     init(
         title: String,
+        titleAccessibilityId: String = "watch.frame.pageTitle",
         scrollable: Bool = true,
         @ViewBuilder leftControl: @escaping () -> LeftControl,
         @ViewBuilder rightControl: @escaping () -> RightControl,
@@ -265,8 +293,10 @@ public extension WatchFrame where BottomDock == EmptyView {
     ) {
         self.init(
             title: title,
+            titleAccessibilityId: titleAccessibilityId,
             hasBottomDock: false,
             scrollable: scrollable,
+            usesFullWidthControlRow: false,
             leftControl: leftControl,
             rightControl: rightControl,
             bodyContent: bodyContent,
@@ -278,13 +308,36 @@ public extension WatchFrame where BottomDock == EmptyView {
 public extension WatchFrame where RightControl == EmptyView, BottomDock == EmptyView {
     init(
         title: String,
+        titleAccessibilityId: String = "watch.frame.pageTitle",
         @ViewBuilder leftControl: @escaping () -> LeftControl,
         @ViewBuilder bodyContent: @escaping () -> BodyContent
     ) {
         self.init(
             title: title,
+            titleAccessibilityId: titleAccessibilityId,
             hasBottomDock: false,
+            usesFullWidthControlRow: false,
             leftControl: leftControl,
+            rightControl: { EmptyView() },
+            bodyContent: bodyContent,
+            bottomDock: { EmptyView() }
+        )
+    }
+
+    init(
+        title: String,
+        titleAccessibilityId: String = "watch.frame.pageTitle",
+        scrollable: Bool = true,
+        @ViewBuilder controlRow: @escaping () -> LeftControl,
+        @ViewBuilder bodyContent: @escaping () -> BodyContent
+    ) {
+        self.init(
+            title: title,
+            titleAccessibilityId: titleAccessibilityId,
+            hasBottomDock: false,
+            scrollable: scrollable,
+            usesFullWidthControlRow: true,
+            leftControl: controlRow,
             rightControl: { EmptyView() },
             bodyContent: bodyContent,
             bottomDock: { EmptyView() }
@@ -468,6 +521,8 @@ public struct WatchMessageCard: View {
     public var iconSystemName: String?
     public var iconColor: Color
     public var buttonTitle: String?
+    public var buttonEnabled: Bool
+    public var buttonDisabledOpacity: Double
     public var buttonAccessibilityId: String?
     public var buttonAction: (() -> Void)?
 
@@ -477,6 +532,8 @@ public struct WatchMessageCard: View {
         iconSystemName: String? = nil,
         iconColor: Color = WatchTheme.coral,
         buttonTitle: String? = nil,
+        buttonEnabled: Bool = true,
+        buttonDisabledOpacity: Double = 0.35,
         buttonAccessibilityId: String? = nil,
         buttonAction: (() -> Void)? = nil
     ) {
@@ -485,6 +542,8 @@ public struct WatchMessageCard: View {
         self.iconSystemName = iconSystemName
         self.iconColor = iconColor
         self.buttonTitle = buttonTitle
+        self.buttonEnabled = buttonEnabled
+        self.buttonDisabledOpacity = buttonDisabledOpacity
         self.buttonAccessibilityId = buttonAccessibilityId
         self.buttonAction = buttonAction
     }
@@ -512,6 +571,8 @@ public struct WatchMessageCard: View {
                 if let buttonTitle, let buttonAction {
                     WatchButton(
                         buttonTitle,
+                        isEnabled: buttonEnabled,
+                        disabledOpacity: buttonDisabledOpacity,
                         enableDoubleTap: false,
                         accessibilityId: buttonAccessibilityId,
                         action: buttonAction
@@ -647,6 +708,7 @@ public struct WatchButton: View {
     public var systemName: String?
     public var isConfirmed: Bool
     public var isEnabled: Bool
+    public var disabledOpacity: Double
     public var enableDoubleTap: Bool
     public var accessibilityId: String?
     public var action: () -> Void
@@ -656,6 +718,7 @@ public struct WatchButton: View {
         systemName: String? = nil,
         isConfirmed: Bool = false,
         isEnabled: Bool = true,
+        disabledOpacity: Double = 0.45,
         enableDoubleTap: Bool = true,
         accessibilityId: String? = nil,
         action: @escaping () -> Void
@@ -664,6 +727,7 @@ public struct WatchButton: View {
         self.systemName = systemName
         self.isConfirmed = isConfirmed
         self.isEnabled = isEnabled
+        self.disabledOpacity = disabledOpacity
         self.enableDoubleTap = enableDoubleTap
         self.accessibilityId = accessibilityId
         self.action = action
@@ -692,7 +756,7 @@ public struct WatchButton: View {
             .background(
                 Capsule()
                     .fill(isConfirmed ? WatchTheme.emerald : WatchTheme.ink)
-                    .opacity(isEnabled ? 1.0 : 0.45)
+                    .opacity(isEnabled ? 1.0 : disabledOpacity)
             )
         }
         .buttonStyle(WatchTactileButtonStyle())
@@ -1132,6 +1196,12 @@ public enum WatchMarkVariant: Equatable, Sendable {
 /// Pure-vector PocketIon open-ring + prompt mark (`viewBox="0 0 24 24"`).
 public struct WatchPocketIonMark: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    #if os(watchOS)
+    @Environment(\.isLuminanceReduced) private var isLuminanceReduced
+    #else
+    private var isLuminanceReduced: Bool { false }
+    #endif
     public let variant: WatchMarkVariant
     public var size: CGFloat
     public var strokeWidth: CGFloat?
@@ -1194,80 +1264,102 @@ public struct WatchPocketIonMark: View {
         }
     }
 
+    private var shouldPauseLiveMotion: Bool {
+        isLuminanceReduced || scenePhase != .active
+    }
+
     public var body: some View {
         switch variant {
-        case .running(let isAnimated) where isAnimated && !reduceMotion:
-            TimelineView(.periodic(from: .now, by: 1.0 / 30.0)) { context in
-                let t = context.date.timeIntervalSinceReferenceDate
-                let angle = (t / WatchMotion.ringSpinDuration * 360.0)
-                    .truncatingRemainder(dividingBy: 360.0)
-                markCanvas(ringRotation: angle, ringOpacity: 1.0)
+        case .running(let isAnimated) where isAnimated && !reduceMotion && !shouldPauseLiveMotion:
+            ZStack {
+                TimelineView(.animation(minimumInterval: 1.0 / 15.0, paused: false)) { context in
+                    let t = context.date.timeIntervalSinceReferenceDate
+                    let angle = (t / WatchMotion.ringSpinDuration * 360.0)
+                        .truncatingRemainder(dividingBy: 360.0)
+                    openRingStroke(ringRotation: angle, ringOpacity: 1.0)
+                }
+                staticPromptAndDotLayer
             }
-        case .running(let isAnimated) where isAnimated && reduceMotion:
-            TimelineView(.periodic(from: .now, by: 0.12)) { context in
-                let t = context.date.timeIntervalSinceReferenceDate
-                let pulse = 0.65 + 0.35 * ((sin(t * 2.0 * .pi / WatchMotion.ringSpinDuration) + 1.0) * 0.5)
-                markCanvas(ringRotation: 0, ringOpacity: pulse)
+            .frame(width: size, height: size)
+        case .running(let isAnimated) where isAnimated && reduceMotion && !shouldPauseLiveMotion:
+            ZStack {
+                TimelineView(.animation(minimumInterval: 0.2, paused: false)) { context in
+                    let t = context.date.timeIntervalSinceReferenceDate
+                    let pulse = 0.65 + 0.35 * ((sin(t * 2.0 * .pi / WatchMotion.ringSpinDuration) + 1.0) * 0.5)
+                    openRingStroke(ringRotation: 0, ringOpacity: pulse)
+                }
+                staticPromptAndDotLayer
             }
+            .frame(width: size, height: size)
         default:
             markCanvas(ringRotation: 0, ringOpacity: 1.0)
         }
     }
 
-    private func markCanvas(ringRotation: Double, ringOpacity: Double) -> some View {
+    private func openRingStroke(ringRotation: Double, ringOpacity: Double) -> some View {
+        let scale = size / 24.0
+        let lw = resolvedStrokeWidth
+        return Path { path in
+            path.addArc(
+                center: CGPoint(x: 12 * scale, y: 12 * scale),
+                radius: 8.2 * scale,
+                startAngle: .degrees(-25.0),
+                endAngle: .degrees(280.0),
+                clockwise: false
+            )
+        }
+        .stroke(
+            ringColor.opacity(ringOpacity),
+            style: StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round)
+        )
+        .rotationEffect(.degrees(ringRotation))
+    }
+
+    @ViewBuilder
+    private var staticPromptAndDotLayer: some View {
         let scale = size / 24.0
         let lw = resolvedStrokeWidth
 
-        return ZStack {
+        if showsPrompt {
             Path { path in
-                path.addArc(
-                    center: CGPoint(x: 12 * scale, y: 12 * scale),
-                    radius: 8.2 * scale,
-                    startAngle: .degrees(-25.0),
-                    endAngle: .degrees(280.0),
-                    clockwise: false
-                )
+                path.move(to: CGPoint(x: 8.7 * scale, y: 9.5 * scale))
+                path.addLine(to: CGPoint(x: 11.2 * scale, y: 12.0 * scale))
+                path.addLine(to: CGPoint(x: 8.7 * scale, y: 14.5 * scale))
             }
             .stroke(
-                ringColor.opacity(ringOpacity),
+                promptColor,
                 style: StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round)
             )
-            .rotationEffect(.degrees(ringRotation))
 
-            if showsPrompt {
-                Path { path in
-                    path.move(to: CGPoint(x: 8.7 * scale, y: 9.5 * scale))
-                    path.addLine(to: CGPoint(x: 11.2 * scale, y: 12.0 * scale))
-                    path.addLine(to: CGPoint(x: 8.7 * scale, y: 14.5 * scale))
-                }
-                .stroke(
-                    promptColor,
-                    style: StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round)
-                )
-
-                Path { path in
-                    path.move(to: CGPoint(x: 12.6 * scale, y: 14.7 * scale))
-                    path.addLine(to: CGPoint(x: 15.6 * scale, y: 14.7 * scale))
-                }
-                .stroke(
-                    promptColor,
-                    style: StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round)
-                )
+            Path { path in
+                path.move(to: CGPoint(x: 12.6 * scale, y: 14.7 * scale))
+                path.addLine(to: CGPoint(x: 15.6 * scale, y: 14.7 * scale))
             }
+            .stroke(
+                promptColor,
+                style: StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round)
+            )
+        }
 
-            if let dotColor = gapDotColor {
-                let dotCenter = CGPoint(x: 17.05 * scale, y: 5.54 * scale)
-                let dotDiameter = 3.8 * scale
-                let knockoutWidth = max(0.8, 1.2 * scale)
-                Circle()
-                    .fill(dotColor)
-                    .frame(width: dotDiameter, height: dotDiameter)
-                    .overlay(
-                        Circle()
-                            .stroke(Color.black, lineWidth: knockoutWidth)
-                    )
-                    .position(dotCenter)
-            }
+        if let dotColor = gapDotColor {
+            let dotCenter = CGPoint(x: 17.05 * scale, y: 5.54 * scale)
+            let dotDiameter = 3.8 * scale
+            let knockoutWidth = max(0.8, 1.2 * scale)
+            Circle()
+                .fill(dotColor)
+                .frame(width: dotDiameter, height: dotDiameter)
+                .overlay(
+                    Circle()
+                        .stroke(Color.black, lineWidth: knockoutWidth)
+                )
+                .position(dotCenter)
+        }
+    }
+
+    private func markCanvas(ringRotation: Double, ringOpacity: Double) -> some View {
+        ZStack {
+            openRingStroke(ringRotation: ringRotation, ringOpacity: ringOpacity)
+            staticPromptAndDotLayer
         }
         .frame(width: size, height: size)
     }
@@ -1276,6 +1368,12 @@ public struct WatchPocketIonMark: View {
 /// Determinate or spinning progress ring (`1 turn/s` = `WatchMotion.ringSpinDuration`).
 public struct WatchProgressRing: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    #if os(watchOS)
+    @Environment(\.isLuminanceReduced) private var isLuminanceReduced
+    #else
+    private var isLuminanceReduced: Bool { false }
+    #endif
     public var progress: Double?
     public var size: CGFloat
     public var lineWidth: CGFloat
@@ -1309,8 +1407,8 @@ public struct WatchProgressRing: View {
                     .animation(WatchMotion.adaptive(WatchMotion.fade, reduceMotion: reduceMotion), value: clamped)
             }
             .frame(width: size, height: size)
-        } else if isAnimated && !reduceMotion {
-            TimelineView(.periodic(from: .now, by: 1.0 / 30.0)) { context in
+        } else if isAnimated && !reduceMotion && !isLuminanceReduced && scenePhase == .active {
+            TimelineView(.animation(minimumInterval: 1.0 / 15.0, paused: false)) { context in
                 let t = context.date.timeIntervalSinceReferenceDate
                 let angle = (t / WatchMotion.ringSpinDuration * 360.0)
                     .truncatingRemainder(dividingBy: 360.0)
@@ -1335,9 +1433,15 @@ public struct WatchProgressRing: View {
     }
 }
 
-/// 11-bar OLED voice waveform (`30 fps` = `WatchMotion.waveformFPS`, single bar under Reduce Motion).
+/// 11-bar OLED voice waveform (`WatchMotion.waveformFPS`, pauses in AOD/inactive, single bar under Reduce Motion).
 public struct WatchVoiceWaveformView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    #if os(watchOS)
+    @Environment(\.isLuminanceReduced) private var isLuminanceReduced
+    #else
+    private var isLuminanceReduced: Bool { false }
+    #endif
     public var isListening: Bool
     public var level: Double
     public var isVerificationMode: Bool
@@ -1367,8 +1471,8 @@ public struct WatchVoiceWaveformView: View {
             }
             .frame(width: 96, height: 6)
             .frame(height: WatchMetrics.button)
-        } else if isListening && !isVerificationMode {
-            TimelineView(.periodic(from: .now, by: 1.0 / WatchMotion.waveformFPS)) { context in
+        } else if isListening && !isVerificationMode && !isLuminanceReduced && scenePhase == .active {
+            TimelineView(.animation(minimumInterval: 1.0 / min(20.0, WatchMotion.waveformFPS), paused: false)) { context in
                 barsRow(phase: context.date.timeIntervalSinceReferenceDate, reactive: true)
             }
         } else {

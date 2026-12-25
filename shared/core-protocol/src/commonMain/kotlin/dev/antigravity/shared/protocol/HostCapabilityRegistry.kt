@@ -813,7 +813,7 @@ public object ProtocolCompatibilityEngine {
         return isInstanceNotRegisteredResponse(http.statusCode, http.body)
     }
 
-    private fun isResourceNotFoundResponse(statusCode: Int, body: String): Boolean {
+    internal fun isResourceNotFoundResponse(statusCode: Int, body: String): Boolean {
         if (isTrajectoryNotFoundResponse(statusCode, body)) return true
         if (isInstanceNotRegisteredResponse(statusCode, body)) return true
         val lower = body.lowercase()

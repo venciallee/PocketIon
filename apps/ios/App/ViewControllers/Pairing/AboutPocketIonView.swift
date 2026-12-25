@@ -214,7 +214,7 @@ public struct AboutPocketIonView: View {
                     Spacer()
                 }
             }
-            .padding(.horizontal, PocketIonSpacing.s12)
+            .padding(.horizontal, PocketIonSpacing.s16)
             .padding(.top, PocketIonSpacing.s6)
             .padding(.bottom, PocketIonSpacing.s6)
             .antigravityTopChromeBackdrop(fadeHeight: 6)
@@ -223,7 +223,7 @@ public struct AboutPocketIonView: View {
 
     private var brandHeroSection: some View {
         VStack(spacing: PocketIonSpacing.s10) {
-            AntigravityBrandAppIconView(size: 72, cornerRadius: 16)
+            AntigravityBrandAppIconView(size: PocketIonSpec.Tile.about, cornerRadius: 16)
 
             PocketIonWordmarkView(fontSize: 22, weight: .bold)
 
@@ -236,8 +236,7 @@ public struct AboutPocketIonView: View {
                 showToast(lang.t("Copied \(fullVersion)", "已复制：\(fullVersion)"))
             } label: {
                 Text("Version \(appShortVersion) (\(appBuildNumber))")
-                    .pocketIonFont(.chrome, maxPointSize: 17)
-                    .fontWeight(.regular)
+                    .pocketIonFont(.subhead, maxPointSize: 18)
                     .foregroundStyle(AntigravityTheme.inkSecondary)
                     .padding(.horizontal, PocketIonSpacing.s10)
                     .padding(.vertical, PocketIonSpacing.s2)
@@ -660,7 +659,7 @@ public struct AboutFeaturesView: View {
                         Spacer()
                     }
                 }
-                .padding(.horizontal, PocketIonSpacing.s12)
+                .padding(.horizontal, PocketIonSpacing.s16)
                 .padding(.top, PocketIonSpacing.s6)
                 .padding(.bottom, PocketIonSpacing.s6)
                 .antigravityTopChromeBackdrop(fadeHeight: 6)
@@ -783,7 +782,7 @@ public struct OpenSourceLicensesView: View {
                         Spacer()
                     }
                 }
-                .padding(.horizontal, PocketIonSpacing.s12)
+                .padding(.horizontal, PocketIonSpacing.s16)
                 .padding(.top, PocketIonSpacing.s6)
                 .padding(.bottom, PocketIonSpacing.s6)
                 .antigravityTopChromeBackdrop(fadeHeight: 6)

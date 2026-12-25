@@ -34,12 +34,45 @@ public struct ActionFeedbackAction: Sendable, Equatable, Hashable, Identifiable 
     }
 }
 
+/// Why a computer could not be removed from the account's Remote Control list.
+/// Kotlin twin: `HostRemovalFailure` in `ActionFeedback.kt`.
+public enum HostRemovalFailure: Sendable, Equatable {
+    case hostOnline
+    case hostInUse
+    case signInExpired
+    case serverError(statusCode: Int)
+    case unreachable
+
+    public var reason: (en: String, zh: String) {
+        switch self {
+        case .hostOnline:
+            return ("Turn off Remote Control on it first", "请先在该电脑上关闭远程控制")
+        case .hostInUse:
+            return ("It's in use. Sign out & disconnect instead", "正在使用中，请改用“退出登录并断开连接”")
+        case .signInExpired:
+            return ("Google sign-in expired", "Google 登录已过期")
+        case .serverError(let statusCode):
+            return ("Google returned an error (\(statusCode))", "Google 服务返回错误（\(statusCode)）")
+        case .unreachable:
+            return ("Couldn't reach Google", "无法连接 Google")
+        }
+    }
+
+    /// Whether the same request can succeed without the user changing anything first.
+    public var canRetry: Bool {
+        switch self {
+        case .serverError, .unreachable: return true
+        case .hostOnline, .hostInUse, .signInExpired: return false
+        }
+    }
+}
+
 /// App-level transient result toast payload.
 /// Pure Swift 6 model (no UIKit/SwiftUI); callbacks are held separately by the store.
 public struct ActionFeedback: Sendable, Equatable, Hashable, Identifiable {
     public static let pendingSpinnerDelayMilliseconds: UInt64 = 600
     public static let autoDismissNoActionMilliseconds: UInt64 = 2000
-    public static let autoDismissWithActionMilliseconds: UInt64 = 8000
+    public static let autoDismissWithActionMilliseconds: UInt64 = 3000
 
     public let id: String
     public let kind: ActionFeedbackKind
@@ -234,6 +267,25 @@ public struct ActionFeedback: Sendable, Equatable, Hashable, Identifiable {
             textEn: "Couldn't sync \u{00B7} \(reasonEn)",
             textZh: "同步失败 \u{00B7} \(reasonZh)",
             action: ActionFeedbackAction(id: retryActionId, labelEn: "Try again", labelZh: "重试"),
+            tone: .error
+        )
+    }
+
+    public static func failedHostRemoval(
+        id: String = UUID().uuidString,
+        hostName: String,
+        failure: HostRemovalFailure,
+        retryActionId: String = "retry_remove_host"
+    ) -> ActionFeedback {
+        let name = hostName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return ActionFeedback(
+            id: id,
+            kind: .general,
+            textEn: "Couldn't remove \(name.isEmpty ? "this computer" : name) \u{00B7} \(failure.reason.en)",
+            textZh: "\(name.isEmpty ? "移除这台电脑失败" : "移除 \(name) 失败") \u{00B7} \(failure.reason.zh)",
+            action: failure.canRetry
+                ? ActionFeedbackAction(id: retryActionId, labelEn: "Try again", labelZh: "重试")
+                : nil,
             tone: .error
         )
     }

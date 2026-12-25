@@ -14,14 +14,14 @@ extension AntigravitySessionStore {
         }
         switch scope {
         case .allHosts:
-            if isCloudOnlyConnected { return displaySyncState(for: .antigravityCloud) }
+            if showsCloudOnly { return displaySyncState(for: .antigravityCloud) }
             let states: [HostBusinessSyncState]
             if !availableRelayInstances.isEmpty && activeHost.channel == .cloudRelay {
-                states = availableRelayInstances.filter(\.status.isReachable).map {
+                states = availableRelayInstances.filter { $0.status.isReachable || isHostReconnecting($0.uuid) }.map {
                     displaySyncState(for: .localHost(id: $0.uuid, name: $0.name))
                 }
             } else {
-                states = (hosts.isEmpty ? [activeHost] : hosts).filter(\.isOnline).map {
+                states = (hosts.isEmpty ? [activeHost] : hosts).filter { $0.isOnline || isHostReconnecting($0.instanceId) }.map {
                     displaySyncState(for: .localHost(id: $0.instanceId, name: $0.hostname))
                 }
             }
@@ -33,8 +33,10 @@ extension AntigravitySessionStore {
             let state = kmpDisplayStatusByHost["cloud"] ?? hostSyncHealthTracker.snapshot(hostId: "cloud").syncState
             return state == .unknown ? .fresh : state
         case .localHost(let id, let name):
-            guard isLocalHostOnline(instanceId: id, hostname: name) else { return .unavailable }
             let key = resolveReachableRelayInstance(instanceId: id, hostname: name)?.uuid ?? id
+            // The host list flips to offline at the first dropped tunnel. Until the check ends that is not an answer.
+            if isHostReconnecting(key) { return .reconnecting }
+            guard isLocalHostOnline(instanceId: id, hostname: name) else { return .unavailable }
             // Prefer the common engine for the exact resolved UUID. Swift-only clients use local evidence.
             if let shared = kmpDisplayStatusByHost[key] { return shared }
             let snapshot = hostSyncHealthTracker.snapshot(hostId: key)
@@ -50,6 +52,39 @@ extension AntigravitySessionStore {
             let state = hostSyncHealthTracker.displayState(for: snapshot, hasRunning: hasRunning)
             return state == .unknown ? .syncing : state
         }
+    }
+
+    /// Only the cloud is left. A computer that is just reconnecting does not count as gone.
+    public var showsCloudOnly: Bool {
+        isCloudOnlyConnected && !availableRelayInstances.contains { isHostReconnecting($0.uuid) } &&
+            !hosts.contains { isHostReconnecting($0.instanceId) }
+    }
+
+    private func isHostReconnecting(_ id: String) -> Bool {
+        kmpDisplayStatusByHost[id] == .reconnecting
+    }
+
+    /// The state of the device that owns this conversation: the same one the header shows for that device.
+    public func displaySyncState(for summary: CascadeSummary) -> HostBusinessSyncState {
+        if isSummaryCloudRuntime(summary) { return displaySyncState(for: .antigravityCloud) }
+        let origin = summary.originInstanceUuid?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let name = summary.originHostName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        // A computer connected without the relay tags its conversations with its name only.
+        let isOfActiveHost = origin.isEmpty
+            && (name.isEmpty || name == activeHost.hostname.trimmingCharacters(in: .whitespacesAndNewlines))
+        return displaySyncState(for: .localHost(id: isOfActiveHost ? activeHost.instanceId : origin, name: name))
+    }
+
+    /// Takes over the states of the shared engine and asks every host that is back about its unconfirmed approvals.
+    internal func applyKmpDisplayStatus(_ statusByHost: [String: HostBusinessSyncState]) {
+        guard kmpDisplayStatusByHost != statusByHost else { return }
+        let previous = kmpDisplayStatusByHost
+        kmpDisplayStatusByHost = statusByHost
+        let recovered = statusByHost.filter { host, state in
+            guard let before = previous[host], before.isConnectionLost || before == .degraded else { return false }
+            return !state.isConnectionLost && state != .degraded
+        }
+        if !recovered.isEmpty { recheckPendingApprovals(on: Set(recovered.keys)) }
     }
 
     internal func recordVerifiedSummaries(_ ids: Set<String>, cloud: Bool) {

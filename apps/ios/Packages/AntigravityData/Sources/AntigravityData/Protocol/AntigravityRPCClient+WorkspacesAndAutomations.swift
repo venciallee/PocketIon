@@ -1176,7 +1176,8 @@ extension AntigravityRPCClient {
             repeatsLabel: isSchedule ? humanSchedule : "Always On",
             timeLabel: isSchedule ? AutomationScheduleCodec.extractTimeLabel(from: cronExpr) : "",
             timezoneLabel: isSchedule ? AutomationScheduleCodec.extractExplicitTimeZoneIdentifier(from: cronExpr) : "",
-            recentRuns: []
+            recentRuns: [],
+            modelArg: isSchedule ? AutomationScheduleCodec.modelArgument(in: args) : nil
         )
     }
 
@@ -1302,6 +1303,21 @@ extension AntigravityRPCClient {
             return Self.decodeSidecarEvent(obj)
         }
         .sorted { $0.timestampMs > $1.timestampMs }
+    }
+
+    /// Whether a new automation was asked for on a computer. A computer and the cloud can have projects of the same name,
+    /// so the picked computer or the ID of a project on one decides, and the name only when there is neither.
+    private func isAutomationForComputer(
+        projectSlug: String,
+        projectId: String?,
+        instanceUuidOverride: String?
+    ) -> Bool {
+        if instanceUuidOverride == DirectOnePlatformCodec.cloudTriggerOriginUuid { return false }
+        if projectSlug.lowercased().hasPrefix("cloud:") { return false }
+        if Self.nonEmptyString(instanceUuidOverride) != nil { return true }
+        guard let projectId = Self.nonEmptyString(projectId) else { return false }
+        return cachedLocalProjectNameById[projectId] != nil
+            || (cachedCloudProjectsById[projectId] == nil && !projectId.hasPrefix("projects/"))
     }
 
     internal func resolveCloudProjectIdForAutomation(
@@ -1741,9 +1757,8 @@ extension AntigravityRPCClient {
                         if rhs.uuid == activeOrigin && lhs.uuid != activeOrigin { return false }
                         return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
                     }
-                    .prefix(6)
                     .map { Optional($0.uuid) }
-                return Array(reachable)
+                return reachable
             }
             if let explicitTargetUuid {
                 if let knownInst = cachedRelayInstances.first(where: { $0.uuid == explicitTargetUuid }),
@@ -1887,8 +1902,13 @@ extension AntigravityRPCClient {
                 localError = error
             }
         } else if localTargetUuids.count > 1 {
+            let maxConcurrentHosts = 6
             let results: [Result<[AutomationItem], Error>] = await withTaskGroup(of: Result<[AutomationItem], Error>.self) { group in
-                for targetUuid in localTargetUuids {
+                var collected: [Result<[AutomationItem], Error>] = []
+                for (index, targetUuid) in localTargetUuids.enumerated() {
+                    if index >= maxConcurrentHosts, let outcome = await group.next() {
+                        collected.append(outcome)
+                    }
                     group.addTask {
                         do {
                             return .success(try await fetchLocalSidecars(for: targetUuid))
@@ -1913,7 +1933,6 @@ extension AntigravityRPCClient {
                         }
                     }
                 }
-                var collected: [Result<[AutomationItem], Error>] = []
                 for await outcome in group {
                     collected.append(outcome)
                 }
@@ -2058,15 +2077,8 @@ extension AntigravityRPCClient {
         if allProjects {
             return nil
         }
-        let normalizedSlug = AntigravityCloudDetector.stripProjectScopePrefix(projectSlug)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased()
-        if normalizedSlug.isEmpty
-            || normalizedSlug == "this computer"
-            || normalizedSlug == "all projects"
-            || AntigravityCloudDetector.isNoProjectSlug(projectSlug) {
-            return nil
-        }
+        guard Self.namesLocalProject(projectSlug) else { return nil }
+        let normalizedSlug = Self.normalizedProjectSlug(projectSlug)
         let hostKey = capabilityHostKey(for: instanceUuidOverride)
         if let hostMatch = cachedLocalProjectIdByHostAndName["\(hostKey)|\(normalizedSlug)"]
             ?? cachedLocalProjectIdByName[normalizedSlug],
@@ -2083,6 +2095,74 @@ extension AntigravityRPCClient {
             ?? cachedLocalProjectIdByName[normalizedSlug]
     }
 
+    private static func normalizedProjectSlug(_ projectSlug: String) -> String {
+        AntigravityCloudDetector.stripProjectScopePrefix(projectSlug)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+    }
+
+    /// Whether `projectSlug` is one project, not "This Computer", "All projects" or a way to say none.
+    private static func namesLocalProject(_ projectSlug: String) -> Bool {
+        let normalized = normalizedProjectSlug(projectSlug)
+        return !normalized.isEmpty
+            && normalized != "this computer"
+            && normalized != "all projects"
+            && !AntigravityCloudDetector.isNoProjectSlug(projectSlug)
+    }
+
+    private static func projectNotFound(_ projectSlug: String) -> AntigravityRPCError {
+        .interactionRejectedDetail(
+            "Project \"\(projectSlug)\" was not found on this computer. Refresh and try again."
+        )
+    }
+
+    /// Asks for one more change to a sidecar and returns why that failed, `nil` when it was done.
+    private func sidecarActionFailure(
+        sidecarId: String,
+        action: SidecarManageAction,
+        fields: [String: JSONValue] = [:],
+        relayUuid: String?
+    ) async throws -> Error? {
+        var body = fields
+        body["sidecarId"] = .string(sidecarId)
+        body["action"] = .string(action.rawValue)
+        do {
+            _ = try await callUnaryJSON(
+                method: "ManageSidecar",
+                body: body,
+                instanceUuidOverride: relayUuid,
+                timeoutInterval: 10.0
+            )
+            return nil
+        } catch {
+            // Stopping the caller is not a failure of this request.
+            try Task.checkCancellation()
+            return error
+        }
+    }
+
+    private static func automationSetupIssue(
+        automationId: String,
+        title: String,
+        projectSlug: String,
+        projectFailure: Error?,
+        enableFailure: Error?
+    ) -> AutomationSetupIssue? {
+        var details: [String] = []
+        for failure in [projectFailure, enableFailure].compactMap({ $0 }) {
+            let detail = ProtocolCompatibilityEngine.formatUserFacingRpcError(failure)
+            if !details.contains(detail) { details.append(detail) }
+        }
+        guard !details.isEmpty else { return nil }
+        return AutomationSetupIssue(
+            automationId: automationId,
+            title: title,
+            missingProject: projectFailure == nil ? nil : projectSlug,
+            isNotEnabled: enableFailure != nil,
+            detail: details.joined(separator: "\n")
+        )
+    }
+
     public func createAutomation(
         displayName: String,
         prompt: String,
@@ -2095,7 +2175,14 @@ extension AntigravityRPCClient {
         enableImmediately: Bool = true,
         instanceUuidOverride: String? = nil
     ) async throws -> AutomationItem {
-        let matchedCloudProjId = resolveCloudProjectIdForAutomation(projectSlug: projectSlug, explicitProjectId: projectId)
+        let isForComputer = isAutomationForComputer(
+            projectSlug: projectSlug,
+            projectId: projectId,
+            instanceUuidOverride: instanceUuidOverride
+        )
+        let matchedCloudProjId = isForComputer
+            ? nil
+            : resolveCloudProjectIdForAutomation(projectSlug: projectSlug, explicitProjectId: projectId)
         let hasReachableLocal = channel != .cloudRelay || selectReachableRelayUuid(
             preferred: instanceUuidOverride ?? resolvedInstanceUuid,
             allowCrossHostFailover: true
@@ -2104,7 +2191,7 @@ extension AntigravityRPCClient {
             || projectSlug.lowercased().hasPrefix("cloud:")
             || projectSlug.caseInsensitiveCompare("Antigravity Cloud") == .orderedSame
             || matchedCloudProjId != nil
-            || !hasReachableLocal
+            || (!hasReachableLocal && !isForComputer)
         if targetsCloud {
             if channel == .cloudRelay && !directOnePlatformCloudUnsupported && !unsupportedDirectOnePlatformMethods.contains("CreateTrigger") {
                 let startTs = Date()
@@ -2244,67 +2331,64 @@ extension AntigravityRPCClient {
             // Overlap optional project binding (`SET_PROJECT` / `SET_ALL_PROJECTS`) and `ENABLE` in
             // parallel (and skip `ENABLE` altogether when `CREATE` response already confirms enabled).
             let needsEnable = enableImmediately && !Self.isCreateSidecarResponseAlreadyEnabled(createResp)
-            async let projectBindTask: Void = {
-                if let pid = resolvedLocalProjectId, !pid.isEmpty {
-                    _ = try? await callUnaryJSON(
-                        method: "ManageSidecar",
-                        body: [
-                            "sidecarId": .string(createdId),
-                            "action": .string(SidecarManageAction.setProject.rawValue),
-                            "projectId": .string(pid)
-                        ],
-                        instanceUuidOverride: relayUuid,
-                        timeoutInterval: 10.0
-                    )
-                } else if allProjects {
-                    _ = try? await callUnaryJSON(
-                        method: "ManageSidecar",
-                        body: [
-                            "sidecarId": .string(createdId),
-                            "action": .string(SidecarManageAction.setAllProjects.rawValue),
-                            "allProjects": .bool(true)
-                        ],
-                        instanceUuidOverride: relayUuid,
-                        timeoutInterval: 10.0
+            async let projectTask: Error? = {
+                if let resolvedLocalProjectId {
+                    return try await sidecarActionFailure(
+                        sidecarId: createdId,
+                        action: .setProject,
+                        fields: ["projectId": .string(resolvedLocalProjectId)],
+                        relayUuid: relayUuid
                     )
                 }
+                if allProjects {
+                    return try await sidecarActionFailure(
+                        sidecarId: createdId,
+                        action: .setAllProjects,
+                        fields: ["allProjects": .bool(true)],
+                        relayUuid: relayUuid
+                    )
+                }
+                return Self.namesLocalProject(projectSlug) ? Self.projectNotFound(projectSlug) : nil
             }()
-            async let enableTask: Void = {
-                guard needsEnable else { return }
-                _ = try? await callUnaryJSON(
-                    method: "ManageSidecar",
-                    body: [
-                        "sidecarId": .string(createdId),
-                        "action": .string(SidecarManageAction.enable.rawValue)
-                    ],
-                    instanceUuidOverride: relayUuid,
-                    timeoutInterval: 10.0
-                )
-            }()
-            _ = await (projectBindTask, enableTask)
+            async let enableTask: Error? = needsEnable
+                ? sidecarActionFailure(sidecarId: createdId, action: .enable, relayUuid: relayUuid)
+                : nil
+            let (projectFailure, enableFailure) = try await (projectTask, enableTask)
 
+            // The item says what really became of the automation, not what was asked for.
+            let isEnabled = enableImmediately && enableFailure == nil
+            let hasProject = projectFailure == nil
             let humanSched = AutomationScheduleCodec.humanReadableSchedule(from: cronExpression)
             let modelBadge = AutomationScheduleCodec.formatModelBadge(modelArg ?? "Flash")
             let slugLabel = projectSlug.isEmpty ? (allProjects ? "All projects" : "This Computer") : projectSlug
+            let shownProject = hasProject ? slugLabel : "This Computer"
             return AutomationItem(
                 id: createdId,
                 title: displayName,
-                projectSlug: slugLabel,
-                scheduleSummary: "\(slugLabel) · \(humanSched) · \(modelBadge)",
-                section: enableImmediately ? .scheduled : .paused,
-                nextRunText: enableImmediately ? AutomationScheduleCodec.nextFireDescription(from: cronExpression) : "Paused",
-                lastRunText: enableImmediately ? "Created just now" : "Paused · New",
+                projectSlug: shownProject,
+                scheduleSummary: "\(shownProject) · \(humanSched) · \(modelBadge)",
+                section: isEnabled ? .scheduled : .paused,
+                nextRunText: isEnabled ? AutomationScheduleCodec.nextFireDescription(from: cronExpression) : "Paused",
+                lastRunText: isEnabled ? "Created just now" : "Paused · New",
                 needsReview: false,
                 isRunningNow: false,
                 descriptionText: description,
                 prompt: prompt,
                 cronExpression: cronExpression,
-                projectId: resolvedLocalProjectId,
-                allProjects: resolvedLocalProjectId == nil && allProjects,
+                projectId: hasProject ? resolvedLocalProjectId : nil,
+                allProjects: resolvedLocalProjectId == nil && allProjects && hasProject,
                 modelLabel: modelBadge,
-                isEnabled: enableImmediately,
+                isEnabled: isEnabled,
                 isScheduleBuiltin: true,
-                originInstanceUuid: relayUuid ?? resolvedInstanceUuid
+                originInstanceUuid: relayUuid ?? resolvedInstanceUuid,
+                modelArg: modelArg,
+                setupIssue: Self.automationSetupIssue(
+                    automationId: createdId,
+                    title: displayName,
+                    projectSlug: slugLabel,
+                    projectFailure: projectFailure,
+                    enableFailure: enableFailure
+                )
             )
         } catch {
             if channel == .directHost && Self.isMethodUnimplementedError(error) {
@@ -2340,6 +2424,7 @@ extension AntigravityRPCClient {
         projectSlug: String,
         projectId: String? = nil,
         allProjects: Bool = false,
+        movesProject: Bool = false,
         modelArg: String? = nil,
         description: String = "",
         instanceUuidOverride: String? = nil
@@ -2421,6 +2506,10 @@ extension AntigravityRPCClient {
             allProjects: allProjects,
             instanceUuidOverride: relayUuid
         )
+        // Looked up first: when the project is gone, nothing is saved.
+        if movesProject, resolvedLocalProjectId == nil, !allProjects {
+            throw Self.projectNotFound(projectSlug)
+        }
 
         let body = Self.buildManageSidecarConfigBody(
             sidecarId: automationId,
@@ -2439,29 +2528,22 @@ extension AntigravityRPCClient {
             instanceUuidOverride: relayUuid,
             timeoutInterval: 15.0
         )
-        if let pid = resolvedLocalProjectId, !pid.isEmpty {
-            _ = try? await callUnaryJSON(
-                method: "ManageSidecar",
-                body: [
-                    "sidecarId": .string(automationId),
-                    "action": .string(SidecarManageAction.setProject.rawValue),
-                    "projectId": .string(pid)
-                ],
-                instanceUuidOverride: relayUuid,
-                timeoutInterval: 10.0
-            )
-        } else if allProjects {
-            _ = try? await callUnaryJSON(
-                method: "ManageSidecar",
-                body: [
-                    "sidecarId": .string(automationId),
-                    "action": .string(SidecarManageAction.setAllProjects.rawValue),
-                    "allProjects": .bool(true)
-                ],
-                instanceUuidOverride: relayUuid,
-                timeoutInterval: 10.0
-            )
+        guard movesProject else { return }
+        // `UPDATE` leaves the project alone, so moving a local automation is a request of its own.
+        var moveBody: [String: JSONValue] = ["sidecarId": .string(automationId)]
+        if let resolvedLocalProjectId {
+            moveBody["action"] = .string(SidecarManageAction.setProject.rawValue)
+            moveBody["projectId"] = .string(resolvedLocalProjectId)
+        } else {
+            moveBody["action"] = .string(SidecarManageAction.setAllProjects.rawValue)
+            moveBody["allProjects"] = .bool(true)
         }
+        _ = try await callUnaryJSON(
+            method: "ManageSidecar",
+            body: moveBody,
+            instanceUuidOverride: relayUuid,
+            timeoutInterval: 10.0
+        )
     }
 
     public func triggerAutomationNow(

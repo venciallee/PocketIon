@@ -61,6 +61,8 @@ ANDROID_GRADLE_TASKS = [
 PY_COMPILE_FILES = [
     "scripts/verify.py",
     "scripts/release_version.py",
+    "scripts/render-ue-spec.py",
+    "scripts/macos_queue.py",
     "scripts/sync-antigravity-docs.py",
     "scripts/sync-upstream-rpc-catalog.py",
     "scripts/run-doc-sync-agent.py",
@@ -73,6 +75,7 @@ PY_COMPILE_FILES = [
     "verification/verify-v233-capabilities.py",
     "verification/verify_compat_guardrails.py",
     "verification/verify_ui_perf_guardrails.py",
+    "verification/verify_ui_standard.py",
     "verification/verify_no_prod_mock_leak.py",
     "verification/verify_advisory_hygiene.py",
     "verification/verify_doc_hygiene.py",
@@ -399,6 +402,23 @@ def run_spec_gate(args: argparse.Namespace) -> GateResult:
                 tail_log=filter_noise_lines(up_out)[-args.tail_lines :],
             )
 
+    ui_standard_path = VERIFICATION_DIR / "verify_ui_standard.py"
+    for script, flags, problem in (
+        (SCRIPTS_DIR / "render-ue-spec.py", ["--check"], "Files made from specs/ue/ue-spec.json don't match it: run render-ue-spec.py"),
+        (ui_standard_path, ["--self-test"], "verify_ui_standard.py --self-test failed"),
+        (ui_standard_path, [], "Design standard check failed (see docs/ue/STANDARD.md)"),
+    ):
+        us_rc, us_out = run_subprocess([sys.executable, str(script), *flags])
+        if us_rc != 0:
+            return GateResult(
+                name="spec",
+                status="failed",
+                duration_ms=int((time.monotonic() - t0) * 1000),
+                command=" ".join(["python3", script.relative_to(REPO_ROOT).as_posix(), *flags]),
+                summary=problem,
+                tail_log=filter_noise_lines(us_out)[-args.tail_lines :],
+            )
+
     no_mock_leak_path = VERIFICATION_DIR / "verify_no_prod_mock_leak.py"
     if no_mock_leak_path.exists():
         nml_st_rc, nml_st_out = run_subprocess([sys.executable, str(no_mock_leak_path), "--self-test"])
@@ -469,6 +489,32 @@ def run_spec_gate(args: argparse.Namespace) -> GateResult:
                 command="python3 scripts/xcode_cloud.py --self-test",
                 summary="xcode_cloud.py --self-test failed",
                 tail_log=filter_noise_lines(xc_out)[-args.tail_lines :],
+            )
+
+    macos_queue_path = SCRIPTS_DIR / "macos_queue.py"
+    if macos_queue_path.exists():
+        mq_rc, mq_out = run_subprocess([sys.executable, str(macos_queue_path), "--self-test"])
+        if mq_rc != 0:
+            return GateResult(
+                name="spec",
+                status="failed",
+                duration_ms=int((time.monotonic() - t0) * 1000),
+                command="python3 scripts/macos_queue.py --self-test",
+                summary="macos_queue.py --self-test failed",
+                tail_log=filter_noise_lines(mq_out)[-args.tail_lines :],
+            )
+
+    watch_runner_path = VERIFICATION_DIR / "watchos-simulator-runner.py"
+    if watch_runner_path.exists():
+        wr_rc, wr_out = run_subprocess([sys.executable, str(watch_runner_path), "--self-test"])
+        if wr_rc != 0:
+            return GateResult(
+                name="spec",
+                status="failed",
+                duration_ms=int((time.monotonic() - t0) * 1000),
+                command="python3 verification/watchos-simulator-runner.py --self-test",
+                summary="watchos-simulator-runner.py --self-test failed",
+                tail_log=filter_noise_lines(wr_out)[-args.tail_lines :],
             )
 
     ai_doc_review_path = SCRIPTS_DIR / "ai_doc_review.py"

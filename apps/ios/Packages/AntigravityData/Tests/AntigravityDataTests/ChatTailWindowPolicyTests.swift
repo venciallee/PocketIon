@@ -306,7 +306,7 @@ struct ChatTailWindowPolicyTests {
         store.toggleEvidenceGroupExpanded(groupId: "g-1")
         #expect(store.timelineInteractionRevision == initial + 2)
 
-        store.toggleStepPlanExpanded(groupId: "g-1")
+        store.revealEarlierEvidenceSteps(groupId: "g-1")
         #expect(store.timelineInteractionRevision == initial + 3)
 
         store.toggleTerminalOutputExpanded(stepId: "s-1")

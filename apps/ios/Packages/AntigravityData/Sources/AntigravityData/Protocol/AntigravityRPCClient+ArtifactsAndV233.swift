@@ -118,19 +118,44 @@ extension AntigravityRPCClient {
         )
     }
 
+    /// One way to a file: nil if it failed, so the next one is tried. Being called off ends all of them.
+    private func askForFile(
+        method: String,
+        body: [String: JSONValue],
+        instanceUuidOverride: String? = nil,
+        timeoutInterval: TimeInterval,
+        signIn: inout EmbedSignInEvidence
+    ) async throws -> [String: JSONValue]? {
+        do {
+            let res = try await callUnaryJSON(
+                method: method,
+                body: body,
+                instanceUuidOverride: instanceUuidOverride,
+                timeoutInterval: timeoutInterval
+            )
+            signIn.accepted()
+            return res
+        } catch {
+            try Task.checkCancellation()
+            signIn.failed(error)
+            return nil
+        }
+    }
+
     private func readDesktopFileViaReadFileRPC(
         fileUri: String,
         cascadeId: String,
         maxBytes: Int,
         instanceUuidOverride: String?,
-        startOffset: Int64 = 0
-    ) async -> ReadFileChunkResult? {
+        startOffset: Int64 = 0,
+        signIn: inout EmbedSignInEvidence
+    ) async throws -> ReadFileChunkResult? {
         var accumulated = Data()
         let baseOffset = max(0, startOffset)
         var offset: Int64 = baseOffset
         var lastTruncated = false
         for _ in 0..<16 {
-            if Task.isCancelled { return nil }
+            try Task.checkCancellation()
             var body: [String: JSONValue] = [
                 "uri": .string(fileUri),
                 "userInitiated": .bool(true)
@@ -141,11 +166,12 @@ extension AntigravityRPCClient {
             if offset > 0 {
                 body["offset"] = .int(Int(offset))
             }
-            guard let res = try? await callUnaryJSON(
+            guard let res = try await askForFile(
                 method: "ReadFile",
                 body: body,
                 instanceUuidOverride: instanceUuidOverride,
-                timeoutInterval: 15.0
+                timeoutInterval: 15.0,
+                signIn: &signIn
             ) else {
                 break
             }
@@ -180,8 +206,9 @@ extension AntigravityRPCClient {
         fileUri: String,
         cascadeId: String,
         maxBytes: Int,
-        startOffset: Int64 = 0
-    ) async -> ReadFileChunkResult? {
+        startOffset: Int64 = 0,
+        signIn: inout EmbedSignInEvidence
+    ) async throws -> ReadFileChunkResult? {
         guard channel == .cloudRelay, !directOnePlatformCloudUnsupported else { return nil }
         let trimmedCid = cascadeId.trimmingCharacters(in: .whitespacesAndNewlines)
         let candidates = trimmedCid.isEmpty ? [""] : buildDirectCloudConversationCandidates(for: trimmedCid)
@@ -194,7 +221,7 @@ extension AntigravityRPCClient {
             var foundMatch = false
             var lastTruncated = false
             for _ in 0..<16 {
-                if Task.isCancelled { return nil }
+                try Task.checkCancellation()
                 let reqBytes = DirectOnePlatformCodec.encodeReadFileRequest(
                     uri: fileUri,
                     conversationId: candidate,
@@ -207,8 +234,10 @@ extension AntigravityRPCClient {
                     timeoutInterval: 15.0,
                     allowNotFoundOn400: true
                 ) else {
+                    try Task.checkCancellation()
                     break
                 }
+                signIn.answeredByCloud(res)
                 switch res {
                 case .ok(let data):
                     foundMatch = true
@@ -259,13 +288,16 @@ extension AntigravityRPCClient {
     /// through upstream `ReadFile` (Desktop `LanguageServerService` & Cloud Direct
     /// `JetskiRemoteAgentProxyService`), Companion Bridge `ReadArtifactFile`, `GetArtifactSnapshots`,
     /// or legacy `GetRevisionArtifact` across both Direct LAN and Cloud Relay channels.
+    ///
+    /// Returns nil if none of them has it. Throws `AntigravityRPCError.unauthorized` if none has it because the
+    /// sign-in was refused.
     public func fetchRemoteArtifactResource(
         uri: String,
         cascadeId: String,
         instanceUuidOverride: String? = nil,
         startOffset: Int64 = 0,
         maxBytesOverride: Int? = nil
-    ) async -> ResolvedEmbedResource? {
+    ) async throws -> ResolvedEmbedResource? {
         let normalizedTarget = ResolvedEmbedResource.normalizePath(uri)
         let targetBaseName = (normalizedTarget as NSString).lastPathComponent.lowercased()
         guard !normalizedTarget.isEmpty else { return nil }
@@ -276,16 +308,18 @@ extension AntigravityRPCClient {
         let isKnownCloud = channel == .cloudRelay
             && !cascadeId.isEmpty
             && isKnownCloudCascade(cascadeId, isCloudHint: false)
+        var signIn = EmbedSignInEvidence()
 
         // 1. Direct Cloud OnePlatform `JetskiRemoteAgentProxyService/ReadFile` for known Cloud conversations
         var triedDirectCloud = false
         if isKnownCloud {
             triedDirectCloud = true
-            if let chunk = await readDirectCloudFileViaOnePlatform(
+            if let chunk = try await readDirectCloudFileViaOnePlatform(
                 fileUri: fileUri,
                 cascadeId: cascadeId,
                 maxBytes: maxBytes,
-                startOffset: safeOffset
+                startOffset: safeOffset,
+                signIn: &signIn
             ) {
                 return Self.buildResolvedEmbedResource(
                     uri: uri,
@@ -300,12 +334,13 @@ extension AntigravityRPCClient {
         }
 
         // 2. Upstream `LanguageServerService/ReadFile` (works over Direct LAN & Official Cloud Relay!)
-        if let chunk = await readDesktopFileViaReadFileRPC(
+        if let chunk = try await readDesktopFileViaReadFileRPC(
             fileUri: fileUri,
             cascadeId: cascadeId,
             maxBytes: maxBytes,
             instanceUuidOverride: instanceUuidOverride,
-            startOffset: safeOffset
+            startOffset: safeOffset,
+            signIn: &signIn
         ) {
             return Self.buildResolvedEmbedResource(
                 uri: uri,
@@ -322,11 +357,12 @@ extension AntigravityRPCClient {
         // that would duplicate the start of the file.
         if safeOffset > 0 {
             if channel == .cloudRelay && !triedDirectCloud && !cascadeId.isEmpty {
-                if let chunk = await readDirectCloudFileViaOnePlatform(
+                if let chunk = try await readDirectCloudFileViaOnePlatform(
                     fileUri: fileUri,
                     cascadeId: cascadeId,
                     maxBytes: maxBytes,
-                    startOffset: safeOffset
+                    startOffset: safeOffset,
+                    signIn: &signIn
                 ) {
                     return Self.buildResolvedEmbedResource(
                         uri: uri,
@@ -339,19 +375,21 @@ extension AntigravityRPCClient {
                     )
                 }
             }
+            try signIn.throwIfExpired()
             return nil
         }
 
         // 3. Companion Bridge / Direct LAN `ReadArtifactFile` fallback (older bridge versions)
         if channel == .directHost {
-            if let res = try? await callUnaryJSON(
+            if let res = try await askForFile(
                 method: "ReadArtifactFile",
                 body: [
                     "uri": .string(fileUri),
                     "path": .string(normalizedTarget),
                     "cascadeId": .string(cascadeId)
                 ],
-                timeoutInterval: 8.0
+                timeoutInterval: 8.0,
+                signIn: &signIn
             ), res["ok"]?.boolValue != false,
                let rawContent = res["content"]?.stringValue,
                !rawContent.isEmpty {
@@ -379,8 +417,15 @@ extension AntigravityRPCClient {
         }
 
         // 4. Upstream `LanguageServerService/GetArtifactSnapshots` (works over Direct LAN & Official Cloud Relay!)
-        if !cascadeId.isEmpty,
-           let snapshots = try? await getArtifactSnapshots(cascadeId: cascadeId, instanceUuidOverride: instanceUuidOverride) {
+        if !cascadeId.isEmpty {
+            var snapshots: [ArtifactSnapshot] = []
+            do {
+                snapshots = try await getArtifactSnapshots(cascadeId: cascadeId, instanceUuidOverride: instanceUuidOverride)
+                signIn.accepted()
+            } catch {
+                try Task.checkCancellation()
+                signIn.failed(error)
+            }
             if let matched = snapshots.first(where: { snap in
                 let snapNorm = ResolvedEmbedResource.normalizePath(snap.artifactPath)
                 if snapNorm == normalizedTarget { return true }
@@ -402,11 +447,12 @@ extension AntigravityRPCClient {
 
         // 5. Fallback Direct Cloud `ReadFile` if conversation may be hosted in Cloud Relay
         if channel == .cloudRelay && !triedDirectCloud && !cascadeId.isEmpty {
-            if let chunk = await readDirectCloudFileViaOnePlatform(
+            if let chunk = try await readDirectCloudFileViaOnePlatform(
                 fileUri: fileUri,
                 cascadeId: cascadeId,
                 maxBytes: maxBytes,
-                startOffset: safeOffset
+                startOffset: safeOffset,
+                signIn: &signIn
             ) {
                 return Self.buildResolvedEmbedResource(
                     uri: uri,
@@ -427,11 +473,12 @@ extension AntigravityRPCClient {
                 ["trajectoryId": .string(cascadeId), "fileUri": .string(fileUri)]
             ]
             for reqBody in revBodies {
-                if let res = try? await callUnaryJSON(
+                if let res = try await askForFile(
                     method: "GetRevisionArtifact",
                     body: reqBody,
                     instanceUuidOverride: instanceUuidOverride,
-                    timeoutInterval: 6.0
+                    timeoutInterval: 6.0,
+                    signIn: &signIn
                 ) {
                     let content = res["content"]?.stringValue
                         ?? res["artifact"]?.objectValue?["content"]?.stringValue
@@ -450,6 +497,7 @@ extension AntigravityRPCClient {
             }
         }
 
+        try signIn.throwIfExpired()
         return nil
     }
 

@@ -218,7 +218,7 @@ board('v2-motion-voice', '07', 'Voice input',
 # ================================================================= 08 Model switch
 def model_rows(sel, w=150, tick=True, mid=False):
     out = ''
-    names = ['Neon', 'Flash', 'Sonnet', 'GPT']
+    names = ['Pro', 'Flash', 'Mid', 'Open']
     y = 40
     for i, n in enumerate(names):
         if i == sel:
@@ -233,9 +233,9 @@ def model_rows(sel, w=150, tick=True, mid=False):
 board('v2-motion-model', '08', 'Model switch',
       'The selected card is one object that moves: it leaves the old row, lands on the tapped one and grows its effort control there. Rows around it make room on the same spring.',
       f'<span style="position: absolute; left: 6px; right: 6px; top: 60px; bottom: 6px; border-radius: 30px; background: rgba(30,31,34,0.94); border: 1px solid rgba(255,255,255,0.14)">{R(18, 16, 70, 10, 5, "#3A3B3F")}{"".join(R(14, 46 + i * 62, 180, 52, 16, "#18191B", inner=R(14, 20, 70 + i * 6, 8, 4, "#6A6C72")) for i in range(4))}<span class="m8-sel" style="position: absolute; left: 14px; width: 180px; height: 52px; border-radius: 16px; background: #232427; border: 1px solid rgba(255,255,255,0.2)">{R(14, 14, 80, 9, 5, "#E8EAEE")}<span style="position: absolute; right: 12px; top: 12px">{ic("check", 14, INK, 3)}</span>{R(12, 30, 150, 14, 7, "rgba(0,0,0,0.35)", inner=R(54, 2, 44, 10, 5, "#F4F5F6"))}</span></span>',
-      [mphone(model_rows(0), label='Neon selected', ms='0'), mphone(model_rows(0, mid=True, tick=False), label='Card lifts, check out', ms='0–90'), mphone(model_rows(1, mid=True, tick=False), label='Moves to Flash', ms='90–350'), mphone(model_rows(1), label='Effort grows · check', ms='350–520')],
+      [mphone(model_rows(0), label='Pro selected', ms='0'), mphone(model_rows(0, mid=True, tick=False), label='Card lifts, check out', ms='0–90'), mphone(model_rows(1, mid=True, tick=False), label='Moves to Flash', ms='90–350'), mphone(model_rows(1), label='Effort grows · check', ms='350–520')],
       [('Press scale .98', 0, 90, IOS_C, 'ease-out 90'), ('Old check fade', 0, 90, '#55575C', 'ease-in 90'), ('Card frame move', 90, 260, IOS_C, 'spring .35 / .86'), ('Rows reflow', 90, 260, '#55575C', 'same spring'), ('Effort seg grow', 300, 180, IOS_C, 'spring .3 / .9'), ('Check draw', 350, 170, INK, 'stroke 170'), ('Haptic', 350, 20, AM, '.selection')], 600,
-      [('Selected card', 'matchedGeometryEffect id “selected”; frame from old row to new row', 'spring .35 / .86'), ('Effort control', 'segmented Low · Medium · High · Extra High grows in; thumb on model default', 'spring .30 / .9'), ('Check', 'trim 0 → 1 on the new card', '170 ease-out'), ('Composer chip', '“Gemini 4 Neon · High” → “Claude Opus 5.5 · Medium”; chip width follows the label', 'numericText / 150 fade'), ('Quota tiles', 'bars animate to the new model’s quota', '300 ease-out')],
+      [('Selected card', 'matchedGeometryEffect id “selected”; frame from old row to new row', 'spring .35 / .86'), ('Effort control', 'segmented Low · Medium · High · Extra High grows in; thumb on model default', 'spring .30 / .9'), ('Check', 'trim 0 → 1 on the new card', '170 ease-out'), ('Composer chip', '“Quill 4 Pro · High” → “Marble 5 Large · Medium”; chip width follows the label', 'numericText / 150 fade'), ('Quota tiles', 'bars animate to the new model’s quota', '300 ease-out')],
       [('iOS 26', IOS_C, 'One matchedGeometryEffect inside the sheet; contentTransition(.numericText()) for the row value; sensoryFeedback(.selection).'), ('Android 16', AND_C, 'SharedTransitionLayout + Modifier.sharedBounds for the card; segmented button thumb uses spring(stiffness = Medium).'), ('Reduce motion', RM_C, 'Selection highlight cross-fades in place (150ms); effort control appears without growing.')],
       css='.m8-sel{top:108px;height:52px;animation: m8 3.6s cubic-bezier(.3,1,.4,1) infinite}@keyframes m8{0%,20%{top:46px;height:52px}45%,75%{top:108px;height:52px}90%,100%{top:46px;height:52px}}')
 

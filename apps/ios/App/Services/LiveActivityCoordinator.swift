@@ -27,7 +27,10 @@ import BackgroundTasks
 ///   until a new ask, new run, or newly unread/failed conversation arrives.
 /// - `NextConversationIntent` flips immediately from `LiveQueueSnapshotStore` with zero network wait.
 /// - `MarkReadIntent` shows `"✓ Read"` immediately, dispatches `store.markRead(..., emitErrors: false)`
-///   in the background, then advances to the next card after `0.8s` (or ends `.immediate` after `3.0s` if last).
+///   in the background, then advances to the next card (or ends `.immediate` if it was the last one) after
+///   the short pauses in `LiveQueueActivityPolicy`.
+/// - `Allow` / `Deny` say "Allowing…" / "Denying…" at once, and "Allowed" / "Denied" only after the computer
+///   has confirmed; the record in `decisions` keeps a refresh in between from bringing the buttons back.
 /// - Every non-`Next` intent validates against `LiveActionGuard` (0.7 s late-tap + ask-still-waiting).
 @MainActor
 public final class LiveActivityCoordinator {
@@ -35,8 +38,6 @@ public final class LiveActivityCoordinator {
 
     /// Freshness horizon while live background updates are actively running (refreshed every 6-10s).
     private static let activeLiveStaleInterval: TimeInterval = 45
-    /// Board 156: Allowed state shows emerald checkmark then collapses after 4s.
-    private static let allowedCollapseDelaySeconds: TimeInterval = 4.0
     /// Board 143: Budget-friendly widget timeline reload throttle (<= 1 per minute).
     private static let widgetReloadMinIntervalSeconds: TimeInterval = 60.0
 
@@ -58,6 +59,18 @@ public final class LiveActivityCoordinator {
     private var programmaticallyEndedActivityIds: Set<String> = []
     private var observedActivityIds: Set<String> = []
     private var activityObservationTasks: [String: Task<Void, Never>] = [:]
+    private struct Broadcast {
+        let state: AntigravityActivityAttributes.ContentState
+        let staleDate: Date?
+    }
+
+    /// What each Live Activity was last told to show, so that an update that looks the same can be skipped.
+    /// Every update has to be noted here, or the next poll may take the card for up to date.
+    private var lastBroadcasts: [String: Broadcast] = [:]
+
+    /// The last tap on Allow, Deny or Stop, by conversation, from the tap until its outcome has been shown.
+    /// Every card that is built reads it, so a refresh in between cannot wipe the text or bring the buttons back.
+    private var decisions: [String: LiveCardDecision] = [:]
 
     private var lastActivityOpTask: Task<Void, Never>? = nil
     private var backgroundSyncTask: Task<Void, Never>? = nil
@@ -97,6 +110,7 @@ public final class LiveActivityCoordinator {
             markReadTransitionTask?.cancel()
             markReadTransitionTask = nil
             lastAlertedWaitingKey = nil
+            decisions = decisions.filter { $0.value.isSending }
             cancelScheduledExpiryRefreshTask()
             endAllActivities(preserveRunStartTimes: true)
             refreshRunStartTimes(from: store)
@@ -185,7 +199,7 @@ public final class LiveActivityCoordinator {
                     break
                 }
                 self.sync(with: store)
-                WatchConnectivityBridge.shared.sync(with: store, immediate: true)
+                WatchConnectivityBridge.shared.sync(with: store, immediate: false)
                 if !self.hasActiveLiveTasks(in: store) {
                     break
                 }
@@ -214,6 +228,9 @@ public final class LiveActivityCoordinator {
         isBackgroundLiveSyncActive = false
         let suspendCallback = backgroundSuspendCallback
         backgroundSuspendCallback = nil
+        if allowWhenForeground || !isAppInForeground {
+            WatchConnectivityBridge.shared.flushHeldBackPush()
+        }
 
         if invokeSuspend && (allowWhenForeground || !isAppInForeground) {
             if let suspendCallback {
@@ -364,9 +381,6 @@ public final class LiveActivityCoordinator {
         from queue: LiveQueueState,
         store: AntigravitySessionStore?,
         now: Date = Date(),
-        actionFeedback: String? = nil,
-        actionFeedbackIsError: Bool? = nil,
-        isJustAllowed: Bool? = nil,
         isJustRead: Bool? = nil,
         justReadRowIds: Set<String> = []
     ) -> AntigravityActivityAttributes.ContentState? {
@@ -505,6 +519,7 @@ public final class LiveActivityCoordinator {
                     totalSteps: itemProgress.total,
                     isCloud: item.isCloud,
                     hostName: itemHost,
+                    startedAt: item.group == .running ? runStartTimes[item.cascadeId] : nil,
                     finishedAt: finishedAt,
                     isJustRead: rowJustRead ? true : nil,
                     shownAt: queue.shownAt ?? now
@@ -522,6 +537,9 @@ public final class LiveActivityCoordinator {
             activeToolAction: activeToolActionText,
             pendingApprovalCommand: (hasPendingCommand && showCommandInIsland) ? pendingCmd : nil,
             pendingApprovalStepIndex: (isWaiting && !isQuestionOnly) ? (pendingWaiting?.stepIndex ?? focusItem.pendingApprovalStepIndex) : nil,
+            pendingApprovalRequestId: (isWaiting && !isQuestionOnly)
+                ? pendingWaiting.map { ApprovalRequestReference(step: $0).encoded }
+                : nil,
             elapsedSeconds: elapsedSeconds,
             additions: focusSummary?.totalAdditions ?? 0,
             deletions: focusSummary?.totalDeletions ?? 0,
@@ -531,13 +549,10 @@ public final class LiveActivityCoordinator {
             startedAt: startTime,
             focusTitle: focusItem.title,
             focusCascadeId: focusItem.cascadeId,
-            actionFeedback: actionFeedback,
-            actionFeedbackIsError: actionFeedbackIsError,
             preferredLanguageCode: appLanguageTag,
             topAgents: topAgents,
             showCommandInDynamicIsland: showCommandInIsland,
             hasPendingCommandApproval: hasPendingCommand,
-            isJustAllowed: isJustAllowed,
             focusWorkspaceName: focusWorkspace,
             focusHostName: focusHost,
             focusIndex: queue.focusIndex ?? 0,
@@ -553,7 +568,8 @@ public final class LiveActivityCoordinator {
             activeToolActionIsMonospaced: runningLine?.isMonospaced
         )
 
-        return rawState.trimmedForActivityKitPayload()
+        let decidedState = decisions[focusItem.cascadeId]?.applied(to: rawState, isChinese: isZh, now: now) ?? rawState
+        return decidedState.trimmedForActivityKitPayload()
     }
 
     private func resolveRunningLine(
@@ -715,6 +731,7 @@ public final class LiveActivityCoordinator {
         }
 
         let staleDate = computeStaleDate(
+            showing: contentState,
             queue: updatedQueue,
             store: store,
             now: now
@@ -738,6 +755,21 @@ public final class LiveActivityCoordinator {
             }
             let titleForAlert = alertTitle
             let bodyForAlert = alertBody
+            let hasAlert = (titleForAlert != nil && bodyForAlert != nil)
+            let previous = lastBroadcasts[existingId]
+                ?? Broadcast(state: existing.content.state, staleDate: existing.content.staleDate)
+            let isSemanticallyUnchanged = previous.state.semanticBroadcastEquals(contentState)
+            let staleHorizonStillFresh: Bool = {
+                guard let previousStaleDate = previous.staleDate else { return false }
+                if previousStaleDate <= now && staleDate <= now { return true }
+                if previousStaleDate.timeIntervalSince(now) > 60 && staleDate.timeIntervalSince(now) > 60 { return true }
+                return previousStaleDate.timeIntervalSince(now) > 20.0
+            }()
+            if !hasAlert && isSemanticallyUnchanged && staleHorizonStillFresh {
+                activeCascadeId = focusItem.cascadeId
+                return
+            }
+            lastBroadcasts[existingId] = Broadcast(state: contentState, staleDate: staleDate)
             enqueueActivityOperation {
                 await Self.updateActivity(
                     activityId: existingId,
@@ -768,6 +800,7 @@ public final class LiveActivityCoordinator {
                 ),
                 pushType: nil
             )
+            lastBroadcasts[created.id] = Broadcast(state: contentState, staleDate: staleDate)
             observeActivityDismissalIfNeeded(created)
             activeCascadeId = focusItem.cascadeId
         } catch {
@@ -779,6 +812,7 @@ public final class LiveActivityCoordinator {
     }
 
     private func computeStaleDate(
+        showing card: AntigravityActivityAttributes.ContentState,
         queue: LiveQueueState,
         store: AntigravitySessionStore?,
         now: Date
@@ -787,7 +821,8 @@ public final class LiveActivityCoordinator {
             // Unread/failed cards are never stale; set staleDate far enough out (24h).
             return now.addingTimeInterval(24 * 3600)
         }
-        if let store, store.isNetworkingSuspended && !isBackgroundLiveSyncActive {
+        // "Not live" would hide how the tap went, so a card that shows it stays fresh for its usual time.
+        if let store, store.isNetworkingSuspended && !isBackgroundLiveSyncActive, card.tapStatus(isChinese: false) == nil {
             return now
         }
         return now.addingTimeInterval(Self.activeLiveStaleInterval)
@@ -804,6 +839,7 @@ public final class LiveActivityCoordinator {
                 if state == .dismissed || state == .ended {
                     self.observedActivityIds.remove(activityId)
                     self.activityObservationTasks.removeValue(forKey: activityId)
+                    self.lastBroadcasts[activityId] = nil
                     let wasProgrammatic = self.programmaticallyEndedActivityIds.remove(activityId) != nil
                     if !wasProgrammatic && !self.isAppInForeground {
                         let currentQueue = LiveQueueSnapshotStore.load() ?? self.lastQueueState
@@ -837,6 +873,7 @@ public final class LiveActivityCoordinator {
         if !preserveRunStartTimes {
             runStartTimes.removeAll()
         }
+        lastBroadcasts.removeAll()
         activeCascadeId = nil
     }
 
@@ -873,7 +910,8 @@ public final class LiveActivityCoordinator {
         if let target = activeActivities.first,
            let nextState = buildContentState(from: advanced, store: attachedStore, now: now) {
             observeActivityDismissalIfNeeded(target)
-            let staleDate = computeStaleDate(queue: advanced, store: attachedStore, now: now)
+            let staleDate = computeStaleDate(showing: nextState, queue: advanced, store: attachedStore, now: now)
+            lastBroadcasts[target.id] = Broadcast(state: nextState, staleDate: staleDate)
             await Self.updateActivity(
                 activityId: target.id,
                 contentState: nextState,
@@ -900,7 +938,7 @@ public final class LiveActivityCoordinator {
     /// 2. Immediately shows `"✓ Read"` on the Live Activity.
     /// 3. Dispatches `store.markRead(cascadeId, emitErrors: false)` in the background and removes
     ///    the conversation from `LiveQueueSnapshotStore`.
-    /// 4. After `0.8s`, advances to the next card; or if it was the last item, after `3.0s`, ends `.immediate`.
+    /// 4. After a short pause (`LiveQueueActivityPolicy`), advances to the next card, or ends `.immediate` after the last one.
     public func performMarkReadIntent(
         cascadeId: String,
         shownAtEpochMs: Int64?
@@ -966,7 +1004,7 @@ public final class LiveActivityCoordinator {
             }
         }
 
-        // 3. Immediately show `"✓ Read"` on the Live Activity, then await the cancelable 0.8s/3.0s transition
+        // 3. Immediately show `"✓ Read"` on the Live Activity, then await the cancelable transition
         //    so iOS does not suspend a cold-started process before the next-card switch or .immediate end completes.
         #if canImport(ActivityKit) && os(iOS)
         markReadTransitionTask?.cancel()
@@ -999,10 +1037,15 @@ public final class LiveActivityCoordinator {
                 }
             }()
             if let immediateState {
+                // An answer that is still on its way must not say so for a whole day if iOS stops the app now.
+                let immediateStaleDate = now.addingTimeInterval(
+                    immediateState.processingAction == nil ? 24 * 3600 : Self.activeLiveStaleInterval
+                )
+                lastBroadcasts[target.id] = Broadcast(state: immediateState, staleDate: immediateStaleDate)
                 await Self.updateActivity(
                     activityId: target.id,
                     contentState: immediateState,
-                    staleDate: now.addingTimeInterval(24 * 3600),
+                    staleDate: immediateStaleDate,
                     alertTitle: nil,
                     alertBody: nil
                 )
@@ -1014,13 +1057,14 @@ public final class LiveActivityCoordinator {
                 ? LiveQueueActivityPolicy.markReadLastItemEndDelay
                 : LiveQueueActivityPolicy.markReadNextCardDelay
 
-            // Schedule 0.8s advance to next card or 3.0s immediate end if last item; cancelable by Next/MarkRead.
+            // Advance to the next card, or end after the last one; cancelable by Next/MarkRead.
             let task = Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(transitionDelay))
                 guard let self, !Task.isCancelled, !self.isAppInForeground else { return }
                 let latestQueue = LiveQueueSnapshotStore.load() ?? self.lastQueueState
                 if latestQueue.isEmpty {
                     self.programmaticallyEndedActivityIds.insert(targetId)
+                    self.lastBroadcasts[targetId] = nil
                     self.cancelScheduledExpiryRefreshTask()
                     self.enqueueActivityOperation {
                         await Self.endActivities(ids: [targetId])
@@ -1033,10 +1077,12 @@ public final class LiveActivityCoordinator {
                     now: Date()
                 ) {
                     let staleDate = self.computeStaleDate(
+                        showing: settledState,
                         queue: latestQueue,
                         store: self.attachedStore,
                         now: Date()
                     )
+                    self.lastBroadcasts[targetId] = Broadcast(state: settledState, staleDate: staleDate)
                     self.enqueueActivityOperation {
                         await Self.updateActivity(
                             activityId: targetId,
@@ -1085,11 +1131,21 @@ public final class LiveActivityCoordinator {
     public func performIntentAction(
         cascadeId: String,
         stepIndex: Int?,
+        requestId: String? = nil,
         shownAtEpochMs: Int64? = nil,
         action: AntigravityActivityAttributes.UserActionKind
     ) async {
         let trimmedCascadeId = cascadeId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedCascadeId.isEmpty else { return }
+        // The first tap on this request is still on its way; the card already says so.
+        let earlier = decisions[trimmedCascadeId]
+        guard earlier?.blocksTap(stepIndex: stepIndex, requestId: requestId) != true else { return }
+        let decision = LiveCardDecision(
+            cascadeId: trimmedCascadeId,
+            stepIndex: stepIndex,
+            requestId: requestId,
+            action: action
+        )
         let now = Date()
 
         let currentQueue = LiveQueueSnapshotStore.load() ?? lastQueueState
@@ -1120,7 +1176,16 @@ public final class LiveActivityCoordinator {
             currentItem: currentItem,
             now: now
         )
-        guard guardResult.isAccepted else { return }
+        if case .rejected(let reason) = guardResult {
+            // An accidental early tap is ignored; a request that changed must not look decided.
+            guard reason != .lateTapTooSoon else { return }
+            await showFailure(of: decision.failed(at: now), store: attachedStore)
+            return
+        }
+
+        // Shown before anything that can take time: restoring the session, connecting, or the request itself.
+        decisions[trimmedCascadeId] = decision
+        await showProgress(of: decision)
 
         let store = await resolveStoreForIntentAction()
         if action == .approve {
@@ -1128,23 +1193,17 @@ public final class LiveActivityCoordinator {
         }
 
         if let store, store.isNetworkingSuspended {
-            await store.resetTransportConnectionPoolsForBackgroundAction()
+            await store.ensureBackgroundActionTransportReady(reason: "live-activity-action")
         }
 
         let rpcSucceeded: Bool
         if let store {
             switch action {
-            case .approve:
-                rpcSucceeded = await store.resolveWaitingApprovalForConversation(
+            case .approve, .deny:
+                rpcSucceeded = await store.resolveShownApproval(
                     trimmedCascadeId,
-                    allow: true,
-                    preferredStepIndex: stepIndex
-                )
-            case .deny:
-                rpcSucceeded = await store.resolveWaitingApprovalForConversation(
-                    trimmedCascadeId,
-                    allow: false,
-                    preferredStepIndex: stepIndex
+                    requestId: requestId,
+                    allow: action == .approve
                 )
             case .stop:
                 rpcSucceeded = await store.cancelCascadeStreamingFromLiveActivity(trimmedCascadeId)
@@ -1160,12 +1219,45 @@ public final class LiveActivityCoordinator {
             rpcSucceeded = false
         }
 
-        await updateLiveActivityAfterIntentAction(
-            cascadeId: trimmedCascadeId,
-            action: action,
-            rpcSucceeded: rpcSucceeded,
-            store: store
+        let ended = rpcSucceeded ? decision.confirmed(at: Date()) : decision.failed(at: Date())
+        // A newer request of the same conversation may have been answered meanwhile. That tap keeps its place.
+        if decisions[trimmedCascadeId] == decision {
+            decisions[trimmedCascadeId] = ended
+        }
+        if rpcSucceeded {
+            await updateLiveActivityAfterConfirmedAction(cascadeId: trimmedCascadeId, action: action, store: store)
+        } else {
+            await showFailure(of: ended, store: store)
+        }
+    }
+
+    private func showProgress(of decision: LiveCardDecision) async {
+        #if canImport(ActivityKit) && os(iOS)
+        await lastActivityOpTask?.value
+        guard let target = Activity<AntigravityActivityAttributes>.activities.first(where: {
+            $0.activityState == .active
+        }) else { return }
+        let shown = lastBroadcasts[target.id]?.state ?? target.content.state
+        let now = Date()
+        let card = decision.applied(
+            to: shown,
+            isChinese: SharedAppGroupLanguageStore.resolveIsChinese(explicitLanguageTag: shown.preferredLanguageCode),
+            now: now
+        ).trimmedForActivityKitPayload()
+        guard card != shown else { return }
+        // If iOS stops the app before the answer is back, the card turns into "Not live" instead of waiting forever.
+        let staleDate = now.addingTimeInterval(Self.activeLiveStaleInterval)
+        lastBroadcasts[target.id] = Broadcast(state: card, staleDate: staleDate)
+        await Self.updateActivity(
+            activityId: target.id,
+            contentState: card,
+            staleDate: staleDate,
+            alertTitle: nil,
+            alertBody: nil
         )
+        #else
+        _ = decision
+        #endif
     }
 
     // MARK: - iOS Home/Lock Screen Widget & Share Extension Snapshot Sync (Board 143 & v2-ios-share)
@@ -1367,10 +1459,46 @@ public final class LiveActivityCoordinator {
         return store
     }
 
-    private func updateLiveActivityAfterIntentAction(
+    /// Says that the tap did not work and brings the buttons back. Never touches a newer request.
+    private func showFailure(of failed: LiveCardDecision, store: AntigravitySessionStore?) async {
+        #if canImport(ActivityKit) && os(iOS)
+        coalescedSyncTask?.cancel()
+        coalescedSyncTask = nil
+        await lastActivityOpTask?.value
+        guard let target = Activity<AntigravityActivityAttributes>.activities.first(where: {
+            $0.activityState == .active
+        }) else { return }
+        let shown = lastBroadcasts[target.id]?.state ?? target.content.state
+        // After a flip the card is about another conversation. `decisions` keeps the text for the way back.
+        guard shown.focusCascadeId ?? failed.cascadeId == failed.cascadeId else { return }
+
+        let now = Date()
+        let queue = LiveQueueSnapshotStore.load() ?? lastQueueState
+        // A tap that was refused right away is not in `decisions`: the text goes on the card that was tapped.
+        let latest = decisions[failed.cascadeId] == failed ? buildContentState(from: queue, store: store, now: now) : nil
+        let card = latest ?? failed.applied(
+            to: shown,
+            isChinese: SharedAppGroupLanguageStore.resolveIsChinese(explicitLanguageTag: shown.preferredLanguageCode),
+            now: now
+        ).trimmedForActivityKitPayload()
+        guard card != shown else { return }
+        let staleDate = computeStaleDate(showing: card, queue: queue, store: store, now: now)
+        lastBroadcasts[target.id] = Broadcast(state: card, staleDate: staleDate)
+        await Self.updateActivity(
+            activityId: target.id,
+            contentState: card,
+            staleDate: staleDate,
+            alertTitle: nil,
+            alertBody: nil
+        )
+        #else
+        _ = (failed, store)
+        #endif
+    }
+
+    private func updateLiveActivityAfterConfirmedAction(
         cascadeId: String,
         action: AntigravityActivityAttributes.UserActionKind,
-        rpcSucceeded: Bool,
         store: AntigravitySessionStore?
     ) async {
         #if canImport(ActivityKit) && os(iOS)
@@ -1389,38 +1517,13 @@ public final class LiveActivityCoordinator {
             return
         }
         let targetId = target.id
-        let currentTargetState = target.content.state
+        let currentTargetState = lastBroadcasts[targetId]?.state ?? target.content.state
         let now = Date()
 
         let isZh = SharedAppGroupLanguageStore.resolveIsChinese(
             explicitLanguageTag: store?.appearancePreferences.language.rawValue
                 ?? currentTargetState.preferredLanguageCode
         )
-
-        if !rpcSucceeded {
-            var failedState = currentTargetState
-            let errorLabel: String = {
-                switch action {
-                case .approve:
-                    return isZh ? "确认失败 · 打开 App 重试" : "Approval failed · Open app to retry"
-                case .deny:
-                    return isZh ? "拒绝失败 · 打开 App 重试" : "Deny failed · Open app to retry"
-                case .stop:
-                    return isZh ? "停止失败 · 打开 App 重试" : "Stop failed · Open app to retry"
-                case .markRead, .next:
-                    return isZh ? "同步失败 · 打开 App 重试" : "Sync failed · Open app to retry"
-                }
-            }()
-            failedState.actionFeedback = errorLabel
-            failedState.actionFeedbackIsError = true
-            await Self.updateOrEndActivity(
-                activityId: targetId,
-                contentState: failedState.trimmedForActivityKitPayload(),
-                staleDate: now.addingTimeInterval(Self.activeLiveStaleInterval),
-                autoEndAfterSeconds: nil
-            )
-            return
-        }
 
         if let store, !store.summaries.isEmpty {
             let nonUnsent = store.summaries.filter { !store.isUnsentLocalNewConversation($0.cascadeId) }
@@ -1434,13 +1537,10 @@ public final class LiveActivityCoordinator {
             lastQueueState = updatedQueue
             LiveQueueSnapshotStore.save(updatedQueue)
 
-            if let nextState = buildContentState(
-                from: updatedQueue,
-                store: store,
-                now: now,
-                isJustAllowed: action == .approve ? true : false
-            ) {
-                let staleDate = computeStaleDate(queue: updatedQueue, store: store, now: now)
+            // `decisions` puts the outcome on the card of the conversation it is about, not on one flipped to meanwhile.
+            if let nextState = buildContentState(from: updatedQueue, store: store, now: now) {
+                let staleDate = computeStaleDate(showing: nextState, queue: updatedQueue, store: store, now: now)
+                lastBroadcasts[targetId] = Broadcast(state: nextState, staleDate: staleDate)
                 await Self.updateOrEndActivity(
                     activityId: targetId,
                     contentState: nextState,
@@ -1449,8 +1549,8 @@ public final class LiveActivityCoordinator {
                 )
                 activeCascadeId = updatedQueue.focusCascadeId
 
-                if action == .approve {
-                    scheduleAllowedStateCollapse(activityId: targetId, baseState: nextState)
+                if case .confirmed = nextState.tapStatus(isChinese: isZh) {
+                    scheduleConfirmationCollapse(activityId: targetId, cascadeId: cascadeId)
                 }
                 return
             }
@@ -1463,11 +1563,12 @@ public final class LiveActivityCoordinator {
                 now: now
             )
             programmaticallyEndedActivityIds.insert(targetId)
+            lastBroadcasts[targetId] = nil
             await Self.updateOrEndActivity(
                 activityId: targetId,
                 contentState: endedState.trimmedForActivityKitPayload(),
-                staleDate: now.addingTimeInterval(Self.allowedCollapseDelaySeconds),
-                autoEndAfterSeconds: Self.allowedCollapseDelaySeconds
+                staleDate: now.addingTimeInterval(LiveCardDecision.confirmationVisibleInterval),
+                autoEndAfterSeconds: LiveCardDecision.confirmationVisibleInterval
             )
             activeCascadeId = nil
             return
@@ -1483,62 +1584,85 @@ public final class LiveActivityCoordinator {
             && updatedState.effectiveRunningCount == 0
             && updatedState.effectiveWaitingCount == 0
             && updatedState.effectiveUnreadCount == 0
+        let trimmedState = updatedState.trimmedForActivityKitPayload()
+        let intentStaleDate = now.addingTimeInterval(Self.activeLiveStaleInterval)
         if shouldAutoEnd {
             programmaticallyEndedActivityIds.insert(targetId)
+            lastBroadcasts[targetId] = nil
+        } else {
+            lastBroadcasts[targetId] = Broadcast(state: trimmedState, staleDate: intentStaleDate)
         }
         await Self.updateOrEndActivity(
             activityId: targetId,
-            contentState: updatedState.trimmedForActivityKitPayload(),
-            staleDate: now.addingTimeInterval(Self.activeLiveStaleInterval),
-            autoEndAfterSeconds: shouldAutoEnd ? Self.allowedCollapseDelaySeconds : nil
+            contentState: trimmedState,
+            staleDate: intentStaleDate,
+            autoEndAfterSeconds: shouldAutoEnd ? LiveCardDecision.confirmationVisibleInterval : nil
         )
         if action == .approve && !shouldAutoEnd {
-            scheduleAllowedStateCollapse(activityId: targetId, baseState: updatedState)
+            scheduleConfirmationCollapse(activityId: targetId, cascadeId: cascadeId)
         }
         #else
-        _ = (cascadeId, action, rpcSucceeded, store)
+        _ = (cascadeId, action, store)
         #endif
     }
 
     #if canImport(ActivityKit) && os(iOS)
-    private func scheduleAllowedStateCollapse(
-        activityId: String,
-        baseState: AntigravityActivityAttributes.ContentState
-    ) {
+    private func scheduleConfirmationCollapse(activityId: String, cascadeId: String) {
         allowedCollapseTask?.cancel()
+        // Without this, iOS can stop an app that it woke for the tap before the text is taken down again.
+        let backgroundTime = BackgroundTaskBox()
+        backgroundTime.set(UIApplication.shared.beginBackgroundTask(withName: "PocketIonLiveCardConfirmation") {
+            backgroundTime.endIfNeeded()
+        })
         allowedCollapseTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(Self.allowedCollapseDelaySeconds))
+            defer { backgroundTime.endIfNeeded() }
+            try? await Task.sleep(for: .seconds(LiveCardDecision.confirmationVisibleInterval))
             guard let self, !Task.isCancelled, !self.isAppInForeground else { return }
-            var settled = baseState
+            // Starts from the card as it is now: a refresh may have changed it, and a flip may have replaced it.
+            guard var settled = self.lastBroadcasts[activityId]?.state,
+                  settled.focusCascadeId ?? cascadeId == cascadeId,
+                  case .confirmed = settled.tapStatus(isChinese: false) else { return }
             settled.isJustAllowed = false
             settled.actionFeedback = nil
             let finalSettled = settled.trimmedForActivityKitPayload()
+            let collapseStaleDate = Date().addingTimeInterval(Self.activeLiveStaleInterval)
+            self.lastBroadcasts[activityId] = Broadcast(state: finalSettled, staleDate: collapseStaleDate)
             self.enqueueActivityOperation {
                 await Self.updateActivity(
                     activityId: activityId,
                     contentState: finalSettled,
-                    staleDate: Date().addingTimeInterval(Self.activeLiveStaleInterval),
+                    staleDate: collapseStaleDate,
                     alertTitle: nil,
                     alertBody: nil
                 )
             }
+            await self.lastActivityOpTask?.value
         }
     }
     #endif
 
     /// Publishes a deterministic real `ActivityKit` Live Activity for simulator Dynamic Island capture.
-    public func startShowcaseDemoActivity() {
+    ///
+    /// Returns `"active"` once ActivityKit accepted the request, otherwise the reason it did not, so the
+    /// showcase UI test can fail with the real cause instead of capturing an empty Home Screen.
+    public func startShowcaseDemoActivity() async -> String {
         #if canImport(ActivityKit) && os(iOS)
-        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
-        let existingIds = Activity<AntigravityActivityAttributes>.activities.map(\.id)
-        if !existingIds.isEmpty {
-            for id in existingIds {
-                programmaticallyEndedActivityIds.insert(id)
+        // ActivityKit only accepts requests from a foreground app, and `.task` can run before activation.
+        let activationDeadline = Date().addingTimeInterval(10)
+        while UIApplication.shared.applicationState != .active {
+            guard Date() < activationDeadline, !Task.isCancelled else {
+                return "app never became active (applicationState=\(UIApplication.shared.applicationState.rawValue))"
             }
-            enqueueActivityOperation {
-                await Self.endActivities(ids: existingIds)
-            }
+            try? await Task.sleep(for: .milliseconds(100))
         }
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else {
+            return "Live Activities are disabled for this app"
+        }
+        let existingIds = Activity<AntigravityActivityAttributes>.activities.map(\.id)
+        for id in existingIds {
+            programmaticallyEndedActivityIds.insert(id)
+        }
+        await Self.endActivities(ids: existingIds)
         let now = Date()
         let attributes = AntigravityActivityAttributes(
             cascadeId: "cas-rate-limiter",
@@ -1608,23 +1732,30 @@ public final class LiveActivityCoordinator {
             )
             observeActivityDismissalIfNeeded(created)
             activeCascadeId = "cas-dark-settings"
+            return "active"
         } catch {
-            // Simulator environment without Live Activity support falls back cleanly.
+            return "Activity.request failed: \(error)"
         }
+        #else
+        return "ActivityKit is unavailable"
         #endif
     }
 
     private func markActiveActivitiesStaleNow() {
         #if canImport(ActivityKit) && os(iOS)
+        let now = Date()
         let targets: [StaleActivityTarget] = Activity<AntigravityActivityAttributes>.activities.compactMap { activity in
             guard activity.activityState == .active,
+                  (lastBroadcasts[activity.id]?.state ?? activity.content.state).tapStatus(isChinese: false) == nil,
                   activity.content.state.canRenderStaleForFocus || activity.content.state.canRenderStaleForFront else {
                 return nil
             }
-            return StaleActivityTarget(id: activity.id, state: activity.content.state)
+            return StaleActivityTarget(id: activity.id, state: activity.content.state.stoppingClocks(at: now))
         }
         guard !targets.isEmpty else { return }
-        let now = Date()
+        for target in targets {
+            lastBroadcasts[target.id] = Broadcast(state: target.state, staleDate: now)
+        }
         enqueueActivityOperation {
             for target in targets {
                 await Self.updateActivity(

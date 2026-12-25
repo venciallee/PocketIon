@@ -120,6 +120,9 @@ public struct PocketIonSheetNestedPillButton: View {
     public var leadingSystemImage: String?
     public var leadingIconColor: Color?
     public var foregroundColor: Color
+    /// The sheet's one main action once it can run: solid ink instead of a quiet well.
+    public var isProminent: Bool
+    public var horizontalPadding: CGFloat
     public var height: CGFloat
     public var accessibilityIdentifier: String?
     public var action: () -> Void
@@ -129,6 +132,8 @@ public struct PocketIonSheetNestedPillButton: View {
         leadingSystemImage: String? = nil,
         leadingIconColor: Color? = nil,
         foregroundColor: Color = AntigravityTheme.inkReading,
+        isProminent: Bool = false,
+        horizontalPadding: CGFloat = PocketIonSpacing.s16,
         height: CGFloat = PocketIonMetrics.Button.compactHeight,
         accessibilityIdentifier: String? = nil,
         action: @escaping () -> Void
@@ -137,6 +142,8 @@ public struct PocketIonSheetNestedPillButton: View {
         self.leadingSystemImage = leadingSystemImage
         self.leadingIconColor = leadingIconColor
         self.foregroundColor = foregroundColor
+        self.isProminent = isProminent
+        self.horizontalPadding = horizontalPadding
         self.height = height
         self.accessibilityIdentifier = accessibilityIdentifier
         self.action = action
@@ -155,13 +162,19 @@ public struct PocketIonSheetNestedPillButton: View {
                         .accessibilityHidden(true)
                 }
                 Text(title)
-                    .pocketIonFont(.chrome, maxPointSize: 16)
+                    .pocketIonFont(.subheadSemibold, maxPointSize: 17)
                     .foregroundStyle(foregroundColor)
                     .lineLimit(1)
             }
-            .padding(.horizontal, PocketIonSpacing.s14)
+            .padding(.horizontal, horizontalPadding)
             .frame(height: height)
-            .pocketIonGlassNestedSurface(.sheetNestedControl, in: Capsule())
+            .background {
+                if isProminent {
+                    Capsule().fill(AntigravityTheme.monochromeCTABackground)
+                } else {
+                    Color.clear.pocketIonGlassNestedSurface(.sheetNestedControl, in: Capsule())
+                }
+            }
             .contentShape(Capsule())
         }
         .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.95, pressedOpacity: 0.84))
@@ -266,10 +279,21 @@ public struct PocketIonModalSheet<Leading: View, Trailing: View, Content: View, 
     public var isPresentedAsNativeSheet: Bool
     public var contentHorizontalPadding: CGFloat
     public var contentSpacing: CGFloat
+    /// A full-height sheet that is a page of its own: the page colour behind the same solid cards as the tabs.
+    public var isPage: Bool
+    /// The sheet is as tall as its content and sets its own presentation height.
+    public var fitsContent: Bool
     private let leading: Leading
     private let trailing: Trailing
     private let content: Content
     private let footer: Footer
+
+    @State private var headerHeight: CGFloat = 0
+    @State private var bodyHeight: CGFloat = 0
+    @State private var footerHeight: CGFloat = 0
+
+    /// Only until the first measurement, which comes before the sheet is on screen.
+    private static var estimatedHeight: CGFloat { 400 }
 
     public init(
         title: String,
@@ -277,6 +301,8 @@ public struct PocketIonModalSheet<Leading: View, Trailing: View, Content: View, 
         isPresentedAsNativeSheet: Bool = true,
         contentHorizontalPadding: CGFloat = PocketIonSpacing.s14,
         contentSpacing: CGFloat = PocketIonSpacing.s14,
+        isPage: Bool = false,
+        fitsContent: Bool = false,
         @ViewBuilder leading: () -> Leading,
         @ViewBuilder trailing: () -> Trailing,
         @ViewBuilder content: () -> Content,
@@ -287,6 +313,8 @@ public struct PocketIonModalSheet<Leading: View, Trailing: View, Content: View, 
         self.isPresentedAsNativeSheet = isPresentedAsNativeSheet
         self.contentHorizontalPadding = contentHorizontalPadding
         self.contentSpacing = contentSpacing
+        self.isPage = isPage
+        self.fitsContent = fitsContent
         self.leading = leading()
         self.trailing = trailing()
         self.content = content()
@@ -294,6 +322,17 @@ public struct PocketIonModalSheet<Leading: View, Trailing: View, Content: View, 
     }
 
     public var body: some View {
+        if fitsContent {
+            let measured = headerHeight + bodyHeight + footerHeight
+            sheet.modifier(
+                PocketIonFittedSheetPresentation(contentHeight: bodyHeight > 0 ? measured : Self.estimatedHeight)
+            )
+        } else {
+            sheet
+        }
+    }
+
+    private var sheet: some View {
         VStack(spacing: 0) {
             PocketIonSheetHeaderBar(
                 title: title,
@@ -302,8 +341,9 @@ public struct PocketIonModalSheet<Leading: View, Trailing: View, Content: View, 
                 leading: { leading },
                 trailing: { trailing }
             )
-            .padding(.top, PocketIonSpacing.s10)
-            .padding(.bottom, PocketIonSpacing.s8)
+            .padding(.top, isPage ? PocketIonSpacing.pageSheetHeaderTop : PocketIonSpacing.s10)
+            .padding(.bottom, isPage ? PocketIonSpacing.s10 : PocketIonSpacing.s8)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
 
             ScrollView(.vertical, showsIndicators: true) {
                 VStack(alignment: .leading, spacing: contentSpacing) {
@@ -312,12 +352,77 @@ public struct PocketIonModalSheet<Leading: View, Trailing: View, Content: View, 
                 .padding(.horizontal, contentHorizontalPadding)
                 .padding(.top, PocketIonSpacing.s4)
                 .padding(.bottom, PocketIonSpacing.s20)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bodyHeight = $0 }
             }
+            // The bottom margin above already clears the home indicator, and it is part of the measured height.
+            .ignoresSafeArea(.container, edges: fitsContent ? .bottom : [])
             .antigravitySoftVerticalScrollEdges()
 
             footer
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { footerHeight = $0 }
         }
-        .antigravityLiquidGlassSheetSurface(isNativeSheet: isPresentedAsNativeSheet)
+        .modifier(PocketIonSheetSurface(isPage: isPage, isNativeSheet: isPresentedAsNativeSheet))
+    }
+}
+
+/// A sheet as tall as what it shows, up to the full height. While `expandedDetents` is set the sheet uses those
+/// instead, for a state that needs the room (typing, browsing files).
+/// The system insets a sheet below full height and draws it smaller. With `fullHeight` known, content that
+/// almost fills the screen gets the whole page instead.
+/// Let the scrolling content ignore the bottom container inset: its own margin already clears the home indicator.
+public struct PocketIonFittedSheetPresentation: ViewModifier {
+    public var contentHeight: CGFloat
+    public var expandedDetents: Set<PresentationDetent>?
+    public var fullHeight: CGFloat?
+
+    private static let nearlyFull: CGFloat = 0.9
+
+    /// The system adds the home indicator's strip to a sheet's height.
+    @State private var homeIndicatorInset: CGFloat = 0
+
+    public init(
+        contentHeight: CGFloat,
+        expandedDetents: Set<PresentationDetent>? = nil,
+        fullHeight: CGFloat? = nil
+    ) {
+        self.contentHeight = contentHeight
+        self.expandedDetents = expandedDetents
+        self.fullHeight = fullHeight
+    }
+
+    private var detents: Set<PresentationDetent> {
+        if let expandedDetents { return expandedDetents }
+        if let fullHeight, fullHeight > 0, contentHeight > fullHeight * Self.nearlyFull { return [.large] }
+        return [.height(max(1, contentHeight - homeIndicatorInset).rounded(.up)), .large]
+    }
+
+    public func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { inset in
+                // A keyboard counts as an inset too; only the home indicator's strip belongs here.
+                guard expandedDetents == nil, inset <= PocketIonSpacing.s40 else { return }
+                homeIndicatorInset = inset
+            }
+            .pocketIonModalSheetPresentation(preset: .custom(detents))
+    }
+}
+
+/// The page colour for a sheet that is a page (Search, New Automation, Edit Automation), glass for every other sheet.
+public struct PocketIonSheetSurface: ViewModifier {
+    public var isPage: Bool
+    public var isNativeSheet: Bool
+
+    public init(isPage: Bool, isNativeSheet: Bool = true) {
+        self.isPage = isPage
+        self.isNativeSheet = isNativeSheet
+    }
+
+    public func body(content: Content) -> some View {
+        if isPage {
+            content.background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
+        } else {
+            content.antigravityLiquidGlassSheetSurface(isNativeSheet: isNativeSheet)
+        }
     }
 }
 
@@ -331,6 +436,7 @@ public extension PocketIonModalSheet where Leading == EmptyView, Trailing == Poc
         contentSpacing: CGFloat = PocketIonSpacing.s14,
         closeAccessibilityLabel: String = "Close",
         closeAccessibilityIdentifier: String = "btn-sheet-close",
+        fitsContent: Bool = false,
         onClose: @escaping () -> Void,
         @ViewBuilder content: () -> Content
     ) {
@@ -340,6 +446,7 @@ public extension PocketIonModalSheet where Leading == EmptyView, Trailing == Poc
             isPresentedAsNativeSheet: isPresentedAsNativeSheet,
             contentHorizontalPadding: contentHorizontalPadding,
             contentSpacing: contentSpacing,
+            fitsContent: fitsContent,
             leading: { EmptyView() },
             trailing: {
                 PocketIonSheetNestedIconButton(
@@ -387,13 +494,12 @@ public struct PocketIonSheetNestedCard<Content: View>: View {
     }
 }
 
-/// Side-by-side quick-action tile inside a Liquid Glass sheet (e.g., `Photos` / `Device Files` in Board 091):
-/// `minHeight: 64pt`, `r=22pt` nested surface, `34×28pt` 7-slot icon badge + title + subtitle.
+/// Side-by-side quick-action tile inside a Liquid Glass sheet (`Photos` / `Device Files` in Add Context):
+/// `52` high, radius `22`, the `34×28` icon badge and one title. The name says it, so there is no second line.
 public struct PocketIonSheetActionTile: View {
     public var systemImage: String
     public var slot: PocketIonAccentSlot
     public var title: String
-    public var subtitle: String?
     public var accessibilityIdentifier: String?
     public var action: () -> Void
 
@@ -401,14 +507,12 @@ public struct PocketIonSheetActionTile: View {
         systemImage: String,
         slot: PocketIonAccentSlot,
         title: String,
-        subtitle: String? = nil,
         accessibilityIdentifier: String? = nil,
         action: @escaping () -> Void
     ) {
         self.systemImage = systemImage
         self.slot = slot
         self.title = title
-        self.subtitle = subtitle
         self.accessibilityIdentifier = accessibilityIdentifier
         self.action = action
     }
@@ -419,26 +523,18 @@ public struct PocketIonSheetActionTile: View {
             AntigravityHaptics.selection()
             action()
         } label: {
-            HStack(spacing: PocketIonSpacing.s10) {
+            HStack(spacing: PocketIonSpacing.s12) {
                 AntigravityIconBadge(systemName: systemImage, slot: slot)
 
-                VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
-                    Text(title)
-                        .pocketIonFont(.subheadSemibold, maxPointSize: 18)
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .lineLimit(1)
-
-                    if let subtitle, !subtitle.isEmpty {
-                        Text(subtitle)
-                            .pocketIonFont(.caption1, maxPointSize: 15)
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .lineLimit(1)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                Text(title)
+                    .pocketIonFont(.calloutSemibold, maxPointSize: 19)
+                    .foregroundStyle(AntigravityTheme.inkReading)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.horizontal, PocketIonSpacing.s12)
-            .frame(maxWidth: .infinity, minHeight: 64)
+            .padding(.horizontal, PocketIonSpacing.s16)
+            .frame(maxWidth: .infinity, minHeight: PocketIonSpacing.streamCardMinHeight)
             .pocketIonGlassNestedSurface(.sheetNestedGroup, in: shape)
             .contentShape(shape)
         }

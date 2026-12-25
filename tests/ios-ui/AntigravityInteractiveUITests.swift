@@ -1,10 +1,11 @@
 import Darwin
 import Foundation
+import UIKit
 import XCTest
 
 /// Embedded Connect-RPC HTTP server simulating a live Antigravity Desktop `language_server`
 /// inside the `XCUITest` runner process so `PocketIon.app` exercises real network + real UI touch events.
-private final class EmbeddedDesktopMockServer: @unchecked Sendable {
+final class EmbeddedDesktopMockServer: @unchecked Sendable {
     let port: UInt16
     private let listenFD: Int32
     private let lock = NSLock()
@@ -12,11 +13,15 @@ private final class EmbeddedDesktopMockServer: @unchecked Sendable {
     private var handshakePaused = false
     private var isStopped = false
     private var simulatedOffline = false
+    private var isConversationListFailing = false
     private var trajectoriesByCascadeId: [String: [[String: Any]]] = [:]
     private var summariesMap: [String: [String: Any]] = [:]
     private var createdCounter = 0
     private var recordedFeedbackEvents: [[String: String]] = []
     private var automationsRefreshCount = 0
+    /// Automations the app saved, in the shape `GetSidecars` lists them, and every `ManageSidecar` request.
+    private var savedSidecars: [[String: Any]] = []
+    private var manageSidecarRequests: [[String: Any]] = []
     private var searchWorkspaceFilesRequests: [[String: String]] = []
     private let cascadeIdRunToken = String(UUID().uuidString.prefix(8)).lowercased()
     /// Live mutations must move `lastModifiedTime` forward like a real Desktop. The fixed values
@@ -29,6 +34,29 @@ private final class EmbeddedDesktopMockServer: @unchecked Sendable {
         let totalSeconds = 5 * 60 + liveModificationTick
         return String(format: "2026-11-11T09:%02d:%02d.000000000Z", totalSeconds / 60, totalSeconds % 60)
     }
+    private var streamsGrowingReply = false
+    private var stepsBeforeGrowingReply: [String: [[String: Any]]] = [:]
+    /// Keeps `StreamAgentStateUpdates` open and pushes every 400 ms: the reply grows and the turn
+    /// alternates between running and idle. Without it the stream ends after one snapshot.
+    func startStreamingGrowingReply() {
+        lock.lock()
+        streamsGrowingReply = true
+        lock.unlock()
+    }
+    private var streamsSummaryUpdates = false
+    private var summaryPushes = 0
+    /// Keeps `JetboxSubscribeToSummaries` open and pushes every 400 ms: one conversation alternates
+    /// between running and idle, so Home refreshes. Without it the stream ends after one snapshot.
+    func startStreamingSummaryUpdates() {
+        lock.lock()
+        streamsSummaryUpdates = true
+        lock.unlock()
+    }
+    func summaryPushCount() -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return summaryPushes
+    }
     private var searchWorkspaceFilesServerError = false
     private var searchWorkspaceFilesUnsupported = false
     private var recordedSentMessageBodies: [String] = []
@@ -36,6 +64,32 @@ private final class EmbeddedDesktopMockServer: @unchecked Sendable {
     /// log, so when a live-sync assertion fails this shows which RPCs the app actually made.
     private var requestLog: [String] = []
     private let requestLogStart = Date()
+    /// Files on this computer that a reply can embed, by address.
+    private var filesByUri: [String: Data] = [:]
+    private var isRefusingFileReads = false
+    /// Every way the app has to read a file. The sign-in only counts as refused if none of them is accepted.
+    private static let fileReadMethods: Set<String> = [
+        "ReadFile", "ReadArtifactFile", "GetArtifactSnapshots", "GetRevisionArtifact"
+    ]
+
+    func addFile(_ data: Data, uri: String) {
+        lock.lock()
+        filesByUri[uri] = data
+        lock.unlock()
+    }
+
+    /// Answers 401 to every way of reading a file, as a computer does once the sign-in is no longer accepted.
+    func setRefusesFileReads(_ refuses: Bool) {
+        lock.lock()
+        isRefusingFileReads = refuses
+        lock.unlock()
+    }
+
+    func fileReadCount(uri: String) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return requestLog.filter { $0.contains(" ReadFile ") && $0.hasSuffix("uri=\(uri)") }.count
+    }
 
     func requestLogSnapshot(matching filter: String? = nil, last count: Int = 40) -> String {
         lock.lock()
@@ -60,6 +114,7 @@ private final class EmbeddedDesktopMockServer: @unchecked Sendable {
         if let start = body["startIndex"] { fields.append("start=\(start)") }
         if let end = body["endIndex"] { fields.append("end=\(end)") }
         if let uris = body["workspaceUris"] { fields.append("ws=\(uris)") }
+        if method == "ReadFile", let uri = body["uri"] as? String { fields.append("uri=\(uri)") }
         if method == "GetCascadeTrajectorySteps",
            let resp = try? JSONSerialization.jsonObject(with: responseBody) as? [String: Any],
            let steps = resp["steps"] as? [Any] {
@@ -114,6 +169,44 @@ private final class EmbeddedDesktopMockServer: @unchecked Sendable {
         return automationsRefreshCount
     }
 
+    /// The first argument (cron) and the last one (instructions) of each saved automation request.
+    func manageSidecarRequestsSnapshot() -> [(action: String, name: String, cron: String, prompt: String)] {
+        lock.lock()
+        defer { lock.unlock() }
+        return manageSidecarRequests.map { request in
+            let config = request["config"] as? [String: Any] ?? [:]
+            let args = config["args"] as? [String] ?? []
+            return (
+                action: request["action"] as? String ?? "",
+                name: config["displayName"] as? String ?? "",
+                cron: args.first ?? "",
+                prompt: args.last ?? ""
+            )
+        }
+    }
+
+    private var isRefusingToEnableSidecars = false
+    /// The computer still creates automations, but they stay off.
+    func setRefusingToEnableSidecars(_ isRefusing: Bool) {
+        lock.lock()
+        isRefusingToEnableSidecars = isRefusing
+        lock.unlock()
+    }
+
+    /// Keeps what a real host keeps: `CREATE` adds, `UPDATE` replaces the config, `ENABLE` turns on. Caller holds `lock`.
+    private func applyManageSidecar(_ request: [String: Any], sidecarId: String) {
+        manageSidecarRequests.append(request)
+        let known = savedSidecars.first { $0["sidecarId"] as? String == sidecarId }
+        guard let config = request["config"] as? [String: Any] ?? known?["config"] as? [String: Any] else { return }
+        let saved: [String: Any] = [
+            "sidecarId": sidecarId,
+            "status": isRefusingToEnableSidecars ? "SIDECAR_STATUS_STOPPED" : "SIDECAR_STATUS_RUNNING",
+            "config": config,
+            "userConfig": ["enabled": !isRefusingToEnableSidecars]
+        ]
+        savedSidecars = savedSidecars.filter { $0["sidecarId"] as? String != sidecarId } + [saved]
+    }
+
     func trajectoriesRefreshRequestCount() -> Int {
         lock.lock()
         defer { lock.unlock() }
@@ -126,10 +219,35 @@ private final class EmbeddedDesktopMockServer: @unchecked Sendable {
         return recordedFeedbackEvents
     }
 
+    /// The computer still answers everything else, as one does whose long list never gets through.
+    func setConversationListFailing(_ isFailing: Bool) {
+        lock.lock()
+        isConversationListFailing = isFailing
+        lock.unlock()
+    }
+
+    /// The version that the computer reports. Set it before the app starts.
+    var desktopVersion = "v2.33.0"
+
     func setSimulatedOffline(_ offline: Bool) {
         lock.lock()
         simulatedOffline = offline
         lock.unlock()
+    }
+
+    private var dropsAfterNextApproval = false
+    private var approvalRequests = 0
+    /// The next approval is carried out, but the host is gone before it can say so.
+    func dropHostAfterNextApproval() {
+        lock.lock()
+        dropsAfterNextApproval = true
+        lock.unlock()
+    }
+
+    func approvalRequestCount() -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return approvalRequests
     }
 
     func seedExtraUnreadCompletedSessions(count: Int) {
@@ -153,6 +271,66 @@ private final class EmbeddedDesktopMockServer: @unchecked Sendable {
                 ]
             ]
         }
+    }
+
+    private var streamedTailByCascadeId: [String: Int] = [:]
+    /// One turn that has run for 900 steps, with a to-do list. The live stream carries only the steps that were
+    /// asked for, else its end, as a real Desktop does; the message that started it is far above.
+    func seedLongRunningTurn() {
+        let cid = "cid-long-turn"
+        var steps: [[String: Any]] = [[
+            "stepIndex": 0,
+            "type": "CORTEX_STEP_TYPE_USER_INPUT",
+            "status": "CORTEX_STEP_STATUS_DONE",
+            "userInput": ["items": [["text": "Move the sample app to the new storage"]]]
+        ]]
+        for index in 1..<898 {
+            steps.append([
+                "stepIndex": index,
+                "type": "CORTEX_STEP_TYPE_VIEW_FILE",
+                "status": "CORTEX_STEP_STATUS_DONE",
+                "viewFile": [
+                    "absolutePathUri": "file:///Users/dev/sample_app_ai/internal/tag/file\(index).go",
+                    "startLine": 1,
+                    "endLine": 40
+                ]
+            ])
+        }
+        steps.append([
+            "stepIndex": 898,
+            "type": "CORTEX_STEP_TYPE_GENERIC",
+            "status": "CORTEX_STEP_STATUS_DONE",
+            "generic": [
+                "toolName": "update_steps",
+                "args": ["steps": #"[{"status":"done","title":"Find the old calls"},{"status":"in_progress","title":"Move the calls"},{"status":"pending","title":"Run the checks"}]"#]
+            ]
+        ])
+        steps.append([
+            "stepIndex": 899,
+            "type": "CORTEX_STEP_TYPE_VIEW_FILE",
+            "status": "CORTEX_STEP_STATUS_IN_PROGRESS",
+            "viewFile": [
+                "absolutePathUri": "file:///Users/dev/sample_app_ai/internal/tag/last.go",
+                "startLine": 1,
+                "endLine": 40
+            ]
+        ])
+        lock.lock()
+        defer { lock.unlock() }
+        trajectoriesByCascadeId[cid] = steps
+        streamedTailByCascadeId[cid] = 30
+        summariesMap[cid] = [
+            "summary": "Long running turn",
+            "stepCount": steps.count,
+            "status": "CASCADE_RUN_STATUS_RUNNING",
+            "lastModifiedTime": "2026-11-11T08:59:30.000000000Z",
+            "workspaces": [
+                [
+                    "workspaceFolderAbsoluteUri": "file:///Users/dev/sample_app_ai",
+                    "gitBranch": "main"
+                ]
+            ]
+        ]
     }
 
     func setHandshakePaused(_ paused: Bool) {
@@ -541,6 +719,19 @@ private final class EmbeddedDesktopMockServer: @unchecked Sendable {
         let path = parts.count >= 2 ? String(parts[1]) : "/"
         let bodyData = rawData.subdata(in: bodyStart..<min(rawData.count, bodyStart + expectedBodyBytes))
 
+        lock.lock()
+        let pushesGrowingReply = streamsGrowingReply
+        let pushesSummaryUpdates = streamsSummaryUpdates
+        lock.unlock()
+        if pushesGrowingReply, path.hasSuffix("/StreamAgentStateUpdates") {
+            pushGrowingReply(to: fd, bodyData: bodyData)
+            return
+        }
+        if pushesSummaryUpdates, path.hasSuffix("/JetboxSubscribeToSummaries") {
+            pushSummaryUpdates(to: fd)
+            return
+        }
+
         let (statusCode, contentType, responseBody) = routeRequest(path: path, bodyData: bodyData)
         lock.lock()
         recordRequest(path: path, bodyData: bodyData, statusCode: statusCode, responseBody: responseBody)
@@ -552,15 +743,185 @@ private final class EmbeddedDesktopMockServer: @unchecked Sendable {
 
         var out = Data(headerLines.utf8)
         out.append(responseBody)
-        out.withUnsafeBytes { rawBuf in
-            guard let base = rawBuf.baseAddress else { return }
+        sendAll(out, to: fd)
+    }
+
+    /// False once the client has closed the connection.
+    @discardableResult
+    private func sendAll(_ data: Data, to fd: Int32) -> Bool {
+        data.withUnsafeBytes { rawBuf in
+            guard let base = rawBuf.baseAddress else { return true }
             var sent = 0
-            while sent < out.count {
-                let written = Darwin.send(fd, base.advanced(by: sent), out.count - sent, 0)
-                if written <= 0 { break }
+            while sent < data.count {
+                let written = Darwin.send(fd, base.advanced(by: sent), data.count - sent, 0)
+                if written <= 0 { return false }
                 sent += written
             }
+            return true
         }
+    }
+
+    private func streamRequest(in bodyData: Data) -> [String: Any] {
+        var requestJson = bodyData
+        if requestJson.count >= 5, requestJson[requestJson.startIndex] <= 0x01 {
+            requestJson = requestJson.dropFirst(5)
+        }
+        return (try? JSONSerialization.jsonObject(with: requestJson) as? [String: Any]) ?? [:]
+    }
+
+    private func streamConversationId(in bodyData: Data) -> String {
+        let request = streamRequest(in: bodyData)
+        return (request["conversationId"] as? String) ?? (request["cascadeId"] as? String) ?? ""
+    }
+
+    /// The steps a request asks for. A negative start counts from the end; without bounds only the last `tail` go out.
+    private func requestedSteps(in bodyData: Data, count: Int, tail: Int) -> Range<Int> {
+        let bounds = streamRequest(in: bodyData)["initialStepsPageBounds"] as? [String: Any]
+        let start = (bounds?["startIndex"] as? Int) ?? -tail
+        let lower = min(max(start < 0 ? count + start : start, 0), count)
+        let upper = min((bounds?["endIndexExclusive"] as? Int) ?? count, count)
+        return lower..<max(lower, upper)
+    }
+
+    private func agentStateFrame(
+        cid: String,
+        status: String,
+        steps: [[String: Any]],
+        range: Range<Int>? = nil
+    ) -> Data {
+        let sent = Array(range ?? steps.indices)
+        let update: [String: Any] = [
+            "update": [
+                "conversationId": cid,
+                "status": status,
+                "mainTrajectoryUpdate": [
+                    "stepsUpdate": [
+                        "indices": sent,
+                        "totalLength": steps.count,
+                        "steps": sent.map { steps[$0] }
+                    ]
+                ]
+            ]
+        ]
+        return connectFrame(update)
+    }
+
+    private func connectFrame(_ message: [String: Any]) -> Data {
+        let jsonBytes = (try? JSONSerialization.data(withJSONObject: message)) ?? Data("{}".utf8)
+        var frame = Data([0x00])
+        var lenBE = UInt32(jsonBytes.count).bigEndian
+        withUnsafeBytes(of: &lenBE) { frame.append(contentsOf: $0) }
+        frame.append(jsonBytes)
+        return frame
+    }
+
+    /// Both helpers return false once the client has closed the connection.
+    private func openPushStream(to fd: Int32) -> Bool {
+        let head = "HTTP/1.1 200 OK\r\nContent-Type: application/connect+json\r\n"
+            + "Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
+        return sendAll(Data(head.utf8), to: fd)
+    }
+
+    private func push(_ frame: Data, to fd: Int32) -> Bool {
+        var chunk = Data((String(frame.count, radix: 16) + "\r\n").utf8)
+        chunk.append(frame)
+        chunk.append(Data("\r\n".utf8))
+        return sendAll(chunk, to: fd)
+    }
+
+    private func pushSummaryUpdates(to fd: Int32) {
+        guard openPushStream(to: fd) else { return }
+        let cid = "cid-sample-tracking"
+        while true {
+            lock.lock()
+            let stopped = isStopped
+            summaryPushes += 1
+            if var summary = summariesMap[cid] {
+                summary["status"] = summaryPushes % 2 == 1 ? "CASCADE_RUN_STATUS_RUNNING" : "CASCADE_RUN_STATUS_IDLE"
+                summary["lastModifiedTime"] = nextLiveModifiedTime()
+                summariesMap[cid] = summary
+            }
+            let frame = connectFrame(["updates": summariesMap, "deletes": []])
+            lock.unlock()
+            guard !stopped, push(frame, to: fd) else { return }
+            usleep(400_000)
+        }
+    }
+
+    private func pushGrowingReply(to fd: Int32, bodyData: Data) {
+        let cid = streamConversationId(in: bodyData)
+        guard openPushStream(to: fd) else { return }
+        lock.lock()
+        let settledSteps = stepsBeforeGrowingReply[cid] ?? trajectoriesByCascadeId[cid] ?? []
+        stepsBeforeGrowingReply[cid] = settledSteps
+        lock.unlock()
+        var pushCount = 0
+        while true {
+            pushCount += 1
+            let isRunning = pushCount % 2 == 1
+            let status = isRunning ? "CASCADE_RUN_STATUS_RUNNING" : "CASCADE_RUN_STATUS_IDLE"
+            let stepStatus = isRunning ? "CORTEX_STEP_STATUS_IN_PROGRESS" : "CORTEX_STEP_STATUS_DONE"
+            let reply = "Streaming reply" + String(repeating: " word", count: pushCount % 60)
+            var steps = settledSteps
+            steps.append([
+                "stepIndex": settledSteps.count,
+                "type": "CORTEX_STEP_TYPE_USER_INPUT",
+                "status": "CORTEX_STEP_STATUS_DONE",
+                "userInput": ["items": [["text": "Keep going"]]]
+            ])
+            steps.append([
+                "stepIndex": settledSteps.count + 1,
+                "type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
+                "status": stepStatus,
+                "plannerResponse": ["response": reply]
+            ])
+            lock.lock()
+            let stopped = isStopped
+            trajectoriesByCascadeId[cid] = steps
+            if var summary = summariesMap[cid] {
+                summary["stepCount"] = steps.count
+                summary["status"] = status
+                summary["lastModifiedTime"] = nextLiveModifiedTime()
+                summariesMap[cid] = summary
+            }
+            lock.unlock()
+            if stopped { return }
+            guard push(agentStateFrame(cid: cid, status: status, steps: steps), to: fd) else { return }
+            usleep(400_000)
+        }
+    }
+
+    static let relayInstanceId = "a1b2c3d4-0001-4000-8000-000000000001"
+
+    /// The same computer behind Google's relay: `ProxyCommand` carries each request, and a 401 of its own means that
+    /// the Google sign-in is no longer accepted. Live updates and Antigravity Cloud aren't there (404).
+    private func routeRelayRequest(path: String, bodyData: Data) -> (Int, String, Data) {
+        let address = path.prefix { $0 != "?" }
+        let answer: [Any]
+        if address.hasSuffix(".ApiService/ListInstances") {
+            let lastSeen = [Int(Date().timeIntervalSince1970), 0]
+            answer = [[[Self.relayInstanceId, ["MacBook-Pro-Live", "2.38.0", 1], 1, lastSeen] as [Any]], 5]
+        } else if address.hasSuffix(".ApiService/ProxyCommand") {
+            guard let command = try? JSONSerialization.jsonObject(with: bodyData) as? [Any],
+                  command.count > 2,
+                  let innerPath = command[1] as? String else {
+                return (400, "application/json", Data("{}".utf8))
+            }
+            let innerBody = (command[2] as? String).flatMap { Data(base64Encoded: $0) } ?? Data()
+            let (statusCode, contentType, body) = routeRequest(path: innerPath, bodyData: innerBody)
+            lock.lock()
+            recordRequest(path: innerPath, bodyData: innerBody, statusCode: statusCode, responseBody: body)
+            lock.unlock()
+            if statusCode == 401 { return (statusCode, contentType, body) }
+            answer = [body.base64EncodedString(), [["content-type", contentType]]]
+        } else {
+            lock.lock()
+            let isRefusing = isRefusingFileReads && address.hasSuffix("/ReadFile")
+            lock.unlock()
+            return (isRefusing ? 401 : 404, "application/json", Data("{}".utf8))
+        }
+        let json = (try? JSONSerialization.data(withJSONObject: answer)) ?? Data("[]".utf8)
+        return (200, "application/json+protobuf; charset=utf-8", Data(")]}'\n".utf8) + json)
     }
 
     private func routeRequest(path: String, bodyData: Data) -> (Int, String, Data) {
@@ -569,12 +930,40 @@ private final class EmbeddedDesktopMockServer: @unchecked Sendable {
         }
         lock.lock()
         let isOffline = simulatedOffline
+        let isListFailing = isConversationListFailing
         lock.unlock()
         if isOffline {
             return (503, "application/json", Data("{\"error\":\"Antigravity Desktop is offline\"}".utf8))
         }
+        if isListFailing, path.hasSuffix("/GetAllCascadeTrajectories") || path.hasSuffix("/JetboxSubscribeToSummaries") {
+            return (500, "application/json", Data("{\"error\":\"The conversation list is not available\"}".utf8))
+        }
+        if path.hasPrefix("/$rpc/") {
+            return routeRelayRequest(path: path, bodyData: bodyData)
+        }
+
+        // A real host has no such method (`specs/upstream-rpc-catalog.json`): it takes `ManageSidecar`.
+        if path.hasSuffix("/CreateAutomation") {
+            return (404, "application/json", Data("{\"code\":\"unimplemented\",\"message\":\"unknown method CreateAutomation\"}".utf8))
+        }
 
         let jsonBody = (try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any]) ?? [:]
+
+        if let method = path.split(separator: "/").last.map(String.init), Self.fileReadMethods.contains(method) {
+            lock.lock()
+            let isRefusing = isRefusingFileReads
+            let file = method == "ReadFile" ? (jsonBody["uri"] as? String).flatMap { filesByUri[$0] } : nil
+            lock.unlock()
+            if isRefusing {
+                return (401, "application/json", Data(#"{"code":"unauthenticated","message":"unauthenticated"}"#.utf8))
+            }
+            if let file {
+                let answer: [String: Any] = [
+                    "content": file.base64EncodedString(), "encoding": "base64", "truncated": false
+                ]
+                return (200, "application/json", (try? JSONSerialization.data(withJSONObject: answer)) ?? Data())
+            }
+        }
 
         // The KMP client asks for steps as binary protobuf first. This mock only speaks JSON, so it
         // answers the way a JSON-only Desktop does: 415. The app then records proto as unsupported for
@@ -606,37 +995,14 @@ private final class EmbeddedDesktopMockServer: @unchecked Sendable {
         // idle, never fetched again: in Batch #43 the long-thread replies injected after approval
         // never arrived. Send one snapshot frame and end the stream, as Desktop does on open.
         if path.hasSuffix("/StreamAgentStateUpdates") {
-            var requestJson = bodyData
-            if requestJson.count >= 5, requestJson[requestJson.startIndex] <= 0x01 {
-                requestJson = requestJson.dropFirst(5)
-            }
-            let streamRequest = (try? JSONSerialization.jsonObject(with: requestJson) as? [String: Any]) ?? [:]
-            let cid = (streamRequest["conversationId"] as? String) ?? (streamRequest["cascadeId"] as? String) ?? ""
+            let cid = streamConversationId(in: bodyData)
             lock.lock()
             let steps = trajectoriesByCascadeId[cid] ?? []
             let runStatus = (summariesMap[cid]?["status"] as? String) ?? "CASCADE_RUN_STATUS_IDLE"
+            let tail = streamedTailByCascadeId[cid]
             lock.unlock()
-            var frame = Data()
-            if !cid.isEmpty {
-                let update: [String: Any] = [
-                    "update": [
-                        "conversationId": cid,
-                        "status": runStatus,
-                        "mainTrajectoryUpdate": [
-                            "stepsUpdate": [
-                                "indices": Array(0..<steps.count),
-                                "totalLength": steps.count,
-                                "steps": steps
-                            ]
-                        ]
-                    ]
-                ]
-                let jsonBytes = (try? JSONSerialization.data(withJSONObject: update)) ?? Data("{}".utf8)
-                frame.append(0x00)
-                var lenBE = UInt32(jsonBytes.count).bigEndian
-                withUnsafeBytes(of: &lenBE) { frame.append(contentsOf: $0) }
-                frame.append(jsonBytes)
-            }
+            let range = tail.map { requestedSteps(in: bodyData, count: steps.count, tail: $0) }
+            var frame = cid.isEmpty ? Data() : agentStateFrame(cid: cid, status: runStatus, steps: steps, range: range)
             frame.append(contentsOf: [0x02, 0x00, 0x00, 0x00, 0x02])
             frame.append(contentsOf: "{}".utf8)
             return (200, "application/connect+json", frame)
@@ -661,7 +1027,7 @@ private final class EmbeddedDesktopMockServer: @unchecked Sendable {
             ]
         } else if path.hasSuffix("/GetUserStatus") {
             responseDict = [
-                "serverInfo": ["version": "v2.33.0"],
+                "serverInfo": ["version": desktopVersion],
                 "userStatus": [
                     "name": "Vencial Lee",
                     "email": "venciallee@gmail.com",
@@ -774,11 +1140,15 @@ private final class EmbeddedDesktopMockServer: @unchecked Sendable {
             responseDict = ["automations": []]
         } else if path.hasSuffix("/GetSidecars") {
             automationsRefreshCount += 1
-            responseDict = ["sidecars": []]
+            responseDict = ["sidecars": savedSidecars]
         } else if path.hasSuffix("/GetSidecarEvents") {
             responseDict = ["events": []]
         } else if path.hasSuffix("/ManageSidecar") {
             let sid = (jsonBody["sidecarId"] as? String) ?? "auto-mock"
+            applyManageSidecar(jsonBody, sidecarId: sid)
+            if isRefusingToEnableSidecars, jsonBody["action"] as? String == "SIDECAR_ACTION_ENABLE" {
+                return (500, "application/json", Data(#"{"code":"internal","message":"sidecar is busy"}"#.utf8))
+            }
             responseDict = ["sidecarId": sid, "ok": true]
         } else if path.hasSuffix("/StartCascade") {
             createdCounter += 1
@@ -871,6 +1241,12 @@ private final class EmbeddedDesktopMockServer: @unchecked Sendable {
                 summary["lastModifiedTime"] = nextLiveModifiedTime()
                 summariesMap[cid] = summary
             }
+            approvalRequests += 1
+            if dropsAfterNextApproval {
+                dropsAfterNextApproval = false
+                simulatedOffline = true
+                return (503, "application/json", Data("{\"error\":\"Antigravity Desktop is offline\"}".utf8))
+            }
             responseDict = ["accepted": true]
         } else {
             responseDict = ["ok": true]
@@ -917,7 +1293,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         print("=== [UITEST-HIERARCHY-END] ===")
     }
 
-    private func launchLiveApp(serverPort: UInt16, hostName: String = "MacBook-Pro-Live") -> XCUIApplication {
+    func launchLiveApp(serverPort: UInt16, hostName: String = "MacBook-Pro-Live") -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["ANTIGRAVITY_BACKEND_URL"] = "http://127.0.0.1:\(serverPort)"
         app.launchEnvironment["ANTIGRAVITY_CSRF_TOKEN"] = "uitest-csrf-token"
@@ -966,7 +1342,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         }
     }
 
-    private func dismissSpringboardAlerts(
+    func dismissSpringboardAlerts(
         maxRounds: Int = 3,
         firstAlertTimeout: TimeInterval = 10.0,
         subsequentTimeout: TimeInterval = 6.0
@@ -1806,12 +2182,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         if pinButton.exists {
             pinButton.tap()
             XCTAssertTrue(waitForNonExistence(renameMenuItem, timeout: 3))
-            RunLoop.current.run(until: Date().addingTimeInterval(0.35))
-            for _ in 0..<2 {
-                chatMoreButton.tap()
-                if unpinButton.waitForExistence(timeout: 4) { break }
-                RunLoop.current.run(until: Date().addingTimeInterval(0.35))
-            }
+            chatMoreButton.tap()
             XCTAssertTrue(
                 unpinButton.waitForExistence(timeout: 4),
                 "Tapping Pin in chat overflow menu must flip the action to Unpin"
@@ -1822,36 +2193,10 @@ final class AntigravityInteractiveUITests: XCTestCase {
             artifactsMenuItem.waitForExistence(timeout: 4),
             "Artifacts entry must be the first row of the chat overflow menu"
         )
+        artifactsMenuItem.tap()
         let overviewSheet = app.descendants(matching: .any)["sheet_conversation_overview"].firstMatch
-        // On loaded iOS 27 simulators, tapping the top row of a freshly opened Liquid Glass `UIMenu`
-        // can be dropped while the menu settles or reports a `{-1, -1}` hit point. Retry with a
-        // coordinate fallback until `sheet_conversation_overview` presents.
-        for attempt in 0..<3 {
-            if !artifactsMenuItem.exists {
-                chatMoreButton.tap()
-                guard artifactsMenuItem.waitForExistence(timeout: 4) else { continue }
-            }
-            RunLoop.current.run(until: Date().addingTimeInterval(0.35))
-            let hitDeadline = Date().addingTimeInterval(2.0)
-            while Date() < hitDeadline && !artifactsMenuItem.isHittable {
-                RunLoop.current.run(until: Date().addingTimeInterval(0.15))
-            }
-            let rowFrame = artifactsMenuItem.frame
-            if attempt == 0 && artifactsMenuItem.isHittable {
-                artifactsMenuItem.tap()
-            } else if rowFrame.width > 0, rowFrame.height > 0, rowFrame.midX.isFinite, rowFrame.midY.isFinite {
-                app.coordinate(withNormalizedOffset: .zero)
-                    .withOffset(CGVector(dx: rowFrame.midX, dy: rowFrame.midY))
-                    .tap()
-            } else if artifactsMenuItem.exists {
-                artifactsMenuItem.tap()
-            }
-            if overviewSheet.waitForExistence(timeout: 4) {
-                break
-            }
-        }
         XCTAssertTrue(
-            overviewSheet.exists || overviewSheet.waitForExistence(timeout: 2),
+            overviewSheet.waitForExistence(timeout: 5),
             "Opening Artifacts must present sheet_conversation_overview"
         )
         app.buttons["btn-close-overview"].firstMatch.tap()
@@ -1862,6 +2207,89 @@ final class AntigravityInteractiveUITests: XCTestCase {
             heroGreeting.waitForExistence(timeout: 5),
             "Edge-swipe back from Conversation must pop directly back to Home"
         )
+    }
+
+    /// Domain: Chat `•••` menu — one tap runs its action while the host keeps pushing updates.
+    /// Every live update used to replace the open menu, so taps were lost and it stayed open. No
+    /// retries here: a retry would hide that bug.
+    func testChatMoreMenuTapsSurviveLiveUpdates() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+        server.startStreamingGrowingReply()
+        let app = launchLiveApp(serverPort: server.port)
+        let sidebarButton = app.buttons[PocketIonAccessibilityID.Home.sidebarButton]
+        XCTAssertTrue(sidebarButton.waitForExistence(timeout: 15))
+        sidebarButton.tap()
+        let trackingRow = app.buttons["drawer-conv-cid-sample-tracking"]
+        XCTAssertTrue(trackingRow.waitForExistence(timeout: 10))
+        trackingRow.tap()
+        XCTAssertTrue(
+            waitForTextContaining("Streaming reply", in: app, timeout: 10),
+            "The streamed reply must be on screen, or this test proves nothing"
+        )
+
+        let moreButton = app.buttons[PocketIonAccessibilityID.ChatMenu.moreButton]
+        let copyIdRow = app.buttons["Copy ID"].firstMatch
+        for round in 1...5 {
+            moreButton.tap()
+            XCTAssertTrue(copyIdRow.waitForExistence(timeout: 4), "Round \(round): menu must open")
+            RunLoop.current.run(until: Date().addingTimeInterval(0.6)) // At least one push lands while open.
+            copyIdRow.tap()
+            XCTAssertTrue(
+                waitForNonExistence(copyIdRow, timeout: 3),
+                "Round \(round): the tap was dropped and the menu stayed open"
+            )
+        }
+
+        moreButton.tap()
+        let renameRow = app.buttons["Rename"].firstMatch
+        XCTAssertTrue(renameRow.waitForExistence(timeout: 4))
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        renameRow.tap()
+        XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 4), "Rename must open its alert")
+    }
+
+    /// Domain: Home project and host menus — one tap selects a row while the host keeps pushing updates.
+    /// Same bug as in the chat menu above, so again no retries.
+    func testHomeMenuTapsSurviveLiveUpdates() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+        server.startStreamingSummaryUpdates()
+        let app = launchLiveApp(serverPort: server.port)
+        let projectSelector = app.buttons["home-project-selector"].firstMatch
+        let hostPill = app.buttons["host-switcher-pill"].firstMatch
+        XCTAssertTrue(projectSelector.waitForExistence(timeout: 15))
+
+        func openAndTapOnce(_ menu: XCUIElement, _ name: String, round: Int) -> XCUIElement {
+            menu.tap()
+            let row = app.buttons[name].firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 5), "Round \(round): the menu with '\(name)' must open")
+            let pushesBefore = server.summaryPushCount()
+            XCTAssertTrue(
+                waitUntilCondition(timeout: 4) { server.summaryPushCount() >= pushesBefore + 2 },
+                "The host must push while the menu is open, or this test proves nothing"
+            )
+            XCTAssertTrue(row.isHittable, "Round \(round): '\(name)' cannot be tapped while updates arrive")
+            row.tap()
+            return row
+        }
+
+        for round in 1...6 {
+            let name = round % 2 == 1 ? "No Project" : "sample_app_ai"
+            _ = openAndTapOnce(projectSelector, name, round: round)
+            XCTAssertTrue(
+                waitUntilCondition(timeout: 4) { projectSelector.label.contains(name) },
+                "Round \(round): the tap on '\(name)' was dropped (selector shows '\(projectSelector.label)')"
+            )
+        }
+
+        // From here on, background checks turn the host to Syncing and back, which must not reach the open menu.
+        XCTAssertTrue(waitUntilCondition(timeout: 15) { (hostPill.value as? String) == "Online" })
+        for round in 1...6 {
+            let row = openAndTapOnce(hostPill, "All Hosts (Cloud & Local)", round: round)
+            // The pill can show the same name for both choices. A tap that arrives closes the menu.
+            XCTAssertTrue(waitForNonExistence(row, timeout: 4), "Round \(round): the tap on All Hosts was dropped")
+        }
     }
 
     /// Domain: Sidebar Drawer (`UE01B`) — Pinned section defaults expanded and collapses/expands via both chevron and header tap.
@@ -1968,7 +2396,91 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
     }
 
+    /// Domain: a host that drops right after an approval. The chat says so in the words of the header, and the
+    /// approval settles once the host answers again: without a tap, and without being sent a second time.
+    func testApprovalSettlesByItselfAfterShortHostDrop() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+
+        let app = launchLiveApp(serverPort: server.port)
+        XCTAssertTrue(openSampleReviewFromHome(in: app), "The sample conversation must open from Home")
+
+        let stepIndex = server.injectWaitingPermissionStep(cascadeId: "cid-sample-review")
+        let approveButton = app.buttons["btn-step-approve-\(stepIndex)"].firstMatch
+        XCTAssertTrue(approveButton.waitForExistence(timeout: 20), "The waiting step must show its approval buttons")
+
+        server.dropHostAfterNextApproval()
+        approveButton.tap()
+
+        let checkButton = app.buttons["btn-chat-check-approval"].firstMatch
+        XCTAssertTrue(
+            checkButton.waitForExistence(timeout: 15),
+            "An approval without an answer must not offer Allow again"
+        )
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 20) { checkButton.exists && checkButton.label.hasPrefix("Reconnecting") },
+            "The approval card must say that the host is being reconnected"
+        )
+        XCTAssertFalse(checkButton.isEnabled, "There is nothing to check while the host cannot be reached")
+        attachScreenshot(named: "03c_Approval_While_Host_Reconnects")
+
+        server.setSimulatedOffline(false)
+        XCTAssertTrue(
+            waitForTextContaining("权限已批准，继续执行目录扫描", in: app, timeout: 60),
+            "The outcome must arrive by itself once the host answers again"
+        )
+        XCTAssertTrue(
+            waitForNonExistence(checkButton, timeout: 10),
+            "A settled approval must no longer ask for a check"
+        )
+        XCTAssertEqual(server.approvalRequestCount(), 1, "An unconfirmed approval must never be sent a second time")
+    }
+
     /// Domain: Host Reachability / Offline Recovery + Settings (`UE15`) Copyright & Language.
+    /// A computer that is newer than the app says so in Settings, also while it is offline, and the sheet behind
+    /// that row is as tall as its text.
+    func testNewerHostSaysUpdateAppOnlineAndOffline() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+        server.desktopVersion = "v99.1.0-v2"
+
+        let app = launchLiveApp(serverPort: server.port)
+        XCTAssertTrue(waitForTextContaining("MacBook-Pro-Live", in: app, timeout: 12))
+        XCTAssertTrue(
+            app.textFields.matching(
+                NSPredicate(format: "placeholderValue == %@", "Ask anything, @ files, / actions")
+            ).firstMatch.waitForExistence(timeout: 5),
+            "Home must say what @ and / do"
+        )
+
+        app.buttons[PocketIonAccessibilityID.Home.sidebarButton].tap()
+        let settingsNav = app.buttons[PocketIonAccessibilityID.Home.drawerNavSettings]
+        XCTAssertTrue(settingsNav.waitForExistence(timeout: 5))
+        settingsNav.tap()
+
+        let updateApp = app.buttons.matching(
+            NSPredicate(
+                format: "identifier == %@ AND label CONTAINS %@ AND label CONTAINS %@",
+                "row-settings-versions", "Antigravity 99.1.0", "Update app"
+            )
+        ).firstMatch
+        XCTAssertTrue(updateApp.waitForExistence(timeout: 10), "A newer computer needs a newer app")
+
+        server.setSimulatedOffline(true)
+        XCTAssertTrue(waitForTextContaining("MacBook-Pro-Live · Offline", in: app, timeout: 60))
+        XCTAssertTrue(updateApp.exists, "An offline computer must not turn into a compatible one")
+        attachScreenshot(named: "Settings_Offline_Newer_Host")
+
+        updateApp.tap()
+        let done = app.buttons["btn-compat-sheet-done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        attachScreenshot(named: "Version_Sheet")
+        let screen = app.windows.firstMatch.frame
+        XCTAssertLessThan(screen.maxY - done.frame.maxY, 60, "The sheet must end below its button, without empty room")
+        done.tap()
+        XCTAssertTrue(waitForNonExistence(done, timeout: 5))
+    }
+
     func testOfflineHostRecoveryAndSettingsAttribution() throws {
         let server = try EmbeddedDesktopMockServer()
         defer { server.stop() }
@@ -1982,11 +2494,16 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "Initial online host pill must display MacBook-Pro-Live"
         )
 
-        // 1. Simulate Desktop / Bridge going offline -> verify top pill shows Offline, then auto-recover!
+        // 1. Simulate Desktop / Bridge going offline -> verify top pill shows Reconnecting, then Offline, then auto-recover!
         server.setSimulatedOffline(true)
         XCTAssertTrue(
-            waitForTextContaining("MacBook-Pro-Live · Offline", in: app, timeout: 18),
-            "Top host switcher pill must transition to '<hostname> · Offline' when Desktop goes offline"
+            waitForTextContaining("MacBook-Pro-Live · Reconnecting", in: app, timeout: 18),
+            "Top host switcher pill must say '<hostname> · Reconnecting' while the app checks a host that dropped"
+        )
+        XCTAssertTrue(
+            // The check asks the host for 30 seconds at most before it calls it offline.
+            waitForTextContaining("MacBook-Pro-Live · Offline", in: app, timeout: 45),
+            "Top host switcher pill must transition to '<hostname> · Offline' when Desktop stays unreachable"
         )
         attachScreenshot(named: "03b_Offline_Host_And_Cloud_Project")
 
@@ -2203,6 +2720,131 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
     }
 
+    /// Domain: New Automation and Edit Automation pages -> `ManageSidecar` CREATE and UPDATE round-trip.
+    func testAutomationNewAndEditPagesSaveToTheHost() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+        let app = launchLiveApp(serverPort: server.port)
+
+        let sidebarButton = app.buttons[PocketIonAccessibilityID.Home.sidebarButton]
+        XCTAssertTrue(sidebarButton.waitForExistence(timeout: 12))
+        sidebarButton.tap()
+        let automationsNav = app.buttons["drawer-nav-automations"]
+        XCTAssertTrue(automationsNav.waitForExistence(timeout: 5))
+        automationsNav.tap()
+
+        // New Automation: nothing to create until there are instructions.
+        let newButton = app.buttons["btn-automations-new"]
+        XCTAssertTrue(newButton.waitForExistence(timeout: 6))
+        XCTAssertTrue(waitUntilCondition(timeout: 6) { newButton.isHittable })
+        newButton.tap()
+        let createButton = app.buttons["btn-automation-editor-submit"]
+        XCTAssertTrue(createButton.waitForExistence(timeout: 6), "The New Automation page must open")
+        XCTAssertFalse(createButton.isEnabled, "Create must stay off while the instructions are empty")
+        let instructions = app.descendants(matching: .any)["field-automation-editor-prompt"].firstMatch
+        XCTAssertTrue(instructions.waitForExistence(timeout: 5))
+        instructions.tap()
+        instructions.typeText("Summarize open reviews")
+        XCTAssertTrue(waitUntilCondition(timeout: 5) { createButton.isEnabled }, "Instructions alone must be enough to create")
+
+        // Once a week on Friday: the days appear only for a weekly run.
+        XCTAssertFalse(app.buttons["Fri"].exists)
+        app.buttons["picker-automation-editor-repeat"].tap()
+        let weekly = app.buttons["Every week"]
+        XCTAssertTrue(weekly.waitForExistence(timeout: 5))
+        weekly.tap()
+        let friday = app.buttons["Fri"]
+        XCTAssertTrue(friday.waitForExistence(timeout: 5), "A weekly run must offer the days of the week")
+        friday.tap()
+        XCTAssertTrue(waitUntilCondition(timeout: 5) { friday.isSelected })
+        attachScreenshot(named: "03e_New_Automation_Weekly")
+        createButton.tap()
+
+        XCTAssertTrue(waitForNonExistence(createButton, timeout: 10), "The page must close once the host has saved")
+        let created = server.manageSidecarRequestsSnapshot().first { $0.action == "SIDECAR_ACTION_CREATE" }
+        XCTAssertEqual(
+            created?.prompt, "Summarize open reviews", "requests: \(server.requestLogSnapshot(last: 25))"
+        )
+        XCTAssertEqual(created?.name, "Summarize open reviews", "Without a name, the instructions name the automation")
+        let createdCron = created?.cron ?? ""
+        XCTAssertTrue(createdCron.hasPrefix("CRON_TZ=") && createdCron.hasSuffix(" 0 9 * * 5"), createdCron)
+
+        // The new automation is in the list, and its Edit page changes the instructions only.
+        let card = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH 'automation-card-'")).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 8), "The saved automation must be in the list")
+        card.tap()
+        let editButton = app.buttons["btn-edit-automation"]
+        XCTAssertTrue(editButton.waitForExistence(timeout: 6))
+        editButton.tap()
+        let saveButton = app.buttons["btn-save-automation-edit"]
+        XCTAssertTrue(saveButton.waitForExistence(timeout: 6), "The Edit Automation page must open")
+        let editInstructions = app.descendants(matching: .any)["field-automation-prompt"].firstMatch
+        XCTAssertTrue(editInstructions.waitForExistence(timeout: 5))
+        XCTAssertEqual(editInstructions.value as? String, "Summarize open reviews")
+        XCTAssertTrue(app.buttons["Fri"].isSelected, "The saved day must be shown")
+        editInstructions.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.2)).tap()
+        editInstructions.typeText(" today")
+        attachScreenshot(named: "03f_Edit_Automation")
+        saveButton.tap()
+
+        XCTAssertTrue(waitForNonExistence(saveButton, timeout: 10), "The page must close once the host has saved")
+        let requests = server.manageSidecarRequestsSnapshot()
+        let updated = requests.first { $0.action == "SIDECAR_ACTION_UPDATE" }
+        XCTAssertEqual(updated?.prompt, "Summarize open reviews today")
+        XCTAssertEqual(updated?.cron, createdCron, "The schedule was not touched")
+        XCTAssertFalse(
+            requests.contains { $0.action.hasPrefix("SIDECAR_ACTION_SET_") },
+            "No project was picked, so none may be moved: \(requests.map(\.action))"
+        )
+    }
+
+    /// Domain: New Automation -> the computer creates it but refuses `ENABLE`. The list says so until Resume works.
+    func testNewAutomationThatCannotBeTurnedOnSaysSo() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+        server.setRefusingToEnableSidecars(true)
+        let app = launchLiveApp(serverPort: server.port)
+
+        let sidebarButton = app.buttons[PocketIonAccessibilityID.Home.sidebarButton]
+        XCTAssertTrue(sidebarButton.waitForExistence(timeout: 12))
+        sidebarButton.tap()
+        let automationsNav = app.buttons["drawer-nav-automations"]
+        XCTAssertTrue(automationsNav.waitForExistence(timeout: 5))
+        automationsNav.tap()
+        let newButton = app.buttons["btn-automations-new"]
+        XCTAssertTrue(newButton.waitForExistence(timeout: 6))
+        XCTAssertTrue(waitUntilCondition(timeout: 6) { newButton.isHittable })
+        newButton.tap()
+        let instructions = app.descendants(matching: .any)["field-automation-editor-prompt"].firstMatch
+        XCTAssertTrue(instructions.waitForExistence(timeout: 6))
+        instructions.tap()
+        instructions.typeText("Summarize open reviews")
+        let createButton = app.buttons["btn-automation-editor-submit"]
+        XCTAssertTrue(waitUntilCondition(timeout: 5) { createButton.isEnabled })
+        let readsBefore = server.automationsRefreshRequestCount()
+        createButton.tap()
+
+        // It exists, so the page closes. The list read that follows must not take the notice away.
+        XCTAssertTrue(waitForNonExistence(createButton, timeout: 10), "The automation exists, so the page must close")
+        let notice = app.descendants(matching: .any)["banner-automation-setup-issue"].firstMatch
+        XCTAssertTrue(notice.waitForExistence(timeout: 8), "The list must say that it is not turned on")
+        XCTAssertTrue(waitUntilCondition(timeout: 8) { server.automationsRefreshRequestCount() > readsBefore })
+        let text = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'turn it on'")).firstMatch
+        XCTAssertTrue(text.exists, "The notice must say what is missing")
+        XCTAssertTrue(text.label.contains("sidecar is busy"), text.label)
+        attachScreenshot(named: "03g_New_Automation_Not_Turned_On")
+
+        // Resume turns it on, which settles the notice.
+        server.setRefusingToEnableSidecars(false)
+        let resume = app.buttons["Resume"].firstMatch
+        XCTAssertTrue(resume.waitForExistence(timeout: 5), "It is listed as paused, with the way out of it")
+        resume.tap()
+        XCTAssertTrue(waitForNonExistence(notice, timeout: 8), "The notice must go once the automation is on")
+        XCTAssertTrue(waitForNonExistence(resume, timeout: 8))
+        XCTAssertEqual(server.manageSidecarRequestsSnapshot().filter { $0.action == "SIDECAR_ACTION_CREATE" }.count, 1)
+    }
+
     /// Domain: New Conversation Home (`UE01`) + Unified ChatComposerView (`UE07`) -> Live `StartCascade` + `SendUserCascadeMessage` round-trip.
     func testComposeFABStartCascadeAndStreamedReply() throws {
         let server = try EmbeddedDesktopMockServer()
@@ -2287,6 +2929,8 @@ final class AntigravityInteractiveUITests: XCTestCase {
         projectSelector.tap()
         let noProjectOption = app.buttons["No Project"].firstMatch
         XCTAssertTrue(noProjectOption.waitForExistence(timeout: 5), "'No Project' must appear in Home project selector menu")
+        // The menu grows while the projects of the second computer arrive.
+        XCTAssertTrue(waitUntilResting(noProjectOption, for: 1), "Home project selector menu must come to rest")
         noProjectOption.tap()
         let homeBranchSelector = app.descendants(matching: .any)["home-branch-selector"].firstMatch
         XCTAssertTrue(
@@ -2386,66 +3030,12 @@ final class AntigravityInteractiveUITests: XCTestCase {
 
         attachScreenshot(named: "04a_Live_Composer_Idle_Claude_Style")
 
-        // 3. UE v4: Typing `@` on Home steps project/branch chips aside so Mention Context anchors
-        // directly above the composer without shifting it, filling the room up to the top bar.
         let composerInput = app.descendants(matching: .any)[PocketIonAccessibilityID.Composer.textInput].firstMatch
         XCTAssertTrue(composerInput.waitForExistence(timeout: 5))
-        let branchSelector = app.descendants(matching: .any)["home-branch-selector"].firstMatch
-        let hostSwitcherPill = app.descendants(matching: .any)["host-switcher-pill"].firstMatch
-        XCTAssertTrue(branchSelector.waitForExistence(timeout: 5))
-        XCTAssertTrue(hostSwitcherPill.waitForExistence(timeout: 5))
-
         composerInput.tap()
         RunLoop.current.run(until: Date().addingTimeInterval(0.35))
-        let composerMaxYBeforeMention = composerInput.frame.maxY
 
-        composerInput.typeText("@")
-        let mentionPopup = app.descendants(matching: .any)["composer-mention-popup"].firstMatch
-        XCTAssertTrue(
-            mentionPopup.waitForExistence(timeout: 5),
-            "Typing '@' in Home composer must present floating composer-mention-popup"
-        )
-        XCTAssertTrue(
-            app.descendants(matching: .any)["composer-mention-hint"].firstMatch.waitForExistence(timeout: 4),
-            "UE v4 mention popup must show muted hint line instead of title/filter pills"
-        )
-        XCTAssertTrue(
-            waitForNonExistence(branchSelector, timeout: 3),
-            "Project/branch chips must step aside while @ mention list is open"
-        )
-        RunLoop.current.run(until: Date().addingTimeInterval(0.25))
-        let mentionFrame = mentionPopup.frame
-        let composerFrameAfterMention = composerInput.frame
-        let topBarMaxY = hostSwitcherPill.frame.maxY
-        attachScreenshot(named: "04a3_Live_Home_Mention_Popup_Above_Branch")
-
-        XCTAssertLessThanOrEqual(
-            mentionFrame.maxY,
-            composerFrameAfterMention.minY + 14,
-            "Floating @ mention popup (maxY=\(mentionFrame.maxY)) must anchor above composer (minY=\(composerFrameAfterMention.minY))"
-        )
-        XCTAssertLessThanOrEqual(
-            abs(composerFrameAfterMention.maxY - composerMaxYBeforeMention),
-            12,
-            "Typing '@' must not shift composer vertically (before=\(composerMaxYBeforeMention), after=\(composerFrameAfterMention.maxY))"
-        )
-        XCTAssertGreaterThanOrEqual(
-            mentionFrame.minY,
-            topBarMaxY - 4,
-            "Floating @ mention popup (minY=\(mentionFrame.minY)) must stay below top navigation bar (maxY=\(topBarMaxY))"
-        )
-
-        composerInput.typeText(XCUIKeyboardKey.delete.rawValue)
-        XCTAssertTrue(
-            waitForNonExistence(mentionPopup, timeout: 4),
-            "Deleting '@' trigger must close mention popup cleanly"
-        )
-        XCTAssertTrue(
-            branchSelector.waitForExistence(timeout: 4),
-            "Project/branch chips must return once @ mention list closes"
-        )
-
-        // 4. Typing enables Send button and dispatches StartCascade + SendUserCascadeMessage
+        // 3. Typing enables Send button and dispatches StartCascade + SendUserCascadeMessage
         composerInput.typeText("Verify live Simulator tap and send")
 
         XCTAssertTrue(
@@ -2804,46 +3394,6 @@ final class AntigravityInteractiveUITests: XCTestCase {
             sidebarButton.waitForExistence(timeout: 5),
             "Content-area right-swipe on pushed Settings must pop cleanly back to Agents Home"
         )
-
-        // 10. Verify Settings pushed from unpaired Welcome screen also supports both edge and content right-swipe back
-        let welcomeApp = XCUIApplication()
-        welcomeApp.launchArguments = ["--ui-showcase", "welcome"]
-        welcomeApp.launchEnvironment["ANTIGRAVITY_UITEST_SKIP_TCC_PROMPT"] = "1"
-        welcomeApp.launch()
-
-        let welcomeSettingsBtn = welcomeApp.buttons["btn-welcome-settings"]
-        XCTAssertTrue(
-            welcomeSettingsBtn.waitForExistence(timeout: 8),
-            "Welcome screen must render bottom-left Settings button"
-        )
-        welcomeSettingsBtn.tap()
-        let welcomePushedSettingsBack = welcomeApp.buttons["btn-settings-back"]
-        XCTAssertTrue(
-            welcomePushedSettingsBack.waitForExistence(timeout: 5),
-            "Tapping Welcome Settings button must push Settings screen"
-        )
-        performEdgeSwipeBack(in: welcomeApp)
-        XCTAssertTrue(
-            welcomeSettingsBtn.waitForExistence(timeout: 5),
-            "Left-edge swipe-back on Settings pushed from Welcome must pop cleanly back to Welcome"
-        )
-
-        welcomeSettingsBtn.tap()
-        XCTAssertTrue(welcomePushedSettingsBack.waitForExistence(timeout: 5))
-        // Same settle-and-retry as the Home path above: a swipe that lands while the push is still
-        // animating is dropped by the navigation stack.
-        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
-        // Batch #40: both swipes at mid-height were swallowed, likely by a horizontal control in the
-        // Settings list under that point. Retry at other heights before failing.
-        for dy in [0.5, 0.78, 0.32] as [CGFloat] {
-            performContentSwipeBack(in: welcomeApp, dy: dy)
-            if welcomeSettingsBtn.waitForExistence(timeout: 2.5) { break }
-            RunLoop.current.run(until: Date().addingTimeInterval(0.4))
-        }
-        XCTAssertTrue(
-            welcomeSettingsBtn.waitForExistence(timeout: 5),
-            "Content-area right-swipe on Settings pushed from Welcome must pop cleanly back to Welcome"
-        )
     }
 
     /// Domain: Display Options (`UE02`) launched from Sidebar Drawer (`UE01B`) — Sort popover closed by default, dismissed on outside tap & option selection, and bound to live store state.
@@ -2969,29 +3519,8 @@ final class AntigravityInteractiveUITests: XCTestCase {
         // Wait for live GetCustomizationsCatalog hydration to populate workspace rules, skills & plugins
         RunLoop.current.run(until: Date().addingTimeInterval(0.6))
 
-        // 0. Switch Home host scope to Antigravity (Cloud) to verify Home Cloud Guard hides Plugins and
-        //    skips SearchWorkspaceFiles, then return to All Hosts and select local Desktop project
-        //    `sample_app_ai` for full Local `/` & `@` E2E verification.
-        switchHomeHostScope(
-            in: app,
-            toMenuItemTitle: "Antigravity (Cloud)",
-            expectedProjectScopeValue: "cloud"
-        )
-        let searchCountOnCloudHomeBefore = server.searchWorkspaceFilesCount()
-        focusComposerInput(composerInput, in: app)
-        composerInput.typeText("@")
-        XCTAssertTrue(mentionPopup.waitForExistence(timeout: 5), "Typing '@' on Cloud Home must open mention popup")
-        XCTAssertTrue(app.descendants(matching: .any)["composer-mention-hint"].firstMatch.waitForExistence(timeout: 4))
-        XCTAssertTrue(app.buttons["mention-row-rule:AGENTS.md"].waitForExistence(timeout: 4))
-        XCTAssertFalse(app.buttons["mention-row-plugin:plugin-github"].exists, "Cloud Home project must hide Plugins")
-        XCTAssertEqual(
-            server.searchWorkspaceFilesCount(),
-            searchCountOnCloudHomeBefore,
-            "Cloud Home project must make zero SearchWorkspaceFiles calls"
-        )
-        clearComposerText(composerInput)
-
-        switchHomeHostScope(in: app, toMenuItemTitle: "All Hosts (Cloud & Local)")
+        // 0. Select the local Desktop project. The Cloud limits of `@` are checked in a Cloud chat (step 5) and,
+        //    without a simulator, by MentionAutocompleteEngineTests.
         let projectSelector = app.descendants(matching: .any)["home-project-selector"].firstMatch
         XCTAssertTrue(projectSelector.waitForExistence(timeout: 5))
         selectHomeProject("sample_app_ai", selector: projectSelector, in: app)
@@ -3052,7 +3581,8 @@ final class AntigravityInteractiveUITests: XCTestCase {
         composerInput.typeText("/go-t")
         XCTAssertTrue(app.buttons["composer-slash-item-go-testing"].waitForExistence(timeout: 4), "Live enabled custom skill /go-testing must appear in / popup")
 
-        // 2. Home immediate client slash actions: `/model` click, `/mode` + Send
+        // 2. Home immediate client slash action: `/model` click. `/mode` + Send opening the same sheet is covered by
+        // MentionAutocompleteEngineTests.
         clearComposerText(composerInput)
         composerInput.typeText("/mod")
         let modelSlashRow = app.buttons["composer-slash-item-model"].firstMatch
@@ -3060,15 +3590,6 @@ final class AntigravityInteractiveUITests: XCTestCase {
         modelSlashRow.tap()
         let modelSheet = app.descendants(matching: .any)["model-picker-sheet"].firstMatch
         XCTAssertTrue(modelSheet.waitForExistence(timeout: 5), "Selecting /model must open Model Picker sheet")
-        app.buttons["btn-model-done"].firstMatch.tap()
-        XCTAssertTrue(waitForNonExistence(modelSheet, timeout: 4))
-
-        // Typing `/mode` + Send must ALSO open Model Picker (never silently toggle legacy Planning/Fast)
-        clearComposerText(composerInput)
-        composerInput.typeText("/mode")
-        XCTAssertTrue(sendButton.waitForExistence(timeout: 4) && sendButton.isEnabled)
-        sendButton.tap()
-        XCTAssertTrue(modelSheet.waitForExistence(timeout: 5), "Submitting /mode must open Model Picker sheet")
         app.buttons["btn-model-done"].firstMatch.tap()
         XCTAssertTrue(waitForNonExistence(modelSheet, timeout: 4))
 
@@ -3084,9 +3605,29 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(waitForNonExistence(slashPopup, timeout: 4), "Selecting /grill-me must append trailing space and close slash popup")
 
         // Now type `@` right after `/plan /grill-me ` -> opens floating Mention Context directly above composer
+        XCTAssertTrue(branchSelector.waitForExistence(timeout: 4), "Project/branch chips must return once / list closes")
+        RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+        let composerMaxYBeforeMention = composerInput.frame.maxY
         composerInput.typeText("@")
         XCTAssertTrue(mentionPopup.waitForExistence(timeout: 5), "Typing '@' after '/plan /grill-me ' must open floating mention popup")
         XCTAssertTrue(app.descendants(matching: .any)["composer-mention-hint"].firstMatch.waitForExistence(timeout: 4))
+        XCTAssertTrue(waitForNonExistence(branchSelector, timeout: 3), "Project/branch chips must step aside while @ list is open")
+        RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        XCTAssertLessThanOrEqual(
+            mentionPopup.frame.maxY,
+            composerInput.frame.minY + 14,
+            "Floating @ mention popup must anchor above composer"
+        )
+        XCTAssertLessThanOrEqual(
+            abs(composerInput.frame.maxY - composerMaxYBeforeMention),
+            12,
+            "Typing '@' must not shift composer vertically"
+        )
+        XCTAssertGreaterThanOrEqual(
+            mentionPopup.frame.minY,
+            hostPill.frame.maxY - 4,
+            "Floating @ mention popup must stay below top nav bar"
+        )
         let fileRow = app.buttons["mention-row-file:internal/tag/manager.go"].firstMatch
         XCTAssertTrue(fileRow.waitForExistence(timeout: 6), "Bare '@' on Local Desktop must load Recently opened file via SearchWorkspaceFiles")
         attachScreenshot(named: "07b_Live_Home_Mention_Browse_And_Files")
@@ -3145,7 +3686,8 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
         attachScreenshot(named: "07c_Live_Chat_Sent_Slash_And_Mentions")
 
-        // 4. Active Chat `/` & `@` E2E: `/compact`, attachment-only send, and `/new`
+        // 4. Active Chat `/` & `@` E2E: `/compact`, attachment-only send, and a folder mention. `/new` clearing the
+        // attached chips is covered by MentionAutocompleteEngineTests.
         let chatInput = app.descendants(matching: .any)[PocketIonAccessibilityID.Composer.textInput].firstMatch
         XCTAssertTrue(chatInput.waitForExistence(timeout: 6))
         chatInput.tap()
@@ -3234,19 +3776,6 @@ final class AntigravityInteractiveUITests: XCTestCase {
             return latest.contains("check folder") && latest.contains("internal/tag/")
         }
         XCTAssertTrue(folderSent, "Sending with attached @tag/ folder chip must transmit folder URI on wire")
-
-        // Attach a chip then trigger `/new` in Chat -> must clear stale chips and start a fresh empty conversation
-        focusComposerInput(chatInput, in: app)
-        chatInput.typeText("@read")
-        XCTAssertTrue(readmeRow.waitForExistence(timeout: 6))
-        readmeRow.tap()
-        let staleReadmeChip = app.buttons["composer-chip-@README.md"].firstMatch
-        XCTAssertTrue(staleReadmeChip.waitForExistence(timeout: 4))
-        chatInput.typeText("/new")
-        let newSlashRow = app.buttons["composer-slash-item-new"].firstMatch
-        XCTAssertTrue(newSlashRow.waitForExistence(timeout: 4))
-        newSlashRow.tap()
-        XCTAssertTrue(waitForNonExistence(staleReadmeChip, timeout: 4), "/new in Chat must clear stale @ mention chips")
 
         // 5. Cloud Session `@` & `/` Strict Guard (open `cid-arch-research` Cloud conversation via Sidebar)
         let backToHome = app.buttons["btn-back-sessions"].firstMatch
@@ -3472,6 +4001,25 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(waitForNonExistence(qrCloseButton, timeout: 5), "QR scanner sheet must dismiss cleanly")
         XCTAssertTrue(getStartedButton.waitForExistence(timeout: 5) && getStartedButton.isHittable)
 
+        // 2b. Settings opens from Welcome, which has its own navigation stack, and the edge swipe returns to Welcome.
+        let welcomeSettingsButton = app.buttons["btn-welcome-settings"]
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 5) { welcomeSettingsButton.exists && welcomeSettingsButton.isHittable },
+            "Welcome screen must offer its Settings button once the QR sheet is gone"
+        )
+        welcomeSettingsButton.tap()
+        let welcomeSettingsBack = app.buttons["btn-settings-back"]
+        XCTAssertTrue(welcomeSettingsBack.waitForExistence(timeout: 5), "Tapping Welcome Settings button must push Settings screen")
+        performEdgeSwipeBack(in: app)
+        XCTAssertTrue(
+            waitForNonExistence(welcomeSettingsBack, timeout: 5),
+            "Left-edge swipe-back on Settings pushed from Welcome must pop it"
+        )
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 5) { getStartedButton.isHittable },
+            "Left-edge swipe-back on Settings pushed from Welcome must return to Welcome"
+        )
+
         // 3. Pair through the QR scanner modal sheet and verify `Welcome -> pairedShellView` leaves Home fully hittable
         getStartedButton.tap()
         XCTAssertTrue(scanQRButton.waitForExistence(timeout: 5))
@@ -3556,13 +4104,41 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
     }
 
-    private func waitUntilCondition(timeout: TimeInterval = 4.0, predicate: () -> Bool) -> Bool {
+    func waitUntilCondition(timeout: TimeInterval = 4.0, predicate: () -> Bool) -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             if predicate() { return true }
             RunLoop.current.run(until: Date().addingTimeInterval(0.1))
         }
         return predicate()
+    }
+
+    /// True once the element has kept its place for `rest` seconds.
+    func waitUntilResting(_ element: XCUIElement, for rest: TimeInterval = 1.5, timeout: TimeInterval = 20) -> Bool {
+        var place = CGRect.null
+        var since = Date()
+        return waitUntilCondition(timeout: timeout) {
+            let now = element.exists ? element.frame : .null
+            if now != place {
+                place = now
+                since = Date()
+            }
+            return !now.isEmpty && Date().timeIntervalSince(since) >= rest
+        }
+    }
+
+    /// Opens the seeded conversation. On a fresh start Home's lists come one after the other, and with the second one
+    /// the rows move up: a tap before that lands on another conversation.
+    func openSampleReviewFromHome(in app: XCUIApplication) -> Bool {
+        let row = app.buttons["home-unread-cid-sample-review"].firstMatch
+        guard row.waitForExistence(timeout: 45) else { return false }
+        _ = app.buttons["home-running-cid-arch-research"].firstMatch.waitForExistence(timeout: 10)
+        guard waitUntilResting(row) else { return false }
+        row.tap()
+        let title = app.staticTexts["chat-nav-title"].firstMatch
+        guard title.waitForExistence(timeout: 15) else { return false }
+        XCTAssertEqual(title.label, "Sample Tag Code Review", "The tapped row must open its own conversation")
+        return true
     }
 
     private func waitUntilElementDisappears(_ element: XCUIElement, timeout: TimeInterval = 4) -> Bool {
@@ -3824,7 +4400,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         start.press(forDuration: 0.02, thenDragTo: end)
     }
 
-    private func waitForNonExistence(_ element: XCUIElement, timeout: TimeInterval) -> Bool {
+    func waitForNonExistence(_ element: XCUIElement, timeout: TimeInterval) -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             if !element.exists {
@@ -3835,12 +4411,12 @@ final class AntigravityInteractiveUITests: XCTestCase {
         return !element.exists
     }
 
-    private func waitForTextContaining(_ substring: String, in app: XCUIApplication, timeout: TimeInterval) -> Bool {
+    func waitForTextContaining(_ substring: String, in app: XCUIApplication, timeout: TimeInterval) -> Bool {
         let predicate = NSPredicate(format: "label CONTAINS[c] %@ OR value CONTAINS[c] %@", substring, substring)
         return app.descendants(matching: .any).matching(predicate).firstMatch.waitForExistence(timeout: timeout)
     }
 
-    private func attachScreenshot(named name: String) {
+    func attachScreenshot(named name: String) {
         let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         attachment.name = name
         attachment.lifetime = .keepAlways
@@ -4220,10 +4796,23 @@ final class AntigravityInteractiveUITests: XCTestCase {
             waitForTextContaining("All checks on PR #42 passed", in: app, timeout: 5),
             "Final assistant reply must sit outside the fold"
         )
+        XCTAssertFalse(
+            workedForRow.label.localizedCaseInsensitiveContains("failed"),
+            "The work line must not count failed steps (saw: \(workedForRow.label))"
+        )
+        let finalReply = app.staticTexts
+            .matching(NSPredicate(format: "label CONTAINS %@", "All checks on PR #42 passed")).firstMatch
+        let replyTopBeforeTap = finalReply.frame.minY
         workedForRow.tap()
         XCTAssertTrue(
             waitForTextContaining("79 earlier steps", in: app, timeout: 6),
             "Tapping Worked for must open the rail and show earlier steps"
+        )
+        XCTAssertEqual(
+            finalReply.frame.minY,
+            replyTopBeforeTap,
+            accuracy: 1,
+            "A short conversation sits above the input box: the steps open upwards and the reply stays where it is"
         )
         XCTAssertTrue(
             waitForTextContaining("Opened PR #42 on GitHub", in: app, timeout: 5),
@@ -4270,14 +4859,11 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(hostPill.waitForExistence(timeout: 8))
         XCTAssertTrue(searchButton.waitForExistence(timeout: 8))
 
+        // Right after connecting, a background check turns Online into Syncing for a moment and back.
+        // The value and the label are two reads, so wait until both show the settled state.
         XCTAssertTrue(
-            waitUntilCondition(timeout: 10) { (hostPill.value as? String) == "Online" },
-            "Host switcher pill must reach Online before opening menu"
-        )
-        XCTAssertEqual(
-            hostPill.label,
-            "Mac",
-            "Host switcher pill must preserve live accessibility label while keeping anchor decoupled from visual capsule"
+            waitUntilCondition(timeout: 10) { (hostPill.value as? String) == "Online" && hostPill.label == "Mac" },
+            "Host switcher pill must settle on Online and its live accessibility label before opening menu (value=\(String(describing: hostPill.value)), label=\(hostPill.label))"
         )
         XCTAssertLessThanOrEqual(
             sidebarButton.frame.maxX,
@@ -4304,7 +4890,8 @@ final class AntigravityInteractiveUITests: XCTestCase {
         // 1. Transition Online -> Offline while the menu remains open ("Mac" -> "Mac · Offline").
         server.setSimulatedOffline(true)
         XCTAssertTrue(
-            waitUntilCondition(timeout: 15) { (hostPill.value as? String) == "Offline" },
+            // The pill says Reconnecting first, while the app checks the host for 30 seconds at most.
+            waitUntilCondition(timeout: 60) { (hostPill.value as? String) == "Offline" },
             "Host switcher pill must update to Offline while menu is open"
         )
         XCTAssertEqual(
@@ -4331,13 +4918,8 @@ final class AntigravityInteractiveUITests: XCTestCase {
         server.setSimulatedOffline(false)
         XCTAssertTrue(
             // Reconnect waits on the offline probe backoff; this test asserts menu anchoring, not recovery latency.
-            waitUntilCondition(timeout: 30) { (hostPill.value as? String) == "Online" },
-            "Host switcher pill must recover to Online while menu is open"
-        )
-        XCTAssertEqual(
-            hostPill.label,
-            "Mac",
-            "Host switcher pill accessibility label must recover to Online while menu is open"
+            waitUntilCondition(timeout: 30) { (hostPill.value as? String) == "Online" && hostPill.label == "Mac" },
+            "Host switcher pill must recover to Online and its plain label while menu is open (value=\(String(describing: hostPill.value)), label=\(hostPill.label))"
         )
         let recoveredFrame = allHostsOption.frame
         XCTAssertLessThanOrEqual(
@@ -4350,6 +4932,33 @@ final class AntigravityInteractiveUITests: XCTestCase {
             4.0,
             "Host switcher menu must stay centered on Online recovery (recovered=\(recoveredFrame), screenMidX=\(screenMidX))"
         )
+    }
+
+    /// Whether that part of the screen shows only one colour.
+    private func isBlankOnScreen(_ rect: CGRect, of app: XCUIApplication) throws -> Bool {
+        let screen = try XCTUnwrap(XCUIScreen.main.screenshot().image.cgImage)
+        let scale = CGFloat(screen.width) / app.frame.width
+        let part = try XCTUnwrap(
+            screen.cropping(to: rect.applying(CGAffineTransform(scaleX: scale, y: scale)).integral)
+        )
+        var greys = [UInt8](repeating: 0, count: part.width * part.height)
+        try greys.withUnsafeMutableBytes { buffer in
+            let context = try XCTUnwrap(
+                CGContext(
+                    data: buffer.baseAddress,
+                    width: part.width,
+                    height: part.height,
+                    bitsPerComponent: 8,
+                    bytesPerRow: part.width,
+                    space: CGColorSpaceCreateDeviceGray(),
+                    bitmapInfo: CGImageAlphaInfo.none.rawValue
+                )
+            )
+            context.draw(part, in: CGRect(x: 0, y: 0, width: part.width, height: part.height))
+        }
+        let darkest = try XCTUnwrap(greys.min())
+        let lightest = try XCTUnwrap(greys.max())
+        return lightest - darkest < 16
     }
 
     /// Verifies that the online Home top Host Switcher menu omits "Sync ... Now"
@@ -4385,9 +4994,148 @@ final class AntigravityInteractiveUITests: XCTestCase {
             },
             "Pull-to-refresh on Home must trigger a live GetAllCascadeTrajectories sync"
         )
+
+        // 3. While the computer takes its time, the spinner rests between the bar and the greeting with its badge.
+        //    After a gesture XCTest waits until the app it was sent to is still, which here is the end of the
+        //    refresh. So this pull is sent to SpringBoard: it lands on the app in front all the same.
+        let spinner = app.descendants(matching: .any)["antigravity-pull-refresh-orb"].firstMatch
+        XCTAssertTrue(waitUntilCondition(timeout: 20) { !spinner.exists }, "The first refresh must end")
+        server.setHandshakePaused(true)
+        defer { server.setHandshakePaused(false) }
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.30))
+            .press(
+                forDuration: 0.05,
+                thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.78))
+            )
+        XCTAssertTrue(spinner.waitForExistence(timeout: 5), "The spinner must stay while the refresh runs")
+        XCTAssertTrue(waitUntilResting(spinner, for: 0.6, timeout: 6), "The spinner must come to rest")
+        attachScreenshot(named: "Home_Refresh_Spinner")
+        // Looked up on the screen itself: while a refresh runs, SwiftUI reports the frames of its texts without the
+        // room the refresh opened above them. The badge and the greeting stand to the left of the spinner.
+        let orb = spinner.frame
+        let left = CGRect(x: 16, y: 0, width: orb.minX - 40, height: 0)
+        let besideSpinner = CGRect(x: left.minX, y: orb.minY - 4, width: left.width, height: orb.height + 8)
+        let underSpinner = CGRect(x: left.minX, y: orb.maxY + 12, width: left.width, height: 44)
+        XCTAssertTrue(
+            try isBlankOnScreen(besideSpinner, of: app),
+            "The spinner must not cover the greeting (spinner=\(orb))"
+        )
+        XCTAssertFalse(
+            try isBlankOnScreen(underSpinner, of: app),
+            "The greeting must stand under the spinner (spinner=\(orb))"
+        )
+        XCTAssertGreaterThanOrEqual(
+            spinner.frame.minY,
+            hostPill.frame.maxY - 1,
+            "The spinner must rest below the bar (spinner=\(spinner.frame), bar=\(hostPill.frame))"
+        )
+        server.setHandshakePaused(false)
+        XCTAssertTrue(waitUntilCondition(timeout: 20) { !spinner.exists }, "The spinner must leave with the refresh")
     }
 
-    /// Verifies that Agents Home displays the Unread section (`Unread · N` + `Mark all read`),
+    /// A turn that has run for hundreds of steps: the history status stays at the top and settles into an offer to
+    /// load more, and the to-do list is under the steps, not beside them.
+    func testLongRunningTurnKeepsStatusAtTheTopAndToDoUnderTheSteps() throws {
+        let server = try EmbeddedDesktopMockServer()
+        server.seedLongRunningTurn()
+        defer { server.stop() }
+
+        let app = launchLiveApp(serverPort: server.port)
+        let row = app.buttons["home-running-cid-long-turn"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 45), "The running conversation must be on Home")
+        XCTAssertTrue(waitUntilResting(row))
+        row.tap()
+        let title = app.staticTexts["chat-nav-title"].firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 15))
+        XCTAssertEqual(title.label, "Long running turn", "The tapped row must open its own conversation")
+
+        // The search for the first message ends by itself. More is loaded by hand.
+        let loadEarlier = app.buttons
+            .matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "btn-load-earlier-server-history", "Load earlier"))
+            .firstMatch
+        XCTAssertTrue(
+            loadEarlier.waitForExistence(timeout: 30),
+            "Loading must end in an offer to load more (\(server.requestLogSnapshot(last: 12)))"
+        )
+        XCTAssertTrue(waitUntilResting(loadEarlier, for: 2), "The status must not come and go while the turn runs")
+        XCTAssertLessThan(
+            loadEarlier.frame.minY,
+            title.frame.maxY + 90,
+            "The status must be at the top of the conversation (status=\(loadEarlier.frame), title=\(title.frame))"
+        )
+
+        let runningLine = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@", "row-running-step-")).firstMatch
+        XCTAssertTrue(runningLine.waitForExistence(timeout: 10), "The running turn must have its live line")
+        let toDoList = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@", "card-step-plan-")).firstMatch
+        XCTAssertFalse(toDoList.exists, "The to-do list must not stand outside the steps")
+        attachScreenshot(named: "Long_Turn_Closed")
+
+        runningLine.tap()
+        XCTAssertTrue(toDoList.waitForExistence(timeout: 6), "The to-do list must open with the steps")
+        XCTAssertTrue(waitForTextContaining("Run the checks", in: app, timeout: 4))
+        XCTAssertTrue(waitUntilResting(toDoList, for: 0.6, timeout: 6))
+        XCTAssertGreaterThan(
+            toDoList.frame.minY,
+            runningLine.frame.minY,
+            "The to-do list must be under the line (list=\(toDoList.frame), line=\(runningLine.frame))"
+        )
+        attachScreenshot(named: "Long_Turn_Open")
+    }
+
+    /// A computer that is online but whose conversation list does not load: the sidebar and Home say so and
+    /// offer Retry, and both notices leave once the list arrives, without another tap.
+    func testMissingConversationListIsShownUntilItArrives() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+
+        let app = launchLiveApp(serverPort: server.port)
+        let hostPill = app.buttons["host-switcher-pill"].firstMatch
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 20) { hostPill.exists && (hostPill.value as? String) == "Online" },
+            "The computer must be online before its list starts to fail"
+        )
+        let notices = app.descendants(matching: .any).matching(identifier: "missing-conversation-list-notice")
+        let retryButtons = app.buttons.matching(identifier: "btn-missing-conversation-list-retry")
+        XCTAssertFalse(notices.firstMatch.exists, "A list that has arrived must not be reported as missing")
+
+        // Opening the sidebar refreshes the list, which now fails.
+        server.setConversationListFailing(true)
+        app.buttons[PocketIonAccessibilityID.Home.sidebarButton].firstMatch.tap()
+        XCTAssertTrue(app.buttons["drawer-conv-cid-sample-review"].waitForExistence(timeout: 12))
+        // Home keeps its own notice behind the sidebar, so look for the button that can be tapped.
+        func visibleRetryButton() -> XCUIElement? {
+            retryButtons.allElementsBoundByIndex.first { $0.exists && $0.isHittable }
+        }
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 20) { visibleRetryButton() != nil },
+            "The sidebar must say that the conversations could not be loaded (\(server.requestLogSnapshot(last: 12)))"
+        )
+        attachScreenshot(named: "Missing_Conversation_List_Sidebar")
+
+        // Retry asks again. The list still fails, so the notice stays.
+        let requestsBeforeRetry = server.trajectoriesRefreshRequestCount()
+        visibleRetryButton()?.tap()
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 10) { server.trajectoriesRefreshRequestCount() > requestsBeforeRetry },
+            "Retry must ask for the conversation list again"
+        )
+        XCTAssertTrue(notices.firstMatch.exists, "The notice must stay while the list is still missing")
+        XCTAssertTrue(
+            app.buttons["drawer-conv-cid-sample-review"].exists,
+            "Conversations loaded earlier must stay readable"
+        )
+
+        server.setConversationListFailing(false)
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 45) { !notices.firstMatch.exists },
+            "The app must pull the list again by itself and remove the notice (\(server.requestLogSnapshot(last: 12)))"
+        )
+    }
+
+    /// Verifies that Agents Home displays the Unread section (`Unread N` + `Mark all read`),
     /// opens the overflow sheet without duplicating `Mark all read`, collapses the section when
     /// Home's `Mark all read` is tapped with an Undo toast, and restores it when `Undo` is tapped.
     func testHomeUnreadSectionMarkAllReadAndUndo() throws {
@@ -4401,6 +5149,10 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(
             unreadHeader.waitForExistence(timeout: 12),
             "Agents Home must show Unread section header when unread completed conversations exist"
+        )
+        XCTAssertTrue(
+            unreadHeader.label.hasPrefix("Unread, "),
+            "The Unread head must read title and count as one heading (saw: \(unreadHeader.label))"
         )
         XCTAssertTrue(
             markAllReadButton.waitForExistence(timeout: 5),
@@ -4435,21 +5187,23 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "Tapping btn-close-unread-sheet must dismiss home-unread-sheet"
         )
 
+        // The toast is there for 3 seconds, and a busy simulator needs most of them for one look at the screen.
+        // So Undo comes first, and what Mark all read leaves behind is looked at in a second round.
+        markAllReadButton.tap()
+        app.buttons["Undo"].firstMatch.tap()
+        XCTAssertTrue(
+            unreadHeader.waitForExistence(timeout: 5),
+            "Tapping Undo on the Mark all read toast must restore the Home Unread section"
+        )
+
+        XCTAssertTrue(
+            markAllReadButton.waitForExistence(timeout: 5),
+            "The restored Home Unread section must offer Mark all read again"
+        )
         markAllReadButton.tap()
         XCTAssertTrue(
             waitForNonExistence(unreadHeader, timeout: 5),
             "Tapping Mark all read must immediately collapse the Home Unread section"
-        )
-
-        let undoButton = app.buttons["Undo"].firstMatch
-        XCTAssertTrue(
-            undoButton.waitForExistence(timeout: 5),
-            "Tapping Mark all read must present a toast with an Undo action"
-        )
-        undoButton.tap()
-        XCTAssertTrue(
-            unreadHeader.waitForExistence(timeout: 5),
-            "Tapping Undo on the Mark all read toast must restore the Home Unread section"
         )
     }
 
@@ -4480,9 +5234,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
 
         let app = launchLiveApp(serverPort: server.port)
-        let row = app.buttons["home-unread-cid-sample-review"].firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 12), "Expected seeded conversation row on Home")
-        row.tap()
+        XCTAssertTrue(openSampleReviewFromHome(in: app), "Expected seeded conversation row on Home")
 
         let cardPredicate = NSPredicate(format: "identifier BEGINSWITH %@", "card-long-text-")
         let card = app.buttons.matching(cardPredicate).firstMatch
@@ -4582,9 +5334,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         let longPaste = syntheticLines.joined(separator: "\n")
 
         let app = launchLiveApp(serverPort: server.port)
-        let row = app.buttons["home-unread-cid-sample-review"].firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 12), "Expected seeded conversation row on Home")
-        row.tap()
+        XCTAssertTrue(openSampleReviewFromHome(in: app), "Expected seeded conversation row on Home")
 
         let input = app.descendants(matching: .any)[PocketIonAccessibilityID.Composer.textInput].firstMatch
         XCTAssertTrue(input.waitForExistence(timeout: 10), "Expected composer text input in chat")

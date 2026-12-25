@@ -307,6 +307,14 @@ private let embedFileTypes: [String: EmbedFileType] = {
     return table
 }()
 
+/// Why a file isn't there although its computer may well be reachable: the sign-in was refused.
+public enum EmbedSignInRefusal: Error, Sendable, Equatable {
+    /// The Google sign-in of Cloud Relay has expired.
+    case google
+    /// The computer itself turned this phone down.
+    case host
+}
+
 /// Resolved content backing an `<agent-embed src="file:///...">`, standalone image, or artifact preview.
 public struct ResolvedEmbedResource: Codable, Sendable, Equatable {
     public var uri: String

@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -30,42 +29,33 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Contrast
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
+import dev.antigravity.android.core.ui.components.PocketIonSwitch
+import dev.antigravity.android.core.ui.icons.LineGlyphs
+import dev.antigravity.android.core.ui.components.PocketIonChoiceMenuItem
+import dev.antigravity.android.core.ui.components.PocketIonDropdownMenu
+import dev.antigravity.android.core.ui.components.PocketIonPageSection
 import dev.antigravity.android.ui.chat.DesktopCompatUpdateGuideSheet
-import dev.antigravity.android.ui.chat.versionStatusColor
 import dev.antigravity.shared.protocol.DesktopVersionCompatibilityEvaluator
 import dev.antigravity.shared.protocol.DesktopVersionSettingsStatus
-import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
-import androidx.compose.material.icons.rounded.LaptopMac
-import androidx.compose.material.icons.rounded.NorthEast
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.QrCodeScanner
-import androidx.compose.material.icons.rounded.Sms
 import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -118,7 +108,7 @@ import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
 import dev.antigravity.android.core.ui.components.PocketIonStatusBanner
 import dev.antigravity.android.core.ui.components.PocketIonTopAppBar
 import dev.antigravity.android.core.ui.components.StatusDot
-import dev.antigravity.android.core.ui.components.pocketIonSegmentedShape
+import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.icons.toAccentSlot
 import dev.antigravity.android.core.ui.icons.toMaterialIcon
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
@@ -135,6 +125,7 @@ import dev.antigravity.shared.domain.DeviceSwitchEntryPoint
 import dev.antigravity.shared.protocol.HostBusinessSyncState
 import dev.antigravity.shared.domain.ConnectionState
 import dev.antigravity.shared.domain.SettingsState
+import dev.antigravity.shared.domain.canRemoveOfflineHost
 import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.AppAppearanceMode
@@ -173,7 +164,7 @@ private const val ANTIGRAVITY_CLOUD_HOST_ID = "antigravity-cloud"
  * - Android 16 Material 3 Expressive segmented cards (`2dp` gaps, `20/4dp` corners, zero dividers)
  * - `40×40dp r12` 7-slot tinted icon boxes (Violet Appearance, Cyan Language/Feedback, Ion Blue Permissions/Mid-turn,
  *   Coral Notifications, Amber Rate, Emerald Hosts, Neutral About)
- * - Neutral `Scan QR` top-bar tonal pill, centered independence disclaimer footer, and shared-axis X subpage transitions.
+ * - Centered independence disclaimer footer, and shared-axis X subpage transitions.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -233,7 +224,8 @@ fun SettingsAndCustomizationsScreen(
         (connectionState.isConnecting || connectionState.lifecyclePhase is ConnectionLifecyclePhase.Connecting)
     val isSelectedCloudScope = connectionState.selectedHostScope is AgentsHostFilterScope.AntigravityCloud
     val isCloudOnlyOnline = !coordinator.isVerificationMode &&
-        connectionState.selectedHostScope == AgentsHostFilterScope.AllHosts && connectionState.isCloudOnlyOnline
+        connectionState.selectedHostScope == AgentsHostFilterScope.AllHosts && connectionState.isCloudOnlyOnline &&
+        selectedStatus != HostBusinessSyncState.RECONNECTING
     val isOnlineConnected = !isDemoMode && !isCloudOnlyOnline &&
         (coordinator.isVerificationMode || (connectionState.hasPairedBackend && selectedStatus != HostBusinessSyncState.UNAVAILABLE))
     var showAllHosts by rememberSaveable { mutableStateOf(false) }
@@ -429,11 +421,12 @@ fun SettingsAndCustomizationsScreen(
                 }
                 val hostIcon = when {
                     isDemoMode -> Icons.Rounded.PlayArrow
-                    isOnlineConnected -> Icons.Rounded.LaptopMac
+                    isOnlineConnected -> SolidGlyphs.Laptop
                     isCloudOnlyOnline -> Icons.Rounded.CloudDone
                     isGoogleAuthExpired -> Icons.Rounded.Warning
-                    isUnpaired -> Icons.Rounded.QrCodeScanner
-                    else -> Icons.Rounded.WifiOff
+                    isUnpaired -> LineGlyphs.QrCode
+                    isNoInternet -> Icons.Rounded.WifiOff
+                    else -> SolidGlyphs.Laptop
                 }
                 val activePermissionSummary = settingsState.permissionPresetFor(isRemote = false).localizedTitle(lang)
                 val notificationsSummary = if (appearance.notificationsEnabled) tr("On", "已开启") else tr("Off", "已关闭")
@@ -460,17 +453,6 @@ fun SettingsAndCustomizationsScreen(
                                     modifier = Modifier.testTag("btn-settings-back"),
                                 )
                             },
-                            actions = {
-                                PocketIonSecondaryButton(
-                                    text = tr("Scan QR", "扫码配对"),
-                                    leadingIcon = Icons.Rounded.QrCodeScanner,
-                                    size = PocketIonButtonSize.SMALL_40,
-                                    onClick = onScanNewQr,
-                                    modifier = Modifier
-                                        .padding(end = spacing.s8)
-                                        .testTag("btn-scan-new-qr"),
-                                )
-                            },
                             modifier = Modifier.statusBarsPadding(),
                         )
                     },
@@ -483,7 +465,7 @@ fun SettingsAndCustomizationsScreen(
                             .verticalScroll(rememberScrollState())
                             .padding(horizontal = spacing.s16)
                             .padding(top = spacing.s8, bottom = spacing.s24),
-                        verticalArrangement = Arrangement.spacedBy(spacing.s10),
+                        verticalArrangement = Arrangement.spacedBy(spacing.s20),
                     ) {
                         if (showRecoveryBanner) {
                             val bannerTone = when {
@@ -526,17 +508,17 @@ fun SettingsAndCustomizationsScreen(
                             )
                         }
 
-                        // 1. Preferences (Appearance, Language, Notifications — UE v2-ds-settings-3)
-                        SettingsSectionHeader(tr("Preferences", "偏好设置"))
-                        PocketIonSegmentedGroup {
+                        // 1. Preferences (Appearance, Language, Notifications)
+                        PocketIonPageSection(title = tr("Preferences", "偏好设置")) { PocketIonSegmentedGroup {
                             PocketIonListRow(
                                 title = tr("Appearance", "外观"),
+                                titleWeight = FontWeight.Normal,
                                 trailingValue = appearance.appearanceMode.localizedTitle(lang),
                                 segmentPosition = PocketIonSegmentedPosition.TOP,
                                 showChevron = true,
                                 leadingContent = {
                                     PocketIonLeadingIconBox(
-                                        icon = Icons.Rounded.Contrast,
+                                        icon = SolidGlyphs.Contrast,
                                         slot = PocketIonAccentSlot.VIOLET,
                                     )
                                 },
@@ -546,42 +528,27 @@ fun SettingsAndCustomizationsScreen(
                             Box(modifier = Modifier.fillMaxWidth()) {
                                 PocketIonListRow(
                                     title = tr("Language", "语言"),
+                                    titleWeight = FontWeight.Normal,
                                     trailingValue = appearance.language.displayTitle,
                                     segmentPosition = PocketIonSegmentedPosition.MIDDLE,
                                     showChevron = true,
                                     leadingContent = {
                                         PocketIonLeadingIconBox(
-                                            icon = Icons.Rounded.Language,
+                                            icon = SolidGlyphs.Globe,
                                             slot = PocketIonAccentSlot.CYAN,
                                         )
                                     },
                                     onClick = { languageMenuExpanded = true },
                                     modifier = Modifier.testTag("row-settings-language"),
                                 )
-                                DropdownMenu(
+                                PocketIonDropdownMenu(
                                     expanded = languageMenuExpanded,
                                     onDismissRequest = { languageMenuExpanded = false },
-                                    containerColor = colors.surfacePopover,
                                 ) {
                                     AppLanguage.entries.forEach { option ->
-                                        DropdownMenuItem(
-                                            text = {
-                                                Text(
-                                                    text = option.displayTitle,
-                                                    style = style.typography.bodyMedium.copy(
-                                                        fontWeight = if (appearance.language == option) {
-                                                            FontWeight.SemiBold
-                                                        } else {
-                                                            FontWeight.Normal
-                                                        },
-                                                    ),
-                                                    color = if (appearance.language == option) {
-                                                        colors.slotIonBlueText
-                                                    } else {
-                                                        colors.inkReading
-                                                    },
-                                                )
-                                            },
+                                        PocketIonChoiceMenuItem(
+                                            label = option.displayTitle,
+                                            selected = appearance.language == option,
                                             onClick = {
                                                 coordinator.settingsStore.setAppLanguage(option)
                                                 languageMenuExpanded = false
@@ -591,34 +558,35 @@ fun SettingsAndCustomizationsScreen(
                                     }
                                 }
                             }
-                        
+
                             PocketIonListRow(
                                 title = tr("Notifications & live progress", "通知与实时进度"),
+                                titleWeight = FontWeight.Normal,
                                 trailingValue = notificationsSummary,
                                 segmentPosition = PocketIonSegmentedPosition.BOTTOM,
                                 showChevron = true,
                                 leadingContent = {
                                     PocketIonLeadingIconBox(
-                                        icon = Icons.Rounded.Notifications,
+                                        icon = SolidGlyphs.Bell,
                                         slot = PocketIonAccentSlot.CORAL,
                                     )
                                 },
                                 onClick = { activeSubpage = AndroidSettingsSubpage.NOTIFICATIONS },
                                 modifier = Modifier.testTag("row-settings-notifications"),
                             )
-                        }
+                        } }
 
-                        // 2. Agent (Permissions, Mid-turn messages — UE v2-ds-settings-3)
-                        SettingsSectionHeader(tr("Agent", "代理"))
-                        PocketIonSegmentedGroup {
+                        // 2. Agent (Permissions, Mid-turn messages)
+                        PocketIonPageSection(title = tr("Agent", "代理")) { PocketIonSegmentedGroup {
                             PocketIonListRow(
                                 title = tr("Permissions", "权限策略"),
+                                titleWeight = FontWeight.Normal,
                                 trailingValue = activePermissionSummary,
                                 segmentPosition = PocketIonSegmentedPosition.TOP,
                                 showChevron = true,
                                 leadingContent = {
                                     PocketIonLeadingIconBox(
-                                        icon = Icons.Rounded.VerifiedUser,
+                                        icon = SolidGlyphs.ShieldCheck,
                                         slot = PocketIonAccentSlot.ION_BLUE,
                                     )
                                 },
@@ -627,21 +595,22 @@ fun SettingsAndCustomizationsScreen(
                             )
                             PocketIonListRow(
                                 title = tr("Mid-turn messages", "运行中消息"),
+                                titleWeight = FontWeight.Normal,
                                 trailingValue = midTurnSummary,
                                 segmentPosition = PocketIonSegmentedPosition.BOTTOM,
                                 showChevron = true,
                                 leadingContent = {
                                     PocketIonLeadingIconBox(
-                                        icon = Icons.Rounded.History,
+                                        icon = SolidGlyphs.History,
                                         slot = PocketIonAccentSlot.ION_BLUE,
                                     )
                                 },
                                 onClick = { activeSubpage = AndroidSettingsSubpage.MID_TURN },
                                 modifier = Modifier.testTag("row-settings-midturn"),
                             )
-                        }
+                        } }
 
-                        // 3. System (Hosts & Connection, Versions, Help & about — UE v2-ds-settings-3)
+                        // 3. System (Hosts & Connection, Versions, Help & about)
                         val versionAssessment = DesktopVersionCompatibilityEvaluator.evaluate(
                             serverVersion = activeHost?.version,
                             isHostOffline = !(activeHost?.isOnline ?: false) && !connectionState.isConnected,
@@ -652,26 +621,18 @@ fun SettingsAndCustomizationsScreen(
                             DesktopVersionSettingsStatus.UPDATE_APP -> tr("Update app", "更新手机端")
                             DesktopVersionSettingsStatus.CHECK_VERSIONS -> tr("Check versions", "检查版本")
                         }
-                        val versionSubtitle = when (versionAssessment.settingsStatus) {
-                            DesktopVersionSettingsStatus.COMPATIBLE -> tr(
-                                "Antigravity ${versionAssessment.serverVersion ?: "–"} · app ${BuildConfig.VERSION_NAME}",
-                                "Antigravity ${versionAssessment.serverVersion ?: "–"} · 手机端 ${BuildConfig.VERSION_NAME}",
-                            )
-                            DesktopVersionSettingsStatus.UPDATE_PC -> tr(
-                                "Antigravity ${versionAssessment.serverVersion ?: "–"} · recommended ${versionAssessment.range.maxVerifiedDesktopVersion}",
-                                "Antigravity ${versionAssessment.serverVersion ?: "–"} · 建议 ${versionAssessment.range.maxVerifiedDesktopVersion}",
-                            )
-                            DesktopVersionSettingsStatus.UPDATE_APP -> tr(
-                                "Antigravity ${versionAssessment.serverVersion ?: "–"} · newer than tested",
-                                "Antigravity ${versionAssessment.serverVersion ?: "–"} · 高于已验证版本",
-                            )
-                            DesktopVersionSettingsStatus.CHECK_VERSIONS -> tr(
-                                "Antigravity version unknown",
-                                "桌面端版本未知",
-                            )
+                        // Colour only when something on the computer is missing; a match is a plain fact.
+                        val versionStatusColor = when (versionAssessment.settingsStatus) {
+                            DesktopVersionSettingsStatus.UPDATE_PC -> colors.slotAmberText
+                            DesktopVersionSettingsStatus.UPDATE_APP -> colors.inkReading
+                            DesktopVersionSettingsStatus.COMPATIBLE,
+                            DesktopVersionSettingsStatus.CHECK_VERSIONS,
+                            -> null
                         }
-                        SettingsSectionHeader(tr("System", "系统"))
-                        PocketIonSegmentedGroup {
+                        // Which version it needs is in the sheet; the app's own is in About.
+                        val versionSubtitle = versionAssessment.serverVersion?.let { "Antigravity $it" }
+                            ?: tr("Antigravity version unknown", "桌面端版本未知")
+                        PocketIonPageSection(title = tr("System", "系统")) { PocketIonSegmentedGroup {
                             SettingsHostsSummaryRow(
                                 title = tr("Hosts & Connection", "主机与连接"),
                                 subtitle = hostSubtitleText,
@@ -683,32 +644,34 @@ fun SettingsAndCustomizationsScreen(
                             )
                             PocketIonListRow(
                                 title = tr("Versions", "版本兼容"),
+                                titleWeight = FontWeight.Normal,
                                 subtitle = versionSubtitle,
+                                subtitleMaxLines = 1,
                                 trailingValue = versionStatusText,
+                                trailingValueColor = versionStatusColor,
                                 segmentPosition = PocketIonSegmentedPosition.BOTTOM,
                                 showChevron = true,
                                 leadingContent = {
                                     PocketIonLeadingIconBox(
-                                        icon = Icons.Rounded.Info,
+                                        icon = SolidGlyphs.Info,
                                         slot = PocketIonAccentSlot.NEUTRAL,
                                     )
                                 },
                                 onClick = { showVersionsGuideSheet = true },
                                 modifier = Modifier.testTag("row-settings-versions"),
                             )
-                        }
+                        } }
 
                         // 4. Help & about (Cyan Feedback, Amber Rate PocketIon, Neutral About)
-                        SettingsSectionHeader(tr("Help & about", "帮助与关于"))
-                        PocketIonSegmentedGroup {
+                        PocketIonPageSection(title = tr("Help & about", "帮助与关于")) { PocketIonSegmentedGroup {
                             PocketIonListRow(
                                 title = tr("Feedback", "问题反馈"),
-                                trailingValue = "/feedback",
+                                titleWeight = FontWeight.Normal,
                                 segmentPosition = PocketIonSegmentedPosition.TOP,
                                 showChevron = true,
                                 leadingContent = {
                                     PocketIonLeadingIconBox(
-                                        icon = Icons.Rounded.Sms,
+                                        icon = SolidGlyphs.Feedback,
                                         slot = PocketIonAccentSlot.CYAN,
                                     )
                                 },
@@ -720,11 +683,12 @@ fun SettingsAndCustomizationsScreen(
                             if (!githubHandle.isNullOrBlank()) {
                                 PocketIonListRow(
                                     title = tr("GitHub account", "已连接 GitHub"),
+                                    titleWeight = FontWeight.Normal,
                                     subtitle = "@$githubHandle",
                                     segmentPosition = PocketIonSegmentedPosition.MIDDLE,
                                     leadingContent = {
                                         PocketIonLeadingIconBox(
-                                            icon = Icons.Rounded.VerifiedUser,
+                                            icon = SolidGlyphs.ShieldCheck,
                                             slot = PocketIonAccentSlot.EMERALD,
                                         )
                                     },
@@ -745,11 +709,12 @@ fun SettingsAndCustomizationsScreen(
                             }
                             PocketIonListRow(
                                 title = tr("Rate PocketIon", "去评分"),
+                                titleWeight = FontWeight.Normal,
                                 segmentPosition = PocketIonSegmentedPosition.MIDDLE,
                                 showChevron = true,
                                 leadingContent = {
                                     PocketIonLeadingIconBox(
-                                        icon = Icons.Rounded.Star,
+                                        icon = SolidGlyphs.Star,
                                         slot = PocketIonAccentSlot.AMBER,
                                     )
                                 },
@@ -766,6 +731,7 @@ fun SettingsAndCustomizationsScreen(
                             )
                             PocketIonListRow(
                                 title = tr("About PocketIon", "关于 PocketIon"),
+                                titleWeight = FontWeight.Normal,
                                 trailingValue = "v${BuildConfig.VERSION_NAME}",
                                 segmentPosition = PocketIonSegmentedPosition.BOTTOM,
                                 showChevron = true,
@@ -792,7 +758,7 @@ fun SettingsAndCustomizationsScreen(
                                 },
                                 modifier = Modifier.testTag("row-settings-about"),
                             )
-                        }
+                        } }
 
                         // 5. Centered Independence Disclaimer (Boards 133/134)
                         Text(
@@ -801,11 +767,9 @@ fun SettingsAndCustomizationsScreen(
                                 "Antigravity 的独立第三方客户端 · 与 Google 无关联",
                             ),
                             style = style.typography.bodySmall,
-                            color = colors.inkMuted,
+                            color = colors.inkSecondary,
                             textAlign = TextAlign.Center,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = spacing.s4),
+                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
                 }
@@ -826,7 +790,7 @@ fun SettingsAndCustomizationsScreen(
                             try {
                                 if (!coordinator.isVerificationMode) {
                                     coordinator.refreshAvailableRelayHosts(verifyEndToEnd = true)
-                                    coordinator.refreshWorkspacesAndSummaries(skipRelayListRefresh = true)
+                                    coordinator.refreshWorkspacesAndSummaries(skipRelayListRefresh = true, userInitiated = true)
                                 }
                             } catch (e: CancellationException) {
                                 throw e
@@ -1119,7 +1083,7 @@ fun SettingsAndCustomizationsScreen(
                                                     showCheckmark = isSelected && versionBadge == null && hostOnline && !isDeleting,
                                                     leadingContent = {
                                                         PocketIonLeadingIconBox(
-                                                            icon = Icons.Rounded.LaptopMac,
+                                                            icon = SolidGlyphs.Laptop,
                                                             slot = status.hostStatusSlot(),
                                                         )
                                                     },
@@ -1137,18 +1101,20 @@ fun SettingsAndCustomizationsScreen(
                                                                     )
                                                                 } else if (!hostOnline) {
                                                                     HostOfflinePill(label = tr("Offline", "离线"))
-                                                                    IconButton(
-                                                                        onClick = { pendingDeleteHost = host },
-                                                                        modifier = Modifier
-                                                                            .size(40.dp)
-                                                                            .testTag("btn-delete-host-${host.instanceId}"),
-                                                                    ) {
-                                                                        Icon(
-                                                                            imageVector = Icons.Rounded.DeleteOutline,
-                                                                            contentDescription = tr("Remove ${host.hostname}", "移除 ${host.hostname}"),
-                                                                            tint = colors.inkSecondary,
-                                                                            modifier = Modifier.size(18.dp),
-                                                                        )
+                                                                    if (connectionState.canRemoveOfflineHost(host.instanceId)) {
+                                                                        IconButton(
+                                                                            onClick = { pendingDeleteHost = host },
+                                                                            modifier = Modifier
+                                                                                .size(40.dp)
+                                                                                .testTag("btn-delete-host-${host.instanceId}"),
+                                                                        ) {
+                                                                            Icon(
+                                                                                imageVector = Icons.Rounded.DeleteOutline,
+                                                                                contentDescription = tr("Remove ${host.hostname}", "移除 ${host.hostname}"),
+                                                                                tint = colors.inkSecondary,
+                                                                                modifier = Modifier.size(18.dp),
+                                                                            )
+                                                                        }
                                                                     }
                                                                 }
                                                                 if (versionBadge != null && (hostOnline || isSelected)) {
@@ -1209,7 +1175,7 @@ fun SettingsAndCustomizationsScreen(
                                             segmentPosition = togglePos,
                                             trailingContent = {
                                                 Icon(
-                                                    imageVector = if (showAllHosts) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                                    imageVector = if (showAllHosts) LineGlyphs.ChevronUp else LineGlyphs.ChevronDown,
                                                     contentDescription = null,
                                                     tint = colors.inkSecondary,
                                                     modifier = Modifier.size(style.iconSizes.toolbar),
@@ -1234,10 +1200,17 @@ fun SettingsAndCustomizationsScreen(
                                     },
                                     text = {
                                         Text(
-                                            text = tr(
-                                                "Removes this offline computer from your account's Remote Control list. It will reappear automatically if you turn Remote Control back on.",
-                                                "将从账号的远程控制列表中移除这台离线电脑。如果之后在该电脑重新开启远程控制，它会自动重新出现。",
-                                            ),
+                                            text = if (target.channel == RemoteConnectionChannel.DIRECT_HOST) {
+                                                tr(
+                                                    "Removes this computer and its cached conversations from this device. To add it back, scan its QR code again.",
+                                                    "将从这台设备上移除该电脑及其缓存的会话。如需重新添加，请再次扫描它的二维码。",
+                                                )
+                                            } else {
+                                                tr(
+                                                    "Removes this offline computer from your account's Remote Control list. It will reappear automatically if you turn Remote Control back on.",
+                                                    "将从账号的远程控制列表中移除这台离线电脑。如果之后在该电脑重新开启远程控制，它会自动重新出现。",
+                                                )
+                                            },
                                             style = style.typography.bodyMedium,
                                             color = colors.inkSecondary,
                                         )
@@ -1253,7 +1226,7 @@ fun SettingsAndCustomizationsScreen(
                                                     } catch (e: CancellationException) {
                                                         throw e
                                                     } catch (_: Throwable) {
-                                                        // Error banner surfaced via connectionState.errorText
+                                                        // The coordinator already told the user why.
                                                     }
                                                 }
                                             },
@@ -1302,7 +1275,7 @@ fun SettingsAndCustomizationsScreen(
                                     showChevron = true,
                                     leadingContent = {
                                         PocketIonLeadingIconBox(
-                                            icon = Icons.Rounded.QrCodeScanner,
+                                            icon = LineGlyphs.QrCode,
                                             slot = PocketIonAccentSlot.NEUTRAL,
                                         )
                                     },
@@ -1315,13 +1288,13 @@ fun SettingsAndCustomizationsScreen(
                                     segmentPosition = PocketIonSegmentedPosition.BOTTOM,
                                     leadingContent = {
                                         PocketIonLeadingIconBox(
-                                            icon = Icons.Rounded.Info,
+                                            icon = SolidGlyphs.Info,
                                             slot = PocketIonAccentSlot.NEUTRAL,
                                         )
                                     },
                                     trailingContent = {
                                         Icon(
-                                            imageVector = if (diagnosticsExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                            imageVector = if (diagnosticsExpanded) LineGlyphs.ChevronUp else LineGlyphs.ChevronDown,
                                             contentDescription = null,
                                             tint = colors.inkSecondary,
                                             modifier = Modifier.size(style.iconSizes.toolbar),
@@ -1453,7 +1426,7 @@ fun SettingsAndCustomizationsScreen(
                 lang = lang,
                 onRetryCheck = {
                     scope.launch {
-                        runCatching { coordinator.refreshWorkspacesAndSummaries() }
+                        runCatching { coordinator.refreshWorkspacesAndSummaries(userInitiated = true) }
                     }
                 },
                 onDismiss = { showVersionsGuideSheet = false },
@@ -1471,7 +1444,7 @@ fun SettingsAndCustomizationsScreen(
             ) {
                 PocketIonPrimaryButton(
                     text = tr("Star PocketIon on GitHub", "前往 GitHub 点亮 Star"),
-                    leadingIcon = Icons.Rounded.Star,
+                    leadingIcon = SolidGlyphs.Star,
                     onClick = {
                         showRateFallbackSheet = false
                         runCatching { uriHandler.openUri(PocketIonAppMetadata.GITHUB_REPO_URL) }
@@ -1570,13 +1543,13 @@ private fun SettingsSectionHeader(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = style.spacing.s16, vertical = style.spacing.s2),
+            .padding(vertical = style.spacing.s2),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Text(
             text = label,
-            style = style.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+            style = style.typography.titleSmall,
             color = style.colors.inkSecondary,
         )
         if (!trailingText.isNullOrBlank()) {
@@ -1601,6 +1574,8 @@ private fun SettingsSectionHeader(
     }
 }
 
+private val HostSummaryDotSize = 7.dp
+
 @Composable
 private fun SettingsHostsSummaryRow(
     title: String,
@@ -1612,63 +1587,32 @@ private fun SettingsHostsSummaryRow(
     modifier: Modifier = Modifier,
 ) {
     val style = LocalPocketIonStyle.current
-    val colors = style.colors
     val spacing = style.spacing
-    val interactionSource = remember { MutableInteractionSource() }
 
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .defaultMinSize(minHeight = spacing.androidRowTwoLineHeight)
-            .clip(pocketIonSegmentedShape(PocketIonSegmentedPosition.SINGLE))
-            .background(colors.surfaceElevated)
-            .antigravityTactilePress(interactionSource = interactionSource)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                role = Role.Button,
-                onClick = onClick,
-            )
-            .padding(horizontal = spacing.androidRowLeadingInset, vertical = spacing.s10),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(spacing.androidRowLeadToTextGap),
-    ) {
-        PocketIonLeadingIconBox(
-            icon = icon,
-            slot = iconSlot,
-        )
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(spacing.s2),
-        ) {
-            Text(
-                text = title,
-                style = style.typography.rowTitle.copy(fontWeight = FontWeight.Medium),
-                color = colors.inkReading,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+    PocketIonListRow(
+        title = title,
+        titleWeight = FontWeight.Normal,
+        segmentPosition = PocketIonSegmentedPosition.TOP,
+        showChevron = true,
+        leadingContent = { PocketIonLeadingIconBox(icon = icon, slot = iconSlot) },
+        subtitleContent = {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(spacing.s6),
             ) {
-                StatusDot(color = statusDotColor, size = spacing.s6, glow = false)
+                StatusDot(color = statusDotColor, size = HostSummaryDotSize, glow = false)
                 Text(
                     text = subtitle,
                     style = style.typography.rowSubtitle,
-                    color = colors.inkSecondary,
+                    color = style.colors.inkSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-        }
-        Icon(
-            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-            contentDescription = null,
-            tint = colors.inkSecondary,
-            modifier = Modifier.size(style.iconSizes.toolbar),
-        )
-    }
+        },
+        onClick = onClick,
+        modifier = modifier,
+    )
 }
 
 @Composable
@@ -1810,14 +1754,14 @@ private fun SettingsAppearanceSubpage(
                     }
                 },
                 trailingContent = {
-                    PocketIonExpressiveSwitch(
+                    PocketIonSwitch(
                         checked = appearance.useDynamicColor,
                         onCheckedChange = { enabled ->
                             coordinator.settingsStore.updateAppearance {
                                 it.copy(useDynamicColor = enabled)
                             }
                         },
-                        testTag = "switch-dynamic-color",
+                        modifier = Modifier.testTag("switch-dynamic-color"),
                     )
                 },
             )
@@ -2295,7 +2239,7 @@ private fun SettingsNotificationsSubpage(
                 segmentPosition = PocketIonSegmentedPosition.TOP,
                 leadingContent = {
                     PocketIonLeadingIconBox(
-                        icon = Icons.Rounded.Notifications,
+                        icon = SolidGlyphs.Bell,
                         slot = PocketIonAccentSlot.CORAL,
                     )
                 },
@@ -2305,13 +2249,13 @@ private fun SettingsNotificationsSubpage(
                     if (next) onRequestNotificationPermission()
                 },
                 trailingContent = {
-                    PocketIonExpressiveSwitch(
+                    PocketIonSwitch(
                         checked = appearance.notificationsEnabled,
                         onCheckedChange = { enabled ->
                             coordinator.settingsStore.updateAppearance { it.copy(notificationsEnabled = enabled) }
                             if (enabled) onRequestNotificationPermission()
                         },
-                        testTag = "switch-notif-approval",
+                        modifier = Modifier.testTag("switch-notif-approval"),
                     )
                 },
             )
@@ -2321,7 +2265,7 @@ private fun SettingsNotificationsSubpage(
                 segmentPosition = PocketIonSegmentedPosition.BOTTOM,
                 leadingContent = {
                     PocketIonLeadingIconBox(
-                        icon = Icons.Rounded.Notifications,
+                        icon = SolidGlyphs.Bell,
                         slot = PocketIonAccentSlot.NEUTRAL,
                     )
                 },
@@ -2331,14 +2275,14 @@ private fun SettingsNotificationsSubpage(
                     }
                 },
                 trailingContent = {
-                    PocketIonExpressiveSwitch(
+                    PocketIonSwitch(
                         checked = appearance.suppressManualStopNotification,
                         onCheckedChange = { enabled ->
                             coordinator.settingsStore.updateAppearance {
                                 it.copy(suppressManualStopNotification = enabled)
                             }
                         },
-                        testTag = "switch-notif-quiet-stop",
+                        modifier = Modifier.testTag("switch-notif-quiet-stop"),
                     )
                 },
             )
@@ -2365,13 +2309,13 @@ private fun SettingsNotificationsSubpage(
                     if (next) onRequestNotificationPermission()
                 },
                 trailingContent = {
-                    PocketIonExpressiveSwitch(
+                    PocketIonSwitch(
                         checked = appearance.liveUpdatesEnabled,
                         onCheckedChange = { enabled ->
                             coordinator.settingsStore.updateAppearance { it.copy(liveUpdatesEnabled = enabled) }
                             if (enabled) onRequestNotificationPermission()
                         },
-                        testTag = "switch-notif-live-updates",
+                        modifier = Modifier.testTag("switch-notif-live-updates"),
                     )
                 },
             )
@@ -2423,7 +2367,7 @@ private fun SettingsMidTurnSubpage(
                     showCheckmark = selected,
                     leadingContent = {
                         PocketIonLeadingIconBox(
-                            icon = Icons.Rounded.History,
+                            icon = SolidGlyphs.History,
                             slot = PocketIonAccentSlot.ION_BLUE,
                         )
                     },
@@ -2439,33 +2383,3 @@ private fun SettingsMidTurnSubpage(
     }
 }
 
-@Composable
-private fun PocketIonExpressiveSwitch(
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    testTag: String,
-) {
-    val colors = LocalPocketIonStyle.current.colors
-    Switch(
-        checked = checked,
-        onCheckedChange = onCheckedChange,
-        modifier = Modifier.testTag(testTag),
-        thumbContent = if (checked) {
-            {
-                Icon(
-                    imageVector = Icons.Rounded.Check,
-                    contentDescription = null,
-                    modifier = Modifier.size(SwitchDefaults.IconSize),
-                )
-            }
-        } else null,
-        colors = SwitchDefaults.colors(
-            checkedThumbColor = colors.canvasObsidian,
-            checkedIconColor = colors.slotEmerald,
-            checkedTrackColor = colors.slotEmerald,
-            uncheckedThumbColor = colors.inkMuted,
-            uncheckedTrackColor = colors.surfaceWell,
-            uncheckedBorderColor = colors.inkMuted,
-        ),
-    )
-}

@@ -1,17 +1,19 @@
 package dev.antigravity.android.ui.liveprogress
 
 import android.Manifest
+import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
 import androidx.core.content.ContextCompat
 import dev.antigravity.android.AppGraph
 import dev.antigravity.android.MainActivity
+import dev.antigravity.android.core.platform.AndroidLiveQueuePolicy
 import dev.antigravity.android.core.platform.AndroidLiveUpdateBuilder
+import dev.antigravity.android.core.platform.LiveQueueTap
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.ConversationNotificationEvent
 import java.util.Locale
@@ -23,6 +25,9 @@ import kotlinx.coroutines.launch
  * Observes KMP [AntigravityCoreCoordinator.notificationEvents] across both foreground and
  * background execution and posts standalone high-priority approval / completion / error
  * notifications with surgical per-conversation cleanup.
+ *
+ * When the background Live Queue card is active, duplicate finish alerts ("Agent finished working")
+ * are suppressed so each conversation produces at most one notification.
  */
 object AndroidNotificationDispatcher {
     private val lock = Any()
@@ -59,22 +64,32 @@ object AndroidNotificationDispatcher {
     fun postStatusAlert(context: Context, event: ConversationNotificationEvent) {
         if (event.cascadeId.isBlank()) return
         if (!hasNotificationPermission(context)) return
+
+        // One conversation, one notification: suppress duplicate finish alerts while the
+        // background Live Queue card is already representing the conversation.
+        val queueState = runCatching { AppGraph.liveQueueStore(context).load() }.getOrNull()
+        if (AndroidLiveQueuePolicy.shouldSuppressDuplicateStatusAlert(
+                event = event,
+                isAppInForeground = AppGraph.isAppInForeground,
+                isQueueCardActive = AppGraph.isLiveQueueCardActive,
+                queueState = queueState,
+            )
+        ) {
+            return
+        }
+
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         val notificationId = AndroidLiveUpdateBuilder.alertNotificationId(event.cascadeId)
-        val isChinese = runCatching {
-            AppGraph.coordinator(context).settingsStore.state.value.appearance.language.isChinese
-        }.getOrNull() ?: Locale.getDefault().language.lowercase(Locale.ROOT).startsWith("zh")
+        val isChinese = prefersChinese(context)
 
-        val contentIntent = buildOpenCascadeIntent(context, event.cascadeId, requestCode = notificationId)
+        val contentIntent = buildOpenCascadeIntent(context, event.cascadeId)
         val approveIntent = if (event.isApproval) {
-            buildApproveIntent(context, event, requestCode = notificationId + 1)
+            buildApproveIntent(context, event)
         } else {
             null
         }
-        val denyIntent = if (event.isApproval) {
-            buildDenyIntent(context, event, requestCode = notificationId + 2)
-        } else {
-            null
+        val denyIntent = event.approvalRequestId?.takeIf { event.isApproval }?.let { approvalRequestId ->
+            buildDenyIntent(context, event, approvalRequestId)
         }
 
         val notification = AndroidLiveUpdateBuilder.buildStatusAlertNotification(
@@ -90,6 +105,54 @@ object AndroidNotificationDispatcher {
         }
     }
 
+    /** Takes the buttons off the alert of the tapped request, if it is showing, while the answer is on its way. */
+    fun showDecisionSending(context: Context, tap: LiveQueueTap) {
+        if (tap.cascadeId.isBlank() || !hasNotificationPermission(context)) return
+        val shown = shownAlert(context, tap) ?: return
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        val notification = AndroidLiveUpdateBuilder.buildDecisionSendingNotification(
+            context = context,
+            contentIntent = buildOpenCascadeIntent(context, tap.cascadeId),
+            title = shown.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty(),
+            approvalRequestId = tap.requestId,
+            isChinese = prefersChinese(context),
+        )
+        runCatching { manager.notify(AndroidLiveUpdateBuilder.alertNotificationId(tap.cascadeId), notification) }
+    }
+
+    /** Takes the alert of the answered request down. The alert of a newer request stays. */
+    fun clearAnsweredAlert(context: Context, tap: LiveQueueTap) {
+        if (shownAlert(context, tap) != null) clearAlertNotification(context, tap.cascadeId)
+    }
+
+    private fun shownAlert(context: Context, tap: LiveQueueTap): Notification? {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return null
+        val notificationId = AndroidLiveUpdateBuilder.alertNotificationId(tap.cascadeId)
+        return runCatching { manager.activeNotifications.firstOrNull { it.id == notificationId } }.getOrNull()
+            ?.notification
+            ?.takeUnless {
+                tap.isAboutAnotherRequestThan(AndroidLiveUpdateBuilder.approvalRequestIdOf(it), shownStepIndex = null)
+            }
+    }
+
+    /** Replaces the conversation's alert with a notice that the tapped decision was not sent. */
+    fun postDecisionNotSent(context: Context, cascadeId: String, needsSignIn: Boolean) {
+        if (cascadeId.isBlank() || !hasNotificationPermission(context)) return
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        val notificationId = AndroidLiveUpdateBuilder.alertNotificationId(cascadeId)
+        val notification = AndroidLiveUpdateBuilder.buildDecisionNotSentNotification(
+            context = context,
+            contentIntent = buildOpenCascadeIntent(context, cascadeId),
+            isChinese = prefersChinese(context),
+            needsSignIn = needsSignIn,
+        )
+        runCatching { manager.notify(notificationId, notification) }
+    }
+
+    private fun prefersChinese(context: Context): Boolean = runCatching {
+        AppGraph.coordinator(context).settingsStore.state.value.appearance.language.isChinese
+    }.getOrNull() ?: Locale.getDefault().language.lowercase(Locale.ROOT).startsWith("zh")
+
     fun clearAlertNotification(context: Context, cascadeId: String) {
         val trimmed = cascadeId.trim()
         if (trimmed.isEmpty()) return
@@ -102,46 +165,38 @@ object AndroidNotificationDispatcher {
     private fun buildOpenCascadeIntent(
         context: Context,
         cascadeId: String,
-        requestCode: Int,
-    ): PendingIntent {
-        val intent = Intent(
-            Intent.ACTION_VIEW,
-            Uri.parse("pocketion://cascade/$cascadeId"),
-            context,
-            MainActivity::class.java,
-        ).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra(AndroidLiveUpdateBuilder.EXTRA_CASCADE_ID, cascadeId)
-        }
-        return PendingIntent.getActivity(
-            context,
-            requestCode,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-    }
+    ): PendingIntent = AndroidLiveUpdateBuilder.createContentPendingIntent(
+        context = context,
+        activityClass = MainActivity::class.java,
+        cascadeId = cascadeId,
+        action = Intent.ACTION_VIEW,
+    )
 
     private fun buildApproveIntent(
         context: Context,
         event: ConversationNotificationEvent,
-        requestCode: Int,
-    ): PendingIntent = buildOpenCascadeIntent(context, event.cascadeId, requestCode)
+    ): PendingIntent = AndroidLiveUpdateBuilder.createContentPendingIntent(
+        context = context,
+        activityClass = MainActivity::class.java,
+        cascadeId = event.cascadeId,
+        action = AndroidLiveUpdateBuilder.ACTION_APPROVE_BIOMETRIC,
+        stepIndex = event.stepIndex,
+    )
 
     private fun buildDenyIntent(
         context: Context,
         event: ConversationNotificationEvent,
-        requestCode: Int,
-    ): PendingIntent {
-        val intent = Intent(context, LiveProgressActionReceiver::class.java).apply {
-            action = AndroidLiveUpdateBuilder.ACTION_DENY
-            putExtra(AndroidLiveUpdateBuilder.EXTRA_CASCADE_ID, event.cascadeId)
-            putExtra(AndroidLiveUpdateBuilder.EXTRA_STEP_INDEX, event.stepIndex)
-        }
-        return PendingIntent.getBroadcast(
-            context,
-            requestCode,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-    }
+        approvalRequestId: String,
+    ): PendingIntent = AndroidLiveUpdateBuilder.createActionPendingIntent(
+        context = context,
+        receiverClass = LiveProgressActionReceiver::class.java,
+        action = AndroidLiveUpdateBuilder.ACTION_DENY,
+        cascadeId = event.cascadeId,
+        stepIndex = event.stepIndex,
+        shownAtEpochMs = 0L,
+        approvalRequestId = approvalRequestId,
+        // The queue card can show the same request. A code of its own keeps the card's late-tap time out of
+        // this button, and this button's lack of one out of the card.
+        requestCode = AndroidLiveUpdateBuilder.alertNotificationId(event.cascadeId),
+    )
 }

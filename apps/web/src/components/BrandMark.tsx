@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 
 /**
@@ -8,8 +9,12 @@ import type { CSSProperties, ReactNode } from 'react';
 const MARK_RING = 'M19.43 8.53A8.2 8.2 0 1 1 13.42 3.92';
 const MARK_CHEVRON = 'M8.7 9.5 11.2 12l-2.5 2.5';
 const MARK_PROMPT = 'M12.6 14.7h3';
+/** Offsets of the ring's gradient; its colours are the `--ring-*` tokens in index.css, so they follow the theme. */
+const RING_OFFSETS = [0, 0.35, 0.66, 0.76, 1];
 
+/** The ring in blue, and gold on both sides of its gap; the prompt in the current text colour. */
 function MarkPaths({ strokeWidth = 2.2 }: { strokeWidth?: number }) {
+  const ringId = useId();
   return (
     <g
       fill="none"
@@ -18,7 +23,14 @@ function MarkPaths({ strokeWidth = 2.2 }: { strokeWidth?: number }) {
       strokeLinecap="round"
       strokeLinejoin="round"
     >
-      <path d={MARK_RING} />
+      <defs>
+        <linearGradient id={ringId} gradientUnits="userSpaceOnUse" x1="6.2" y1="17.8" x2="17.8" y2="6.2">
+          {RING_OFFSETS.map((offset, index) => (
+            <stop key={offset} offset={offset} style={{ stopColor: `var(--ring-${index})` }} />
+          ))}
+        </linearGradient>
+      </defs>
+      <path d={MARK_RING} stroke={`url(#${ringId})`} />
       <path d={MARK_CHEVRON} />
       <path d={MARK_PROMPT} />
     </g>
@@ -26,7 +38,7 @@ function MarkPaths({ strokeWidth = 2.2 }: { strokeWidth?: number }) {
 }
 
 /**
- * The bare mark (no tile), in the current text colour. Use it inline at 12–20px,
+ * The bare mark (no tile), its ring in the brand's colours. Use it inline at 12–20px,
  * where a full app-icon tile would be too small to read.
  */
 export function PocketIonMark({ className = 'h-4 w-4' }: { className?: string }) {

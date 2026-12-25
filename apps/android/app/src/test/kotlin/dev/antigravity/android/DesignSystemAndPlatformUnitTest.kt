@@ -3,10 +3,7 @@ package dev.antigravity.android
 import android.content.Context
 import android.content.Intent
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.GppMaybe
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.VerifiedUser
-import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.ui.graphics.toArgb
 import androidx.test.core.app.ApplicationProvider
 import dev.antigravity.android.core.platform.AndroidLiveUpdateBuilder
@@ -15,27 +12,39 @@ import dev.antigravity.android.core.platform.AndroidProjectionStorage
 import dev.antigravity.android.core.platform.AndroidSharePayloadParser
 import dev.antigravity.android.core.platform.LiveUpdateDismissTracker
 import dev.antigravity.android.core.ui.components.AntigravityFileIconHelpers
+import dev.antigravity.android.core.ui.components.BRAND_TILE_MARK_SHARE
+import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.icons.toAccentSlot
 import dev.antigravity.android.core.ui.icons.toMaterialIcon
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.theme.AntigravityDesignProfile
 import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
+import java.io.File
 import kotlin.math.pow
 import dev.antigravity.android.ui.chat.formatPlanQuotaLabel
+import dev.antigravity.android.ui.connectionLostText
 import dev.antigravity.android.ui.hostStatusSlot
 import dev.antigravity.android.ui.hostStatusText
+import dev.antigravity.android.ui.text
+import dev.antigravity.shared.domain.ApprovalCheckFailure
+import dev.antigravity.shared.domain.ApprovalCheckProgress
+import dev.antigravity.shared.domain.ConnectionState
 import dev.antigravity.android.ui.home.hostDeviceMenuGlyphColor
 import dev.antigravity.android.ui.home.hostScopeMenuIconTint
 import dev.antigravity.shared.protocol.HostBusinessSyncState
+import dev.antigravity.shared.protocol.HostSyncHealth
 import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.ConversationNotificationEvent
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.LiveProgressPhase
 import dev.antigravity.shared.model.LiveProgressSnapshot
+import dev.antigravity.shared.model.RemoteConnectionChannel
+import dev.antigravity.shared.model.RemoteHostInstance
 import dev.antigravity.shared.model.SemanticIcon
 import kotlinx.coroutines.test.runTest
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -58,12 +67,44 @@ class DesignSystemAndPlatformUnitTest {
         }
     }
 
+    /** A file of the repository, wherever Gradle starts the tests. */
+    private fun repositoryFile(path: String): File =
+        generateSequence(File("").absoluteFile) { it.parentFile }.map { it.resolve(path) }.first { it.isFile }
+
+    @Test
+    fun theRingHasTheStopsOfTheIconSpec() {
+        val mark = JSONObject(repositoryFile("assets/brand/icon-spec.json").readText()).getJSONObject("mark")
+        val ring = mark.getJSONObject("ring")
+        for ((appearance, isDark) in listOf("light" to false, "dark" to true)) {
+            val wanted = (0 until ring.getJSONArray("offsets").length()).map { i ->
+                ring.getJSONArray("offsets").getDouble(i).toFloat() to ring.getJSONArray(appearance).getString(i)
+            }
+            val stops = AntigravityDesignTokens.extendedColors(darkTheme = isDark).brandRingStops
+                .map { (offset, color) -> offset to "#%06X".format(color.toArgb() and 0xFFFFFF) }
+            assertEquals(appearance, wanted, stops)
+        }
+        assertEquals(mark.getDouble("androidMarkScale").toFloat(), BRAND_TILE_MARK_SHARE, 0f)
+    }
+
+    @Test
+    fun iconsTheSystemColoursHaveOneColour() {
+        for (path in listOf(
+            "apps/android/core-platform/src/main/res/drawable/ic_stat_brand.xml",
+            "apps/android/app/src/main/res/drawable/ic_launcher_monochrome.xml",
+        )) {
+            val xml = repositoryFile(path).readText()
+            val colours = Regex("android:(?:fill|stroke)Color=\"([^\"]+)\"").findAll(xml).map { it.groupValues[1] }.toSet() - "#00000000"
+            assertEquals("$path: $colours", 1, colours.size)
+            assertFalse(path, xml.contains("<gradient"))
+        }
+    }
+
     @Test
     fun concretePermissionPresetsMapToDistinctMaterialIcons() {
-        assertEquals(Icons.Rounded.Visibility, AgentPermissionPreset.REQUEST_REVIEW.semanticIcon.toMaterialIcon())
+        assertEquals(SolidGlyphs.Eye, AgentPermissionPreset.REQUEST_REVIEW.semanticIcon.toMaterialIcon())
         assertEquals(Icons.Rounded.Lock, AgentPermissionPreset.DEFAULT_POLICY.semanticIcon.toMaterialIcon())
-        assertEquals(Icons.Rounded.VerifiedUser, AgentPermissionPreset.AUTO.semanticIcon.toMaterialIcon())
-        assertEquals(Icons.Rounded.GppMaybe, AgentPermissionPreset.TURBO.semanticIcon.toMaterialIcon())
+        assertEquals(SolidGlyphs.ShieldCheck, AgentPermissionPreset.AUTO.semanticIcon.toMaterialIcon())
+        assertEquals(SolidGlyphs.ShieldAlert, AgentPermissionPreset.TURBO.semanticIcon.toMaterialIcon())
         val uniqueIcons = listOf(
             AgentPermissionPreset.REQUEST_REVIEW,
             AgentPermissionPreset.DEFAULT_POLICY,
@@ -255,11 +296,13 @@ class DesignSystemAndPlatformUnitTest {
         val waiting = running.copy(
             phase = LiveProgressPhase.WAITING_APPROVAL,
             pendingApprovalCommand = "vegeta attack -rate=2000/s -duration=30s",
+            pendingApprovalRequestId = "request-1",
         )
         val waitingSpec = AndroidLiveUpdateBuilder.buildRenderSpec(waiting)
         assertEquals("Approve", waitingSpec.shortCriticalText)
         assertTrue(waitingSpec.requiresBiometricApprovalAction)
         assertTrue(waitingSpec.hasDenyAction)
+        assertFalse(AndroidLiveUpdateBuilder.buildRenderSpec(waiting.copy(pendingApprovalRequestId = null)).hasDenyAction)
 
         val done = running.copy(phase = LiveProgressPhase.COMPLETED)
         val doneSpec = AndroidLiveUpdateBuilder.buildRenderSpec(done)
@@ -498,6 +541,43 @@ class DesignSystemAndPlatformUnitTest {
             isChinese = false,
         )
         assertEquals(0, builtDone.actions?.size ?: 0)
+    }
+
+    @Test
+    fun denyOnAnOlderNotificationKeepsRefusingTheRequestItShowed() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        fun denyIntent(requestId: String, shownAt: Long, alert: Boolean): android.app.PendingIntent {
+            fun build(requestCode: Int) = AndroidLiveUpdateBuilder.createActionPendingIntent(
+                context = context,
+                receiverClass = dev.antigravity.android.ui.liveprogress.LiveProgressActionReceiver::class.java,
+                action = AndroidLiveUpdateBuilder.ACTION_DENY,
+                cascadeId = "cas-1",
+                stepIndex = 4,
+                shownAtEpochMs = shownAt,
+                approvalRequestId = requestId,
+                requestCode = requestCode,
+            )
+            return build(
+                if (alert) {
+                    AndroidLiveUpdateBuilder.alertNotificationId("cas-1")
+                } else {
+                    AndroidLiveUpdateBuilder.actionRequestCode(AndroidLiveUpdateBuilder.ACTION_DENY, "cas-1")
+                },
+            )
+        }
+        fun sentBy(pending: android.app.PendingIntent): Pair<String?, Long> =
+            org.robolectric.Shadows.shadowOf(pending).savedIntent.let {
+                it.getStringExtra(AndroidLiveUpdateBuilder.EXTRA_APPROVAL_REQUEST_ID) to
+                    it.getLongExtra(AndroidLiveUpdateBuilder.EXTRA_SHOWN_AT_EPOCH_MS, -1L)
+            }
+
+        val card = denyIntent(requestId = "request-1", shownAt = 1_000L, alert = false)
+        val alertForTheSameRequest = denyIntent(requestId = "request-1", shownAt = 0L, alert = true)
+        val cardForTheNextRequest = denyIntent(requestId = "request-2", shownAt = 2_000L, alert = false)
+
+        assertEquals("request-1" to 1_000L, sentBy(card))
+        assertEquals("request-1" to 0L, sentBy(alertForTheSameRequest))
+        assertEquals("request-2" to 2_000L, sentBy(cardForTheNextRequest))
     }
 
     @Test
@@ -1251,5 +1331,37 @@ class DesignSystemAndPlatformUnitTest {
         assertEquals("Syncing", HostBusinessSyncState.SYNCING.hostStatusText(AppLanguage.ENGLISH))
         assertEquals("Sync delayed", HostBusinessSyncState.DEGRADED.hostStatusText(AppLanguage.ENGLISH))
         assertEquals("Offline", HostBusinessSyncState.UNAVAILABLE.hostStatusText(AppLanguage.ENGLISH))
+    }
+
+    @Test
+    fun droppedTunnelReadsReconnectingInAmberOnTheHeaderAndOnTheApprovalCard() {
+        val lost = HostBusinessSyncState.RECONNECTING
+        assertEquals(PocketIonAccentSlot.AMBER, lost.hostStatusSlot())
+        assertEquals("Reconnecting", lost.hostStatusText(AppLanguage.ENGLISH))
+        val zh = AppLanguage.ZH_HANS
+        val online = ConnectionState(hasPairedBackend = true)
+        assertEquals("正在重连", lost.connectionLostText(zh, online, null))
+
+        val offline = HostBusinessSyncState.UNAVAILABLE
+        assertEquals("主机离线", offline.connectionLostText(zh, online, null))
+        assertEquals("无网络", offline.connectionLostText(zh, online.copy(isDeviceNetworkReachable = false), null))
+        val relayMac = RemoteHostInstance(instanceId = "a", hostname = "Desktop A", channel = RemoteConnectionChannel.CLOUD_RELAY,
+            endpointUrl = "https://example.invalid/r/a", isOnline = true)
+        val expired = online.copy(activeHost = relayMac, requiresCloudSignIn = true)
+        assertEquals("需要重新登录", offline.connectionLostText(zh, expired, null))
+        val directMac = relayMac.copy(channel = RemoteConnectionChannel.DIRECT_HOST)
+        assertEquals("主机离线", offline.connectionLostText(zh, expired.copy(activeHost = directMac), null))
+        assertEquals("需要重新登录", offline.connectionLostText(zh, online, HostSyncHealth("a", authInvalidated = true)))
+        assertNull(HostBusinessSyncState.DEGRADED.connectionLostText(zh, online, null))
+    }
+
+    @Test
+    fun approvalCheckSaysThatItRunsAndWhyItFailed() {
+        val unknown: ApprovalCheckProgress? = null
+        assertEquals("审批结果待核对", unknown.text(AppLanguage.ZH_HANS))
+        assertEquals("正在核对审批结果…", ApprovalCheckProgress(isChecking = true).text(AppLanguage.ZH_HANS))
+        val reasons = ApprovalCheckFailure.entries.map { ApprovalCheckProgress(failure = it).text(AppLanguage.ZH_HANS) }
+        assertEquals(reasons.size, reasons.toSet().size)
+        assertTrue(reasons.all { it.startsWith("核对失败") })
     }
 }

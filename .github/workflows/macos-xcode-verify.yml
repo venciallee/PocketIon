@@ -1,4 +1,7 @@
-name: macOS Xcode & iOS Fast PR Verification (Compile + Swift Tests; Opt-in Full E2E)
+name: iOS PR Checks (Linux; macOS Build & Simulator Tests on Demand)
+
+# A PR gets the Linux gates only. The iOS build, Swift tests and UI tests run on main after the merge
+# (batch-e2e.yml), or here on request: the `ui-smoke` or `full-e2e` label, or a manual run on the branch.
 
 on:
   pull_request:
@@ -6,14 +9,19 @@ on:
   workflow_dispatch:
     inputs:
       verification_mode:
-        description: "E2E Verification Mode (auto = impact-scoped, full = all iOS E2E, release = mandatory 100% Release E2E incl. KMP)"
+        description: "auto = what the branch's changes need, full = all iOS E2E, release = mandatory 100% Release E2E incl. KMP"
         required: false
-        default: "full"
+        default: "auto"
         type: choice
         options:
+          - auto
           - full
           - release
-          - auto
+      ui_tests:
+        description: "Only these UI tests, separated by commas, without live RPC and screenshots (empty = those of the mode)"
+        required: false
+        default: ""
+        type: string
 
 permissions: {}
 
@@ -38,7 +46,9 @@ jobs:
       run_gate2_live_rpc: ${{ steps.plan.outputs.run_gate2_live_rpc }}
       run_gate2_v233: ${{ steps.plan.outputs.run_gate2_v233 }}
       run_gate3_ios_build: ${{ steps.plan.outputs.run_gate3_ios_build }}
-      run_ios_device_build: ${{ steps.plan.outputs.run_ios_device_build }}
+      # Named UI tests run on the simulator only, so the KMP framework needs no device half either.
+      run_ios_device_build: ${{ inputs.ui_tests && 'false' || steps.plan.outputs.run_ios_device_build }}
+      run_watchos_sim: ${{ steps.plan.outputs.run_watchos_sim }}
       ios_simulator_mode: ${{ steps.plan.outputs.ios_simulator_mode }}
       run_live_app_rpc: ${{ steps.plan.outputs.run_live_app_rpc }}
       run_kmp_full_release: ${{ steps.plan.outputs.run_kmp_full_release }}
@@ -69,7 +79,8 @@ jobs:
         id: plan
         env:
           EVENT_NAME: ${{ github.event_name }}
-          VERIFICATION_MODE_INPUT: ${{ inputs.verification_mode }}
+          # Named UI tests need the build, whatever the branch changed.
+          VERIFICATION_MODE_INPUT: ${{ inputs.ui_tests && 'full' || inputs.verification_mode }}
           UI_SMOKE: ${{ steps.smoke.outputs.ui_smoke || 'false' }}
         run: |
           set -euo pipefail
@@ -96,6 +107,7 @@ jobs:
           python3 -m py_compile \
             scripts/verify.py \
             scripts/release_version.py \
+            scripts/render-ue-spec.py \
             scripts/sync-antigravity-docs.py \
             scripts/run-doc-sync-agent.py \
             scripts/prepare-cr-context.py \
@@ -107,6 +119,7 @@ jobs:
             verification/verify-v233-capabilities.py \
             verification/verify_compat_guardrails.py \
             verification/verify_ui_perf_guardrails.py \
+            verification/verify_ui_standard.py \
             verification/verify_advisory_hygiene.py \
             verification/verify_doc_hygiene.py \
             verification/verify-compat-matrix.py \
@@ -126,6 +139,9 @@ jobs:
           fi
           python3 verification/verify_ui_perf_guardrails.py --self-test
           python3 verification/verify_ui_perf_guardrails.py
+          python3 scripts/render-ue-spec.py --check
+          python3 verification/verify_ui_standard.py --self-test
+          python3 verification/verify_ui_standard.py
           python3 verification/verify_advisory_hygiene.py --self-test
           python3 verification/verify_advisory_hygiene.py --strict
           python3 scripts/prepare-cr-context.py --validate-config --self-test
@@ -176,11 +192,12 @@ jobs:
           retention-days: 7
 
   macos-simulator-e2e:
-    name: Swift 6 XCTest + iOS Build (PR Fast Compile / Opt-in Full Simulator E2E)
+    name: iOS Build, Swift Tests & Simulator Tests (on demand)
     needs: plan-and-fast-gates
     if: needs.plan-and-fast-gates.outputs.needs_macos == 'true'
     runs-on: xcode-27
-    timeout-minutes: 75
+    # Release mode (any version bump) runs the same full suite as batch-e2e.yml, so it gets the same limit.
+    timeout-minutes: ${{ needs.plan-and-fast-gates.outputs.is_release == 'true' && 150 || 100 }}
     permissions:
       contents: read
 
@@ -259,7 +276,7 @@ jobs:
           chmod +x ./gradlew
           KMP_SIM_ONLY_FLAG=""
           if [ "${RUN_IOS_DEVICE_BUILD}" != "true" ] && [ "${IS_RELEASE}" != "true" ]; then
-            echo "[PR Fast] Building simulator-only (iosSimulatorArm64) AntigravityShared.xcframework..."
+            echo "Building simulator-only (iosSimulatorArm64) AntigravityShared.xcframework..."
             KMP_SIM_ONLY_FLAG="-Ppocketion.iosSimulatorOnly=true"
           fi
           ./gradlew :shared:umbrella:assembleAntigravitySharedDebugXCFramework ${KMP_SIM_ONLY_FLAG} --build-cache --no-daemon 2>&1 | tee verification/output/real-simulator/kmp-xcframework.log
@@ -278,7 +295,7 @@ jobs:
             python3 -m pip install --break-system-packages --quiet pillow || pip3 install --quiet pillow
           fi
 
-      - name: Restore Cached Xcode DerivedData (PR Fast incremental build)
+      - name: Restore Cached Xcode DerivedData (incremental build)
         if: needs.plan-and-fast-gates.outputs.run_gate3_ios_build == 'true' && needs.plan-and-fast-gates.outputs.is_release != 'true'
         uses: actions/cache@v4
         with:
@@ -287,14 +304,20 @@ jobs:
           restore-keys: |
             xcode-deriveddata-xcode-27-${{ runner.os }}-
 
-      - name: "[Gate 3-5] iOS Pure Compile (PR Fast) or Full Simulator XCUITest + Live App RPC + Screenshots"
+      - name: "[Gate 3-5] iOS Build + Planned Simulator XCUITests, Live App RPC & Screenshots"
         if: needs.plan-and-fast-gates.outputs.run_gate3_ios_build == 'true'
+        env:
+          UI_TESTS: ${{ inputs.ui_tests }}
         run: |
           set -euo pipefail
           mkdir -p verification/output/real-simulator
           cp verification/output/e2e-plan.json verification/output/real-simulator/e2e-plan.json
+          ONLY=(--skip-watch) # runs in the watchos-e2e job
+          if [ -n "${UI_TESTS}" ]; then
+            ONLY+=(--only-testing "${UI_TESTS}" --screens none --skip-live-rpc)
+          fi
           PYTHONUNBUFFERED=1 python3 verification/ios-simulator-runner.py \
-            --plan verification/output/e2e-plan.json 2>&1 | tee verification/output/real-simulator/simulator-runner.log
+            --plan verification/output/e2e-plan.json "${ONLY[@]}" 2>&1 | tee verification/output/real-simulator/simulator-runner.log
 
       - name: "[Gate 3b] Verify iOS Device (iphoneos arm64) Compile & Link (Full/Release only)"
         if: needs.plan-and-fast-gates.outputs.run_ios_device_build == 'true'
@@ -318,6 +341,14 @@ jobs:
           name: real-ios-simulator-verification
           path: verification/output/real-simulator/
           if-no-files-found: warn
+
+  watchos-e2e:
+    name: Apple Watch (Full/Release only)
+    needs: plan-and-fast-gates
+    if: needs.plan-and-fast-gates.outputs.run_watchos_sim == 'true' && !inputs.ui_tests
+    permissions:
+      contents: read
+    uses: ./.github/workflows/watchos-e2e.yml
 
   release-full-kmp-e2e:
     name: "[Release Mandatory] Full KMP JVM + iOS Simulator XCFramework E2E"

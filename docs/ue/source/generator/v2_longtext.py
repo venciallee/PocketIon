@@ -58,7 +58,7 @@ def sent(th, title=TITLE, size=SIZE, plat='ios', cls='', dim=False, w=264):
 def bub(th, s, plat='ios', cls='', dim=False):
     t = T[th]
     if plat == 'and':
-        return f'<div class="{cls}" style="align-self: flex-end; max-width: 300px; border-radius: 20px 20px 4px 20px; background: {A.CONT_HI if th == "dark" else t["bubble"]}; padding: 12px 16px; font-size: 16px; {"opacity: .7;" if dim else ""}">{s}</div>'
+        return f'<div class="{cls}" style="align-self: flex-end; max-width: 300px; border-radius: 20px 20px 4px 20px; background: {"#18191B" if th == "dark" else t["bubble"]}; padding: 10px 14px; font-size: 16px; {"opacity: .7;" if dim else ""}">{s}</div>'
     return f'<div class="{cls}" style="align-self: flex-end; max-width: 286px; border-radius: 20px 20px 6px 20px; background: {t["bubble"]}; padding: 10px 14px; font-size: 15px; {"opacity: .7;" if dim else ""}">{s}</div>'
 
 
@@ -80,20 +80,15 @@ def ios_composer(th, bottom, text=ASK, cards=None, cls=''):
     t = T[th]
     strip = ''.join(cards or [in_composer(th)])
     return (f'<div class="{cls}" style="position: absolute; left: 12px; right: 12px; bottom: {bottom}px; z-index: 4; border-radius: 29px; padding: 14px 10px 10px; display: flex; flex-direction: column; gap: 10px; box-sizing: border-box; {glass(th)}">'
-            f'<div style="display: flex; gap: 12px; margin: -6px -2px 0; padding: 6px 8px 0; overflow: hidden">{strip}</div>'
+            f'<div style="display: flex; gap: 12px; margin: -6px -2px 0; padding: 6px 11px 0; overflow: hidden">{strip}</div>'
             f'<div style="padding: 0 8px; min-height: 26px; font-size: 16px; line-height: 1.4; color: {t["ink"]}">{text}{CB.caret(th)}</div>'
-            f'<div style="display: flex; align-items: center; gap: 8px"><a href="v2-ios-sheet-context.dc.html" aria-label="Add context and permissions" style="width: 36px; height: 36px; border-radius: 18px; display: flex; align-items: center; justify-content: center; color: {t["ink"]}; box-sizing: border-box; {glass_in(th)}">{ic("plus", 20, sw=2)}</a>'
+            f'<div style="display: flex; align-items: center; gap: 8px"><a href="v2-ios-sheet-context.dc.html" aria-label="Add context and permissions" style="width: 36px; height: 36px; border-radius: 18px; display: flex; align-items: center; justify-content: center; color: {t["ink"]}">{ic("plus", 24, sw=2)}</a>'
             f'{model_chip(th, h=36, fs=14, href="v2-ios-sheet-model.dc.html")}<span style="flex: 1"></span>'
-            f'<button aria-label="Send" style="width: 36px; height: 36px; border-radius: 18px; {glass_prominent(th)}; display: flex; align-items: center; justify-content: center; box-sizing: border-box">{ic("up", 18, sw=2.4)}</button></div></div>')
+            f'<button aria-label="Send" style="width: 36px; height: 36px; border-radius: 18px; {glass_prominent(th)}; display: flex; align-items: center; justify-content: center; box-sizing: border-box">{ic("up", 20, sw=2.4)}</button></div></div>')
 
 
 def and_composer(bottom, text=ASK):
-    th, t = 'dark', D
-    return (f'<div style="position: absolute; left: 12px; right: 12px; bottom: {bottom}px; border-radius: 28px; background: {A.CONT_HI}; padding: 16px 8px 8px; box-sizing: border-box; display: flex; flex-direction: column; gap: 10px">'
-            f'<div style="display: flex; gap: 12px; padding: 0 10px">{in_composer(th)}</div>'
-            f'<div style="padding: 0 12px; min-height: 24px; font-size: 16px; color: {t["ink"]}">{text}{CB.caret(th)}</div>'
-            f'<div style="display: flex; align-items: center; gap: 8px"><a href="v2-and-add-context.dc.html" aria-label="Add context and permissions" style="width: 40px; height: 40px; border-radius: 20px; background: #2B2C2F; display: flex; align-items: center; justify-content: center; color: {t["ink"]}">{ic("plus", 22, sw=2)}</a>'
-            f'{A.model_chip_m3()}<span style="flex: 1"></span><button aria-label="Send" style="width: 40px; height: 40px; border-radius: 20px; background: {t["cta_bg"]}; color: {t["cta_fg"]}; display: flex; align-items: center; justify-content: center">{ic("up", 20, sw=2.4)}</button></div></div>')
+    return A.input_bar_idle(text=text + CB.caret('dark'), top=f'<div style="display: flex; gap: 12px; padding: 0 12px; margin-bottom: 4px">{in_composer("dark")}</div>', bottom=bottom)
 
 
 def and_keyboard(h=296):
@@ -160,7 +155,7 @@ def and_page(title=TITLE, size=SIZE, inner=None, edit=False):
     return (f'<div style="position: absolute; left: 20px; right: 20px; top: 120px; bottom: 80px; overflow: hidden"><div style="font-size: 16px; line-height: 1.5; color: {t["body"]}; display: flex; flex-direction: column; gap: 10px">{inner or notes(th)}</div></div>'
             f'<div style="position: absolute; left: 4px; right: 20px; top: 40px; height: 64px; display: flex; align-items: center; gap: 4px">{A.icon_btn(ic("close", 24, sw=2), "Close")}'
             f'<span style="flex: 1; min-width: 0; display: flex; flex-direction: column"><span role="heading" aria-level="1" style="font-size: 20px; font-weight: 500; line-height: 1.3; {CUT}">{title}</span><span style="font-size: 14px; color: {t["sec"]}">Text · {size}</span></span></div>'
-            f'<div style="position: absolute; left: 0; right: 0; bottom: 0; height: 80px; padding: 0 8px 12px; box-sizing: border-box; background: {A.CONT}; display: flex; align-items: center; justify-content: space-evenly">{ed}{A.icon_btn(ic("copy", 22), "Copy")}{A.icon_btn(ic("share", 22), "Share")}</div>')
+            f'<div style="position: absolute; left: 0; right: 0; bottom: 0; height: 80px; padding: 0 8px 12px; box-sizing: border-box; background: {A.CONT}; display: flex; align-items: center; justify-content: space-evenly">{ed}{A.icon_btn(ic("copy", 22), "Copy")}{A.icon_btn(fi("share_and", 22), "Share")}</div>')
 
 
 # ---------------------------------------------------------------- screens
@@ -208,6 +203,61 @@ def and_sent():
             f'{mine(sent(th, plat="and"), bub(th, ASK, "and"))}{answer(th, 16)}</div>' + A.input_bar('Ask anything, @ files, / actions', running=False))
 
 
+# ---------------------------------------------------------------- commands and skills: the same chip before and after sending
+with_skill = lambda th: f'Good. Let {said(th, "skill", "api-review")} check the transfers endpoint before we ship'
+
+
+def ios_chips(th):
+    before = mine(bub(th, with_skill(th))) + para(th, 'Two things to fix first: the limit isn’t in the docs, and 429 has no Retry-After.') + para(th, 'Shall I do both?')
+    strip = f'<span style="display: flex; padding-top: 0">{added(th, "automation")}</span>'
+    return mist(th, 150) + I.nav_chat(th) + ios_stream(th, before, CB.KB + 8 + 136 + 16) + ios_composer(th, CB.KB + 8, 'Every weekday at 9, list the failed builds', [strip]) + CB.keyboard(th)
+
+
+def draft_state(th, plat, glyph, title, line, action=''):
+    """A page with nothing in it yet: Home's tile, one line, one line. No card: there is nothing to put a frame around."""
+    t = T[th]
+    ios = plat == 'ios'
+    box = f'background: {t["card"]}; border: 1px solid {t["hair"]}' if ios else f'background: {A.CONT_HI}'
+    btn = f'<button style="margin-top: 8px; height: {44 if ios else 48}px; padding: 0 20px; border-radius: 24px; background: {rgba(t["ink"], .07 if th == "light" else .11)}; font-size: {16 if ios else 14}px; font-weight: 600; color: {t["ink"]}">{action}</button>' if action else ''
+    return (f'<div style="display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center"><span style="width: 56px; height: 56px; border-radius: 16px; {box}; box-sizing: border-box; display: flex; align-items: center; justify-content: center; margin-bottom: 8px">{glyph}</span>'
+            f'<span role="heading" aria-level="2" style="font-size: 22px; line-height: 28px; font-weight: {700 if ios else 500}; letter-spacing: -0.01em; color: {t["ink"]}">{title}</span><span style="font-size: {15 if ios else 14}px; line-height: 20px; color: {t["sec"]}; max-width: 310px; text-wrap: balance">{line}</span>{btn}</div>')
+
+
+CLOCK = lambda th: fi('clock', 28, tone(th, 'violet'))
+SETUP = ('Say what should run, and when', 'The agent sets up the schedule with you.')
+GONE = ('MacBook Pro is offline', 'Your text is kept. Send it when the computer is back, or pick another one below.', 'Retry')
+WHAT = 'Every weekday at 9, list the failed builds'
+
+
+def ios_prompt(th, off=False):
+    t = T[th]
+    pill = lambda x, lab: gpill(th, x + ic('chev_d', 13, t['sec'], 2.4), lab, h=32, fs=14, pad='0 12px')
+    pills = pill(ic('folder', 16, t['sec'], 2) + 'No project', 'Project') + pill(dot(t['muted'] if off else tone(th, 'emerald'), 8) + 'MacBook Pro', 'Computer')
+    state = draft_state(th, 'ios', fi('laptop', 28, t['sec']), *GONE) if off else draft_state(th, 'ios', CLOCK(th), *SETUP)
+    return (f'<div style="position: absolute; left: 16px; right: 16px; top: 56px; height: 44px; display: flex; align-items: center; gap: 12px">{gbtn(th, ic("back", 20, sw=2.2), "Back")}<span role="heading" aria-level="1" style="font-size: 17px; font-weight: 600">New automation</span></div>'
+            f'<div style="position: absolute; left: 16px; right: 16px; top: 116px; bottom: {28 + 136 + 8 + 32 + 16}px; display: flex; align-items: center; justify-content: center">{state}</div>'
+            f'<div style="position: absolute; left: 16px; right: 16px; bottom: {28 + 136 + 8}px; display: flex; gap: 8px">{pills}</div>' + ios_composer(th, 28, WHAT, [f'<span style="display: flex">{added(th, "automation")}</span>']).replace(CB.caret(th), '').replace('<button aria-label="Send" style="', '<button aria-label="Send" style="' + ('opacity: .42; ' if off else '')))
+
+
+def and_prompt(off=False):
+    th, t = 'dark', D
+    state = draft_state(th, 'and', fi('laptop', 28, t['sec']), *GONE) if off else draft_state(th, 'and', CLOCK(th), *SETUP)
+    pills = A.m3chip(ic('folder', 18, t['sec']) + 'No project' + ic('chev_d', 16, t['sec'], 2.2), label='Project') + A.m3chip(dot(t['muted'] if off else tone(th, 'emerald'), 8) + 'MacBook Pro' + ic('chev_d', 16, t['sec'], 2.2), label='Computer')
+    comp = and_composer(24, WHAT.replace('the ', '')).replace(in_composer(th), added(th, 'automation', plat='and')).replace(CB.caret(th), '')
+    if off:
+        comp = re.sub(r'(<[ab][^>]*aria-label="Send"[^>]*style=")', r'\1opacity: .42; ', comp)
+    return (f'<div style="position: absolute; left: 4px; right: 4px; top: 40px; height: 64px; display: flex; align-items: center; gap: 4px">{A.icon_btn(ic("arrow_back", 24, sw=2), "Back")}<span role="heading" aria-level="1" style="font-size: 22px">New automation</span></div>'
+            f'<div style="position: absolute; left: 16px; right: 16px; top: 112px; bottom: 218px; display: flex; align-items: center; justify-content: center">{state}</div>'
+            f'<div style="position: absolute; left: 16px; right: 16px; bottom: 168px; display: flex; gap: 8px">{pills}</div>' + comp)
+
+
+def and_chips():
+    th = 'dark'
+    before = mine(bub(th, with_skill(th), 'and')) + para(th, 'Two things to fix first: the limit isn’t in the docs, and 429 has no Retry-After.', 16) + para(th, 'Shall I do both?', 16)
+    comp = and_composer(296 + 8, 'Every weekday at 9, list failed builds').replace(in_composer(th), added(th, 'automation', plat='and'))
+    return and_top() + f'<div style="position: absolute; left: 16px; right: 16px; top: 112px; bottom: {296 + 8 + 150 + 16}px; display: flex; flex-direction: column; justify-content: flex-end; gap: 14px; overflow: hidden">{before}</div>' + comp + and_keyboard()
+
+
 # ---------------------------------------------------------------- motion (iOS): paste -> card -> send -> open -> back
 def motion(th='light'):
     t = T[th]
@@ -237,13 +287,13 @@ def motion(th='light'):
     k_in = L.show((7.05, 12.04), up=.2, down=.16)
     k_scr = ty([(0, 0), (8.6, 0), (9.6, -250), (12.4, -250), (12.41, 0), (N, 0)])
     bar_txt = f'<span style="color: {t["muted"]}">Ask anything, @ files, / actions</span>{CB.caret(th)}'
-    tools = (f'<div style="position: absolute; left: 10px; right: 10px; bottom: 10px; display: flex; align-items: center; gap: 8px"><span style="width: 36px; height: 36px; border-radius: 18px; display: flex; align-items: center; justify-content: center; box-sizing: border-box; {glass_in(th)}">{ic("plus", 20, sw=2)}</span>'
-             f'{model_chip(th, h=36, fs=14)}<span style="flex: 1"></span><span style="position: relative; width: 36px; height: 36px"><span class="{k_ph}" style="position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: {t["sec"]}">{ic("mic", 21)}</span>'
+    tools = (f'<div style="position: absolute; left: 6px; right: 6px; bottom: 6px; display: flex; align-items: center; gap: 8px"><span style="width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; color: {t["ink"]}">{ic("plus", 24, sw=2)}</span>'
+             f'{model_chip(th, h=36, fs=14)}<span style="flex: 1"></span><span style="position: relative; width: 36px; height: 36px"><span class="{k_ph}" style="position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: {t["ink"]}">{ic("mic", 24, sw=2)}</span>'
              f'<span class="{k_full}" style="position: absolute; inset: 0; border-radius: 18px; display: flex; align-items: center; justify-content: center; box-sizing: border-box; {glass_prominent(th)}">{ic("up", 18, sw=2.4)}</span></span></div>')
-    comp = (f'<div class="{L.show((0, 4.4), (14.4, N), down=.2)}" style="position: absolute; inset: 0; z-index: 4; pointer-events: none"><div class="{k_grow}" style="position: absolute; left: 12px; right: 12px; bottom: {KBH + 8}px; border-radius: 29px; box-sizing: border-box; {glass(th)}">'
-            f'<span class="{k_ph}" style="position: absolute; left: 18px; top: 14px; font-size: 16px; white-space: nowrap">{bar_txt}</span>'
-            f'<span class="{k_full}" style="position: absolute; left: 16px; right: 16px; top: 14px"><span class="{k_card}" style="display: block; width: 204px">{in_composer(th)}</span>'
-            f'<span style="display: block; padding: 10px 2px 0; font-size: 16px">{words}</span></span>{tools}</div></div>')
+    comp = (f'<div class="{L.show((0, 4.4), (14.4, N), down=.2)}" style="position: absolute; inset: 0; z-index: 4; pointer-events: none"><div class="{k_grow}" style="position: absolute; left: 12px; right: 12px; bottom: {KBH + 8}px; border-radius: 25px; box-sizing: border-box; {glass(th)}">'
+            f'<span class="{k_ph}" style="position: absolute; left: 15px; top: 14px; font-size: 16px; white-space: nowrap">{bar_txt}</span>'
+            f'<span class="{k_full}" style="position: absolute; left: 15px; right: 15px; top: 14px"><span class="{k_card}" style="display: block; width: 204px">{in_composer(th)}</span>'
+            f'<span style="display: block; padding: 10px 0 0; font-size: 16px">{words}</span></span>{tools}</div></div>')
     paste = (f'<div class="{k_paste}" style="position: absolute; left: 20px; bottom: {KBH + 112}px; z-index: 6; height: 40px; border-radius: 20px; padding: 0 18px; display: flex; align-items: center; font-size: 15px; font-weight: 500; {glass(th, True)}">Paste</div>')
     msg = f'<div class="{k_msg}" style="position: absolute; left: 16px; right: 16px; top: {CY}px; z-index: 2">{mine(sent(th), bub(th, ASK))}</div>'
     pg = (f'<div class="{k_pgo}" style="position: absolute; inset: 0; z-index: 8"><div class="{k_pg}" style="position: absolute; overflow: hidden; background: {t["canvas"]}; box-shadow: 0 10px 40px rgba(0,0,0,.18)">'
@@ -344,11 +394,18 @@ if __name__ == '__main__':
     for th in ('dark', 'light'):
         sx = '' if th == 'dark' else '-light'
         page('v2-ios-longtext-composer' + sx, 'PocketIon v2 · Long text pasted', ios_compose(th), W, H, th)
+        page('v2-ios-automation-prompt' + sx, 'PocketIon v9 · An automation, by saying it', ios_prompt(th), W, H, th)
+        page('v2-ios-composer-chips' + sx, 'PocketIon v9 · A command and a skill in a message', ios_chips(th), W, H, th)
         page('v2-ios-longtext-sent' + sx, 'PocketIon v2 · Long text sent', ios_sent(th), W, H, th)
         page('v2-ios-longtext-page' + sx, 'PocketIon v2 · Long text page', ios_page(th), W, H, th)
     page('v2-ios-longtext-motion', 'PocketIon v2 · Long text, in motion', motion('light'), W, H, 'light')
     page('v2-and-longtext-composer', 'PocketIon v2 · Android long text pasted', and_compose(), AW, AH, 'dark', family=A.ROBOTO, font_size=16)
+    for th in ('dark', 'light'):
+        page('v2-ios-automation-prompt-offline' + ('' if th == 'dark' else '-light'), 'PocketIon v9 · An automation, the computer is offline', ios_prompt(th, True), W, H, th)
+    page('v2-and-automation-prompt', 'PocketIon v9 · Android · An automation, by saying it', and_prompt(), AW, AH, 'dark', family=A.ROBOTO, font_size=16)
+    page('v2-and-automation-prompt-offline', 'PocketIon v9 · Android · An automation, the computer is offline', and_prompt(True), AW, AH, 'dark', family=A.ROBOTO, font_size=16)
+    page('v2-and-composer-chips', 'PocketIon v9 · Android · A command and a skill in a message', and_chips(), AW, AH, 'dark', family=A.ROBOTO, font_size=16)
     page('v2-and-longtext-sent', 'PocketIon v2 · Android long text sent', and_sent(), AW, AH, 'dark', family=A.ROBOTO, font_size=16)
     page('v2-and-longtext-page', 'PocketIon v2 · Android long text page', and_page(), AW, AH, 'dark', family=A.ROBOTO, font_size=16)
-    page('v2-ds-long-text', 'PocketIon v2 · Long text', spec(), 1720, 2730, 'dark')
+    page('v2-ds-long-text', 'PocketIon v2 · Long text', spec(), 1720, 2748, 'dark')
     print('long text ok')

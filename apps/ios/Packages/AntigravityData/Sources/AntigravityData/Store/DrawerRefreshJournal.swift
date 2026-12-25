@@ -4,6 +4,8 @@ import Synchronization
 /// Scoped to one refresh, including the producer of a joined request. No RPC bodies or error text.
 public enum DrawerRefreshContext {
     @TaskLocal public static var stage: (@Sendable (String) -> Void)?
+    /// The user asked for this refresh, so it must reach a computer the app is holding back from.
+    @TaskLocal public static var isUserInitiated = false
 }
 
 /// Keep the previous process separate so a retry burst after relaunch cannot evict the failure.
@@ -136,7 +138,7 @@ extension AntigravitySessionStore {
         refreshJournal.record("\(gesture) pull \(refreshEvidence(scope))")
         let outcome: String
         if isLiveBackendConnected || isCloudOnline {
-            let task = ensureInFlightHostRefreshTask(scope, forceFullSync: true, gesture: gesture)
+            let task = ensureInFlightHostRefreshTask(scope, forceFullSync: true, isUserInitiated: true, gesture: gesture)
             let reachable = await task.value
             outcome = "reachable=\(reachable)"
         } else {
@@ -162,7 +164,7 @@ extension AntigravitySessionStore {
         let isScopeOnline = displaySyncState(for: scope) != .unavailable
         let outcome: String
         if isScopeOnline {
-            let task = ensureInFlightHostRefreshTask(scope, forceFullSync: true, gesture: gesture)
+            let task = ensureInFlightHostRefreshTask(scope, forceFullSync: true, isUserInitiated: true, gesture: gesture)
             let reachable = await task.value
             outcome = "reachable=\(reachable)"
         } else {

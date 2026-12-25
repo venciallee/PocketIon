@@ -1838,6 +1838,15 @@ public final class ChatHistoryScrollPagingEngine: @unchecked Sendable {
         return .idle
     }
 
+    /// Returns the top state of exactly `scope`. The same chat can still have a load under an earlier host, channel or
+    /// connection, and its answer is dropped on arrival, so that load must not show as this one.
+    public func topStateFor(scope: ChatPagingScopeKey) -> HistoryPaginationTopState {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let state = statesByConversationKey[scope.conversationKey], state.lastScopeKey == scope else { return .idle }
+        return state.currentTopState
+    }
+
     /// Returns a snapshot map of all tracked `HistoryPaginationTopState` entries keyed by `cascadeId`.
     public func topStateSnapshotByCascadeId() -> [String: HistoryPaginationTopState] {
         lock.lock()
@@ -2222,6 +2231,8 @@ public final class ChatHistoryScrollPagingEngine: @unchecked Sendable {
         lock.unlock()
     }
 
+    /// Releases a cancelled request, whether the user was waiting on it or not (KMP `onRemotePageCancelled` parity).
+    /// `range == nil` drops only the speculative request and never an explicit load.
     public func markRemoteRequestCancelled(
         scope: ChatPagingScopeKey,
         range: StepInterval?,
@@ -2229,14 +2240,26 @@ public final class ChatHistoryScrollPagingEngine: @unchecked Sendable {
         wastedBytes: Int64 = 0
     ) {
         latencyTracker.recordCancel(channel: scope.channel, hostId: scope.hostId, networkTier: networkTier)
-        instrumentation.recordRemotePrefetchCancelled(wastedBytes: wastedBytes)
         lock.lock()
+        // A late cancellation from an older connection or data version must not reset the current state.
+        if range != nil, statesByConversationKey[scope.conversationKey]?.lastScopeKey != scope {
+            lock.unlock()
+            return
+        }
         var state = ensureStateLocked(for: scope)
+        // A leftover explicit range keeps the top spinner on and blocks every later load of this chat.
+        let releasesExplicit = range != nil && state.inFlightExplicitRange == range
+        if releasesExplicit {
+            state.inFlightExplicitRange = nil
+            state.inFlightSpeculativePromotedToUserWaiting = false
+        } else {
+            instrumentation.recordRemotePrefetchCancelled(wastedBytes: wastedBytes)
+        }
         if range == nil || state.inFlightSpeculativeRange == range {
             state.inFlightSpeculativeRange = nil
         }
         state.remotePrefetchHysteresisArmed = true
-        if state.inFlightExplicitRange == nil && state.currentTopState.phase == .idle {
+        if state.inFlightExplicitRange == nil && (releasesExplicit || state.currentTopState.phase == .idle) {
             state.currentTopState = HistoryPaginationTopState(
                 phase: .idle,
                 isAtTopBoundary: state.isAtTopBoundary,

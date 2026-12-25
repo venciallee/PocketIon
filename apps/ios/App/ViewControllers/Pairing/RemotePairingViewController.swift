@@ -120,8 +120,9 @@ public struct RemotePairingViewController: View {
     }
 
     private var displayedHosts: [RelayInstanceInfo] {
-        if !store.availableRelayInstances.isEmpty {
-            return RelayInstanceInfo.sortForDisplay(store.availableRelayInstances)
+        let hosts = store.settingsHosts
+        if !hosts.isEmpty {
+            return hosts
         }
         if store.isVerificationMode {
             let defaults = [
@@ -170,7 +171,7 @@ public struct RemotePairingViewController: View {
         let isDemoMode = store.isInteractiveDemoMode
         let isNoInternet = !isDemoMode && store.hasPairedBackend && !store.isDeviceNetworkReachable
         let display = store.displaySyncState(for: store.selectedHostScope)
-        let isCloudOnlyOnline = !store.isVerificationMode && store.selectedHostScope == .allHosts && store.isCloudOnlyConnected
+        let isCloudOnlyOnline = !store.isVerificationMode && store.selectedHostScope == .allHosts && store.showsCloudOnly
         let isOnlineConnected = !isDemoMode && !isCloudOnlyOnline &&
             (store.isVerificationMode || ((store.hasPairedBackend || store.isLiveBackendConnected) && display != .unavailable))
         let isOfflinePaired = !store.isVerificationMode && store.hasPairedBackend && !isOnlineConnected && !isCloudOnlyOnline
@@ -237,15 +238,17 @@ public struct RemotePairingViewController: View {
             }
             return lang.t("Not Connected", "未连接")
         }()
-        let hostLeadingSymbol: String = conn.isDemoMode
-            ? "play.circle.fill"
-            : (conn.isOnlineConnected
-                ? "laptopcomputer"
-                : (conn.isCloudOnlyOnline
-                    ? "cloud.fill"
-                    : (conn.isOfflinePaired
-                        ? (conn.isGoogleAuthExpired ? "person.crop.circle.badge.exclamationmark" : "wifi.slash")
-                        : "qrcode")))
+        // The computer keeps its icon while offline; the colour says the state.
+        let hostBadge: AntigravityIconBadge<AnyView> = {
+            let slot = conn.heroSlot
+            if conn.isDemoMode { return AntigravityIconBadge(systemName: "play.circle.fill", slot: slot) }
+            if conn.isOnlineConnected { return AntigravityIconBadge(glyph: .laptop, slot: slot) }
+            if conn.isCloudOnlyOnline { return AntigravityIconBadge(systemName: "cloud.fill", slot: slot) }
+            guard conn.isOfflinePaired else { return AntigravityIconBadge(systemName: "qrcode", slot: slot) }
+            return conn.isGoogleAuthExpired
+                ? AntigravityIconBadge(systemName: "person.crop.circle.badge.exclamationmark", slot: slot)
+                : AntigravityIconBadge(glyph: .laptop, slot: slot)
+        }()
         let activePermissionSummary = store.permissionPreset(isRemote: false).localizedTitle(for: lang)
         let notificationsSummary = store.appearancePreferences.notificationsEnabled
             ? lang.t("On", "已开启")
@@ -255,96 +258,96 @@ public struct RemotePairingViewController: View {
             : lang.t("Queue", "排队等待")
 
         ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
+            VStack(alignment: .leading, spacing: 18) {
                 // Conditional 1-line safe recovery strip only when disconnected / auth expired
                 if conn.isGoogleAuthExpired || conn.isOfflinePaired || conn.isNoInternet || conn.isUnpaired {
                     settingsConnectionRecoveryStrip(conn: conn)
                 }
 
                 // 1. Preferences (`Appearance`, `Language`, `Notifications & live progress` — UE v2-ds-settings-3)
-                PocketIonSectionEyebrow(lang.t("Preferences", "偏好设置"))
-                PocketIonGroupedCard {
-                    settingsNavigationRow(
-                        title: lang.t("Appearance", "外观"),
-                        value: store.appearancePreferences.appearanceMode.localizedTitle(for: lang),
-                        leading: .badge(systemName: "circle.lefthalf.filled", slot: .violet),
-                        accessibilityId: "row-settings-appearance"
-                    ) {
-                        activeSubpage = .appearance
-                    }
+                PocketIonPageSection(lang.t("Preferences", "偏好设置")) {
+                    PocketIonGroupedCard {
+                        settingsNavigationRow(
+                            title: lang.t("Appearance", "外观"),
+                            value: store.appearancePreferences.appearanceMode.localizedTitle(for: lang),
+                            leading: .badge(glyph: .contrast, slot: .violet),
+                            accessibilityId: "row-settings-appearance"
+                        ) {
+                            activeSubpage = .appearance
+                        }
 
-                    PocketIonInsetDivider()
+                        PocketIonInsetDivider()
 
-                    settingsNavigationRow(
-                        title: lang.t("Language", "语言"),
-                        value: lang.displayLabel,
-                        leading: .badge(systemName: "globe", slot: .cyan),
-                        accessibilityId: "row-settings-language"
-                    ) {
-                        activeSubpage = .language
-                    }
+                        settingsNavigationRow(
+                            title: lang.t("Language", "语言"),
+                            value: lang.displayLabel,
+                            leading: .badge(glyph: .globe, slot: .cyan),
+                            accessibilityId: "row-settings-language"
+                        ) {
+                            activeSubpage = .language
+                        }
 
-                    PocketIonInsetDivider()
+                        PocketIonInsetDivider()
 
-                    settingsNavigationRow(
-                        title: lang.t("Notifications & live progress", "通知与实时进度"),
-                        value: notificationsSummary,
-                        leading: .badge(systemName: "bell.fill", slot: .coral),
-                        accessibilityId: "row-settings-notifications"
-                    ) {
-                        activeSubpage = .notifications
+                        settingsNavigationRow(
+                            title: lang.t("Notifications & live progress", "通知与实时进度"),
+                            value: notificationsSummary,
+                            leading: .badge(systemName: "bell.fill", slot: .coral),
+                            accessibilityId: "row-settings-notifications"
+                        ) {
+                            activeSubpage = .notifications
+                        }
                     }
                 }
 
                 // 2. Agent (`Permissions`, `Mid-turn messages` — UE v2-ds-settings-3)
-                PocketIonSectionEyebrow(lang.t("Agent", "代理"))
-                    .padding(.top, PocketIonSpacing.s2)
-                PocketIonGroupedCard {
-                    settingsNavigationRow(
-                        title: lang.t("Permissions", "权限策略"),
-                        value: activePermissionSummary,
-                        leading: .badge(systemName: "checkmark.shield.fill", slot: .ionBlue),
-                        accessibilityId: "row-settings-permissions"
-                    ) {
-                        activeSubpage = .permissions
-                    }
+                PocketIonPageSection(lang.t("Agent", "代理")) {
+                    PocketIonGroupedCard {
+                        settingsNavigationRow(
+                            title: lang.t("Permissions", "权限策略"),
+                            value: activePermissionSummary,
+                            leading: .badge(systemName: "checkmark.shield.fill", slot: .ionBlue),
+                            accessibilityId: "row-settings-permissions"
+                        ) {
+                            activeSubpage = .permissions
+                        }
 
-                    PocketIonInsetDivider()
+                        PocketIonInsetDivider()
 
-                    settingsNavigationRow(
-                        title: lang.t("Mid-turn messages", "运行中消息"),
-                        value: midTurnSummary,
-                        leading: .badge(systemName: "clock.arrow.circlepath", slot: .ionBlue),
-                        accessibilityId: "row-settings-midturn"
-                    ) {
-                        activeSubpage = .midTurn
+                        settingsNavigationRow(
+                            title: lang.t("Mid-turn messages", "运行中消息"),
+                            value: midTurnSummary,
+                            leading: .badge(glyph: .queue, slot: .ionBlue),
+                            accessibilityId: "row-settings-midturn"
+                        ) {
+                            activeSubpage = .midTurn
+                        }
                     }
                 }
 
                 // 3. System (`Hosts & Connection`, `Versions`, `Help & about` — UE v2-ds-settings-3)
-                PocketIonSectionEyebrow(lang.t("System", "系统"))
-                    .padding(.top, PocketIonSpacing.s2)
-                PocketIonGroupedCard {
-                    Button {
-                        AntigravityHaptics.selection()
-                        activeSubpage = .hosts
-                    } label: {
-                        hostsRootSummaryRow(
-                            symbol: hostLeadingSymbol,
-                            slot: conn.heroSlot,
-                            subtitle: hostSubtitleValue
-                        )
+                PocketIonPageSection(lang.t("System", "系统")) {
+                    PocketIonGroupedCard {
+                        Button {
+                            AntigravityHaptics.selection()
+                            activeSubpage = .hosts
+                        } label: {
+                            hostsRootSummaryRow(
+                                badge: hostBadge,
+                                slot: conn.heroSlot,
+                                subtitle: hostSubtitleValue
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("row-settings-hosts")
+
+                        PocketIonInsetDivider()
+
+                        settingsVersionsRow
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("row-settings-hosts")
-
-                    PocketIonInsetDivider()
-
-                    settingsVersionsRow
                 }
 
                 aboutPocketIonEntryCard
-                    .padding(.top, PocketIonSpacing.s2)
 
                 // 5. Third-party independence disclaimer footer (Boards 121–123)
                 Text(
@@ -354,13 +357,12 @@ public struct RemotePairingViewController: View {
                     )
                 )
                 .pocketIonFont(.caption1, maxPointSize: 14)
-                .foregroundStyle(AntigravityTheme.inkMuted)
+                .foregroundStyle(AntigravityTheme.inkSecondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity)
-                .padding(.top, PocketIonSpacing.s4)
             }
             .padding(.horizontal, PocketIonSpacing.s16)
-            .padding(.top, PocketIonSpacing.s4)
+            .padding(.top, PocketIonSpacing.s10)
             .padding(.bottom, PocketIonSpacing.s28)
             .antigravityPullToRefreshStyle()
         }
@@ -377,16 +379,6 @@ public struct RemotePairingViewController: View {
         }
         .toolbar {
             if duoLayout.usesVerticalSystemBar {
-                ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        presentModalSheet(.qrScanner)
-                    } label: {
-                        Label(lang.t("Scan QR", "扫码配对"), systemImage: "qrcode.viewfinder")
-                    }
-                    .accessibilityIdentifier("toolbar-settings-scan-qr")
-                }
-                .antigravityDuoToolbarVisibilityPriority(.high)
-
                 if store.hasPairedBackend && !store.isVerificationMode {
                     ToolbarItem(placement: .primaryAction) {
                         Button {
@@ -553,58 +545,28 @@ public struct RemotePairingViewController: View {
                         Task { await store.refreshHostCapabilitiesFromClient() }
                     }
                 )
-                .pocketIonModalSheetPresentation(preset: .compactLarge)
             }
         }
     }
 
     // MARK: - Top Bars (Boards 121–127)
 
-    @ViewBuilder
+    /// Scan QR lives in Hosts & Connection, where a host is added; the page's own bar is Back and the title.
     private var settingsRootTopBar: some View {
-        if !duoLayout.usesVerticalSystemBar {
-            AntigravityGlassEffectGroup(spacing: PocketIonSpacing.s8) {
-                HStack(spacing: PocketIonSpacing.s8) {
-                    AntigravityBackButton(
-                        diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                        accessibilityLabel: lang.t("Back", "返回"),
-                        accessibilityIdentifier: "btn-settings-back"
-                    ) {
-                        if let onBack {
-                            onBack()
-                        } else if let onDismiss {
-                            onDismiss()
-                        } else {
-                            store.activeRoute = .tabRoot
-                        }
-                    }
-
-                    Text(lang.t("Settings", "设置"))
-                        .pocketIonFont(.title1, maxPointSize: 30)
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .padding(.leading, PocketIonSpacing.s4)
-                        .lineLimit(1)
-                        .accessibilityAddTraits(.isHeader)
-
-                    Spacer(minLength: PocketIonSpacing.s8)
-
-                    AntigravityGlassCapsuleButton(
-                        title: lang.t("Scan QR", "扫码配对"),
-                        leadingSystemImage: "qrcode.viewfinder",
-                        foregroundColor: PocketIonAccentSlot.ionBlue.textColor,
-                        glassTint: PocketIonAccentSlot.ionBlue.swatchColor.opacity(0.16),
-                        height: 40,
-                        accessibilityIdentifier: "btn-scan-new-qr"
-                    ) {
-                        AntigravityHaptics.selection()
-                        presentModalSheet(.qrScanner)
-                    }
+        PocketIonPageBar(title: lang.t("Settings", "设置")) {
+            AntigravityBackButton(
+                diameter: PocketIonMetrics.GlassControl.iconButtonSize,
+                accessibilityLabel: lang.t("Back", "返回"),
+                accessibilityIdentifier: "btn-settings-back"
+            ) {
+                if let onBack {
+                    onBack()
+                } else if let onDismiss {
+                    onDismiss()
+                } else {
+                    store.activeRoute = .tabRoot
                 }
             }
-            .padding(.horizontal, PocketIonSpacing.s12)
-            .padding(.top, PocketIonSpacing.s6)
-            .padding(.bottom, PocketIonSpacing.s6)
-            .antigravityTopChromeBackdrop(fadeHeight: 6)
         }
     }
 
@@ -629,7 +591,7 @@ public struct RemotePairingViewController: View {
                     Spacer()
                 }
             }
-            .padding(.horizontal, PocketIonSpacing.s12)
+            .padding(.horizontal, PocketIonSpacing.s16)
             .padding(.top, PocketIonSpacing.s6)
             .padding(.bottom, PocketIonSpacing.s6)
             .antigravityTopChromeBackdrop(fadeHeight: 6)
@@ -639,12 +601,12 @@ public struct RemotePairingViewController: View {
     // MARK: - Root Rows & Recovery Strip
 
     private func hostsRootSummaryRow(
-        symbol: String,
+        badge: AntigravityIconBadge<AnyView>,
         slot: PocketIonAccentSlot,
         subtitle: String
     ) -> some View {
         HStack(spacing: 0) {
-            AntigravityIconBadge(systemName: symbol, slot: slot)
+            badge
                 .padding(.trailing, PocketIonSpacing.rowLeadToTextGap)
 
             VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
@@ -665,14 +627,14 @@ public struct RemotePairingViewController: View {
             .frame(maxWidth: .infinity, alignment: .leading)
 
             Image(systemName: "chevron.right")
-                .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
+                .font(.system(size: PocketIonMetrics.IconSize.inline - 2, weight: .semibold))
                 .foregroundStyle(AntigravityTheme.inkMuted)
                 .flipsForRightToLeftLayoutDirection(true)
                 .padding(.leading, PocketIonSpacing.rowTextToTrailingGap)
                 .accessibilityHidden(true)
         }
         .padding(.leading, PocketIonSpacing.rowLeadingInset)
-        .padding(.trailing, PocketIonSpacing.rowTrailingInset)
+        .padding(.trailing, PocketIonSpacing.pageRowTrailingInset)
         .padding(.vertical, PocketIonSpacing.s8)
         .frame(minHeight: PocketIonSpacing.listRowHeightSubtitle)
         .contentShape(Rectangle())
@@ -724,7 +686,7 @@ public struct RemotePairingViewController: View {
                 .multilineTextAlignment(.leading)
                 Spacer(minLength: PocketIonSpacing.s6)
                 Image(systemName: "chevron.right")
-                    .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
+                    .font(.system(size: PocketIonMetrics.IconSize.inline - 2, weight: .semibold))
                     .foregroundStyle(slot.glyphColor.opacity(0.8))
             }
             .padding(.horizontal, PocketIonSpacing.s14)
@@ -814,7 +776,7 @@ public struct RemotePairingViewController: View {
         }()
 
         ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
+            VStack(alignment: .leading, spacing: subpage == .hosts ? PocketIonSpacing.s12 : PocketIonSpacing.s14) {
                 switch subpage {
                 case .hosts:
                     hostsAndDiagnosticsContent
@@ -875,7 +837,7 @@ public struct RemotePairingViewController: View {
                     PocketIonListRow(title: option.displayLabel) {
                         if isSelected {
                             Image(systemName: "checkmark")
-                                .font(.system(size: PocketIonMetrics.IconSize.row, weight: .semibold))
+                                .font(.system(size: PocketIonMetrics.IconSize.inline + 1, weight: .semibold))
                                 .foregroundStyle(AntigravityTheme.inkReading)
                         }
                     }
@@ -1032,7 +994,7 @@ public struct RemotePairingViewController: View {
                     ) {
                         if isCloudSelected {
                             Image(systemName: "checkmark")
-                                .font(.system(size: PocketIonMetrics.IconSize.row, weight: .semibold))
+                                .font(.system(size: PocketIonMetrics.IconSize.inline + 1, weight: .semibold))
                                 .foregroundStyle(AntigravityTheme.inkReading)
                         }
                     }
@@ -1065,12 +1027,17 @@ public struct RemotePairingViewController: View {
             Button(lang.t("Cancel", "取消"), role: .cancel) {
                 pendingDeleteHost = nil
             }
-        } message: { _ in
+        } message: { target in
             Text(
-                lang.t(
-                    "Removes this offline computer from your account's Remote Control list. It will reappear automatically if you turn Remote Control back on.",
-                    "将从账号的远程控制列表中移除这台离线电脑。如果之后在该电脑重新开启远程控制，它会自动重新出现。"
-                )
+                store.directHost(instanceId: target.uuid) != nil
+                    ? lang.t(
+                        "Removes this computer and its cached conversations from this device. To add it back, scan its QR code again.",
+                        "将从这台设备上移除该电脑及其缓存的会话。如需重新添加，请再次扫描它的二维码。"
+                    )
+                    : lang.t(
+                        "Removes this offline computer from your account's Remote Control list. It will reappear automatically if you turn Remote Control back on.",
+                        "将从账号的远程控制列表中移除这台离线电脑。如果之后在该电脑重新开启远程控制，它会自动重新出现。"
+                    )
             )
         }
 
@@ -1115,7 +1082,7 @@ public struct RemotePairingViewController: View {
                 ) {
                     if isDiagnosticsExpanded {
                         Image(systemName: "chevron.down")
-                            .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
+                            .font(.system(size: PocketIonMetrics.IconSize.inline - 2, weight: .semibold))
                             .foregroundStyle(AntigravityTheme.inkMuted)
                     }
                 }
@@ -1215,7 +1182,11 @@ public struct RemotePairingViewController: View {
         let isInstOnline = state != .unavailable
         let isRefreshingThisHost = store.isRefreshingHost(instanceId: inst.uuid, hostname: inst.name)
         let isDeletingThisHost = store.deletingHostIds.contains(inst.uuid)
-        let hostSymbol = inst.name.lowercased().contains("imac") ? "desktopcomputer" : "laptopcomputer"
+        let isRemovable = !isInstOnline && !isDeletingThisHost && store.canRemoveOfflineHost(instanceId: inst.uuid)
+        let isDesktopMac = inst.name.lowercased().contains("imac")
+        let hostLeading: PocketIonRowLeading = isDesktopMac
+            ? .badge(systemName: "desktopcomputer", slot: state.hostStatusSlot())
+            : .badge(glyph: .laptop, slot: state.hostStatusSlot())
         let subtitle: String = isDeletingThisHost
             ? lang.t("Removing…", "正在移除…")
             : (isInstOnline && state != .fresh ? state.hostStatusText(lang) : isInstOnline
@@ -1233,7 +1204,12 @@ public struct RemotePairingViewController: View {
                     }
                 } else {
                     Task {
-                        let connected = await store.switchToRelayInstance(inst)
+                        let connected: Bool
+                        if let directHost = store.directHost(instanceId: inst.uuid) {
+                            connected = await store.switchActiveHost(directHost)
+                        } else {
+                            connected = await store.switchToRelayInstance(inst)
+                        }
                         if connected || (store.hasPairedBackend && store.activeHost.instanceId == inst.uuid) {
                             onConnected?()
                         }
@@ -1241,7 +1217,7 @@ public struct RemotePairingViewController: View {
                 }
             } label: {
                 PocketIonListRow(
-                    leading: .badge(systemName: hostSymbol, slot: state.hostStatusSlot()),
+                    leading: hostLeading,
                     title: inst.name,
                     subtitle: subtitle
                 ) {
@@ -1253,10 +1229,10 @@ public struct RemotePairingViewController: View {
                         )
                     } else if isSelected {
                         Image(systemName: "checkmark")
-                            .font(.system(size: PocketIonMetrics.IconSize.row, weight: .semibold))
+                            .font(.system(size: PocketIonMetrics.IconSize.inline + 1, weight: .semibold))
                             .foregroundStyle(AntigravityTheme.inkReading)
                     } else if !isInstOnline {
-                        PocketIonStatusChip(lang.t("Offline", "离线"), slot: .coral)
+                        PocketIonStatusChip(lang.t("Offline", "离线"), slot: .neutral)
                     }
                 }
             }
@@ -1265,7 +1241,7 @@ public struct RemotePairingViewController: View {
             .accessibilityIdentifier("settings-host-\(inst.uuid)")
             .accessibilityAddTraits(isSelected ? [.isSelected] : [])
 
-            if !isInstOnline && !isDeletingThisHost {
+            if isRemovable {
                 Button {
                     AntigravityHaptics.selection()
                     pendingDeleteHost = inst
@@ -1288,7 +1264,7 @@ public struct RemotePairingViewController: View {
             RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
         )
         .contextMenu {
-            if !isInstOnline && !isDeletingThisHost {
+            if isRemovable {
                 Button(role: .destructive) {
                     pendingDeleteHost = inst
                 } label: {
@@ -1299,7 +1275,7 @@ public struct RemotePairingViewController: View {
             CompactContextPreviewCard(
                 title: inst.name,
                 subtitle: subtitle,
-                systemImage: hostSymbol,
+                systemImage: isDesktopMac ? "desktopcomputer" : "laptopcomputer",
                 accentSlot: state.hostStatusSlot()
             )
         }
@@ -1439,12 +1415,11 @@ public struct RemotePairingViewController: View {
         Text(topSubtitle)
             .pocketIonFont(.footnote, maxPointSize: 16)
             .foregroundStyle(isLivePaired && !isHostOnlineForSync ? PocketIonAccentSlot.amber.textColor : AntigravityTheme.inkSecondary)
-            .padding(.horizontal, PocketIonSpacing.s4)
 
         AntigravitySegmentedPill(
             options: PermissionScopeTab.allCases,
             selected: isRemoteTab ? .cloud : .local,
-            minItemHeight: 34,
+            minItemHeight: 32,
             cornerRadius: 19,
             label: { tab in
                 tab == .local
@@ -1483,7 +1458,7 @@ public struct RemotePairingViewController: View {
                             }
                             if isSelected {
                                 Image(systemName: "checkmark")
-                                    .font(.system(size: PocketIonMetrics.IconSize.row, weight: .semibold))
+                                    .font(.system(size: PocketIonMetrics.IconSize.inline + 1, weight: .semibold))
                                     .foregroundStyle(AntigravityTheme.inkReading)
                             }
                         }
@@ -1544,7 +1519,6 @@ public struct RemotePairingViewController: View {
         )
         .pocketIonFont(.footnote, maxPointSize: 16)
         .foregroundStyle(AntigravityTheme.inkSecondary)
-        .padding(.horizontal, PocketIonSpacing.s4)
     }
 
     private func permissionAccentSlot(for preset: AgentPermissionPreset) -> PocketIonAccentSlot {
@@ -1577,14 +1551,14 @@ public struct RemotePairingViewController: View {
                             appearanceLargePreviewCard(for: mode, isSelected: isSelected)
 
                             Text(mode.localizedTitle(for: lang))
-                                .pocketIonFont(.chrome, maxPointSize: 17)
+                                .pocketIonFont(.subheadSemibold, maxPointSize: 18)
                                 .foregroundStyle(AntigravityTheme.inkReading)
                                 .lineLimit(1)
 
                             Group {
                                 if isSelected {
                                     Image(systemName: "checkmark")
-                                        .font(.system(size: PocketIonMetrics.IconSize.row, weight: .semibold))
+                                        .font(.system(size: PocketIonMetrics.IconSize.inline + 1, weight: .semibold))
                                         .foregroundStyle(AntigravityTheme.inkReading)
                                 } else {
                                     Color.clear
@@ -1612,7 +1586,6 @@ public struct RemotePairingViewController: View {
             )
             .pocketIonFont(.footnote, maxPointSize: 16)
             .foregroundStyle(AntigravityTheme.inkSecondary)
-            .padding(.horizontal, PocketIonSpacing.s4)
         }
     }
 
@@ -1756,7 +1729,7 @@ public struct RemotePairingViewController: View {
                             AntigravityIconBadge(slot: .neutral) {
                                 AntigravityBrandMonochromeMark(
                                     tint: PocketIonAccentSlot.neutral.glyphColor,
-                                    size: 16
+                                    size: 13
                                 )
                             }
                         )
@@ -1790,7 +1763,7 @@ public struct RemotePairingViewController: View {
                             AntigravityIconBadge(slot: .neutral) {
                                 AntigravityBrandMonochromeMark(
                                     tint: PocketIonAccentSlot.neutral.glyphColor,
-                                    size: 16
+                                    size: 13
                                 )
                             }
                         )
@@ -1839,7 +1812,6 @@ public struct RemotePairingViewController: View {
             )
             .pocketIonFont(.footnote, maxPointSize: 16)
             .foregroundStyle(AntigravityTheme.inkSecondary)
-            .padding(.horizontal, PocketIonSpacing.s4)
 
             PocketIonGroupedCard {
                 ForEach(Array(options.enumerated()), id: \.element.0) { idx, entry in
@@ -1860,7 +1832,7 @@ public struct RemotePairingViewController: View {
                         ) {
                             if isSelected {
                                 Image(systemName: "checkmark")
-                                    .font(.system(size: PocketIonMetrics.IconSize.row, weight: .semibold))
+                                    .font(.system(size: PocketIonMetrics.IconSize.inline + 1, weight: .semibold))
                                     .foregroundStyle(AntigravityTheme.inkReading)
                             }
                         }
@@ -1884,28 +1856,9 @@ public struct RemotePairingViewController: View {
 
     private var settingsVersionsRow: some View {
         let assessment = store.desktopVersionCompatibility
-        let appVer = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
-        let subtitle: String = {
-            switch assessment.settingsStatus {
-            case .compatible:
-                return lang.t(
-                    "Antigravity \(assessment.serverVersion ?? "–") · app \(appVer)",
-                    "Antigravity \(assessment.serverVersion ?? "–") · 手机端 \(appVer)"
-                )
-            case .updatePC:
-                return lang.t(
-                    "Antigravity \(assessment.serverVersion ?? "–") · recommended \(assessment.range.maxVerifiedDesktopVersion)",
-                    "Antigravity \(assessment.serverVersion ?? "–") · 建议 \(assessment.range.maxVerifiedDesktopVersion)"
-                )
-            case .updateApp:
-                return lang.t(
-                    "Antigravity \(assessment.serverVersion ?? "–") · newer than tested",
-                    "Antigravity \(assessment.serverVersion ?? "–") · 高于已验证版本"
-                )
-            case .checkVersions:
-                return lang.t("Antigravity version unknown", "桌面端版本未知")
-            }
-        }()
+        // Which version it needs is in the sheet; the app's own is in About.
+        let subtitle = assessment.serverVersion.map { "Antigravity \($0)" }
+            ?? lang.t("Antigravity version unknown", "桌面端版本未知")
         let statusLabel: String = {
             switch assessment.settingsStatus {
             case .compatible: return lang.t("Compatible", "兼容")
@@ -1914,12 +1867,13 @@ public struct RemotePairingViewController: View {
             case .checkVersions: return lang.t("Check versions", "检查版本")
             }
         }()
+        // Colour only when something on the computer is missing; a match is a plain fact.
+        let isMatch = assessment.settingsStatus == .compatible
         let statusColor: Color = {
             switch assessment.settingsStatus {
-            case .compatible: return Color(red: 0.06, green: 0.73, blue: 0.51)
-            case .updatePC: return Color(red: 0.96, green: 0.62, blue: 0.04)
+            case .updatePC: return PocketIonAccentSlot.amber.textColor
             case .updateApp: return AntigravityTheme.inkReading
-            case .checkVersions: return AntigravityTheme.inkSecondary
+            case .compatible, .checkVersions: return AntigravityTheme.inkSecondary
             }
         }()
         return Button {
@@ -1929,16 +1883,17 @@ public struct RemotePairingViewController: View {
             PocketIonListRow(
                 leading: .badge(systemName: "info.circle.fill", slot: .neutral),
                 title: lang.t("Versions", "版本兼容"),
-                subtitle: subtitle
+                subtitle: subtitle,
+                showsChevron: true
             ) {
-                HStack(spacing: 6) {
+                HStack(spacing: 5) {
+                    if assessment.settingsStatus == .updatePC {
+                        PocketIonStatusDot(slot: .amber, diameter: 7)
+                    }
                     Text(statusLabel)
-                        .font(.system(size: 13.5, weight: .semibold))
+                        .pocketIonFont(isMatch ? .subhead : .footnoteSemibold, maxPointSize: 18)
                         .foregroundStyle(statusColor)
                         .lineLimit(1)
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkMuted)
                 }
             }
         }
@@ -1953,14 +1908,12 @@ public struct RemotePairingViewController: View {
     private var aboutPocketIonEntryCard: some View {
         let hasUpdate = store.latestAppUpdateResult?.isUpdateAvailable == true
         let githubService = GitHubFeedbackService.shared
-        return VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
-            PocketIonSectionEyebrow(lang.t("Help & about", "帮助与关于"))
-
+        return PocketIonPageSection(lang.t("Help & about", "帮助与关于")) {
             PocketIonGroupedCard {
                 settingsNavigationRow(
                     title: lang.t("Feedback", "问题反馈"),
-                    value: "/feedback",
-                    leading: .badge(systemName: "ellipsis.message.fill", slot: .cyan),
+                    value: "",
+                    leading: .badge(glyph: .chat, slot: .cyan),
                     accessibilityId: "row-settings-feedback"
                 ) {
                     presentModalSheet(.feedbackIssue)
@@ -1995,7 +1948,7 @@ public struct RemotePairingViewController: View {
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("btn-settings-github-disconnect")
                     }
-                    .padding(.horizontal, PocketIonSpacing.s14)
+                    .padding(.horizontal, PocketIonSpacing.s16)
                     .padding(.vertical, PocketIonSpacing.s10)
                 }
 
@@ -2023,12 +1976,13 @@ public struct RemotePairingViewController: View {
                     statusDotSlot: hasUpdate ? .ionBlue : nil,
                     leading: .custom(
                         AnyView(
-                            AntigravityIconBadge(slot: .neutral) {
-                                AntigravityBrandMonochromeMark(
-                                    tint: PocketIonAccentSlot.neutral.glyphColor,
-                                    size: 16
+                            AntigravityBrandMonochromeMark(tint: AntigravityTheme.inkReading, size: 16)
+                                .frame(
+                                    width: PocketIonMetrics.IconBadge.width,
+                                    height: PocketIonMetrics.IconBadge.height
                                 )
-                            }
+                                .background(Capsule().fill(AntigravityTheme.surfaceWell))
+                                .overlay(Capsule().strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1))
                         )
                     ),
                     accessibilityId: "row-settings-about"

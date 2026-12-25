@@ -694,6 +694,7 @@ public struct AntigravityRootContainerView: View {
                             automationId: automationId,
                             onDismiss: { store.presentedSheet = nil }
                         )
+                        .pocketIonModalSheetPresentation(preset: .largeOnly)
                     case .permissionsPreset:
                         PermissionsSheetView(
                             store: store,
@@ -732,7 +733,6 @@ public struct AntigravityRootContainerView: View {
                             instanceUuidOverride: store.activeSummary?.originInstanceUuid,
                             onDismiss: { store.presentedSheet = nil }
                         )
-                        .antigravityLiquidGlassSheet(detents: [.fraction(0.76), .large], dragIndicator: .visible)
                     case .displayOptions:
                         DisplayOptionsSheetView(
                             store: store,
@@ -860,16 +860,25 @@ public struct AntigravityRootContainerView: View {
             return
         }
         Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(850))
-            guard !Task.isCancelled,
-                  !store.isVerificationMode,
-                  !drawerMotion.isDragging,
-                  !drawerMotion.targetPresented,
-                  activeModalSheet == nil,
-                  store.presentedSheet == nil else {
-                return
+            // A drawer or sheet that is open at that moment must not cost the warm-up: try again a little later.
+            for delay in [850, 1_500, 3_000, 6_000] {
+                try? await Task.sleep(for: .milliseconds(delay))
+                guard !Task.isCancelled,
+                      !store.isVerificationMode,
+                      !KeyboardPipelinePrewarmer.hasPrewarmed else {
+                    return
+                }
+                guard !drawerMotion.isDragging,
+                      !drawerMotion.targetPresented,
+                      activeModalSheet == nil,
+                      store.presentedSheet == nil else {
+                    continue
+                }
+                // The default run-loop mode is paused while a finger is scrolling, so this never lands mid-scroll.
+                RunLoop.main.perform(inModes: [.default]) {
+                    MainActor.assumeIsolated { KeyboardPipelinePrewarmer.prewarmIfNeeded() }
+                }
             }
-            KeyboardPipelinePrewarmer.prewarmIfNeeded()
         }
     }
     #endif
@@ -1579,13 +1588,31 @@ public struct AntigravityRootContainerView: View {
         case .modelUsage:
             ModelAndModeSheetView(store: store, initialShowUsagePage: true)
         case .liveActivityLive:
-            CascadeChatViewController(store: store)
-                .onAppear {
-                    LiveActivityCoordinator.shared.startShowcaseDemoActivity()
-                }
+            LiveActivityShowcaseScene(store: store)
         case .richMediaStress, .stepsRailRunning, .stepsRailDone, .stepsRailOpen, .stepsRailWaiting:
             CascadeChatViewController(store: store)
         }
+    }
+}
+
+/// Starts the real showcase Live Activity and exposes its outcome to `AntigravityShowcaseUITests`
+/// through an invisible accessibility element.
+private struct LiveActivityShowcaseScene: View {
+    let store: AntigravitySessionStore
+    @State private var status = "pending"
+
+    var body: some View {
+        CascadeChatViewController(store: store)
+            .overlay(alignment: .bottom) {
+                Color.clear
+                    .frame(width: 1, height: 1)
+                    .accessibilityElement()
+                    .accessibilityIdentifier("showcase-live-activity-status")
+                    .accessibilityLabel(status)
+            }
+            .task {
+                status = await LiveActivityCoordinator.shared.startShowcaseDemoActivity()
+            }
     }
 }
 

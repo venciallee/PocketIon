@@ -3,7 +3,7 @@ import SwiftUI
 // MARK: - 1. Floating Glass Confirm / Alert Dialog (Board 110 & Board 153)
 
 /// Reusable floating Liquid Glass bottom-aligned confirm/alert dialog matching Board 110
-/// (`110_iOS_Diff_撤销文件`: `r=34pt`, `17pt` bold headline, `14pt` secondary body with optional
+/// (`110_iOS_Diff_撤销文件`: `r=34pt`, `17pt` bold headline, `15pt` secondary body with optional
 /// inline monospaced highlight, stacked `50pt` full-width `.destructive` / `.prominent` + `Cancel` CTAs).
 public struct PocketIonConfirmDialog: View {
     public var title: String
@@ -56,7 +56,7 @@ public struct PocketIonConfirmDialog: View {
 
             dialogMessageText
                 .multilineTextAlignment(.center)
-                .lineSpacing(PocketIonTypography.Style.footnote.lineSpacing)
+                .lineSpacing(PocketIonTypography.Style.subhead.lineSpacing)
 
             VStack(spacing: PocketIonSpacing.s8) {
                 PocketIonCapsuleButton(
@@ -97,12 +97,12 @@ public struct PocketIonConfirmDialog: View {
                 .font(PocketIonTypography.Style.monoRegular.fixedFont)
                 .foregroundStyle(AntigravityTheme.inkReading)
             let bodySegment = Text(" " + message)
-                .font(PocketIonTypography.Style.footnote.fixedFont)
+                .font(PocketIonTypography.Style.subhead.fixedFont)
                 .foregroundStyle(AntigravityTheme.inkSecondary)
             Text("\(codeSegment)\(bodySegment)")
         } else {
             Text(message)
-                .pocketIonFont(.footnote, maxPointSize: 17)
+                .pocketIonFont(.subhead, maxPointSize: 19)
                 .foregroundStyle(AntigravityTheme.inkSecondary)
         }
     }

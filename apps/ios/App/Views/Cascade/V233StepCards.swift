@@ -717,7 +717,8 @@ internal struct McpToolStepCardView: View {
                         ),
                         title: "\(mcp.serverName) · \(mcp.toolName)",
                         subtitle: subtitleText,
-                        minHeight: PocketIonSpacing.streamCardMinHeight
+                        minHeight: PocketIonSpacing.streamCardMinHeight,
+                        trailingInset: PocketIonSpacing.rowTrailingInset
                     ) {
                         Text(mcp.isError ? lang.t("Failed", "失败") : lang.t("Done", "完成"))
                             .pocketIonFont(.caption1, maxPointSize: 14)
@@ -1111,7 +1112,8 @@ public struct StepInlineApprovalCardView: View {
                     subtitle: requested.askQuestion?.question
                         ?? requested.rawSummary
                         ?? lang.t("Tap to answer agent question", "点击回答 Agent 的问题"),
-                    minHeight: PocketIonSpacing.listRowHeightSubtitle
+                    minHeight: PocketIonSpacing.listRowHeightSubtitle,
+                    trailingInset: PocketIonSpacing.rowTrailingInset
                 ) {
                     Text(lang.t("Answer", "回答"))
                         .pocketIonFont(.footnoteSemibold, maxPointSize: 15)
@@ -1215,8 +1217,8 @@ public struct StepInlineApprovalCardView: View {
                         .accessibilityHidden(true)
                     Text(
                         lang.t(
-                            "Submission failed: \(failure). Please try again.",
-                            "刚才提交失败：\(failure)，请重试"
+                            ApprovalFailureNotice.english(failure),
+                            ApprovalFailureNotice.chinese(failure)
                         )
                     )
                     .pocketIonFont(.footnote, maxPointSize: 15)
@@ -1297,11 +1299,7 @@ public struct StepInlineApprovalCardView: View {
 
             // 4. Action buttons: Deny + Allow (this time), followed by one-tap remembered scope row when supported on the wire
             if store.approvalNeedsCheck(store.activeCascadeId) {
-                Button(lang.t("Approval unconfirmed · Check status", "审批结果待核对 · 查询状态")) {
-                    let cid = store.activeCascadeId
-                    Task { await store.checkPendingApproval(cid) }
-                }
-                .accessibilityIdentifier("btn-chat-check-approval")
+                ApprovalCheckButton(store: store, cascadeId: store.activeCascadeId)
             } else {
                 PocketIonApprovalActionPair(
                     denyTitle: lang.t("Deny", "拒绝"),

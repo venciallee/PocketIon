@@ -4,67 +4,6 @@ import AntigravityData
 import UIKit
 #endif
 
-/// Reusable Board 023 Conversation Context Preview Card (`r=24pt`, `surfaceCard`,
-/// `34×28` leading brand monochrome mark + status dot, `16pt semibold` title,
-/// `13pt` metadata subtitle, and concise body excerpt).
-struct ConversationContextPreviewCardView: View {
-    let title: String
-    let metadataLine: String
-    let excerpt: String?
-    let statusDotColor: Color?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: PocketIonSpacing.s12) {
-            HStack(alignment: .center, spacing: PocketIonSpacing.s12) {
-                AntigravityBrandMonochromeMark(
-                    tint: AntigravityTheme.inkReading,
-                    size: 22,
-                    statusDotColor: statusDotColor
-                )
-                .frame(
-                    width: PocketIonSpacing.rowLeadSlotWidth,
-                    height: PocketIonSpacing.rowLeadSlotHeight,
-                    alignment: .center
-                )
-
-                VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
-                    Text(title)
-                        .pocketIonFont(.calloutSemibold, maxPointSize: 20)
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .lineLimit(2)
-
-                    if !metadataLine.isEmpty {
-                        Text(metadataLine)
-                            .pocketIonFont(.footnote, maxPointSize: 16)
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .lineLimit(1)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-
-            if let excerpt, !excerpt.isEmpty {
-                Text(excerpt)
-                    .pocketIonFont(.subhead, maxPointSize: 18)
-                    .lineSpacing(3)
-                    .foregroundStyle(AntigravityTheme.inkLabel)
-                    .lineLimit(4)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .padding(PocketIonSpacing.s16)
-        .background(
-            RoundedRectangle(cornerRadius: PocketIonRadii.menu, style: .continuous)
-                .fill(AntigravityTheme.surfaceCard)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: PocketIonRadii.menu, style: .continuous)
-                .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
-        )
-        .accessibilityIdentifier("context-preview-card")
-    }
-}
-
 /// State `UE03_CONTEXT_MENU_PIN` (Board 023): Long-Press Rich Context Preview & Glass Action Menu.
 public struct ConversationContextPreviewMenu: View {
     @Bindable public var store: AntigravitySessionStore
@@ -127,66 +66,12 @@ public struct ConversationContextPreviewMenu: View {
         return summary.isEffectivelyRunning || summary.status == .waiting || summary.status == .blocked
     }
 
-    private var previewStatusDotColor: Color? {
-        guard let summary = targetSummary else { return nil }
-        if summary.status == .waiting || summary.status == .blocked {
-            return PocketIonAccentSlot.amber.swatchColor
+    private var placeLabel: String? {
+        if let project = targetProject { return project.name }
+        guard let slug = targetSummary?.projectSlug, !AntigravityCloudDetector.isExplicitNoProjectSelection(slug) else {
+            return nil
         }
-        if summary.isEffectivelyRunning {
-            return PocketIonAccentSlot.ionBlue.swatchColor
-        }
-        if summary.status == .error {
-            return PocketIonAccentSlot.coral.swatchColor
-        }
-        return summary.isUnread ? PocketIonAccentSlot.emerald.swatchColor : nil
-    }
-
-    private var previewMetadataLine: String {
-        var parts: [String] = []
-        if let project = targetProject {
-            parts.append(project.name)
-        } else if let slug = targetSummary?.projectSlug,
-                  !slug.isEmpty,
-                  !AntigravityCloudDetector.isExplicitNoProjectSelection(slug) {
-            parts.append(slug)
-        }
-        if let summary = targetSummary {
-            if summary.status == .waiting || summary.status == .blocked {
-                parts.append(lang.t("Needs you", "待你处理"))
-            } else if summary.isBackgroundWorking {
-                let bgCount = summary.effectiveRunningBackgroundTaskCount
-                parts.append(
-                    bgCount == 1
-                        ? lang.t("1 task running", "1 个后台任务运行中")
-                        : lang.t("\(bgCount) tasks running", "\(bgCount) 个后台任务运行中")
-                )
-            } else if summary.isEffectivelyRunning {
-                parts.append(lang.t("Running", "运行中"))
-            } else if summary.status == .error {
-                parts.append(lang.t("Error", "出错"))
-            } else if !summary.modelLabel.isEmpty {
-                parts.append(summary.modelLabel)
-            }
-            let rel = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, language: lang)
-            if !rel.isEmpty {
-                parts.append(rel)
-            }
-        }
-        return parts.joined(separator: " · ")
-    }
-
-    private var previewExcerpt: String? {
-        guard let summary = targetSummary else { return nil }
-        if let preview = summary.lastMessagePreview?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !preview.isEmpty {
-            return preview
-        }
-        if let pending = summary.pendingInteractionTitle?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !pending.isEmpty {
-            return pending
-        }
-        let subtitle = summary.statusSubtitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        return subtitle.isEmpty ? nil : subtitle
+        return slug
     }
 
     public var body: some View {
@@ -199,13 +84,16 @@ public struct ConversationContextPreviewMenu: View {
                 .onTapGesture { onDismiss?() }
 
             ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: PocketIonSpacing.s12) {
-                    ConversationContextPreviewCardView(
-                        title: targetTitle,
-                        metadataLine: previewMetadataLine,
-                        excerpt: previewExcerpt,
-                        statusDotColor: previewStatusDotColor
-                    )
+                VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
+                    if let targetSummary {
+                        ConversationContextPreviewCardView(
+                            summary: targetSummary,
+                            title: targetTitle,
+                            placeLabel: placeLabel,
+                            isAnimated: !store.isVerificationMode,
+                            lang: lang
+                        )
+                    }
 
                     contextActionMenuCard
                 }

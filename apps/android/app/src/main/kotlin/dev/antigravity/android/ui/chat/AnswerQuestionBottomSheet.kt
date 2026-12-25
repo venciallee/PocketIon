@@ -504,10 +504,7 @@ internal fun AgentQuestionTitleRow(
             )
             Text(
                 text = counterText,
-                style = style.typography.secondary.copy(
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Normal,
-                ),
+                style = style.typography.bodyMedium,
                 color = colors.inkMuted,
                 maxLines = 1,
                 softWrap = false,
@@ -568,7 +565,8 @@ internal fun AgentQuestionOptionRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 10.dp),
+                // One line alone sits in the middle of its 48dp.
+                .padding(horizontal = 10.dp, vertical = if (parsed.subtitle == null) 13.dp else 10.dp),
             verticalAlignment = Alignment.Top,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -700,10 +698,7 @@ internal fun AgentQuestionPrimaryPillButton(
             }
             Text(
                 text = text,
-                style = style.typography.titleMedium.copy(
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Medium,
-                ),
+                style = style.typography.titleMedium,
                 color = contentColor,
                 maxLines = 1,
                 softWrap = false,
@@ -737,7 +732,7 @@ internal fun AgentQuestionSecondaryPillButton(
         shadowElevation = 0.dp,
         modifier = modifier
             .height(48.dp)
-            .widthIn(min = 96.dp)
+            .widthIn(min = 104.dp)
             .antigravityTactilePress(interactionSource),
     ) {
         Box(
@@ -746,10 +741,7 @@ internal fun AgentQuestionSecondaryPillButton(
         ) {
             Text(
                 text = text,
-                style = style.typography.titleMedium.copy(
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Medium,
-                ),
+                style = style.typography.titleMedium,
                 color = contentColor,
                 maxLines = 1,
                 softWrap = false,

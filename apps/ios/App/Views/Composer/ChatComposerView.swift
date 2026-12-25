@@ -90,6 +90,7 @@ public struct ChatComposerView: View {
     @State private var mediaErrorMessage: String? = nil
     @State private var imagePreviewPresentation: ImagePreviewPresentation? = nil
     @State private var viewingPastedTextChip: ComposerAttachmentChip? = nil
+    @Namespace private var pastedTextZoomNamespace
     @State private var lastPastedCard: (text: String, at: Date)? = nil
     @State private var voiceManager = VoiceInputManager()
     @State private var voiceRecordingStartedAt: Date? = nil
@@ -332,17 +333,13 @@ public struct ChatComposerView: View {
     }
 
     private var activeQueuedMessages: [QueuedMessageItem] {
-        guard !isHomeComposer, !store.activeCascadeId.isEmpty else { return [] }
+        guard showsQueuedMessagesPill, !isHomeComposer, !store.activeCascadeId.isEmpty else { return [] }
         let cid = store.activeCascadeId
-        let activeClientIds = Set(
-            store.activeSteps.compactMap { step -> String? in
-                guard let id = step.clientMessageId, !id.isEmpty else { return nil }
-                return id
-            }
-        )
-        return store.queuedMessages.filter { item in
-            item.cascadeId == cid && !activeClientIds.contains("msg-queued-\(item.id)")
-        }
+        let queued = store.queuedMessages.filter { $0.cascadeId == cid }
+        // Reading the steps composes the input box again with every step, so only do it when something is queued.
+        guard !queued.isEmpty else { return [] }
+        let activeClientIds = Set(store.activeSteps.compactMap(\.clientMessageId))
+        return queued.filter { !activeClientIds.contains("msg-queued-\($0.id)") }
     }
 
     private var resolvedIsWaitingForQuestion: Bool {
@@ -629,7 +626,7 @@ public struct ChatComposerView: View {
             // Voice Dictation Privacy / Edit Hint Caption (Board 044 & Board 159)
             if isVoiceActive {
                 Text(lang.t("On-device dictation · tap ■ to edit before sending", "端侧语音听写 · 点 ■ 停止并编辑后再发送"))
-                    .pocketIonFont(.caption1, maxPointSize: 14)
+                    .pocketIonFont(.footnote, maxPointSize: 15)
                     .foregroundStyle(AntigravityTheme.inkSecondary)
                     .frame(maxWidth: .infinity, alignment: .center)
                     .transition(.opacity)
@@ -812,6 +809,7 @@ public struct ChatComposerView: View {
                                         setCurrentDraftText(newValue)
                                     }
                                 ),
+                                prompt: Text(resolvedPlaceholder).foregroundStyle(AntigravityTheme.inkMuted),
                                 axis: .vertical
                             )
                             .lineLimit(1...PocketIonMetrics.Composer.maxVisibleLines)
@@ -852,8 +850,8 @@ public struct ChatComposerView: View {
 
                             if isVoiceActive {
                                 voiceLiveTranscriptRow
-                                    .padding(.horizontal, PocketIonSpacing.s6)
-                                    .padding(.top, PocketIonSpacing.s4)
+                                    .padding(.horizontal, PocketIonSpacing.s10)
+                                    .padding(.top, PocketIonSpacing.s2)
                                     .padding(.bottom, PocketIonSpacing.s2)
                                     .transition(.opacity)
                             }
@@ -1121,6 +1119,7 @@ public struct ChatComposerView: View {
                         onClose: { viewingPastedTextChip = nil },
                         onEdit: { editPastedTextChipInComposer(chip) }
                     )
+                    .pocketIonZoomTransitionDestination(sourceID: chip.id, in: pastedTextZoomNamespace)
                 }
             #else
             Color.clear
@@ -1149,6 +1148,7 @@ public struct ChatComposerView: View {
                         onClose: { viewingPastedTextChip = nil },
                         onEdit: { editPastedTextChipInComposer(chip) }
                     )
+                    .pocketIonZoomTransitionDestination(sourceID: chip.id, in: pastedTextZoomNamespace)
                 }
             #endif
         }
@@ -1220,7 +1220,6 @@ public struct ChatComposerView: View {
                         activeModalSheet = nil
                     }
                 )
-                .pocketIonModalSheetPresentation(preset: .tallLarge)
 
             case .modelAndMode:
                 ModelAndModeSheetView(
@@ -1579,6 +1578,7 @@ public struct ChatComposerView: View {
             .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.92))
             .accessibilityLabel(lang.t("\(chip.label). \(subtitle).", "\(chip.label)。\(subtitle)。"))
             .accessibilityIdentifier("composer-pasted-text-card-\(chip.id)")
+            .pocketIonZoomTransitionSource(id: chip.id, in: pastedTextZoomNamespace)
 
             Button {
                 withAnimation(AntigravityMotion.composerChipInsert(reduceMotion: reduceMotion)) {
@@ -1800,31 +1800,18 @@ public struct ChatComposerView: View {
                     ? lang.t("Starting microphone…", "正在启动麦克风…")
                     : lang.t("Listening…", "正在聆听…")
             )
-            .pocketIonFont(.subhead, maxPointSize: 19)
-            .foregroundStyle(AntigravityTheme.inkMuted)
+            .font(.system(size: 16, weight: .regular))
+            .foregroundStyle(AntigravityTheme.inkSecondary)
             .lineLimit(3)
             .frame(maxWidth: .infinity, alignment: .leading)
         } else {
             let split = splitVoiceTranscriptSegments(fullDraft: trimmed, baseline: voiceBaselineDraft)
-            Group {
-                if split.tentative.isEmpty {
-                    Text(split.confirmed)
-                        .font(.system(size: 16, weight: .regular))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                } else if split.confirmed.isEmpty {
-                    Text(split.tentative)
-                        .font(.system(size: 16, weight: .regular))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                } else {
-                    let confirmedText = Text(split.confirmed)
-                        .font(.system(size: 16, weight: .regular))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                    let tentativeText = Text(split.tentative)
-                        .font(.system(size: 16, weight: .regular))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                    Text("\(confirmedText)\(tentativeText)")
-                }
-            }
+            let confirmed = Text(split.confirmed).foregroundStyle(AntigravityTheme.inkReading)
+            let tentative = Text(split.tentative).foregroundStyle(AntigravityTheme.inkSecondary)
+            let caret = Text(verbatim: "|").foregroundStyle(AntigravityTheme.inkReading)
+            Text("\(confirmed)\(tentative)\(caret)")
+                .font(.system(size: 16, weight: .regular))
+                .accessibilityLabel(trimmed)
             .lineLimit(3)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -2492,7 +2479,7 @@ private struct ComposerModelChipView: View {
         } label: {
             HStack(spacing: 5) {
                 Text(parts.modelName)
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(AntigravityTheme.inkReading)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -2501,7 +2488,7 @@ private struct ComposerModelChipView: View {
 
                 if let effort = parts.effortLabel, !effort.isEmpty {
                     Text("· \(effort)")
-                        .font(.system(size: 13.5, weight: .medium))
+                        .font(.system(size: 15, weight: .medium))
                         .foregroundStyle(AntigravityTheme.inkSecondary)
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
@@ -2510,7 +2497,7 @@ private struct ComposerModelChipView: View {
                 }
 
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(.system(size: 8, weight: .semibold))
                     .foregroundStyle(AntigravityTheme.inkSecondary)
                     .fixedSize()
                     .accessibilityHidden(true)

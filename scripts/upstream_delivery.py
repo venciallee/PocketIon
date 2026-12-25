@@ -109,12 +109,12 @@ def plan(number, tier):
     if not queue:
         return
     pulls = open_prs()
-    # A quick merge can precede the first open-event refresh.
-    if tier == "sync" and os.getenv("GITHUB_EVENT_NAME") == "pull_request_target":
-        pr = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())["pull_request"]
-        if (pr["state"] == "closed" and pr["base"]["ref"] == "main"
-                and pr["head"]["repo"] and pr["head"]["repo"]["id"] == pr["base"]["repo"]["id"]):
-            pulls.setdefault(pr["number"], pr)
+    # A quick merge can precede the first refresh that would have linked its PR.
+    if tier == "sync" and os.getenv("GITHUB_EVENT_NAME") == "push":
+        for pr in api(f"commits/{os.environ['GITHUB_SHA']}/pulls"):
+            if (pr["state"] == "closed" and pr["base"]["ref"] == "main"
+                    and pr["head"]["repo"] and pr["head"]["repo"]["id"] == pr["base"]["repo"]["id"]):
+                pulls.setdefault(pr["number"], pr)
     cache = {}
     for issue in reversed(queue):
         rows = sync(issue, pulls, cache, reconcile=tier == "sync")

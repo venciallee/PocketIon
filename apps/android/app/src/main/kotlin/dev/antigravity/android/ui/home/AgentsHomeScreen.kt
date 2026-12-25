@@ -2,19 +2,20 @@ package dev.antigravity.android.ui.home
 
 import android.os.Build
 import android.view.HapticFeedbackConstants
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.neverEqualPolicy
@@ -57,6 +58,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -69,36 +71,21 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.material.icons.outlined.CreateNewFolder
+import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Sell
-import androidx.compose.material.icons.rounded.AccountTree
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Cloud
-import androidx.compose.material.icons.rounded.Computer
-import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.FilterList
-import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOff
 import androidx.compose.material.icons.rounded.Hub
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Menu
-import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -117,6 +104,7 @@ import androidx.compose.material3.pulltorefresh.pullToRefresh
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -158,6 +146,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -165,14 +154,15 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -183,24 +173,32 @@ import dev.antigravity.android.core.ui.components.AntigravityPullToRefreshIndica
 import dev.antigravity.android.core.ui.components.PocketIonBrandMark
 import dev.antigravity.android.core.ui.components.PocketIonBrandMarkStatus
 import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
+import dev.antigravity.android.core.ui.components.PocketIonBrandTile
+import dev.antigravity.android.core.ui.components.PocketIonDoneCheckMorph
 import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
 import dev.antigravity.android.core.ui.components.PocketIonListRow
-import dev.antigravity.android.core.ui.components.PocketIonModalSheet
 import dev.antigravity.android.core.ui.components.PocketIonRowRhythm
-import dev.antigravity.android.core.ui.components.PocketIonSegmentedGroup
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
 import dev.antigravity.android.core.ui.components.PocketIonStateCard
 import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
 import dev.antigravity.android.core.ui.components.StatusDot
-import dev.antigravity.android.core.ui.components.pocketIonSegmentedShape
 import dev.antigravity.android.core.ui.components.antigravityDismissKeyboardOnTap
+import dev.antigravity.android.core.ui.components.ComposedOnItsOwn
+import dev.antigravity.android.core.ui.components.KeyboardFriendlyBox
+import dev.antigravity.android.core.ui.components.animatedRim
+import dev.antigravity.android.core.ui.icons.LineGlyphs
+import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.icons.toMaterialIcon
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
 import dev.antigravity.android.core.ui.theme.AntigravityExtendedColors
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
+import dev.antigravity.android.ui.chat.ChatGlyphs
 import dev.antigravity.android.ui.hostStatusSlot
+import dev.antigravity.android.ui.connectionLostText
+import dev.antigravity.android.ui.isSignInNeeded
 import dev.antigravity.android.ui.hostStatusText
+import dev.antigravity.android.ui.text
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.antigravityColors
@@ -211,7 +209,6 @@ import dev.antigravity.android.ui.chat.resolvePromptCapsuleColors
 import dev.antigravity.shared.model.ComposerAttachmentChip
 import dev.antigravity.shared.model.PromptCapsuleKind
 import dev.antigravity.shared.model.RemoteConnectionChannel
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Public
 import dev.antigravity.android.ui.chat.AddContextSheetScreen
 import dev.antigravity.android.ui.chat.ComposerModelAssistChip
@@ -219,15 +216,8 @@ import dev.antigravity.android.ui.chat.MentionAutocompletePopup
 import dev.antigravity.android.ui.chat.SlashCommandAutocompletePopup
 import dev.antigravity.android.ui.chat.VoiceComposerInputCard
 import dev.antigravity.android.ui.chat.VoiceLanguageDropdownMenu
-import dev.antigravity.android.core.ui.components.PocketIonButtonSize
-import dev.antigravity.android.core.ui.components.PocketIonConfirmDialog
-import dev.antigravity.android.core.ui.components.PocketIonModalDialog
-import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
-import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
-import androidx.compose.material3.OutlinedTextField
-import dev.antigravity.android.ui.chat.ConversationMenuDropdown
-import dev.antigravity.shared.model.ConversationMenuModel
-import dev.antigravity.shared.model.ConversationMenuSurface
+import dev.antigravity.shared.model.HomeListActionLabel
+import dev.antigravity.shared.model.ConversationRowActivity
 import dev.antigravity.shared.model.HomeSectionRowBudget
 import dev.antigravity.shared.model.SidebarQuickStatusFilter
 import dev.antigravity.android.ui.chat.formatComposerModelPillParts
@@ -238,6 +228,10 @@ import dev.antigravity.shared.domain.DeviceSwitchEntryPoint
 import dev.antigravity.shared.domain.ApprovalRiskClassifier
 import dev.antigravity.shared.domain.BatchApprovalItemOutcome
 import dev.antigravity.shared.domain.WorkspaceAndAutomationStore
+import dev.antigravity.shared.domain.defaultProject
+import dev.antigravity.shared.domain.homeRunningRowState
+import dev.antigravity.shared.domain.isListMissing
+import dev.antigravity.shared.domain.isReloadingLists
 import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.AntigravityCloudDetector
@@ -257,6 +251,7 @@ import dev.antigravity.shared.model.ProjectWorkspace
 import dev.antigravity.shared.model.RepoBranchesSnapshot
 import dev.antigravity.shared.model.SlashCommandExecutionKind
 import dev.antigravity.shared.model.SlashCommandItem
+import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UserGreetingFormatter
 import dev.antigravity.shared.model.localizedTitle
 import dev.antigravity.shared.protocol.ConnectionLifecyclePhase
@@ -369,11 +364,16 @@ fun AgentsHomeScreen(
         }
     }
     val pendingChecks by coordinator.pendingApprovalChecks.collectAsStateWithLifecycle()
+    val approvalCheckProgress by coordinator.approvalCheckProgress.collectAsStateWithLifecycle()
     val hostScope = connectionState.selectedHostScope
-    var isBatchApproving by remember(hostScope) { mutableStateOf(false) }
-    var approvingCascadeIds by remember(hostScope) { mutableStateOf<Set<String>>(emptySet()) }
+    val approvals = remember(hostScope) { HomeApprovals() }
+    val readWave = remember(hostScope) { HomeReadWave() }
     val failedApprovalReasons = remember(hostScope) { mutableStateMapOf<String, String>() }
-    val collapsingApprovedRows = remember(hostScope) { mutableStateMapOf<String, CascadeSummary>() }
+    val homeMotion = when {
+        coordinator.isVerificationMode -> HomeMotion.NONE
+        style.reducedMotion -> HomeMotion.FADE
+        else -> HomeMotion.FULL
+    }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var overrideDraftText by rememberSaveable(composerDraftOverride) {
         mutableStateOf(composerDraftOverride ?: "")
@@ -437,20 +437,13 @@ fun AgentsHomeScreen(
         workspaceState.selectedProjectId,
         hostScope,
         isExplicitNoProjectSelected,
-        isCloudOnlyOnline,
+        connectionState,
     ) {
         if (isExplicitNoProjectSelected) {
             null
         } else {
             allProjects.firstOrNull { it.id == workspaceState.selectedProjectId }
-                ?: when {
-                    hostScope is AgentsHostFilterScope.AntigravityCloud ||
-                        (hostScope is AgentsHostFilterScope.AllHosts && isCloudOnlyOnline) ->
-                        allProjects.firstOrNull { it.runtime == ProjectRuntimeTarget.CLOUD }
-                    else ->
-                        allProjects.firstOrNull { it.runtime != ProjectRuntimeTarget.CLOUD }
-                            ?: allProjects.firstOrNull()
-                }
+                ?: connectionState.defaultProject(allProjects, hostScope)
         }
     }
     val isCloudScopedForProjectPlaceholder = hostScope is AgentsHostFilterScope.AntigravityCloud ||
@@ -509,7 +502,10 @@ fun AgentsHomeScreen(
 
     val activeTargetSyncState = connectionState.displaySyncState(hostScope, hostSyncHealthMap, coordinator.isVerificationMode)
     val isHostOnline = activeTargetSyncState != HostBusinessSyncState.UNAVAILABLE
-    val isCurrentHostOnline = coordinator.isVerificationMode || !connectionState.hasPairedBackend || connectionState.isHostScopeOnline(hostScope)
+    // A computer that is only reconnecting keeps its name in the header.
+    val showsCloudOnly = isCloudOnlyOnline && activeTargetSyncState != HostBusinessSyncState.RECONNECTING
+    val isCurrentHostOnline = coordinator.isVerificationMode || !connectionState.hasPairedBackend ||
+        (connectionState.isHostScopeOnline(hostScope) && !activeTargetSyncState.isConnectionLost)
 
     var isHomePullRefreshing by remember { mutableStateOf(false) }
     val homePullRefreshState = rememberPullToRefreshState()
@@ -522,7 +518,7 @@ fun AgentsHomeScreen(
             try {
                 if (isHostOnline) {
                     coordinator.refreshAvailableRelayHosts(verifyEndToEnd = true)
-                    coordinator.refreshWorkspacesAndSummaries(skipRelayListRefresh = true)
+                    coordinator.refreshWorkspacesAndSummaries(skipRelayListRefresh = true, userInitiated = true)
                 } else {
                     coordinator.reconnectNow()
                 }
@@ -536,6 +532,9 @@ fun AgentsHomeScreen(
         }
     }
 
+    val isConversationListMissing = !coordinator.isVerificationMode &&
+        syncState.isListMissing(scope = hostScope, scopeState = activeTargetSyncState, connection = connectionState)
+
     fun appendSyncSuffix(base: String): String {
         if (coordinator.isVerificationMode || !connectionState.hasPairedBackend || !isHostOnline || isConnectingToHost) {
             return base
@@ -543,19 +542,24 @@ fun AgentsHomeScreen(
         return when (activeTargetSyncState) {
             HostBusinessSyncState.SYNCING -> lang.t("$base · Syncing", "$base · 正在同步")
             HostBusinessSyncState.STALE, HostBusinessSyncState.DEGRADED -> lang.t("$base · Sync delayed", "$base · 同步延迟")
-            HostBusinessSyncState.UNAVAILABLE -> lang.t("$base · Offline", "$base · 离线")
+            HostBusinessSyncState.RECONNECTING, HostBusinessSyncState.UNAVAILABLE -> "$base · ${activeTargetSyncState.hostStatusText(lang)}"
             HostBusinessSyncState.FRESH, HostBusinessSyncState.UNKNOWN -> base
         }
     }
 
-    val hostDisplayName = remember(hostScope, connectionState, pairedLocalHosts, isHostOnline, isConnectingToHost, isCloudOnlyOnline, activeTargetSyncState, lang, coordinator.isVerificationMode) {
+    val offlineText = if (connectionState.isSignInNeeded(hostSyncHealthMap[(hostScope as? AgentsHostFilterScope.LocalHost)?.id])) {
+        lang.t("Sign in needed", "需要重新登录")
+    } else {
+        lang.t("Offline", "离线")
+    }
+    val hostDisplayName = remember(hostScope, connectionState, pairedLocalHosts, isHostOnline, isConnectingToHost, isCloudOnlyOnline, activeTargetSyncState, offlineText, lang, coordinator.isVerificationMode) {
         if (!coordinator.isVerificationMode && connectionState.hasPairedBackend && !connectionState.isDeviceNetworkReachable) {
             return@remember lang.t("No Network", "无网络")
         }
         when (hostScope) {
             AgentsHostFilterScope.AntigravityCloud -> {
                 if (!coordinator.isVerificationMode && connectionState.hasPairedBackend && !isConnectingToHost && !isHostOnline) {
-                    lang.t("Cloud · Offline", "云端 · 离线")
+                    lang.t("Cloud", "云端") + " · $offlineText"
                 } else {
                     appendSyncSuffix(lang.t("Cloud", "云端"))
                 }
@@ -563,7 +567,7 @@ fun AgentsHomeScreen(
             is AgentsHostFilterScope.LocalHost -> {
                 val baseName = hostScope.name.ifBlank { lang.t("Desktop", "桌面设备") }
                 if (!coordinator.isVerificationMode && connectionState.hasPairedBackend && !isConnectingToHost && !isHostOnline) {
-                    lang.t("$baseName · Offline", "$baseName · 离线")
+                    "$baseName · $offlineText"
                 } else {
                     appendSyncSuffix(baseName)
                 }
@@ -572,7 +576,7 @@ fun AgentsHomeScreen(
                 if (coordinator.isVerificationMode) {
                     connectionState.activeHost?.hostname?.takeIf { it.isNotBlank() } ?: lang.t("Desktop", "桌面设备")
                 } else if (connectionState.hasPairedBackend) {
-                    if (!isConnectingToHost && isCloudOnlyOnline) {
+                    if (!isConnectingToHost && showsCloudOnly) {
                         lang.t("Cloud Only", "仅云端")
                     } else if (pairedLocalHosts.size > 1) {
                         if (isConnectingToHost) {
@@ -580,7 +584,7 @@ fun AgentsHomeScreen(
                         } else if (isHostOnline) {
                             appendSyncSuffix(lang.t("All Hosts", "全部主机"))
                         } else {
-                            lang.t("All Hosts · Offline", "全部主机 · 离线")
+                            lang.t("All Hosts", "全部主机") + " · $offlineText"
                         }
                     } else {
                         val activeName = connectionState.activeHost?.hostname?.takeIf { it.isNotBlank() } ?: lang.t("Desktop", "桌面设备")
@@ -589,7 +593,7 @@ fun AgentsHomeScreen(
                         } else if (isHostOnline) {
                             appendSyncSuffix(activeName)
                         } else {
-                            lang.t("$activeName · Offline", "$activeName · 离线")
+                            "$activeName · $offlineText"
                         }
                     }
                 } else {
@@ -601,7 +605,7 @@ fun AgentsHomeScreen(
 
     val hostDotColor = activeTargetSyncState.hostStatusSlot(
         cloud = hostScope == AgentsHostFilterScope.AntigravityCloud ||
-            (hostScope == AgentsHostFilterScope.AllHosts && isCloudOnlyOnline),
+            (hostScope == AgentsHostFilterScope.AllHosts && showsCloudOnly),
     ).fillColor(colors)
 
     var openList by remember(hostScope) { mutableStateOf<HomeList?>(null) }
@@ -676,6 +680,20 @@ fun AgentsHomeScreen(
             }
             .sortedByDescending { it.updatedAtEpochMs }
     }
+
+    // What the lists show while one of their buttons is at work; otherwise what the store has.
+    val waitingRows = remember(waitingApprovalSummaries, approvals.held, approvals.kept) {
+        homeWaitingRows(held = approvals.held, kept = approvals.kept, live = waitingApprovalSummaries)
+    }
+    LaunchedEffect(readWave, unreadSummaries) { readWave.onStoreRows(unreadSummaries) }
+    val unreadRows = if (readWave.isRunning) readWave.rows else unreadSummaries
+    val approvableCount = waitingApprovalSummaries.count {
+        !coordinator.isWaitingConversationQuestionOnly(it) && it.cascadeId !in pendingChecks
+    }
+    val isApproveButtonBusy by remember(approvals) {
+        derivedStateOf { approvals.button != HomeApproveState.Idle }
+    }
+    val showApproveButton = (approvableCount >= 1 && isCurrentHostOnline) || isApproveButtonBusy
 
     val hasFailedSend = remember(scopedSummaries, failedSendCascadeIds, workspaceState.displayOptions.archivedOnly) {
         if (failedSendCascadeIds.isEmpty()) {
@@ -1021,38 +1039,32 @@ fun AgentsHomeScreen(
         isSingleRetry: Boolean,
     ) {
         if (!isCurrentHostOnline) return
-        if (!isSingleRetry && isBatchApproving) return
+        if (!isSingleRetry && approvals.isBatchRunning) return
         val items = coordinator.buildBatchApprovalItems(targetSummaries)
             .filter { !it.isQuestionOnly && it.cascadeId !in pendingChecks }
         val targets = items.map { it.toTarget() }
         if (targets.isEmpty()) return
 
-        if (!isSingleRetry) {
-            isBatchApproving = true
-        }
+        val isBatch = !isSingleRetry
         val targetIds = targets.map { it.cascadeId }.toSet()
-        val snapshotById = targetSummaries.associateBy { it.cascadeId }
-        approvingCascadeIds = approvingCascadeIds + targetIds
+        approvals.begin(ids = targetIds, live = waitingApprovalSummaries, isBatch = isBatch)
         targetIds.forEach { failedApprovalReasons.remove(it) }
         val isZh = lang == AppLanguage.ZH_HANS
 
         effectiveSendScope.launch {
-            var approvedCount = 0
+            val approvedIds = HashSet<String>()
+            val unanswered = targetIds.toHashSet()
             var failedCount = 0
             coordinator.resolveBatchApprovals(
                 targets = targets,
                 maxConcurrency = 4,
                 onItemResolved = { cid, outcome ->
-                    approvingCascadeIds = approvingCascadeIds - cid
+                    unanswered.remove(cid)
+                    approvals.answer(cid, isApproved = outcome == BatchApprovalItemOutcome.Approved, isBatch = isBatch)
                     when (outcome) {
                         BatchApprovalItemOutcome.Approved -> {
-                            approvedCount += 1
+                            approvedIds += cid
                             failedApprovalReasons.remove(cid)
-                            if (!style.reducedMotion) {
-                                snapshotById[cid]?.let { snapshot ->
-                                    collapsingApprovedRows[cid] = snapshot
-                                }
-                            }
                         }
                         is BatchApprovalItemOutcome.Failed -> {
                             failedCount += 1
@@ -1070,16 +1082,20 @@ fun AgentsHomeScreen(
                     }
                 },
             )
-            if (!isSingleRetry) {
-                isBatchApproving = false
-            }
-            approvingCascadeIds = approvingCascadeIds - targetIds
+            unanswered.forEach { approvals.answer(it, isApproved = false, isBatch = isBatch) }
+            if (isBatch) approvals.finishBatch(isAllApproved = approvedIds.size == targetIds.size)
 
             if (failedCount > 0) {
                 performBatchHaptic(isSuccess = false)
-            } else if (approvedCount > 0) {
+            } else if (approvedIds.isNotEmpty()) {
                 performBatchHaptic(isSuccess = true)
             }
+
+            // "Approved" for half a second, then the approved rows leave together.
+            if (homeMotion != HomeMotion.NONE) delay(HomeListTiming.THROUGH_HOLD_MS.toLong())
+            approvals.release(approvedIds)
+            if (homeMotion != HomeMotion.NONE) delay(HomeListTiming.leaveMs(homeMotion).toLong())
+            approvals.forget(approvedIds, isBatch = isBatch)
         }
     }
 
@@ -1092,6 +1108,8 @@ fun AgentsHomeScreen(
         }
     }
 
+    val rowMenu = rememberConversationRowMenuState()
+
     val renderWaiting: @Composable (CascadeSummary, PocketIonSegmentedPosition, Int, Boolean) -> Unit = { summary, pos, idx, inSheet ->
         val relTime = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, lang)
         val isQuestionOnly = coordinator.isWaitingConversationQuestionOnly(summary)
@@ -1099,31 +1117,43 @@ fun AgentsHomeScreen(
         val action = when {
             isQuestionOnly -> tr("Answer a question", "回答问题")
             request?.isCommandPreview == true -> tr("Run a command", "运行命令")
-            waitingIconForSummary(summary) == Icons.Rounded.Public -> tr("Open a page", "打开页面")
+            waitingIconForSummary(summary) == HomeRowGlyphs.Page -> tr("Open a page", "打开页面")
             else -> tr("Review request", "查看请求")
         }
-        val waitingReason = if (request?.riskLevel == dev.antigravity.shared.domain.ApprovalRiskLevel.HIGH) {
-            action + tr(" · risky", " · 高风险")
-        } else action
+        val isRisky = request?.riskLevel == dev.antigravity.shared.domain.ApprovalRiskLevel.HIGH
+        val waitingReason = if (isRisky) action + tr(" · risky", " · 高风险") else action
+        val mark by remember(approvals, summary.cascadeId) {
+            derivedStateOf { approvals.markOf(summary.cascadeId) }
+        }
         val failureReason = failedApprovalReasons[summary.cascadeId]
+        val connectionLostText = connectionState.displaySyncState(summary, hostSyncHealthMap, coordinator.isVerificationMode)
+            .connectionLostText(lang, connectionState, hostSyncHealthMap[summary.originInstanceUuid])
+        val isCheckPending = summary.cascadeId in pendingChecks
+        val checkProgress = approvalCheckProgress[summary.cascadeId]
         val subtitleText = when {
-            summary.cascadeId in pendingChecks -> tr("Approval unconfirmed", "审批结果待核对")
-            !isCurrentHostOnline -> tr("Host offline", "主机离线")
+            connectionLostText != null -> connectionLostText
+            isCheckPending -> checkProgress.text(lang)
             failureReason != null -> tr("Failed · $failureReason", "失败 · $failureReason")
             relTime.isNotBlank() -> "$waitingReason · $relTime"
             else -> waitingReason
         }
         HomeNeedsYouSegmentedRow(
+            coordinator = coordinator,
+            menu = rowMenu,
+            rowKey = homeRowKey(summary, inSheet),
+            summary = summary,
             title = coordinator.displayTitleForSummary(summary),
             subtitle = subtitleText,
             isWaiting = true,
             waitingIcon = waitingIconForSummary(summary),
-            animated = !coordinator.isVerificationMode,
+            motion = homeMotion,
             segmentPosition = pos,
-            isOffline = !isCurrentHostOnline,
-            isApproving = summary.cascadeId in approvingCascadeIds,
+            isOffline = connectionLostText != null,
+            isRisky = isRisky && !isCheckPending,
+            isChecking = isCheckPending && connectionLostText == null && checkProgress?.isChecking == true,
+            mark = mark,
             failureReason = failureReason,
-            onCheckClick = if (summary.cascadeId in pendingChecks) {
+            onCheckClick = if (isCheckPending && connectionLostText == null) {
                 { coordinator.requestApprovalCheck(summary.cascadeId) }
             } else null,
             onRetryClick = if (failureReason != null && isCurrentHostOnline) {
@@ -1152,6 +1182,9 @@ fun AgentsHomeScreen(
         )
     }
 
+    fun runningRowState(summary: CascadeSummary) =
+        connectionState.displaySyncState(summary, hostSyncHealthMap, coordinator.isVerificationMode).homeRunningRowState()
+
     val renderRunning: @Composable (CascadeSummary, PocketIonSegmentedPosition, Boolean) -> Unit = { summary, pos, inSheet ->
         val activity by remember(coordinator, summary.cascadeId) {
             coordinator.chatState.map { state ->
@@ -1167,33 +1200,27 @@ fun AgentsHomeScreen(
         } else {
             summary.originHostName?.takeIf { it.isNotBlank() } ?: tr("Desktop", "桌面设备")
         }
-        val isStaleRunning = !coordinator.isVerificationMode &&
-            (activeTargetSyncState == HostBusinessSyncState.STALE ||
-                activeTargetSyncState == HostBusinessSyncState.DEGRADED)
-        val runningRowSubtitle = if (isStaleRunning) {
-            val relTime = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, lang)
-            if (relTime.isNotBlank()) {
-                tr("Updated $relTime · Syncing", "上次更新 $relTime · 正在恢复同步")
-            } else {
-                tr("Syncing latest status", "正在恢复同步")
-            }
-        } else {
-            runningSubtitle(runtimePrefix, summary, activity.first)
-        }
+        val rowState = runningRowState(summary)
+        val relTime = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, lang)
         HomeNeedsYouSegmentedRow(
+            coordinator = coordinator,
+            menu = rowMenu,
+            rowKey = homeRowKey(summary, inSheet),
+            summary = summary,
             title = coordinator.displayTitleForSummary(summary),
-            subtitle = runningRowSubtitle,
-            startedAt = activity.second?.takeUnless { isStaleRunning },
+            subtitle = rowState.subtitle(relTime, lang) ?: runningSubtitle(runtimePrefix, summary, activity.first),
+            startedAt = activity.second?.takeIf { rowState.showsElapsedTime },
+            isRingAnimated = rowState.isAnimated,
             isWaiting = false,
-            waitingIcon = Icons.Rounded.Terminal,
-            animated = !coordinator.isVerificationMode,
+            waitingIcon = HomeRowGlyphs.Command,
+            motion = homeMotion,
             segmentPosition = pos,
             onClick = { openHomeRow(summary.cascadeId, inSheet) },
             modifier = Modifier.testTag(if (inSheet) "sheet-running-${summary.cascadeId}" else "home-running-item-${summary.cascadeId}"),
         )
     }
 
-    val renderUnread: @Composable (CascadeSummary, PocketIonSegmentedPosition, Boolean) -> Unit = { summary, pos, inSheet ->
+    val renderUnread: @Composable (CascadeSummary, PocketIonSegmentedPosition, Modifier, Boolean) -> Unit = { summary, pos, dotModifier, inSheet ->
         val isError = summary.status == CortexStepStatus.ERROR
         val runtimePrefix = if (summary.isCloud) {
             tr("Cloud", "云端")
@@ -1214,11 +1241,16 @@ fun AgentsHomeScreen(
         }
         val relTime = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, lang)
         HomeUnreadSegmentedRow(
+            coordinator = coordinator,
+            menu = rowMenu,
+            rowKey = homeRowKey(summary, inSheet),
+            summary = summary,
             title = coordinator.displayTitleForSummary(summary),
             subtitle = unreadSubtitle,
             isError = isError,
             trailingTime = relTime.takeIf { it.isNotBlank() },
             segmentPosition = pos,
+            dotModifier = dotModifier,
             onClick = {
                 view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                 openHomeRow(summary.cascadeId, inSheet)
@@ -1227,6 +1259,160 @@ fun AgentsHomeScreen(
                 if (inSheet) "sheet-unread-${summary.cascadeId}" else "home-unread-item-${summary.cascadeId}",
             ),
         )
+    }
+
+    val approveButton: @Composable (Modifier) -> Unit = { buttonModifier ->
+        HomeApproveButton(
+            state = { approvals.button },
+            approvable = approvableCount,
+            total = waitingApprovalSummaries.size,
+            motion = homeMotion,
+            onClick = {
+                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                launchBatchApprovals(targetSummaries = waitingApprovalSummaries, isSingleRetry = false)
+            },
+            modifier = buttonModifier,
+        )
+    }
+
+    val renderMore: @Composable (HomeListSection, HomeListEntry.More, PocketIonSegmentedPosition, Int) -> Unit =
+        { section, more, pos, index ->
+            val mark by remember(approvals, section.list, more) {
+                derivedStateOf {
+                    if (section.list == HomeList.WAITING) {
+                        homeMarkOfAll(more.rows.map { approvals.markOf(it.cascadeId) })
+                    } else {
+                        null
+                    }
+                }
+            }
+            val n = more.rows.size
+            PocketIonListRow(
+                title = when (section.list) {
+                    HomeList.WAITING -> tr("$n more waiting", "还有 $n 项待处理")
+                    HomeList.UNREAD -> tr("$n more unread", "还有 $n 项未读")
+                    HomeList.RUNNING -> tr("$n more running", "还有 $n 项运行中")
+                },
+                rhythm = PocketIonRowRhythm.ANDROID_M3,
+                segmentPosition = pos,
+                trailingContent = { if (mark == null) HomeRowChevron(contentDescription = null) },
+                onClick = {
+                    view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                    // After Mark all read there is nothing left to list.
+                    if (section.wave == null) openList = section.list
+                },
+                modifier = Modifier.testTag(
+                    when (section.list) {
+                        HomeList.WAITING -> "home-needs-approval-overflow"
+                        HomeList.UNREAD -> "home-unread-overflow"
+                        HomeList.RUNNING -> "home-running-overflow"
+                    },
+                ),
+                leadingContent = {
+                    when (section.list) {
+                        HomeList.WAITING -> HomeWaitingMark(
+                            mark = mark,
+                            motion = homeMotion,
+                            spinnerTag = "home-needs-approval-overflow-spinner",
+                        ) {
+                            PocketIonLeadingIconBox(slot = PocketIonAccentSlot.NEUTRAL) {
+                                StatusDot(color = colors.slotAmber, size = style.metrics.statusDotSize, glow = false)
+                            }
+                        }
+                        HomeList.UNREAD -> PocketIonLeadingIconBox(slot = PocketIonAccentSlot.NEUTRAL) {
+                            StatusDot(
+                                color = colors.slotEmerald,
+                                size = HomeUnreadDotSize,
+                                glow = false,
+                                modifier = section.wave.dotModifier(index, homeMotion),
+                            )
+                        }
+                        HomeList.RUNNING -> PocketIonLeadingIconBox(slot = PocketIonAccentSlot.NEUTRAL) {
+                            PocketIonBrandRingSpinner(
+                                size = 14.dp,
+                                strokeWidth = 1.8.dp,
+                                tint = colors.inkSecondary,
+                                animated = !coordinator.isVerificationMode && more.rows.any { runningRowState(it).isAnimated },
+                            )
+                        }
+                    }
+                },
+            )
+        }
+
+    val homeSection: @Composable (HomeListSection) -> Unit = { section ->
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(spacing.androidSegmentedRowGap),
+        ) {
+            when (section.list) {
+                HomeList.WAITING -> HomeListHead(
+                    title = tr("Needs you", "待你处理"),
+                    count = section.count,
+                    countColor = colors.slotAmberText,
+                    titleModifier = Modifier.testTag("home-needs-approval-count"),
+                    action = {
+                        AnimatedVisibility(
+                            visible = section.hasAction,
+                            enter = if (homeMotion == HomeMotion.NONE) {
+                                EnterTransition.None
+                            } else {
+                                fadeIn(tween(HomeListTiming.CHANGE_IN_MS))
+                            },
+                            exit = if (homeMotion == HomeMotion.NONE) {
+                                ExitTransition.None
+                            } else {
+                                fadeOut(tween(HomeListTiming.CHANGE_OUT_MS))
+                            },
+                        ) {
+                            approveButton(Modifier.testTag("btn-approve-all-home"))
+                        }
+                    },
+                )
+                HomeList.UNREAD -> HomeListHead(
+                    title = tr("Unread", "未读"),
+                    count = section.count,
+                    countColor = colors.slotEmeraldText,
+                    titleModifier = Modifier.testTag("home-unread-count"),
+                    action = {
+                        HomeMarkReadButton(
+                            isRead = section.wave != null,
+                            motion = homeMotion,
+                            onClick = {
+                                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                // The store writes at once; only the picture takes its time.
+                                if (homeMotion != HomeMotion.NONE) readWave.start(unreadSummaries)
+                                coordinator.markHomeUnreadReadWithUndo(unreadSummaries)
+                            },
+                            modifier = Modifier.testTag("btn-mark-all-read-home"),
+                        )
+                    },
+                )
+                HomeList.RUNNING -> HomeListHead(
+                    title = tr("Running", "运行中"),
+                    count = section.count,
+                    countColor = colors.inkMuted,
+                    titleModifier = Modifier.testTag("home-running-count"),
+                )
+            }
+            HomeFoldingColumn(
+                items = section.entries,
+                idOf = { it.id },
+                motion = homeMotion,
+                gap = spacing.androidSegmentedRowGap,
+            ) { entry, index, count ->
+                val pos = PocketIonSegmentedPosition.forIndex(index, count)
+                when (entry) {
+                    is HomeListEntry.Row -> when (section.list) {
+                        HomeList.WAITING -> renderWaiting(entry.summary, pos, index, false)
+                        HomeList.UNREAD ->
+                            renderUnread(entry.summary, pos, section.wave.dotModifier(index, homeMotion), false)
+                        HomeList.RUNNING -> renderRunning(entry.summary, pos, false)
+                    }
+                    is HomeListEntry.More -> renderMore(section, entry, pos, index)
+                }
+            }
+        }
     }
 
     Box(
@@ -1246,7 +1432,7 @@ fun AgentsHomeScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .antigravityDismissKeyboardOnTap()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .padding(horizontal = spacing.s4, vertical = spacing.s8),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(
@@ -1336,7 +1522,7 @@ fun AgentsHomeScreen(
                                             !connectionState.isDeviceNetworkReachable -> lang.t("No Network", "无网络")
                                         !coordinator.isVerificationMode &&
                                             connectionState.hasPairedBackend &&
-                                            !isHostOnline -> lang.t("Offline", "离线")
+                                            !isHostOnline -> offlineText
                                         else -> activeTargetSyncState.hostStatusText(lang)
                                     }
                                 }
@@ -1351,9 +1537,9 @@ fun AgentsHomeScreen(
                                 Row(
                                     modifier = Modifier
                                         .height(style.metrics.filterPillHeight)
-                                        .padding(start = spacing.s10, end = if (showHostChevron) spacing.s8 else spacing.s12),
+                                        .padding(start = spacing.s8, end = spacing.s12),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(spacing.s8),
+                                    horizontalArrangement = Arrangement.spacedBy(spacing.s6),
                                 ) {
                                     if (isConnectingToHost) {
                                         PocketIonBrandRingSpinner(
@@ -1378,10 +1564,10 @@ fun AgentsHomeScreen(
                                     )
                                     if (showHostChevron) {
                                         Icon(
-                                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                                            imageVector = LineGlyphs.ChevronDown,
                                             contentDescription = tr("Switch host", "切换主机"),
                                             tint = colors.inkSecondary,
-                                            modifier = Modifier.size(style.iconSizes.row),
+                                            modifier = Modifier.size(spacing.s16),
                                         )
                                     }
                                 }
@@ -1391,7 +1577,7 @@ fun AgentsHomeScreen(
                         DropdownMenu(
                             expanded = hostMenuExpanded,
                             onDismissRequest = { hostMenuExpanded = false },
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            containerColor = MaterialTheme.antigravityColors.surfaceMenu,
                             shape = RoundedCornerShape(16.dp),
                         ) {
                             if (!coordinator.isVerificationMode && connectionState.hasPairedBackend && !isHostOnline) {
@@ -1523,7 +1709,7 @@ fun AgentsHomeScreen(
                                 },
                                 leadingIcon = {
                                     Icon(
-                                        imageVector = if (isCloudSelected) Icons.Rounded.Cloud else Icons.Outlined.Cloud,
+                                        imageVector = if (isCloudSelected) SolidGlyphs.Cloud else Icons.Outlined.Cloud,
                                         contentDescription = null,
                                         tint = hostScopeMenuIconTint(colors = colors, isSelected = isCloudSelected),
                                     )
@@ -1631,10 +1817,10 @@ fun AgentsHomeScreen(
                             .testTag("btn-search"),
                     ) {
                         Icon(
-                            imageVector = if (isSearchOpen) Icons.Rounded.Close else Icons.Rounded.Search,
+                            imageVector = if (isSearchOpen) Icons.Rounded.Close else LineGlyphs.Search,
                             contentDescription = tr("Search conversations", "搜索会话"),
                             tint = colors.inkReading,
-                            modifier = Modifier.size(24.dp),
+                            modifier = Modifier.size(style.iconSizes.composer),
                         )
                     }
                 } else {
@@ -1642,48 +1828,78 @@ fun AgentsHomeScreen(
                 }
             }
 
-            BoxWithConstraints(
+            KeyboardFriendlyBox(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
-            ) {
-                    val homeOverlayCanvasHeight = maxHeight
+            ) { homeOverlayCanvasHeightPx ->
                     Column(modifier = Modifier.fillMaxSize()) {
                         val approvalCount = waitingApprovalSummaries.size
                         val unreadCount = unreadSummaries.size
                         val runningCount = runningSummaries.size
-                        val activeHomeListCount =
-                            (if (approvalCount > 0) 1 else 0) +
-                                (if (unreadCount > 0) 1 else 0) +
-                                (if (runningCount > 0) 1 else 0)
-                        val hasBothHomeLists = showNeedsApprovalBanner && activeHomeListCount >= 2
-                        val disableHomeLayoutMotion = style.reducedMotion || coordinator.isVerificationMode
-                        val homeSpatialSpec = remember(disableHomeLayoutMotion) {
-                            AntigravityMotion.Springs.defaultSpatial<IntSize>(reducedMotion = disableHomeLayoutMotion)
+                        // What the lists show. A list that was just approved or read stays until its picture is done;
+                        // the numbers above are the store's.
+                        val rowBudget = HomeSectionRowBudget.allocate(
+                            needsYouCount = waitingRows.size,
+                            unreadCount = unreadRows.size,
+                            runningCount = runningCount,
+                        )
+                        val waitingEntries = remember(waitingRows, rowBudget.needsYouLimit) {
+                            homeListEntries(waitingRows, rowBudget.needsYouLimit)
                         }
-                        val homeFadeSpec = remember(disableHomeLayoutMotion) {
-                            AntigravityMotion.Springs.defaultEffects<Float>(reducedMotion = disableHomeLayoutMotion)
+                        val unreadEntries = remember(unreadRows, rowBudget.unreadLimit) {
+                            homeListEntries(unreadRows, rowBudget.unreadLimit)
                         }
-                        val homeSectionEnter = remember(homeFadeSpec, homeSpatialSpec) {
-                            fadeIn(animationSpec = homeFadeSpec) +
-                                expandVertically(animationSpec = homeSpatialSpec, expandFrom = Alignment.Top)
+                        val runningEntries = remember(runningSummaries, rowBudget.runningLimit) {
+                            homeListEntries(runningSummaries, rowBudget.runningLimit)
                         }
-                        val homeSectionExit = remember(homeFadeSpec, homeSpatialSpec) {
-                            fadeOut(animationSpec = homeFadeSpec) +
-                                shrinkVertically(animationSpec = homeSpatialSpec, shrinkTowards = Alignment.Top)
+                        LaunchedEffect(readWave, readWave.isRunning) {
+                            if (readWave.isRunning) readWave.run(dots = unreadEntries.size, motion = homeMotion)
                         }
+                        val visibleUnreadIds = remember(unreadSummaries, rowBudget.unreadLimit) {
+                            unreadSummaries.take(rowBudget.unreadLimit).map { it.cascadeId }
+                        }
+                        LaunchedEffect(visibleUnreadIds, connectionState.isConnected, coordinator.isVerificationMode) {
+                            if (coordinator.isVerificationMode || !connectionState.isConnected || visibleUnreadIds.isEmpty()) {
+                                return@LaunchedEffect
+                            }
+                            delay(150L)
+                            coordinator.prioritizeConversationPreloads(visibleUnreadIds)
+                        }
+                        val homeSections = buildList {
+                            if (waitingEntries.isNotEmpty()) {
+                                add(
+                                    HomeListSection(
+                                        list = HomeList.WAITING,
+                                        entries = waitingEntries,
+                                        count = approvalCount,
+                                        hasAction = showApproveButton,
+                                    ),
+                                )
+                            }
+                            if (unreadEntries.isNotEmpty()) {
+                                add(
+                                    HomeListSection(
+                                        list = HomeList.UNREAD,
+                                        entries = unreadEntries,
+                                        count = unreadCount,
+                                        wave = readWave.takeIf { it.isRunning },
+                                    ),
+                                )
+                            }
+                            if (runningEntries.isNotEmpty()) {
+                                add(HomeListSection(list = HomeList.RUNNING, entries = runningEntries, count = runningCount))
+                            }
+                        }
+                        val isGreetingSmall = showNeedsApprovalBanner && homeSections.size >= 2
+                        // The first picture is already the right one: nothing moves until Home has its first data,
+                        // and nothing moves between two computers.
+                        val homeSettleKey = hostScope to
+                            (syncState.summaries.isNotEmpty() || syncState.lastSyncedAtEpochMs > 0L)
                         val homeScrollState = rememberScrollState()
-                        val showHomeStatusBanners = connectionState.isDemoMode ||
-                            shouldShowHomeCloudReauthBanner(
-                                isVerificationMode = coordinator.isVerificationMode,
-                                connectionState = connectionState,
-                                isConnectingToHost = isConnectingToHost,
-                            ) ||
-                            (!syncState.errorText.isNullOrBlank() &&
-                                syncState.errorText!!.contains("Cloud state sync failed"))
 
                         // Material 3 / M3 Expressive native pull-to-refresh wrapping the scrollable Home canvas
-                        BoxWithConstraints(
+                        Box(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxWidth()
@@ -1697,8 +1913,9 @@ fun AgentsHomeScreen(
                                 )
                                 .testTag("home-pull-refresh"),
                         ) {
-                            val viewportHeight = maxHeight
-                            Column(
+                            // The canvas is never shorter than what is visible of it.
+                            Box(
+                                propagateMinConstraints = true,
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .verticalScroll(homeScrollState)
@@ -1706,13 +1923,30 @@ fun AgentsHomeScreen(
                                         enabled = homeSlashMatches.isEmpty() && homeMentionContext == null,
                                     ),
                             ) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = viewportHeight),
-                                    verticalArrangement = Arrangement.SpaceBetween,
-                                ) {
-                                    // Top slot: contextual status banners (plus compact hero when both lists are active)
+                                HomeCanvas(
+                                    isSmall = isGreetingSmall,
+                                    greeting = if (showGreeting) {
+                                        val greetingDisplayName = if (coordinator.isVerificationMode) {
+                                            connectionState.userDisplayName ?: "Alex"
+                                        } else {
+                                            connectionState.userDisplayName
+                                        }
+                                        HomeGreetingText(
+                                            hello = remember(greetingDisplayName, lang) {
+                                                UserGreetingFormatter.homeHeroGreeting(greetingDisplayName, language = lang)
+                                            },
+                                            headline = tr(
+                                                "I’m PocketIon, your Personal Dev Agent.",
+                                                "我是 PocketIon，你的个人助理。",
+                                            ),
+                                            counts = homeCountsLine(approvalCount, unreadCount, runningCount, lang),
+                                        )
+                                    } else {
+                                        null
+                                    },
+                                    motion = homeMotion,
+                                    settleKey = homeSettleKey,
+                                    banners = {
                                     Column(modifier = Modifier.fillMaxWidth()) {
                                         if (connectionState.isDemoMode) {
                                             Surface(
@@ -1752,7 +1986,7 @@ fun AgentsHomeScreen(
                                                         modifier = Modifier.testTag("btn-exit-demo-mode"),
                                                     )
                                                     Icon(
-                                                        imageVector = Icons.Rounded.ChevronRight,
+                                                        imageVector = LineGlyphs.ChevronRight,
                                                         contentDescription = null,
                                                         tint = colors.accentPeriwinkle,
                                                         modifier = Modifier.size(16.dp),
@@ -1795,7 +2029,7 @@ fun AgentsHomeScreen(
                                                         modifier = Modifier.weight(1f),
                                                     )
                                                     Icon(
-                                                        imageVector = Icons.Rounded.ChevronRight,
+                                                        imageVector = LineGlyphs.ChevronRight,
                                                         contentDescription = null,
                                                         tint = colors.accentPeriwinkle,
                                                         modifier = Modifier.size(20.dp),
@@ -1837,7 +2071,10 @@ fun AgentsHomeScreen(
                                                         onClick = {
                                                             scope.launch {
                                                                 try {
-                                                                    coordinator.refreshWorkspacesAndSummaries(skipRelayListRefresh = true)
+                                                                    coordinator.refreshWorkspacesAndSummaries(
+                                                                        skipRelayListRefresh = true,
+                                                                        userInitiated = true,
+                                                                    )
                                                                 } catch (e: CancellationException) {
                                                                     throw e
                                                                 } catch (_: Throwable) {
@@ -1856,501 +2093,30 @@ fun AgentsHomeScreen(
                                                     }
                                                 }
                                             }
-                                        }
-
-                                        AnimatedVisibility(
-                                            visible = hasBothHomeLists,
-                                            enter = homeSectionEnter,
-                                            exit = homeSectionExit,
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .antigravityDismissKeyboardOnTap(
-                                                        enabled = homeSlashMatches.isEmpty() && homeMentionContext == null,
-                                                    )
-                                                    .padding(horizontal = spacing.s20)
-                                                    .then(
-                                                        if (hasBothHomeLists) {
-                                                            Modifier.testTag("home-hero-canvas")
-                                                        } else {
-                                                            Modifier
-                                                        },
-                                                    ),
-                                                contentAlignment = Alignment.TopStart,
-                                            ) {
-                                                if (showGreeting) {
-                                                    val greetingDisplayName = if (coordinator.isVerificationMode) {
-                                                        connectionState.userDisplayName ?: "Alex"
-                                                    } else {
-                                                        connectionState.userDisplayName
-                                                    }
-                                                    val heroGreetingText = remember(greetingDisplayName, lang) {
-                                                        UserGreetingFormatter.homeHeroGreeting(greetingDisplayName, language = lang)
-                                                    }
-                                                    val busyPartsEn = buildList {
-                                                        if (approvalCount > 0) {
-                                                            add(if (approvalCount == 1) "1 needs you" else "$approvalCount need you")
-                                                        }
-                                                        if (unreadCount > 0) {
-                                                            add("$unreadCount unread")
-                                                        }
-                                                        if (runningCount > 0) {
-                                                            add("$runningCount running")
-                                                        }
-                                                    }
-                                                    val busyPartsZh = buildList {
-                                                        if (approvalCount > 0) add("$approvalCount 项待处理")
-                                                        if (unreadCount > 0) add("$unreadCount 项未读")
-                                                        if (runningCount > 0) add("$runningCount 项运行中")
-                                                    }
-                                                    val busyHeadlineText = tr(
-                                                        busyPartsEn.joinToString(" · "),
-                                                        busyPartsZh.joinToString(" · "),
-                                                    )
-                                                    Row(
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(spacing.s12),
-                                                        modifier = Modifier.padding(vertical = spacing.s8),
-                                                    ) {
-                                                        PocketIonBrandMark(size = 40.dp, tint = colors.inkReading)
-                                                        Column(Modifier.weight(1f)) {
-                                                            Text(
-                                                                text = heroGreetingText,
-                                                                style = style.typography.bodyMedium,
-                                                                color = colors.inkSecondary,
-                                                                maxLines = 1,
-                                                                overflow = TextOverflow.Ellipsis,
-                                                                modifier = Modifier.testTag("home-greeting"),
-                                                            )
-                                                            Text(
-                                                                text = busyHeadlineText,
-                                                                style = style.typography.titleMedium,
-                                                                color = colors.inkReading,
-                                                                maxLines = 1,
-                                                                overflow = TextOverflow.Ellipsis,
-                                                                modifier = Modifier.testTag("home-greeting-subtitle"),
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        if (!hasBothHomeLists && !showHomeStatusBanners) {
-                                            Spacer(modifier = Modifier.height(0.dp))
-                                        }
-                                    }
-
-                                    // Middle slot (Board 027 Calm / Single List): vertically centered Hero Canvas
-                                    AnimatedVisibility(
-                                        visible = !hasBothHomeLists,
-                                        enter = homeSectionEnter,
-                                        exit = homeSectionExit,
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .antigravityDismissKeyboardOnTap(
-                                                    enabled = homeSlashMatches.isEmpty() && homeMentionContext == null,
-                                                )
-                                                .padding(horizontal = spacing.s24, vertical = spacing.s16)
-                                                .then(
-                                                    if (!hasBothHomeLists) {
-                                                        Modifier.testTag("home-hero-canvas")
-                                                    } else {
-                                                        Modifier
-                                                    },
-                                                ),
-                                            contentAlignment = Alignment.CenterStart,
-                                        ) {
-                                            if (showGreeting) {
-                                                val greetingDisplayName = if (coordinator.isVerificationMode) {
-                                                    connectionState.userDisplayName ?: "Alex"
-                                                } else {
-                                                    connectionState.userDisplayName
-                                                }
-                                                val heroGreetingText = remember(greetingDisplayName, lang) {
-                                                    UserGreetingFormatter.homeHeroGreeting(greetingDisplayName, language = lang)
-                                                }
-                                                val heroHeadlineText = tr(
-                                                    "I’m PocketIon, your Personal Dev Agent.",
-                                                    "我是 PocketIon，你的个人助理。",
-                                                )
-                                                Column(
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    horizontalAlignment = Alignment.Start,
-                                                ) {
-                                                    Surface(
-                                                        modifier = Modifier.size(spacing.s48),
-                                                        shape = RoundedCornerShape(radii.md12),
-                                                        color = colors.surfacePopover,
-                                                        border = BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
-                                                    ) {
-                                                        Box(contentAlignment = Alignment.Center) {
-                                                            PocketIonBrandMark(
-                                                                size = spacing.s28,
-                                                                tint = colors.inkReading,
-                                                            )
-                                                        }
-                                                    }
-                                                    Spacer(modifier = Modifier.height(spacing.s12))
-                                                    Text(
-                                                        text = heroGreetingText,
-                                                        style = style.typography.bodyLarge,
-                                                        color = colors.inkSecondary,
-                                                        modifier = Modifier.testTag("home-greeting"),
-                                                    )
-                                                    Spacer(modifier = Modifier.height(spacing.s2))
-                                                    Text(
-                                                        text = heroHeadlineText,
-                                                        style = style.typography.headlineMedium.copy(
-                                                            fontSize = 30.sp,
-                                                            lineHeight = 38.sp,
-                                                            fontWeight = FontWeight.Medium,
-                                                        ),
-                                                        color = colors.inkReading,
-                                                        modifier = Modifier.testTag("home-greeting-subtitle"),
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                    // Bottom slot (Boards 027 & 033): Segmented `Needs you`, `Unread`, & `Running` stack directly above composer
-                                    if (homeSlashMatches.isEmpty() && homeMentionContext == null && showNeedsApprovalBanner) {
-                            val rowBudget = HomeSectionRowBudget.allocate(
-                                needsYouCount = waitingApprovalSummaries.size,
-                                unreadCount = unreadSummaries.size,
-                                runningCount = runningSummaries.size,
-                            )
-                            val topWaiting = waitingApprovalSummaries.take(rowBudget.needsYouLimit)
-                            val visibleUnread = unreadSummaries.take(rowBudget.unreadLimit)
-                            val visibleRunning = runningSummaries.take(rowBudget.runningLimit)
-                            val activeWaitingIds = waitingApprovalSummaries.mapTo(HashSet()) { it.cascadeId }
-                            val collapsingVisibleRows = collapsingApprovedRows.values.filter {
-                                it.cascadeId !in activeWaitingIds
-                            }
-                            val overflowItems = waitingApprovalSummaries.drop(topWaiting.size)
-                            val overflowCount = overflowItems.size
-                            val totalWaitingRows = topWaiting.size + if (overflowCount > 0) 1 else 0
-                            val overflowIsApproving = overflowItems.any { it.cascadeId in approvingCascadeIds }
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = spacing.s16),
-                                verticalArrangement = Arrangement.spacedBy(spacing.s8),
-                            ) {
-                                val approvableCount = waitingApprovalSummaries.count {
-                                    !coordinator.isWaitingConversationQuestionOnly(it) && it.cascadeId !in pendingChecks
-                                }
-                                val showApproveAll = (approvableCount >= 1 && isCurrentHostOnline) || isBatchApproving
-                                val showNeedsYouSection = totalWaitingRows > 0 || showApproveAll || collapsingVisibleRows.isNotEmpty()
-                                AnimatedVisibility(
-                                    visible = showNeedsYouSection,
-                                    enter = homeSectionEnter,
-                                    exit = homeSectionExit,
-                                ) {
-                                    Column(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalArrangement = Arrangement.spacedBy(spacing.s8),
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = spacing.s4),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Text(
-                                                text = tr("Needs you", "待你处理"),
-                                                style = style.typography.titleSmall,
-                                                color = colors.inkSecondary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier
-                                                    .weight(1f, fill = false)
-                                                    .testTag("home-needs-approval-count"),
+                                        } else if (isConversationListMissing) {
+                                            MissingConversationListNotice(
+                                                isReloading = syncState.isReloadingLists(hostScope),
+                                                onRetry = { scope.launch { coordinator.reloadMissingConversationList(hostScope) } },
+                                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                                             )
-                                            if (showApproveAll) {
-                                                Spacer(modifier = Modifier.width(spacing.s8))
-                                                Surface(
-                                                    shape = CircleShape,
-                                                    color = colors.tonalButtonBackground,
-                                                    contentColor = colors.tonalButtonForeground,
-                                                    modifier = Modifier
-                                                        .height(36.dp)
-                                                        .clip(CircleShape)
-                                                        .alpha(if (isBatchApproving) 0.42f else 1f)
-                                                        .clickable(enabled = !isBatchApproving) {
-                                                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                                                            launchBatchApprovals(
-                                                                targetSummaries = waitingApprovalSummaries,
-                                                                isSingleRetry = false,
-                                                            )
-                                                        }
-                                                        .testTag("btn-approve-all-home"),
-                                                ) {
-                                                    Row(
-                                                        modifier = Modifier.padding(start = 12.dp, end = 16.dp),
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                    ) {
-                                                        Icon(
-                                                            imageVector = Icons.Rounded.Check,
-                                                            contentDescription = null,
-                                                            tint = colors.tonalButtonForeground,
-                                                            modifier = Modifier.size(16.dp),
-                                                        )
-                                                        Text(
-                                                            text = tr("Approve all", "全部批准"),
-                                                            style = style.typography.labelLarge.copy(
-                                                                fontSize = 14.sp,
-                                                                fontWeight = FontWeight.Medium,
-                                                            ),
-                                                            color = colors.tonalButtonForeground,
-                                                        )
-                                                    }
-                                                }
+                                        }
+
+                                    }
+                                    },
+                                    lists = {
+                                        if (homeSlashMatches.isEmpty() && homeMentionContext == null && showNeedsApprovalBanner) {
+                                            key(homeSettleKey) {
+                                                HomeFoldingColumn(
+                                                    items = homeSections,
+                                                    idOf = { it.list.name },
+                                                    motion = homeMotion,
+                                                    gap = spacing.androidSegmentedRowGap,
+                                                    modifier = Modifier.padding(horizontal = HomeGreetingMetrics.Edge),
+                                                ) { section, _, _ -> homeSection(section) }
                                             }
                                         }
-                                        if (totalWaitingRows > 0 || collapsingVisibleRows.isNotEmpty()) {
-                                            PocketIonSegmentedGroup(
-                                                modifier = Modifier.animateContentSize(
-                                                    animationSpec = homeSpatialSpec,
-                                                ),
-                                            ) {
-                                                topWaiting.forEachIndexed { idx, summary ->
-                                                    key(summary.cascadeId) {
-                                                        val pos = PocketIonSegmentedPosition.forIndex(idx, totalWaitingRows)
-                                                        renderWaiting(summary, pos, idx, false)
-                                                    }
-                                                }
-                                                collapsingVisibleRows.forEach { collapsingSummary ->
-                                                    key("collapsing-${collapsingSummary.cascadeId}") {
-                                                        val visibleState = remember {
-                                                            MutableTransitionState(true).apply { targetState = false }
-                                                        }
-                                                        LaunchedEffect(visibleState.isIdle, visibleState.currentState) {
-                                                            if (visibleState.isIdle && !visibleState.currentState) {
-                                                                collapsingApprovedRows.remove(collapsingSummary.cascadeId)
-                                                            }
-                                                        }
-                                                        AnimatedVisibility(
-                                                            visibleState = visibleState,
-                                                            exit = fadeOut(animationSpec = tween(250)) +
-                                                                shrinkVertically(animationSpec = tween(250)),
-                                                        ) {
-                                                            HomeNeedsYouSegmentedRow(
-                                                                title = coordinator.displayTitleForSummary(collapsingSummary),
-                                                                subtitle = tr("Processing request…", "正在处理请求…"),
-                                                                isWaiting = true,
-                                                                waitingIcon = waitingIconForSummary(collapsingSummary),
-                                                                animated = false,
-                                                                segmentPosition = PocketIonSegmentedPosition.MIDDLE,
-                                                                isOffline = false,
-                                                                isApproving = true,
-                                                                onClick = {},
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                                if (overflowCount > 0) {
-                                                    PocketIonListRow(
-                                                        title = tr("$overflowCount more waiting", "还有 $overflowCount 项待处理"),
-                                                        rhythm = PocketIonRowRhythm.ANDROID_M3,
-                                                        segmentPosition = PocketIonSegmentedPosition.BOTTOM,
-                                                        showChevron = !overflowIsApproving,
-                                                        onClick = {
-                                                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                                                            openList = HomeList.WAITING
-                                                        },
-                                                        modifier = Modifier.testTag("home-needs-approval-overflow"),
-                                                        leadingContent = {
-                                                            Box(
-                                                                modifier = Modifier.size(style.metrics.androidIconBoxSize),
-                                                                contentAlignment = Alignment.Center,
-                                                            ) {
-                                                                StatusDot(
-                                                                    color = colors.slotAmber,
-                                                                    size = style.metrics.statusDotSize,
-                                                                    glow = false,
-                                                                )
-                                                            }
-                                                        },
-                                                        trailingContent = if (overflowIsApproving) {
-                                                            {
-                                                                PocketIonBrandRingSpinner(
-                                                                    size = 18.dp,
-                                                                    animated = !coordinator.isVerificationMode,
-                                                                    modifier = Modifier.testTag("home-needs-approval-overflow-spinner"),
-                                                                )
-                                                            }
-                                                        } else {
-                                                            null
-                                                        },
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                                val visibleUnreadIds = remember(visibleUnread) { visibleUnread.map { it.cascadeId } }
-                                LaunchedEffect(visibleUnreadIds, connectionState.isConnected, coordinator.isVerificationMode) {
-                                    if (coordinator.isVerificationMode || !connectionState.isConnected || visibleUnreadIds.isEmpty()) {
-                                        return@LaunchedEffect
-                                    }
-                                    delay(150L)
-                                    coordinator.prioritizeConversationPreloads(visibleUnreadIds)
-                                }
-                                AnimatedVisibility(
-                                    visible = unreadSummaries.isNotEmpty(),
-                                    enter = homeSectionEnter,
-                                    exit = homeSectionExit,
-                                ) {
-                                    Column(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalArrangement = Arrangement.spacedBy(spacing.s8),
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(start = spacing.s4, end = spacing.s4, top = spacing.s4),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Text(
-                                                text = tr("Unread · ${unreadSummaries.size}", "未读 · ${unreadSummaries.size}"),
-                                                style = style.typography.titleSmall,
-                                                color = colors.inkSecondary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier
-                                                    .weight(1f, fill = false)
-                                                    .testTag("home-unread-count"),
-                                            )
-                                            Spacer(modifier = Modifier.width(spacing.s8))
-                                            Surface(
-                                                shape = CircleShape,
-                                                color = colors.tonalButtonBackground,
-                                                contentColor = colors.tonalButtonForeground,
-                                                modifier = Modifier
-                                                    .height(36.dp)
-                                                    .clip(CircleShape)
-                                                    .clickable {
-                                                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                                                        coordinator.markHomeUnreadReadWithUndo(unreadSummaries)
-                                                    }
-                                                    .testTag("btn-mark-all-read-home"),
-                                            ) {
-                                                Box(
-                                                    modifier = Modifier.padding(horizontal = 16.dp),
-                                                    contentAlignment = Alignment.Center,
-                                                ) {
-                                                    Text(
-                                                        text = tr("Mark all read", "全部标为已读"),
-                                                        style = style.typography.labelLarge.copy(
-                                                            fontSize = 14.sp,
-                                                            fontWeight = FontWeight.Medium,
-                                                        ),
-                                                        color = colors.tonalButtonForeground,
-                                                    )
-                                                }
-                                            }
-                                        }
-                                        PocketIonSegmentedGroup(
-                                            modifier = Modifier.animateContentSize(
-                                                animationSpec = homeSpatialSpec,
-                                            ),
-                                        ) {
-                                            val unreadOverflow = unreadSummaries.size - visibleUnread.size
-                                            val totalUnreadRows = visibleUnread.size + if (unreadOverflow > 0) 1 else 0
-                                            visibleUnread.forEachIndexed { idx, summary ->
-                                                key(summary.cascadeId) {
-                                                    renderUnread(
-                                                        summary,
-                                                        PocketIonSegmentedPosition.forIndex(idx, totalUnreadRows),
-                                                        false,
-                                                    )
-                                                }
-                                            }
-                                            if (unreadOverflow > 0) {
-                                                PocketIonListRow(
-                                                    title = tr("$unreadOverflow more unread", "还有 $unreadOverflow 项未读"),
-                                                    rhythm = PocketIonRowRhythm.ANDROID_M3,
-                                                    segmentPosition = PocketIonSegmentedPosition.BOTTOM,
-                                                    showChevron = true,
-                                                    onClick = {
-                                                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                                                        openList = HomeList.UNREAD
-                                                    },
-                                                    modifier = Modifier.testTag("home-unread-overflow"),
-                                                    leadingContent = {
-                                                        Box(
-                                                            modifier = Modifier.size(style.metrics.androidIconBoxSize),
-                                                            contentAlignment = Alignment.Center,
-                                                        ) {
-                                                            StatusDot(
-                                                                color = colors.slotEmerald,
-                                                                size = style.metrics.statusDotSize,
-                                                                glow = false,
-                                                            )
-                                                        }
-                                                    },
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                                AnimatedVisibility(
-                                    visible = runningSummaries.isNotEmpty(),
-                                    enter = homeSectionEnter,
-                                    exit = homeSectionExit,
-                                ) {
-                                    Column(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalArrangement = Arrangement.spacedBy(spacing.s8),
-                                    ) {
-                                        Text(
-                                            text = tr("Running · ${runningSummaries.size}", "运行中 · ${runningSummaries.size}"),
-                                            style = style.typography.titleSmall,
-                                            color = colors.inkSecondary,
-                                            modifier = Modifier.padding(start = spacing.s4, end = spacing.s4, top = spacing.s4),
-                                        )
-                                        PocketIonSegmentedGroup(
-                                            modifier = Modifier.animateContentSize(
-                                                animationSpec = homeSpatialSpec,
-                                            ),
-                                        ) {
-                                            val runningOverflow = runningSummaries.size - visibleRunning.size
-                                            val total = visibleRunning.size + if (runningOverflow > 0) 1 else 0
-                                            visibleRunning.forEachIndexed { idx, summary ->
-                                                key(summary.cascadeId) {
-                                                    renderRunning(summary, PocketIonSegmentedPosition.forIndex(idx, total), false)
-                                                }
-                                            }
-                                            if (runningOverflow > 0) {
-                                                PocketIonListRow(
-                                                    title = tr("$runningOverflow more running", "还有 $runningOverflow 项运行中"),
-                                                    rhythm = PocketIonRowRhythm.ANDROID_M3,
-                                                    segmentPosition = PocketIonSegmentedPosition.BOTTOM,
-                                                    showChevron = true,
-                                                    onClick = { openList = HomeList.RUNNING },
-                                                    modifier = Modifier.testTag("home-running-overflow"),
-                                                    leadingContent = {
-                                                        Box(Modifier.size(style.metrics.androidIconBoxSize), contentAlignment = Alignment.Center) {
-                                                            PocketIonBrandRingSpinner(size = 18.dp, animated = !coordinator.isVerificationMode)
-                                                        }
-                                                    },
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                                    } else {
-                                        Spacer(modifier = Modifier.height(0.dp))
-                                    }
-                                }
+                                    },
+                                )
                             }
 
                             AntigravityPullToRefreshIndicator(
@@ -2367,7 +2133,7 @@ fun AgentsHomeScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp)
+                                .padding(horizontal = HomeGreetingMetrics.Edge)
                                 .padding(bottom = 8.dp)
                                 .onSizeChanged { size ->
                                     if (size.height > 0 && homeComposerHeightPx != size.height) {
@@ -2375,7 +2141,8 @@ fun AgentsHomeScreen(
                                     }
                                 }
                                 .testTag("home-composer-card"),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            // The chips are 32dp in a 48dp touch target, so 4dp here is 12dp to the input box.
+                            verticalArrangement = Arrangement.spacedBy(spacing.s4),
                         ) {
                         // Top project + branch lightweight capsules (step aside while @ or / list is open)
                         if (!isHomeAutocompleteOpen) {
@@ -2387,10 +2154,13 @@ fun AgentsHomeScreen(
                                         reducedMotion = style.reducedMotion,
                                     ),
                                 )
-                                .padding(top = spacing.s8, start = 2.dp, end = 2.dp),
+                                .padding(top = spacing.s8),
                             spacing = 8.dp,
                         ) {
                             Box {
+                                // Rows are fixed while the menu is open: a project that syncs in moves the row
+                                // under a pressed finger. An empty menu still fills in.
+                                val menuProjects = remember(projectMenuExpanded, allProjects.isEmpty()) { allProjects }
                                 val isNoProjectActive = isExplicitNoProjectSelected ||
                                     (selectedProject == null && !coordinator.isVerificationMode && !isShowingProjectLoadingPlaceholder)
                                 Surface(
@@ -2403,15 +2173,15 @@ fun AgentsHomeScreen(
                                     Row(
                                         modifier = Modifier
                                             .height(style.metrics.filterPillHeight)
-                                            .padding(start = spacing.s8, end = spacing.s8),
+                                            .padding(start = spacing.s8, end = spacing.s12),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(spacing.s6),
                                     ) {
                                         Icon(
                                             imageVector = when {
                                                 selectedProject == null -> Icons.Rounded.FolderOff
-                                                isSelectedProjectCloud -> Icons.Rounded.Cloud
-                                                else -> Icons.Rounded.Folder
+                                                isSelectedProjectCloud -> SolidGlyphs.Cloud
+                                                else -> LineGlyphs.Folder
                                             },
                                             contentDescription = when {
                                                 selectedProject == null -> tr("No Project", "无项目")
@@ -2430,10 +2200,10 @@ fun AgentsHomeScreen(
                                             modifier = Modifier.weight(1f, fill = false),
                                         )
                                         Icon(
-                                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                                            imageVector = LineGlyphs.ChevronDown,
                                             contentDescription = null,
                                             tint = colors.inkSecondary,
-                                            modifier = Modifier.size(style.iconSizes.badge),
+                                            modifier = Modifier.size(spacing.s16),
                                         )
                                     }
                                 }
@@ -2441,7 +2211,7 @@ fun AgentsHomeScreen(
                                 DropdownMenu(
                                     expanded = projectMenuExpanded,
                                     onDismissRequest = { projectMenuExpanded = false },
-                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    containerColor = MaterialTheme.antigravityColors.surfaceMenu,
                                     shape = RoundedCornerShape(16.dp),
                                 ) {
                                     DropdownMenuItem(
@@ -2482,7 +2252,7 @@ fun AgentsHomeScreen(
                                         color = colors.subtleDivider,
                                         modifier = Modifier.padding(vertical = 4.dp),
                                     )
-                                    if (allProjects.isEmpty() && !coordinator.isVerificationMode) {
+                                    if (menuProjects.isEmpty() && !coordinator.isVerificationMode) {
                                         DropdownMenuItem(
                                             text = {
                                                 Text(
@@ -2512,6 +2282,7 @@ fun AgentsHomeScreen(
                                                         coordinator.refreshWorkspacesAndSummaries(
                                                             hostScope = hostScope,
                                                             skipRelayListRefresh = false,
+                                                            userInitiated = true,
                                                         )
                                                     } catch (e: CancellationException) {
                                                         throw e
@@ -2522,8 +2293,8 @@ fun AgentsHomeScreen(
                                             },
                                         )
                                     } else {
-                                        val localProjects = allProjects.filter { it.runtime != ProjectRuntimeTarget.CLOUD }
-                                        val cloudProjects = allProjects.filter { it.runtime == ProjectRuntimeTarget.CLOUD }
+                                        val localProjects = menuProjects.filter { it.runtime != ProjectRuntimeTarget.CLOUD }
+                                        val cloudProjects = menuProjects.filter { it.runtime == ProjectRuntimeTarget.CLOUD }
                                         val duplicateLocalProjectNames = DeviceGroupingHelper.duplicateLocalProjectNames(localProjects)
                                         if (localProjects.isNotEmpty()) {
                                             Row(
@@ -2535,7 +2306,7 @@ fun AgentsHomeScreen(
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                             ) {
                                                 Icon(
-                                                    imageVector = Icons.Rounded.Computer,
+                                                    imageVector = SolidGlyphs.Laptop,
                                                     contentDescription = null,
                                                     tint = colors.statusDone,
                                                     modifier = Modifier.size(13.dp),
@@ -2564,7 +2335,7 @@ fun AgentsHomeScreen(
                                                 DropdownMenuItem(
                                                     leadingIcon = {
                                                         Icon(
-                                                            imageVector = Icons.Rounded.Folder,
+                                                            imageVector = SolidGlyphs.Folder,
                                                             contentDescription = null,
                                                             tint = colors.inkSecondary,
                                                             modifier = Modifier.size(16.dp),
@@ -2611,7 +2382,7 @@ fun AgentsHomeScreen(
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                             ) {
                                                 Icon(
-                                                    imageVector = Icons.Rounded.Cloud,
+                                                    imageVector = SolidGlyphs.Cloud,
                                                     contentDescription = null,
                                                     tint = colors.accentPeriwinkle,
                                                     modifier = Modifier.size(13.dp),
@@ -2629,7 +2400,7 @@ fun AgentsHomeScreen(
                                                 DropdownMenuItem(
                                                     leadingIcon = {
                                                         Icon(
-                                                            imageVector = Icons.Rounded.Cloud,
+                                                            imageVector = SolidGlyphs.Cloud,
                                                             contentDescription = null,
                                                             tint = colors.accentPeriwinkle.copy(alpha = 0.88f),
                                                             modifier = Modifier.size(16.dp),
@@ -2700,12 +2471,12 @@ fun AgentsHomeScreen(
                                     Row(
                                         modifier = Modifier
                                             .height(style.metrics.filterPillHeight)
-                                            .padding(start = spacing.s8, end = spacing.s8),
+                                            .padding(start = spacing.s8, end = spacing.s12),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(spacing.s6),
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Rounded.AccountTree,
+                                            imageVector = ChatGlyphs.Branch,
                                             contentDescription = null,
                                             tint = colors.inkSecondary,
                                             modifier = Modifier.size(style.iconSizes.row),
@@ -2719,10 +2490,10 @@ fun AgentsHomeScreen(
                                             modifier = Modifier.weight(1f, fill = false),
                                         )
                                         Icon(
-                                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                                            imageVector = LineGlyphs.ChevronDown,
                                             contentDescription = null,
                                             tint = colors.inkSecondary,
-                                            modifier = Modifier.size(style.iconSizes.badge),
+                                            modifier = Modifier.size(spacing.s16),
                                         )
                                     }
                                 }
@@ -2731,6 +2502,7 @@ fun AgentsHomeScreen(
                         }
 
                         // Two-state Android 16 Material 3 Expressive Home Composer (`v2-ds-composer-budget`)
+                        ComposedOnItsOwn {
                         val homeInputFocusRequester = remember { FocusRequester() }
                         var isHomeInputFocused by remember { mutableStateOf(false) }
                         val homePrewarmOriginUuid = selectedProject?.originInstanceUuid?.takeIf { it.isNotBlank() }
@@ -2775,12 +2547,12 @@ fun AgentsHomeScreen(
                             label = "home-voice-edit-handoff",
                         )
                         val homeComposerShape = RoundedCornerShape(radii.xxl28)
-                        val homeBorderColor by animateColorAsState(
-                            targetValue = if (isHomeRimElevated) colors.slotIonBlue else colors.cardBorder,
+                        val homeBorderColor = animateColorAsState(
+                            targetValue = if (isHomeRimElevated) colors.slotIonBlue else colors.slotIonBlue.copy(alpha = 0f),
                             animationSpec = tween(durationMillis = if (style.reducedMotion) 0 else 160),
                             label = "home-composer-border",
                         )
-                        val homeBorderWidth by animateDpAsState(
+                        val homeBorderWidth = animateDpAsState(
                             targetValue = if (isHomeRimElevated) spacing.s2 else style.metrics.dividerThickness,
                             animationSpec = tween(durationMillis = if (style.reducedMotion) 0 else 160),
                             label = "home-composer-border-width",
@@ -2889,17 +2661,20 @@ fun AgentsHomeScreen(
                                                 keyboardController?.show()
                                             }
                                         }
-                                        .animateContentSize(
-                                            animationSpec = AntigravityMotion.Composer.heightSpec(style.reducedMotion),
-                                        )
+                                        .animatedRim(homeBorderWidth, homeBorderColor, cornerRadius = radii.xxl28)
                                         .testTag("home-composer-shell"),
                                     shape = homeComposerShape,
                                     color = colors.surfacePopover,
-                                    border = BorderStroke(homeBorderWidth, homeBorderColor),
                                     tonalElevation = 0.dp,
                                     shadowElevation = 0.dp,
                                 ) {
-                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .animateContentSize(
+                                                animationSpec = AntigravityMotion.Composer.heightSpec(style.reducedMotion),
+                                            ),
+                                    ) {
                                         if (workspaceState.attachedComposerChips.isNotEmpty()) {
                                             ComposerAttachmentsStrip(
                                                 chips = workspaceState.attachedComposerChips,
@@ -2934,9 +2709,9 @@ fun AgentsHomeScreen(
                                                     ) {
                                                         Icon(
                                                             imageVector = when (workflowName.lowercase()) {
-                                                                "automation" -> Icons.Rounded.Schedule
+                                                                "automation" -> SolidGlyphs.Clock
                                                                 "browser" -> Icons.Rounded.Public
-                                                                else -> Icons.Rounded.AutoAwesome
+                                                                else -> SolidGlyphs.Sparkle
                                                             },
                                                             contentDescription = null,
                                                             tint = homeSlashPalette.iconTint,
@@ -3004,9 +2779,9 @@ fun AgentsHomeScreen(
                                                     contentAlignment = Alignment.Center,
                                                 ) {
                                                     Icon(
-                                                        imageVector = Icons.Rounded.Add,
+                                                        imageVector = LineGlyphs.Plus,
                                                         contentDescription = tr("Add context and permissions", "添加上下文与权限"),
-                                                        tint = colors.inkSecondary,
+                                                        tint = colors.inkReading,
                                                         modifier = Modifier.size(style.iconSizes.composer),
                                                     )
                                                     if (activePermissionPreset == AgentPermissionPreset.TURBO) {
@@ -3161,7 +2936,7 @@ fun AgentsHomeScreen(
                                                         contentAlignment = Alignment.Center,
                                                     ) {
                                                         Icon(
-                                                            imageVector = Icons.Rounded.Mic,
+                                                            imageVector = LineGlyphs.Mic,
                                                             contentDescription = tr("Dictate message", "语音听写"),
                                                             tint = colors.inkSecondary,
                                                             modifier = Modifier.size(style.iconSizes.composer),
@@ -3213,9 +2988,9 @@ fun AgentsHomeScreen(
                                                     contentAlignment = Alignment.Center,
                                                 ) {
                                                     Icon(
-                                                        imageVector = Icons.Rounded.Add,
+                                                        imageVector = LineGlyphs.Plus,
                                                         contentDescription = tr("Add context and permissions", "添加上下文与权限"),
-                                                        tint = colors.inkSecondary,
+                                                        tint = colors.inkReading,
                                                         modifier = Modifier.size(style.iconSizes.composer),
                                                     )
                                                     if (activePermissionPreset == AgentPermissionPreset.TURBO) {
@@ -3261,7 +3036,7 @@ fun AgentsHomeScreen(
                                                             contentAlignment = Alignment.Center,
                                                         ) {
                                                             Icon(
-                                                                imageVector = Icons.Rounded.Mic,
+                                                                imageVector = LineGlyphs.Mic,
                                                                 contentDescription = tr("Dictate message", "语音听写"),
                                                                 tint = colors.inkSecondary,
                                                                 modifier = Modifier.size(style.iconSizes.composer),
@@ -3323,6 +3098,7 @@ fun AgentsHomeScreen(
                                     }
                                 }
                             }
+                        }
                         }
                     }
                     }
@@ -3401,6 +3177,7 @@ fun AgentsHomeScreen(
                     // Floating `/` Slash Command & Skill or `@` Mention Autocomplete anchored 8dp above the composer
                     if (isHomeAutocompleteOpen) {
                         val composerOffsetDp = with(density) { homeComposerHeightPx.toDp() }.coerceAtLeast(100.dp)
+                        val homeOverlayCanvasHeight = with(density) { homeOverlayCanvasHeightPx.intValue.toDp() }
                         val homePopupMaxHeight = (homeOverlayCanvasHeight - composerOffsetDp - 16.dp).coerceAtLeast(120.dp)
 
                         Box(
@@ -3479,8 +3256,8 @@ fun AgentsHomeScreen(
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .padding(
-                                        start = 12.dp,
-                                        end = 12.dp,
+                                        start = 16.dp,
+                                        end = 16.dp,
                                         top = 8.dp,
                                         bottom = composerOffsetDp + 8.dp,
                                     ),
@@ -3538,8 +3315,8 @@ fun AgentsHomeScreen(
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .padding(
-                                        start = 12.dp,
-                                        end = 12.dp,
+                                        start = 16.dp,
+                                        end = 16.dp,
                                         top = 8.dp,
                                         bottom = composerOffsetDp + 8.dp,
                                     ),
@@ -3550,33 +3327,34 @@ fun AgentsHomeScreen(
         }
 
         openList?.let { section ->
-            val source = when (section) {
-                HomeList.WAITING -> waitingApprovalSummaries
-                HomeList.UNREAD -> unreadSummaries
-                HomeList.RUNNING -> runningSummaries
-            }
-            val trailingAction: Pair<String, () -> Unit>? = when (section) {
-                HomeList.WAITING -> {
-                    val allowBatch = isCurrentHostOnline && !isBatchApproving &&
-                        source.count { !coordinator.isWaitingConversationQuestionOnly(it) && it.cascadeId !in pendingChecks } >= 1
-                    if (allowBatch) tr("Approve all", "全部批准") to { launchBatchApprovals(source, false) } else null
-                }
-                HomeList.UNREAD, HomeList.RUNNING -> null
-            }
             HomeSectionSheet(
                 section = section,
-                summaries = source,
-                trailingActionText = trailingAction?.first,
-                onTrailingAction = trailingAction?.second,
+                summaries = when (section) {
+                    HomeList.WAITING -> waitingRows
+                    HomeList.UNREAD -> unreadSummaries
+                    HomeList.RUNNING -> runningSummaries
+                },
+                count = when (section) {
+                    HomeList.WAITING -> waitingApprovalSummaries.size
+                    HomeList.UNREAD -> unreadSummaries.size
+                    HomeList.RUNNING -> runningSummaries.size
+                },
+                // Mark all read stays on Home; only Needs you has its button here too.
+                action = if (section == HomeList.WAITING && showApproveButton) {
+                    { approveButton(Modifier.testTag("btn-approve-all-sheet")) }
+                } else {
+                    null
+                },
                 onDismiss = { openList = null },
             ) { summary, position, index ->
                 when (section) {
                     HomeList.WAITING -> renderWaiting(summary, position, index, true)
-                    HomeList.UNREAD -> renderUnread(summary, position, true)
+                    HomeList.UNREAD -> renderUnread(summary, position, Modifier, true)
                     HomeList.RUNNING -> renderRunning(summary, position, true)
                 }
             }
         }
+        ConversationRowMenuDialogs(coordinator, rowMenu)
 
         activeHomePastedTextChip?.let { chip ->
             val decoded = chip.decodedPastedText().orEmpty()
@@ -3763,24 +3541,97 @@ fun AgentsHomeScreen(
 private fun waitingIconForSummary(summary: CascadeSummary): androidx.compose.ui.graphics.vector.ImageVector {
     val reason = summary.pendingInteractionTitle.orEmpty().lowercase()
     return when {
-        reason.contains("browser") || reason.contains("url") || reason.contains("navigate") -> Icons.Rounded.Public
-        reason.contains("question") || reason.contains("reply") || reason.contains("ask") -> Icons.Rounded.ChatBubbleOutline
-        else -> Icons.Rounded.Terminal
+        reason.contains("browser") || reason.contains("url") || reason.contains("navigate") -> HomeRowGlyphs.Page
+        reason.contains("question") || reason.contains("reply") || reason.contains("ask") -> HomeRowGlyphs.Question
+        else -> HomeRowGlyphs.Command
     }
 }
 
+/** Android rows of Home's lists and their sheets: a 40 tile with 12 above and below. */
+internal val HomeRowMinHeight = 64.dp
+private val HomeUnreadDotSize = 9.dp
+private val HomeRowRingSize = 16.dp
+private val HomeRowRingStroke = 2.dp
+
+@Composable
+private fun HomeRowChevron(contentDescription: String? = tr("Open conversation", "打开会话")) {
+    val style = LocalPocketIonStyle.current
+    Icon(
+        imageVector = HomeRowGlyphs.Chevron,
+        contentDescription = contentDescription,
+        tint = style.colors.inkSecondary,
+        modifier = Modifier.size(style.iconSizes.toolbar),
+    )
+}
+
+/** The mark of a waiting row: its tile, a ring while its ask is being approved, then a check. */
+@Composable
+private fun HomeWaitingMark(
+    mark: HomeApprovalMark?,
+    motion: HomeMotion,
+    spinnerTag: String?,
+    idle: @Composable () -> Unit,
+) {
+    AnimatedContent(
+        targetState = mark,
+        transitionSpec = { homeChangeOver(motion) },
+        label = "homeWaitingMark",
+    ) { shown ->
+        when (shown) {
+            null -> idle()
+            HomeApprovalMark.BUSY -> PocketIonLeadingIconBox(slot = PocketIonAccentSlot.NEUTRAL) {
+                PocketIonBrandRingSpinner(
+                    size = HomeRowRingSize,
+                    strokeWidth = HomeRowRingStroke,
+                    animated = motion != HomeMotion.NONE,
+                    modifier = if (spinnerTag != null) Modifier.testTag(spinnerTag) else Modifier,
+                )
+            }
+            HomeApprovalMark.THROUGH -> PocketIonLeadingIconBox(slot = PocketIonAccentSlot.EMERALD) {
+                var isDrawn by remember { mutableStateOf(motion == HomeMotion.NONE) }
+                LaunchedEffect(Unit) { isDrawn = true }
+                PocketIonDoneCheckMorph(
+                    completed = isDrawn,
+                    size = LocalPocketIonStyle.current.iconSizes.row,
+                    strokeWidth = 2.dp,
+                    tint = LocalPocketIonStyle.current.colors.slotEmeraldText,
+                )
+            }
+        }
+    }
+}
+
+/** Marks and words change over in place: in 160 ms, out 120 ms. */
+private fun homeChangeOver(motion: HomeMotion): ContentTransform =
+    if (motion == HomeMotion.NONE) {
+        ContentTransform(EnterTransition.None, ExitTransition.None, sizeTransform = null)
+    } else {
+        ContentTransform(
+            targetContentEnter = fadeIn(tween(HomeListTiming.CHANGE_IN_MS)),
+            initialContentExit = fadeOut(tween(HomeListTiming.CHANGE_OUT_MS)),
+            sizeTransform = null,
+        )
+    }
+
 @Composable
 private fun HomeNeedsYouSegmentedRow(
+    coordinator: AntigravityCoreCoordinator,
+    menu: ConversationRowMenuState,
+    rowKey: String,
+    summary: CascadeSummary,
     title: String,
     subtitle: String,
     isWaiting: Boolean,
     waitingIcon: androidx.compose.ui.graphics.vector.ImageVector,
-    animated: Boolean,
+    motion: HomeMotion,
     segmentPosition: PocketIonSegmentedPosition,
     onClick: () -> Unit,
     startedAt: Long? = null,
+    isRingAnimated: Boolean = true,
     isOffline: Boolean = false,
-    isApproving: Boolean = false,
+    isRisky: Boolean = false,
+    isChecking: Boolean = false,
+    mark: HomeApprovalMark? = null,
     failureReason: String? = null,
     onCheckClick: (() -> Unit)? = null,
     onRetryClick: (() -> Unit)? = null,
@@ -3790,227 +3641,259 @@ private fun HomeNeedsYouSegmentedRow(
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val spacing = style.spacing
-    val shape = pocketIonSegmentedShape(segmentPosition)
-    val isCoral = isWaiting && failureReason != null
+    val isCoral = isWaiting && (failureReason != null || isRisky)
+    val busyLabel = tr("Approving", "正在批准")
 
-    Surface(
+    HomeConversationCard(
+        coordinator = coordinator,
+        menu = menu,
+        rowKey = rowKey,
+        summary = summary,
+        segmentPosition = segmentPosition,
         onClick = onClick,
-        modifier = modifier
-            .fillMaxWidth()
-            .defaultMinSize(minHeight = spacing.androidRowTwoLineHeight),
-        shape = shape,
-        color = colors.surfaceElevated,
-        tonalElevation = 0.dp,
-        shadowElevation = 0.dp,
+        modifier = modifier.semantics { if (mark == HomeApprovalMark.BUSY) stateDescription = busyLabel },
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(
-                    start = spacing.androidRowLeadingInset,
-                    end = spacing.androidRowTrailingInset,
-                    top = spacing.s12,
-                    bottom = spacing.s12,
-                ),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(spacing.androidRowLeadToTextGap),
-        ) {
-            if (isWaiting) {
+        if (isWaiting) {
+            HomeWaitingMark(
+                mark = mark,
+                motion = motion,
+                spinnerTag = cascadeIdForTags?.let { "home-needs-approval-spinner-$it" },
+            ) {
                 PocketIonLeadingIconBox(
                     icon = waitingIcon,
                     slot = if (isCoral) PocketIonAccentSlot.CORAL else PocketIonAccentSlot.AMBER,
+                    iconSize = style.iconSizes.toolbar,
                 )
+            }
+        } else {
+            PocketIonLeadingIconBox(slot = PocketIonAccentSlot.NEUTRAL) {
+                PocketIonBrandRingSpinner(
+                    size = HomeRowRingSize,
+                    strokeWidth = HomeRowRingStroke,
+                    animated = isRingAnimated && motion != HomeMotion.NONE,
+                )
+            }
+        }
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(spacing.s2),
+        ) {
+            Text(
+                text = title,
+                style = style.typography.rowTitle.copy(fontWeight = FontWeight.Medium),
+                color = colors.inkReading,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (isWaiting) {
+                AnimatedContent(
+                    targetState = mark == HomeApprovalMark.THROUGH,
+                    transitionSpec = { homeChangeOver(motion) },
+                    label = "homeWaitingSubtitle",
+                ) { isThrough ->
+                    HomeRowSubtitle(
+                        text = if (isThrough) HomeListActionLabel.through(LocalAppLanguage.current) else subtitle,
+                        color = when {
+                            isThrough -> colors.slotEmeraldText
+                            isOffline -> colors.inkSecondary
+                            isCoral -> colors.slotCoralText
+                            else -> colors.slotAmberText
+                        },
+                    )
+                }
             } else {
-                PocketIonLeadingIconBox(slot = PocketIonAccentSlot.NEUTRAL) {
-                    PocketIonBrandRingSpinner(
-                        size = style.iconSizes.row,
-                        animated = animated,
-                    )
+                HomeRowSubtitle(text = subtitle, color = colors.inkSecondary)
+            }
+        }
+
+        if (startedAt != null && startedAt > 1_000_000_000_000L && startedAt <= currentTimeMillis()) {
+            val minutes by produceState((currentTimeMillis() - startedAt) / 60_000, startedAt) {
+                while (true) {
+                    val elapsed = (currentTimeMillis() - startedAt).coerceAtLeast(0L)
+                    value = elapsed / 60_000
+                    delay(60_000 - elapsed % 60_000)
                 }
             }
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(spacing.s2),
-            ) {
-                Text(
-                    text = title,
-                    style = style.typography.rowTitle.copy(fontWeight = FontWeight.Medium),
-                    color = colors.inkReading,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = subtitle,
-                    style = style.typography.rowSubtitle,
-                    color = when {
-                        !isWaiting -> colors.inkSecondary
-                        isOffline -> colors.inkSecondary
-                        isCoral -> colors.slotCoralText
-                        else -> colors.slotAmberText
+            Text(
+                if (minutes == 0L) tr("<1m", "不到 1 分钟") else tr("${minutes}m", "${minutes} 分钟"),
+                style = style.typography.bodySmall,
+                color = colors.inkMuted,
+            )
+        }
+        when {
+            // The place of the chevron stays: the words beside it do not move.
+            mark != null -> Spacer(Modifier.size(style.iconSizes.toolbar))
+            isChecking -> PocketIonBrandRingSpinner(
+                size = HomeRowRingSize,
+                strokeWidth = HomeRowRingStroke,
+                animated = motion != HomeMotion.NONE,
+                modifier = Modifier.testTag("home-check-approval-spinner-$cascadeIdForTags"),
+            )
+            onCheckClick != null -> {
+                TextButton(onClick = onCheckClick) {
+                    Text(tr("Check status", "核对状态"))
+                }
+            }
+            failureReason != null && onRetryClick != null && !isOffline -> {
+                TextButton(
+                    onClick = onRetryClick,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    modifier = if (cascadeIdForTags != null) {
+                        Modifier
+                            .height(36.dp)
+                            .testTag("btn-retry-approval-$cascadeIdForTags")
+                    } else {
+                        Modifier.height(36.dp)
                     },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-
-            if (startedAt != null && startedAt > 1_000_000_000_000L && startedAt <= currentTimeMillis()) {
-                val minutes by produceState((currentTimeMillis() - startedAt) / 60_000, startedAt) {
-                    while (true) {
-                        val elapsed = (currentTimeMillis() - startedAt).coerceAtLeast(0L)
-                        value = elapsed / 60_000
-                        delay(60_000 - elapsed % 60_000)
-                    }
-                }
-                Text(
-                    if (minutes == 0L) tr("<1m", "不到 1 分钟") else tr("${minutes}m", "${minutes} 分钟"),
-                    style = style.typography.bodySmall,
-                    color = colors.inkSecondary,
-                )
-            }
-            when {
-                isApproving -> {
-                    PocketIonBrandRingSpinner(
-                        size = 18.dp,
-                        animated = animated,
-                        modifier = if (cascadeIdForTags != null) {
-                            Modifier.testTag("home-needs-approval-spinner-$cascadeIdForTags")
-                        } else {
-                            Modifier
-                        },
+                ) {
+                    Text(
+                        text = tr("Retry", "重试"),
+                        style = style.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+                        color = colors.inkReading,
                     )
                 }
-                onCheckClick != null -> {
-                    TextButton(onClick = onCheckClick, enabled = !isOffline) {
-                        Text(tr("Check status", "核对状态"))
-                    }
-                }
-                failureReason != null && onRetryClick != null && !isOffline -> {
-                    TextButton(
-                        onClick = onRetryClick,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                        modifier = if (cascadeIdForTags != null) {
-                            Modifier
-                                .height(36.dp)
-                                .testTag("btn-retry-approval-$cascadeIdForTags")
-                        } else {
-                            Modifier.height(36.dp)
-                        },
-                    ) {
-                        Text(
-                            text = tr("Retry", "重试"),
-                            style = style.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
-                            color = colors.inkReading,
-                        )
-                    }
-                }
-                else -> {
-                    Icon(
-                        imageVector = Icons.Rounded.ChevronRight,
-                        contentDescription = tr("Open conversation", "打开会话"),
-                        tint = colors.inkSecondary,
-                        modifier = Modifier.size(style.iconSizes.toolbar),
-                    )
-                }
+            }
+            else -> {
+                HomeRowChevron()
             }
         }
     }
 }
 
 @Composable
+private fun HomeRowSubtitle(text: String, color: Color) {
+    Text(
+        text = text,
+        style = LocalPocketIonStyle.current.typography.rowSubtitle,
+        color = color,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+@Composable
 private fun HomeUnreadSegmentedRow(
+    coordinator: AntigravityCoreCoordinator,
+    menu: ConversationRowMenuState,
+    rowKey: String,
+    summary: CascadeSummary,
     title: String,
     subtitle: String,
     isError: Boolean,
     trailingTime: String?,
     segmentPosition: PocketIonSegmentedPosition,
     onClick: () -> Unit,
+    dotModifier: Modifier = Modifier,
     modifier: Modifier = Modifier,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val spacing = style.spacing
-    val shape = pocketIonSegmentedShape(segmentPosition)
 
-    Surface(
+    HomeConversationCard(
+        coordinator = coordinator,
+        menu = menu,
+        rowKey = rowKey,
+        summary = summary,
+        segmentPosition = segmentPosition,
         onClick = onClick,
-        modifier = modifier
-            .fillMaxWidth()
-            .defaultMinSize(minHeight = spacing.androidRowTwoLineHeight),
-        shape = shape,
-        color = colors.surfaceElevated,
-        tonalElevation = 0.dp,
-        shadowElevation = 0.dp,
+        modifier = modifier,
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(
-                    start = spacing.androidRowLeadingInset,
-                    end = spacing.androidRowTrailingInset,
-                    top = spacing.s12,
-                    bottom = spacing.s12,
-                ),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(spacing.androidRowLeadToTextGap),
-        ) {
-            PocketIonLeadingIconBox(slot = PocketIonAccentSlot.NEUTRAL) {
-                StatusDot(
-                    color = if (isError) colors.slotCoral else colors.slotEmerald,
-                    size = style.metrics.statusDotSize,
-                    glow = false,
-                )
-            }
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(spacing.s2),
-            ) {
-                Text(
-                    text = title,
-                    style = style.typography.rowTitle.copy(fontWeight = FontWeight.Medium),
-                    color = colors.inkReading,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = subtitle,
-                    style = style.typography.rowSubtitle,
-                    color = if (isError) colors.slotCoralText else colors.inkSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-
-            if (trailingTime != null) {
-                Text(
-                    text = trailingTime,
-                    style = style.typography.bodySmall,
-                    color = colors.inkSecondary,
-                )
-            }
-            Icon(
-                imageVector = Icons.Rounded.ChevronRight,
-                contentDescription = tr("Open conversation", "打开会话"),
-                tint = colors.inkSecondary,
-                modifier = Modifier.size(style.iconSizes.toolbar),
+        PocketIonLeadingIconBox(slot = PocketIonAccentSlot.NEUTRAL) {
+            StatusDot(
+                color = if (isError) colors.slotCoral else colors.slotEmerald,
+                size = HomeUnreadDotSize,
+                glow = false,
+                modifier = dotModifier,
             )
         }
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(spacing.s2),
+        ) {
+            Text(
+                text = title,
+                style = style.typography.rowTitle.copy(fontWeight = FontWeight.Medium),
+                color = colors.inkReading,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            HomeRowSubtitle(
+                text = subtitle,
+                color = if (isError) colors.slotCoralText else colors.inkSecondary,
+            )
+        }
+
+        if (trailingTime != null) {
+            Text(
+                text = trailingTime,
+                style = style.typography.bodySmall,
+                color = colors.inkMuted,
+            )
+        }
+        HomeRowChevron()
     }
 }
 
 private enum class HomeList { WAITING, UNREAD, RUNNING }
 
+/** A row of one of Home's lists: a conversation, or the ones that did not fit. */
+@Immutable
+private sealed interface HomeListEntry {
+    val id: String
+
+    data class Row(val summary: CascadeSummary) : HomeListEntry {
+        override val id: String get() = summary.cascadeId
+    }
+
+    data class More(val rows: List<CascadeSummary>) : HomeListEntry {
+        override val id: String get() = "more"
+    }
+}
+
+private fun homeListEntries(rows: List<CascadeSummary>, limit: Int): List<HomeListEntry> = buildList {
+    rows.take(limit).forEach { add(HomeListEntry.Row(it)) }
+    if (rows.size > limit) add(HomeListEntry.More(rows.drop(limit)))
+}
+
+/** What one of Home's lists shows. A list that folds away keeps the last one it had. */
+@Immutable
+private data class HomeListSection(
+    val list: HomeList,
+    val entries: List<HomeListEntry>,
+    val count: Int,
+    val hasAction: Boolean = false,
+    /** Set while the dots go out after Mark all read. */
+    val wave: HomeReadWave? = null,
+)
+
+/** "2 need you · 6 unread · 9 running" */
+private fun homeCountsLine(waiting: Int, unread: Int, running: Int, lang: AppLanguage): String = buildList {
+    if (waiting > 0) {
+        add(lang.t(if (waiting == 1) "1 needs you" else "$waiting need you", "$waiting 项待处理"))
+    }
+    if (unread > 0) add(lang.t("$unread unread", "$unread 项未读"))
+    if (running > 0) add(lang.t("$running running", "$running 项运行中"))
+}.joinToString(" · ")
+
+/** The sheet that lists more shows a row again that is also on the page behind it. */
+private fun homeRowKey(summary: CascadeSummary, inSheet: Boolean): String =
+    if (inSheet) "sheet-${summary.cascadeId}" else "home-${summary.cascadeId}"
+
+/** All rows of one list. As high as its rows, up to the screen; the title starts where the cards do. */
 @Composable
 private fun HomeSectionSheet(
     section: HomeList,
     summaries: List<CascadeSummary>,
-    trailingActionText: String?,
-    onTrailingAction: (() -> Unit)?,
+    count: Int,
+    action: (@Composable () -> Unit)?,
     onDismiss: () -> Unit,
     row: @Composable (CascadeSummary, PocketIonSegmentedPosition, Int) -> Unit,
 ) {
-    val spacing = LocalPocketIonStyle.current.spacing
+    val style = LocalPocketIonStyle.current
+    val spacing = style.spacing
     var order by remember(section) { mutableStateOf(summaries.map { it.cascadeId }) }
     val sorted = remember(order, summaries) {
         val ranks = order.withIndex().associate { it.value to it.index }
@@ -4039,29 +3922,58 @@ private fun HomeSectionSheet(
         HomeList.UNREAD -> "home-unread-scrim"
         HomeList.RUNNING -> "home-running-scrim"
     }
-    PocketIonModalSheet(
-        title = "$sheetTitle · ${sorted.size}",
-        trailingActionText = trailingActionText,
-        onTrailingActionClick = onTrailingAction,
+    AntigravityMaterialSheetContainer(
         onDismiss = onDismiss,
-        showCloseButton = true,
-        closeTestTag = closeTag,
         sheetModifier = Modifier.testTag(sheetTag),
         scrimTestTag = scrimTag,
-        contentPadding = PaddingValues(start = spacing.s16, end = spacing.s16, bottom = spacing.s20),
     ) {
-        LazyColumn(
-            modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
-            verticalArrangement = Arrangement.spacedBy(spacing.androidSegmentedRowGap),
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = HomeGreetingMetrics.Edge, end = HomeGreetingMetrics.Edge, bottom = spacing.s20),
+            verticalArrangement = Arrangement.spacedBy(spacing.s14),
         ) {
-            itemsIndexed(sorted, key = { _, item -> item.cascadeId }) { index, summary ->
-                Box(Modifier.animateItem()) {
-                    row(summary, PocketIonSegmentedPosition.forIndex(index, sorted.size), index)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = style.metrics.minTouchTarget),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(spacing.s8),
+            ) {
+                Text(
+                    text = "$sheetTitle · $count",
+                    style = style.typography.titleLarge,
+                    color = style.colors.inkReading,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .semantics { heading() },
+                )
+                action?.invoke()
+                PocketIonTopBarIconButton(
+                    icon = Icons.Rounded.Close,
+                    contentDescription = tr("Close", "关闭"),
+                    onClick = onDismiss,
+                    modifier = Modifier.testTag(closeTag),
+                )
+            }
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+                verticalArrangement = Arrangement.spacedBy(spacing.androidSegmentedRowGap),
+            ) {
+                itemsIndexed(sorted, key = { _, item -> item.cascadeId }) { index, summary ->
+                    Box(Modifier.animateItem()) {
+                        row(summary, PocketIonSegmentedPosition.forIndex(index, sorted.size), index)
+                    }
                 }
             }
         }
     }
 }
+
+/** Search never covers the greeting behind it, however long the list is. */
+private const val GLOBAL_SEARCH_MAX_HEIGHT_FRACTION = 0.84f
 
 private data class GlobalSearchResultPayload(
     val chats: List<CascadeSummary> = emptyList(),
@@ -4201,12 +4113,21 @@ private fun GlobalSearchModalSheet(
 
     val style = LocalPocketIonStyle.current
     val spacing = style.spacing
+    var isFieldFocused by remember { mutableStateOf(false) }
+    // A short list makes a short sheet. Typing takes the full height, so the field stays put while results change.
+    val isExpanded = isFieldFocused || trimmedQuery.isNotEmpty()
     AntigravityMaterialSheetContainer(
         onDismiss = onDismiss,
         modifier = modifier,
-        containerColor = colors.surfaceSheetContainer,
+        containerColor = colors.canvasObsidian,
         sheetModifier = Modifier
-            .fillMaxHeight(0.84f)
+            .fillMaxHeight(GLOBAL_SEARCH_MAX_HEIGHT_FRACTION)
+            .wrapContentHeight(Alignment.Bottom)
+            .animateContentSize(
+                AntigravityMotion.Springs.defaultSpatial(
+                    reducedMotion = style.reducedMotion || coordinator.isVerificationMode,
+                ),
+            )
             .testTag("global-search-sheet"),
         scrimTestTag = "global-search-scrim",
         shadowElevation = 0.dp,
@@ -4214,10 +4135,11 @@ private fun GlobalSearchModalSheet(
         AntigravityMaterialSearchBarPill(
             query = query,
             onQueryChange = onQueryChange,
-            placeholder = tr("Search conversations & projects", "搜索会话与项目"),
+            placeholder = tr("Search chats & projects", "搜索会话与项目"),
             inputTestTag = "search-input",
             onBackClick = onDismiss,
             modifier = Modifier
+                .onFocusChanged { isFieldFocused = it.hasFocus }
                 .padding(horizontal = spacing.s16)
                 .padding(bottom = spacing.s12),
         )
@@ -4226,7 +4148,7 @@ private fun GlobalSearchModalSheet(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f)
+                    .weight(1f, fill = isExpanded)
                     .padding(horizontal = spacing.s16, vertical = spacing.s24),
                 contentAlignment = Alignment.TopCenter,
             ) {
@@ -4236,7 +4158,7 @@ private fun GlobalSearchModalSheet(
                     } else {
                         tr("No results for \"$trimmedQuery\"", "未找到与“$trimmedQuery”匹配的内容")
                     },
-                    icon = Icons.Rounded.Search,
+                    icon = LineGlyphs.Search,
                     iconSlot = PocketIonAccentSlot.NEUTRAL,
                 )
             }
@@ -4245,27 +4167,17 @@ private fun GlobalSearchModalSheet(
                 state = listState,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f),
+                    .weight(1f, fill = isExpanded),
                 contentPadding = PaddingValues(
                     start = spacing.s16,
                     end = spacing.s16,
-                    bottom = spacing.s24,
+                    bottom = spacing.s20,
                 ),
                 verticalArrangement = Arrangement.spacedBy(spacing.androidSegmentedRowGap),
             ) {
                 if (matchedProjects.isNotEmpty()) {
                     item(key = "section-projects") {
-                        Text(
-                            text = tr("Projects", "项目"),
-                            style = style.typography.titleSmall,
-                            color = colors.inkSecondary,
-                            modifier = Modifier.padding(
-                                start = spacing.s4,
-                                end = spacing.s4,
-                                top = spacing.s4,
-                                bottom = spacing.s6,
-                            ),
-                        )
+                        SearchSectionTitle(text = tr("Projects", "项目"), isFirst = true)
                     }
                     itemsIndexed(matchedProjects, key = { _, proj -> "search-project-${proj.id}" }) { index, proj ->
                         val segmentPos = PocketIonSegmentedPosition.forIndex(index, matchedProjects.size)
@@ -4273,6 +4185,7 @@ private fun GlobalSearchModalSheet(
                             title = proj.name,
                             subtitle = proj.pathDisplay,
                             rhythm = PocketIonRowRhythm.ANDROID_M3,
+                            titleWeight = FontWeight.Normal,
                             segmentPosition = segmentPos,
                             showChevron = true,
                             onClick = { onSelectProject(proj.id) },
@@ -4281,9 +4194,9 @@ private fun GlobalSearchModalSheet(
                                 PocketIonLeadingIconBox(slot = PocketIonAccentSlot.NEUTRAL) {
                                     Icon(
                                         imageVector = if (proj.runtime == ProjectRuntimeTarget.CLOUD) {
-                                            Icons.Rounded.Cloud
+                                            SolidGlyphs.Cloud
                                         } else {
-                                            Icons.Rounded.Folder
+                                            SolidGlyphs.Folder
                                         },
                                         contentDescription = null,
                                         tint = colors.inkSecondary,
@@ -4297,89 +4210,34 @@ private fun GlobalSearchModalSheet(
 
                 if (filtered.isNotEmpty()) {
                     item(key = "section-chats") {
-                        Text(
+                        SearchSectionTitle(
                             text = if (trimmedQuery.isEmpty()) {
                                 tr("Recent", "最近")
                             } else {
                                 tr("Chats (${filtered.size})", "对话（${filtered.size}）")
                             },
-                            style = style.typography.titleSmall,
-                            color = colors.inkSecondary,
-                            modifier = Modifier.padding(
-                                start = spacing.s4,
-                                end = spacing.s4,
-                                top = if (matchedProjects.isNotEmpty()) spacing.s12 else spacing.s4,
-                                bottom = spacing.s6,
-                            ),
+                            isFirst = matchedProjects.isEmpty(),
                         )
                     }
                     itemsIndexed(filtered, key = { _, item -> item.cascadeId }) { index, item ->
-                        val displayTitle = coordinator.displayTitleForSummary(item)
                         val displayProject = searchResults.projectNamesById[item.cascadeId]
                             ?: AntigravityCloudDetector.displayProjectLabel(
                                 rawSlug = item.projectSlug,
                                 fallback = tr(AntigravityCloudDetector.NO_PROJECT_DISPLAY_NAME, "最近"),
                             )
-                        val segmentPos = PocketIonSegmentedPosition.forIndex(index, filtered.size)
-
-                        PocketIonListRow(
-                            title = displayTitle,
-                            subtitle = "$displayProject · ${item.statusSubtitle}",
-                            trailingValue = AppLocalizationFormatter.localizeRelativeTime(item.relativeTimeLabel, lang),
-                            rhythm = PocketIonRowRhythm.ANDROID_M3,
-                            segmentPosition = segmentPos,
+                        SearchConversationRow(
+                            cascadeId = item.cascadeId,
+                            title = coordinator.displayTitleForSummary(item),
+                            project = displayProject,
+                            relativeTime = AppLocalizationFormatter.localizeRelativeTime(item.relativeTimeLabel, lang),
+                            activity = ConversationRowActivity.of(
+                                summary = item,
+                                hasFailedSend = item.cascadeId in failedCascadeIds,
+                                isRetryingSend = item.cascadeId in retryingCascadeIds,
+                            ),
+                            segmentPosition = PocketIonSegmentedPosition.forIndex(index, filtered.size),
+                            animated = !coordinator.isVerificationMode,
                             onClick = { onSelectConversation(item.cascadeId) },
-                            modifier = Modifier.testTag("search-result-${item.cascadeId}"),
-                            leadingContent = {
-                                PocketIonLeadingIconBox(slot = PocketIonAccentSlot.NEUTRAL) {
-                                    when {
-                                        item.cascadeId in failedCascadeIds -> {
-                                            DrawerFailedSendDot(
-                                                cascadeId = item.cascadeId,
-                                                tagPrefix = "search-failed-dot",
-                                                outerSize = style.iconSizes.row,
-                                            )
-                                        }
-                                        item.cascadeId in retryingCascadeIds -> {
-                                            PocketIonBrandRingSpinner(
-                                                size = style.iconSizes.row,
-                                                tint = colors.slotAmber,
-                                                animated = !coordinator.isVerificationMode,
-                                            )
-                                        }
-                                        item.status == CortexStepStatus.WAITING || item.status == CortexStepStatus.BLOCKED -> {
-                                            StatusDot(color = colors.slotAmber, size = style.metrics.statusDotSize, glow = false)
-                                        }
-                                        item.isBackgroundWorking -> {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Terminal,
-                                                contentDescription = tr("Background task running", "后台任务运行中"),
-                                                tint = colors.inkSecondary,
-                                                modifier = Modifier.size(style.iconSizes.row),
-                                            )
-                                        }
-                                        item.status == CortexStepStatus.IN_PROGRESS ||
-                                            item.status == CortexStepStatus.PENDING ||
-                                            item.hasRunningSubagents -> {
-                                            PocketIonBrandRingSpinner(
-                                                size = style.iconSizes.row,
-                                                animated = !coordinator.isVerificationMode,
-                                            )
-                                        }
-                                        item.isUnread -> {
-                                            StatusDot(color = colors.slotEmerald, size = style.metrics.statusDotSize, glow = false)
-                                        }
-                                        else -> {
-                                            Icon(
-                                                imageVector = if (item.isCloud) Icons.Outlined.Cloud else Icons.Rounded.ChatBubbleOutline,
-                                                contentDescription = null,
-                                                tint = colors.inkSecondary,
-                                                modifier = Modifier.size(style.iconSizes.row),
-                                            )
-                                        }
-                                    }
-                                }
-                            },
                         )
                     }
                 }
@@ -4387,6 +4245,7 @@ private fun GlobalSearchModalSheet(
         }
     }
 }
+
 
 /**
  * UE01B_SIDEBAR_DRAWER (`and-home.png`): Left Material 3 Modal Navigation Drawer overlay
@@ -4416,7 +4275,7 @@ fun AgentsSidebarDrawerOverlay(
     val colors = style.colors
     val scrimColor = style.glass.drawerScrimColor
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(colors.canvasObsidian),
@@ -4439,18 +4298,18 @@ fun AgentsSidebarDrawerOverlay(
                 .clickable(onClick = onDismiss),
         )
 
-        // Left-docked Android 16 Material 3 Navigation Drawer sheet (`r28` topEnd/bottomEnd, `#1B1C1E` surface, zero border)
+        // Left-docked Android 16 Material 3 Navigation Drawer sheet (`r28` topEnd/bottomEnd, `#17181A` surface, zero border)
         Surface(
             modifier = Modifier
                 .fillMaxHeight()
-                .fillMaxWidth(0.84f)
+                .width(sidebarDrawerWidth(maxWidth))
                 .align(Alignment.CenterStart)
                 .testTag("sidebar-drawer"),
             shape = RoundedCornerShape(
                 topEnd = style.radii.xxl28,
                 bottomEnd = style.radii.xxl28,
             ),
-            color = colors.surfaceElevated,
+            color = colors.surfaceSubtleBox,
             tonalElevation = 0.dp,
             shadowElevation = 0.dp,
         ) {
@@ -4473,6 +4332,9 @@ fun AgentsSidebarDrawerOverlay(
         }
     }
 }
+
+/** The drawer as drawn on a 412dp screen, and never more than 84% of a narrower one. */
+internal fun sidebarDrawerWidth(available: Dp): Dp = minOf(available * 0.84f, 344.dp)
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -4501,7 +4363,6 @@ fun AgentsSidebarDrawerContent(
     val connectionState by coordinator.connectionState.collectAsStateWithLifecycle()
     val syncState by coordinator.syncState.collectAsStateWithLifecycle()
     val workspaceState by coordinator.workspaceStore.state.collectAsStateWithLifecycle()
-    val settingsState by coordinator.settingsStore.state.collectAsStateWithLifecycle()
     val displayOptions = workspaceState.displayOptions
     val drawerHealth by coordinator.hostSyncHealthFlow.collectAsStateWithLifecycle()
     val hostScope = connectionState.selectedHostScope
@@ -4538,9 +4399,7 @@ fun AgentsSidebarDrawerContent(
     val scope = rememberCoroutineScope()
     var isPullRefreshing by remember { mutableStateOf(false) }
     val pullRefreshState = rememberPullToRefreshState()
-    var renameMenuTarget by remember { mutableStateOf<CascadeSummary?>(null) }
-    var renameMenuDraft by remember { mutableStateOf("") }
-    var deleteMenuTarget by remember { mutableStateOf<CascadeSummary?>(null) }
+    val rowMenu = rememberConversationRowMenuState()
     val isDrawerSyncing = !coordinator.isVerificationMode &&
         connectionState.hasPairedBackend &&
         (connectionState.isConnecting || syncState.isRefreshing || isPullRefreshing)
@@ -4551,7 +4410,7 @@ fun AgentsSidebarDrawerContent(
             isPullRefreshing = true
             try {
                 if (connectionState.isConnected || connectionState.isCloudOnline) {
-                    coordinator.refreshWorkspacesAndSummaries(skipRelayListRefresh = false)
+                    coordinator.refreshWorkspacesAndSummaries(skipRelayListRefresh = false, userInitiated = true)
                 } else {
                     coordinator.reconnectNow()
                 }
@@ -4642,7 +4501,6 @@ fun AgentsSidebarDrawerContent(
     }
 
     val automationsCount = workspaceState.automations.size
-    val rulesSkillsCount = settingsState.customizations.rules.size + settingsState.customizations.skills.size
 
     Column(
         modifier = modifier
@@ -4651,31 +4509,19 @@ fun AgentsSidebarDrawerContent(
             .navigationBarsPadding()
             .padding(top = spacing.s8),
     ) {
-        // Board 028 Top Brand Header (`32×32 r9` brand tile + `"PocketIon"` + `48dp` Search icon)
+        // UE v5: every icon starts at 28, every name at 64, everything on the right ends 28 from the drawer's edge.
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(spacing.androidRowSingleLineHeight)
-                .padding(start = spacing.s16, end = spacing.s8),
+                .padding(start = spacing.s28, end = spacing.s16),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(spacing.s10),
+            horizontalArrangement = Arrangement.spacedBy(spacing.s12),
         ) {
-            Surface(
-                modifier = Modifier.size(spacing.s32),
-                shape = RoundedCornerShape(radii.chip),
-                color = colors.surfacePopover,
-                border = BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    PocketIonBrandMark(
-                        size = style.iconSizes.row,
-                        tint = colors.inkReading,
-                    )
-                }
-            }
+            PocketIonBrandTile(size = UeSpec.Tile.SIDEBAR.dp, cornerRadius = radii.chip)
             Text(
                 text = "PocketIon",
-                style = style.typography.titleLarge,
+                style = style.typography.titleLarge.copy(fontWeight = FontWeight.Medium),
                 color = colors.inkReading,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -4683,57 +4529,25 @@ fun AgentsSidebarDrawerContent(
             )
             if (onOpenSearch != null) {
                 PocketIonTopBarIconButton(
-                    icon = Icons.Rounded.Search,
+                    icon = LineGlyphs.Search,
                     contentDescription = tr("Search conversations", "搜索会话"),
                     onClick = onOpenSearch,
                     tint = colors.inkReading,
-                    iconSize = style.iconSizes.composer,
+                    iconSize = style.iconSizes.androidBar,
                     modifier = Modifier.testTag("drawer-btn-search"),
                 )
             }
         }
 
-        Spacer(modifier = Modifier.height(spacing.s8))
-
-        // Board 028 M3 Extended FAB pill: `New conversation` (`56dp`, `r16`, `surfacePopover`)
-        Surface(
-            onClick = { onNewConversation("") },
-            shape = RoundedCornerShape(radii.fab),
-            color = colors.surfacePopover,
-            tonalElevation = 0.dp,
-            shadowElevation = 0.dp,
-            modifier = Modifier
-                .padding(horizontal = spacing.s12)
-                .defaultMinSize(minHeight = style.metrics.buttonMediumHeight)
-                .testTag("btn-new-conversation"),
-        ) {
-            Row(
-                modifier = Modifier
-                    .height(style.metrics.buttonMediumHeight)
-                    .padding(horizontal = spacing.s20),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(spacing.s12),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Edit,
-                    contentDescription = null,
-                    tint = colors.inkReading,
-                    modifier = Modifier.size(style.iconSizes.toolbar),
-                )
-                Text(
-                    text = tr("New conversation", "新建会话"),
-                    style = style.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = colors.inkReading,
-                    maxLines = 1,
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(spacing.s8))
-
-        // Board 028 Top nav shortcuts: Automations (Violet) & Rules & skills (Cyan)
         DrawerNavItem(
-            icon = Icons.Rounded.Schedule,
+            icon = Icons.Rounded.Edit,
+            iconTint = colors.slotNeutral,
+            label = tr("New conversation", "新建会话"),
+            onClick = { onNewConversation("") },
+            modifier = Modifier.testTag("btn-new-conversation"),
+        )
+        DrawerNavItem(
+            icon = SolidGlyphs.Clock,
             iconTint = colors.slotViolet,
             label = tr("Automations", "自动化"),
             trailingCount = automationsCount.takeIf { it > 0 },
@@ -4741,21 +4555,21 @@ fun AgentsSidebarDrawerContent(
             modifier = Modifier.testTag("drawer-automations"),
         )
         DrawerNavItem(
-            icon = Icons.Rounded.Extension,
+            icon = SolidGlyphs.Puzzle,
             iconTint = colors.slotCyan,
-            label = tr("Rules & skills", "规则与技能"),
-            trailingCount = rulesSkillsCount.takeIf { it > 0 },
+            label = tr("Plugins", "插件"),
             onClick = onOpenCustomizations,
             modifier = Modifier.testTag("drawer-customizations"),
         )
 
-        Spacer(modifier = Modifier.height(spacing.s6))
+        HorizontalDivider(
+            modifier = Modifier.padding(horizontal = spacing.s28, vertical = spacing.s8),
+            color = colors.subtleDivider,
+        )
 
         // Scrollable Pinned & Projects list — memoized so drawer open/close state transitions
         // never recompute project grouping on the settle-animation frame.
         val clipboardManager = LocalClipboardManager.current
-        val isChineseLang = LocalAppLanguage.current.isChinese
-        var expandedMenuCascadeId by remember { mutableStateOf<String?>(null) }
         val groupBy = displayOptions.groupBy
         fun computeDrawerSections(): SidebarDrawerSections {
             return if (groupBy == DisplayGroupBy.NONE) {
@@ -5037,7 +4851,6 @@ fun AgentsSidebarDrawerContent(
                 project: ProjectWorkspace,
                 projectItems: List<CascadeSummary>,
                 nestedUnderRuntime: Boolean,
-                isLastProjectInSection: Boolean,
                 isPinnedGroup: Boolean,
             ) {
                 val isCollapsed = project.id in workspaceState.collapsedProjectIds
@@ -5055,17 +4868,14 @@ fun AgentsSidebarDrawerContent(
                     statusCounts = statusCounts,
                     isCollapsed = isCollapsed,
                     nestedUnderRuntime = nestedUnderRuntime,
-                    isLastProjectInSection = isLastProjectInSection,
                     isPinnedGroup = isPinnedGroup,
                     showHostDisambiguation = showHostDisambiguation,
                 )
                 if (!isCollapsed && projectItems.isNotEmpty()) {
-                    projectItems.forEachIndexed { index, summary ->
+                    projectItems.forEach { summary ->
                         entries += DrawerListEntry.ProjectConversation(
                             project = project,
                             summary = summary,
-                            nestedUnderRuntime = nestedUnderRuntime,
-                            isLastRowInSection = isLastProjectInSection && index == projectItems.lastIndex,
                             isPinnedGroup = isPinnedGroup,
                         )
                     }
@@ -5096,12 +4906,10 @@ fun AgentsSidebarDrawerContent(
                             project = project,
                             projectItems = projectItems,
                             nestedUnderRuntime = false,
-                            isLastProjectInSection = false,
                             isPinnedGroup = true,
                         )
                     }
                 }
-                entries += DrawerListEntry.SectionSpacer(key = "spacer-before-projects", heightDp = 8)
                 if (!isPinnedCollapsed) {
                     stickySectionRanges += DrawerStickySectionRange(
                         kind = DrawerStickySectionKind.PINNED,
@@ -5121,7 +4929,6 @@ fun AgentsSidebarDrawerContent(
                             project = project,
                             projectItems = projectItems,
                             nestedUnderRuntime = false,
-                            isLastProjectInSection = false,
                             isPinnedGroup = false,
                         )
                     }
@@ -5137,12 +4944,11 @@ fun AgentsSidebarDrawerContent(
                             testTag = deviceSection.testTag,
                             isFirstSection = sectionIndex == 0,
                         )
-                        deviceSection.projectGroups.forEachIndexed { projectIndex, (project, projectItems) ->
+                        deviceSection.projectGroups.forEach { (project, projectItems) ->
                             appendProjectGroupEntries(
                                 project = project,
                                 projectItems = projectItems,
                                 nestedUnderRuntime = true,
-                                isLastProjectInSection = projectIndex == deviceSection.projectGroups.lastIndex,
                                 isPinnedGroup = false,
                             )
                         }
@@ -5232,6 +5038,21 @@ fun AgentsSidebarDrawerContent(
                 unpinnedGroups.isNotEmpty() || recentsItems.isNotEmpty()
             }
 
+        // Outside the list, whose item indexes drive the sticky headers.
+        if (!coordinator.isVerificationMode &&
+            syncState.isListMissing(
+                scope = hostScope,
+                scopeState = connectionState.displaySyncState(hostScope, drawerHealth, coordinator.isVerificationMode),
+                connection = connectionState,
+            )
+        ) {
+            MissingConversationListNotice(
+                isReloading = syncState.isReloadingLists(hostScope),
+                onRetry = { scope.launch { coordinator.reloadMissingConversationList(hostScope) } },
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            )
+        }
+
         PullToRefreshBox(
             isRefreshing = isPullRefreshing,
             onRefresh = ::triggerDrawerPullRefresh,
@@ -5290,49 +5111,13 @@ fun AgentsSidebarDrawerContent(
                                 isSelected = entry.summary.cascadeId == activeHighlightCascadeId,
                                 hasFailedSend = entry.summary.cascadeId in failedCascadeIds,
                                 isRetryingSend = entry.summary.cascadeId in retryingCascadeIds,
-                                indentLevel = 0,
                                 displayTitle = coordinator.displayTitleForSummary(entry.summary),
                                 animated = !coordinator.isVerificationMode,
                                 onClick = { onOpenConversation(entry.summary.cascadeId) },
-                                isMenuExpanded = expandedMenuCascadeId == entry.summary.cascadeId,
-                                onLongClick = { expandedMenuCascadeId = entry.summary.cascadeId },
+                                isMenuExpanded = rowMenu.isOpen(entry.key),
+                                onLongClick = { rowMenu.open(entry.key) },
                                 menuContent = {
-                                    val rowGroups = remember(
-                                        entry.summary,
-                                        connectionState.activeHost,
-                                    ) {
-                                        ConversationMenuModel.build(
-                                            surface = ConversationMenuSurface.LIST,
-                                            conversation = entry.summary,
-                                            host = connectionState.activeHost,
-                                            isRunningOverride = entry.summary.isEffectivelyRunning,
-                                        )
-                                    }
-                                    ConversationMenuDropdown(
-                                        expanded = expandedMenuCascadeId == entry.summary.cascadeId,
-                                        groups = rowGroups,
-                                        isChinese = isChineseLang,
-                                        onDismissRequest = { expandedMenuCascadeId = null },
-                                        menuTestTag = "home-row-context-menu",
-                                        onStop = { coordinator.stopConversation(entry.summary.cascadeId) },
-                                        onPinToggle = { coordinator.toggleConversationPinned(entry.summary.cascadeId) },
-                                        onUnreadToggle = { coordinator.toggleConversationUnread(entry.summary.cascadeId) },
-                                        onRename = {
-                                            renameMenuDraft = coordinator.displayTitleForSummary(entry.summary)
-                                            renameMenuTarget = entry.summary
-                                        },
-                                        onCopyId = {
-                                            clipboardManager.setText(AnnotatedString(entry.summary.cascadeId))
-                                            coordinator.notifyConversationIdCopied(entry.summary.cascadeId)
-                                        },
-                                        onArchiveToggle = {
-                                            coordinator.setConversationArchived(
-                                                entry.summary.cascadeId,
-                                                isArchived = !entry.summary.isArchived,
-                                            )
-                                        },
-                                        onDelete = { deleteMenuTarget = entry.summary },
-                                    )
+                                    ConversationRowMenu(coordinator, rowMenu, entry.key, entry.summary, DrawerRowMenuOffset)
                                 },
                             )
                         }
@@ -5362,10 +5147,10 @@ fun AgentsSidebarDrawerContent(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(
-                                        start = 20.dp,
-                                        end = 12.dp,
-                                        top = if (entry.isFirstSection) 6.dp else 12.dp,
-                                        bottom = 3.dp,
+                                        start = spacing.s28,
+                                        end = spacing.s28,
+                                        top = if (entry.isFirstSection) spacing.s6 else spacing.s12,
+                                        bottom = spacing.s4,
                                     ),
                             ) {
                                 Row(
@@ -5376,22 +5161,15 @@ fun AgentsSidebarDrawerContent(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
                                     Icon(
-                                        imageVector = if (entry.isCloud) Icons.Rounded.Cloud else Icons.Rounded.Computer,
+                                        imageVector = if (entry.isCloud) SolidGlyphs.Cloud else SolidGlyphs.Laptop,
                                         contentDescription = null,
                                         tint = headerIconTint,
-                                        modifier = Modifier.size(14.dp),
+                                        modifier = Modifier.size(style.iconSizes.row),
                                     )
                                     Text(
                                         text = entry.title,
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                        ),
-                                        color = if (entry.isCloud) {
-                                            colors.accentPeriwinkle.copy(alpha = 0.92f)
-                                        } else {
-                                            colors.inkSecondary
-                                        },
+                                        style = style.typography.titleSmall,
+                                        color = colors.inkSecondary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f, fill = false),
@@ -5399,11 +5177,8 @@ fun AgentsSidebarDrawerContent(
                                     if (status != HostBusinessSyncState.FRESH) {
                                         Text(
                                             text = status.hostStatusText(lang),
-                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.Medium,
-                                            ),
-                                            color = headerIconTint,
+                                            style = style.typography.bodyMedium,
+                                            color = status.hostStatusSlot(entry.isCloud).textColor(colors),
                                         )
                                     }
                                 }
@@ -5417,7 +5192,6 @@ fun AgentsSidebarDrawerContent(
                                 statusCounts = entry.statusCounts,
                                 isCollapsed = entry.isCollapsed,
                                 nestedUnderRuntime = entry.nestedUnderRuntime,
-                                isLastProjectInSection = entry.isLastProjectInSection,
                                 isPinnedGroup = entry.isPinnedGroup,
                                 showHostDisambiguation = entry.showHostDisambiguation,
                                 isSticky = false,
@@ -5438,72 +5212,20 @@ fun AgentsSidebarDrawerContent(
                         }
 
                         is DrawerListEntry.ProjectConversation -> {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .then(
-                                        if (entry.nestedUnderRuntime) {
-                                            Modifier.runtimeTreeGuide(
-                                                lineColor = colors.cardBorder,
-                                                xOffset = 27.dp,
-                                                isLastInGroup = entry.isLastRowInSection,
-                                            )
-                                        } else {
-                                            Modifier
-                                        },
-                                    ),
-                            ) {
-                                DrawerConversationRow(
-                                    summary = entry.summary,
-                                    isSelected = entry.summary.cascadeId == activeHighlightCascadeId,
-                                    hasFailedSend = entry.summary.cascadeId in failedCascadeIds,
-                                    isRetryingSend = entry.summary.cascadeId in retryingCascadeIds,
-                                    indentLevel = if (entry.nestedUnderRuntime) 2 else 1,
-                                    displayTitle = coordinator.displayTitleForSummary(entry.summary),
-                                    animated = !coordinator.isVerificationMode,
-                                    onClick = { onOpenConversation(entry.summary.cascadeId) },
-                                    isMenuExpanded = expandedMenuCascadeId == entry.summary.cascadeId,
-                                onLongClick = { expandedMenuCascadeId = entry.summary.cascadeId },
+                            DrawerConversationRow(
+                                summary = entry.summary,
+                                isSelected = entry.summary.cascadeId == activeHighlightCascadeId,
+                                hasFailedSend = entry.summary.cascadeId in failedCascadeIds,
+                                isRetryingSend = entry.summary.cascadeId in retryingCascadeIds,
+                                displayTitle = coordinator.displayTitleForSummary(entry.summary),
+                                animated = !coordinator.isVerificationMode,
+                                onClick = { onOpenConversation(entry.summary.cascadeId) },
+                                isMenuExpanded = rowMenu.isOpen(entry.key),
+                                onLongClick = { rowMenu.open(entry.key) },
                                 menuContent = {
-                                    val rowGroups = remember(
-                                        entry.summary,
-                                        connectionState.activeHost,
-                                    ) {
-                                        ConversationMenuModel.build(
-                                            surface = ConversationMenuSurface.LIST,
-                                            conversation = entry.summary,
-                                            host = connectionState.activeHost,
-                                            isRunningOverride = entry.summary.isEffectivelyRunning,
-                                        )
-                                    }
-                                    ConversationMenuDropdown(
-                                        expanded = expandedMenuCascadeId == entry.summary.cascadeId,
-                                        groups = rowGroups,
-                                        isChinese = isChineseLang,
-                                        onDismissRequest = { expandedMenuCascadeId = null },
-                                        menuTestTag = "home-row-context-menu",
-                                        onStop = { coordinator.stopConversation(entry.summary.cascadeId) },
-                                        onPinToggle = { coordinator.toggleConversationPinned(entry.summary.cascadeId) },
-                                        onUnreadToggle = { coordinator.toggleConversationUnread(entry.summary.cascadeId) },
-                                        onRename = {
-                                            renameMenuDraft = coordinator.displayTitleForSummary(entry.summary)
-                                            renameMenuTarget = entry.summary
-                                        },
-                                        onCopyId = {
-                                            clipboardManager.setText(AnnotatedString(entry.summary.cascadeId))
-                                            coordinator.notifyConversationIdCopied(entry.summary.cascadeId)
-                                        },
-                                        onArchiveToggle = {
-                                            coordinator.setConversationArchived(
-                                                entry.summary.cascadeId,
-                                                isArchived = !entry.summary.isArchived,
-                                            )
-                                        },
-                                        onDelete = { deleteMenuTarget = entry.summary },
-                                    )
+                                    ConversationRowMenu(coordinator, rowMenu, entry.key, entry.summary, DrawerRowMenuOffset)
                                 },
-                                )
-                            }
+                            )
                         }
 
                         is DrawerListEntry.FlatConversation -> {
@@ -5512,49 +5234,13 @@ fun AgentsSidebarDrawerContent(
                                 isSelected = entry.summary.cascadeId == activeHighlightCascadeId,
                                 hasFailedSend = entry.summary.cascadeId in failedCascadeIds,
                                 isRetryingSend = entry.summary.cascadeId in retryingCascadeIds,
-                                indentLevel = 0,
                                 displayTitle = coordinator.displayTitleForSummary(entry.summary),
                                 animated = !coordinator.isVerificationMode,
                                 onClick = { onOpenConversation(entry.summary.cascadeId) },
-                                isMenuExpanded = expandedMenuCascadeId == entry.summary.cascadeId,
-                                onLongClick = { expandedMenuCascadeId = entry.summary.cascadeId },
+                                isMenuExpanded = rowMenu.isOpen(entry.key),
+                                onLongClick = { rowMenu.open(entry.key) },
                                 menuContent = {
-                                    val rowGroups = remember(
-                                        entry.summary,
-                                        connectionState.activeHost,
-                                    ) {
-                                        ConversationMenuModel.build(
-                                            surface = ConversationMenuSurface.LIST,
-                                            conversation = entry.summary,
-                                            host = connectionState.activeHost,
-                                            isRunningOverride = entry.summary.isEffectivelyRunning,
-                                        )
-                                    }
-                                    ConversationMenuDropdown(
-                                        expanded = expandedMenuCascadeId == entry.summary.cascadeId,
-                                        groups = rowGroups,
-                                        isChinese = isChineseLang,
-                                        onDismissRequest = { expandedMenuCascadeId = null },
-                                        menuTestTag = "home-row-context-menu",
-                                        onStop = { coordinator.stopConversation(entry.summary.cascadeId) },
-                                        onPinToggle = { coordinator.toggleConversationPinned(entry.summary.cascadeId) },
-                                        onUnreadToggle = { coordinator.toggleConversationUnread(entry.summary.cascadeId) },
-                                        onRename = {
-                                            renameMenuDraft = coordinator.displayTitleForSummary(entry.summary)
-                                            renameMenuTarget = entry.summary
-                                        },
-                                        onCopyId = {
-                                            clipboardManager.setText(AnnotatedString(entry.summary.cascadeId))
-                                            coordinator.notifyConversationIdCopied(entry.summary.cascadeId)
-                                        },
-                                        onArchiveToggle = {
-                                            coordinator.setConversationArchived(
-                                                entry.summary.cascadeId,
-                                                isArchived = !entry.summary.isArchived,
-                                            )
-                                        },
-                                        onDelete = { deleteMenuTarget = entry.summary },
-                                    )
+                                    ConversationRowMenu(coordinator, rowMenu, entry.key, entry.summary, DrawerRowMenuOffset)
                                 },
                             )
                         }
@@ -5583,49 +5269,13 @@ fun AgentsSidebarDrawerContent(
                                 isSelected = entry.summary.cascadeId == activeHighlightCascadeId,
                                 hasFailedSend = entry.summary.cascadeId in failedCascadeIds,
                                 isRetryingSend = entry.summary.cascadeId in retryingCascadeIds,
-                                indented = false,
                                 displayTitle = coordinator.displayTitleForSummary(entry.summary),
                                 animated = !coordinator.isVerificationMode,
                                 onClick = { onOpenConversation(entry.summary.cascadeId) },
-                                isMenuExpanded = expandedMenuCascadeId == entry.summary.cascadeId,
-                                onLongClick = { expandedMenuCascadeId = entry.summary.cascadeId },
+                                isMenuExpanded = rowMenu.isOpen(entry.key),
+                                onLongClick = { rowMenu.open(entry.key) },
                                 menuContent = {
-                                    val rowGroups = remember(
-                                        entry.summary,
-                                        connectionState.activeHost,
-                                    ) {
-                                        ConversationMenuModel.build(
-                                            surface = ConversationMenuSurface.LIST,
-                                            conversation = entry.summary,
-                                            host = connectionState.activeHost,
-                                            isRunningOverride = entry.summary.isEffectivelyRunning,
-                                        )
-                                    }
-                                    ConversationMenuDropdown(
-                                        expanded = expandedMenuCascadeId == entry.summary.cascadeId,
-                                        groups = rowGroups,
-                                        isChinese = isChineseLang,
-                                        onDismissRequest = { expandedMenuCascadeId = null },
-                                        menuTestTag = "home-row-context-menu",
-                                        onStop = { coordinator.stopConversation(entry.summary.cascadeId) },
-                                        onPinToggle = { coordinator.toggleConversationPinned(entry.summary.cascadeId) },
-                                        onUnreadToggle = { coordinator.toggleConversationUnread(entry.summary.cascadeId) },
-                                        onRename = {
-                                            renameMenuDraft = coordinator.displayTitleForSummary(entry.summary)
-                                            renameMenuTarget = entry.summary
-                                        },
-                                        onCopyId = {
-                                            clipboardManager.setText(AnnotatedString(entry.summary.cascadeId))
-                                            coordinator.notifyConversationIdCopied(entry.summary.cascadeId)
-                                        },
-                                        onArchiveToggle = {
-                                            coordinator.setConversationArchived(
-                                                entry.summary.cascadeId,
-                                                isArchived = !entry.summary.isArchived,
-                                            )
-                                        },
-                                        onDelete = { deleteMenuTarget = entry.summary },
-                                    )
+                                    ConversationRowMenu(coordinator, rowMenu, entry.key, entry.summary, DrawerRowMenuOffset)
                                 },
                             )
                         }
@@ -5725,122 +5375,75 @@ fun AgentsSidebarDrawerContent(
             )
         }
 
-        // Board 028 Bottom Host Identity & Settings Footer (`56dp`, status dot + 2-line host + 48dp Settings gear)
-        HorizontalDivider(
-            modifier = Modifier.padding(horizontal = spacing.s16),
-            color = colors.subtleDivider,
-        )
+        // UE v5 footer: Settings on the same two lines, and the computer said once as plain text.
+        HorizontalDivider(color = colors.subtleDivider)
         val drawerState = connectionState.displaySyncState(hostScope, drawerHealth, coordinator.isVerificationMode)
         val drawerCloud = hostScope == AgentsHostFilterScope.AntigravityCloud ||
-            (hostScope == AgentsHostFilterScope.AllHosts && connectionState.isCloudOnlyOnline)
+            (hostScope == AgentsHostFilterScope.AllHosts && connectionState.isCloudOnlyOnline &&
+                drawerState != HostBusinessSyncState.RECONNECTING)
         val drawerHostTitle = when (hostScope) {
             AgentsHostFilterScope.AntigravityCloud -> tr("Cloud", "云端")
             is AgentsHostFilterScope.LocalHost -> hostScope.name.ifBlank { tr("Desktop", "桌面设备") }
             AgentsHostFilterScope.AllHosts -> if (drawerCloud) tr("Cloud Only", "仅云端") else tr("All Hosts", "全部主机")
         }
-        val drawerHostStatusText = when {
+        // Online is the normal case and needs no word; anything else is said next to the name.
+        val drawerHostProblem = when {
             !connectionState.isDeviceNetworkReachable -> tr("No Network", "无网络")
             drawerState != HostBusinessSyncState.FRESH -> drawerState.hostStatusText(lang)
-            drawerCloud -> tr("Online · Cloud", "在线 · 云端")
-            else -> tr("Online · Desktop", "在线 · 桌面设备")
+            else -> null
         }
+        val drawerHostSlot = drawerState.hostStatusSlot(drawerCloud)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .defaultMinSize(minHeight = spacing.androidRowSingleLineHeight)
+                .height(DrawerFooterHeight)
                 .clickable(onClick = onOpenSettings)
-                .padding(start = spacing.s20, end = spacing.s8, top = spacing.s6, bottom = spacing.s6)
+                .padding(horizontal = spacing.s28)
                 .testTag("drawer-settings"),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(spacing.s12),
         ) {
-            StatusDot(
-                color = drawerState.hostStatusSlot(drawerCloud).fillColor(colors),
-                size = style.metrics.statusDotSize,
-                glow = false,
-            )
-            Column(
+            DrawerLeadingGlyph(icon = SolidGlyphs.Gear, tint = colors.inkReading)
+            Text(
+                text = tr("Settings", "设置"),
+                style = style.typography.titleMedium,
+                color = colors.inkReading,
+                maxLines = 1,
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(spacing.s2),
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(spacing.s6, Alignment.End),
+                modifier = Modifier
+                    .weight(DRAWER_FOOTER_HOST_WEIGHT)
+                    .testTag("drawer-host"),
             ) {
-                Text(
-                    text = drawerHostTitle,
-                    style = style.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
-                    color = colors.inkReading,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                StatusDot(
+                    color = drawerHostSlot.fillColor(colors),
+                    size = style.metrics.statusDotSize,
+                    glow = false,
                 )
                 Text(
-                    text = drawerHostStatusText,
-                    style = style.typography.bodySmall,
+                    text = drawerHostTitle,
+                    style = style.typography.bodyMedium,
                     color = colors.inkSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
                 )
+                if (drawerHostProblem != null) {
+                    Text(
+                        text = drawerHostProblem,
+                        style = style.typography.bodyMedium,
+                        color = drawerHostSlot.textColor(colors),
+                        maxLines = 1,
+                    )
+                }
             }
-            PocketIonTopBarIconButton(
-                icon = Icons.Rounded.Settings,
-                contentDescription = tr("Settings", "设置"),
-                onClick = onOpenSettings,
-                tint = colors.inkSecondary,
-                iconSize = style.iconSizes.composer,
-            )
         }
     }
 
-    renameMenuTarget?.let { target ->
-        val trimmed = renameMenuDraft.trim()
-        PocketIonModalDialog(
-            title = tr("Rename conversation", "重命名会话"),
-            onDismiss = { renameMenuTarget = null },
-            dialogTestTag = "dialog-home-rename-conversation",
-            actions = {
-                PocketIonTextActionButton(
-                    text = tr("Cancel", "取消"),
-                    onClick = { renameMenuTarget = null },
-                )
-                PocketIonPrimaryButton(
-                    text = tr("Save", "保存"),
-                    enabled = trimmed.isNotEmpty(),
-                    size = PocketIonButtonSize.SMALL_40,
-                    onClick = {
-                        coordinator.renameConversation(target.cascadeId, trimmed)
-                        renameMenuTarget = null
-                    },
-                    modifier = Modifier.testTag("rename-dialog-save"),
-                )
-            },
-        ) {
-            OutlinedTextField(
-                value = renameMenuDraft,
-                onValueChange = { renameMenuDraft = it },
-                singleLine = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("rename-dialog-input"),
-            )
-        }
-    }
-
-    deleteMenuTarget?.let { target ->
-        PocketIonConfirmDialog(
-            title = tr("Delete conversation?", "删除此会话？"),
-            message = tr(
-                "This conversation will be permanently deleted.",
-                "此会话将被永久删除，无法恢复。",
-            ),
-            confirmText = tr("Delete", "删除"),
-            cancelText = tr("Cancel", "取消"),
-            isDestructive = true,
-            onDismiss = { deleteMenuTarget = null },
-            onConfirm = {
-                coordinator.deleteConversation(target.cascadeId)
-                deleteMenuTarget = null
-            },
-            dialogTestTag = "dialog-home-delete-conversation",
-            confirmTestTag = "delete-dialog-confirm",
-        )
-    }
+    ConversationRowMenuDialogs(coordinator, rowMenu)
 }
 
 private data class DrawerDeviceSection(
@@ -5898,6 +5501,99 @@ private object SidebarDrawerProjectionCache {
     }
 }
 
+private val DrawerSectionRowHeight = 40.dp
+private val DrawerFooterHeight = 64.dp
+
+/** Where every project and conversation name starts, from the drawer's edge. */
+private val DrawerNameStart = 64.dp
+
+/** A row's menu starts under its name and covers the row's lower edge, so it is clear which row it belongs to. */
+private val DrawerRowMenuOffset = DpOffset(x = DrawerNameStart, y = (-8).dp)
+private const val DRAWER_FOOTER_HOST_WEIGHT = 1.8f
+
+/** Fills a 24dp slot at the drawer's 28dp line, so the words after it all start at 64. */
+@Composable
+private fun DrawerLeadingGlyph(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    tint: Color,
+    modifier: Modifier = Modifier,
+) {
+    val style = LocalPocketIonStyle.current
+    Box(modifier = Modifier.width(style.spacing.s24), contentAlignment = Alignment.Center) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = tint,
+            modifier = modifier.size(style.iconSizes.composer),
+        )
+    }
+}
+
+/** One button on the drawer's right side: 48dp to touch, with the drawn glyph centred in it. */
+@Composable
+private fun DrawerTrailingButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    contentDescription: String,
+    glyphSize: Dp,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val style = LocalPocketIonStyle.current
+    IconButton(
+        onClick = onClick,
+        modifier = modifier.size(width = style.metrics.minTouchTarget, height = DrawerSectionRowHeight),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = style.colors.inkSecondary,
+            modifier = Modifier.size(glyphSize),
+        )
+    }
+}
+
+/**
+ * Expand / collapse on the right side. The chevron is narrower than its box, so [DrawerEnd.Disclosure] pulls the button
+ * out until the drawn stroke, not the box, ends 28dp from the drawer's edge.
+ */
+@Composable
+private fun DrawerDisclosureButton(
+    label: String,
+    isCollapsed: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    DrawerTrailingButton(
+        icon = if (isCollapsed) LineGlyphs.ChevronRight else LineGlyphs.ChevronDown,
+        contentDescription = if (isCollapsed) tr("Expand $label", "展开 $label") else tr("Collapse $label", "收起 $label"),
+        glyphSize = LocalPocketIonStyle.current.iconSizes.row,
+        onClick = onClick,
+        modifier = modifier,
+    )
+}
+
+/** End padding that puts a trailing glyph's own edge on the 28dp line (its button is 48 wide and centred on it). */
+private object DrawerEnd {
+    val Disclosure = 7.dp
+    val NewProject = 13.dp
+    val AddConversation = 10.dp
+
+    /** Buttons are 48 wide on a 41-43dp pitch, as on the board: neighbours share a few empty dp between their glyphs. */
+    val Overlap = (-6).dp
+}
+
+/** `Pinned` or `ledger-svc`, and the count as plain text once the group is closed. */
+@Composable
+private fun DrawerCollapsedCount(count: Int, style: TextStyle, tag: String) {
+    Text(
+        text = " · $count",
+        style = style,
+        color = LocalPocketIonStyle.current.colors.inkSecondary,
+        maxLines = 1,
+        modifier = Modifier.testTag(tag),
+    )
+}
+
 @Composable
 private fun DrawerNavItem(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
@@ -5914,22 +5610,17 @@ private fun DrawerNavItem(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = spacing.s12)
-            .defaultMinSize(minHeight = spacing.androidRowSingleLineHeight)
+            .height(spacing.androidRowSingleLineHeight)
             .clip(RoundedCornerShape(style.radii.xxl28))
             .clickable(onClick = onClick)
-            .padding(horizontal = spacing.s16, vertical = spacing.s12),
+            .padding(horizontal = spacing.s16),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(spacing.s14),
+        horizontalArrangement = Arrangement.spacedBy(spacing.s12),
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = iconTint,
-            modifier = Modifier.size(style.iconSizes.composer),
-        )
+        DrawerLeadingGlyph(icon = icon, tint = iconTint)
         Text(
             text = label,
-            style = style.typography.rowTitle.copy(fontWeight = FontWeight.Medium),
+            style = style.typography.titleMedium,
             color = colors.inkReading,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -5938,28 +5629,12 @@ private fun DrawerNavItem(
         if (trailingCount != null) {
             Text(
                 text = "$trailingCount",
-                style = style.typography.labelMedium,
+                style = style.typography.bodyMedium,
                 color = colors.inkSecondary,
                 maxLines = 1,
             )
         }
     }
-}
-
-private fun Modifier.runtimeTreeGuide(
-    lineColor: Color,
-    xOffset: Dp = 27.dp,
-    isLastInGroup: Boolean = false,
-): Modifier = drawBehind {
-    val x = xOffset.toPx()
-    val strokeWidth = 1.dp.toPx()
-    val endY = if (isLastInGroup) (size.height - 6.dp.toPx()).coerceAtLeast(0f) else size.height
-    drawLine(
-        color = lineColor,
-        start = Offset(x, 0f),
-        end = Offset(x, endY),
-        strokeWidth = strokeWidth,
-    )
 }
 
 private sealed interface DrawerListEntry {
@@ -6000,7 +5675,6 @@ private sealed interface DrawerListEntry {
         val statusCounts: SidebarTaskStatusCounts = SidebarTaskStatusCounts.EMPTY,
         val isCollapsed: Boolean,
         val nestedUnderRuntime: Boolean,
-        val isLastProjectInSection: Boolean,
         val isPinnedGroup: Boolean,
         val showHostDisambiguation: Boolean = false,
     ) : DrawerListEntry {
@@ -6010,8 +5684,6 @@ private sealed interface DrawerListEntry {
     data class ProjectConversation(
         val project: ProjectWorkspace,
         val summary: CascadeSummary,
-        val nestedUnderRuntime: Boolean,
-        val isLastRowInSection: Boolean,
         val isPinnedGroup: Boolean,
     ) : DrawerListEntry {
         override val key: String = (if (isPinnedGroup) "pinned-proj-" else "proj-") + "${project.id}-${summary.cascadeId}"
@@ -6176,54 +5848,34 @@ private fun DrawerPinnedSectionHeader(
             onCollapseFromSticky?.invoke()
         }
     }
+    val style = LocalPocketIonStyle.current
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .height(DrawerSectionRowHeight)
             .clickable(onClick = togglePinned)
-            .padding(start = 20.dp, end = 12.dp, top = 8.dp, bottom = 4.dp)
+            .padding(start = style.spacing.s28, end = DrawerEnd.Disclosure)
             .semantics {
                 stateDescription = if (isCollapsed) "collapsed" else "expanded"
             }
             .testTag(if (isSticky) "sticky-section-pinned" else "sidebar-section-pinned"),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Row(
-            modifier = Modifier
-                .weight(1f)
-                .heightIn(min = 34.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
+        Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text = pinnedLabel,
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.Medium,
-                ),
+                style = style.typography.titleSmall,
                 color = colors.inkSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false),
             )
             if (isCollapsed) {
-                Surface(
-                    shape = RoundedCornerShape(100.dp),
-                    color = colors.surfaceActiveTab,
-                    modifier = Modifier.testTag(
-                        if (isSticky) "sticky-pinned-collapsed-count" else "sidebar-pinned-collapsed-count",
-                    ),
-                ) {
-                    Text(
-                        text = "$entryCount",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Medium,
-                        ),
-                        color = colors.inkMuted,
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                    )
-                }
+                DrawerCollapsedCount(
+                    count = entryCount,
+                    style = style.typography.titleSmall,
+                    tag = if (isSticky) "sticky-pinned-collapsed-count" else "sidebar-pinned-collapsed-count",
+                )
             }
         }
         if (isCollapsed) {
@@ -6232,23 +5884,12 @@ private fun DrawerPinnedSectionHeader(
                 tagPrefix = if (isSticky) "sticky-sidebar-pinned-collapsed" else "sidebar-pinned-collapsed",
             )
         }
-        IconButton(
+        DrawerDisclosureButton(
+            label = pinnedLabel,
+            isCollapsed = isCollapsed,
             onClick = togglePinned,
-            modifier = Modifier
-                .size(34.dp)
-                .testTag(if (isSticky) "sticky-btn-toggle-pinned" else "btn-toggle-pinned"),
-        ) {
-            Icon(
-                imageVector = if (isCollapsed) Icons.Rounded.ChevronRight else Icons.Rounded.KeyboardArrowDown,
-                contentDescription = if (isCollapsed) {
-                    tr("Expand $pinnedLabel", "展开 $pinnedLabel")
-                } else {
-                    tr("Collapse $pinnedLabel", "收起 $pinnedLabel")
-                },
-                tint = colors.inkMuted,
-                modifier = Modifier.size(18.dp),
-            )
-        }
+            modifier = Modifier.testTag(if (isSticky) "sticky-btn-toggle-pinned" else "btn-toggle-pinned"),
+        )
     }
 }
 
@@ -6260,58 +5901,37 @@ private fun DrawerProjectsSectionHeader(
     onOpenNewProject: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val colors = MaterialTheme.antigravityColors
+    val style = LocalPocketIonStyle.current
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(start = 20.dp, end = 12.dp, top = 4.dp, bottom = 4.dp)
+            .height(DrawerSectionRowHeight)
+            .padding(start = style.spacing.s28, end = DrawerEnd.NewProject)
             .testTag(if (isSticky) "sticky-section-projects" else "sidebar-section-projects"),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(DrawerEnd.Overlap),
     ) {
-        Row(
+        Text(
+            text = if (groupBy == DisplayGroupBy.NONE) tr("Conversations", "对话") else tr("Projects", "项目"),
+            style = style.typography.titleSmall,
+            color = style.colors.inkSecondary,
+            maxLines = 1,
             modifier = Modifier.weight(1f),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                text = if (groupBy == DisplayGroupBy.NONE) {
-                    tr("Conversations", "对话")
-                } else {
-                    tr("Projects", "项目")
-                },
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.Medium,
-                ),
-                color = colors.inkSecondary,
-            )
-        }
-        IconButton(
+        )
+        DrawerTrailingButton(
+            icon = LineGlyphs.Filter,
+            contentDescription = tr("Display options", "显示选项"),
+            glyphSize = style.iconSizes.toolbar,
             onClick = onOpenDisplayOptions,
-            modifier = Modifier
-                .size(AntigravityDesignTokens.MinTouchTarget)
-                .testTag(if (isSticky) "sticky-btn-display-options" else "btn-display-options"),
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.FilterList,
-                contentDescription = tr("Display options", "显示选项"),
-                tint = colors.inkSecondary,
-                modifier = Modifier.size(20.dp),
-            )
-        }
-        IconButton(
+            modifier = Modifier.testTag(if (isSticky) "sticky-btn-display-options" else "btn-display-options"),
+        )
+        DrawerTrailingButton(
+            icon = Icons.Outlined.CreateNewFolder,
+            contentDescription = tr("New project", "新建项目"),
+            glyphSize = style.iconSizes.composer,
             onClick = onOpenNewProject,
-            modifier = Modifier
-                .size(AntigravityDesignTokens.MinTouchTarget)
-                .testTag(if (isSticky) "sticky-btn-create-project" else "btn-create-project"),
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Add,
-                contentDescription = tr("New project", "新建项目"),
-                tint = colors.inkSecondary,
-                modifier = Modifier.size(22.dp),
-            )
-        }
+            modifier = Modifier.testTag(if (isSticky) "sticky-btn-create-project" else "btn-create-project"),
+        )
     }
 }
 
@@ -6328,7 +5948,8 @@ private fun DrawerRecentsSectionHeader(
     onNewConversation: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val colors = MaterialTheme.antigravityColors
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
     var recentsMenuExpanded by remember { mutableStateOf(false) }
     val recentsLabel = tr(AntigravityCloudDetector.NO_PROJECT_DISPLAY_NAME, "最近")
     val toggleRecents: () -> Unit = {
@@ -6345,45 +5966,27 @@ private fun DrawerRecentsSectionHeader(
                     onClick = toggleRecents,
                     onLongClick = { recentsMenuExpanded = true },
                 )
-                .padding(start = 20.dp, end = 12.dp, top = 4.dp, bottom = 4.dp)
+                .height(DrawerSectionRowHeight)
+                .padding(start = style.spacing.s28, end = DrawerEnd.AddConversation)
                 .testTag(if (isSticky) "sticky-section-recents" else "project-header-$recentsGroupId"),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(DrawerEnd.Overlap),
         ) {
-            Row(
-                modifier = Modifier.weight(1f),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
+            Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = recentsLabel,
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.Medium,
-                    ),
+                    style = style.typography.titleSmall,
                     color = colors.inkSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
                 )
                 if (isRecentsCollapsed) {
-                    Surface(
-                        shape = RoundedCornerShape(100.dp),
-                        color = colors.surfaceActiveTab,
-                        modifier = Modifier.testTag(
-                            if (isSticky) "sticky-project-collapsed-count-$recentsGroupId" else "project-collapsed-count-$recentsGroupId",
-                        ),
-                    ) {
-                        Text(
-                            text = "$recentsCount",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Medium,
-                            ),
-                            color = colors.inkMuted,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                        )
-                    }
+                    DrawerCollapsedCount(
+                        count = recentsCount,
+                        style = style.typography.titleSmall,
+                        tag = if (isSticky) "sticky-project-collapsed-count-$recentsGroupId" else "project-collapsed-count-$recentsGroupId",
+                    )
                 }
             }
             if (isRecentsCollapsed) {
@@ -6393,43 +5996,26 @@ private fun DrawerRecentsSectionHeader(
                     tagSuffix = recentsGroupId,
                 )
             }
-            IconButton(
+            DrawerDisclosureButton(
+                label = recentsLabel,
+                isCollapsed = isRecentsCollapsed,
                 onClick = toggleRecents,
-                modifier = Modifier
-                    .size(34.dp)
-                    .testTag(if (isSticky) "sticky-project-toggle-$recentsGroupId" else "project-toggle-$recentsGroupId"),
-            ) {
-                Icon(
-                    imageVector = if (isRecentsCollapsed) Icons.Rounded.ChevronRight else Icons.Rounded.KeyboardArrowDown,
-                    contentDescription = if (isRecentsCollapsed) {
-                        tr("Expand $recentsLabel", "展开 $recentsLabel")
-                    } else {
-                        tr("Collapse $recentsLabel", "收起 $recentsLabel")
-                    },
-                    tint = colors.inkMuted,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-            IconButton(
+                modifier = Modifier.testTag(if (isSticky) "sticky-project-toggle-$recentsGroupId" else "project-toggle-$recentsGroupId"),
+            )
+            DrawerTrailingButton(
+                icon = LineGlyphs.Plus,
+                contentDescription = tr("New conversation", "新建会话"),
+                glyphSize = style.iconSizes.toolbar,
                 onClick = { onNewConversation(recentsTargetProjectId) },
-                modifier = Modifier
-                    .size(34.dp)
-                    .testTag(if (isSticky) "sticky-project-add-$recentsGroupId" else "project-add-$recentsGroupId"),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Add,
-                    contentDescription = tr("New conversation", "新建会话"),
-                    tint = colors.inkLabel,
-                    modifier = Modifier.size(19.dp),
-                )
-            }
+                modifier = Modifier.testTag(if (isSticky) "sticky-project-add-$recentsGroupId" else "project-add-$recentsGroupId"),
+            )
         }
 
         if (recentsMenuExpanded) {
             DropdownMenu(
                 expanded = true,
                 onDismissRequest = { recentsMenuExpanded = false },
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                containerColor = MaterialTheme.antigravityColors.surfaceMenu,
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.testTag(if (isSticky) "sticky-project-context-menu-$recentsGroupId" else "project-context-menu-$recentsGroupId"),
             ) {
@@ -6437,7 +6023,7 @@ private fun DrawerRecentsSectionHeader(
                     text = { Text(tr("New conversation", "新建会话"), color = colors.inkReading) },
                     leadingIcon = {
                         Icon(
-                            imageVector = Icons.Rounded.Add,
+                            imageVector = LineGlyphs.Plus,
                             contentDescription = null,
                             tint = colors.inkSecondary,
                             modifier = Modifier.size(18.dp),
@@ -6542,7 +6128,7 @@ private fun DrawerStickyHeaderOverlay(
                         val pushOffset = stickyState.tier1OffsetYPx + stickyState.tier2OffsetYPx
                         translationY = pushOffset.toFloat()
                     }
-                    .background(colors.surfaceElevated)
+                    .background(colors.surfaceSubtleBox)
                     .pointerInput(Unit) { detectTapGestures { } }
                     .zIndex(0f),
             ) {
@@ -6551,7 +6137,6 @@ private fun DrawerStickyHeaderOverlay(
                     projectItems = projectItems,
                     isCollapsed = false,
                     nestedUnderRuntime = activeProjectRange.nestedUnderRuntime,
-                    isLastProjectInSection = false,
                     isPinnedGroup = activeProjectRange.isPinnedGroup,
                     showHostDisambiguation = project.runtime != ProjectRuntimeTarget.CLOUD &&
                         project.name.trim().lowercase() in duplicateLocalProjectNames,
@@ -6581,7 +6166,7 @@ private fun DrawerStickyHeaderOverlay(
                 .graphicsLayer {
                     translationY = stickyState.tier1OffsetYPx.toFloat()
                 }
-                .background(colors.surfaceElevated)
+                .background(colors.surfaceSubtleBox)
                 .pointerInput(Unit) { detectTapGestures { } }
                 .zIndex(1f),
         ) {
@@ -6656,7 +6241,6 @@ private fun DrawerProjectHeaderRow(
     statusCounts: SidebarTaskStatusCounts = SidebarTaskStatusCounts.EMPTY,
     isCollapsed: Boolean,
     nestedUnderRuntime: Boolean,
-    isLastProjectInSection: Boolean,
     isPinnedGroup: Boolean,
     showHostDisambiguation: Boolean = false,
     isSticky: Boolean,
@@ -6668,43 +6252,19 @@ private fun DrawerProjectHeaderRow(
     onCopyProjectName: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val colors = MaterialTheme.antigravityColors
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
     val isCloudProject = project.runtime == ProjectRuntimeTarget.CLOUD
     val isLocalProject = !isCloudProject
-    val hasVisibleItems = !isCollapsed && projectItems.isNotEmpty()
     val displayProjectName = if (coordinator.isVerificationMode && isCloudProject && !project.name.contains("/")) {
         "acme/${project.name}"
     } else {
         project.name
     }
     var projectMenuExpanded by remember(project.id, isSticky) { mutableStateOf(false) }
-    val leadingIcon = when {
-        nestedUnderRuntime -> Icons.Rounded.Folder
-        isCloudProject -> Icons.Rounded.Cloud
-        else -> Icons.Rounded.Computer
-    }
-    val leadingTint = if (isCloudProject) {
-        colors.accentPeriwinkle.copy(alpha = 0.88f)
-    } else {
-        colors.inkSecondary
-    }
+    val leadingIcon = if (isCloudProject) SolidGlyphs.Cloud else LineGlyphs.Folder
 
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .then(
-                if (nestedUnderRuntime) {
-                    Modifier.runtimeTreeGuide(
-                        lineColor = colors.cardBorder,
-                        xOffset = 27.dp,
-                        isLastInGroup = !isSticky && isLastProjectInSection && !hasVisibleItems,
-                    )
-                } else {
-                    Modifier
-                },
-            )
-            .padding(start = if (nestedUnderRuntime) 38.dp else 20.dp, end = 12.dp),
-    ) {
+    Box(modifier = modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -6721,20 +6281,19 @@ private fun DrawerProjectHeaderRow(
                     },
                     onLongClick = { projectMenuExpanded = true },
                 )
-                .padding(top = 6.dp, bottom = 4.dp)
+                .height(style.metrics.minTouchTarget)
+                .padding(start = style.spacing.s28, end = DrawerEnd.AddConversation)
                 .semantics {
                     stateDescription = if (isCloudProject) "cloud" else "local"
                 }
                 .testTag(if (isSticky) "sticky-project-header-${project.id}" else "project-header-${project.id}"),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(DrawerEnd.Overlap),
         ) {
-            Icon(
-                imageVector = leadingIcon,
-                contentDescription = null,
-                tint = leadingTint,
+            DrawerLeadingGlyph(
+                icon = leadingIcon,
+                tint = colors.inkSecondary,
                 modifier = Modifier
-                    .size(17.dp)
                     .semantics {
                         stateDescription = if (isCloudProject) "cloud" else "local"
                     }
@@ -6746,29 +6305,24 @@ private fun DrawerProjectHeaderRow(
                 ""
             }
             Row(
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(start = style.spacing.s12 - DrawerEnd.Overlap),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Column(
-                    modifier = Modifier.weight(1f, fill = false),
-                    verticalArrangement = Arrangement.spacedBy(1.dp),
-                ) {
+                Column(modifier = Modifier.weight(1f, fill = false)) {
                     Text(
                         text = displayProjectName,
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            fontSize = 14.5.sp,
-                            fontWeight = FontWeight.Medium,
-                        ),
-                        color = colors.inkSecondary,
+                        style = style.typography.titleMedium,
+                        color = colors.inkReading,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     if (hostSubline.isNotEmpty()) {
                         Text(
                             text = hostSubline,
-                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
-                            color = colors.inkMuted,
+                            style = style.typography.bodySmall,
+                            color = colors.inkSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.testTag(
@@ -6777,32 +6331,23 @@ private fun DrawerProjectHeaderRow(
                         )
                     }
                 }
-                if (isPinnedGroup) {
-                    Icon(
-                        imageVector = Icons.Rounded.PushPin,
-                        contentDescription = tr("Pinned project", "已置顶项目"),
-                        tint = colors.accentPeriwinkle.copy(alpha = 0.88f),
-                        modifier = Modifier
-                            .size(13.dp)
-                            .testTag(if (isSticky) "sticky-project-pinned-badge-${project.id}" else "project-pinned-badge-${project.id}"),
+                if (isCollapsed && projectItems.isNotEmpty()) {
+                    DrawerCollapsedCount(
+                        count = projectItems.size,
+                        style = style.typography.bodyLarge,
+                        tag = if (isSticky) "sticky-project-collapsed-count-${project.id}" else "project-collapsed-count-${project.id}",
                     )
                 }
-                if (isCollapsed && projectItems.isNotEmpty()) {
-                    Surface(
-                        shape = RoundedCornerShape(100.dp),
-                        color = colors.surfaceActiveTab,
-                        modifier = Modifier.testTag(if (isSticky) "sticky-project-collapsed-count-${project.id}" else "project-collapsed-count-${project.id}"),
-                    ) {
-                        Text(
-                            text = "${projectItems.size}",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Medium,
-                            ),
-                            color = colors.inkMuted,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                        )
-                    }
+                if (isPinnedGroup) {
+                    Spacer(modifier = Modifier.width(style.spacing.s6))
+                    Icon(
+                        imageVector = LineGlyphs.Pin,
+                        contentDescription = tr("Pinned project", "已置顶项目"),
+                        tint = colors.inkSecondary,
+                        modifier = Modifier
+                            .size(style.iconSizes.inline)
+                            .testTag(if (isSticky) "sticky-project-pinned-badge-${project.id}" else "project-pinned-badge-${project.id}"),
+                    )
                 }
             }
             if (isCollapsed && projectItems.isNotEmpty()) {
@@ -6813,49 +6358,32 @@ private fun DrawerProjectHeaderRow(
                 )
             }
             if (projectItems.isNotEmpty()) {
-                IconButton(
+                DrawerDisclosureButton(
+                    label = project.name,
+                    isCollapsed = isCollapsed,
                     onClick = {
                         coordinator.workspaceStore.toggleProjectExpanded(
                             projectId = project.id,
                             persist = !coordinator.isVerificationMode,
                         )
                     },
-                    modifier = Modifier
-                        .size(34.dp)
-                        .testTag(if (isSticky) "sticky-project-toggle-${project.id}" else "project-toggle-${project.id}"),
-                ) {
-                    Icon(
-                        imageVector = if (isCollapsed) Icons.Rounded.ChevronRight else Icons.Rounded.KeyboardArrowDown,
-                        contentDescription = if (isCollapsed) {
-                            tr("Expand ${project.name}", "展开 ${project.name}")
-                        } else {
-                            tr("Collapse ${project.name}", "收起 ${project.name}")
-                        },
-                        tint = colors.inkMuted,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-            }
-            IconButton(
-                onClick = { onNewConversation(project.id) },
-                modifier = Modifier
-                    .size(34.dp)
-                    .testTag(if (isSticky) "sticky-project-add-${project.id}" else "project-add-${project.id}"),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Add,
-                    contentDescription = tr("New conversation in ${project.name}", "在 ${project.name} 中新建会话"),
-                    tint = colors.inkLabel,
-                    modifier = Modifier.size(19.dp),
+                    modifier = Modifier.testTag(if (isSticky) "sticky-project-toggle-${project.id}" else "project-toggle-${project.id}"),
                 )
             }
+            DrawerTrailingButton(
+                icon = LineGlyphs.Plus,
+                contentDescription = tr("New conversation in ${project.name}", "在 ${project.name} 中新建会话"),
+                glyphSize = style.iconSizes.toolbar,
+                onClick = { onNewConversation(project.id) },
+                modifier = Modifier.testTag(if (isSticky) "sticky-project-add-${project.id}" else "project-add-${project.id}"),
+            )
         }
 
         if (projectMenuExpanded) {
             DropdownMenu(
                 expanded = true,
                 onDismissRequest = { projectMenuExpanded = false },
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                containerColor = MaterialTheme.antigravityColors.surfaceMenu,
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.testTag(if (isSticky) "sticky-project-context-menu-${project.id}" else "project-context-menu-${project.id}"),
             ) {
@@ -6872,7 +6400,7 @@ private fun DrawerProjectHeaderRow(
                     },
                     leadingIcon = {
                         Icon(
-                            imageVector = Icons.Rounded.PushPin,
+                            imageVector = LineGlyphs.Pin,
                             contentDescription = null,
                             tint = colors.inkSecondary,
                             modifier = Modifier.size(18.dp),
@@ -6888,7 +6416,7 @@ private fun DrawerProjectHeaderRow(
                     text = { Text(tr("Copy project name", "复制项目名称"), color = colors.inkReading) },
                     leadingIcon = {
                         Icon(
-                            imageVector = Icons.Rounded.ContentCopy,
+                            imageVector = LineGlyphs.Copy,
                             contentDescription = null,
                             tint = colors.inkSecondary,
                             modifier = Modifier.size(18.dp),
@@ -6905,7 +6433,7 @@ private fun DrawerProjectHeaderRow(
                     text = { Text(tr("New conversation in project", "在项目中新建会话"), color = colors.inkReading) },
                     leadingIcon = {
                         Icon(
-                            imageVector = Icons.Rounded.Add,
+                            imageVector = LineGlyphs.Plus,
                             contentDescription = null,
                             tint = colors.inkSecondary,
                             modifier = Modifier.size(18.dp),
@@ -6938,7 +6466,7 @@ private fun DrawerProjectHeaderRow(
                         text = { Text(tr("Reveal in Finder on Mac", "在 Mac 访达中显示"), color = colors.inkReading) },
                         leadingIcon = {
                             Icon(
-                                imageVector = Icons.Rounded.Computer,
+                                imageVector = SolidGlyphs.Laptop,
                                 contentDescription = null,
                                 tint = colors.inkSecondary,
                                 modifier = Modifier.size(18.dp),
@@ -6963,8 +6491,6 @@ private fun DrawerConversationRow(
     isSelected: Boolean,
     hasFailedSend: Boolean = false,
     isRetryingSend: Boolean = false,
-    indented: Boolean = false,
-    indentLevel: Int = if (indented) 1 else 0,
     displayTitle: String = summary.title,
     animated: Boolean = true,
     isMenuExpanded: Boolean = false,
@@ -6975,22 +6501,16 @@ private fun DrawerConversationRow(
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val spacing = style.spacing
-    val outerStartPadding = if (indentLevel >= 2) spacing.s32 else spacing.s12
-    val innerStartPadding = when {
-        indentLevel >= 2 -> spacing.s24
-        indentLevel == 1 -> spacing.s40
-        else -> spacing.s16
-    }
     val activePillBg = colors.slotIonBlue.copy(alpha = if (colors.isDark) 0.16f else 0.14f)
     val pressedPillBg = colors.inkReading.copy(alpha = if (colors.isDark) 0.12f else 0.08f)
     val containerModifier = Modifier
         .fillMaxWidth()
-        .padding(start = outerStartPadding, end = spacing.s12, top = spacing.s2, bottom = spacing.s2)
+        .padding(horizontal = spacing.s12)
         .clip(RoundedCornerShape(style.radii.drawer))
         .let { base ->
             when {
                 isMenuExpanded -> base.background(pressedPillBg)
-                isSelected -> base.background(activePillBg)
+                isSelected -> base.background(colors.surfaceSegmentSelected)
                 else -> base
             }
         }
@@ -6998,14 +6518,9 @@ private fun DrawerConversationRow(
     Box(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = containerModifier
-                .defaultMinSize(minHeight = style.metrics.minTouchTarget)
+                .height(style.metrics.minTouchTarget)
                 .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-                .padding(
-                    start = innerStartPadding,
-                    end = spacing.s14,
-                    top = spacing.s12,
-                    bottom = spacing.s12,
-                )
+                .padding(start = DrawerNameStart - spacing.s12, end = spacing.s16)
                 .testTag("conversation-row-${summary.cascadeId}"),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(spacing.s10),
@@ -7015,7 +6530,11 @@ private fun DrawerConversationRow(
                 style = style.typography.rowTitle.copy(
                     fontWeight = if (isSelected || summary.isUnread) FontWeight.Medium else FontWeight.Normal,
                 ),
-                color = colors.inkReading,
+                color = when {
+                    isSelected -> colors.inkSelected
+                    summary.isUnread -> colors.inkReading
+                    else -> colors.inkBody
+                },
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
@@ -7072,23 +6591,23 @@ internal fun DrawerConversationTrailingIndicator(
             summary.status == CortexStepStatus.BLOCKED -> {
             PocketIonBrandMark(
                 size = style.iconSizes.badge + style.spacing.s2,
-                tint = colors.inkSecondary,
+                tint = colors.inkReading,
                 status = PocketIonBrandMarkStatus.NEEDS_YOU,
-                dotKnockoutColor = colors.surfaceElevated,
+                dotKnockoutColor = colors.surfaceSubtleBox,
             )
         }
 
         summary.isBackgroundWorking -> {
             val bgCount = summary.effectiveRunningBackgroundTaskCount
             Icon(
-                imageVector = Icons.Rounded.Terminal,
+                imageVector = LineGlyphs.Terminal,
                 contentDescription = tr(
                     if (bgCount == 1) "1 task running" else "$bgCount tasks running",
                     "$bgCount 个后台任务运行中",
                 ),
                 tint = colors.inkSecondary,
                 modifier = Modifier
-                    .size(style.metrics.progressRingInlineSize)
+                    .size(style.iconSizes.row)
                     .testTag("drawer-background-task-${summary.cascadeId}"),
             )
         }
@@ -7109,8 +6628,8 @@ internal fun DrawerConversationTrailingIndicator(
         else -> {
             Text(
                 text = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, lang),
-                style = style.typography.bodySmall,
-                color = colors.inkMuted,
+                style = style.typography.bodyMedium,
+                color = colors.inkSecondary,
                 maxLines = 1,
             )
         }

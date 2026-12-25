@@ -248,7 +248,12 @@ public object MermaidDocumentBuilder {
         cachedNaturalHeight: Double = 0.0,
         scriptSrc: String? = null,
     ): String {
-        val bg = if (isDarkMode) "#0D0E12" else "#FBFCFE"
+        // In the conversation the diagram sits on the card fill, on its own screen on the canvas.
+        val bg = if (mode == MermaidRenderMode.FULLSCREEN_INTERACTIVE) {
+            if (isDarkMode) "#0D0E12" else "#FBFCFE"
+        } else {
+            if (isDarkMode) "#1B1C1E" else "#ECEEF1"
+        }
         val text = if (isDarkMode) "#F3F5F9" else "#111827"
         val muted = if (isDarkMode) "#9CA5B8" else "#475569"
         val nodeBg = if (isDarkMode) "#181B24" else "#FFFFFF"
@@ -267,7 +272,7 @@ public object MermaidDocumentBuilder {
         val isFullscreen = mode == MermaidRenderMode.FULLSCREEN_INTERACTIVE
         // Always lock browser viewport scaling; fullscreen uses our unified crisp-vector pinch + toolbar engine
         // so two-finger pinch, double-tap, and toolbar buttons stay 100% in sync without fighting each other.
-        val viewportMeta = "width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"
+        val viewportMeta = "width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, shrink-to-fit=no"
 
         val scriptTag = if (cachedSvg == null && !scriptSrc.isNullOrBlank()) {
             """<script src="$scriptSrc"></script>"""
@@ -296,9 +301,17 @@ public object MermaidDocumentBuilder {
       color: $text;
       font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Noto Sans CJK SC", Roboto, sans-serif;
       -webkit-text-size-adjust: 100%;
+    }
+    /* Not on the body too: it would scroll by itself, and the page, which the script follows, never would. */
+    html {
       overflow-x: ${if (isFullscreen) "auto" else "auto"};
       overflow-y: ${if (isFullscreen) "auto" else "hidden"};
       -webkit-overflow-scrolling: touch;
+    }
+    /* A diagram cut to the card's height ends there. `hidden` alone leaves the rest within reach of a finger on iOS,
+       and a drag then moves the page in the card instead of the conversation. */
+    body {
+      ${if (isFullscreen) "" else "height: 100vh; overflow-y: clip;"}
     }
     #stage {
       ${if (isFullscreen) "min-width: 100%; width: max-content; min-height: 100vh; display: flex; justify-content: center; align-items: center; padding: 24px 24px 88px 24px;" else "width: 100%; padding: 12px; display: flex; justify-content: flex-start; align-items: center;"}
@@ -315,6 +328,7 @@ public object MermaidDocumentBuilder {
       display: block;
       max-width: none !important;
       height: auto;
+      overflow: visible;
     }
     /* Polish Mermaid SVG clusters, nodes & pill-backed edge labels */
     #diagram svg .cluster rect {
@@ -364,8 +378,22 @@ public object MermaidDocumentBuilder {
       fill: $edgePillBg !important;
       margin: 0 !important;
     }
+    /* The pill is wider than the text Mermaid measured: center it there and let it reach out. */
+    #diagram svg .edgeLabel foreignObject {
+      overflow: visible;
+    }
     #diagram svg .edgeLabel .labelBkg {
+      display: block !important;
       background-color: transparent !important;
+    }
+    #diagram svg .edgeLabel span.edgeLabel {
+      display: inline-block;
+      margin: 0 -9px !important;
+      border-radius: 11px;
+      background-color: $edgePillBg !important;
+    }
+    #diagram svg .edgeLabel span.edgeLabel:empty {
+      display: none;
     }
     #diagram svg .flowchart-link,
     #diagram svg path.path {
@@ -646,7 +674,8 @@ public object MermaidDocumentBuilder {
             tapMoved = true;
           }
         }
-      }, { passive: false });
+      // Only full screen pinches. In the conversation a drag must not wait for this script's answer to scroll.
+      }, { passive: !IS_FULLSCREEN });
 
       function finishPinchIfNeeded(ev) {
         if (!pinchActive) return false;

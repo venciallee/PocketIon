@@ -7,11 +7,9 @@ public enum class ConversationMenuSurface {
 
 public enum class ConversationMenuGroupId {
     NOW,
-    GO,
-    KEEP,
-    EDIT,
-    TOOLS,
-    LEAVE,
+    LOOK,
+    CHANGE,
+    PUT_AWAY,
 }
 
 public enum class ConversationMenuItemId {
@@ -130,13 +128,12 @@ public data class ConversationMenuConversationState(
 /**
  * Single cross-platform source of truth for conversation menus (Chat header overflow and Home list long-press).
  *
- * Fixed group order (empty groups are always pruned):
+ * Fixed group order (empty groups are always pruned). Three groups in chat, the same order on Home's rows:
  * 1. Now: Stop (LIST only, only while running)
- * 2. Go: Artifacts (CHAT only; subtitle "+A −D" when changes > 0)
- * 3. Keep: Pin / Unpin (CHAT, LIST); Mark as unread / Mark as read (LIST only)
- * 4. Edit: Rename (CHAT, LIST); Fork › (CHAT only, only when forkable step exists)
- * 5. Tools: Background tasks (CHAT only); Copy ID (CHAT, LIST)
- * 6. Leave: Archive / Unarchive (CHAT, LIST); Delete (CHAT, LIST; destructive + confirm)
+ * 2. Look at: Artifacts (CHAT only; subtitle "+A −D" when changes > 0); Background tasks (CHAT only)
+ * 3. Change: Pin / Unpin; Mark as unread / Mark as read (LIST only); Rename;
+ *    Fork › (CHAT only, only when a forkable step exists); Copy ID
+ * 4. Put away: Archive / Unarchive; Delete (destructive + confirm, always last)
  */
 public object ConversationMenuModel {
 
@@ -210,8 +207,8 @@ public object ConversationMenuModel {
             groups += ConversationMenuGroup(ConversationMenuGroupId.NOW, nowItems)
         }
 
-        // 2. Go
-        val goItems = buildList {
+        // 2. Look at
+        val lookItems = buildList {
             if (isChat && conversation.showOverview) {
                 add(
                     ConversationMenuItem(
@@ -223,71 +220,6 @@ public object ConversationMenuModel {
                     ),
                 )
             }
-        }
-        if (goItems.isNotEmpty()) {
-            groups += ConversationMenuGroup(ConversationMenuGroupId.GO, goItems)
-        }
-
-        // 3. Keep
-        val keepItems = buildList {
-            if (isPersisted) {
-                add(
-                    ConversationMenuItem(
-                        id = ConversationMenuItemId.PIN_TOGGLE,
-                        labelEn = if (conversation.isPinned) "Unpin" else "Pin",
-                        labelZh = if (conversation.isPinned) "取消置顶" else "置顶",
-                        iconKey = if (conversation.isPinned) ConversationMenuIconKey.UNPIN else ConversationMenuIconKey.PIN,
-                    ),
-                )
-            }
-            if (isList && isPersisted) {
-                add(
-                    ConversationMenuItem(
-                        id = ConversationMenuItemId.UNREAD_TOGGLE,
-                        labelEn = if (conversation.isUnread) "Mark as read" else "Mark as unread",
-                        labelZh = if (conversation.isUnread) "标为已读" else "标为未读",
-                        iconKey = if (conversation.isUnread) ConversationMenuIconKey.READ else ConversationMenuIconKey.UNREAD,
-                    ),
-                )
-            }
-        }
-        if (keepItems.isNotEmpty()) {
-            groups += ConversationMenuGroup(ConversationMenuGroupId.KEEP, keepItems)
-        }
-
-        // 4. Edit
-        val editItems = buildList {
-            if (isPersisted) {
-                add(
-                    ConversationMenuItem(
-                        id = ConversationMenuItemId.RENAME,
-                        labelEn = "Rename",
-                        labelZh = "重命名",
-                        iconKey = ConversationMenuIconKey.RENAME,
-                    ),
-                )
-                if (isChat && conversation.hasForkableStep) {
-                    val submenu = buildForkSubmenu(conversation.forkTargets)
-                    if (submenu.isNotEmpty()) {
-                        add(
-                            ConversationMenuItem(
-                                id = ConversationMenuItemId.FORK,
-                                labelEn = "Fork",
-                                labelZh = "分叉对话",
-                                iconKey = ConversationMenuIconKey.FORK,
-                                submenu = submenu,
-                            ),
-                        )
-                    }
-                }
-            }
-        }
-        if (editItems.isNotEmpty()) {
-            groups += ConversationMenuGroup(ConversationMenuGroupId.EDIT, editItems)
-        }
-
-        // 5. Tools
-        val toolsItems = buildList {
             if (isChat) {
                 add(
                     ConversationMenuItem(
@@ -298,23 +230,19 @@ public object ConversationMenuModel {
                     ),
                 )
             }
-            if (isPersisted) {
-                add(
-                    ConversationMenuItem(
-                        id = ConversationMenuItemId.COPY_ID,
-                        labelEn = "Copy ID",
-                        labelZh = "复制 ID",
-                        iconKey = ConversationMenuIconKey.COPY_ID,
-                    ),
-                )
-            }
         }
-        if (toolsItems.isNotEmpty()) {
-            groups += ConversationMenuGroup(ConversationMenuGroupId.TOOLS, toolsItems)
+        if (lookItems.isNotEmpty()) {
+            groups += ConversationMenuGroup(ConversationMenuGroupId.LOOK, lookItems)
         }
 
-        // 6. Leave
-        val leaveItems = buildList {
+        // 3. Change
+        val changeItems = if (isPersisted) buildChangeItems(conversation, isChat = isChat) else emptyList()
+        if (changeItems.isNotEmpty()) {
+            groups += ConversationMenuGroup(ConversationMenuGroupId.CHANGE, changeItems)
+        }
+
+        // 4. Put away
+        val putAwayItems = buildList {
             if (isPersisted) {
                 add(
                     ConversationMenuItem(
@@ -340,11 +268,62 @@ public object ConversationMenuModel {
                 )
             }
         }
-        if (leaveItems.isNotEmpty()) {
-            groups += ConversationMenuGroup(ConversationMenuGroupId.LEAVE, leaveItems)
+        if (putAwayItems.isNotEmpty()) {
+            groups += ConversationMenuGroup(ConversationMenuGroupId.PUT_AWAY, putAwayItems)
         }
 
         return groups
+    }
+
+    private fun buildChangeItems(
+        conversation: ConversationMenuConversationState,
+        isChat: Boolean,
+    ): List<ConversationMenuItem> = buildList {
+        add(
+            ConversationMenuItem(
+                id = ConversationMenuItemId.PIN_TOGGLE,
+                labelEn = if (conversation.isPinned) "Unpin" else "Pin",
+                labelZh = if (conversation.isPinned) "取消置顶" else "置顶",
+                iconKey = if (conversation.isPinned) ConversationMenuIconKey.UNPIN else ConversationMenuIconKey.PIN,
+            ),
+        )
+        if (!isChat) {
+            add(
+                ConversationMenuItem(
+                    id = ConversationMenuItemId.UNREAD_TOGGLE,
+                    labelEn = if (conversation.isUnread) "Mark as read" else "Mark as unread",
+                    labelZh = if (conversation.isUnread) "标为已读" else "标为未读",
+                    iconKey = if (conversation.isUnread) ConversationMenuIconKey.READ else ConversationMenuIconKey.UNREAD,
+                ),
+            )
+        }
+        add(
+            ConversationMenuItem(
+                id = ConversationMenuItemId.RENAME,
+                labelEn = "Rename",
+                labelZh = "重命名",
+                iconKey = ConversationMenuIconKey.RENAME,
+            ),
+        )
+        if (isChat && conversation.hasForkableStep) {
+            add(
+                ConversationMenuItem(
+                    id = ConversationMenuItemId.FORK,
+                    labelEn = "Fork",
+                    labelZh = "分叉对话",
+                    iconKey = ConversationMenuIconKey.FORK,
+                    submenu = buildForkSubmenu(conversation.forkTargets),
+                ),
+            )
+        }
+        add(
+            ConversationMenuItem(
+                id = ConversationMenuItemId.COPY_ID,
+                labelEn = "Copy ID",
+                labelZh = "复制 ID",
+                iconKey = ConversationMenuIconKey.COPY_ID,
+            ),
+        )
     }
 
     private fun buildForkSubmenu(targets: List<ForkConversationTarget>): List<ConversationMenuSubmenuItem> {

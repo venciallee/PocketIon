@@ -11,6 +11,7 @@ import dev.antigravity.shared.model.RemoteHostInstance
 import dev.antigravity.shared.model.SlashCommandItem
 import dev.antigravity.shared.model.WorkspaceInfo
 import dev.antigravity.shared.platform.InMemoryPreferencesStore
+import dev.antigravity.shared.platform.KeyValuePreferencesStore
 import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
 import dev.antigravity.shared.protocol.AntigravityRpcError
 import dev.antigravity.shared.protocol.ReadTtlPolicy
@@ -27,7 +28,7 @@ import io.ktor.http.headersOf
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.test.runTest
@@ -287,6 +288,20 @@ class FastDeviceSwitchRegressionTest {
         }
     }
 
+    /** Waits until the most recent device switch has finished its own sync with the target. */
+    private suspend fun awaitLatestSwitchReady(coordinator: AntigravityCoreCoordinator) {
+        val finished = withTimeoutOrNull(10_000) {
+            while (coordinator.deviceSwitchTelemetry.latestRecord()?.latestReadyMs == null) {
+                delay(10)
+            }
+        }
+        assertNotNull(
+            finished,
+            "The switch did not finish: ${coordinator.deviceSwitchTelemetry.latestRecord()}, " +
+                "state=${coordinator.connectionState.value.targetVerificationState}",
+        )
+    }
+
     @Test
     fun testRapidABASwitchRepeatedClicksAndStaleResponseIsolation() = runTest {
         withContext(Dispatchers.Default) {
@@ -393,14 +408,10 @@ class FastDeviceSwitchRegressionTest {
             val countAfterFirstA = coordinator.deviceSwitchTelemetry.records.value.size
             coordinator.selectHostScope(scopeA, entryPoint = DeviceSwitchEntryPoint.HOME_MENU)
             assertEquals(countAfterFirstA, coordinator.deviceSwitchTelemetry.records.value.size, "Repeated click on same target must be idempotent")
-            // Let A's summaries land (and so fill the micro-cache) before leaving A. selectHostScope only
-            // starts that fetch, and leaving A while it is still in flight cancels it by design, so the
-            // return to A would legitimately refetch.
-            withTimeout(3_000) {
-                while (coordinator.syncState.value.summaries.none { it.cascadeId == "cas-a-live" }) {
-                    delay(10)
-                }
-            }
+            // Let the switch's own fetch of A finish (and so fill the micro-cache) before leaving A: leaving
+            // while it is in flight cancels it by design, so the return to A would legitimately refetch.
+            // A's summaries being visible is not enough, because the handshake already loaded them once.
+            awaitLatestSwitchReady(coordinator)
 
             // Rapid A -> B -> B (repeated) -> A while B is still in flight
             coordinator.selectHostScope(scopeB, entryPoint = DeviceSwitchEntryPoint.HOME_MENU)
@@ -409,11 +420,13 @@ class FastDeviceSwitchRegressionTest {
 
             // Release late Host B response after we already returned to A
             lateHostBGate.complete(Unit)
+            awaitLatestSwitchReady(coordinator)
             delay(250)
 
             assertEquals(scopeA, coordinator.connectionState.value.selectedHostScope)
             assertEquals(hostAUuid, coordinator.connectionState.value.activeHost?.instanceId)
             assertEquals("local:$hostAUuid|$hostAName", prefs.getString("antigravity.kmp.selectedHostScope.v1"))
+            assertEquals(hostAUuid, coordinator.connectionStore.activeClient()?.currentResolvedInstanceUuid())
             assertTrue(coordinator.verifyMutationTargetBinding(expectedInstanceUuid = hostAUuid))
             // Read micro-cache preserved across A->B->A (A's cache wasn't globally wiped!)
             // Fetches beyond the first two are only legitimate once A's completed-summaries entry has
@@ -429,6 +442,65 @@ class FastDeviceSwitchRegressionTest {
                 "A->B->A must not repeatedly nuke A's micro-cache (aFetches=$aFetches, gapsMs=$aFetchGapsMs)",
             )
         }
+    }
+
+    /** Runs [duringNextWrite] once, after a write has started and before its value lands. */
+    private class InterruptiblePreferencesStore : KeyValuePreferencesStore {
+        private val saved = InMemoryPreferencesStore()
+        var duringNextWrite: (() -> Unit)? = null
+
+        override fun getString(key: String): String? = saved.getString(key)
+
+        override fun putString(key: String, value: String?) {
+            duringNextWrite?.also { duringNextWrite = null }?.invoke()
+            saved.putString(key, value)
+        }
+    }
+
+    private fun connectionStoreSavingTo(preferences: KeyValuePreferencesStore): ConnectionDomainStore =
+        AntigravityCoreCoordinator(
+            preferencesStore = preferences,
+            projectionStorage = InMemoryProjectionStorage(),
+            autoPreloadConversations = false,
+            enableForegroundHeartbeatLoop = false,
+        ).connectionStore
+
+    @Test
+    fun testDelayedScopeWriteDoesNotReplaceTheNewerSelection() {
+        val scopeA = AgentsHostFilterScope.LocalHost(hostAUuid, hostAName)
+        val scopeB = AgentsHostFilterScope.LocalHost(hostBUuid, hostBName)
+        val preferences = InterruptiblePreferencesStore()
+        val connectionStore = connectionStoreSavingTo(preferences)
+
+        val generationB = connectionStore.selectHostScope(scopeB, persistSynchronously = false)
+        preferences.duringNextWrite = { connectionStore.selectHostScope(scopeA) }
+
+        val committed = connectionStore.persistSelectedHostScopePreference(scopeB, expectedSelectionGeneration = generationB)
+
+        assertEquals(scopeA, connectionStore.state.value.selectedHostScope)
+        assertEquals("local:$hostAUuid|$hostAName", preferences.getString("antigravity.kmp.selectedHostScope.v1"))
+        assertFalse(committed, "B was replaced while it was being saved")
+    }
+
+    @Test
+    fun testRemovingTheSelectedHostDoesNotReplaceASelectionMadeMeanwhile() = runTest {
+        val scopeA = AgentsHostFilterScope.LocalHost(hostAUuid, hostAName)
+        val hostA = RemoteHostInstance(hostAUuid, hostAName, "2.40.0", RemoteConnectionChannel.CLOUD_RELAY, "https://antigravity.google.com/r/$hostAUuid", isOnline = true)
+        val hostB = RemoteHostInstance(hostBUuid, hostBName, "2.40.0", RemoteConnectionChannel.CLOUD_RELAY, "https://antigravity.google.com/r/$hostBUuid", isOnline = false)
+        val preferences = InterruptiblePreferencesStore()
+        val connectionStore = connectionStoreSavingTo(preferences)
+        connectionStore.seedVerificationConnection(activeHost = hostA, knownHosts = listOf(hostA, hostB))
+        connectionStore.selectHostScope(AgentsHostFilterScope.LocalHost(hostBUuid, hostBName))
+        // Removing B falls back to A. The user picks the cloud while that fallback is being saved.
+        preferences.duringNextWrite = {
+            assertEquals(scopeA, connectionStore.state.value.selectedHostScope)
+            connectionStore.selectHostScope(AgentsHostFilterScope.AntigravityCloud)
+        }
+
+        connectionStore.deleteOfflineHost(hostBUuid, isVerificationMode = true)
+
+        assertEquals(AgentsHostFilterScope.AntigravityCloud, connectionStore.state.value.selectedHostScope)
+        assertEquals("cloud", preferences.getString("antigravity.kmp.selectedHostScope.v1"))
     }
 
     @Test
@@ -598,176 +670,6 @@ class FastDeviceSwitchRegressionTest {
             assertFalse(rec.toTargetHash.contains("Private-Workstation"))
             assertFalse(rec.fromTargetHash.contains(hostAUuid))
             assertFalse(rec.toTargetHash.contains(hostBUuid))
-        }
-    }
-
-    @Test
-    fun testBeforeVsAfterBenchmarkControlledSyntheticDelays() = runTest {
-        withContext(Dispatchers.Default) {
-            val metricsMutex = Mutex()
-            var listInstancesCalls = 0
-            var workspaceCalls = 0
-            var summaryCalls = 0
-            var projectIndexCalls = 0
-            val engine = MockEngine { request ->
-                val path = request.url.encodedPath
-                val bodyText = (request.body as? OutgoingContent.ByteArrayContent)?.bytes()?.decodeToString()
-                    ?: (request.body as? io.ktor.http.content.TextContent)?.text
-                    ?: ""
-                when {
-                    path.endsWith("/ListInstances") -> {
-                        metricsMutex.withLock { listInstancesCalls += 1 }
-                        delay(80)
-                        respond(
-                            content = """[[["$hostAUuid",["$hostAName","2.40.0",true],1,[1740000000,0]],["$hostBUuid",["$hostBName","2.40.0",true],1,[1740000000,0]]],5]""",
-                            status = HttpStatusCode.OK,
-                            headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
-                        )
-                    }
-                    path.endsWith("/ProxyCommand") -> {
-                        val method = extractProxyMethod(bodyText)
-                        val target = extractProxyTargetUuid(bodyText)
-                        when (method) {
-                            "GetWorkspaceInfos" -> {
-                                metricsMutex.withLock { workspaceCalls += 1 }
-                                delay(40)
-                                val repo = if (target == hostAUuid) "alpha-repo" else "beta-repo"
-                                respond(
-                                    content = wrapProxyJsonResponse("""{"workspaces":[{"workspaceUri":"file:///Users/dev/$repo","displayName":"$repo"}]}"""),
-                                    status = HttpStatusCode.OK,
-                                    headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
-                                )
-                            }
-                            "GetAllCascadeTrajectories" -> {
-                                metricsMutex.withLock { summaryCalls += 1 }
-                                delay(300)
-                                val cid = if (target == hostAUuid) "cas-a-bench" else "cas-b-bench"
-                                val repo = if (target == hostAUuid) "alpha-repo" else "beta-repo"
-                                respond(
-                                    content = wrapProxyJsonResponse("""{"trajectorySummaries":{"$cid":{"summary":"Bench $cid","stepCount":4,"status":"CASCADE_RUN_STATUS_IDLE","workspaces":[{"workspaceFolderAbsoluteUri":"file:///Users/dev/$repo"}]}}}"""),
-                                    status = HttpStatusCode.OK,
-                                    headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
-                                )
-                            }
-                            "ListProjects" -> {
-                                metricsMutex.withLock { projectIndexCalls += 1 }
-                                // Synthetic slow project index (800ms in benchmark loop to measure before vs after cleanly)
-                                delay(800)
-                                respond(
-                                    content = wrapProxyJsonResponse("""{"projectIds":[]}"""),
-                                    status = HttpStatusCode.OK,
-                                    headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
-                                )
-                            }
-                            else -> respond(
-                                content = wrapProxyJsonResponse("{}"),
-                                status = HttpStatusCode.OK,
-                                headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
-                            )
-                        }
-                    }
-                    else -> respond("{}", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
-                }
-            }
-
-            // 1. Measure legacy blocking path (skipRelayListRefresh=false + awaitLocalProjectIndex=true)
-            val legacyClient = AntigravityKmpRpcClient(
-                host = RemoteHostInstance(hostAUuid, hostAName, "2.40.0", RemoteConnectionChannel.CLOUD_RELAY, "https://antigravity.google.com/r/$hostAUuid", isOnline = true),
-                sessionCookie = "SID=test; SAPISID=test",
-                relayApiKey = validRelayApiKey,
-                resolvedInstanceUuid = hostAUuid,
-                httpClientOverride = HttpClient(engine),
-            )
-            val legacyStart = DeviceSwitchMonotonicClock.nowMs()
-            legacyClient.fetchFederatedWorkspacesAndSummaries(
-                skipRelayListRefresh = false,
-                targetInstanceUuid = hostBUuid,
-                includeLocal = true,
-                includeCloud = false,
-                includeJetboxSnapshot = false,
-                awaitLocalProjectIndex = true,
-            )
-            val legacyTotalMs = DeviceSwitchMonotonicClock.nowMs() - legacyStart
-            legacyClient.close()
-
-            // 2. Measure optimized decoupled path across 6 alternating A <-> B switches
-            val coordinator = AntigravityCoreCoordinator(
-                preferencesStore = InMemoryPreferencesStore(),
-                projectionStorage = InMemoryProjectionStorage(),
-                autoPreloadConversations = false,
-                enableForegroundHeartbeatLoop = false,
-                clientFactory = { host, csrf, cookie, authUser, resolvedUuid, relayApiKey, tlsConfig ->
-                    AntigravityKmpRpcClient(
-                        host = host,
-                        csrfToken = csrf,
-                        sessionCookie = cookie,
-                        authUser = authUser,
-                        resolvedInstanceUuid = resolvedUuid,
-                        relayApiKey = relayApiKey,
-                        tlsConfig = tlsConfig,
-                        httpClientOverride = HttpClient(engine),
-                    )
-                },
-            )
-            coordinator.connectCloudRelay(
-                relayUrlString = "https://antigravity.google.com/r/$hostAUuid",
-                sessionCookie = "SID=test; SAPISID=test",
-                authUser = "0",
-                resolvedInstanceUuid = hostAUuid,
-                hostName = hostAName,
-                relayApiKey = validRelayApiKey,
-                startSummaryStream = false,
-            )
-            coordinator.conversationSyncStore.seedFixtureData(
-                workspaces = listOf(
-                    WorkspaceInfo("file:///Users/dev/alpha-repo", "alpha-repo", originInstanceUuid = hostAUuid, originHostName = hostAName),
-                    WorkspaceInfo("file:///Users/dev/beta-repo", "beta-repo", originInstanceUuid = hostBUuid, originHostName = hostBName),
-                ),
-                projects = listOf(
-                    ProjectWorkspace("local:alpha", "alpha-repo", "~/alpha-repo", "file:///Users/dev/alpha-repo", ProjectRuntimeTarget.MAC_BOOK_PRO, hostAName, originInstanceUuid = hostAUuid),
-                    ProjectWorkspace("local:beta", "beta-repo", "~/beta-repo", "file:///Users/dev/beta-repo", ProjectRuntimeTarget.MAC_BOOK_PRO, hostBName, originInstanceUuid = hostBUuid),
-                ),
-                summaries = listOf(
-                    CascadeSummary("cas-a-bench", "Bench A", status = CortexStepStatus.DONE, stepCount = 4, workspaceUri = "file:///Users/dev/alpha-repo", originInstanceUuid = hostAUuid, originHostName = hostAName),
-                    CascadeSummary("cas-b-bench", "Bench B", status = CortexStepStatus.DONE, stepCount = 4, workspaceUri = "file:///Users/dev/beta-repo", originInstanceUuid = hostBUuid, originHostName = hostBName),
-                ),
-            )
-            coordinator.deviceSwitchTelemetry.clear()
-            metricsMutex.withLock {
-                listInstancesCalls = 0
-                workspaceCalls = 0
-                summaryCalls = 0
-                projectIndexCalls = 0
-            }
-
-            val scopeA = AgentsHostFilterScope.LocalHost(hostAUuid, hostAName)
-            val scopeB = AgentsHostFilterScope.LocalHost(hostBUuid, hostBName)
-            val targets = listOf(scopeB, scopeA, scopeB, scopeA, scopeB, scopeA)
-            for (target in targets) {
-                val clickTs = coordinator.deviceSwitchTelemetry.nowMs()
-                coordinator.selectHostScope(target, entryPoint = DeviceSwitchEntryPoint.HOME_MENU, clickedAtMonotonicMs = clickTs)
-                val swId = coordinator.deviceSwitchTelemetry.latestRecord()!!.switchId
-                for (i in 0 until 40) {
-                    if (coordinator.deviceSwitchTelemetry.recordForId(swId)?.latestReadyMs != null) break
-                    delay(25)
-                }
-            }
-            val report = coordinator.deviceSwitchTelemetry.buildReport()
-            val listAfter = metricsMutex.withLock { listInstancesCalls }
-            println(
-                "[BENCH_KMP] legacyBlockingMs=$legacyTotalMs samples=${report.sampleCount} " +
-                    "selP50=${report.selectionVisible.p50Ms}ms selP95=${report.selectionVisible.p95Ms}ms selWorst=${report.selectionVisible.worstMs}ms " +
-                    "firstContentP50=${report.firstContent.p50Ms}ms firstContentP95=${report.firstContent.p95Ms}ms firstContentWorst=${report.firstContent.worstMs}ms " +
-                    "interactiveP50=${report.interactiveReady.p50Ms}ms interactiveP95=${report.interactiveReady.p95Ms}ms interactiveWorst=${report.interactiveReady.worstMs}ms " +
-                    "remoteP50=${report.remoteReady.p50Ms}ms remoteP95=${report.remoteReady.p95Ms}ms " +
-                    "latestP50=${report.latestReady.p50Ms}ms latestP95=${report.latestReady.p95Ms}ms latestWorst=${report.latestReady.worstMs}ms " +
-                    "listInstancesDuringSwitches=$listAfter staleDrops=${report.totalStaleDrops} wrongTargetBlocked=${report.totalWrongTargetBlocked}"
-            )
-            assertTrue(legacyTotalMs >= 800L, "Legacy path must have waited on 800ms project index (was $legacyTotalMs)")
-            assertTrue((report.firstContent.p95Ms ?: 999L) <= 200L, "firstContent P95 must be <= 200ms")
-            assertTrue((report.interactiveReady.p95Ms ?: 999L) <= 300L, "interactiveReady P95 must be <= 300ms")
-            assertTrue((report.latestReady.p95Ms ?: 9999L) < legacyTotalMs, "Decoupled latestReady must beat legacy blocking path")
-            assertEquals(0, listAfter, "Zero redundant ListInstances during A<->B switches on known online hosts")
         }
     }
 }

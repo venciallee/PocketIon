@@ -4,7 +4,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -26,13 +25,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.AlternateEmail
-import androidx.compose.material.icons.rounded.CloudQueue
-import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.PhotoLibrary
-import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
@@ -55,6 +47,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -64,15 +58,18 @@ import dev.antigravity.android.core.ui.components.AntigravityFileIconContainer
 import dev.antigravity.android.core.ui.components.AntigravityMaterialSearchBarPill
 import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
+import dev.antigravity.android.core.ui.components.PocketIonHostLabel
 import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
 import dev.antigravity.android.core.ui.components.PocketIonListRow
 import dev.antigravity.android.core.ui.components.PocketIonModalSheet
+import dev.antigravity.android.core.ui.components.PocketIonPageSection
 import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonRowRhythm
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedGroup
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
-import dev.antigravity.android.core.ui.components.PocketIonStatusPill
 import dev.antigravity.android.core.ui.components.pocketIonSegmentedShape
+import dev.antigravity.android.core.ui.icons.LineGlyphs
+import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.icons.toAccentSlot
 import dev.antigravity.android.core.ui.icons.toMaterialIcon
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
@@ -84,31 +81,24 @@ import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.ui.home.AgentsHomeScreen
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.AppLanguage
-import dev.antigravity.shared.model.CascadeModelConfig
 import dev.antigravity.shared.model.ComposerAttachmentChip
 import dev.antigravity.shared.model.ContextCandidateCategory
 import dev.antigravity.shared.model.ContextCandidateItem
 import dev.antigravity.shared.model.MentionContextEngine
 import dev.antigravity.shared.model.ProjectRuntimeTarget
 import dev.antigravity.shared.model.RemoteFolderPathUtils
-import dev.antigravity.shared.model.ThinkingEffortLevel
 import dev.antigravity.shared.model.WorkspaceFileSearchItem
 import dev.antigravity.shared.model.WorkspaceFileSearchResult
 import dev.antigravity.shared.model.localizedTitle
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /**
- * PocketIon v2 Android Add Context Bottom Sheet (`098_Android_弹层.html` / `v2-and-add-context.png`):
- * - Full-width M3 modal bottom sheet (`PocketIonModalSheet`, `shadowElevation = 0.dp`, `28dp` corners)
- * - Top 2-column quick media tiles (`Photos` / `Library`, `Files` / `On this phone`)
- * - Android 16 M3 Expressive segmented stack (`2dp` gaps, `20dp`/`4dp` corners, `40×40dp r12` icon boxes):
- *   `Project files`, `Folder`, `Conversations`, `Browser` (plus `Actions` on Cloud & `Drive` when enabled)
- * - `"This conversation"` segmented stack with `Model` and `Permission` quick-jump rows
- * - Drill-down file/folder picker using `LazyColumn(key = { it.id })` and MIT `AntigravityFileIcon`.
+ * Add Context (UE v5): two tiles for what is on the phone, `Workspace & tools` with the computer they come from, and the
+ * permission new conversations start with. The sheet is as tall as its content. A row says what its tap does; one that
+ * adds something carries a check once it has. Files and Folder open the picker below.
  */
 @Composable
 fun AddContextSheetScreen(
@@ -174,13 +164,16 @@ fun AddContextSheetScreen(
         ?: (connectionState.selectedHostScope as? dev.antigravity.shared.model.AgentsHostFilterScope.LocalHost)
             ?.id
             ?.takeIf { it.isNotBlank() }
-    val hostName = connectionState.activeHost?.hostname?.takeIf { it.isNotBlank() } ?: lang.t("Desktop", "桌面设备")
-    val projectDisplayName = remember(selectedNamedProject, activeSummary, activeWorkspaceUri, hostName) {
-        selectedNamedProject?.name?.takeIf { it.isNotBlank() }
-            ?: activeSummary?.projectSlug?.takeIf { it.isNotBlank() }
-            ?: activeWorkspaceUri.trimEnd('/').substringAfterLast('/').takeIf { it.isNotBlank() }
-            ?: hostName
-    }
+    val hostName = connectionState.knownHosts
+        .firstOrNull { it.instanceId == resolvedInstanceUuid }
+        ?.hostname
+        ?.takeIf { it.isNotBlank() }
+        ?: connectionState.activeHost?.hostname?.takeIf { it.isNotBlank() }
+        ?: lang.t("Desktop", "桌面设备")
+    val isHostOnline = coordinator.isVerificationMode || connectionState.isLocalHostOnline(
+        resolvedInstanceUuid ?: connectionState.activeHost?.instanceId.orEmpty(),
+        hostName,
+    )
     val isGoogleDriveEnabled = remember(settingsState.customizations.plugins) {
         MentionContextEngine.hasGoogleDrivePluginEnabled(settingsState.customizations.plugins)
     }
@@ -333,10 +326,10 @@ fun AddContextSheetScreen(
             if (coordinator.isVerificationMode || !isCloudSession) {
                 add(
                     AddContextRowSpec(
-                        icon = Icons.Rounded.Description,
+                        icon = SolidGlyphs.File,
                         slot = PocketIonAccentSlot.VIOLET,
-                        title = tr("Project files", "项目文件"),
-                        subtitle = tr("@ mention from $projectDisplayName", "从 $projectDisplayName 中 @ 引用"),
+                        title = tr("Files", "文件"),
+                        subtitle = tr("Browse workspace files", "浏览工作区文件"),
                         testTag = "ctx-menu-files",
                         onClick = {
                             searchQuery = ""
@@ -346,10 +339,10 @@ fun AddContextSheetScreen(
                 )
                 add(
                     AddContextRowSpec(
-                        icon = Icons.Rounded.Folder,
+                        icon = SolidGlyphs.Folder,
                         slot = PocketIonAccentSlot.NEUTRAL,
                         title = tr("Folder", "文件夹"),
-                        subtitle = tr("Whole directory", "整个目录"),
+                        subtitle = tr("Attach a workspace directory", "附加工作区目录"),
                         testTag = "ctx-menu-folder",
                         onClick = {
                             searchQuery = ""
@@ -360,10 +353,14 @@ fun AddContextSheetScreen(
             }
             add(
                 AddContextRowSpec(
-                    icon = Icons.Rounded.AlternateEmail,
+                    icon = SolidGlyphs.At,
                     slot = PocketIonAccentSlot.ION_BLUE,
-                    title = tr("Conversations", "会话"),
-                    subtitle = tr("Reference another chat", "引用其他对话"),
+                    title = tr("Mentions", "引用"),
+                    subtitle = if (isCloudSession) {
+                        tr("Rules & past conversations", "规则与历史对话")
+                    } else {
+                        tr("Rules, conversations & plugins", "规则、历史对话与插件")
+                    },
                     testTag = "ctx-menu-mentions",
                     onClick = {
                         if (coordinator.isVerificationMode) {
@@ -384,38 +381,41 @@ fun AddContextSheetScreen(
                     },
                 ),
             )
-            if (!coordinator.isVerificationMode) {
-                add(
-                    AddContextRowSpec(
-                        icon = Icons.Rounded.Terminal,
-                        slot = PocketIonAccentSlot.CYAN,
-                        title = tr("Actions", "快捷指令"),
-                        subtitle = tr("/ slash commands & skills", "/ 斜杠指令与技能"),
-                        testTag = "ctx-menu-actions",
-                        onClick = {
-                            if (onTriggerActions != null) {
-                                onTriggerActions()
-                            } else {
-                                val prepared = MentionContextEngine.prepareSlashTriggerDraft(
-                                    coordinator.chatState.value.draftInputText,
-                                )
-                                if (prepared != null) {
-                                    coordinator.chatStore.setDraftInputText(prepared)
-                                }
-                            }
-                            onDismiss()
-                        },
-                    ),
-                )
-            }
             add(
                 AddContextRowSpec(
-                    icon = Icons.Rounded.Public,
+                    icon = Icons.Rounded.Terminal,
+                    slot = PocketIonAccentSlot.CYAN,
+                    title = tr("Actions", "快捷指令"),
+                    subtitle = if (isCloudSession) {
+                        tr("Commands & built-in skills", "指令与内置技能")
+                    } else {
+                        tr("Commands, skills & workflows", "指令、技能与工作流")
+                    },
+                    testTag = "ctx-menu-actions",
+                    onClick = {
+                        if (onTriggerActions != null) {
+                            onTriggerActions()
+                        } else {
+                            val prepared = MentionContextEngine.prepareSlashTriggerDraft(
+                                coordinator.chatState.value.draftInputText,
+                            )
+                            if (prepared != null) {
+                                coordinator.chatStore.setDraftInputText(prepared)
+                            }
+                        }
+                        onDismiss()
+                    },
+                ),
+            )
+            add(
+                AddContextRowSpec(
+                    icon = SolidGlyphs.Globe,
                     slot = PocketIonAccentSlot.EMERALD,
                     title = tr("Browser", "浏览器"),
-                    subtitle = tr("/browser · let the agent open a page", "/browser · 让智能体打开网页"),
+                    subtitle = tr("Adds /browser to your message", "在消息中添加 /browser"),
                     testTag = "ctx-menu-browser",
-                    attachedPill = if (isBrowserWorkflowAttached) tr("Attached", "已附加") else null,
+                    opensPage = false,
+                    isAdded = isBrowserWorkflowAttached,
                     onClick = {
                         if (onActivateBrowserWorkflow != null) {
                             onActivateBrowserWorkflow()
@@ -426,17 +426,13 @@ fun AddContextSheetScreen(
                     },
                 ),
             )
-            if (coordinator.isVerificationMode || (!isCloudSession && isGoogleDriveEnabled)) {
+            if (!isCloudSession && isGoogleDriveEnabled) {
                 add(
                     AddContextRowSpec(
-                        icon = Icons.Rounded.CloudQueue,
+                        icon = SolidGlyphs.Drive,
                         slot = PocketIonAccentSlot.VIOLET,
                         title = tr("Drive", "云端硬盘"),
-                        subtitle = if (coordinator.isVerificationMode) {
-                            tr("Connect Google Drive", "连接 Google 云端硬盘")
-                        } else {
-                            tr("@drive: workspace files", "@drive: 云端文档")
-                        },
+                        subtitle = tr("Search Google Drive with @drive:", "使用 @drive: 搜索云端硬盘文件"),
                         testTag = "ctx-menu-drive",
                         onClick = {
                             if (coordinator.isVerificationMode) {
@@ -466,30 +462,31 @@ fun AddContextSheetScreen(
         }
 
         PocketIonModalSheet(
-            title = tr("Add context", "添加上下文"),
+            title = tr("Add Context", "添加上下文"),
             onDismiss = onDismiss,
             modifier = modifier.background(if (showHomeBackdrop) colors.canvasObsidian else Color.Transparent),
             sheetModifier = Modifier.testTag("add-context-popover"),
             showCloseButton = true,
             closeTestTag = "btn-add-context-close",
             backdrop = homeBackdrop,
+            contentPadding = PaddingValues(start = spacing.s16, end = spacing.s16, bottom = spacing.s24),
+            alignHeaderToContentEdge = true,
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(spacing.s14),
+                verticalArrangement = Arrangement.spacedBy(spacing.s16),
             ) {
-                // Top 2-column quick media tiles (`Photos` / `Library`, `Files` / `On this phone`)
+                // What is on this phone
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(spacing.s10),
                 ) {
                     AddContextMediaTile(
-                        icon = Icons.Rounded.PhotoLibrary,
+                        icon = SolidGlyphs.Photo,
                         slot = PocketIonAccentSlot.CORAL,
                         title = tr("Photos", "相册"),
-                        subtitle = tr("Library", "图库"),
                         onClick = {
                             photoPickerLauncher.launch(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
@@ -500,10 +497,9 @@ fun AddContextSheetScreen(
                             .testTag("ctx-menu-photos"),
                     )
                     AddContextMediaTile(
-                        icon = Icons.Rounded.Description,
+                        icon = SolidGlyphs.File,
                         slot = PocketIonAccentSlot.CYAN,
-                        title = tr("Files", "文件"),
-                        subtitle = tr("On this phone", "本机存储"),
+                        title = tr("Device Files", "本地文件"),
                         onClick = {
                             deviceFilePickerLauncher.launch(arrayOf("image/*", "application/pdf", "*/*"))
                         },
@@ -513,72 +509,55 @@ fun AddContextSheetScreen(
                     )
                 }
 
-                // Workspace & Tools M3 Expressive segmented stack (2dp gap, 20dp/4dp corners, zero dividers)
-                PocketIonSegmentedGroup {
-                    workspaceEntries.forEachIndexed { index, entry ->
-                        val position = PocketIonSegmentedPosition.forIndex(index, workspaceEntries.size)
-                        PocketIonListRow(
-                            title = entry.title,
-                            subtitle = entry.subtitle,
-                            rhythm = PocketIonRowRhythm.ANDROID_M3,
-                            segmentPosition = position,
-                            containerColor = colors.surfacePopover,
-                            showChevron = entry.attachedPill == null,
-                            onClick = entry.onClick,
-                            leadingContent = {
-                                PocketIonLeadingIconBox(
-                                    icon = entry.icon,
-                                    slot = entry.slot,
-                                )
-                            },
-                            trailingContent = entry.attachedPill?.let { badgeLabel ->
-                                {
-                                    PocketIonStatusPill(
-                                        text = badgeLabel,
-                                        slot = PocketIonAccentSlot.EMERALD,
-                                    )
-                                }
-                            },
-                            modifier = Modifier.testTag(entry.testTag),
-                        )
+                if (isCloudSession) {
+                    AddContextToolRows(workspaceEntries)
+                } else {
+                    PocketIonPageSection(
+                        title = tr("Workspace & tools", "工作区与工具"),
+                        trailing = {
+                            PocketIonHostLabel(
+                                name = hostName,
+                                slot = if (isHostOnline) PocketIonAccentSlot.EMERALD else PocketIonAccentSlot.AMBER,
+                                modifier = Modifier.testTag("add-context-host"),
+                            )
+                        },
+                    ) {
+                        AddContextToolRows(workspaceEntries)
                     }
                 }
 
-                // "New conversations" / "This conversation" section (Permission quick-jump; Model lives in the expanded composer chip)
-                Text(
-                    text = if (isNewConversationContext) {
+                PocketIonPageSection(
+                    title = if (isNewConversationContext) {
                         tr("New conversations", "新会话默认")
                     } else {
                         tr("This conversation", "当前会话")
                     },
-                    style = style.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = colors.inkSecondary,
-                    modifier = Modifier.padding(horizontal = spacing.s16),
-                )
-
-                PocketIonSegmentedGroup {
-                    PocketIonListRow(
-                        title = tr("Permission", "权限"),
-                        trailingValue = activePermissionPreset.localizedTitle(lang),
-                        rhythm = PocketIonRowRhythm.ANDROID_M3,
-                        segmentPosition = PocketIonSegmentedPosition.SINGLE,
-                        containerColor = colors.surfacePopover,
-                        showChevron = true,
-                        onClick = {
-                            if (onOpenPermissionsSheet != null) {
-                                onOpenPermissionsSheet()
-                            } else {
-                                onDismiss()
-                            }
-                        },
-                        leadingContent = {
-                            PocketIonLeadingIconBox(
-                                icon = activePermissionPreset.semanticIcon.toMaterialIcon(),
-                                slot = activePermissionPreset.toAccentSlot(),
-                            )
-                        },
-                        modifier = Modifier.testTag("ctx-menu-permission"),
-                    )
+                ) {
+                    PocketIonSegmentedGroup {
+                        PocketIonListRow(
+                            title = tr("Permission", "权限"),
+                            titleWeight = FontWeight.Normal,
+                            trailingValue = activePermissionPreset.localizedTitle(lang),
+                            rhythm = PocketIonRowRhythm.ANDROID_M3,
+                            segmentPosition = PocketIonSegmentedPosition.SINGLE,
+                            containerColor = colors.surfacePopover,
+                            showChevron = true,
+                            onClick = {
+                                if (onOpenPermissionsSheet != null) {
+                                    onOpenPermissionsSheet()
+                                } else {
+                                    onDismiss()
+                                }
+                            },
+                            leadingContent = {
+                                PocketIonLeadingIconBox(
+                                    icon = activePermissionPreset.semanticIcon.toMaterialIcon(),
+                                    slot = activePermissionPreset.toAccentSlot(),
+                                )
+                            },
+                            modifier = Modifier.testTag("ctx-menu-permission"),
+                        )
+                    }
                 }
             }
         }
@@ -1022,7 +1001,7 @@ fun AddContextSheetScreen(
                     breadcrumbs.forEachIndexed { idx, crumb ->
                         if (idx > 0) {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                imageVector = LineGlyphs.ChevronRight,
                                 contentDescription = null,
                                 tint = colors.inkMuted,
                                 modifier = Modifier.size(style.iconSizes.badge),
@@ -1254,7 +1233,7 @@ fun AddContextSheetScreen(
                                         modifier = Modifier.weight(1f),
                                     )
                                     Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                        imageVector = LineGlyphs.ChevronRight,
                                         contentDescription = null,
                                         tint = colors.inkMuted,
                                         modifier = Modifier.size(style.iconSizes.row),
@@ -1268,7 +1247,7 @@ fun AddContextSheetScreen(
                                         .fillMaxWidth()
                                         .defaultMinSize(minHeight = spacing.androidRowTwoLineHeight)
                                         .clip(rowShape)
-                                        .background(if (isChecked) colors.surfaceSelectionTint else colors.surfacePopover)
+                                        .background(if (isChecked) colors.surfaceRowSelected else colors.surfacePopover)
                                         .clickable(role = Role.Checkbox) { toggleCandidateSelection(item) }
                                         .padding(start = spacing.s12, end = spacing.s4, top = spacing.s8, bottom = spacing.s8)
                                         .testTag("context-candidate-${item.id}"),
@@ -1315,7 +1294,7 @@ fun AddContextSheetScreen(
                                         modifier = Modifier.testTag("btn-ctx-open-dir-${item.id}"),
                                     ) {
                                         Icon(
-                                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                            imageVector = LineGlyphs.ChevronRight,
                                             contentDescription = tr("Open $cleanName", "打开 $cleanName"),
                                             tint = colors.inkMuted,
                                         )
@@ -1338,7 +1317,7 @@ fun AddContextSheetScreen(
                                     .fillMaxWidth()
                                     .defaultMinSize(minHeight = spacing.androidRowTwoLineHeight)
                                     .clip(rowShape)
-                                    .background(if (isChecked) colors.surfaceSelectionTint else colors.surfacePopover)
+                                    .background(if (isChecked) colors.surfaceRowSelected else colors.surfacePopover)
                                     .clickable(role = Role.Checkbox) { toggleCandidateSelection(item) }
                                     .padding(horizontal = spacing.s12, vertical = spacing.s8)
                                     .testTag("context-candidate-${item.id}"),
@@ -1406,7 +1385,7 @@ fun AddContextSheetScreen(
                                     .fillMaxWidth()
                                     .defaultMinSize(minHeight = spacing.androidRowTwoLineHeight)
                                     .clip(rowShape)
-                                    .background(if (isChecked) colors.surfaceSelectionTint else colors.surfacePopover)
+                                    .background(if (isChecked) colors.surfaceRowSelected else colors.surfacePopover)
                                     .clickable(role = Role.Checkbox) { toggleCandidateSelection(item) }
                                     .padding(horizontal = spacing.s12, vertical = spacing.s8)
                                     .testTag("context-candidate-${item.id}"),
@@ -1472,16 +1451,48 @@ private data class AddContextRowSpec(
     val title: String,
     val subtitle: String,
     val testTag: String,
-    val attachedPill: String? = null,
+    val opensPage: Boolean = true,
+    val isAdded: Boolean = false,
     val onClick: () -> Unit,
 )
+
+@Composable
+private fun AddContextToolRows(entries: List<AddContextRowSpec>) {
+    val style = LocalPocketIonStyle.current
+    val addedLabel = tr("Added", "已添加")
+    // The neutral tile has the colour of a sheet's card, so it needs the next step up to show.
+    val neutralTile = style.colors.tonalButtonBackground
+    PocketIonSegmentedGroup {
+        entries.forEachIndexed { index, entry ->
+            PocketIonListRow(
+                title = entry.title,
+                titleWeight = FontWeight.Normal,
+                subtitle = entry.subtitle,
+                segmentPosition = PocketIonSegmentedPosition.forIndex(index, entries.size),
+                containerColor = style.colors.surfacePopover,
+                showChevron = entry.opensPage,
+                showCheckmark = entry.isAdded,
+                onClick = entry.onClick,
+                leadingContent = {
+                    PocketIonLeadingIconBox(
+                        icon = entry.icon,
+                        slot = entry.slot,
+                        containerColor = neutralTile.takeIf { entry.slot == PocketIonAccentSlot.NEUTRAL },
+                    )
+                },
+                modifier = Modifier
+                    .semantics { if (entry.isAdded) stateDescription = addedLabel }
+                    .testTag(entry.testTag),
+            )
+        }
+    }
+}
 
 @Composable
 private fun AddContextMediaTile(
     icon: ImageVector,
     slot: PocketIonAccentSlot,
     title: String,
-    subtitle: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1489,17 +1500,15 @@ private fun AddContextMediaTile(
     val colors = style.colors
     val spacing = style.spacing
     val interactionSource = remember { MutableInteractionSource() }
-    val shape = RoundedCornerShape(style.radii.card)
 
     Surface(
         onClick = onClick,
         interactionSource = interactionSource,
-        shape = shape,
+        shape = RoundedCornerShape(style.radii.card),
         color = colors.surfacePopover,
-        border = if (colors.isDark) null else BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
         shadowElevation = 0.dp,
         modifier = modifier
-            .defaultMinSize(minHeight = spacing.s48 + spacing.s16)
+            .defaultMinSize(minHeight = spacing.androidRowSingleLineHeight)
             .antigravityTactilePress(
                 interactionSource = interactionSource,
                 pressedScale = AntigravityMotion.ModelSwitch.PRESS_SCALE,
@@ -1508,33 +1517,19 @@ private fun AddContextMediaTile(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = spacing.s12, vertical = spacing.s12),
+                .padding(horizontal = spacing.s16, vertical = spacing.s8),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(spacing.s10),
+            horizontalArrangement = Arrangement.spacedBy(spacing.s12),
         ) {
-            PocketIonLeadingIconBox(
-                icon = icon,
-                slot = slot,
-            )
-            Column(
+            PocketIonLeadingIconBox(icon = icon, slot = slot)
+            Text(
+                text = title,
+                style = style.typography.bodyLarge,
+                color = colors.inkReading,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(spacing.s2),
-            ) {
-                Text(
-                    text = title,
-                    style = style.typography.bodyEmphasis,
-                    color = colors.inkReading,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = subtitle,
-                    style = style.typography.secondary,
-                    color = colors.inkSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            )
         }
     }
 }

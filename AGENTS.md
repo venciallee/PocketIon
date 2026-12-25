@@ -6,3 +6,4 @@
 4. **Protocol & Auth Safety**: Never invent Antigravity RPC method names or Protobuf field numbers from prose — verify against `specs/upstream-rpc-catalog.json` or live descriptors first. Never swallow `401`/`403` auth errors into empty states.
 5. **Delivery Loop**: Branch off `origin/main` (never `--allow-unrelated-histories` — `main` was re-rooted to purge a leaked key). Run `./scripts/verify.py` and relevant platform unit tests, open a PR targeting `main`, and merge only when all required CI checks are green.
 6. **Domain Skills**: Consult `.agents/skills/platform-native-ui/SKILL.md` for native iOS/Android UI/motion work and `.agents/skills/pocketion-reliability-perf/SKILL.md` for sync, caching, paging, retries, and scrolling work.
+7. **Design Standard**: A change to what the app shows starts with `docs/ue/STANDARD.md`. Values, words, times, motion and states are changed in `specs/ue/ue-spec.json` and nowhere else, then run `python3 scripts/render-ue-spec.py`.

@@ -4419,6 +4419,22 @@ class AdaptiveTrajectorySyncTest {
                     )
                 )
             )
+
+            // 5. A computer's project of the same name is not the cloud's: with that computer offline, creating fails.
+            for ((localProjectId, computer) in listOf("local-p1" to null, null to "offline-mac-mini")) {
+                val created = runCatching {
+                    client.createAutomationStructured(
+                        displayName = "Nightly",
+                        prompt = "Run nightly checks",
+                        cronExpression = "0 9 * * *",
+                        projectSlug = "PocketAntigravity",
+                        projectId = localProjectId,
+                        instanceUuidOverride = computer,
+                    )
+                }
+                assertTrue(created.isFailure, "Must not be created in the cloud instead")
+            }
+            assertEquals(1, directMethodsHit.count { it == "CreateTrigger" })
         }
     }
 

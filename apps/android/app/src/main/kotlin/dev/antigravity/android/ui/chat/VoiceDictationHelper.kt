@@ -1035,7 +1035,7 @@ internal fun VoiceLanguageDropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismiss,
         shape = androidx.compose.foundation.shape.RoundedCornerShape(style.radii.lg16),
-        containerColor = colors.surfacePopover,
+        containerColor = colors.surfaceMenu,
     ) {
         VoiceDictationLanguage.entries.forEach { option ->
             DropdownMenuItem(

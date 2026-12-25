@@ -20,6 +20,11 @@ T = {
         cta_bg='#0C0D10', cta_fg='#FFFFFF', scrim='rgba(12,13,16,0.28)',
     ),
 }
+# The nine named colours and the four with a meaning come from specs/ue/ue-spec.json, like the apps' code.
+from v2spec import UE as _UE
+for _k, (_use, _light, _dark) in _UE['color'].items():
+    _n = {'secondary': 'sec'}.get(_k, _k)
+    T['light'][_n], T['dark'][_n] = _light, _dark
 # 7 closed accent slots: fill colour (dots, badges, bars) and text-safe colour (>=4.5:1)
 TONE = {
     'dark': dict(emerald=('#6FD8A6', '#6FD8A6'), blue=('#8EB4FF', '#8EB4FF'), violet=('#B794F6', '#C4A9F8'),
@@ -38,6 +43,10 @@ def rgba(hexc, a):
     return f'rgba({int(h[0:2],16)},{int(h[2:4],16)},{int(h[4:6],16)},{a})'
 
 
+for _k, (_use, _light, _dark) in _UE['accent'].items():
+    TONE['light'][_k], TONE['dark'][_k] = tuple(_light), tuple(_dark)
+
+
 def tone(theme, name, text=False):
     return TONE[theme][name][1 if text else 0]
 
@@ -54,7 +63,23 @@ a{color:inherit}a:hover{opacity:.85}
 .ion-arc circle.arc{animation:ion-breathe 1.4s cubic-bezier(.45,0,.25,1) infinite}'''
 
 
+# Camera, pictures and the share sheet have their own edges; every other iOS bar starts 16 from the screen (v2-ds-margins).
+KEEP_BARS = ('v2-ios-qr-scan', 'v2-ios-share', 'v2-ios-image-preview', 'v2-ios-longtext-motion')
+
+
 def page(name, title, body, w, h, theme='dark', bg=None, font_size=15, family="Inter, system-ui, -apple-system, sans-serif"):
+    from v2spec import RETIRED
+    if name in RETIRED:
+        what, now = RETIRED[name]
+        d, h, font_size, family, theme, bg = T['dark'], 180, 15, 'Inter, system-ui, -apple-system, sans-serif', 'dark', '#0B0C0E'
+        title = f'PocketIon · {what} (retired)'
+        body = (f'<div style="position: absolute; inset: 0; padding: {48 if w > 600 else 24}px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: center; gap: 6px"><h1 style="margin: 0; font-size: 22px; line-height: 28px; font-weight: 700">{what}</h1>'
+                f'<p style="margin: 0; font-size: 15px; line-height: 22px; color: {d["sec"]}">No longer counts. What counts now: {now}.</p></div>')
+    if name.startswith('v2-ios-') and name not in KEEP_BARS:
+        import re
+        body = re.sub(r'left: 12px; right: 12px; (top: (?:56|108)px|bottom: (?:28|90|126|130|325|425)px)', r'left: 16px; right: 16px; \1', body)
+        body = body.replace('position: absolute; right: 12px; top: 56px', 'position: absolute; right: 16px; top: 56px')
+        body = body.replace('position: absolute; left: 12px; bottom: 425px', 'position: absolute; left: 16px; bottom: 425px')
     t = T[theme]
     bg = bg or t['canvas']
     html = f'''<!doctype html>
@@ -88,6 +113,8 @@ class Component extends DCLogic {{
 '''
     from v2spec import normalize
     html = normalize(html, name)
+    if 'Roboto' in html:   # Android's own type; only its boards load it
+        html = html.replace('&amp;family=JetBrains', '&amp;family=Roboto:wght@400;500;600;700&amp;family=JetBrains', 1)
     with open(os.path.join(OUT, name + '.dc.html'), 'w') as f:
         f.write(html)
 
@@ -98,7 +125,7 @@ S = {
     'undo': '<path d="M9 6 4.5 10.5 9 15"/><path d="M4.5 10.5H15a4.5 4.5 0 0 1 0 9h-3"/>',  # stroke icons (24 grid)
     'back': '<path d="m15 6-6 6 6 6"/>', 'arrow_back': '<path d="M19 12H5M11 6l-6 6 6 6"/>',
     'close': '<path d="M6 6l12 12M18 6 6 18"/>', 'chev_r': '<path d="m9 6 6 6-6 6"/>', 'chev_d': '<path d="m6 9 6 6 6-6"/>',
-    'chev_u': '<path d="m6 15 6-6 6 6"/>', 'check': '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
+    'chev_u': '<path d="m6 15 6-6 6 6"/>', 'check': '<path d="m5 12.5 4.5 4.5L19 7.5"/>', 'checks': '<path d="m2 12.5 4.5 4.5L15.5 7.5M12.2 16.4l.6.6L22 7.5"/>',
     'sidebar': '<rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M9.5 4.5v15"/>',
     'search': '<circle cx="11" cy="11" r="6.5"/><path d="m20 20-4-4"/>', 'plus': '<path d="M12 5v14M5 12h14"/>',
     'mic': '<rect x="9" y="3.5" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v2.5"/>',
@@ -111,7 +138,7 @@ S = {
     'link': '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
     'iphone': '<rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/>',
     'menu': '<path d="M4 7h16M4 12h16M4 17h16"/>', 'edit': '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>',
-    'refresh': '<path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3M4.5 4.5v3.7h3.7"/>', 'expand': '<path d="M8 4H4v4M16 4h4v4M8 20H4v-4M16 20h4v-4"/>',
+    'refresh': '<path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3M4.5 4.5v3.7h3.7"/>', 'expand': '<path d="M8 4H4v4M16 4h4v4M8 20H4v-4M16 20h4v-4"/>', 'grow': '<path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7"/>',
     'doc': '<path d="M7 3.5h7l4.5 4.5v12.5H7z"/><path d="M14 3.5V8h4.5"/>', 'list': '<path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/>',
     'queue': '<path d="M4 7h11M4 12h11M4 17h7M17 14v6M14 17h6"/>', 'steer': '<path d="M5 12h10M11 6l6 6-6 6"/><path d="M19 5v14"/>',
     'stop_send': '<rect x="4" y="4" width="7" height="7" rx="1.5"/><path d="M14 18h6M17 15v6"/>',
@@ -297,23 +324,66 @@ def eyebrow(theme, text, right=''):
     return f'<div style="display: flex; justify-content: space-between; align-items: baseline; padding: 0 4px"><span style="font-size: 13px; font-weight: 600; color: {t["sec"]}">{text}</span>{r}</div>'
 
 
+# What stands for PocketIon has its colours. One colour only where the system gives it (tinted, clear, themed, status bar,
+# Lock Screen widgets, some watch faces) and for "not connected". A ring without the prompt is progress, not the mark.
+BRAND_INK = {'#F0F1F4': 'dark', '#F4F5F6': 'dark', '#0C0D10': 'light'}
+
+
 def mark(size=20, color='currentColor', sw=2.1, ring=True):
-    """PocketIon brand mark: open ring (gap at ~1-2 o'clock) + terminal prompt."""
+    """PocketIon brand mark: open ring (gap at ~1-2 o'clock) + terminal prompt. In ink it is the mark in its colours; any
+    other colour is one the system gives."""
+    if ring and color in BRAND_INK: return brand(size, BRAND_INK[color], sw)
     r = '<path d="M19.43 8.53A8.2 8.2 0 1 1 13.42 3.92"/>' if ring else '<path d="M19.4 8.5a8.2 8.2 0 0 0-5.9-4.6" opacity=".9"/>'
     return (f'<svg width="{size}" height="{size}" viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="{sw}" '
             f'stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="PocketIon">{r}'
             f'<path d="M8.7 9.5 11.2 12l-2.5 2.5"/><path d="M12.6 14.7h3"/></svg>')
 
 
+# The ring of the brand: blue, and gold at the gap where the ion leaves. Along the diagonal, from bottom left to top right.
+# The gold is yellower than amber, which means "needs you".
+RING_AT = (0, .35, .66, .76, 1)
+RING = {'light': ('#1746C4', '#255CE6', '#6A9DFF', '#F6CF73', '#E8A81E'), 'dark': ('#3F6FF5', '#6F9DFF', '#C3D6FF', '#FBE7B4', '#F7C750')}
+
+
+def ring_paint(theme, r=8.2, c=12, tag=''):
+    """(defs, paint) for a ring of radius r round c. The paint turns with what it is on."""
+    k, i = r / 2 ** .5, f'pi-ring-{theme}{tag}'
+    f = lambda v: f'{v:.2f}'.rstrip('0').rstrip('.')
+    stops = ''.join(f'<stop offset="{o}" stop-color="{x}"/>' for o, x in zip(RING_AT, RING[theme]))
+    return (f'<defs><linearGradient id="{i}" gradientUnits="userSpaceOnUse" x1="{f(c - k)}" y1="{f(c + k)}" x2="{f(c + k)}" y2="{f(c - k)}">{stops}</linearGradient></defs>', f'url(#{i})')
+
+
+GAP, DOT_R = (-25, 305), 1.9        # the ring's start and sweep, and the dot in its gap
+
+
+def ring_arc(start, sweep, r=8.2, c=12):
+    import math
+    p = lambda a: (c + r * math.cos(math.radians(a)), c + r * math.sin(math.radians(a)))
+    (x0, y0), (x1, y1) = p(start), p(start + sweep)
+    return f'M{x0:.2f} {y0:.2f}A{r} {r} 0 {1 if sweep > 180 else 0} 1 {x1:.2f} {y1:.2f}'
+
+
+def brand(size=20, theme='dark', sw=2.2, ink=None, dot_c=None, label='PocketIon'):
+    """The mark in its colours: the ring blue and gold, the prompt in ink. dot_c: what is going on, said by a dot in the gap."""
+    d, paint = ring_paint(theme)
+    dt = f'<circle cx="17.05" cy="5.54" r="{DOT_R}" fill="{dot_c}" stroke="none"/>' if dot_c else ''
+    return (f'<svg width="{size}" height="{size}" viewBox="0 0 24 24" fill="none" stroke="{ink or ("#F4F5F6" if theme == "dark" else "#0C0D10")}" stroke-width="{sw}" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="{label}" style="flex: none">'
+            f'{d}<path d="M19.43 8.53A8.2 8.2 0 1 1 13.42 3.92" stroke="{paint}"/><path d="M8.7 9.5 11.2 12l-2.5 2.5"/><path d="M12.6 14.7h3"/>{dt}</svg>')
+
+
+def wordmark(size, color, weight=600):
+    """PocketIon with bars on its capital I, so that nobody reads Pocketlon. The shape of apps/web BrandMark.tsx."""
+    return (f'<span aria-label="PocketIon" style="display: inline-flex; align-items: baseline; font-size: {size}px; font-weight: {weight}; letter-spacing: -0.01em; color: {color}"><span>Pocket</span>'
+            f'<svg aria-hidden="true" viewBox="0 0 11 16" width="{size * .505:.2f}" height="{size * .735:.2f}" fill="{color}" style="margin: 0 {size * .04:.2f}px"><rect x=".8" width="9.4" height="2.25" rx=".65"/><rect x="4.15" width="2.7" height="16"/><rect x=".8" y="13.75" width="9.4" height="2.25" rx=".65"/></svg><span>on</span></span>')
+
+
 def app_icon(theme, size=56, radius=None):
     radius = radius or round(size * 0.225)
     if theme == 'dark':
         st = f'background: linear-gradient(180deg, #1A1B1D, #0E0F11); border: 1px solid rgba(255,255,255,0.12); box-shadow: inset 0 1px 0 rgba(255,255,255,0.14)'
-        c = '#F4F5F6'
     else:
         st = 'background: #FFFFFF; border: 1px solid rgba(12,13,16,0.06); box-shadow: 0 4px 14px rgba(12,13,16,0.10)'
-        c = '#0C0D10'
-    return f'<span style="width: {size}px; height: {size}px; border-radius: {radius}px; display: flex; align-items: center; justify-content: center; flex: none; box-sizing: border-box; {st}">{mark(round(size*0.75), c, sw=2.2)}</span>'
+    return f'<span style="width: {size}px; height: {size}px; border-radius: {radius}px; display: flex; align-items: center; justify-content: center; flex: none; box-sizing: border-box; {st}">{brand(round(size*0.75), theme)}</span>'
 
 
 # ---------------------------------------------------------------- open-source file-type icons
@@ -432,6 +502,28 @@ F.update({
     'stop': '<rect x="6" y="6" width="12" height="12" rx="2.5"/>',
 })
 
+# Conversation actions (menus, sheets) and the marks of the newer lists.
+S.update({
+    'stop_o': '<rect x="6" y="6" width="12" height="12" rx="2.5"/>',
+    'cloud': '<path d="M7 19.5h10.5a4.5 4.5 0 0 0 .7-8.9 6 6 0 0 0-11.6-1.5A5.3 5.3 0 0 0 7 19.5z"/>',
+    'share_and': '<circle cx="18" cy="5.4" r="2.6"/><circle cx="6" cy="12" r="2.6"/><circle cx="18" cy="18.6" r="2.6"/><path d="m8.4 10.7 7.2-4M8.4 13.3l7.2 4"/>',
+    'pushpin': '<path d="M9 3.5h6l-1 5.4 3.5 3.3v1.3h-4.4V19L12 20.5 10.9 19v-5.5H6.5v-1.3L10 8.9z"/>',
+    'unread': '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.6" fill="currentColor" stroke="none"/>',
+    'tasks': '<rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="m7 10 3 2.5L7 15M12.5 15h4.5"/>',
+    'archive': '<rect x="3" y="4" width="18" height="5" rx="1.5"/><path d="M5 9v9.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V9M10 13h4"/>',
+    'play_o': '<path d="M8 5.5v13L18.5 12z"/>',
+})
+F.update({
+    'pushpin': '<path d="M8.5 3h7l-1 6 3.7 3.4v1.8h-5.1V19L12 21.4 10.9 19v-4.8H5.8v-1.8L9.5 9z"/>',
+    'archive': '<path fill-rule="evenodd" d="M4 4h16a1.5 1.5 0 0 1 1.5 1.5V8A1.5 1.5 0 0 1 20 9.5H4A1.5 1.5 0 0 1 2.5 8V5.5A1.5 1.5 0 0 1 4 4zm.5 7h15v7.5A2.5 2.5 0 0 1 17 21H7a2.5 2.5 0 0 1-2.5-2.5zm5 2v2h5v-2z"/>',
+    'star': '<path d="m12 2.8 2.8 5.9 6.4.8-4.7 4.5 1.2 6.4L12 17.3l-5.7 3.1 1.2-6.4-4.7-4.5 6.4-.8z"/>',
+    # Android's share: three nodes. The box with an arrow is iOS (S['share']).
+    'share_and': '<path d="M18 16.08c-.76 0-1.44.3-1.96.77L8.91 12.7c.05-.23.09-.46.09-.7s-.04-.47-.09-.7l7.05-4.11c.54.5 1.25.81 2.04.81 1.66 0 3-1.34 3-3s-1.34-3-3-3-3 1.34-3 3c0 .24.04.47.09.7L8.04 9.81C7.5 9.31 6.79 9 6 9c-1.66 0-3 1.34-3 3s1.34 3 3 3c.79 0 1.5-.31 2.04-.81l7.12 4.16c-.05.21-.08.43-.08.65 0 1.61 1.31 2.92 2.92 2.92s2.92-1.31 2.92-2.92-1.31-2.92-2.92-2.92z"/>',
+    'drive': '<path fill-rule="evenodd" d="M6 4.5h12l3.3 8H2.7zM4.5 14h15a2 2 0 0 1 2 2v1.5a2 2 0 0 1-2 2h-15a2 2 0 0 1-2-2V16a2 2 0 0 1 2-2zM17 15.8a1 1 0 1 0 0 2 1 1 0 0 0 0-2z"/>',
+    'flag': '<path d="M5 3h1.8v1H18l-2.4 4.2L18 12.4H6.8V21H5z"/>',
+    'map': '<path fill-rule="evenodd" d="M9 3.8 15 6l6-2.2v14.4L15 20.4 9 18.2l-6 2.2V6zm.9 2.3v10.4l4.2 1.5V7.6z"/>',
+})
+
 
 # ---------------------------------------------------------------- iOS 26 Liquid Glass for sheets, menus, popovers
 def lg_sheet(theme='dark'):
@@ -495,10 +587,11 @@ S.update({
 
 
 # ---------------------------------------------------------------- composer with model chip (idle: a new turn can start)
-MODEL_NAME, MODEL_EFFORT = 'Gemini 4 Neon', 'High'
+MODEL_NAME, MODEL_EFFORT = 'Quill 4 Pro', 'High'
 
 
-def model_chip(theme, h=36, fs=14, href=None, pressed=False):
+def model_chip(theme, h=36, fs=15, href=None, pressed=False):
+    """The model in the composer: the capsule, as high as the button at the other end. Its edge stands where the text stands with one line."""
     t = T[theme]
     st = (f'height: {h}px; padding: 0 {round(h*0.28)}px 0 {round(h*0.36)}px; border-radius: {h//2}px; display: flex; align-items: center; gap: 5px; '
           f'font-size: {fs}px; font-weight: 600; color: {t["ink"]}; text-decoration: none; box-sizing: border-box; flex: none; white-space: nowrap; '
@@ -509,16 +602,135 @@ def model_chip(theme, h=36, fs=14, href=None, pressed=False):
     return f'<a href="{href}" {al} style="{st}">{inner}</a>' if href else f'<button {al} style="{st}">{inner}</button>'
 
 
+COMPOSER = {k: {'ios': v[1], 'and': v[2]} for k, v in _UE['size']['composer'].items()}      # height, corner, button, inset
+
+
 def composer_idle(theme, text=None, placeholder='Ask anything, @ files, / actions', plus_href='v2-ios-sheet-context.dc.html',
                   chip_href='v2-ios-sheet-model.dc.html', scale=1.0, pressed=False):
-    """iOS composer when a new turn can start: text on top, toolbar below (+, model chip, mic/send). Height 92."""
+    """iOS composer with two lines or more: text on top, below it the row that is there with one line too: + and the button in the same
+    place, the model's capsule where the text was. The text starts at 16, right above the +."""
     t = T[theme]
     s = lambda v: round(v * scale, 1)
-    b = s(36)
+    C = {k: v['ios'] for k, v in COMPOSER.items()}
+    b, p = s(C['button']), s(C['inset']) - 1                                        # the border is 1
+    slot = f'width: {b}px; height: {b}px; border-radius: {b/2}px; display: flex; align-items: center; justify-content: center; flex: none'
     txt = (f'<span style="color: {t["ink"]}">{text}</span>' if text else f'<span style="color: {t["muted"]}">{placeholder}</span>')
-    plus = f'<a href="{plus_href}" aria-label="Add context and permissions" style="width: {b}px; height: {b}px; border-radius: {b/2}px; display: flex; align-items: center; justify-content: center; color: {t["ink"]}; flex: none; box-sizing: border-box; {glass_in(theme)}">{ic("plus", s(20), sw=2)}</a>'
-    act = (f'<button aria-label="Send" style="width: {b}px; height: {b}px; border-radius: {b/2}px; display: flex; align-items: center; justify-content: center; flex: none; box-sizing: border-box; {glass_prominent(theme)}">{ic("up", s(18), sw=2.4)}</button>'
-           if text else f'<button aria-label="Dictate" style="width: {b}px; height: {b}px; display: flex; align-items: center; justify-content: center; color: {t["sec"]}; flex: none">{ic("mic", s(21))}</button>')
-    return (f'<div style="border-radius: {s(26)}px; padding: {s(12)}px {s(8)}px {s(8)}px; display: flex; flex-direction: column; gap: {s(8)}px; box-sizing: border-box; {glass(theme)}">'
-            f'<div style="padding: 0 {s(8)}px; min-height: {s(28)}px; display: flex; align-items: center; font-size: {s(16)}px; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{txt}</div>'
-            f'<div style="display: flex; align-items: center; gap: {s(8)}px">{plus}{model_chip(theme, h=b, fs=s(14), href=chip_href, pressed=pressed)}<span style="flex: 1"></span>{act}</div></div>')
+    plus = f'<a href="{plus_href}" aria-label="Add context and permissions" style="{slot}; color: {t["ink"]}">{ic("plus", s(24), sw=2)}</a>'
+    act = (f'<button aria-label="Send" style="{slot}; box-sizing: border-box; {glass_prominent(theme)}">{ic("up", s(20), sw=2.4)}</button>'
+           if text else f'<button aria-label="Dictate" style="{slot}; color: {t["ink"]}">{ic("mic", s(24), sw=2)}</button>')
+    return (f'<div style="border-radius: {s(C["corner"])}px; padding: {s(12)}px {p}px {p}px; display: flex; flex-direction: column; gap: {s(8)}px; box-sizing: border-box; {glass(theme)}">'
+            f'<div style="padding: 0 {s(16 - C["inset"])}px; min-height: {s(28)}px; display: flex; align-items: center; font-size: {s(16)}px; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{txt}</div>'
+            f'<div style="display: flex; align-items: center; gap: {s(8)}px">{plus}{model_chip(theme, h=b, fs=s(15), href=chip_href, pressed=pressed)}<span style="flex: 1"></span>{act}</div></div>')
+
+
+ADDED = {'automation': ('clock', 'violet', '/automation'), 'browser': ('globe', 'emerald', '/browser'), 'skill': ('sparkle', 'cyan', None)}
+
+
+def added(theme, kind, name=None, plat='ios'):
+    """A command or a skill in the composer: one grey chip, no border, no glass. The colour is only in the glyph, the same glyph in the same
+    colour as in the sidebar and the + sheet."""
+    t = T[theme]
+    g, c, n = ADDED[kind]
+    return (f'<span style="display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 6px 0 10px; border-radius: {8 if plat == "and" else 16}px; background: {rgba(t["ink"], 0.06 if theme == "light" else 0.10)}; '
+            f'font-size: {15 if plat == "ios" else 14}px; font-weight: 500; color: {t["ink"]}; box-sizing: border-box; flex: none">{fi(g, 16, tone(theme, c))}{name or n}'
+            f'<button aria-label="Remove {name or n}" style="width: 20px; height: 20px; display: flex; align-items: center; justify-content: center; color: {t["muted"]}">{ic("close", 13, sw=2.4)}</button></span>')
+
+
+def said(theme, kind, name=None):
+    """The same in a message that is sent: a word of the sentence, its glyph before it. No box, so the line keeps its height. Nothing opens, so it isn't blue."""
+    t = T[theme]
+    g, c, n = ADDED[kind]
+    return f'<span style="white-space: nowrap; font-weight: 500; color: {t["ink"]}"><span style="display: inline-flex; vertical-align: -2px; margin-right: 3px">{fi(g, 15, tone(theme, c))}</span>{name or n}</span>'
+
+
+# ---------------------------------------------------------------- one margin: 16 from the screen, 16 more inside a box
+def bars(html):
+    """Top bar, composer and the pills above it start 16 from both screen edges, like everything between them."""
+    import re
+    return re.sub(r'left: 12px; right: 12px; (top|bottom)', r'left: 16px; right: 16px; \1', html)
+
+
+def margins(html, plat='ios'):
+    """Home and its lists. Everything on the screen starts at 16. Inside a card, 16 more: the row's mark starts there and
+    its chevron ends there. A mark without a tile (dot, ring, glyph) has a slot of 16, not 34, so nothing looks indented."""
+    import re
+    h = bars(html)
+    if plat == 'and':
+        h = re.sub(r'left: 2[04]px; right: 2[04]px; top', 'left: 16px; right: 16px; top', h)
+        for a in ('8px 4px 6px', '0 4px 8px 4px', '0 4px 8px', '12px 4px 8px', '14px 4px 8px', '18px 4px 8px'):
+            p = a.split()
+            h = h.replace(f'padding: {a}"', f'padding: {p[0]} 0 {p[2]}"').replace(f'padding: {a};', f'padding: {p[0]} 0 {p[2]};')
+        return h
+    h = re.sub(r'left: 20px; right: 20px; (top: 1\d\dpx; display: flex; align-items: center)', r'left: 16px; right: 16px; \1', h)
+    h = h.replace('padding: 6px 4px 0;', 'padding: 6px 0 0;').replace('padding: 10px 4px 0;', 'padding: 10px 0 0;')
+    h = h.replace('align-items: baseline; padding: 0 4px"', 'align-items: baseline"').replace('min-height: 30px; padding: 0 4px;', 'min-height: 30px;')
+    h = h.replace('font-size: 13px; font-weight: 600; color: #8B8F97; padding: 0 4px"', 'font-size: 13px; font-weight: 600; color: #8B8F97"')
+    h = h.replace('width: 34px; display: flex; justify-content: center; flex: none', 'width: 16px; display: flex; flex: none')
+    h = h.replace('width: 34px; height: 28px; display: flex; align-items: center; justify-content: center; flex: none', 'width: 16px; height: 28px; display: flex; align-items: center; flex: none')
+    h = re.sub(r'<span aria-hidden="true" style="width: 34px; height: 28px; border-radius: 14px; [^"]*?; color: ([^"]+)"><svg width="15" height="15"',
+               r'<span aria-hidden="true" style="width: 16px; display: flex; flex: none; color: \1"><svg width="18" height="18" style="margin: 0 -1px; flex: none"', h)
+    h = re.sub(r'margin-left: 6[02]px', 'margin-left: 44px', h)
+    h = h.replace('padding: 0 14px 0 16px', 'padding: 0 11.5px 0 16px').replace('padding: 0 5px 0 4px', 'padding: 0 1px 0 1.5px')
+    return h
+
+
+# ---------------------------------------------------------------- Home's lists: a title that leads, one button that stands out
+LIST_TONE = {'Needs you': 'amber', 'Unread': 'emerald'}          # what waits for you has a colour; Running stays grey
+
+
+def list_head(th, text, right='', plat='ios'):
+    """"Unread · 6": the title in ink at Headline / title medium, its count in the colour of the list's own marks."""
+    t = T[th]
+    title, _, n = text.partition(' · ')
+    fs, w = (17, 600) if plat == 'ios' else (16, 600)
+    cnt = f'<span style="color: {tone(th, LIST_TONE[title], True) if title in LIST_TONE else t["muted"]}; font-variant-numeric: tabular-nums">{n}</span>' if n else ''
+    pad = 'padding: 6px 0 0' if plat == 'ios' else 'padding: 10px 0 6px'
+    return (f'<div style="display: flex; align-items: center; justify-content: space-between; min-height: {30 if plat == "ios" else 40}px; {pad}">'
+            f'<span role="heading" aria-level="2" style="display: flex; gap: 7px; font-size: {fs}px; line-height: 22px; font-weight: {w}; letter-spacing: -0.01em; color: {t["ink"]}">{title}{cnt}</span>{right}</div>')
+
+
+def list_action(th, kind, n=0, of=0, state='idle', plat='ios', wide=False, zh=False):
+    """approve: the one solid button on Home. n of the list's `of` asks can be allowed at once; it says n only when that is not all.
+    read: the quiet tonal one, like Expand. busy: n of `of` are through."""
+    t = T[th]
+    ios = plat == 'ios'
+    solid = kind == 'approve'
+    h, fs, i = (44, 16, 16) if wide else (32, 14, 14) if ios else (40, 14, 18)
+    look = f'background: {t["cta_bg"]}; color: {t["cta_fg"]}' if solid else f'background: {rgba(t["ink"], .07 if th == "light" else .11)}; color: {t["ink"]}'
+    label = (('全部批准' if zh else 'Approve all') if n == of and n != 1 else ('批准' if zh else 'Approve') if n == 1 and of == 1 else f'批准 {n} 项' if zh else f'Approve {n}') if solid else '全部标为已读' if zh else 'Mark all read'
+    icon = ic('check' if solid else 'checks', i if solid else i + 2, sw=2.6)
+    if state == 'busy':
+        c = 2 * 3.14159 * 6
+        icon = (f'<svg width="{i + 1}" height="{i + 1}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6" opacity=".25"/>'
+                + (f'<circle cx="8" cy="8" r="6" stroke-dasharray="{c * n / of:.1f} {c:.1f}" transform="rotate(-90 8 8)"/>' if n else '') + '</svg>')
+        label = f'{n} / {of}' if zh else f'{n} of {of}'
+    if state == 'done':
+        label = ('已批准' if zh else 'Approved') if solid else ('已读' if zh else 'Read')
+    return (f'<button style="display: flex; align-items: center; justify-content: center; gap: {6 if ios else 8}px; height: {h}px; padding: 0 {13 if ios else 16}px 0 {11 if ios else 14}px; border-radius: {h // 2}px; flex: none; {"width: 100%; " if wide else ""}{look}; '
+            f'font-size: {fs}px; line-height: 18px; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums">{icon}{label}</button>')
+
+
+# ---------------------------------------------------------------- the header of a sheet, everywhere
+def sheet_top(th, plat, title, action='', sub='', left='close'):
+    """iPhone: a way out on the left (Close, Back or Cancel), the title in the middle, one action on the right.
+    Android: the title on the left, the action on the right; the back gesture and the handle close it."""
+    t = T[th]
+    if plat == 'ios':
+        l = (gpill(th, 'Cancel', h=44, pad='0 16px', fs=16, nested=True) if left == 'cancel' else gbtn(th, ic('back', 20, sw=2.2), 'Back', nested=True) if left == 'back'
+             else gbtn(th, ic('close', 17, sw=2.4), 'Close', nested=True))
+        s_ = f'<span style="display: flex; align-items: center; justify-content: center; gap: 4px; font-size: 13px; line-height: 18px; color: {t["sec"]}">{sub}</span>' if sub else ''
+        return (f'<div style="display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; min-height: 44px; flex: none"><span style="justify-self: start">{l}</span>'
+                f'<span style="text-align: center"><h2 style="margin: 0; font-size: 17px; line-height: 22px; font-weight: 600">{title}</h2>{s_}</span><span style="justify-self: end">{action}</span></div>')
+    s_ = f'<span style="display: flex; align-items: center; gap: 4px; font-size: 14px; line-height: 20px; color: {t["sec"]}">{sub}</span>' if sub else ''
+    b = f'<button aria-label="Back" style="width: 48px; height: 48px; margin: 0 -4px 0 -12px; display: flex; align-items: center; justify-content: center; flex: none">{ic("arrow_back", 24, sw=2)}</button>' if left == 'back' else ''
+    return f'<div style="display: flex; align-items: center; gap: 8px; min-height: 40px; flex: none">{b}<span style="flex: 1; min-width: 0"><h2 style="margin: 0; font-size: 22px; line-height: 28px; font-weight: 400">{title}</h2>{s_}</span>{action}</div>'
+
+
+# ---------------------------------------------------------------- the system's alert (drawn here, not in the app)
+def ios_alert(th, title, message, action, danger=True):
+    t = T[th]
+    tonal = rgba(t['ink'], 0.08 if th == 'light' else 0.14)
+    b = lambda x, c: f'<button style="flex: 1; height: 48px; border-radius: 24px; background: {tonal}; color: {c}; font-size: 17px; font-weight: 600; text-align: center">{x}</button>'
+    return (f'<div aria-hidden="true" style="position: absolute; inset: 0; background: {t["scrim"]}; z-index: 8"></div><section role="alertdialog" aria-label="{title}" style="position: absolute; left: 50%; top: 50%; width: 300px; transform: translate(-50%, -50%); z-index: 9; '
+            f'border-radius: 34px; padding: 22px 16px 16px; box-sizing: border-box; {lg_sheet(th)}"><h2 style="margin: 0 8px; font-size: 17px; line-height: 22px; font-weight: 600">{title}</h2><p style="margin: 6px 8px 18px; font-size: 15px; line-height: 20px; color: {t["sec"]}">{message}</p>'
+            f'<div style="display: flex; gap: 8px">{b("Cancel", t["ink"])}{b(action, tone(th, "coral", True) if danger else t["ink"])}</div></section>')

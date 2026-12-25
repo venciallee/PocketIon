@@ -109,12 +109,12 @@ public struct PocketIonVectorSpec: Sendable {
 }
 
 public extension PocketIonMaterialFileGlyph {
-    /// Go's wide wordmark (`32×14`) renders slightly wider (`~1.22×` capped cleanly inside the `34×28` capsule)
-    /// so it matches Board 004 & Board 005 visual weight without looking tiny.
+    /// Go's wide wordmark (`32×14`) is a third wider than the other icons (`24×10.5` in the `34×28` capsule),
+    /// as on every board that draws it (`v2-ios-diff-review`, `v2-ios-mention`).
     func opticalWidth(for size: CGFloat) -> CGFloat {
         switch self {
         case .go, .goMod:
-            return round(size * 1.22)
+            return round(size * 4 / 3)
         default:
             return size
         }

@@ -10,6 +10,7 @@ import dev.antigravity.shared.protocol.ReadRequestCoordinator
 import dev.antigravity.shared.protocol.ReadRequestPriority
 import dev.antigravity.shared.protocol.ReadRequestStrength
 import dev.antigravity.shared.protocol.ReadTtlPolicy
+import dev.antigravity.shared.protocol.ReadWaiterTimeoutException
 import dev.antigravity.shared.protocol.ScheduledTaskDescriptor
 import dev.antigravity.shared.protocol.SchedulerRejectedException
 import dev.antigravity.shared.protocol.SchedulerTaskIntent
@@ -159,6 +160,12 @@ public object ChatHistoryPagingConstants {
 
     /** Bounded step budget for bridging a collapsed process-only prefix in a single user pull. */
     public const val PROCESS_SPAN_SEARCH_BUDGET_STEPS: Int = 600
+
+    /**
+     * Longest wait for one page, the queue included: the 9s request budget starts only once the request may run.
+     * After it "Loading" becomes an error with a retry instead of staying on screen.
+     */
+    public const val PAGE_WAIT_DEADLINE_MS: Long = 15_000L
 
     /** Maximum bounded follow-up pages per explicit user demand when bridging process-only steps. */
     public const val MAX_PROCESS_SPAN_FOLLOW_UP_PAGES: Int = 3
@@ -2566,6 +2573,7 @@ public class ChatHistoryScrollPagingEngine(
                     ttlMs = ReadTtlPolicy.COMPLETED_LATEST_MS,
                     priority = priority,
                     strength = ReadRequestStrength.STANDARD,
+                    waiterDeadlineMs = ChatHistoryPagingConstants.PAGE_WAIT_DEADLINE_MS,
                     graceMs = graceMs,
                     estimatedResponseBytes = estBytes,
                 ),
@@ -2741,9 +2749,19 @@ public class ChatHistoryScrollPagingEngine(
                 )
             }
             throw rej
-        } catch (err: Throwable) {
+        } catch (cause: Throwable) {
             val opNow = findInFlightOperation(cascadeId, operationId)
             val wasPromoted = opNow?.promotedToUserWaiting == true || promotedByExplicitStart
+            val err = if (cause is ReadWaiterTimeoutException) {
+                AntigravityRpcError.HttpError(504, "History page timed out after ${cause.deadlineMs}ms")
+            } else {
+                cause
+            }
+            if (cause is ReadWaiterTimeoutException && isSpeculative && !wasPromoted) {
+                // A silent prefetch that never got its turn is no failure: scrolling there may ask again.
+                policy.onRemotePageCancelled(initialScope, missingRange, tier)
+                throw err
+            }
             val errMsg = err.message ?: "Failed to load earlier history"
             policy.onRemotePageFailed(
                 scope = initialScope,

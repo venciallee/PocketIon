@@ -1,0 +1,537 @@
+// Made from specs/ue/ue-spec.json by scripts/render-ue-spec.py. Don't edit: change the JSON and run the script.
+
+package dev.antigravity.shared.model
+
+/** Sizes, colours, waits and motion. One use, one value. Pick by use, not by number. Sizes are Android's, in dp. */
+public object UeSpec {
+    public object Distance {
+        /** Screen edge to anything */
+        public const val EDGE: Int = 16
+        /** Edge of a box to what is in it, both sides */
+        public const val INSET: Int = 16
+        /** Icon to its text */
+        public const val ICON_GAP: Int = 16
+        /** Section title to its box, box to its note */
+        public const val UNDER_TITLE: Int = 8
+        /** Between sections */
+        public const val SECTION: Int = 20
+        /** Between things side by side */
+        public const val INLINE: Int = 8
+        /** Title to its second line */
+        public const val LINES: Int = 0
+    }
+
+    public object Row {
+        /** Room for a row’s icon */
+        public const val SLOT: Int = 40
+        /** Row, one line */
+        public const val ONE: Int = 56
+        /** Row, two lines */
+        public const val TWO: Int = 72
+    }
+
+    public object Corner {
+        /** A box */
+        public const val BOX: Int = 20
+        /** Between the rows of a box */
+        public const val BETWEEN: Int = 4
+        /** Picture, code block */
+        public const val CONTENT: Int = 12
+        /** Code in a sentence */
+        public const val IN_TEXT: Int = 4
+        /** A sheet */
+        public const val SHEET: Int = 28
+    }
+
+    public object Button {
+        /** Full width, one per page */
+        public const val FULL: Int = 56
+        /** In a bar, a sheet’s header, on a page */
+        public const val BAR: Int = 48
+        /** In a row or a card */
+        public const val ROW: Int = 40
+        /** Next to a list’s title, chips */
+        public const val CHIP: Int = 32
+    }
+
+    public object Icon {
+        /** In a line of text */
+        public const val INLINE: Int = 16
+        /** In a tinted badge */
+        public const val BADGE: Int = 20
+        /** In a row */
+        public const val ROW: Int = 20
+        /** In a bar, in the composer */
+        public const val BAR: Int = 24
+    }
+
+    public object Tile {
+        /** The mark on its tile: Home, one list or none */
+        public const val HOME: Int = 52
+        /** Home, beside the counts */
+        public const val HOME_SMALL: Int = 40
+        /** The top of the sidebar */
+        public const val SIDEBAR: Int = 30
+        /** Welcome */
+        public const val WELCOME: Int = 88
+        /** About */
+        public const val ABOUT: Int = 72
+    }
+
+    public object Composer {
+        /** One line */
+        public const val HEIGHT: Int = 56
+        /** Its corner, with one line and with more */
+        public const val CORNER: Int = 28
+        /** Room for + and for send, stop and speak. The circle is as big */
+        public const val BUTTON: Int = 48
+        /** From that button to the sides and the bottom */
+        public const val INSET: Int = 4
+    }
+
+    /** The only distances there are. */
+    public val steps: List<Int> = listOf(2, 4, 6, 8, 12, 16, 20, 24, 32)
+
+    /** How many a list shows before the rest */
+    public object Limit {
+        /** Pinned conversations in the sidebar, then “9 more”. One more than this shows all */
+        public const val PINNED: Int = 5
+    }
+
+    /** 0xAARRGGBB */
+    public object Palette {
+        /** The page */
+        public const val CANVAS_LIGHT: Long = 0xFFF4F5F7
+        public const val CANVAS_DARK: Long = 0xFF08090A
+        /** A box */
+        public const val CARD_LIGHT: Long = 0xFFFFFFFF
+        public const val CARD_DARK: Long = 0xFF131416
+        /** Your message */
+        public const val BUBBLE_LIGHT: Long = 0xFFECEEF1
+        public const val BUBBLE_DARK: Long = 0xFF18191B
+        /** A field, a chip */
+        public const val WELL_LIGHT: Long = 0xFFEEF0F3
+        public const val WELL_DARK: Long = 0xFF1D1E20
+        /** Code */
+        public const val CODE_LIGHT: Long = 0xFFF6F7F9
+        public const val CODE_DARK: Long = 0xFF0B0C0E
+        /** Titles, reading */
+        public const val INK_LIGHT: Long = 0xFF0C0D10
+        public const val INK_DARK: Long = 0xFFF4F5F6
+        /** Long text */
+        public const val BODY_LIGHT: Long = 0xFF2A2C31
+        public const val BODY_DARK: Long = 0xFFD4D6DA
+        /** Second line, section title */
+        public const val SECONDARY_LIGHT: Long = 0xFF55585F
+        public const val SECONDARY_DARK: Long = 0xFF8B8D93
+        /** Placeholder, arrow, disabled */
+        public const val MUTED_LIGHT: Long = 0xFF686B72
+        public const val MUTED_DARK: Long = 0xFF808288
+        /** Opens something, the cursor, progress */
+        public const val BLUE_LIGHT: Long = 0xFF255CE6
+        public const val BLUE_TEXT_LIGHT: Long = 0xFF255CE6
+        public const val BLUE_DARK: Long = 0xFF8EB4FF
+        public const val BLUE_TEXT_DARK: Long = 0xFF8EB4FF
+        /** Needs you */
+        public const val AMBER_LIGHT: Long = 0xFFC27A0E
+        public const val AMBER_TEXT_LIGHT: Long = 0xFF8F5600
+        public const val AMBER_DARK: Long = 0xFFF2B866
+        public const val AMBER_TEXT_DARK: Long = 0xFFF2B866
+        /** Unread, online, added */
+        public const val EMERALD_LIGHT: Long = 0xFF198754
+        public const val EMERALD_TEXT_LIGHT: Long = 0xFF157347
+        public const val EMERALD_DARK: Long = 0xFF6FD8A6
+        public const val EMERALD_TEXT_DARK: Long = 0xFF6FD8A6
+        /** Failed, deletes */
+        public const val CORAL_LIGHT: Long = 0xFFCF372E
+        public const val CORAL_TEXT_LIGHT: Long = 0xFFC2352C
+        public const val CORAL_DARK: Long = 0xFFF07167
+        public const val CORAL_TEXT_DARK: Long = 0xFFF48A81
+    }
+
+    /** Milliseconds */
+    public object Wait {
+        /** It answers the finger. The press shows. Nothing else moves. */
+        public const val PRESS: Long = 100L
+        /** Quicker than this: show nothing. Then grey bars for a page, a ring for one thing. Content that is there stays. */
+        public const val SHOW: Long = 300L
+        /** Say what is going on. In words, with the name of the computer: Connecting to MacBook Pro. */
+        public const val SAY: Long = 2000L
+        /** Offer a way out. Cancel, or Retry. Leaving the page never stops the work. */
+        public const val WAY_OUT: Long = 10000L
+        /** A ring that shows stays this long. So it never flickers. */
+        public const val HOLD: Long = 500L
+    }
+
+    /** Milliseconds a toast stays */
+    public object Toast {
+        public const val PLAIN: Long = 2000L
+        public const val WITH_ACTION: Long = 3000L
+    }
+
+    /** What moves, and how. Milliseconds, dp, shares of 1 and degrees. */
+    public object Motion {
+        /** For Compose: damping ratio and stiffness. Where Material has one for it, that one is named and wins. */
+        public object Spring {
+            /** A button goes in and out. Material: fastSpatial */
+            public const val PRESS_DAMPING: Float = 1f
+            public const val PRESS_STIFFNESS: Float = 987f
+            /** Something opens in its place. Material: defaultSpatial */
+            public const val OPEN_DAMPING: Float = 0.9f
+            public const val OPEN_STIFFNESS: Float = 385.5f
+            /** It closes again. Material: fastSpatial */
+            public const val CLOSE_DAMPING: Float = 1f
+            public const val CLOSE_STIFFNESS: Float = 685.4f
+            /** The composer grows by a line. Material: fastSpatial */
+            public const val COMPOSER_DAMPING: Float = 1f
+            public const val COMPOSER_STIFFNESS: Float = 631.7f
+            /** A capsule gets wider or narrower */
+            public const val WIDTH_DAMPING: Float = 0.9f
+            public const val WIDTH_STIFFNESS: Float = 385.5f
+            /** Home comes from 90 % to its size */
+            public const val HOME_DAMPING: Float = 0.8f
+            public const val HOME_STIFFNESS: Float = 109.7f
+            /** An icon lands in its row */
+            public const val ICON_DAMPING: Float = 0.55f
+            public const val ICON_STIFFNESS: Float = 304.6f
+            /** The dot lights up in the island */
+            public const val DOT_DAMPING: Float = 0.5f
+            public const val DOT_STIFFNESS: Float = 322.3f
+        }
+
+        /** Cubic curves: x1, y1, x2, y2 */
+        public object Curve {
+            /** The ring goes round once */
+            public val turn: List<Float> = listOf(0.65f, 0f, 0.35f, 1f)
+            /** The ring opens */
+            public val widen: List<Float> = listOf(0.4f, 0.2f, 0.25f, 1f)
+            /** It turns on while it opens */
+            public val away: List<Float> = listOf(0.2f, 0.6f, 0.2f, 1f)
+            /** The ring of the mark on Home finds its place */
+            public val settle: List<Float> = listOf(0.2f, 0.6f, 0.1f, 1f)
+        }
+
+        public object Base {
+            /** What was grey bars becomes content. Also everything under Reduce Motion */
+            public const val FADE: Int = 200
+            /** A toast and suggestions come up by */
+            public const val RISE: Float = 8f
+        }
+
+        public object Word {
+            /** The old word goes up by, the new one comes from below by */
+            public const val RISE: Float = 6f
+            /** The old one fades out */
+            public const val LEAVE: Int = 120
+            /** The new one starts */
+            public const val AFTER: Int = 60
+            /** The new one fades in */
+            public const val ENTER: Int = 200
+        }
+
+        public object Computer {
+            /** The dot from one colour to the next */
+            public const val COLOUR: Int = 300
+            /** The dot becomes a ring */
+            public const val DOT_TO_RING: Int = 200
+            /** The arc grows to a full circle and turns green */
+            public const val RING_GROW: Int = 220
+            /** Then it shrinks into the dot */
+            public const val RING_SHRINK: Int = 180
+            /** The halo breathes in */
+            public const val HALO_IN: Int = 900
+            /** The halo breathes out */
+            public const val HALO_OUT: Int = 900
+            /** It closes from where it is */
+            public const val HALO_CLOSE: Int = 250
+            /** The halo across, at its largest */
+            public const val HALO: Float = 24f
+            /** Its size at its smallest */
+            public const val HALO_SCALE: Float = 0.6f
+            /** Its opacity at its smallest */
+            public const val HALO_LOW: Float = 0.25f
+            /** Its opacity at its largest */
+            public const val HALO_HIGH: Float = 0.95f
+            /** Breaths, at least */
+            public const val HALO_LEAST: Int = 1
+            /** Breaths, at most. After that only the word stays */
+            public const val HALO_MOST: Int = 10
+        }
+
+        public object Launch {
+            /** The ring comes off, if the stored data is there */
+            public const val GO: Int = 300
+            /** It comes off in any case */
+            public const val LATEST: Int = 800
+            /** One more round while it waits */
+            public const val ROUND: Int = 900
+            /** The first round ends this much after go */
+            public const val TURN_AFTER: Int = 60
+            /** The mark is pressed */
+            public const val PRESS: Int = 240
+            /** to */
+            public const val PRESS_SCALE: Float = 0.9f
+            /** The ring opens to past the corners */
+            public const val WIDEN: Int = 700
+            /** and turns on by */
+            public const val TURN_MORE: Float = 200f
+            /** It ends this far past a corner */
+            public const val BEYOND: Float = 24f
+            /** Its line ends at */
+            public const val LINE: Float = 1.5f
+            /** Inside, Home is clear up to this part of the ring */
+            public const val HOLE_CLEAR: Float = 0.84f
+            /** The same when phone and app differ in light and dark */
+            public const val HOLE_CLEAR_OTHER: Float = 0.975f
+            /** The launch colour inside the ring starts to fade, from go */
+            public const val COLOUR_FROM: Int = 160
+            /** and is gone */
+            public const val COLOUR_TO: Int = 320
+            /** The prompt gets small and fades, from go */
+            public const val PROMPT_OUT: Int = 120
+            /** The words fade, from go */
+            public const val WORDS_OUT: Int = 140
+            /** Home starts to grow, from go */
+            public const val HOME_AFTER: Int = 100
+            /** from */
+            public const val HOME_SCALE: Float = 0.9f
+            /** The ring of the mark on Home starts to turn, from go */
+            public const val BADGE_AFTER: Int = 100
+            /** and takes */
+            public const val BADGE: Int = 800
+            /** A dot that goes round on the ring, across */
+            public const val ION: Float = 8f
+            /** Dots at most */
+            public const val ION_MOST: Int = 4
+            /** The computer’s dot starts to grow */
+            public const val ION_FROM: Int = 40
+            /** and is there */
+            public const val ION_TO: Int = 180
+            /** The others grow, from go */
+            public const val ION_IN: Int = 110
+            /** A dot that has landed swells once, to */
+            public const val SWELL: Float = 1.5f
+            /** in */
+            public const val SWELL_TIME: Int = 260
+            /** An icon that lands springs up from */
+            public const val ICON_SCALE: Float = 0.35f
+            /** Opened on another page, or Reduce Motion: the launch screen fades */
+            public const val FADE: Int = 200
+        }
+
+        public object SignIn {
+            /** The cover comes and goes */
+            public const val COVER: Int = 200
+            /** The ring of the mark, one round */
+            public const val ROUND: Int = 900
+            /** Then it says Still opening */
+            public const val STILL: Int = 5000
+            /** On the relay page without cookies: show the page */
+            public const val STUCK: Int = 3000
+            /** Signed in and not through: Continue */
+            public const val BUTTON: Int = 6000
+        }
+
+        public object Island {
+            /** The old ring, dot and right side fade out */
+            public const val LEAVE: Int = 120
+            /** Pieces of the new ring */
+            public const val PIECES: Int = 24
+            /** From one piece to the next */
+            public const val STEP: Int = 30
+            /** One piece fades in */
+            public const val PIECE: Int = 160
+            /** The whole ring comes over them */
+            public const val WHOLE: Int = 800
+            /** and fades in */
+            public const val WHOLE_IN: Int = 200
+            /** The dot and the right side come */
+            public const val DOT: Int = 840
+            /** The dot from */
+            public const val DOT_SCALE: Float = 0.2f
+            /** The right side fades in */
+            public const val RIGHT_IN: Int = 200
+            /** All of it */
+            public const val ALL: Int = 1200
+        }
+    }
+}
+
+/** What a conversation says about itself, the same in lists, the mark, widgets and notifications. */
+public enum class UeConversationState(
+    /** The dot on the mark and in a list, the word, the count. null: no dot, no colour. */
+    public val accent: Accent?,
+) {
+    NEEDS_YOU(Accent.AMBER),
+    RUNNING(null),
+    FAILED(Accent.CORAL),
+    UNREAD(Accent.EMERALD),
+    READ(null),
+    NOT_CONNECTED(null);
+
+    /** Same names as the accent slots of the design system. */
+    public enum class Accent { AMBER, CORAL, EMERALD }
+
+    /** What it says. null: nothing, or for running the step it is at. */
+    public fun word(language: AppLanguage): String? = when (this) {
+        NEEDS_YOU -> language.t("Needs approval", "需要确认")
+        RUNNING -> null
+        FAILED -> language.t("Failed", "失败")
+        UNREAD -> language.t("New reply", "新回复")
+        READ -> null
+        NOT_CONNECTED -> language.t("Not live", "未实时同步")
+    }
+
+    /** What TalkBack says. */
+    public fun voice(language: AppLanguage): String? = when (this) {
+        NEEDS_YOU -> language.t("Needs approval", "需要确认")
+        RUNNING -> language.t("Running", "运行中")
+        FAILED -> language.t("Failed", "失败")
+        UNREAD -> language.t("Unread", "未读")
+        READ -> null
+        NOT_CONNECTED -> language.t("Not live", "未实时同步")
+    }
+
+    public companion object {
+        /** The first that is true. Not connected takes the place of needs you and running only: the others can't get old. */
+        public fun of(needsYou: Boolean, running: Boolean, failed: Boolean, unread: Boolean, connected: Boolean = true): UeConversationState = when {
+            (needsYou || running) && !connected -> NOT_CONNECTED
+            needsYou -> NEEDS_YOU
+            running -> RUNNING
+            failed -> FAILED
+            unread -> UNREAD
+            else -> READ
+        }
+    }
+}
+
+/** Words that are the same everywhere. A new sentence takes its nouns from docs/ue/STANDARD.md. */
+public object UeWords {
+    /** The button that does it again. Not: Try again */
+    public fun retry(language: AppLanguage): String = language.t("Retry", "重试")
+    /** Lets the agent do this one thing. Not: Accept, Yes */
+    public fun allow(language: AppLanguage): String = language.t("Allow", "允许")
+    /** Lets it do all that waits in the list. Not: Allow all */
+    public fun approveAll(language: AppLanguage): String = language.t("Approve all", "全部批准")
+    /** Doesn’t let it. Not: Reject, Decline */
+    public fun deny(language: AppLanguage): String = language.t("Deny", "拒绝")
+    /** Ends what runs. Not: Cancel, Abort */
+    public fun stop(language: AppLanguage): String = language.t("Stop", "停止")
+    /** Closes, nothing has changed. Not: Dismiss, Never mind */
+    public fun cancel(language: AppLanguage): String = language.t("Cancel", "取消")
+    /** Closes, what you changed is kept. Not: OK, Finish */
+    public fun done(language: AppLanguage): String = language.t("Done", "完成")
+    /** Gone everywhere, for good. Not: Remove, Erase */
+    public fun delete(language: AppLanguage): String = language.t("Delete", "删除")
+    /** Gone from this app, still there on the computer. Not: Delete */
+    public fun remove(language: AppLanguage): String = language.t("Remove", "移除")
+    /** Takes back what you just did. Not: Restore */
+    public fun undo(language: AppLanguage): String = language.t("Undo", "撤销")
+    /** The computer can be reached. Not: Connected */
+    public fun online(language: AppLanguage): String = language.t("Online", "在线")
+    /** It can’t. Not: Disconnected, Unavailable */
+    public fun offline(language: AppLanguage): String = language.t("Offline", "离线")
+    /** Reached, getting what is new, for more than 2 s. Not: Loading, Refreshing */
+    public fun syncing(language: AppLanguage): String = language.t("Syncing", "正在同步")
+    /** Behind for 10 s, and the last check failed. Not: Sync delayed, Degraded, Stale */
+    public fun delayed(language: AppLanguage): String = language.t("Delayed", "同步延迟")
+    /** It was there a moment ago, the app tries again. Not: Connecting again */
+    public fun reconnecting(language: AppLanguage): String = language.t("Reconnecting", "正在重连")
+    public fun needYou(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count needs you" else "$count need you", "$count 项等你处理")
+    public fun unread(count: Int, language: AppLanguage): String = language.t("$count unread", "$count 项未读")
+    public fun running(count: Int, language: AppLanguage): String = language.t("$count running", "$count 项运行中")
+    /** Something failed. what: open the conversation · 打开对话. Not: Failed to, Unable to, Could not */
+    public fun couldnt(what: String, language: AppLanguage): String = language.t("Couldn’t ${what}", "无法${what}")
+    /** The computer can’t be reached. what: its name. Not: Host offline */
+    public fun isOffline(what: String, language: AppLanguage): String = language.t("${what} is offline", "${what} 已离线")
+    /** A search without results. Not: No results */
+    public fun noMatches(what: String, language: AppLanguage): String = language.t("No matches for “${what}”", "没有找到“${what}”")
+    /** 7, 99+ */
+    public fun short(count: Int): String = if (count > 99) "99+" else "$count"
+}
+
+/** Every time the app shows. Made when it is shown, from the time itself, so it never gets old. */
+public object UeTime {
+    public enum class Style {
+        /** Alone at the right of a row: 5m */
+        ROW,
+
+        /** In a line with other words: 5m ago */
+        LINE,
+
+        /** For TalkBack: 5 minutes ago */
+        VOICE,
+    }
+
+    /** [utcOffsetSeconds] is the phone's own, at [nowMs]: `TimeZone.getDefault().getOffset(nowMs) / 1000`. */
+    public fun ago(thenMs: Long, nowMs: Long, utcOffsetSeconds: Int, language: AppLanguage, style: Style = Style.ROW): String {
+        val then = thenMs.floorDiv(1_000L)
+        val now = nowMs.floorDiv(1_000L)
+        val gone = (now - then).coerceAtLeast(0L)
+        val dayThen = (then + utcOffsetSeconds).floorDiv(86_400L)
+        val dayNow = (now + utcOffsetSeconds).floorDiv(86_400L)
+        val days = (dayNow - dayThen).coerceAtLeast(0L)
+        fun unit(n: Long, short: String, long: String, han: String): String {
+            val english = when (style) {
+                Style.ROW -> "$n$short"
+                Style.LINE -> "$n$short ago"
+                Style.VOICE -> "$n $long${if (n == 1L) "" else "s"} ago"
+            }
+            return language.t(english, "$n ${han}前")
+        }
+        return when {
+            gone < 60L -> language.t(if (style == Style.ROW) "now" else "just now", "刚刚")
+            gone < 3_600L -> unit(gone / 60L, "m", "minute", "分钟")
+            days == 0L || gone < 43_200L -> unit(gone / 3_600L, "h", "hour", "小时")
+            days == 1L -> language.t(if (style == Style.ROW) "Yesterday" else "yesterday", "昨天")
+            days < 7L -> unit(days, "d", "day", "天")
+            else -> {
+                val (year, month, day) = civil(dayThen)
+                val sameYear = year == civil(dayNow).first
+                val name = (if (style == Style.VOICE) monthsFull else months)[month - 1]
+                language.t(
+                    if (sameYear) "$name $day" else "$name $day, $year",
+                    if (sameYear) "${month}月${day}日" else "${year}年${month}月${day}日",
+                )
+            }
+        }
+    }
+
+    /** While it runs: 0:42, 6:12, 1:04:09 */
+    public fun clock(seconds: Long): String {
+        val s = seconds.coerceAtLeast(0L)
+        fun two(n: Long): String = n.toString().padStart(2, '0')
+        return if (s >= 3_600L) "${s / 3_600L}:${two(s / 60L % 60L)}:${two(s % 60L)}" else "${s / 60L}:${two(s % 60L)}"
+    }
+
+    /** How long it took: 42s, 6m, 1h 4m */
+    public fun took(seconds: Long, language: AppLanguage): String {
+        val s = seconds.coerceAtLeast(0L)
+        val h = s / 3_600L
+        val m = s / 60L % 60L
+        return when {
+            s < 60L -> language.t("${s}s", "$s 秒")
+            s < 3_600L -> language.t("${m}m", "$m 分钟")
+            m == 0L -> language.t("${h}h", "$h 小时")
+            else -> language.t("${h}h ${m}m", "$h 小时 $m 分钟")
+        }
+    }
+
+    private val months = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+    private val monthsFull = listOf(
+        "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December",
+    )
+
+    /** Year, month and day of a day counted from 1970-01-01. */
+    private fun civil(days: Long): Triple<Int, Int, Int> {
+        val z = days + 719_468L
+        val era = z.floorDiv(146_097L)
+        val doe = z - era * 146_097L
+        val yoe = (doe - doe / 1_460L + doe / 36_524L - doe / 146_096L) / 365L
+        val doy = doe - (365L * yoe + yoe / 4L - yoe / 100L)
+        val mp = (5L * doy + 2L) / 153L
+        val month = if (mp < 10L) mp + 3L else mp - 9L
+        val year = yoe + era * 400L + (if (month <= 2L) 1L else 0L)
+        return Triple(year.toInt(), month.toInt(), (doy - (153L * mp + 2L) / 5L + 1L).toInt())
+    }
+}

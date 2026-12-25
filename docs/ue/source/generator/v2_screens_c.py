@@ -70,7 +70,7 @@ def diff_review(plat):
     summary = f'<div style="display: flex; align-items: center; gap: 10px; font-size: 13px; color: {t["sec"]}"><span style="flex: 1">4 files · <span style="{MONO}; color: {EMt}">+128</span> <span style="{MONO}; color: {COt}">−14</span> · since your first message</span></div>'
     bar = f'<div role="img" aria-label="128 added, 14 removed" style="display: flex; gap: 2px; height: 4px; border-radius: 2px; overflow: hidden"><span style="flex: 128; background: {EM}"></span><span style="flex: 14; background: {CO}"></span></div>'
     if plat == 'ios':
-        top = f'<div style="position: absolute; left: 12px; right: 12px; top: 56px; height: 44px; display: flex; align-items: center; gap: 8px; z-index: 3">{gbtn(th, ic("back", 20, sw=2.4), "Back")}<span style="flex: 1; text-align: center; font-size: 17px; font-weight: 700">Conversation changes</span>{gpill(th, ic("list", 16) + "Go to file", h=40, pad="0 14px", fs=14)}</div>'
+        top = f'<div style="position: absolute; left: 12px; right: 12px; top: 56px; height: 44px; display: flex; align-items: center; gap: 8px; z-index: 3">{gbtn(th, ic("back", 20, sw=2.4), "Back")}<span style="flex: 1; text-align: center; font-size: 17px; font-weight: 700">Conversation changes</span>{gbtn(th, ic("list", 20), "Go to file")}</div>'
         return mist(th, 110) + top + f'<div style="position: absolute; left: 12px; right: 12px; top: 112px; bottom: 0; display: flex; flex-direction: column; gap: 10px; overflow: hidden">{summary}{bar}{content}</div>'
     top = f'<div style="position: absolute; left: 4px; right: 4px; top: 40px; height: 64px; display: flex; align-items: center; gap: 4px">{A.icon_btn(ic("arrow_back", 24, sw=2), "Back")}<span style="flex: 1; display: flex; flex-direction: column"><span style="font-size: 20px">Conversation changes</span><span style="font-size: 13px; color: {t["sec"]}">Add rate limiter</span></span>{A.icon_btn(ic("list", 22), "Go to file")}{A.icon_btn(ic("more_v", 22), "More")}</div>'
     return top + f'<div style="position: absolute; left: 12px; right: 12px; top: 112px; bottom: 0; display: flex; flex-direction: column; gap: 10px; overflow: hidden">{summary}{bar}{content}</div>'
@@ -81,15 +81,13 @@ B({'id': 'diff-review', 'name': 'Diff · conversation changes', 'custom': diff_r
 
 def file_diff(plat):
     lines = HUNK + HUNK2
-    ident = f'''<div style="display: flex; align-items: center; gap: 10px">{lead(("lang", "go"), plat)}
-      <span style="flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.3"><span style="{MONO}; font-size: 15px; font-weight: 600">ratelimit.go</span><span style="font-size: 12.5px; color: {t['sec']}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis"><span style="{MONO}">internal/middleware/</span> · <span style="{MONO}; color: {EMt}">+96</span> <span style="{MONO}; color: {COt}">−4</span></span></span>
-      {(gpill(th, 'Done', h=36, pad='0 14px', fs=14, nested=True) if plat == 'ios' else btn('Done', 'text', 'and', h=40, fs=14))}</div>'''
+    ident = sheet_top(th, plat, f'<span style="{MONO}">ratelimit.go</span>', sub=f'internal/middleware/ · <span style="{MONO}"><span style="color: {EMt}">+96</span> <span style="color: {COt}">−4</span></span>')
     tabs = f'''<div style="display: flex; gap: 4px">{''.join(f'<span style="height: 30px; padding: 0 14px; border-radius: 15px; display: flex; align-items: center; font-size: 13px; font-weight: 600; {("background: " + t["cta_bg"] + "; color: " + t["cta_fg"] + ";") if i == 0 else ("color: " + t["sec"] + ";")}">{x}</span>' for i, x in enumerate(["Diff", "File"]))}</div>'''
-    code = f'<div style="margin: 0 -14px; background: {t["code"]}; border-top: 1px solid {t["hair"]}; padding: 6px 0; flex: 1; overflow: hidden">' + ''.join(dl(*x) for x in lines) + '</div>'
+    code = f'<div style="margin: 0 -16px; background: {t["code"]}; border-top: 1px solid {t["hair"]}; padding: 6px 0; flex: 1; overflow: hidden">' + ''.join(dl(*x) for x in lines) + '</div>'
     if plat == 'ios':
-        return ios_backdrop('chat') + f'''<section aria-label="ratelimit.go diff" style="position: absolute; left: 8px; right: 8px; top: 64px; bottom: 8px; border-radius: 44px; {lg_sheet(th)}; padding: 8px 14px 0; box-sizing: border-box; display: flex; flex-direction: column; gap: 12px; overflow: hidden">
+        return ios_backdrop('chat') + f'''<section aria-label="ratelimit.go diff" style="position: absolute; left: 8px; right: 8px; top: 64px; bottom: 8px; border-radius: 44px; {lg_sheet(th)}; padding: 6px 16px 0; box-sizing: border-box; display: flex; flex-direction: column; gap: 12px; overflow: hidden">
           <span aria-hidden="true" style="align-self: center; width: 36px; height: 5px; border-radius: 3px; background: {t['muted']}; opacity: 0.55; flex: none"></span>{ident}{tabs}{code}</section>'''
-    return and_backdrop('chat') + f'''<section aria-label="ratelimit.go diff" style="position: absolute; left: 0; right: 0; top: 48px; bottom: 0; border-radius: 28px 28px 0 0; background: #141517; padding: 0 14px; box-sizing: border-box; display: flex; flex-direction: column; gap: 12px; overflow: hidden">
+    return and_backdrop('chat') + f'''<section aria-label="ratelimit.go diff" style="position: absolute; left: 0; right: 0; top: 48px; bottom: 0; border-radius: 28px 28px 0 0; background: #141517; padding: 0 16px; box-sizing: border-box; display: flex; flex-direction: column; gap: 12px; overflow: hidden">
           <span aria-hidden="true" style="align-self: center; width: 32px; height: 4px; border-radius: 2px; background: #6E7076; margin-top: 16px; flex: none"></span>{ident}{tabs}{code}</section>'''
 
 
@@ -128,17 +126,11 @@ B({'id': 'diff-states', 'name': 'Diff · load states', 'custom': diff_states})
 def diff_revert(plat):
     under = diff_review(plat)
     if plat == 'ios':
-        return under + f'''<div aria-hidden="true" style="position: absolute; inset: 0; background: rgba(0,0,0,0.45); z-index: 4"></div>
-      <div role="alertdialog" aria-label="Revert file changes?" style="position: absolute; left: 10px; right: 10px; bottom: 10px; z-index: 5; display: flex; flex-direction: column; gap: 8px">
-        <div style="border-radius: 34px; padding: 22px 18px 14px; display: flex; flex-direction: column; gap: 6px; text-align: center; {glass(th, True)}">
-          <span style="font-size: 17px; font-weight: 700">Revert file changes?</span>
-          <span style="font-size: 14px; color: {t['sec']}; line-height: 1.45"><span style="{MONO}; font-size: 13px; color: {t['ink']}">ratelimit.go</span> goes back to how it was before this conversation. The agent is told so it won’t redo it.</span>
-          <div style="display: flex; flex-direction: column; gap: 8px; margin-top: 12px">{btn('Revert file', 'danger', 'ios', h=50, fs=16)}{btn('Cancel', 'tonal', 'ios', h=50, fs=16)}</div></div></div>'''
+        return under + ios_alert(th, 'Revert file changes?', f'<span style="{MONO}; font-size: 13px; color: {t["ink"]}">ratelimit.go</span> goes back to how it was before this conversation. The agent is told, so it won’t redo it.', 'Revert')
     return under + f'''<div aria-hidden="true" style="position: absolute; inset: 0; background: rgba(0,0,0,0.55)"></div>
       <div role="alertdialog" aria-label="Revert file changes?" style="position: absolute; left: 40px; right: 40px; top: 300px; border-radius: 28px; background: #2A2B2E; padding: 24px; display: flex; flex-direction: column; gap: 16px">
-        <span style="display: flex; justify-content: center; color: {COt}">{ic('retry', 24, sw=2)}</span>
-        <span style="font-size: 24px; text-align: center">Revert file changes?</span>
-        <span style="font-size: 14px; line-height: 1.5; color: {t['body']}"><span style="{MONO}; font-size: 13px">ratelimit.go</span> goes back to how it was before this conversation. The agent is told so it won’t redo it.</span>
+        <span style="font-size: 24px; line-height: 32px">Revert file changes?</span>
+        <span style="font-size: 14px; line-height: 1.5; color: {t['body']}"><span style="{MONO}; font-size: 13px">ratelimit.go</span> goes back to how it was before this conversation. The agent is told, so it won’t redo it.</span>
         <div style="display: flex; justify-content: flex-end; gap: 8px">{btn('Cancel', 'text', 'and', h=40, fs=14)}<button style="height: 40px; padding: 0 16px; border-radius: 20px; color: {COt}; font-size: 14px; font-weight: 600">Revert</button></div></div>'''
 
 

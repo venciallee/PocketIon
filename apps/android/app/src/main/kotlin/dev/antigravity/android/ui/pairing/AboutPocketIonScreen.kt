@@ -31,7 +31,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Help
 import androidx.compose.material.icons.rounded.AccountTree
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Description
@@ -44,7 +43,6 @@ import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.SyncAlt
@@ -86,10 +84,9 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.BuildConfig
-import dev.antigravity.android.R
 import dev.antigravity.android.core.ui.components.AntigravityBackButton
-import dev.antigravity.android.core.ui.components.AntigravityBrandIconBadge
 import dev.antigravity.android.core.ui.components.AntigravityThinSpinner
+import dev.antigravity.android.core.ui.components.PocketIonBrandTile
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
 import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
 import dev.antigravity.android.core.ui.components.PocketIonListRow
@@ -102,6 +99,7 @@ import dev.antigravity.android.core.ui.components.PocketIonStatusPill
 import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
 import dev.antigravity.android.core.ui.components.PocketIonTopAppBar
 import dev.antigravity.android.core.ui.components.pocketIonSegmentedShape
+import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
@@ -116,6 +114,7 @@ import dev.antigravity.shared.model.OpenSourceLicensePlatform
 import dev.antigravity.shared.model.PocketIonAppMetadata
 import dev.antigravity.shared.model.PocketIonFeatureCatalog
 import dev.antigravity.shared.model.PocketIonLicenseCatalog
+import dev.antigravity.shared.model.UeSpec
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -356,13 +355,7 @@ fun AboutPocketIonScreen(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(spacing.s10),
                             ) {
-                                AntigravityBrandIconBadge(
-                                    iconResId = R.drawable.ic_brand_badge,
-                                    size = spacing.s48 + spacing.s24,
-                                    cornerRadius = radii.lg16,
-                                    surfaceColor = colors.surfaceCard,
-                                    borderColor = colors.cardBorder,
-                                )
+                                PocketIonBrandTile(size = UeSpec.Tile.ABOUT.dp, cornerRadius = radii.lg16)
                                 PocketIonWordmark(
                                     fontSize = style.typography.titleLarge.fontSize,
                                     fontWeight = FontWeight.Bold,
@@ -569,7 +562,7 @@ fun AboutPocketIonScreen(
                                     showChevron = true,
                                     leadingContent = {
                                         PocketIonLeadingIconBox(
-                                            icon = Icons.Rounded.AutoAwesome,
+                                            icon = SolidGlyphs.Sparkle,
                                             slot = PocketIonAccentSlot.NEUTRAL,
                                         )
                                     },
@@ -868,7 +861,7 @@ private fun featureIconForKey(key: String): ImageVector = when (key) {
     "chat" -> Icons.Rounded.VerifiedUser
     "live_activity" -> Icons.Rounded.NotificationsActive
     "diff" -> Icons.Rounded.Code
-    "automations" -> Icons.Rounded.Schedule
+    "automations" -> SolidGlyphs.Clock
     else -> Icons.Rounded.Star
 }
 

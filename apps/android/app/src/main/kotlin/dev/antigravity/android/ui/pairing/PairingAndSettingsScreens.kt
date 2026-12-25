@@ -23,11 +23,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
@@ -51,15 +49,16 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.antigravity.android.R
-import dev.antigravity.android.core.ui.components.AntigravityBrandIconBadge
 import dev.antigravity.android.core.ui.components.AntigravityMaterialSheetContainer
 import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
+import dev.antigravity.android.core.ui.components.PocketIonBrandTile
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
 import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
 import dev.antigravity.android.core.ui.components.PocketIonStatusPill
 import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
+import dev.antigravity.android.core.ui.icons.LineGlyphs
+import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.motion.antigravityTactilePress
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
@@ -67,6 +66,7 @@ import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.model.AppLocalizationFormatter
+import dev.antigravity.shared.model.UeSpec
 
 /**
  * PocketIon v2 Android Welcome & Onboarding Screen (UE Boards 012, 013, 014, 015):
@@ -187,15 +187,7 @@ fun WelcomeAndPairingScreen(
         ) {
             Spacer(modifier = Modifier.weight(0.86f))
 
-            // PocketIon App Icon Tile (88dp r20, SSOT from assets/brand/)
-            AntigravityBrandIconBadge(
-                iconResId = R.drawable.ic_brand_badge,
-                size = 88.dp,
-                cornerRadius = radii.xl20,
-                surfaceColor = colors.surfaceCard,
-                borderColor = colors.cardBorder,
-                shadowElevation = 0.dp,
-            )
+            PocketIonBrandTile(size = UeSpec.Tile.WELCOME.dp, cornerRadius = radii.xl20)
 
             Spacer(modifier = Modifier.height(spacing.s20))
 
@@ -338,7 +330,7 @@ fun WelcomeAndPairingScreen(
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
-                    imageVector = Icons.Rounded.Settings,
+                    imageVector = SolidGlyphs.Gear,
                     contentDescription = tr("Settings", "设置"),
                     tint = colors.inkReading,
                     modifier = Modifier.size(style.iconSizes.composer),
@@ -546,7 +538,7 @@ private fun WelcomeCollapsibleErrorCard(
                 )
                 if (hasExpandableContent) {
                     Icon(
-                        imageVector = Icons.Rounded.ExpandMore,
+                        imageVector = LineGlyphs.ChevronDown,
                         contentDescription = null,
                         tint = colors.destructiveForeground,
                         modifier = Modifier

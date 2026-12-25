@@ -1,0 +1,76 @@
+name: macOS Runner Queue
+
+# macOS runners are scarce. GitHub drops a job that gets no runner in time, and nothing re-queues it.
+# Checks of merged PRs keep waiting in the same queue. This workflow takes care of both.
+
+on:
+  # Any finished macOS workflow is a chance to look for dropped runs. GitHub often starts scheduled
+  # runs hours late, so the schedule is only the fallback.
+  workflow_run: # zizmor: ignore[dangerous-triggers] runs only main's own script, nothing from the run
+    types: [completed]
+    workflows:
+      - "iOS PR Checks (Linux; macOS Build & Simulator Tests on Demand)"
+      - "KMP Shared Core Verification (PR Fast JVM; Full iOS XCFramework on Release/Batch)"
+      - "Apple Watch Simulator E2E"
+      - "Adaptive Batch & Release Full E2E Verification"
+  schedule:
+    - cron: "7,27,47 * * * *"
+  pull_request:
+    types: [closed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  retry-dropped:
+    name: Re-queue macOS checks that never got a runner
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: macos-queue-retry
+      cancel-in-progress: false
+    permissions:
+      actions: write # re-run dropped jobs
+      contents: read # check out the script, see whether a branch still exists
+      pull-requests: read # see whether the PR is still open
+
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Re-queue dropped runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/macos_queue.py retry
+
+  cancel-merged:
+    name: Cancel macOS checks a merged PR no longer needs
+    # The token of a fork PR cannot cancel runs.
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.merged == true &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write # cancel runs
+      contents: read # check out the script
+
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Cancel runs that still wait for a runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 scripts/macos_queue.py cancel-merged --branch "${HEAD_REF}" --sha "${HEAD_SHA}"

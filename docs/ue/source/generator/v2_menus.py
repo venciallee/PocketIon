@@ -5,8 +5,8 @@ menu (it grows out of the trigger — no arrow, no pressed disc), one list of co
 intent, and one way to say what happened (the toast in v2_menu_feedback). Chat ••• and the Home row menu show the same
 actions in the same order; each shows only what applies there.
 
-Looked at: Claude's iOS menu (grows from a glass button, groups split by hairlines, a red destructive action alone at the
-end, long labels wrap) and Linear's quiet monochrome line icons with muted counts. Drawn in PocketIon's tokens.
+Looked at: a system-style menu (grows from a glass button, groups split by hairlines, a red destructive action alone at the
+end, long labels wrap) and quiet monochrome line icons with muted counts. Drawn in PocketIon's tokens.
 All values are synthetic placeholders (AGENTS.md)."""
 from v2common import *
 import io, contextlib
@@ -25,31 +25,29 @@ def ln(inner, size, color, sw=1.8):
 
 
 GLYPH = {
-    'stop': '<rect x="6" y="6" width="12" height="12" rx="2.5"/>',
+    'stop': S['stop_o'],
     'overview': S['diff'],
-    'pin': '<path d="M9 3.5h6l-1 5.4 3.5 3.3v1.3h-4.4V19L12 20.5 10.9 19v-5.5H6.5v-1.3L10 8.9z"/>',
-    'unread': '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.6" fill="currentColor" stroke="none"/>',
+    'pin': S['pushpin'],
+    'unread': S['unread'],
     'rename': S['edit'], 'fork': S['branch'], 'export': S['share'], 'sync': S['refresh'],
-    'tasks': '<rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="m7 10 3 2.5L7 15M12.5 15h4.5"/>',
+    'tasks': S['tasks'],
     'copy': S['copy'],
-    'archive': '<rect x="3" y="4" width="18" height="5" rx="1.5"/><path d="M5 9v9.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V9M10 13h4"/>',
+    'archive': S['archive'],
     'delete': S['trash'],
 }
 
 # The one list. (group, id, label, zh, icon, where: c = chat •••, l = Home row, note)
 ACTIONS = [
     ('Now', 'stop', 'Stop', '停止', 'stop', 'l', 'Only while it runs. In chat, Stop is the composer’s button.'),
-    ('Go', 'overview', 'Overview', '概览', 'overview', 'c', 'Opens Conversation Overview; subtitle = the turn’s +/− lines.'),
-    ('Keep', 'pin', 'Pin / Unpin', '置顶 / 取消置顶', 'pin', 'cl', 'Toast “Pinned to the top” / “Unpinned”.'),
-    ('Keep', 'unread', 'Mark as unread / read', '标为未读 / 已读', 'unread', 'l', 'The row’s dot changes in place — no toast.'),
-    ('Edit', 'rename', 'Rename', '重命名', 'rename', 'cl', 'System alert with a text field; the title changes in place.'),
-    ('Edit', 'fork', 'Fork ›', '分叉对话 ›', 'fork', 'c', 'Submenu: Current folder / New Git worktree. Opens the new conversation.'),
-    ('Edit', 'export', 'Export summary', '导出摘要', 'export', 'cl', 'System share sheet.'),
-    ('Tools', 'sync', 'Sync latest messages', '同步最新消息', 'sync', 'c', 'Toast “Syncing…” → “Up to date”.'),
-    ('Tools', 'tasks', 'Background tasks', '后台任务', 'tasks', 'c', 'Opens the Tasks sheet (subagents inside).'),
-    ('Tools', 'copy', 'Copy ID', '复制 ID', 'copy', 'cl', 'Toast “ID copied”.'),
-    ('Leave', 'archive', 'Archive / Unarchive', '归档 / 取消归档', 'archive', 'cl', 'Toast “Archived” + Undo.'),
-    ('Leave', 'delete', 'Delete', '删除', 'delete', 'cl', 'Red, always last, confirm dialog (exists). Leaves the chat after.'),
+    ('Look', 'overview', 'Artifacts', '产物', 'overview', 'c', 'Opens the Artifacts sheet; subtitle = the +/− lines when there are any.'),
+    ('Look', 'tasks', 'Background tasks', '后台任务', 'tasks', 'c', 'Opens the Tasks sheet (subagents inside).'),
+    ('Change', 'pin', 'Pin / Unpin', '置顶 / 取消置顶', 'pin', 'cl', 'Toast “Pinned to the top” / “Unpinned”.'),
+    ('Change', 'unread', 'Mark as unread / read', '标为未读 / 已读', 'unread', 'l', 'The row’s dot changes in place — no toast.'),
+    ('Change', 'rename', 'Rename', '重命名', 'rename', 'cl', 'System alert with a text field; the title changes in place.'),
+    ('Change', 'fork', 'Fork ›', '分叉对话 ›', 'fork', 'c', 'Submenu: Current folder / New Git worktree. Opens the new conversation.'),
+    ('Change', 'copy', 'Copy ID', '复制 ID', 'copy', 'cl', 'Toast “ID copied”.'),
+    ('Put away', 'archive', 'Archive / Unarchive', '归档 / 取消归档', 'archive', 'cl', 'Toast “Archived” + Undo.'),
+    ('Put away', 'delete', 'Delete', '删除', 'delete', 'cl', 'Red, always last, confirm dialog (exists). Leaves the chat after.'),
 ]
 
 
@@ -126,13 +124,13 @@ def ios_home_bg(th, pressed=1):
     rows = [('amber', 'Add rate limiter', 'Run a command · 3m'), ('blue', 'Dark mode settings', 'Swapping colours for tokens'), ('emerald', 'Fix flaky test', 'Done · 12m')]
     out = ''
     for i, (tn, a, b) in enumerate(rows):
-        out += (f'<div style="display: flex; align-items: center; gap: 12px; min-height: 62px; padding: 0 14px; border-radius: 20px; background: {t["card"]}; border: 1px solid {t["hair"]}; '
+        out += (f'<div style="display: flex; align-items: center; gap: 12px; min-height: 62px; padding: 0 16px; border-radius: 20px; background: {t["card"]}; border: 1px solid {t["hair"]}; '
                 f'{"opacity: 0;" if i == pressed else ""}">{dot(tone(th, tn), 8)}<span style="flex: 1; display: flex; flex-direction: column"><span style="font-size: 16px; font-weight: 600">{a}</span>'
                 f'<span style="font-size: 13px; color: {t["sec"]}">{b}</span></span></div>')
     head = (f'<div style="position: absolute; left: 12px; right: 12px; top: 56px; height: 44px; display: flex; align-items: center; justify-content: space-between; z-index: 2">'
-            f'{gbtn(th, ic("sidebar", 21), "Open sidebar")}{gpill(th, dot(tone(th, "emerald"), 8) + "MacBook Pro", "Host", h=40, fs=14)}{gbtn(th, ic("search", 20), "Search")}</div>')
-    return (mist(th, 150) + head + f'<div style="position: absolute; left: 16px; right: 16px; top: 132px; display: flex; flex-direction: column; gap: 8px">'
-            f'<span style="font-size: 13px; font-weight: 600; color: {t["sec"]}; padding: 0 4px">Running</span>{out}</div>')
+            f'{gbtn(th, ic("sidebar", 21), "Open sidebar")}{gpill(th, dot(tone(th, "emerald"), 8) + "MacBook Pro", "Host", h=44, pad="0 16px", fs=15, extra="gap: 8px;")}{gbtn(th, ic("search", 20), "Search")}</div>')
+    return margins(mist(th, 150) + head + f'<div style="position: absolute; left: 16px; right: 16px; top: 132px; display: flex; flex-direction: column; gap: 8px">'
+            f'<span style="font-size: 13px; font-weight: 600; color: {t["sec"]}">Running</span>{out}</div>')
 
 
 def ios_home_menu(th):
@@ -166,7 +164,7 @@ def and_menu_panel(groups, width=264, sub=None):
             if id_ == 'overview' and sub:
                 trail = f'<span style="{MONO}; font-size: 13px; color: {t["sec"]}">{sub}</span>'
             html += (f'<button role="menuitem" style="width: 100%; display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 12px 0 16px; box-sizing: border-box; color: {c}">'
-                     f'{ln(GLYPH[id_], 22, c if id_ == "delete" else t["sec"], 1.9)}<span style="flex: 1; text-align: left; font-size: 16px">{label}</span>{trail}</button>')
+                     f'{ln(S["share_and"] if id_ == "export" else GLYPH[id_], 22, c if id_ == "delete" else t["sec"], 1.9)}<span style="flex: 1; text-align: left; font-size: 16px">{label}</span>{trail}</button>')
     return f'<section role="menu" style="width: {width}px; border-radius: 16px; padding: 8px 0; background: #2B2C2F; box-shadow: 0 6px 24px rgba(0,0,0,0.5)">{html}</section>'
 
 
@@ -184,11 +182,11 @@ def and_home_menu():
                 f'<span style="font-size: 14px; color: {t["sec"]}">{b}</span></span></div>')
     hdr = (f'<div style="position: absolute; left: 4px; right: 4px; top: 40px; height: 64px; display: flex; align-items: center; gap: 4px">{A.icon_btn(ic("menu", 24, sw=2), "Menu")}'
            f'<span style="flex: 1; font-size: 22px">MacBook Pro</span>{A.icon_btn(ic("search", 22), "Search")}</div>')
-    lst = f'<div style="position: absolute; left: 12px; right: 12px; top: 128px; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 14px; font-weight: 500; color: {t["sec"]}; padding: 0 16px 8px">Running</span>{out}</div>'
-    return hdr + lst + f'<div style="position: absolute; left: 56px; top: 286px; z-index: 5">{and_menu_panel(rows_for("l", running=True), width=250)}</div>'
+    lst = f'<div style="position: absolute; left: 12px; right: 12px; top: 128px; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 14px; font-weight: 500; color: {t["sec"]}; padding: 0 0 8px">Running</span>{out}</div>'
+    return bars(hdr + lst) + f'<div style="position: absolute; left: 56px; top: 286px; z-index: 5">{and_menu_panel(rows_for("l", running=True), width=250)}</div>'
 
 
-AND = dict(family="Inter, Roboto, system-ui, sans-serif", font_size=16)
+AND = dict(family="Roboto, Inter, system-ui, sans-serif", font_size=16)
 page('v2-ios-menu-chat-light', 'PocketIon v4 · ••• menu grows from the button (light)', ios_chat_menu('light'), W, H, 'light')
 page('v2-ios-menu-chat', 'PocketIon v4 · ••• menu grows from the button', ios_chat_menu('dark'), W, H, 'dark')
 page('v2-ios-menu-home-light', 'PocketIon v4 · Long-press a row → the same menu (light)', ios_home_menu('light'), W, H, 'light')
@@ -214,7 +212,7 @@ def mini(n, title, see, body, th='dark', S=0.5, w0=W, h0=H, fam='Inter, system-u
 ARROW = (f'<div aria-hidden="true" style="flex: none; width: 22px; align-self: center; margin-top: 90px; color: {D["muted"]}">'
          f'<svg width="22" height="16" viewBox="0 0 24 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 8h18M14 2l6 6-6 6"/></svg></div>')
 GAP = '<div style="width: 22px; flex: none"></div>'
-AM = dict(S=0.475, w0=AW, h0=AH, fam='Inter, Roboto, system-ui, sans-serif', fs=16)
+AM = dict(S=0.475, w0=AW, h0=AH, fam='Roboto, Inter, system-ui, sans-serif', fs=16)
 
 row1 = (mini('Before', 'Today', 'The ••• turns into a grey disc, a popover with an arrow hangs off it, “Background Tasks & Swar…” is cut.', ios_before('light'), 'light', bad=True)
         + GAP + mini('1', 'Tap •••', 'The menu grows out of the button. Same glass circle as the left button; no disc, no arrow.', ios_chat_menu('light'), 'light')
@@ -237,21 +235,21 @@ table = (f'<table style="border-collapse: collapse; width: 100%"><tr>{th_("Group
          + ''.join('<tr>' + td_(g, True) + td_(act_cell(ic_, lab)) + td_(zh) + td_(yes('c' in w_)) + td_(yes('l' in w_)) + td_(note) + '</tr>'
                    for g, id_, lab, zh, ic_, w_, note in ACTIONS) + '</table>')
 
-take = [('Claude', 'The menu grows out of the glass button; groups split by thin lines; the one destructive action is red and alone at the end; long labels wrap.'),
-        ('Linear', 'Quiet monochrome line icons; counts and extra facts in muted text, never as badges.'),
+take = [('Seen elsewhere', 'The menu grows out of the glass button; groups split by thin lines; the one destructive action is red and alone at the end; long labels wrap.'),
+        ('Seen elsewhere', 'Quiet monochrome line icons; counts and extra facts in muted text, never as badges.'),
         ('PocketIon', 'Native menus on both platforms, our tokens, one list of actions in a fixed order, and one toast for results.')]
 take_html = ''.join(f'<div style="display: flex; gap: 12px; padding: 7px 0; border-top: 1px solid {D["hair"]}; font-size: 13px; line-height: 1.45"><span style="width: 80px; flex: none; font-weight: 600">{a}</span><span style="color: {D["body"]}">{b}</span></div>' for a, b in take)
 
 rules = [('Trigger', 'iOS: the 44 pt Liquid Glass circle with “ellipsis” 17 pt medium — identical to the left button, no fill while open. Rows: long-press. Android: the 48 dp ⋮ icon button; rows: long-press.'),
          ('Presentation', 'iOS: native Menu / contextMenu — it grows from the trigger, no arrow. Android: M3 DropdownMenu anchored to the trigger (or the pressed row). No custom popovers: chat ••• is the only one today (.popover arrowEdge .top + attachmentChipFill overlay).'),
          ('One list', 'Conversation actions live in one shared model (ConversationMenuModel, KMP core-model): groups → items with id, en/zh labels per state, icon key, subtitle, isDestructive, needsConfirm, submenu, surfaces. iOS and Android render it; a parity test keeps them equal.'),
-         ('Order', 'Now (Stop) · Go (Overview) · Keep (Pin, Mark as unread) · Edit (Rename, Fork, Export summary) · Tools (Sync latest messages, Background tasks, Copy ID) · Leave (Archive, Delete). A surface shows only what applies; empty groups vanish.'),
-         ('Rows', 'Leading 21 pt line icon, 17 pt label in sentence case, 46 pt rows. A subtitle only for a count (Overview: +128 −14). A chevron only for a submenu (Fork). Labels wrap, never truncate.'),
+         ('Order', 'Now (Stop) · Look (Artifacts, Background tasks) · Change (Pin, Mark as unread, Rename, Fork, Copy ID) · Put away (Archive, Delete). Three groups in chat, none with a single action. A surface shows only what applies; empty groups vanish.'),
+         ('Rows', 'Leading 21 pt line icon, 17 pt label in sentence case, 46 pt rows. A subtitle only for a count (Artifacts: +128 −14). A chevron only for a submenu (Fork). Labels wrap, never truncate.'),
          ('Toggles', 'The label says what the tap will do: Pin ↔ Unpin, Mark as unread ↔ Mark as read, Archive ↔ Unarchive; the icon follows.'),
          ('Red', 'Only when data is lost (Delete), always last, with the confirm dialog that exists. Archive is not red.'),
-         ('Then', 'The menu closes, then the action runs (drop the 140 ms sleeps). If the result isn’t on screen, one toast says it (v2-ios-menu-pinned / -archived / -failed): one app-level host — iOS overlay in the shell, Android SnackbarHost in the root scaffold — fed by store.postActionFeedback(…), so Home, chat and sheets behave the same.'),
-         ('Everywhere', 'Automation, artifact, project and queued-message ••• menus use the same trigger, presentation and toast host; their own actions follow the same group idea (go · keep · edit · tools · leave).'),
-         ('Merged away', 'Android Home’s bottom sheet becomes the dropdown at the row. Its “Copy ›” (name / ID / project) becomes Copy ID; “Pin entire project” lives on the project header menu, as on iOS. “Artifacts” is named Overview, the sheet it opens. “Background Tasks & Swarm” → Background tasks.'),
+         ('Then', 'The menu closes, then the action runs (drop the 140 ms sleeps). If the result isn’t on screen, one toast says it (v2-ios-menu-pinned / -archived / -failed): one place for the whole app — iOS overlay in the shell, Android SnackbarHost in the root scaffold — fed by store.postActionFeedback(…), so Home, chat and sheets behave the same.'),
+         ('Everywhere', 'Automation, artifact, project and queued-message ••• menus use the same trigger, presentation and toast host; their own actions follow the same group idea (look · change · put away).'),
+         ('Merged away', 'Android Home’s bottom sheet becomes the dropdown at the row. Its “Copy ›” (name / ID / project) becomes Copy ID; “Pin entire project” lives on the project header menu, as on iOS. “Background Tasks & Swarm” → Background tasks. Export summary and Sync latest messages are gone: the app has neither.'),
          ('Not added', 'No arrows, no pressed discs, no icon-only rows, no header pin glyph, no confirmation for Pin or Archive.')]
 lst = ''.join(f'<div style="display: flex; gap: 14px; padding: 8px 0; border-top: 1px solid {D["hair"]}; font-size: 13px; line-height: 1.45"><span style="width: 120px; flex: none; font-weight: 600">{a}</span><span style="color: {D["body"]}">{b}</span></div>' for a, b in rules)
 

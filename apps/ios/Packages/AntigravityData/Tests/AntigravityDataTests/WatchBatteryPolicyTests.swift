@@ -1,0 +1,236 @@
+import Foundation
+import Testing
+@testable import AntigravityData
+
+/// Rules that save battery on the Watch without leaving old information on screen.
+@Suite struct WatchBatteryPolicyTests {
+    private let now = Date(timeIntervalSince1970: 1_770_000_000)
+    private let base = WatchVerificationFixtures.makeSnapshot(for: .sessions)
+
+    private func changed(_ change: (inout WatchCompanionSnapshot) -> Void) -> WatchCompanionSnapshot {
+        var copy = base
+        change(&copy)
+        return copy
+    }
+
+    /// One running task and nothing else, so each test changes exactly one thing.
+    private func running(step: Int = 1, status: WatchSessionStatus = .running, at date: Date) -> WatchCompanionSnapshot {
+        changed {
+            $0.activeApproval = nil
+            $0.sessions = [$0.sessions[0]]
+            $0.sessions[0].pendingApproval = nil
+            $0.sessions[0].status = status
+            $0.sessions[0].currentStepIndex = step
+            $0.generatedAt = date
+        }
+    }
+
+    private func decide(
+        _ snapshot: WatchCompanionSnapshot,
+        after last: WatchCompanionSnapshot,
+        sentAgo: TimeInterval
+    ) -> WatchSyncDeliveryPolicy.DeliveryDecision {
+        WatchSyncDeliveryPolicy.decide(
+            snapshot: snapshot,
+            lastLiveSnapshot: nil,
+            lastContextSnapshot: last,
+            lastContextDispatchedAt: now.addingTimeInterval(-sentAgo),
+            now: now,
+            isReachable: false,
+            isWatchAppInstalled: true,
+            suppressLiveMessage: false,
+            immediate: false,
+            force: false
+        )
+    }
+
+    // MARK: - iPhone to a closed Watch app
+
+    @Test("Checks for a closed Watch app are spaced out, however long ago something was sent")
+    func spacesOutChecks() {
+        func delay(_ isReachable: Bool, checkedAgo: TimeInterval) -> TimeInterval {
+            WatchSyncDeliveryPolicy.checkDelay(
+                isReachable: isReachable,
+                lastCheckedAt: now.addingTimeInterval(-checkedAgo),
+                now: now
+            )
+        }
+        #expect(delay(false, checkedAgo: 0.5) == 1.5)
+        #expect(delay(false, checkedAgo: 2) <= 0)
+        #expect(delay(true, checkedAgo: 0.25) == 0.75)
+        #expect(delay(true, checkedAgo: 1) <= 0)
+        #expect(delay(false, checkedAgo: -3600) <= 0, "A clock that was set back must not block checks")
+    }
+
+    @Test("A held-back step is sent once the wait is over")
+    func retriesHeldBackStep() {
+        let first = running(step: 1, at: now)
+        let next = running(step: 2, at: now)
+
+        let held = decide(next, after: first, sentAgo: 10)
+        #expect(!held.shouldUpdateApplicationContext)
+        #expect(held.contextRetryDelay == 20)
+
+        let due = decide(next, after: first, sentAgo: 30)
+        #expect(due.shouldUpdateApplicationContext)
+        #expect(due.contextRetryDelay == nil)
+    }
+
+    @Test("A finished task is sent at once, and an unchanged one never")
+    func sendsOnlyWhatMatters() {
+        let first = running(at: now)
+        #expect(decide(running(status: .done, at: now), after: first, sentAgo: 1).shouldUpdateApplicationContext)
+
+        let same = decide(first, after: first, sentAgo: 3600)
+        #expect(!same.shouldUpdateApplicationContext)
+        #expect(same.contextRetryDelay == nil)
+    }
+
+    @Test("A task that stops running is sent at once, whatever state it ends in", arguments: [
+        WatchSessionStatus.done, .error, .idle, .waitingApproval
+    ])
+    func sendsStoppedTaskAtOnce(status: WatchSessionStatus) {
+        let stopped = running(status: status, at: now)
+        #expect(decide(stopped, after: running(at: now), sentAgo: 1).shouldUpdateApplicationContext)
+    }
+
+    @Test("A long step is confirmed before the watch face calls it out of date")
+    func confirmsLongStepToClosedApp() {
+        let first = running(at: now)
+        let half = WatchComplicationReloadPlan.staleAfter / 2
+        let early = running(at: now.addingTimeInterval(half - 1))
+        let due = running(at: now.addingTimeInterval(half))
+        #expect(!decide(early, after: first, sentAgo: half - 1).shouldUpdateApplicationContext)
+        #expect(decide(due, after: first, sentAgo: half).shouldUpdateApplicationContext)
+
+        let finished = running(status: .done, at: now)
+        let finishedLater = running(status: .done, at: now.addingTimeInterval(3600))
+        #expect(!decide(finishedLater, after: finished, sentAgo: 3600).shouldUpdateApplicationContext)
+    }
+
+    @Test("A sent message and a pending approval do not look new just because time passes")
+    func ignoresTheClock() {
+        func waiting(age: String, reportedAt: Date, delivery: WatchQueuedDeliveryState = .queued) -> WatchCompanionSnapshot {
+            changed {
+                $0.activeApproval?.relativeTimeLabel = age
+                for idx in $0.sessions.indices { $0.sessions[idx].pendingApproval?.relativeTimeLabel = age }
+                $0.queuedMessageStatuses = [
+                    WatchQueuedMessageStatus(commandId: "sent-from-watch", state: delivery, updatedAt: reportedAt)
+                ]
+            }
+        }
+        let first = waiting(age: "1m", reportedAt: now)
+        let later = waiting(age: "2m", reportedAt: now.addingTimeInterval(60))
+        #expect(first.activeApproval != nil)
+        #expect(first.contentEquals(later))
+        #expect(!later.hasUrgentBackgroundTransition(from: first))
+        #expect(!decide(later, after: first, sentAgo: 3600).shouldUpdateApplicationContext)
+
+        let delivered = waiting(age: "2m", reportedAt: now, delivery: .delivered)
+        #expect(!first.contentEquals(delivered))
+        #expect(decide(delivered, after: first, sentAgo: 1).shouldUpdateApplicationContext)
+    }
+
+    @Test("A session listed twice does not crash the comparison")
+    func toleratesDuplicateSessions() {
+        let doubled = changed { $0.sessions += $0.sessions }
+        #expect(!doubled.sessions.isEmpty)
+        #expect(!doubled.hasUrgentBackgroundTransition(from: doubled))
+    }
+
+    // MARK: - Watch face
+
+    @Test("The watch face shows a finished task at once, even right after a redraw")
+    func redrawsWhenFinished() {
+        let first = running(at: now)
+        let plan = WatchComplicationReloadPlan().showing(first, at: now)
+        let soon = now.addingTimeInterval(3)
+        #expect(plan.step(for: running(status: .done, at: soon), now: soon) == .now)
+        #expect(plan.step(for: running(status: .error, at: soon), now: soon) == .now)
+    }
+
+    @Test("Progress waits for its turn instead of being dropped")
+    func delaysProgress() {
+        let plan = WatchComplicationReloadPlan().showing(running(step: 1, at: now), at: now)
+        let soon = now.addingTimeInterval(20)
+        #expect(plan.step(for: running(step: 2, at: soon), now: soon) == .later(40))
+        let later = now.addingTimeInterval(60)
+        #expect(plan.step(for: running(step: 2, at: later), now: later) == .now)
+        let clockSetBack = now.addingTimeInterval(-3600)
+        #expect(plan.step(for: running(step: 2, at: now), now: clockSetBack) == .now)
+    }
+
+    @Test("A long step that iPhone keeps confirming does not turn out of date")
+    func confirmsLongStep() {
+        let plan = WatchComplicationReloadPlan().showing(running(at: now), at: now)
+        let early = now.addingTimeInterval(60)
+        #expect(plan.step(for: running(at: early), now: early) == .none)
+        let halfway = now.addingTimeInterval(WatchComplicationReloadPlan.staleAfter / 2)
+        #expect(plan.step(for: running(at: halfway), now: halfway) == .now)
+
+        let idle = WatchComplicationReloadPlan().showing(running(status: .done, at: now), at: now)
+        #expect(idle.step(for: running(status: .done, at: halfway), now: halfway) == .none)
+    }
+
+    @Test("The first snapshot is always shown, and new chat text never redraws the face")
+    func ignoresChatText() {
+        #expect(WatchComplicationReloadPlan().step(for: base, now: now) == .now)
+        let plan = WatchComplicationReloadPlan().showing(base, at: now)
+        let chat = changed {
+            $0.sessions[0].recentMessages.append(WatchChatBubbleItem(id: "new", isUser: false, text: "More text"))
+        }
+        #expect(plan.step(for: chat, now: now.addingTimeInterval(120)) == .none)
+    }
+
+    // MARK: - Watch asking iPhone
+
+    @Test("An open conversation that is running keeps asking, even while iPhone sends previews")
+    func keepsOpenChatMoving() {
+        let chat = WatchForegroundPolling(openChatStatus: .running, hasActiveWork: true)
+        #expect(chat == .runningChat)
+        #expect(chat.interval <= 5)
+        #expect(chat.isDue(lastRequestAt: now.addingTimeInterval(-4), lastSnapshotAt: now, now: now))
+        #expect(!chat.isDue(lastRequestAt: now.addingTimeInterval(-2), lastSnapshotAt: .distantPast, now: now))
+    }
+
+    @Test("The list only asks when iPhone has gone quiet", arguments: [
+        (hasActiveWork: true, interval: 8.0),
+        (hasActiveWork: false, interval: 30.0)
+    ])
+    func listWaitsForSilence(hasActiveWork: Bool, interval: TimeInterval) {
+        let list = WatchForegroundPolling(openChatStatus: nil, hasActiveWork: hasActiveWork)
+        #expect(!list.isDue(lastRequestAt: .distantPast, lastSnapshotAt: now.addingTimeInterval(1 - interval), now: now))
+        #expect(list.isDue(lastRequestAt: .distantPast, lastSnapshotAt: now.addingTimeInterval(-interval), now: now))
+        #expect(list.isDue(lastRequestAt: now.addingTimeInterval(3600), lastSnapshotAt: .distantPast, now: now))
+    }
+
+    @Test("A finished conversation is asked about less often than a running one")
+    func slowsDownForFinishedChat() {
+        #expect(WatchForegroundPolling(openChatStatus: .done, hasActiveWork: false) == .active)
+        #expect(WatchForegroundPolling(openChatStatus: .done, hasActiveWork: true) == .active)
+    }
+
+    // MARK: - Voice recording
+
+    @Test("Muted time counts neither as silence nor towards the longest recording")
+    func excludesMutedTime() {
+        var timing = WatchCaptureTiming(startedAt: 100)
+        timing.heardSpeech(at: 101)
+        timing.pause(at: 102)
+        #expect(!timing.shouldFinish(at: 500, maxSilence: 1.85, maxDuration: 10))
+
+        timing.resume(at: 500)
+        #expect(!timing.shouldFinish(at: 500, maxSilence: 1.85, maxDuration: 10))
+        #expect(timing.shouldFinish(at: 500.9, maxSilence: 1.85, maxDuration: 10), "Goes on from the 1s before muting")
+    }
+
+    @Test("A recording ends after silence, or at its longest without any speech")
+    func endsRecording() {
+        var timing = WatchCaptureTiming(startedAt: 100)
+        #expect(!timing.shouldFinish(at: 109, maxSilence: 1.85, maxDuration: 10))
+        #expect(timing.shouldFinish(at: 110, maxSilence: 1.85, maxDuration: 10))
+        timing.heardSpeech(at: 103)
+        #expect(!timing.shouldFinish(at: 104, maxSilence: 1.85, maxDuration: 10))
+        #expect(timing.shouldFinish(at: 105, maxSilence: 1.85, maxDuration: 10))
+    }
+}

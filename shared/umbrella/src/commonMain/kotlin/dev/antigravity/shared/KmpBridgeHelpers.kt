@@ -27,11 +27,13 @@ import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
 import dev.antigravity.shared.model.DownloadUrlInteractionSpec
 import dev.antigravity.shared.model.EmbedResourceSource
+import dev.antigravity.shared.model.EmbedSignInException
 import dev.antigravity.shared.model.ExecuteUrlInteractionSpec
 import dev.antigravity.shared.model.FilePermissionInteractionSpec
 import dev.antigravity.shared.model.ForkConversationTarget
 import dev.antigravity.shared.model.GitHubPullRequestInfo
 import dev.antigravity.shared.model.InteractionDecision
+import dev.antigravity.shared.model.McpToolCallPayload
 import dev.antigravity.shared.model.MessageDeliveryStrategy
 import dev.antigravity.shared.model.MessageFeedbackKind
 import dev.antigravity.shared.model.PermissionInteractionSpec
@@ -293,6 +295,10 @@ public object KmpBridgeHelpers {
         subagentRole: String? = null,
         subagentTypeName: String? = null,
         askQuestionOptionIdByLabel: Map<String, String> = emptyMap(),
+        mcpCallServerName: String? = null,
+        mcpCallToolName: String? = null,
+        mcpArgumentsPreview: String? = null,
+        interactionRawSummary: String? = null,
     ): CascadeStep {
         val rcPayload = if (!runCommandLine.isNullOrEmpty() || !runCommandProposed.isNullOrEmpty()) {
             RunCommandPayload(
@@ -370,6 +376,7 @@ public object KmpBridgeHelpers {
                 mcpToolName = mcpToolName,
                 pluginName = permPluginName,
                 rawMemberKey = interactionRawMemberKey ?: wireKey,
+                rawSummary = interactionRawSummary,
             )
         }
 
@@ -379,6 +386,13 @@ public object KmpBridgeHelpers {
             type = CortexStepType.fromRaw(stepTypeRaw),
             status = CortexStepStatus.fromRaw(stepStatusRaw),
             runCommand = rcPayload,
+            mcpToolCall = mcpArgumentsPreview?.let {
+                McpToolCallPayload(
+                    serverName = mcpCallServerName.orEmpty(),
+                    toolName = mcpCallToolName.orEmpty(),
+                    argumentsPreview = it,
+                )
+            },
             requestedInteraction = requested,
             sourceTrajectoryId = sourceTrajectoryId,
             sourceStepIndex = sourceStepIndex,
@@ -470,7 +484,7 @@ public object KmpBridgeHelpers {
 
     public fun errorKindTag(throwable: Throwable): String = when (throwable) {
         is CancellationException -> "cancelled"
-        is AntigravityRpcError.Unauthorized -> "unauthorized"
+        is AntigravityRpcError.Unauthorized, is EmbedSignInException -> "unauthorized"
         is AntigravityRpcError.InvalidEndpoint -> "invalidEndpoint"
         is AntigravityRpcError.HttpError -> "http:${throwable.statusCode}"
         is AntigravityRpcError.DecodingError -> "decoding"

@@ -1,12 +1,12 @@
 package dev.antigravity.android.ui.liveprogress
 
+import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -16,9 +16,16 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import dev.antigravity.android.AppGraph
 import dev.antigravity.android.MainActivity
+import dev.antigravity.android.core.platform.AndroidLiveQueuePolicy
 import dev.antigravity.android.core.platform.AndroidLiveUpdateBuilder
+import dev.antigravity.android.core.platform.LiveQueuePresentationMode
+import dev.antigravity.shared.domain.AntigravityCoreCoordinator
+import dev.antigravity.shared.domain.ApprovalRequestReference
 import dev.antigravity.shared.model.LiveProgressPhase
 import dev.antigravity.shared.model.LiveProgressSnapshot
+import dev.antigravity.shared.model.LiveQueue
+import dev.antigravity.shared.model.LiveQueueItem
+import dev.antigravity.shared.model.LiveQueueState
 import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.protocol.ConnectionPowerPolicy
 import kotlinx.coroutines.CancellationException
@@ -39,10 +46,11 @@ import kotlinx.serialization.json.Json
  * Foreground Service (`dataSync`) owning Android 16+ promoted Live Update notifications
  * (`NotificationCompat.ProgressStyle`) and Android 10–15 progress notification fallback.
  *
- * While tracking live active tasks in the background, observes KMP `syncState` / `connectionState`
- * and runs a lightweight active-task reconciliation tick so status transitions (running -> waiting
- * approval -> completed, or host offline) update the notification in real time and automatically
- * detach + suspend networking as soon as all tasks settle.
+ * While tracking live active tasks in the background, reconciles the persisted [LiveQueueState]
+ * on `syncState` / `connectionState` updates and a lightweight polling tick so status transitions
+ * (running -> waiting approval -> unread/failed, or host offline) update the card in real time
+ * and automatically demote to a normal swipeable notification (stopping the foreground service)
+ * as soon as no waiting or running work remains.
  */
 class AgentProgressForegroundService : Service() {
 
@@ -58,10 +66,12 @@ class AgentProgressForegroundService : Service() {
     private var activePollingJob: Job? = null
     private var liveSyncOwnershipActive: Boolean = false
     private var lastPostedRenderKey: String? = null
+    private var lastPostedDecisionKey: String? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        AppGraph.isLiveProgressForegroundServiceRunning = false
         stopBackgroundLiveSync(suspendCoordinatorIfBackground = true)
         cancelPendingStaleTransition()
         serviceScope.cancel()
@@ -89,24 +99,20 @@ class AgentProgressForegroundService : Service() {
 
     private fun scheduleStaleTransition(snapshot: LiveProgressSnapshot) {
         cancelPendingStaleTransition()
-        if (snapshot.phase == LiveProgressPhase.COMPLETED || snapshot.isStale) return
+        val spec = AndroidLiveUpdateBuilder.buildRenderSpec(snapshot)
+        if (!spec.hasActiveWork || snapshot.isStale) return
         val runnable = Runnable {
             stopBackgroundLiveSync(suspendCoordinatorIfBackground = true)
             val staleSnapshot = snapshot.copy(isStale = true)
-            val notification = AndroidLiveUpdateBuilder.buildNotification(
+            val notification = buildLiveQueueNotification(
                 context = this,
                 snapshot = staleSnapshot,
-                contentIntent = buildContentPendingIntent(staleSnapshot),
-                dismissIntent = buildActionBroadcastPendingIntent(
-                    action = AndroidLiveUpdateBuilder.ACTION_DISMISSED,
-                    snapshot = staleSnapshot,
-                    requestCode = REQUEST_CODE_DISMISS,
-                ),
-                isChineseOverride = resolvePreferredIsChinese(),
+                onlyAlertOnceOverride = true,
             )
             val manager = getSystemService(NotificationManager::class.java)
             manager?.notify(NOTIFICATION_ID, notification)
             refreshGlanceWidgets()
+            AppGraph.isLiveProgressForegroundServiceRunning = false
             stopForeground(STOP_FOREGROUND_DETACH)
             stopSelf()
         }
@@ -116,11 +122,43 @@ class AgentProgressForegroundService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         cancelPendingStaleTransition()
-        if (intent?.action == ACTION_STOP_SERVICE) {
-            stopBackgroundLiveSync(suspendCoordinatorIfBackground = true)
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return START_NOT_STICKY
+        when (intent?.action) {
+            ACTION_STOP_SERVICE -> {
+                stopBackgroundLiveSync(suspendCoordinatorIfBackground = true)
+                AppGraph.isLiveProgressForegroundServiceRunning = false
+                AppGraph.isLiveQueueCardActive = false
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+                return START_NOT_STICKY
+            }
+
+            ACTION_DEMOTE_TO_NORMAL -> {
+                val rawSnapshot = intent.getStringExtra(EXTRA_SNAPSHOT_JSON)
+                val snapshot = rawSnapshot?.let { raw ->
+                    runCatching { ServiceJson.decodeFromString<LiveProgressSnapshot>(raw) }.getOrNull()
+                }
+                val alertOnceOverride = if (intent.getBooleanExtra(EXTRA_ALERT_SOUND, false)) false else null
+                stopBackgroundLiveSync(suspendCoordinatorIfBackground = true)
+                AppGraph.isLiveProgressForegroundServiceRunning = false
+                if (snapshot != null) {
+                    val notification = buildLiveQueueNotification(
+                        context = this,
+                        snapshot = snapshot,
+                        onlyAlertOnceOverride = alertOnceOverride,
+                    )
+                    lastPostedRenderKey = renderKeyFor(snapshot)
+                    stopForeground(STOP_FOREGROUND_DETACH)
+                    val manager = getSystemService(NotificationManager::class.java)
+                    manager?.notify(NOTIFICATION_ID, notification)
+                    AppGraph.isLiveQueueCardActive = true
+                    refreshGlanceWidgets()
+                } else {
+                    AppGraph.isLiveQueueCardActive = false
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                }
+                stopSelf()
+                return START_NOT_STICKY
+            }
         }
 
         val rawSnapshot = intent?.getStringExtra(EXTRA_SNAPSHOT_JSON)
@@ -128,26 +166,37 @@ class AgentProgressForegroundService : Service() {
             runCatching { ServiceJson.decodeFromString<LiveProgressSnapshot>(raw) }.getOrNull()
         } ?: defaultLiveProgressSpecSnapshot()
         val liveSyncEnabled = intent?.getBooleanExtra(EXTRA_LIVE_SYNC_ENABLED, false) ?: false
+        val alertOnceOverride = if (intent?.getBooleanExtra(EXTRA_ALERT_SOUND, false) == true) false else null
 
         if (AppGraph.dismissTracker.isSuppressed(snapshot.cascadeId, snapshot.currentStepIndex)) {
-            if (snapshot.phase == LiveProgressPhase.COMPLETED) {
+            val spec = AndroidLiveUpdateBuilder.buildRenderSpec(snapshot)
+            if (!spec.hasActiveWork) {
                 stopBackgroundLiveSync(suspendCoordinatorIfBackground = true)
+                AppGraph.isLiveProgressForegroundServiceRunning = false
+                AppGraph.isLiveQueueCardActive = false
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
             }
             return START_NOT_STICKY
         }
 
-        val notification = buildNotificationFor(snapshot)
+        val spec = AndroidLiveUpdateBuilder.buildRenderSpec(snapshot)
+        val notification = buildLiveQueueNotification(
+            context = this,
+            snapshot = snapshot,
+            onlyAlertOnceOverride = alertOnceOverride,
+        )
         lastPostedRenderKey = renderKeyFor(snapshot)
+        AppGraph.isLiveQueueCardActive = true
         refreshGlanceWidgets()
 
-        if (snapshot.phase == LiveProgressPhase.COMPLETED || snapshot.isStale) {
+        if (!spec.hasActiveWork || snapshot.isStale) {
             stopBackgroundLiveSync(suspendCoordinatorIfBackground = true)
+            AppGraph.isLiveProgressForegroundServiceRunning = false
+            stopForeground(STOP_FOREGROUND_DETACH)
             val manager = getSystemService(NotificationManager::class.java)
             manager?.notify(NOTIFICATION_ID, notification)
             refreshGlanceWidgets()
-            stopForeground(STOP_FOREGROUND_DETACH)
             stopSelf()
         } else {
             val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -156,6 +205,7 @@ class AgentProgressForegroundService : Service() {
                 0
             }
             ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, fgsType)
+            AppGraph.isLiveProgressForegroundServiceRunning = true
             scheduleStaleTransition(snapshot)
             if (liveSyncEnabled) {
                 startBackgroundLiveSyncIfNeeded()
@@ -177,7 +227,7 @@ class AgentProgressForegroundService : Service() {
                 try {
                     coordinator.syncState.collect {
                         if (AppGraph.isAppInForeground) return@collect
-                        applyObservedSnapshot(coordinator.liveProgressSnapshot())
+                        applyObservedCoordinatorState(coordinator)
                     }
                 } catch (e: CancellationException) {
                     throw e
@@ -192,7 +242,7 @@ class AgentProgressForegroundService : Service() {
                 try {
                     coordinator.connectionState.collect {
                         if (AppGraph.isAppInForeground) return@collect
-                        applyObservedSnapshot(coordinator.liveProgressSnapshot())
+                        applyObservedCoordinatorState(coordinator)
                     }
                 } catch (e: CancellationException) {
                     throw e
@@ -215,21 +265,16 @@ class AgentProgressForegroundService : Service() {
                         )
                         delay((intervalSec * 1_000.0).toLong())
                         if (!isActive || !liveSyncOwnershipActive || AppGraph.isAppInForeground) break
-                        // Avoid duplicating KMP's active summary stream / heartbeat when local stream is
-                        // already healthy and no Cloud active tasks need polling.
-                        val snapNow = coordinator.liveProgressSnapshot()
                         val hasCloudActive = coordinator.syncState.value.summaries.any { s ->
                             s.isCloud && (s.status == dev.antigravity.shared.model.CortexStepStatus.IN_PROGRESS ||
                                 s.status == dev.antigravity.shared.model.CortexStepStatus.WAITING)
                         }
-                        val refreshed = if (!coordinator.syncState.value.isStreamHealthy || hasCloudActive) {
+                        if (!coordinator.syncState.value.isStreamHealthy || hasCloudActive) {
                             coordinator.refreshActiveLiveProgressIfNeeded()
-                        } else {
-                            snapNow
                         }
                         mainHandler.post {
                             if (liveSyncOwnershipActive && !AppGraph.isAppInForeground) {
-                                applyObservedSnapshot(refreshed)
+                                applyObservedCoordinatorState(coordinator)
                             }
                         }
                     }
@@ -242,46 +287,91 @@ class AgentProgressForegroundService : Service() {
         }
     }
 
-    private fun applyObservedSnapshot(snapshot: LiveProgressSnapshot?) {
+    private fun applyObservedCoordinatorState(coordinator: AntigravityCoreCoordinator) {
         if (AppGraph.isAppInForeground) return
-        if (snapshot == null) {
-            cancelPendingStaleTransition()
-            stopBackgroundLiveSync(suspendCoordinatorIfBackground = true)
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return
+        val nowMs = System.currentTimeMillis()
+        val store = AppGraph.liveQueueStore(applicationContext)
+        val previous = store.load() ?: LiveQueueState()
+        val updated = LiveQueue.update(
+            previous = previous,
+            summaries = coordinator.syncState.value.summaries,
+            isHostOnline = { summary -> coordinator.isHostOnlineForSummary(summary) },
+            nowEpochMs = nowMs,
+            requestIdOf = { step -> ApprovalRequestReference.of(step).encoded },
+        )
+        if (updated.isEmpty) {
+            store.clear()
+        } else {
+            store.save(updated)
         }
 
-        val hasActive = snapshot.waitingTaskCount > 0 || snapshot.runningTaskCount > 0
-        if (!hasActive) {
-            cancelPendingStaleTransition()
-            stopBackgroundLiveSync(suspendCoordinatorIfBackground = true)
-            if (snapshot.completedTaskCount > 0 &&
-                !AppGraph.dismissTracker.isSuppressed(snapshot.cascadeId, snapshot.currentStepIndex)
-            ) {
-                val manager = getSystemService(NotificationManager::class.java)
-                manager?.notify(NOTIFICATION_ID, buildNotificationFor(snapshot))
-                stopForeground(STOP_FOREGROUND_DETACH)
-            } else {
+        val isDismissed = AppGraph.liveQueueDismissTracker.isSuppressed(updated)
+        val decision = AndroidLiveQueuePolicy.decidePresentation(
+            state = updated,
+            wasForegroundServiceActive = AppGraph.isLiveProgressForegroundServiceRunning,
+            isDismissed = isDismissed,
+            previousItems = previous.items,
+            nowEpochMs = nowMs,
+        )
+
+        when (decision.mode) {
+            LiveQueuePresentationMode.CANCEL_AND_STOP -> {
+                cancelPendingStaleTransition()
+                stopBackgroundLiveSync(suspendCoordinatorIfBackground = true)
+                AppGraph.isLiveProgressForegroundServiceRunning = false
+                AppGraph.isLiveQueueCardActive = false
                 stopForeground(STOP_FOREGROUND_REMOVE)
+                refreshGlanceWidgets()
+                stopSelf()
             }
-            refreshGlanceWidgets()
-            stopSelf()
-            return
-        }
 
-        if (AppGraph.dismissTracker.isSuppressed(snapshot.cascadeId, snapshot.currentStepIndex)) {
-            return
-        }
+            LiveQueuePresentationMode.DEMOTE_TO_NORMAL_NOTIFICATION,
+            LiveQueuePresentationMode.POST_NORMAL_NOTIFICATION,
+            -> {
+                val snapshot = decision.snapshot ?: return
+                cancelPendingStaleTransition()
+                stopBackgroundLiveSync(suspendCoordinatorIfBackground = true)
+                val manager = getSystemService(NotificationManager::class.java)
+                val notification = buildLiveQueueNotification(
+                    context = this,
+                    snapshot = snapshot,
+                    onlyAlertOnceOverride = if (decision.shouldAlertSound) false else true,
+                )
+                lastPostedRenderKey = renderKeyFor(snapshot)
+                AppGraph.isLiveProgressForegroundServiceRunning = false
+                AppGraph.isLiveQueueCardActive = true
+                stopForeground(STOP_FOREGROUND_DETACH)
+                manager?.notify(NOTIFICATION_ID, notification)
+                refreshGlanceWidgets()
+                stopSelf()
+            }
 
-        val key = renderKeyFor(snapshot)
-        if (key != lastPostedRenderKey) {
-            lastPostedRenderKey = key
-            val manager = getSystemService(NotificationManager::class.java)
-            manager?.notify(NOTIFICATION_ID, buildNotificationFor(snapshot))
-            refreshGlanceWidgets()
+            LiveQueuePresentationMode.START_OR_UPDATE_FOREGROUND -> {
+                val snapshot = decision.snapshot ?: return
+                val key = renderKeyFor(snapshot)
+                val decisionKey = decisionKeyFor(snapshot, nowMs)
+                val isNewContent = key != lastPostedRenderKey
+                if (isNewContent || decisionKey != lastPostedDecisionKey || decision.shouldAlertSound) {
+                    lastPostedRenderKey = key
+                    lastPostedDecisionKey = decisionKey
+                    val manager = getSystemService(NotificationManager::class.java)
+                    val notification = buildLiveQueueNotification(
+                        context = this,
+                        snapshot = snapshot,
+                        onlyAlertOnceOverride = when {
+                            decision.shouldAlertSound -> false
+                            isNewContent -> null
+                            // Only the text about the last tap came or went, and that is no reason to ring again.
+                            else -> true
+                        },
+                    )
+                    manager?.notify(NOTIFICATION_ID, notification)
+                    AppGraph.isLiveQueueCardActive = true
+                    refreshGlanceWidgets()
+                }
+                scheduleStaleTransition(snapshot)
+            }
         }
-        scheduleStaleTransition(snapshot)
     }
 
     private fun refreshGlanceWidgets() {
@@ -296,15 +386,25 @@ class AgentProgressForegroundService : Service() {
         }
     }
 
-    private fun resolvePreferredIsChinese(): Boolean? =
-        runCatching {
-            AppGraph.coordinator(applicationContext).settingsStore.state.value.appearance.language.isChinese
-        }.getOrNull()
+    private fun decisionKeyFor(snapshot: LiveProgressSnapshot, nowEpochMs: Long): String {
+        val shown = AppGraph.liveQueueDecisionTracker.applyTo(snapshot, nowEpochMs = nowEpochMs)
+        return "${shown.processingAction}|${shown.failedAction}"
+    }
 
     private fun renderKeyFor(snapshot: LiveProgressSnapshot): String =
         listOf(
             snapshot.cascadeId,
             snapshot.phase.name,
+            snapshot.focusIndex,
+            snapshot.queueCount,
+            snapshot.unreadCount,
+            snapshot.isJustRead,
+            snapshot.frontCascadeId.orEmpty(),
+            snapshot.frontPhase?.name.orEmpty(),
+            snapshot.frontCurrentStepIndex,
+            snapshot.frontTotalSteps,
+            snapshot.frontWaitingTaskCount,
+            snapshot.frontRunningTaskCount,
             snapshot.runningTaskCount,
             snapshot.waitingTaskCount,
             snapshot.completedTaskCount,
@@ -312,96 +412,123 @@ class AgentProgressForegroundService : Service() {
             snapshot.totalSteps,
             snapshot.activeToolAction,
             snapshot.pendingApprovalCommand.orEmpty(),
+            snapshot.finishedAtEpochMs,
+            snapshot.pendingApprovalRequestId.orEmpty(),
             snapshot.isStale,
-            resolvePreferredIsChinese(),
+            resolvePreferredIsChinese(applicationContext),
         ).joinToString("|")
-
-    private fun buildNotificationFor(snapshot: LiveProgressSnapshot) =
-        AndroidLiveUpdateBuilder.buildNotification(
-            context = this,
-            snapshot = snapshot,
-            contentIntent = buildContentPendingIntent(snapshot),
-            approveIntent = buildApprovePendingIntent(snapshot),
-            denyIntent = buildActionBroadcastPendingIntent(
-                action = AndroidLiveUpdateBuilder.ACTION_DENY,
-                snapshot = snapshot,
-                requestCode = REQUEST_CODE_DENY,
-            ),
-            stopIntent = buildActionBroadcastPendingIntent(
-                action = AndroidLiveUpdateBuilder.ACTION_STOP,
-                snapshot = snapshot,
-                requestCode = REQUEST_CODE_STOP,
-            ),
-            dismissIntent = buildActionBroadcastPendingIntent(
-                action = AndroidLiveUpdateBuilder.ACTION_DISMISSED,
-                snapshot = snapshot,
-                requestCode = REQUEST_CODE_DISMISS,
-            ),
-            isChineseOverride = resolvePreferredIsChinese(),
-        )
-
-    private fun buildContentPendingIntent(snapshot: LiveProgressSnapshot): PendingIntent {
-        val intent = Intent(
-            Intent.ACTION_VIEW,
-            Uri.parse("pocketion://cascade/${snapshot.cascadeId}"),
-            this,
-            MainActivity::class.java,
-        ).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra(AndroidLiveUpdateBuilder.EXTRA_CASCADE_ID, snapshot.cascadeId)
-        }
-        return PendingIntent.getActivity(
-            this,
-            REQUEST_CODE_OPEN,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-    }
-
-    private fun buildApprovePendingIntent(snapshot: LiveProgressSnapshot): PendingIntent =
-        buildContentPendingIntent(snapshot)
-
-    private fun buildActionBroadcastPendingIntent(
-        action: String,
-        snapshot: LiveProgressSnapshot,
-        requestCode: Int,
-    ): PendingIntent {
-        val intent = Intent(this, LiveProgressActionReceiver::class.java).apply {
-            this.action = action
-            putExtra(AndroidLiveUpdateBuilder.EXTRA_CASCADE_ID, snapshot.cascadeId)
-            putExtra(AndroidLiveUpdateBuilder.EXTRA_STEP_INDEX, snapshot.currentStepIndex)
-        }
-        return PendingIntent.getBroadcast(
-            this,
-            requestCode,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-    }
 
     companion object {
         const val NOTIFICATION_ID: Int = 4091
         const val ACTION_START_OR_UPDATE: String = "com.thousandtimes.pocketion.action.START_OR_UPDATE_LIVE_PROGRESS"
+        const val ACTION_DEMOTE_TO_NORMAL: String = "com.thousandtimes.pocketion.action.DEMOTE_LIVE_PROGRESS_TO_NORMAL"
         const val ACTION_STOP_SERVICE: String = "com.thousandtimes.pocketion.action.STOP_LIVE_PROGRESS_SERVICE"
         const val EXTRA_SNAPSHOT_JSON: String = "com.thousandtimes.pocketion.extra.SNAPSHOT_JSON"
         const val EXTRA_COMMAND_PREVIEW: String = "com.thousandtimes.pocketion.extra.COMMAND_PREVIEW"
         const val EXTRA_LIVE_SYNC_ENABLED: String = "com.thousandtimes.pocketion.extra.LIVE_SYNC_ENABLED"
-
-        private const val REQUEST_CODE_OPEN = 1001
-        private const val REQUEST_CODE_APPROVE = 1002
-        private const val REQUEST_CODE_DENY = 1003
-        private const val REQUEST_CODE_STOP = 1004
-        private const val REQUEST_CODE_DISMISS = 1005
+        const val EXTRA_ALERT_SOUND: String = "com.thousandtimes.pocketion.extra.ALERT_SOUND"
 
         private val ServiceJson = Json {
             ignoreUnknownKeys = true
             encodeDefaults = true
         }
 
+        fun resolvePreferredIsChinese(context: Context): Boolean? =
+            runCatching {
+                AppGraph.coordinator(context.applicationContext)
+                    .settingsStore.state.value.appearance.language.isChinese
+            }.getOrNull()
+
+        fun buildLiveQueueNotification(
+            context: Context,
+            snapshot: LiveProgressSnapshot,
+            onlyAlertOnceOverride: Boolean? = null,
+        ): Notification {
+            val stepForAction = snapshot.pendingApprovalStepIndex ?: snapshot.currentStepIndex
+            val shownAt = snapshot.shownAtEpochMs
+            val contentIntent = AndroidLiveUpdateBuilder.createContentPendingIntent(
+                context = context,
+                activityClass = MainActivity::class.java,
+                cascadeId = snapshot.cascadeId,
+                action = Intent.ACTION_VIEW,
+                stepIndex = stepForAction,
+                shownAtEpochMs = shownAt,
+            )
+            val approveIntent = AndroidLiveUpdateBuilder.createContentPendingIntent(
+                context = context,
+                activityClass = MainActivity::class.java,
+                cascadeId = snapshot.cascadeId,
+                action = AndroidLiveUpdateBuilder.ACTION_APPROVE_BIOMETRIC,
+                stepIndex = stepForAction,
+                shownAtEpochMs = shownAt,
+            )
+            val denyIntent = snapshot.pendingApprovalRequestId?.let { approvalRequestId ->
+                AndroidLiveUpdateBuilder.createActionPendingIntent(
+                    context = context,
+                    receiverClass = LiveProgressActionReceiver::class.java,
+                    action = AndroidLiveUpdateBuilder.ACTION_DENY,
+                    cascadeId = snapshot.cascadeId,
+                    stepIndex = stepForAction,
+                    shownAtEpochMs = shownAt,
+                    approvalRequestId = approvalRequestId,
+                )
+            }
+            val stopIntent = AndroidLiveUpdateBuilder.createActionPendingIntent(
+                context = context,
+                receiverClass = LiveProgressActionReceiver::class.java,
+                action = AndroidLiveUpdateBuilder.ACTION_STOP,
+                cascadeId = snapshot.cascadeId,
+                stepIndex = stepForAction,
+                shownAtEpochMs = shownAt,
+            )
+            val nextIntent = AndroidLiveUpdateBuilder.createActionPendingIntent(
+                context = context,
+                receiverClass = LiveProgressActionReceiver::class.java,
+                action = AndroidLiveUpdateBuilder.ACTION_NEXT,
+                cascadeId = snapshot.cascadeId,
+                stepIndex = stepForAction,
+                shownAtEpochMs = shownAt,
+            )
+            val markReadIntent = AndroidLiveUpdateBuilder.createActionPendingIntent(
+                context = context,
+                receiverClass = LiveProgressActionReceiver::class.java,
+                action = AndroidLiveUpdateBuilder.ACTION_MARK_READ,
+                cascadeId = snapshot.cascadeId,
+                stepIndex = stepForAction,
+                shownAtEpochMs = shownAt,
+            )
+            val dismissIntent = AndroidLiveUpdateBuilder.createActionPendingIntent(
+                context = context,
+                receiverClass = LiveProgressActionReceiver::class.java,
+                action = AndroidLiveUpdateBuilder.ACTION_DISMISSED,
+                cascadeId = snapshot.cascadeId,
+                stepIndex = stepForAction,
+                shownAtEpochMs = shownAt,
+            )
+
+            return AndroidLiveUpdateBuilder.buildNotification(
+                context = context,
+                snapshot = AppGraph.liveQueueDecisionTracker.applyTo(
+                    snapshot = snapshot,
+                    nowEpochMs = System.currentTimeMillis(),
+                ),
+                contentIntent = contentIntent,
+                approveIntent = approveIntent,
+                denyIntent = denyIntent,
+                stopIntent = stopIntent,
+                nextIntent = nextIntent,
+                markReadIntent = markReadIntent,
+                dismissIntent = dismissIntent,
+                isChineseOverride = resolvePreferredIsChinese(context),
+                onlyAlertOnceOverride = onlyAlertOnceOverride,
+            )
+        }
+
         fun startOrUpdate(
             context: Context,
             snapshot: LiveProgressSnapshot,
             liveSyncEnabled: Boolean = true,
+            alertSound: Boolean = false,
         ) {
             if (AppGraph.dismissTracker.isSuppressed(snapshot.cascadeId, snapshot.currentStepIndex)) {
                 return
@@ -410,13 +537,136 @@ class AgentProgressForegroundService : Service() {
                 action = ACTION_START_OR_UPDATE
                 putExtra(EXTRA_SNAPSHOT_JSON, ServiceJson.encodeToString(snapshot))
                 putExtra(EXTRA_LIVE_SYNC_ENABLED, liveSyncEnabled)
+                putExtra(EXTRA_ALERT_SOUND, alertSound)
             }
             runCatching {
                 ContextCompat.startForegroundService(context, intent)
             }
         }
 
+        /**
+         * Posts a normal swipeable notification directly without starting the foreground service
+         * (used when only unread/failed/just-read items remain).
+         */
+        fun postNormalQueueNotification(
+            context: Context,
+            snapshot: LiveProgressSnapshot,
+            onlyAlertOnceOverride: Boolean? = true,
+        ) {
+            val manager = context.getSystemService(NotificationManager::class.java) ?: return
+            val notification = buildLiveQueueNotification(
+                context = context,
+                snapshot = snapshot,
+                onlyAlertOnceOverride = onlyAlertOnceOverride,
+            )
+            runCatching {
+                manager.notify(NOTIFICATION_ID, notification)
+                AppGraph.isLiveQueueCardActive = true
+            }
+        }
+
+        /** Draws the running card again from the saved queue, for example after a tap on one of its buttons. */
+        fun refreshShownCard(context: Context) {
+            if (AppGraph.isAppInForeground || !AppGraph.isLiveProgressForegroundServiceRunning) return
+            val manager = context.getSystemService(NotificationManager::class.java) ?: return
+            val state = AppGraph.liveQueueStore(context).load() ?: return
+            val snapshot = AndroidLiveQueuePolicy.toLiveProgressSnapshot(state, System.currentTimeMillis()) ?: return
+            val notification = buildLiveQueueNotification(
+                context = context,
+                snapshot = snapshot,
+                onlyAlertOnceOverride = true,
+            )
+            runCatching { manager.notify(NOTIFICATION_ID, notification) }
+        }
+
+        /**
+         * Demotes a running foreground service to a normal swipeable notification (detaching without
+         * removing the notification), or posts the normal notification directly if the service is not running.
+         */
+        fun demoteToNormalQueueNotification(
+            context: Context,
+            snapshot: LiveProgressSnapshot,
+            alertSound: Boolean = false,
+        ) {
+            if (AppGraph.isLiveProgressForegroundServiceRunning) {
+                val intent = Intent(context, AgentProgressForegroundService::class.java).apply {
+                    action = ACTION_DEMOTE_TO_NORMAL
+                    putExtra(EXTRA_SNAPSHOT_JSON, ServiceJson.encodeToString(snapshot))
+                    putExtra(EXTRA_ALERT_SOUND, alertSound)
+                }
+                runCatching { context.startService(intent) }
+            } else {
+                postNormalQueueNotification(
+                    context = context,
+                    snapshot = snapshot,
+                    onlyAlertOnceOverride = if (alertSound) false else true,
+                )
+            }
+        }
+
+        /**
+         * Reconciles and presents [state] according to [AndroidLiveQueuePolicy.decidePresentation].
+         * Returns `true` if the foreground service is actively keeping background sync alive.
+         */
+        fun presentQueueState(
+            context: Context,
+            state: LiveQueueState,
+            previousItems: List<LiveQueueItem> = emptyList(),
+            nowEpochMs: Long = System.currentTimeMillis(),
+        ): Boolean {
+            val isDismissed = AppGraph.liveQueueDismissTracker.isSuppressed(state)
+            val decision = AndroidLiveQueuePolicy.decidePresentation(
+                state = state,
+                wasForegroundServiceActive = AppGraph.isLiveProgressForegroundServiceRunning,
+                isDismissed = isDismissed,
+                previousItems = previousItems,
+                nowEpochMs = nowEpochMs,
+            )
+            return when (decision.mode) {
+                LiveQueuePresentationMode.START_OR_UPDATE_FOREGROUND -> {
+                    decision.snapshot?.let { snap ->
+                        startOrUpdate(
+                            context = context,
+                            snapshot = snap,
+                            liveSyncEnabled = true,
+                            alertSound = decision.shouldAlertSound,
+                        )
+                    }
+                    true
+                }
+
+                LiveQueuePresentationMode.DEMOTE_TO_NORMAL_NOTIFICATION -> {
+                    decision.snapshot?.let { snap ->
+                        demoteToNormalQueueNotification(
+                            context = context,
+                            snapshot = snap,
+                            alertSound = decision.shouldAlertSound,
+                        )
+                    }
+                    false
+                }
+
+                LiveQueuePresentationMode.POST_NORMAL_NOTIFICATION -> {
+                    decision.snapshot?.let { snap ->
+                        postNormalQueueNotification(
+                            context = context,
+                            snapshot = snap,
+                            onlyAlertOnceOverride = if (decision.shouldAlertSound) false else true,
+                        )
+                    }
+                    false
+                }
+
+                LiveQueuePresentationMode.CANCEL_AND_STOP -> {
+                    stop(context)
+                    false
+                }
+            }
+        }
+
         fun stop(context: Context) {
+            AppGraph.isLiveProgressForegroundServiceRunning = false
+            AppGraph.isLiveQueueCardActive = false
             val intent = Intent(context, AgentProgressForegroundService::class.java).apply {
                 action = ACTION_STOP_SERVICE
             }

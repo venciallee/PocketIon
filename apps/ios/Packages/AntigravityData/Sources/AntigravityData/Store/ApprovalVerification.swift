@@ -9,6 +9,40 @@ struct PendingApprovalCheck {
     let trajectory: String?
 }
 
+/// Why the last check the user asked for did not settle an unconfirmed approval.
+public enum ApprovalCheckFailure: Sendable, Equatable {
+    case hostUnreachable
+    case signInRequired
+    case timedOut
+    /// The host answered, but not yet with the outcome of this request.
+    case noResult
+    case other
+
+    init(_ error: Error) {
+        if ProtocolCompatibilityEngine.isInstanceNotRegisteredError(error) {
+            self = .hostUnreachable
+            return
+        }
+        switch error {
+        case AntigravityRPCError.unauthorized: self = .signInRequired
+        case AntigravityRPCError.httpError(let code, _):
+            switch code {
+            case 401, 403: self = .signInRequired
+            case 408, 504: self = .timedOut
+            case 502, 503: self = .hostUnreachable
+            default: self = .other
+            }
+        default: self = .other
+        }
+    }
+}
+
+/// What the "Check status" control of one conversation shows.
+public struct ApprovalCheckProgress: Sendable, Equatable {
+    public var isChecking = false
+    public var failure: ApprovalCheckFailure?
+}
+
 /// Short hold after a 200 approval acknowledgement so in-flight stream frames or step pages
 /// serialized on Desktop *before* the approval landed cannot resurrect the same WAITING card.
 struct AcknowledgedApprovalHold {
@@ -185,36 +219,68 @@ extension AntigravitySessionStore {
         pendingApprovalChecks[cid] = check
         syncHealthRevision &+= 1
         recordConnectionDiagnostic(code: "approval-unknown", detail: "host=\(DrawerRefreshJournal.tag(check.owner ?? "")) step=\(step.stepIndex)")
+        approvalCheckProgressByCascadeId.removeValue(forKey: cid)
+        scheduleApprovalCheck(cid, check, after: Self.approvalCheckDelays)
+    }
+
+    /// Asks the hosts again what became of the decisions they did not acknowledge. `nil` asks every host.
+    func recheckPendingApprovals(on hostIds: Set<String>? = nil) {
+        for (cid, check) in pendingApprovalChecks where hostIds?.contains(approvalCheckHostId(check)) ?? true {
+            scheduleApprovalCheck(cid, check, after: [0] + Self.approvalCheckDelays)
+        }
+    }
+
+    private func approvalCheckHostId(_ check: PendingApprovalCheck) -> String {
+        check.owner ?? (check.cloud ? "cloud" : activeHost.instanceId)
+    }
+
+    /// A few bounded reads, further and further apart, so a weak network settles by itself without a retry storm.
+    private static let approvalCheckDelays: [Double] = [1.5, 4.5, 10, 20]
+
+    private func scheduleApprovalCheck(_ cid: String, _ check: PendingApprovalCheck, after delays: [Double]) {
+        let round = UUID()
+        approvalCheckRounds[check.id] = round
         Task { [weak self] in
-            // A few bounded reads, so a weak network settles by itself without a retry storm.
-            for delaySeconds in [1.5, 4.5, 10, 20] {
-                try? await Task.sleep(for: .seconds(delaySeconds))
-                guard !Task.isCancelled,
-                      let self,
-                      !self.isNetworkingSuspended,
-                      self.pendingApprovalChecks[cid]?.id == check.id else { return }
-                // A short outage: skip this look and keep the later ones.
-                guard self.isDeviceNetworkReachable else { continue }
-                await self.checkPendingApproval(cid)
-                if self.pendingApprovalChecks[cid]?.id != check.id { return }
+            defer {
+                if let self, self.approvalCheckRounds[check.id] == round { self.approvalCheckRounds.removeValue(forKey: check.id) }
+            }
+            for delay in delays {
+                if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
+                // A read that started before the host dropped may still be running. Its failure must not end this round.
+                while !Task.isCancelled, self?.checkingApprovalIDs.contains(check.id) == true {
+                    try? await Task.sleep(for: .milliseconds(200))
+                }
+                // A host that dropped is asked again as soon as it answers. See `applyKmpDisplayStatus`.
+                guard !Task.isCancelled, let self, self.approvalCheckRounds[check.id] == round,
+                      !self.isNetworkingSuspended, self.isDeviceNetworkReachable,
+                      self.pendingApprovalChecks[cid]?.id == check.id,
+                      self.kmpDisplayStatusByHost[self.approvalCheckHostId(check)] != .reconnecting else { return }
+                if await self.runApprovalCheck(cid).failure == .signInRequired { return }
             }
         }
     }
 
-    func recheckPendingApprovals() {
-        guard !pendingApprovalChecks.isEmpty else { return }
-        let ids = Array(pendingApprovalChecks.keys)
-        Task { [weak self] in
-            for cid in ids {
-                guard !Task.isCancelled, self?.isNetworkingSuspended == false else { return }
-                await self?.checkPendingApproval(cid)
-            }
-        }
+    public func approvalCheckProgress(_ cid: String) -> ApprovalCheckProgress {
+        approvalCheckProgressByCascadeId[cid] ?? ApprovalCheckProgress()
+    }
+
+    /// The user's own "Check status". When it does not settle the approval, it says why.
+    public func requestApprovalCheck(_ cid: String) async {
+        guard let check = pendingApprovalChecks[cid] else { return }
+        let isHostLost = !isDeviceNetworkReachable || kmpDisplayStatusByHost[approvalCheckHostId(check)] == .reconnecting
+        let failure = isHostLost ? .hostUnreachable : await runApprovalCheck(cid).failure
+        guard let failure, pendingApprovalChecks[cid]?.id == check.id else { return }
+        approvalCheckProgressByCascadeId[cid] = ApprovalCheckProgress(failure: failure)
     }
 
     func readApprovalStep(_ cid: String, step: CascadeStep, owner: String?, cloud: Bool) async throws -> CascadeStep? {
-        let source = step.effectiveApprovalTargetCascadeId
-        let index = step.sourceStepIndex ?? step.stepIndex
+        try await readApprovalStep(cid, source: step.effectiveApprovalTargetCascadeId,
+            index: step.sourceStepIndex ?? step.stepIndex, owner: owner, cloud: cloud)
+    }
+
+    func readApprovalStep(
+        _ cid: String, source: String, index: Int, owner: String?, cloud: Bool
+    ) async throws -> CascadeStep? {
         guard (0..<Int(Int32.max)).contains(index), !source.isEmpty else { return nil }
         if let engine = kmpEngine {
             return try await engine.checkApprovalStep(cascadeId: cid, sourceCascadeId: source,
@@ -230,30 +296,170 @@ extension AntigravitySessionStore {
         } else { return nil }
     }
 
-    public func checkPendingApproval(_ cid: String) async {
-        guard !isNetworkingSuspended, isDeviceNetworkReachable, let check = pendingApprovalChecks[cid],
-              checkingApprovalIDs.insert(check.id).inserted else { return }
-        defer { checkingApprovalIDs.remove(check.id) }
+    /// Puts `current`, which the host waits for now, in place of the copies of its step on this device. A refused
+    /// decision asks the user to look again, and that only helps when the screen then shows the current request.
+    func showCurrentRequest(_ current: CascadeStep, cascadeId cid: String) {
+        guard current.isWaitingForUser else { return }
+        let reference = ApprovalRequestReference(step: current)
+        rememberUnreadRequest(reference, cascadeId: cid)
+        func refreshed(_ copies: [CascadeStep]) -> [CascadeStep] {
+            copies.map { copy in
+                guard reference.waitsAtSameStep(as: copy) else { return copy }
+                var step = current
+                step.stepIndex = copy.stepIndex
+                step.subagentRole = copy.subagentRole
+                step.subagentTypeName = copy.subagentTypeName
+                return step
+            }
+        }
+        if let steps = stepsByCascadeId[cid] { stepsByCascadeId[cid] = refreshed(steps) }
+        if let steps = confirmedServerStepsByCascadeId[cid] { confirmedServerStepsByCascadeId[cid] = refreshed(steps) }
+        if let steps = pendingSubagentWaitingStepsByCascadeId[cid] {
+            pendingSubagentWaitingStepsByCascadeId[cid] = refreshed(steps)
+        }
+        if let index = summaries.firstIndex(where: { $0.cascadeId == cid }) {
+            summaries[index].pendingWaitingSteps = refreshed(summaries[index].pendingWaitingSteps)
+        }
+        syncHealthRevision &+= 1
+    }
+
+    /// A request that replaced another one on the screen, under the finger that decided about the old one.
+    struct UnreadRequest {
+        let cascadeId: String
+        let request: ApprovalRequestReference
+        let since: Date
+
+        func isUnread(at now: Date) -> Bool {
+            (0..<AntigravitySessionStore.unreadRequestHold).contains(now.timeIntervalSince(since))
+        }
+    }
+
+    /// How long, in seconds, an Allow is held off a request that replaced another one, so a double tap can't
+    /// reach it.
+    nonisolated static let unreadRequestHold: TimeInterval = 1
+
+    /// The agent stops at a waiting step, so it is near the end. This runs on the main thread for every streamed
+    /// frame, and looking at every step of a long conversation there would make scrolling stutter.
+    private static let stepsThatMayWait = 100
+
+    /// Remembers when a sync puts another request in the open chat under the finger that decides about the old one.
+    func noteReplacedRequest(before: [CascadeStep]?, after: [CascadeStep]?) {
+        guard let before, let after, !Self.sameStepArrayBuffer(before, after) else { return }
+        let shown = before.suffix(Self.stepsThatMayWait).filter(\.isWaitingForUser)
+        guard !shown.isEmpty else { return }
+        for step in after.suffix(Self.stepsThatMayWait) where step.isWaitingForUser {
+            let isReplacement = shown.contains { old in
+                old.stepIndex == step.stepIndex && old != step
+                    && ApprovalRequestReference(step: old).isContradicted(by: step)
+            }
+            if isReplacement {
+                rememberUnreadRequest(ApprovalRequestReference(step: step), cascadeId: activeCascadeId)
+            }
+        }
+    }
+
+    private func rememberUnreadRequest(_ request: ApprovalRequestReference, cascadeId: String) {
+        let now = Date()
+        unreadRequests = unreadRequests.filter { $0.isUnread(at: now) }
+            + [UnreadRequest(cascadeId: cascadeId, request: request, since: now)]
+    }
+
+    /// Whether `decision` would allow a request that nobody can have read yet.
+    func allowsUnreadRequest(_ decision: InteractionDecision, step: CascadeStep, cascadeId: String) -> Bool {
+        switch decision {
+        case .reject, .answerQuestion: false
+        default: hasJustReplacedAnother(step, cascadeId: cascadeId)
+        }
+    }
+
+    private func hasJustReplacedAnother(_ step: CascadeStep, cascadeId: String) -> Bool {
+        let now = Date()
+        return unreadRequests.contains {
+            $0.cascadeId == cascadeId && $0.isUnread(at: now) && $0.request.waitsAtSameStep(as: step)
+        }
+    }
+
+    /// The host settled `step` or waits for something else there, so what is shown has to be read again.
+    func refreshRefusedRequest(_ step: CascadeStep, cascadeId cid: String, summary: CascadeSummary?, after error: Error) {
+        guard case AntigravityRPCError.httpError(409, _) = error else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let live = try await readApprovalStep(
+                    cid, step: step, owner: summary?.originInstanceUuid,
+                    cloud: resolveEffectiveCloudRuntime(for: cid, summary: summary)
+                )
+                guard let live else { return }
+                showCurrentRequest(ApprovalRequestReference(step: step).listed(by: cid, live), cascadeId: cid)
+            } catch {
+                recordConnectionDiagnostic(
+                    code: "approval-check",
+                    detail: "step=\(step.stepIndex) error=\(DrawerRefreshJournal.failure(error))"
+                )
+            }
+        }
+    }
+
+    /// `allowWhileSuspended` is for Watch requests, which prepare their own background transport.
+    /// Returns the error when the result could not be read.
+    @discardableResult
+    public func checkPendingApproval(_ cid: String, allowWhileSuspended: Bool = false) async -> (any Error)? {
+        guard case .failed(let error) = await runApprovalCheck(cid, allowWhileSuspended: allowWhileSuspended) else { return nil }
+        return error
+    }
+
+    private enum ApprovalCheckOutcome {
+        case settled
+        /// Nothing was asked: no approval is open, the same check already runs, or there is no network.
+        case notAsked
+        /// The host answered, but not yet with the outcome of this request.
+        case noResult
+        case failed(any Error)
+
+        var failure: ApprovalCheckFailure? {
+            switch self {
+            case .settled, .notAsked: nil
+            case .noResult: .noResult
+            case .failed(let error): ApprovalCheckFailure(error)
+            }
+        }
+    }
+
+    private func runApprovalCheck(_ cid: String, allowWhileSuspended: Bool = false) async -> ApprovalCheckOutcome {
+        guard allowWhileSuspended || !isNetworkingSuspended, isDeviceNetworkReachable, let check = pendingApprovalChecks[cid],
+              checkingApprovalIDs.insert(check.id).inserted else { return .notAsked }
+        let lastFailure = approvalCheckProgressByCascadeId[cid]?.failure
+        approvalCheckProgressByCascadeId[cid] = ApprovalCheckProgress(isChecking: true)
+        let outcome = await askForApprovalOutcome(cid, check: check)
+        checkingApprovalIDs.remove(check.id)
+        // An automatic round stays quiet, unless a reason from the user's own check is on screen: that one is kept up to date.
+        let isStillOpen = pendingApprovalChecks[cid]?.id == check.id
+        let shownFailure = isStillOpen && lastFailure != nil ? outcome.failure ?? lastFailure : nil
+        approvalCheckProgressByCascadeId[cid] = shownFailure.map { ApprovalCheckProgress(failure: $0) }
+        return outcome
+    }
+
+    private func askForApprovalOutcome(_ cid: String, check: PendingApprovalCheck) async -> ApprovalCheckOutcome {
         let step = check.step
         let source = step.effectiveApprovalTargetCascadeId
         let index = step.sourceStepIndex ?? step.stepIndex
-        guard (0..<Int(Int32.max)).contains(index), !source.isEmpty else { return }
+        guard (0..<Int(Int32.max)).contains(index), !source.isEmpty else { return .noResult }
         let live: CascadeStep?
         do {
             live = try await readApprovalStep(cid, step: step, owner: check.owner, cloud: check.cloud)
         } catch {
             recordConnectionDiagnostic(code: "approval-check", detail: "step=\(index) error=\(DrawerRefreshJournal.failure(error))")
-            return
+            return .failed(error)
         }
         guard let live, live.cascadeId == source, live.stepIndex == index,
               live.isWaitingForUser || [.done, .cancelled, .error].contains(live.status),
               check.trajectory == nil || live.sourceTrajectoryId == nil || check.trajectory == live.sourceTrajectoryId,
-              pendingApprovalChecks[cid]?.id == check.id else { return }
+              pendingApprovalChecks[cid]?.id == check.id else { return .noResult }
         let sum = summaries.firstIndex { $0.cascadeId == cid }
         if let sum {
-            guard summaries[sum].originInstanceUuid == check.owner else { return }
+            guard summaries[sum].originInstanceUuid == check.owner else { return .noResult }
             if !step.isSubagentWaitingStep, let tid = check.trajectory,
-               let current = summaries[sum].trajectoryId, tid != current { return }
+               let current = summaries[sum].trajectoryId, tid != current { return .noResult }
         }
         // Never replace the conversation with a one-step page or turn DONE into approval success.
         let hostId = check.owner ?? (check.cloud ? "cloud" : activeHost.instanceId)
@@ -304,7 +510,9 @@ extension AntigravitySessionStore {
             }
         }
         pendingApprovalChecks.removeValue(forKey: cid)
+        approvalCheckRounds.removeValue(forKey: check.id)
         syncHealthRevision &+= 1
         recordConnectionDiagnostic(code: "approval-check", detail: "step=\(index) waiting=\(live.isWaitingForUser)")
+        return .settled
     }
 }
