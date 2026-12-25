@@ -230,7 +230,9 @@ iPhone `AntigravityBrandMark, on its tile AntigravityBrandVectorBadge` · Androi
 | Words to the sides of the screen | 32 | 32 | `SignIn.sides` |
 | The note and the code, from the bottom edge | 50 | 50 | `SignIn.bottom` |
 | Continue and Retry: the text and this on each side | 28 | 28 | `SignIn.buttonSides` |
-| The triangle when Google can’t be reached | 40 | 40 | `SignIn.warning` |
+| The box the triangle is drawn in, when Google can’t be reached | 40 | 40 | `SignIn.warning` |
+| The app’s usual ring, under a mark that stands still | 26 | 26 | `SignIn.ring` |
+| The lock before the address. It grows with the text | 11 | 11 | `SignIn.lock` |
 | How far the page has loaded, under the bar | 2 | 2 | `SignIn.line` |
 
 | Scanner | iPhone | Android | Name |

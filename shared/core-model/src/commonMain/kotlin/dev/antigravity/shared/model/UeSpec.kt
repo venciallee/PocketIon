@@ -115,8 +115,12 @@ public object UeSpec {
         public const val BOTTOM: Int = 50
         /** Continue and Retry: the text and this on each side */
         public const val BUTTON_SIDES: Int = 28
-        /** The triangle when Google can’t be reached */
+        /** The box the triangle is drawn in, when Google can’t be reached */
         public const val WARNING: Int = 40
+        /** The app’s usual ring, under a mark that stands still */
+        public const val RING: Int = 26
+        /** The lock before the address. It grows with the text */
+        public const val LOCK: Int = 11
         /** How far the page has loaded, under the bar */
         public const val LINE: Int = 2
     }

@@ -116,8 +116,12 @@ public enum PocketIonSpec {
         public static let bottom: CGFloat = 50
         /// Continue and Retry: the text and this on each side
         public static let buttonSides: CGFloat = 28
-        /// The triangle when Google can’t be reached
+        /// The box the triangle is drawn in, when Google can’t be reached
         public static let warning: CGFloat = 40
+        /// The app’s usual ring, under a mark that stands still
+        public static let ring: CGFloat = 26
+        /// The lock before the address. It grows with the text
+        public static let lock: CGFloat = 11
         /// How far the page has loaded, under the bar
         public static let line: CGFloat = 2
     }
