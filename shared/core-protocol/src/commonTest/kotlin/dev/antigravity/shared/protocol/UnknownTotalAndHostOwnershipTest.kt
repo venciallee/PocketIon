@@ -17,6 +17,7 @@ import io.ktor.http.content.ByteArrayContent
 import io.ktor.http.headersOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -572,21 +573,26 @@ class UnknownTotalAndHostOwnershipTest {
             val cid = "cas-bounded-page-budget"
             val hostUuid = "inst-page-budget"
 
-            // Case 1: Production defaults are 10s total / 6s single attempt (never 12s+12s=24s);
-            // scaled down proportionally for fast deterministic execution (2.4s total, 0.7s initial -> 1 shrink retry within remaining 1.7s).
+            // Case 1: Production defaults are 10s total / 6s single attempt (never 12s+12s=24s).
+            // The clock jumps to 1.6s before the end of the budget once the first read is out, so a slow machine
+            // cannot use up what the shrink retry needs (1.5s). With a budget of its own it would wait for the 30s answer.
             run {
                 val calls = mutableListOf<WireCall>()
+                val isFirstReadOut = MutableStateFlow(false)
                 val client = createRelayClient(primaryUuid = hostUuid, recorded = calls) { call ->
                     if (call.rpcMethod == "StreamAgentStateUpdates") {
-                        delay(5_000L)
+                        isFirstReadOut.value = true
+                        delay(30_000L)
                     }
                     HttpStatusCode.GatewayTimeout to ""
                 }
                 assertEquals(10_000L, client.boundedPageTotalBudgetMs)
                 assertEquals(6_000L, client.boundedPageSingleAttemptCapMs)
-                client.boundedPageTotalBudgetMs = 2_400L
-                client.boundedPageSingleAttemptCapMs = 700L
+                client.boundedPageTotalBudgetMs = 60_000L
+                client.boundedPageSingleAttemptCapMs = 1_000L
                 client.resolveCloudRelayInstance()
+                val clockStart = client.monotonicClockMs()
+                client.monotonicClockMs = { clockStart + if (isFirstReadOut.value) 58_400L else 0L }
 
                 val mark = TimeSource.Monotonic.markNow()
                 assertFailsWith<AntigravityRpcError.HttpError> {
@@ -598,7 +604,7 @@ class UnknownTotalAndHostOwnershipTest {
                     )
                 }
                 val elapsedMs = mark.elapsedNow().inWholeMilliseconds
-                assertTrue(elapsedMs <= 3_000L, "Shared budget must cap initial + shrink retry (never 2x full), got ${elapsedMs}ms")
+                assertTrue(elapsedMs <= 15_000L, "Shared budget must cap initial + shrink retry (never 2x full), got ${elapsedMs}ms")
                 val streamCalls = calls.filter { it.rpcMethod == "StreamAgentStateUpdates" }
                 assertEquals(2, streamCalls.size, "Expected exactly 1 initial fetch + 1 shrunk retry")
                 val firstStart = (streamCalls[0].initialStepsPageBounds?.get("startIndex") as? JsonPrimitive)?.intOrNull
