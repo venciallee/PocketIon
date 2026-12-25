@@ -56,7 +56,6 @@ import dev.antigravity.shared.model.EmbedResourceSource
 import dev.antigravity.shared.model.EmbedSignInException
 import dev.antigravity.shared.model.ResolvedEmbedResource
 import dev.antigravity.shared.model.RevertPreviewResult
-import dev.antigravity.shared.model.SidebarQuickStatusFilter
 import dev.antigravity.shared.model.SidebarTaskStatusHelper
 import dev.antigravity.shared.model.SkillSummary
 import dev.antigravity.shared.model.SlashCommandCatalog
@@ -1385,7 +1384,7 @@ public class AntigravityCoreCoordinator(
     }
 
     /**
-     * Unified Home `Unread` projection matching `SidebarTaskStatusHelper.classifyConversation == UNREAD_DONE`
+     * Unified Home `Unread` projection matching `SidebarTaskStatusHelper.isUnreadConversation`
      * (`isUnread`, not archived, not waiting for approval, and not running/pending/background-working).
      * Includes both completed (`DONE`/`UNSPECIFIED`) and failed (`ERROR`/`CANCELLED`) unread turns,
      * sorted most recently updated first. Zero network I/O — pure in-memory O(S) projection.
@@ -1409,15 +1408,11 @@ public class AntigravityCoreCoordinator(
                     summary.cascadeId !in waitingIds &&
                     !isUnsentLocalNewConversation(summary.cascadeId) &&
                     summaryMatchesHostScope(summary, hostScope) &&
-                    SidebarTaskStatusHelper.classifyConversation(
-                        status = summary.status,
-                        pendingInteractionTitle = summary.pendingInteractionTitle,
-                        isUnread = summary.isUnread,
+                    SidebarTaskStatusHelper.isUnreadConversation(
+                        summary = summary,
                         hasFailedSend = summary.cascadeId in failedSendCascadeIds,
                         isRetryingSend = summary.cascadeId in retryingSendCascadeIds,
-                        isBackgroundWorking = summary.isBackgroundWorking,
-                        hasRunningSubagents = summary.hasRunningSubagents,
-                    ) == SidebarQuickStatusFilter.UNREAD_DONE
+                    )
             }
             .sortedByDescending { it.updatedAtEpochMs }
             .toList()

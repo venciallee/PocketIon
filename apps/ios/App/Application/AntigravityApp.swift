@@ -43,6 +43,11 @@ public struct AntigravityApp: App {
                 initialStore = AntigravitySessionStore.makeTablesVerificationStore(mode: .wide)
             case .tableNames:
                 initialStore = AntigravitySessionStore.makeTablesVerificationStore(mode: .names)
+            case .sidebarPinned, .sidebarOffline, .sidebarFolded:
+                initialStore = AntigravitySessionStore.makeSidebarVerificationStore(
+                    isOffline: showcaseCase == .sidebarOffline,
+                    isFolded: showcaseCase == .sidebarFolded
+                )
             default:
                 initialStore = AntigravitySessionStore.makeESDDVerificationStore()
             }
@@ -455,6 +460,11 @@ public struct AntigravityApp: App {
                 showcaseStore = AntigravitySessionStore.makeTablesVerificationStore(mode: .wide)
             case .tableNames:
                 showcaseStore = AntigravitySessionStore.makeTablesVerificationStore(mode: .names)
+            case .sidebarPinned, .sidebarOffline, .sidebarFolded:
+                showcaseStore = AntigravitySessionStore.makeSidebarVerificationStore(
+                    isOffline: showcaseCase == .sidebarOffline,
+                    isFolded: showcaseCase == .sidebarFolded
+                )
             default:
                 showcaseStore = AntigravitySessionStore.makeESDDVerificationStore()
             }

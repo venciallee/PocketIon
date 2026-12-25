@@ -1058,7 +1058,7 @@ public enum class SidebarQuickStatusFilter {
 }
 
 /**
- * Aggregated counts of failed-send, running, waiting-confirmation, and unread-completed conversations
+ * Aggregated counts of failed, running, waiting-confirmation, and unread-completed conversations
  * for a sidebar project/section or the global sidebar status summary bar.
  */
 public data class SidebarTaskStatusCounts(
@@ -1091,10 +1091,11 @@ public data class SidebarTaskStatusCounts(
 }
 
 /**
- * Shared pure-Kotlin helper for classifying and counting failed-send, running, waiting-confirmation,
+ * Shared pure-Kotlin helper for classifying and counting failed, running, waiting-confirmation,
  * and unread-completed conversations in sidebar headers (parity with Swift `SidebarTaskStatusHelper`).
  */
 public object SidebarTaskStatusHelper {
+    /** [SidebarQuickStatusFilter.FAILED]: a message that was not sent, or a conversation that ended with an error and was not opened since. */
     public fun classifyConversation(
         status: CortexStepStatus,
         pendingInteractionTitle: String? = null,
@@ -1103,26 +1104,49 @@ public object SidebarTaskStatusHelper {
         isRetryingSend: Boolean = false,
         isBackgroundWorking: Boolean = false,
         hasRunningSubagents: Boolean = false,
+        isConnected: Boolean = true,
     ): SidebarQuickStatusFilter? {
+        // A send that failed or is tried again is the phone's own news: it is true without the computer.
         if (hasFailedSend) return SidebarQuickStatusFilter.FAILED
         if (isRetryingSend) return null
-        if (!pendingInteractionTitle.isNullOrBlank() ||
-            status == CortexStepStatus.WAITING ||
-            status == CortexStepStatus.BLOCKED
-        ) {
-            return SidebarQuickStatusFilter.WAITING
+        val state = UeConversationState.of(
+            needsYou = !pendingInteractionTitle.isNullOrBlank() ||
+                status == CortexStepStatus.WAITING ||
+                status == CortexStepStatus.BLOCKED,
+            running = status == CortexStepStatus.IN_PROGRESS ||
+                status == CortexStepStatus.PENDING ||
+                isBackgroundWorking ||
+                hasRunningSubagents,
+            // Opening it or marking it as read puts the dot out, as it does for every other end.
+            failed = status == CortexStepStatus.ERROR && isUnread,
+            unread = isUnread,
+            connected = isConnected,
+        )
+        return when (state) {
+            UeConversationState.NEEDS_YOU -> SidebarQuickStatusFilter.WAITING
+            UeConversationState.RUNNING -> SidebarQuickStatusFilter.RUNNING
+            UeConversationState.FAILED -> SidebarQuickStatusFilter.FAILED
+            UeConversationState.UNREAD -> SidebarQuickStatusFilter.UNREAD_DONE
+            UeConversationState.READ, UeConversationState.NOT_CONNECTED -> null
         }
-        if (status == CortexStepStatus.IN_PROGRESS ||
-            status == CortexStepStatus.PENDING ||
-            isBackgroundWorking ||
-            hasRunningSubagents
-        ) {
-            return SidebarQuickStatusFilter.RUNNING
-        }
-        if (isUnread) {
-            return SidebarQuickStatusFilter.UNREAD_DONE
-        }
-        return null
+    }
+
+    /** Ended and not opened since, whether it finished or failed: what Home lists under Unread. */
+    public fun isUnreadConversation(
+        summary: CascadeSummary,
+        hasFailedSend: Boolean = false,
+        isRetryingSend: Boolean = false,
+    ): Boolean {
+        if (hasFailedSend) return false
+        val category = classifyConversation(
+            status = summary.status,
+            pendingInteractionTitle = summary.pendingInteractionTitle,
+            isUnread = summary.isUnread,
+            isRetryingSend = isRetryingSend,
+            isBackgroundWorking = summary.isBackgroundWorking,
+            hasRunningSubagents = summary.hasRunningSubagents,
+        )
+        return category == SidebarQuickStatusFilter.UNREAD_DONE || category == SidebarQuickStatusFilter.FAILED
     }
 
     public fun isRunningConversation(
@@ -1146,6 +1170,7 @@ public object SidebarTaskStatusHelper {
         summaries: List<CascadeSummary>,
         failedCascadeIds: Set<String> = emptySet(),
         retryingCascadeIds: Set<String> = emptySet(),
+        notLiveCascadeIds: Set<String> = emptySet(),
     ): SidebarTaskStatusCounts {
         var failed = 0
         var running = 0
@@ -1161,6 +1186,7 @@ public object SidebarTaskStatusHelper {
                     isRetryingSend = summary.cascadeId in retryingCascadeIds,
                     isBackgroundWorking = summary.isBackgroundWorking,
                     hasRunningSubagents = summary.hasRunningSubagents,
+                    isConnected = summary.cascadeId !in notLiveCascadeIds,
                 )
             ) {
                 SidebarQuickStatusFilter.FAILED -> failed++

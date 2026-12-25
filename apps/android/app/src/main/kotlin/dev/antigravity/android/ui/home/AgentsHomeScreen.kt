@@ -170,8 +170,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.core.ui.components.AntigravityMaterialSearchBarPill
 import dev.antigravity.android.core.ui.components.AntigravityMaterialSheetContainer
 import dev.antigravity.android.core.ui.components.AntigravityPullToRefreshIndicator
-import dev.antigravity.android.core.ui.components.PocketIonBrandMark
-import dev.antigravity.android.core.ui.components.PocketIonBrandMarkStatus
 import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
 import dev.antigravity.android.core.ui.components.PocketIonBrandTile
 import dev.antigravity.android.core.ui.components.PocketIonDoneCheckMorph
@@ -219,7 +217,6 @@ import dev.antigravity.android.ui.chat.VoiceLanguageDropdownMenu
 import dev.antigravity.shared.model.HomeListActionLabel
 import dev.antigravity.shared.model.ConversationRowActivity
 import dev.antigravity.shared.model.HomeSectionRowBudget
-import dev.antigravity.shared.model.SidebarQuickStatusFilter
 import dev.antigravity.android.ui.chat.formatComposerModelPillParts
 import dev.antigravity.android.ui.chat.isComposerExpandedState
 import dev.antigravity.android.ui.chat.rememberVoiceDictationController
@@ -232,10 +229,13 @@ import dev.antigravity.shared.domain.defaultProject
 import dev.antigravity.shared.domain.homeRunningRowState
 import dev.antigravity.shared.domain.isListMissing
 import dev.antigravity.shared.domain.isReloadingLists
+import dev.antigravity.shared.domain.notLiveConversationIds
 import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.AntigravityCloudDetector
+import dev.antigravity.shared.model.SidebarPinnedRows
 import dev.antigravity.shared.model.SidebarTaskStatusCounts
+import dev.antigravity.shared.model.SidebarQuickStatusFilter
 import dev.antigravity.shared.model.SidebarTaskStatusHelper
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.AppLocalizationFormatter
@@ -251,7 +251,9 @@ import dev.antigravity.shared.model.ProjectWorkspace
 import dev.antigravity.shared.model.RepoBranchesSnapshot
 import dev.antigravity.shared.model.SlashCommandExecutionKind
 import dev.antigravity.shared.model.SlashCommandItem
+import dev.antigravity.shared.model.UeConversationState
 import dev.antigravity.shared.model.UeSpec
+import dev.antigravity.shared.model.UeTime
 import dev.antigravity.shared.model.UserGreetingFormatter
 import dev.antigravity.shared.model.localizedTitle
 import dev.antigravity.shared.protocol.ConnectionLifecyclePhase
@@ -668,15 +670,11 @@ fun AgentsHomeScreen(
             .filter { summary ->
                 !summary.isArchived &&
                     summary.cascadeId !in waitingIds &&
-                    SidebarTaskStatusHelper.classifyConversation(
-                        status = summary.status,
-                        pendingInteractionTitle = summary.pendingInteractionTitle,
-                        isUnread = summary.isUnread,
+                    SidebarTaskStatusHelper.isUnreadConversation(
+                        summary = summary,
                         hasFailedSend = summary.cascadeId in failedSendCascadeIds,
                         isRetryingSend = summary.cascadeId in retryingSendCascadeIds,
-                        isBackgroundWorking = summary.isBackgroundWorking,
-                        hasRunningSubagents = summary.hasRunningSubagents,
-                    ) == SidebarQuickStatusFilter.UNREAD_DONE
+                    )
             }
             .sortedByDescending { it.updatedAtEpochMs }
     }
@@ -4400,6 +4398,11 @@ fun AgentsSidebarDrawerContent(
     var isPullRefreshing by remember { mutableStateOf(false) }
     val pullRefreshState = rememberPullToRefreshState()
     val rowMenu = rememberConversationRowMenuState()
+    // All pinned conversations instead of the first five. Not saved: the drawer leaves the composition when it closes.
+    var isPinnedOpen by remember { mutableStateOf(false) }
+    val notLiveIds = remember(syncState.summaries, connectionState, drawerHealth) {
+        connectionState.notLiveConversationIds(syncState.summaries, drawerHealth, coordinator.isVerificationMode)
+    }
     val isDrawerSyncing = !coordinator.isVerificationMode &&
         connectionState.hasPairedBackend &&
         (connectionState.isConnecting || syncState.isRefreshing || isPullRefreshing)
@@ -4796,28 +4799,21 @@ fun AgentsSidebarDrawerContent(
 
         val hasPinnedSection = pinnedItems.isNotEmpty() || pinnedProjectGroups.isNotEmpty()
         val isPinnedCollapsed = WorkspaceAndAutomationStore.PINNED_SECTION_COLLAPSE_ID in workspaceState.collapsedProjectIds
-        val pinnedEntryCount = pinnedItems.size + pinnedProjectGroups.size
-        val pinnedStatusCounts = remember(pinnedItems, pinnedProjectGroups, failedCascadeIds, retryingCascadeIds) {
-            var total = SidebarTaskStatusHelper.countStatuses(
-                summaries = pinnedItems,
-                failedCascadeIds = failedCascadeIds,
-                retryingCascadeIds = retryingCascadeIds,
-            )
-            for ((_, items) in pinnedProjectGroups) {
-                total += SidebarTaskStatusHelper.countStatuses(
-                    summaries = items,
-                    failedCascadeIds = failedCascadeIds,
-                    retryingCascadeIds = retryingCascadeIds,
-                )
-            }
-            total
+        LaunchedEffect(isPinnedCollapsed) {
+            if (isPinnedCollapsed) isPinnedOpen = false
         }
-        val recentsStatusCounts = remember(recentsItems, failedCascadeIds, retryingCascadeIds) {
-            SidebarTaskStatusHelper.countStatuses(
-                summaries = recentsItems,
-                failedCascadeIds = failedCascadeIds,
-                retryingCascadeIds = retryingCascadeIds,
-            )
+        val pinnedEntryCount = pinnedItems.size + pinnedProjectGroups.size
+        fun statusCountsOf(summaries: List<CascadeSummary>) = SidebarTaskStatusHelper.countStatuses(
+            summaries = summaries,
+            failedCascadeIds = failedCascadeIds,
+            retryingCascadeIds = retryingCascadeIds,
+            notLiveCascadeIds = notLiveIds,
+        )
+        val pinnedStatusCounts = remember(pinnedItems, pinnedProjectGroups, failedCascadeIds, retryingCascadeIds, notLiveIds) {
+            pinnedProjectGroups.fold(statusCountsOf(pinnedItems)) { total, (_, items) -> total + statusCountsOf(items) }
+        }
+        val recentsStatusCounts = remember(recentsItems, failedCascadeIds, retryingCascadeIds, notLiveIds) {
+            statusCountsOf(recentsItems)
         }
 
         // Memoize flat item list + sticky-section index map so drawer recompositions never
@@ -4842,6 +4838,8 @@ fun AgentsSidebarDrawerContent(
             isRecentsCollapsed,
             failedCascadeIds,
             retryingCascadeIds,
+            notLiveIds,
+            isPinnedOpen,
         ) {
             val entries = mutableListOf<DrawerListEntry>()
             val stickySectionRanges = mutableListOf<DrawerStickySectionRange>()
@@ -4857,11 +4855,7 @@ fun AgentsSidebarDrawerContent(
                 val headerIndex = entries.size
                 val showHostDisambiguation = project.runtime != ProjectRuntimeTarget.CLOUD &&
                     project.name.trim().lowercase() in sections.duplicateLocalProjectNames
-                val statusCounts = SidebarTaskStatusHelper.countStatuses(
-                    summaries = projectItems,
-                    failedCascadeIds = failedCascadeIds,
-                    retryingCascadeIds = retryingCascadeIds,
-                )
+                val statusCounts = statusCountsOf(projectItems)
                 entries += DrawerListEntry.ProjectHeader(
                     project = project,
                     projectItems = projectItems,
@@ -4898,8 +4892,12 @@ fun AgentsSidebarDrawerContent(
                     statusCounts = pinnedStatusCounts,
                 )
                 if (!isPinnedCollapsed) {
-                    pinnedItems.forEach { summary ->
+                    val hiddenCount = SidebarPinnedRows.hiddenCount(pinnedItems.size, isOpen = isPinnedOpen)
+                    pinnedItems.dropLast(hiddenCount).forEach { summary ->
                         entries += DrawerListEntry.PinnedConversation(summary)
+                    }
+                    if (hiddenCount > 0) {
+                        entries += DrawerListEntry.PinnedMore(hiddenCount, statusCountsOf(pinnedItems.takeLast(hiddenCount)))
                     }
                     pinnedProjectGroups.forEach { (project, projectItems) ->
                         appendProjectGroupEntries(
@@ -4910,6 +4908,8 @@ fun AgentsSidebarDrawerContent(
                         )
                     }
                 }
+                // The gap belongs to Pinned, so that the next title pushes the sticky one out.
+                entries += DrawerListEntry.SectionSpacer(key = "spacer-before-projects", heightDp = UeSpec.Distance.SECTION)
                 if (!isPinnedCollapsed) {
                     stickySectionRanges += DrawerStickySectionRange(
                         kind = DrawerStickySectionKind.PINNED,
@@ -4963,7 +4963,7 @@ fun AgentsSidebarDrawerContent(
             }
 
             if (recentsItems.isNotEmpty()) {
-                entries += DrawerListEntry.SectionSpacer(key = "spacer-before-recents", heightDp = 10)
+                entries += DrawerListEntry.SectionSpacer(key = "spacer-before-recents", heightDp = UeSpec.Distance.SECTION)
             }
             stickySectionRanges += DrawerStickySectionRange(
                 kind = DrawerStickySectionKind.PROJECTS,
@@ -4998,6 +4998,12 @@ fun AgentsSidebarDrawerContent(
             )
         }
         val listState = rememberLazyListState()
+        val listMotion = rememberDrawerListMotion(
+            folds = workspaceState.collapsedProjectIds to isPinnedOpen,
+            rows = drawerListEntries,
+            reducedMotion = style.reducedMotion,
+        ).takeUnless { coordinator.isVerificationMode }
+        val nowMs = rememberDrawerNow(coordinator.isVerificationMode)
         val sectionHeaderHeightsPx = remember { mutableStateMapOf<DrawerStickySectionKind, Int>() }
         val projectHeaderHeightsPx = remember { mutableStateMapOf<String, Int>() }
 
@@ -5090,6 +5096,7 @@ fun AgentsSidebarDrawerContent(
                     key = { it.key },
                     contentType = { it::class },
                 ) { entry ->
+                    val rowMotion = drawerRowMotion(listMotion)
                     when (entry) {
                         is DrawerListEntry.PinnedSectionHeader -> {
                             DrawerPinnedSectionHeader(
@@ -5098,7 +5105,7 @@ fun AgentsSidebarDrawerContent(
                                 statusCounts = entry.statusCounts,
                                 isSticky = false,
                                 coordinator = coordinator,
-                                modifier = Modifier.onSizeChanged { size ->
+                                modifier = rowMotion.onSizeChanged { size ->
                                     if (size.height > 0 && sectionHeaderHeightsPx[DrawerStickySectionKind.PINNED] != size.height) {
                                         sectionHeaderHeightsPx[DrawerStickySectionKind.PINNED] = size.height
                                     }
@@ -5113,17 +5120,31 @@ fun AgentsSidebarDrawerContent(
                                 isRetryingSend = entry.summary.cascadeId in retryingCascadeIds,
                                 displayTitle = coordinator.displayTitleForSummary(entry.summary),
                                 animated = !coordinator.isVerificationMode,
+                                modifier = rowMotion,
+                                nameStart = DrawerNameStart.Section,
+                                isNotLive = entry.summary.cascadeId in notLiveIds,
+                                nowMs = nowMs,
                                 onClick = { onOpenConversation(entry.summary.cascadeId) },
                                 isMenuExpanded = rowMenu.isOpen(entry.key),
                                 onLongClick = { rowMenu.open(entry.key) },
                                 menuContent = {
-                                    ConversationRowMenu(coordinator, rowMenu, entry.key, entry.summary, DrawerRowMenuOffset)
+                                    ConversationRowMenu(coordinator, rowMenu, entry.key, entry.summary, drawerRowMenuOffset(DrawerNameStart.Section))
                                 },
                             )
                         }
 
+                        is DrawerListEntry.PinnedMore -> {
+                            DrawerPinnedMoreRow(
+                                hiddenCount = entry.hiddenCount,
+                                counts = entry.statusCounts,
+                                chevronEnd = DrawerEnd.DisclosureGlyph,
+                                onClick = { isPinnedOpen = true },
+                                modifier = rowMotion,
+                            )
+                        }
+
                         is DrawerListEntry.SectionSpacer -> {
-                            Spacer(modifier = Modifier.height(entry.heightDp.dp))
+                            Spacer(modifier = rowMotion.height(entry.heightDp.dp))
                         }
 
                         is DrawerListEntry.ProjectsSectionHeader -> {
@@ -5132,7 +5153,7 @@ fun AgentsSidebarDrawerContent(
                                 isSticky = false,
                                 onOpenDisplayOptions = onOpenDisplayOptions,
                                 onOpenNewProject = onOpenNewProject,
-                                modifier = Modifier.onSizeChanged { size ->
+                                modifier = rowMotion.onSizeChanged { size ->
                                     if (size.height > 0 && sectionHeaderHeightsPx[DrawerStickySectionKind.PROJECTS] != size.height) {
                                         sectionHeaderHeightsPx[DrawerStickySectionKind.PROJECTS] = size.height
                                     }
@@ -5144,7 +5165,7 @@ fun AgentsSidebarDrawerContent(
                             val status = connectionState.displaySyncState(entry.scope, drawerHealth, coordinator.isVerificationMode)
                             val headerIconTint = status.hostStatusSlot(entry.isCloud).fillColor(colors)
                             Box(
-                                modifier = Modifier
+                                modifier = rowMotion
                                     .fillMaxWidth()
                                     .padding(
                                         start = spacing.s28,
@@ -5203,7 +5224,7 @@ fun AgentsSidebarDrawerContent(
                                 onCopyProjectName = { name ->
                                     clipboardManager.setText(AnnotatedString(name))
                                 },
-                                modifier = Modifier.onSizeChanged { size ->
+                                modifier = rowMotion.onSizeChanged { size ->
                                     if (size.height > 0 && projectHeaderHeightsPx[entry.project.id] != size.height) {
                                         projectHeaderHeightsPx[entry.project.id] = size.height
                                     }
@@ -5219,11 +5240,15 @@ fun AgentsSidebarDrawerContent(
                                 isRetryingSend = entry.summary.cascadeId in retryingCascadeIds,
                                 displayTitle = coordinator.displayTitleForSummary(entry.summary),
                                 animated = !coordinator.isVerificationMode,
+                                modifier = rowMotion,
+                                nameStart = DrawerNameStart.Project,
+                                isNotLive = entry.summary.cascadeId in notLiveIds,
+                                nowMs = nowMs,
                                 onClick = { onOpenConversation(entry.summary.cascadeId) },
                                 isMenuExpanded = rowMenu.isOpen(entry.key),
                                 onLongClick = { rowMenu.open(entry.key) },
                                 menuContent = {
-                                    ConversationRowMenu(coordinator, rowMenu, entry.key, entry.summary, DrawerRowMenuOffset)
+                                    ConversationRowMenu(coordinator, rowMenu, entry.key, entry.summary, drawerRowMenuOffset(DrawerNameStart.Project))
                                 },
                             )
                         }
@@ -5236,11 +5261,15 @@ fun AgentsSidebarDrawerContent(
                                 isRetryingSend = entry.summary.cascadeId in retryingCascadeIds,
                                 displayTitle = coordinator.displayTitleForSummary(entry.summary),
                                 animated = !coordinator.isVerificationMode,
+                                modifier = rowMotion,
+                                nameStart = DrawerNameStart.Section,
+                                isNotLive = entry.summary.cascadeId in notLiveIds,
+                                nowMs = nowMs,
                                 onClick = { onOpenConversation(entry.summary.cascadeId) },
                                 isMenuExpanded = rowMenu.isOpen(entry.key),
                                 onLongClick = { rowMenu.open(entry.key) },
                                 menuContent = {
-                                    ConversationRowMenu(coordinator, rowMenu, entry.key, entry.summary, DrawerRowMenuOffset)
+                                    ConversationRowMenu(coordinator, rowMenu, entry.key, entry.summary, drawerRowMenuOffset(DrawerNameStart.Section))
                                 },
                             )
                         }
@@ -5255,7 +5284,7 @@ fun AgentsSidebarDrawerContent(
                                 isSticky = false,
                                 coordinator = coordinator,
                                 onNewConversation = onNewConversation,
-                                modifier = Modifier.onSizeChanged { size ->
+                                modifier = rowMotion.onSizeChanged { size ->
                                     if (size.height > 0 && sectionHeaderHeightsPx[DrawerStickySectionKind.RECENTS] != size.height) {
                                         sectionHeaderHeightsPx[DrawerStickySectionKind.RECENTS] = size.height
                                     }
@@ -5271,11 +5300,15 @@ fun AgentsSidebarDrawerContent(
                                 isRetryingSend = entry.summary.cascadeId in retryingCascadeIds,
                                 displayTitle = coordinator.displayTitleForSummary(entry.summary),
                                 animated = !coordinator.isVerificationMode,
+                                modifier = rowMotion,
+                                nameStart = DrawerNameStart.Section,
+                                isNotLive = entry.summary.cascadeId in notLiveIds,
+                                nowMs = nowMs,
                                 onClick = { onOpenConversation(entry.summary.cascadeId) },
                                 isMenuExpanded = rowMenu.isOpen(entry.key),
                                 onLongClick = { rowMenu.open(entry.key) },
                                 menuContent = {
-                                    ConversationRowMenu(coordinator, rowMenu, entry.key, entry.summary, DrawerRowMenuOffset)
+                                    ConversationRowMenu(coordinator, rowMenu, entry.key, entry.summary, drawerRowMenuOffset(DrawerNameStart.Section))
                                 },
                             )
                         }
@@ -5409,13 +5442,13 @@ fun AgentsSidebarDrawerContent(
                 style = style.typography.titleMedium,
                 color = colors.inkReading,
                 maxLines = 1,
-                modifier = Modifier.weight(1f),
             )
+            // The computer gets what "Settings" leaves, so that large text shortens its name and not the button's.
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(spacing.s6, Alignment.End),
                 modifier = Modifier
-                    .weight(DRAWER_FOOTER_HOST_WEIGHT)
+                    .weight(1f)
                     .testTag("drawer-host"),
             ) {
                 StatusDot(
@@ -5504,12 +5537,8 @@ private object SidebarDrawerProjectionCache {
 private val DrawerSectionRowHeight = 40.dp
 private val DrawerFooterHeight = 64.dp
 
-/** Where every project and conversation name starts, from the drawer's edge. */
-private val DrawerNameStart = 64.dp
-
 /** A row's menu starts under its name and covers the row's lower edge, so it is clear which row it belongs to. */
-private val DrawerRowMenuOffset = DpOffset(x = DrawerNameStart, y = (-8).dp)
-private const val DRAWER_FOOTER_HOST_WEIGHT = 1.8f
+private fun drawerRowMenuOffset(nameStart: Dp) = DpOffset(x = nameStart, y = (-8).dp)
 
 /** Fills a 24dp slot at the drawer's 28dp line, so the words after it all start at 64. */
 @Composable
@@ -5553,7 +5582,7 @@ private fun DrawerTrailingButton(
 }
 
 /**
- * Expand / collapse on the right side. The chevron is narrower than its box, so [DrawerEnd.Disclosure] pulls the button
+ * Expand / collapse on the right side. The chevron is narrower than its box, so [DrawerEnd.disclosure] pulls the button
  * out until the drawn stroke, not the box, ends 28dp from the drawer's edge.
  */
 @Composable
@@ -5574,7 +5603,11 @@ private fun DrawerDisclosureButton(
 
 /** End padding that puts a trailing glyph's own edge on the 28dp line (its button is 48 wide and centred on it). */
 private object DrawerEnd {
-    val Disclosure = 7.dp
+    /** Pointing down the chevron is wider than pointing right. */
+    fun disclosure(isCollapsed: Boolean) = if (isCollapsed) 7.dp else 9.dp
+
+    /** The same line for the chevron alone, without its 48dp button around it. */
+    val DisclosureGlyph = 24.dp
     val NewProject = 13.dp
     val AddConversation = 10.dp
 
@@ -5582,15 +5615,17 @@ private object DrawerEnd {
     val Overlap = (-6).dp
 }
 
-/** `Pinned` or `ledger-svc`, and the count as plain text once the group is closed. */
+/** The number after `Pinned`, and after `ledger-svc` or `Recents` once that is closed. [isAlone]: on its own line it needs no dot before it. */
 @Composable
-private fun DrawerCollapsedCount(count: Int, style: TextStyle, tag: String) {
+private fun DrawerCollapsedCount(count: Int, style: TextStyle, tag: String, isAlone: Boolean = false) {
     Text(
-        text = " · $count",
+        text = if (isAlone) "$count" else " · $count",
         style = style,
         color = LocalPocketIonStyle.current.colors.inkSecondary,
         maxLines = 1,
-        modifier = Modifier.testTag(tag),
+        modifier = Modifier
+            .semantics { contentDescription = "$count" }
+            .testTag(tag),
     )
 }
 
@@ -5610,10 +5645,10 @@ private fun DrawerNavItem(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = spacing.s12)
-            .height(spacing.androidRowSingleLineHeight)
+            .heightIn(min = spacing.androidRowSingleLineHeight)
             .clip(RoundedCornerShape(style.radii.xxl28))
             .clickable(onClick = onClick)
-            .padding(horizontal = spacing.s16),
+            .padding(horizontal = spacing.s16, vertical = spacing.s6),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(spacing.s12),
     ) {
@@ -5622,7 +5657,7 @@ private fun DrawerNavItem(
             text = label,
             style = style.typography.titleMedium,
             color = colors.inkReading,
-            maxLines = 1,
+            maxLines = drawerNameMaxLines(),
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
@@ -5650,6 +5685,10 @@ private sealed interface DrawerListEntry {
 
     data class PinnedConversation(val summary: CascadeSummary) : DrawerListEntry {
         override val key: String = "pinned-${summary.cascadeId}"
+    }
+
+    data class PinnedMore(val hiddenCount: Int, val statusCounts: SidebarTaskStatusCounts) : DrawerListEntry {
+        override val key: String = "pinned-more"
     }
 
     data class SectionSpacer(override val key: String, val heightDp: Int) : DrawerListEntry
@@ -5709,123 +5748,6 @@ private sealed interface DrawerListEntry {
 }
 
 @Composable
-private fun DrawerCollapsedStatusSignals(
-    counts: SidebarTaskStatusCounts,
-    tagPrefix: String,
-    tagSuffix: String = "",
-) {
-    if (!counts.hasAny) return
-    val colors = MaterialTheme.antigravityColors
-    val suffix = if (tagSuffix.isEmpty()) "" else "-$tagSuffix"
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.padding(end = 2.dp),
-    ) {
-        if (counts.failedCount > 0) {
-            val failedDesc = if (counts.failedCount == 1) {
-                tr("1 failed send", "1 条发送失败")
-            } else {
-                tr("${counts.failedCount} failed sends", "${counts.failedCount} 条发送失败")
-            }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(3.5.dp),
-                modifier = Modifier
-                    .semantics(mergeDescendants = true) { contentDescription = failedDesc }
-                    .testTag("$tagPrefix-failed$suffix"),
-            ) {
-                StatusDot(color = colors.statusError, size = 6.dp, glow = false)
-                Text(
-                    text = "${counts.failedCount}",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        fontFeatureSettings = "tnum",
-                    ),
-                    color = colors.statusError,
-                )
-            }
-        }
-        if (counts.waitingCount > 0) {
-            val waitingDesc = if (counts.waitingCount == 1) {
-                tr("1 task needs confirmation", "1 个任务待确认")
-            } else {
-                tr("${counts.waitingCount} tasks need confirmation", "${counts.waitingCount} 个任务待确认")
-            }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(3.5.dp),
-                modifier = Modifier
-                    .semantics(mergeDescendants = true) { contentDescription = waitingDesc }
-                    .testTag("$tagPrefix-waiting$suffix"),
-            ) {
-                StatusDot(color = colors.statusWaiting, size = 6.dp, glow = false)
-                Text(
-                    text = "${counts.waitingCount}",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        fontFeatureSettings = "tnum",
-                    ),
-                    color = colors.statusWaiting,
-                )
-            }
-        }
-        if (counts.runningCount > 0) {
-            val runningDesc = if (counts.runningCount == 1) {
-                tr("1 running task", "1 个任务运行中")
-            } else {
-                tr("${counts.runningCount} running tasks", "${counts.runningCount} 个任务运行中")
-            }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(3.5.dp),
-                modifier = Modifier
-                    .semantics(mergeDescendants = true) { contentDescription = runningDesc }
-                    .testTag("$tagPrefix-running$suffix"),
-            ) {
-                StatusDot(color = colors.statusRunning, size = 6.dp, glow = false)
-                Text(
-                    text = "${counts.runningCount}",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        fontFeatureSettings = "tnum",
-                    ),
-                    color = colors.statusRunning,
-                )
-            }
-        }
-        if (counts.unreadDoneCount > 0) {
-            val doneDesc = if (counts.unreadDoneCount == 1) {
-                tr("1 newly completed task", "1 个新完成任务")
-            } else {
-                tr("${counts.unreadDoneCount} newly completed tasks", "${counts.unreadDoneCount} 个新完成任务")
-            }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(3.5.dp),
-                modifier = Modifier
-                    .semantics(mergeDescendants = true) { contentDescription = doneDesc }
-                    .testTag("$tagPrefix-done$suffix"),
-            ) {
-                StatusDot(color = colors.statusDone, size = 6.dp, glow = false)
-                Text(
-                    text = "${counts.unreadDoneCount}",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        fontFeatureSettings = "tnum",
-                    ),
-                    color = colors.statusDone,
-                )
-            }
-        }
-    }
-}
-
-@Composable
 private fun DrawerPinnedSectionHeader(
     isCollapsed: Boolean,
     entryCount: Int,
@@ -5852,16 +5774,27 @@ private fun DrawerPinnedSectionHeader(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(DrawerSectionRowHeight)
+            .heightIn(min = DrawerSectionRowHeight)
             .clickable(onClick = togglePinned)
-            .padding(start = style.spacing.s28, end = DrawerEnd.Disclosure)
+            .padding(start = DrawerNameStart.Section, end = DrawerEnd.disclosure(isCollapsed))
             .semantics {
                 stateDescription = if (isCollapsed) "collapsed" else "expanded"
             }
             .testTag(if (isSticky) "sticky-section-pinned" else "sidebar-section-pinned"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+        DrawerTitleLine(
+            modifier = Modifier.weight(1f),
+            signals = {
+                if (isCollapsed) {
+                    DrawerStatusSignals(
+                        counts = statusCounts,
+                        modifier = Modifier.padding(start = UeSpec.Distance.INLINE.dp),
+                        tagPrefix = if (isSticky) "sticky-sidebar-pinned-collapsed" else "sidebar-pinned-collapsed",
+                    )
+                }
+            },
+        ) {
             Text(
                 text = pinnedLabel,
                 style = style.typography.titleSmall,
@@ -5870,18 +5803,10 @@ private fun DrawerPinnedSectionHeader(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false),
             )
-            if (isCollapsed) {
-                DrawerCollapsedCount(
-                    count = entryCount,
-                    style = style.typography.titleSmall,
-                    tag = if (isSticky) "sticky-pinned-collapsed-count" else "sidebar-pinned-collapsed-count",
-                )
-            }
-        }
-        if (isCollapsed) {
-            DrawerCollapsedStatusSignals(
-                counts = statusCounts,
-                tagPrefix = if (isSticky) "sticky-sidebar-pinned-collapsed" else "sidebar-pinned-collapsed",
+            DrawerCollapsedCount(
+                count = entryCount,
+                style = style.typography.titleSmall,
+                tag = if (isSticky) "sticky-pinned-collapsed-count" else "sidebar-pinned-collapsed-count",
             )
         }
         DrawerDisclosureButton(
@@ -5905,8 +5830,8 @@ private fun DrawerProjectsSectionHeader(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(DrawerSectionRowHeight)
-            .padding(start = style.spacing.s28, end = DrawerEnd.NewProject)
+            .heightIn(min = DrawerSectionRowHeight)
+            .padding(start = DrawerNameStart.Section, end = DrawerEnd.NewProject)
             .testTag(if (isSticky) "sticky-section-projects" else "sidebar-section-projects"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(DrawerEnd.Overlap),
@@ -5966,13 +5891,25 @@ private fun DrawerRecentsSectionHeader(
                     onClick = toggleRecents,
                     onLongClick = { recentsMenuExpanded = true },
                 )
-                .height(DrawerSectionRowHeight)
-                .padding(start = style.spacing.s28, end = DrawerEnd.AddConversation)
+                .heightIn(min = DrawerSectionRowHeight)
+                .padding(start = DrawerNameStart.Section, end = DrawerEnd.AddConversation)
                 .testTag(if (isSticky) "sticky-section-recents" else "project-header-$recentsGroupId"),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(DrawerEnd.Overlap),
         ) {
-            Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+            DrawerTitleLine(
+                modifier = Modifier.weight(1f),
+                signals = {
+                    if (isRecentsCollapsed) {
+                        DrawerStatusSignals(
+                            counts = statusCounts,
+                            modifier = Modifier.padding(start = UeSpec.Distance.INLINE.dp),
+                            tagPrefix = if (isSticky) "sticky-project-collapsed" else "project-collapsed",
+                            tagSuffix = recentsGroupId,
+                        )
+                    }
+                },
+            ) {
                 Text(
                     text = recentsLabel,
                     style = style.typography.titleSmall,
@@ -5988,13 +5925,6 @@ private fun DrawerRecentsSectionHeader(
                         tag = if (isSticky) "sticky-project-collapsed-count-$recentsGroupId" else "project-collapsed-count-$recentsGroupId",
                     )
                 }
-            }
-            if (isRecentsCollapsed) {
-                DrawerCollapsedStatusSignals(
-                    counts = statusCounts,
-                    tagPrefix = if (isSticky) "sticky-project-collapsed" else "project-collapsed",
-                    tagSuffix = recentsGroupId,
-                )
             }
             DrawerDisclosureButton(
                 label = recentsLabel,
@@ -6281,8 +6211,8 @@ private fun DrawerProjectHeaderRow(
                     },
                     onLongClick = { projectMenuExpanded = true },
                 )
-                .height(style.metrics.minTouchTarget)
-                .padding(start = style.spacing.s28, end = DrawerEnd.AddConversation)
+                .heightIn(min = UeSpec.Row.CONVERSATION.dp)
+                .padding(start = DrawerNameStart.Section, end = DrawerEnd.AddConversation)
                 .semantics {
                     stateDescription = if (isCloudProject) "cloud" else "local"
                 }
@@ -6304,18 +6234,38 @@ private fun DrawerProjectHeaderRow(
             } else {
                 ""
             }
-            Row(
+            val isFolded = isCollapsed && projectItems.isNotEmpty()
+            DrawerTitleLine(
                 modifier = Modifier
                     .weight(1f)
                     .padding(start = style.spacing.s12 - DrawerEnd.Overlap),
-                verticalAlignment = Alignment.CenterVertically,
+                count = {
+                    if (isFolded) {
+                        DrawerCollapsedCount(
+                            count = projectItems.size,
+                            style = style.typography.bodyLarge,
+                            tag = if (isSticky) "sticky-project-collapsed-count-${project.id}" else "project-collapsed-count-${project.id}",
+                            isAlone = isDrawerTextLarge(),
+                        )
+                    }
+                },
+                signals = {
+                    if (isFolded) {
+                        DrawerStatusSignals(
+                            counts = statusCounts,
+                            modifier = Modifier.padding(start = UeSpec.Distance.INLINE.dp),
+                            tagPrefix = if (isSticky) "sticky-project-collapsed" else "project-collapsed",
+                            tagSuffix = project.id,
+                        )
+                    }
+                },
             ) {
                 Column(modifier = Modifier.weight(1f, fill = false)) {
                     Text(
                         text = displayProjectName,
                         style = style.typography.titleMedium,
                         color = colors.inkReading,
-                        maxLines = 1,
+                        maxLines = drawerNameMaxLines(),
                         overflow = TextOverflow.Ellipsis,
                     )
                     if (hostSubline.isNotEmpty()) {
@@ -6331,31 +6281,6 @@ private fun DrawerProjectHeaderRow(
                         )
                     }
                 }
-                if (isCollapsed && projectItems.isNotEmpty()) {
-                    DrawerCollapsedCount(
-                        count = projectItems.size,
-                        style = style.typography.bodyLarge,
-                        tag = if (isSticky) "sticky-project-collapsed-count-${project.id}" else "project-collapsed-count-${project.id}",
-                    )
-                }
-                if (isPinnedGroup) {
-                    Spacer(modifier = Modifier.width(style.spacing.s6))
-                    Icon(
-                        imageVector = LineGlyphs.Pin,
-                        contentDescription = tr("Pinned project", "已置顶项目"),
-                        tint = colors.inkSecondary,
-                        modifier = Modifier
-                            .size(style.iconSizes.inline)
-                            .testTag(if (isSticky) "sticky-project-pinned-badge-${project.id}" else "project-pinned-badge-${project.id}"),
-                    )
-                }
-            }
-            if (isCollapsed && projectItems.isNotEmpty()) {
-                DrawerCollapsedStatusSignals(
-                    counts = statusCounts,
-                    tagPrefix = if (isSticky) "sticky-project-collapsed" else "project-collapsed",
-                    tagSuffix = project.id,
-                )
             }
             if (projectItems.isNotEmpty()) {
                 DrawerDisclosureButton(
@@ -6493,6 +6418,10 @@ private fun DrawerConversationRow(
     isRetryingSend: Boolean = false,
     displayTitle: String = summary.title,
     animated: Boolean = true,
+    nameStart: Dp,
+    isNotLive: Boolean,
+    nowMs: Long,
+    modifier: Modifier = Modifier,
     isMenuExpanded: Boolean = false,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
@@ -6515,48 +6444,69 @@ private fun DrawerConversationRow(
             }
         }
 
-    Box(modifier = Modifier.fillMaxWidth()) {
+    Box(modifier = modifier.fillMaxWidth()) {
         Row(
             modifier = containerModifier
-                .height(style.metrics.minTouchTarget)
+                .heightIn(min = UeSpec.Row.CONVERSATION.dp)
                 .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-                .padding(start = DrawerNameStart - spacing.s12, end = spacing.s16)
+                .padding(start = nameStart - spacing.s12, end = spacing.s16, top = spacing.s6, bottom = spacing.s6)
                 .testTag("conversation-row-${summary.cascadeId}"),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(spacing.s10),
         ) {
-            Text(
-                text = displayTitle,
-                style = style.typography.rowTitle.copy(
-                    fontWeight = if (isSelected || summary.isUnread) FontWeight.Medium else FontWeight.Normal,
-                ),
-                color = when {
-                    isSelected -> colors.inkSelected
-                    summary.isUnread -> colors.inkReading
-                    else -> colors.inkBody
-                },
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-
-            DrawerConversationTrailingIndicator(
-                summary = summary,
+            val category = SidebarTaskStatusHelper.classifyConversation(
+                status = summary.status,
+                pendingInteractionTitle = summary.pendingInteractionTitle,
+                isUnread = summary.isUnread,
                 hasFailedSend = hasFailedSend,
                 isRetryingSend = isRetryingSend,
-                animated = animated,
+                isBackgroundWorking = summary.isBackgroundWorking,
+                hasRunningSubagents = summary.hasRunningSubagents,
+                isConnected = !isNotLive,
             )
+            // Without a mark it says when it was last heard of. Next to a large name there is no room for that.
+            val showsTime = category == null && !isRetryingSend
+            val isTextLarge = isDrawerTextLarge()
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = displayTitle,
+                    style = style.typography.rowTitle.copy(
+                        fontWeight = if (isSelected || summary.isUnread) FontWeight.Medium else FontWeight.Normal,
+                    ),
+                    color = when {
+                        isSelected -> colors.inkSelected
+                        summary.isUnread -> colors.inkReading
+                        else -> colors.inkBody
+                    },
+                    maxLines = drawerNameMaxLines(),
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (showsTime && isTextLarge) DrawerRowTime(summary, nowMs, isNotLive)
+            }
+            if (!showsTime) {
+                DrawerConversationMark(
+                    summary = summary,
+                    category = category,
+                    isRetryingSend = isRetryingSend,
+                    hasFailedSend = hasFailedSend,
+                    animated = animated,
+                )
+            } else if (!isTextLarge) {
+                DrawerRowTime(summary, nowMs, isNotLive)
+            }
         }
         menuContent()
     }
 }
 
+/** What the row says on its right, [category] as the titles count it. */
 @Composable
-internal fun DrawerConversationTrailingIndicator(
+private fun DrawerConversationMark(
     summary: CascadeSummary,
-    hasFailedSend: Boolean = false,
-    isRetryingSend: Boolean = false,
-    animated: Boolean = true,
+    category: SidebarQuickStatusFilter?,
+    hasFailedSend: Boolean,
+    isRetryingSend: Boolean,
+    animated: Boolean,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
@@ -6586,16 +6536,7 @@ internal fun DrawerConversationTrailingIndicator(
             }
         }
 
-        summary.pendingInteractionTitle != null ||
-            summary.status == CortexStepStatus.WAITING ||
-            summary.status == CortexStepStatus.BLOCKED -> {
-            PocketIonBrandMark(
-                size = style.iconSizes.badge + style.spacing.s2,
-                tint = colors.inkReading,
-                status = PocketIonBrandMarkStatus.NEEDS_YOU,
-                dotKnockoutColor = colors.surfaceSubtleBox,
-            )
-        }
+        category == SidebarQuickStatusFilter.WAITING -> DrawerStateDot(UeConversationState.NEEDS_YOU, colors.slotAmber)
 
         summary.isBackgroundWorking -> {
             val bgCount = summary.effectiveRunningBackgroundTaskCount
@@ -6612,28 +6553,51 @@ internal fun DrawerConversationTrailingIndicator(
             )
         }
 
-        summary.status == CortexStepStatus.IN_PROGRESS ||
-            summary.status == CortexStepStatus.PENDING ||
-            summary.hasRunningSubagents -> {
+        category == SidebarQuickStatusFilter.RUNNING -> {
             PocketIonBrandRingSpinner(
                 size = style.metrics.progressRingInlineSize,
                 animated = animated,
+                modifier = Modifier.saysState(UeConversationState.RUNNING, lang),
             )
         }
 
-        summary.isUnread -> {
-            StatusDot(color = colors.slotEmerald, size = style.metrics.statusDotSize, glow = false)
-        }
+        category == SidebarQuickStatusFilter.FAILED -> DrawerStateDot(UeConversationState.FAILED, colors.slotCoral)
 
-        else -> {
-            Text(
-                text = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, lang),
-                style = style.typography.bodyMedium,
-                color = colors.inkSecondary,
-                maxLines = 1,
-            )
-        }
+        category == SidebarQuickStatusFilter.UNREAD_DONE -> DrawerStateDot(UeConversationState.UNREAD, colors.slotEmerald)
     }
+}
+
+@Composable
+private fun DrawerStateDot(state: UeConversationState, color: Color) {
+    StatusDot(
+        color = color,
+        size = LocalPocketIonStyle.current.metrics.statusDotSize,
+        glow = false,
+        modifier = Modifier.saysState(state, LocalAppLanguage.current),
+    )
+}
+
+private fun Modifier.saysState(state: UeConversationState, language: AppLanguage): Modifier =
+    semantics { contentDescription = state.voice(language).orEmpty() }
+
+@Composable
+private fun DrawerRowTime(summary: CascadeSummary, nowMs: Long, isNotLive: Boolean) {
+    val style = LocalPocketIonStyle.current
+    val lang = LocalAppLanguage.current
+    // Of a lost computer's conversation only this is known: when it was last heard of.
+    val state = if (isNotLive) UeConversationState.NOT_CONNECTED else UeConversationState.READ
+    val label = drawerTimeLabel(summary.updatedAtEpochMs, nowMs, lang) ?: return
+    val voice = listOfNotNull(
+        state.voice(lang),
+        drawerTimeLabel(summary.updatedAtEpochMs, nowMs, lang, UeTime.Style.VOICE),
+    ).joinToString(lang.t(", ", "，"))
+    Text(
+        text = label,
+        style = style.typography.bodyMedium,
+        color = style.colors.inkSecondary,
+        maxLines = 1,
+        modifier = Modifier.semantics { contentDescription = voice },
+    )
 }
 
 @Composable

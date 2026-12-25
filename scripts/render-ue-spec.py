@@ -130,7 +130,7 @@ def swift(d: dict) -> str:
         for k, (use, ios, _) in items.items():
             o += [f"        /// {use}", f"        public static let {k}: CGFloat = {num(ios)}"]
         o += ["    }", ""]
-    o += ["    /// The only distances there are.", f"    public static let steps: [CGFloat] = {d['steps']}", "", "    /// How many a list shows before the rest", "    public enum Limit {"]
+    o += ["    /// The only distances there are.", f"    public static let steps: [CGFloat] = {d['steps']}", "", "    /// From here on a list or a row looks different", "    public enum Limit {"]
     for k, (use, n) in d["limit"].items():
         o += [f"        /// {use}", f"        public static let {k}: Int = {n}"]
     o += ["    }", "", "    /// 0xRRGGBB", "    public enum Palette {"]
@@ -293,7 +293,7 @@ def kotlin(d: dict) -> str:
         for k, (use, _, android) in items.items():
             o += [f"        /** {use} */", f"        public const val {up(k)}: Int = {num(android)}"]
         o += ["    }", ""]
-    o += ["    /** The only distances there are. */", f"    public val steps: List<Int> = listOf({', '.join(map(str, d['steps']))})", "", "    /** How many a list shows before the rest */", "    public object Limit {"]
+    o += ["    /** The only distances there are. */", f"    public val steps: List<Int> = listOf({', '.join(map(str, d['steps']))})", "", "    /** From here on a list or a row looks different */", "    public object Limit {"]
     for k, (use, n) in d["limit"].items():
         o += [f"        /** {use} */", f"        public const val {up(k)}: Int = {n}"]
     o += ["    }", "", "    /** 0xAARRGGBB */", "    public object Palette {"]

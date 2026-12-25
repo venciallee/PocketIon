@@ -194,7 +194,7 @@ public enum SidebarQuickStatusFilter: String, Sendable, Equatable, Hashable, Cas
     case unreadDone
 }
 
-/// Aggregated counts of failed-send, running, waiting-confirmation, and unread-completed conversations
+/// Aggregated counts of failed, running, waiting-confirmation, and unread-completed conversations
 /// for a sidebar project/section or the global sidebar status summary bar.
 public struct SidebarTaskStatusCounts: Sendable, Equatable, Hashable {
     public let runningCount: Int
@@ -239,9 +239,10 @@ public struct SidebarTaskStatusCounts: Sendable, Equatable, Hashable {
     }
 }
 
-/// Shared pure-Swift helper for classifying and counting failed-send, running, waiting-confirmation,
+/// Shared pure-Swift helper for classifying and counting failed, running, waiting-confirmation,
 /// and unread-completed conversations in sidebar headers (parity with KMP `SidebarTaskStatusHelper`).
 public enum SidebarTaskStatusHelper {
+    /// `.failed`: a message that was not sent, or a conversation that ended with an error and was not opened since.
     public static func classifyConversation(
         status: CortexStepStatus,
         hasPendingInteraction: Bool = false,
@@ -249,20 +250,27 @@ public enum SidebarTaskStatusHelper {
         hasFailedSend: Bool = false,
         isRetryingSend: Bool = false,
         isBackgroundWorking: Bool = false,
-        hasRunningSubagents: Bool = false
+        hasRunningSubagents: Bool = false,
+        isConnected: Bool = true
     ) -> SidebarQuickStatusFilter? {
+        // A send that failed or is tried again is the phone's own news: it is true without the computer.
         if hasFailedSend { return .failed }
         if isRetryingSend { return nil }
-        if hasPendingInteraction || status == .waiting || status == .blocked {
-            return .waiting
+        let state = PocketIonConversationState.of(
+            needsYou: hasPendingInteraction || status == .waiting || status == .blocked,
+            running: status == .inProgress || status == .pending || isBackgroundWorking || hasRunningSubagents,
+            // Opening it or marking it as read puts the dot out, as it does for every other end.
+            failed: status == .error && isUnread,
+            unread: isUnread,
+            connected: isConnected
+        )
+        switch state {
+        case .needsYou: return .waiting
+        case .running: return .running
+        case .failed: return .failed
+        case .unread: return .unreadDone
+        case .read, .notConnected: return nil
         }
-        if status == .inProgress || status == .pending || isBackgroundWorking || hasRunningSubagents {
-            return .running
-        }
-        if isUnread {
-            return .unreadDone
-        }
-        return nil
     }
 
     public static func classifyConversation(
@@ -272,7 +280,8 @@ public enum SidebarTaskStatusHelper {
         hasFailedSend: Bool = false,
         isRetryingSend: Bool = false,
         isBackgroundWorking: Bool = false,
-        hasRunningSubagents: Bool = false
+        hasRunningSubagents: Bool = false,
+        isConnected: Bool = true
     ) -> SidebarQuickStatusFilter? {
         let hasPending = !(pendingInteractionTitle?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
         return classifyConversation(
@@ -282,8 +291,27 @@ public enum SidebarTaskStatusHelper {
             hasFailedSend: hasFailedSend,
             isRetryingSend: isRetryingSend,
             isBackgroundWorking: isBackgroundWorking,
-            hasRunningSubagents: hasRunningSubagents
+            hasRunningSubagents: hasRunningSubagents,
+            isConnected: isConnected
         )
+    }
+
+    /// Ended and not opened since, whether it finished or failed: what Home lists under Unread.
+    public static func isUnreadConversation(
+        _ summary: CascadeSummary,
+        hasFailedSend: Bool = false,
+        isRetryingSend: Bool = false
+    ) -> Bool {
+        if hasFailedSend { return false }
+        let category = classifyConversation(
+            status: summary.status,
+            pendingInteractionTitle: summary.pendingInteractionTitle,
+            isUnread: summary.isUnread,
+            isRetryingSend: isRetryingSend,
+            isBackgroundWorking: summary.isBackgroundWorking,
+            hasRunningSubagents: summary.hasRunningSubagents
+        )
+        return category == .unreadDone || category == .failed
     }
 
     public static func isRunningConversation(
@@ -320,23 +348,14 @@ public enum SidebarTaskStatusHelper {
         ) == .running
     }
 
-    public static func countStatuses(
-        _ summaries: [CascadeSummary],
-        failedCascadeIds: Set<String> = [],
-        retryingCascadeIds: Set<String> = []
-    ) -> SidebarTaskStatusCounts {
+    /// The one place that counts: of the sidebar's rows, which already know their mark, and of whole conversations.
+    public static func counts(of marks: some Sequence<SidebarQuickStatusFilter?>) -> SidebarTaskStatusCounts {
         var failed = 0
         var running = 0
         var waiting = 0
         var unreadDone = 0
-        for summary in summaries {
-            switch classifyConversation(
-                status: summary.status,
-                pendingInteractionTitle: summary.pendingInteractionTitle,
-                isUnread: summary.isUnread,
-                hasFailedSend: failedCascadeIds.contains(summary.cascadeId),
-                isRetryingSend: retryingCascadeIds.contains(summary.cascadeId)
-            ) {
+        for mark in marks {
+            switch mark {
             case .failed: failed += 1
             case .running: running += 1
             case .waiting: waiting += 1
@@ -350,6 +369,24 @@ public enum SidebarTaskStatusHelper {
             unreadDoneCount: unreadDone,
             failedCount: failed
         )
+    }
+
+    public static func countStatuses(
+        _ summaries: [CascadeSummary],
+        failedCascadeIds: Set<String> = [],
+        retryingCascadeIds: Set<String> = []
+    ) -> SidebarTaskStatusCounts {
+        counts(of: summaries.lazy.map { summary in
+            classifyConversation(
+                status: summary.status,
+                pendingInteractionTitle: summary.pendingInteractionTitle,
+                isUnread: summary.isUnread,
+                hasFailedSend: failedCascadeIds.contains(summary.cascadeId),
+                isRetryingSend: retryingCascadeIds.contains(summary.cascadeId),
+                isBackgroundWorking: summary.isBackgroundWorking,
+                hasRunningSubagents: summary.hasRunningSubagents
+            )
+        })
     }
 
     public static func countRunningConversations(

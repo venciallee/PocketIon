@@ -1999,24 +1999,29 @@ class AndroidInteractiveE2eTest {
         }
         composeRule.waitForIdle()
 
-        // Default expanded: Pinned header, chevron, and pinned conversation are visible; collapsed badge hidden
+        // Default expanded: Pinned header with its number, chevron, and pinned conversation are visible
         assertFalse(coordinator.workspaceStore.isPinnedSectionCollapsed())
         composeRule.onNodeWithTag("sidebar-section-pinned").assertIsDisplayed()
         composeRule.onNodeWithTag("btn-toggle-pinned").assertIsDisplayed()
         composeRule.onNodeWithTag("conversation-row-cas-release-checklist").assertIsDisplayed()
-        assertEquals(0, composeRule.onAllNodesWithTag("sidebar-pinned-collapsed-count", useUnmergedTree = true).fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("sidebar-pinned-collapsed-count", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertTextEquals(" · 1")
 
         // Pin an entire project so Pinned holds both a pinned conversation and a pinned project (2 entries)
         coordinator.toggleProjectPinned("ledger-svc")
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("project-pinned-badge-ledger-svc", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("project-header-ledger-svc").assertIsDisplayed()
+        composeRule.onNodeWithTag("sidebar-pinned-collapsed-count", useUnmergedTree = true).assertTextEquals(" · 2")
+        // The title says that it is pinned, so the row has no badge.
+        assertEquals(0, composeRule.onAllNodesWithTag("project-pinned-badge-ledger-svc", useUnmergedTree = true).fetchSemanticsNodes().size)
 
         // Tap chevron toggle -> collapses both pinned conversations and pinned projects, the title says how many ("Pinned · 2")
         composeRule.onNodeWithTag("btn-toggle-pinned").performClick()
         composeRule.waitForIdle()
         assertTrue(coordinator.workspaceStore.isPinnedSectionCollapsed())
         assertEquals(0, composeRule.onAllNodesWithTag("conversation-row-cas-release-checklist").fetchSemanticsNodes().size)
-        assertEquals(0, composeRule.onAllNodesWithTag("project-pinned-badge-ledger-svc", useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("project-header-ledger-svc").fetchSemanticsNodes().size)
         composeRule.onNodeWithTag("sidebar-pinned-collapsed-count", useUnmergedTree = true)
             .assertIsDisplayed()
             .assertTextEquals(" · 2")
@@ -2026,7 +2031,7 @@ class AndroidInteractiveE2eTest {
         composeRule.waitForIdle()
         assertFalse(coordinator.workspaceStore.isPinnedSectionCollapsed())
         composeRule.onNodeWithTag("conversation-row-cas-release-checklist").assertIsDisplayed()
-        composeRule.onNodeWithTag("project-pinned-badge-ledger-svc", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("project-header-ledger-svc").assertIsDisplayed()
 
         // Tapping the Pinned section header directly also collapses & expands cleanly
         composeRule.onNodeWithTag("sidebar-section-pinned").performClick()
@@ -2161,7 +2166,7 @@ class AndroidInteractiveE2eTest {
         assertEquals(0, composeRule.onAllNodesWithTag("project-collapsed-waiting-demo-active", useUnmergedTree = true).fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("project-collapsed-done-demo-active", useUnmergedTree = true).fetchSemanticsNodes().size)
 
-        // Collapse demo-active (5 total: 1 waiting, 2 running, 1 unread done, 1 read done) -> shows all 3 static dot signals.
+        // Collapse demo-active (5 total: 1 waiting, 2 running, 1 unread done, 1 read done) -> shows all 3 still signals.
         composeRule.onNodeWithTag("project-toggle-demo-active").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("project-collapsed-count-demo-active", useUnmergedTree = true)
@@ -2169,15 +2174,15 @@ class AndroidInteractiveE2eTest {
             .assertTextEquals(" · 5")
         composeRule.onNodeWithTag("project-collapsed-waiting-demo-active", useUnmergedTree = true)
             .assertIsDisplayed()
-            .assertContentDescriptionEquals("1 task needs confirmation")
+            .assertContentDescriptionEquals("1 needs you")
             .assert(hasAnyChild(hasText("1")))
         composeRule.onNodeWithTag("project-collapsed-running-demo-active", useUnmergedTree = true)
             .assertIsDisplayed()
-            .assertContentDescriptionEquals("2 running tasks")
+            .assertContentDescriptionEquals("2 running")
             .assert(hasAnyChild(hasText("2")))
         composeRule.onNodeWithTag("project-collapsed-done-demo-active", useUnmergedTree = true)
             .assertIsDisplayed()
-            .assertContentDescriptionEquals("1 newly completed task")
+            .assertContentDescriptionEquals("1 unread")
             .assert(hasAnyChild(hasText("1")))
 
         // Collapse demo-idle (1 read done, 0 active/unread) -> total count shown, no status signals.
@@ -2188,12 +2193,12 @@ class AndroidInteractiveE2eTest {
         assertEquals(0, composeRule.onAllNodesWithTag("project-collapsed-waiting-demo-idle", useUnmergedTree = true).fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("project-collapsed-done-demo-idle", useUnmergedTree = true).fetchSemanticsNodes().size)
 
-        // Collapse Recents (1 running standalone task) -> static running dot signal "1" displayed.
+        // Collapse Recents (1 running standalone task) -> a still ring with "1".
         composeRule.onNodeWithTag("project-toggle-Recents").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("project-collapsed-running-Recents", useUnmergedTree = true)
             .assertIsDisplayed()
-            .assertContentDescriptionEquals("1 running task")
+            .assertContentDescriptionEquals("1 running")
             .assert(hasAnyChild(hasText("1")))
 
         // Pin demo-active and collapse Pinned -> Pinned collapsed header aggregates all 3 status signals.
@@ -2205,7 +2210,7 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("sidebar-pinned-collapsed-waiting", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("sidebar-pinned-collapsed-running", useUnmergedTree = true)
             .assertIsDisplayed()
-            .assertContentDescriptionEquals("2 running tasks")
+            .assertContentDescriptionEquals("2 running")
         composeRule.onNodeWithTag("sidebar-pinned-collapsed-done", useUnmergedTree = true).assertIsDisplayed()
 
         // Expanding Pinned shows the pinned project header again.
@@ -7162,12 +7167,15 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("project-menu-pin-ledger-svc").assertIsDisplayed()
         composeRule.onNodeWithTag("project-menu-copy-name-ledger-svc").assertIsDisplayed()
 
-        // Tap Pin project -> moves entire project into Pinned section with pin badge & zero duplication
+        // Tap Pin project -> moves entire project into Pinned section, without a badge & zero duplication
         composeRule.onNodeWithTag("project-menu-pin-ledger-svc").performClick()
         composeRule.waitForIdle()
         assertTrue(coordinator.isProjectPinned("ledger-svc"))
-        composeRule.onNodeWithTag("sidebar-section-pinned").assertIsDisplayed()
-        composeRule.onNodeWithTag("project-pinned-badge-ledger-svc", useUnmergedTree = true).assertIsDisplayed()
+        val pinnedTitle = composeRule.onNodeWithTag("sidebar-section-pinned").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val pinnedProject = composeRule.onNodeWithTag("project-header-ledger-svc").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val projectsTitle = composeRule.onNodeWithTag("sidebar-section-projects").getUnclippedBoundsInRoot()
+        assertTrue("The project sits in Pinned", pinnedTitle.bottom <= pinnedProject.top && pinnedProject.bottom <= projectsTitle.top)
+        assertEquals(0, composeRule.onAllNodesWithTag("project-pinned-badge-ledger-svc", useUnmergedTree = true).fetchSemanticsNodes().size)
         assertEquals(
             "Pinned project must appear once (in Pinned) and never duplicate in Projects",
             1,

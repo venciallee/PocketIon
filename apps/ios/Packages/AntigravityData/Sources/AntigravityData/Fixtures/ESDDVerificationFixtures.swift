@@ -137,6 +137,9 @@ extension AntigravitySessionStore {
 
     // MARK: - Deterministic 1:1 UE Fixture Factory (`UE01` .. `UE15`)
 
+    /// The clock of the made-up data, so that "1h" is the same on every picture.
+    nonisolated public static let verificationNow = Date(timeIntervalSince1970: 1_762_793_357)
+
     public static func makeESDDVerificationStore() -> AntigravitySessionStore {
         let macHost = RemoteHostInstance(
             instanceId: "macbook-pro-local",
@@ -221,7 +224,7 @@ extension AntigravitySessionStore {
             )
         ]
 
-        let baseNow = Date(timeIntervalSince1970: 1_762_793_357)
+        let baseNow = verificationNow
         let summaries: [CascadeSummary] = [
             CascadeSummary(
                 cascadeId: "cas-rate-limiter",
