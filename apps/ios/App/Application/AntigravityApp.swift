@@ -169,6 +169,7 @@ public struct AntigravityApp: App {
                     applyUIKitWindowInterfaceStyle(newScheme)
                 }
                 .task {
+                    store.startHostStatusUpdates()
                     await performInitialLaunchTask()
                 }
                 .modifier(WatchCompanionSyncModifier(store: store, isVerifyMode: activeVerifyCase != nil || activeShowcaseCase != nil))

@@ -1585,6 +1585,8 @@ public struct AntigravityRootContainerView: View {
             PairingShowcaseScene(store: store, showcaseCase: showcaseCase)
         case .globalSearch:
             AgentsHomeViewController(store: store, initialShowGlobalSearch: true)
+        case .hostStatus:
+            HostStatusShowcaseView(lang: store.appearancePreferences.language)
         case .sidebarPinned, .sidebarOffline, .sidebarFolded:
             AgentsSidebarDrawerView(store: store, showWelcomeBackdrop: true)
         case .conversationOverview, .artifactsEmpty, .artifactsFailed:

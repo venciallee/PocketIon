@@ -100,6 +100,15 @@ public object UeSpec {
         public const val INSET: Int = 4
     }
 
+    public object Computer {
+        /** Its capsule in the bar of Home */
+        public const val HEIGHT: Int = 44
+        /** Room for the dot or the ring */
+        public const val MARK: Int = 14
+        /** The dot */
+        public const val DOT: Int = 8
+    }
+
     public object Scanner {
         /** What the camera sees, how high */
         public const val PICTURE: Int = 300
@@ -286,6 +295,8 @@ public object UeSpec {
         public object Computer {
             /** The dot from one colour to the next */
             public const val COLOUR: Int = 300
+            /** The same when the computer is gone */
+            public const val COLOUR_LOST: Int = 200
             /** The dot becomes a ring */
             public const val DOT_TO_RING: Int = 200
             /** The arc grows to a full circle and turns green */
@@ -310,6 +321,26 @@ public object UeSpec {
             public const val HALO_LEAST: Int = 1
             /** Breaths, at most. After that only the word stays */
             public const val HALO_MOST: Int = 10
+            /** Its size when it comes and when it has closed */
+            public const val HALO_AWAY: Float = 0.4f
+            /** Its light is even up to this part of the way out */
+            public const val HALO_INNER: Float = 0.3f
+            /** as strong as */
+            public const val HALO_INNER_LIGHT: Float = 0.6f
+            /** and at this part of the way */
+            public const val HALO_MIDDLE: Float = 0.55f
+            /** as strong as */
+            public const val HALO_MIDDLE_LIGHT: Float = 0.34f
+            /** The line of the ring */
+            public const val RING_LINE: Float = 1.8f
+            /** How much of it is drawn while it turns */
+            public const val RING_ARC: Float = 0.28f
+            /** One round of the ring */
+            public const val RING_ROUND: Int = 1000
+            /** The dot grows to, as the ring comes */
+            public const val DOT_AWAY: Float = 1.5f
+            /** The dot comes back from, as the ring shrinks */
+            public const val DOT_BACK: Float = 1.2f
         }
 
         public object Launch {
@@ -489,8 +520,14 @@ public object UeWords {
     public fun syncing(language: AppLanguage): String = language.t("Syncing", "正在同步")
     /** Behind for 10 s, and the last check failed. Not: Sync delayed, Degraded, Stale */
     public fun delayed(language: AppLanguage): String = language.t("Delayed", "同步延迟")
+    /** Read aloud while the ring turns for the first time. Not: Loading */
+    public fun connecting(language: AppLanguage): String = language.t("Connecting", "正在连接")
     /** It was there a moment ago, the app tries again. Not: Connecting again */
     public fun reconnecting(language: AppLanguage): String = language.t("Reconnecting", "正在重连")
+    /** The phone itself has no network. In place of the name. Not: No internet, Offline */
+    public fun noNetwork(language: AppLanguage): String = language.t("No Network", "无网络")
+    /** The computer is there, but the sign-in for it has ended. Not: Session expired, Unauthorized */
+    public fun signInNeeded(language: AppLanguage): String = language.t("Sign in needed", "需要重新登录")
     /** What a tap on “9 more” does, read aloud. Not: Expand, Load more */
     public fun showAll(language: AppLanguage): String = language.t("Show them all", "全部显示")
     /** The name of the computer in the cloud. Not: Antigravity, Remote */
