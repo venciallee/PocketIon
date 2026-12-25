@@ -260,7 +260,6 @@ final class SignInPageUITests: XCTestCase {
         }
         XCTAssertEqual(element("signin-words", in: app).label, words, scene.name)
         XCTAssertFalse(page.exists && page.isHittable, "\(scene.name): the page under the cover can be tapped")
-        print("AXTREE \(app.debugDescription)")
         // Where the page has its button, in the middle and near the edges, but nothing of the cover.
         for place in [CGVector(dx: 0.5, dy: 0.15), CGVector(dx: 0.1, dy: 0.5), CGVector(dx: 0.9, dy: 0.7)] {
             cover.coordinate(withNormalizedOffset: place).tap()

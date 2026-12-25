@@ -260,7 +260,9 @@ struct SignInCover: View {
         ZStack {
             if stage == .unreachable {
                 Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: PocketIonSpec.SignIn.warning))
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: PocketIonSpec.SignIn.warning)
                     .foregroundStyle(PocketIonAccentSlot.amber.textColor)
                     .transition(.opacity)
             } else {
