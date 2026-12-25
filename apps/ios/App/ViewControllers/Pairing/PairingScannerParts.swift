@@ -4,14 +4,13 @@ import AntigravityData
 /// The three rows that say where the code is on the computer.
 struct PairingStepsSection: View {
     let lang: AppLanguage
-    let largestText: CGFloat
 
     var body: some View {
         PocketIonPageSection(RemoteControlPairingGuide.stepsTitle(lang)) {
             PocketIonSheetNestedCard {
                 let steps = Array(RemoteControlPairingGuide.steps(lang).enumerated())
                 ForEach(steps, id: \.offset) { index, step in
-                    PairingStepRow(number: index + 1, step: step, largestText: largestText)
+                    PairingStepRow(number: index + 1, step: step)
                     PocketIonInsetDivider(isHidden: index == steps.count - 1)
                 }
             }
@@ -22,7 +21,8 @@ struct PairingStepsSection: View {
 private struct PairingStepRow: View {
     let number: Int
     let step: RemoteControlPairingGuide.Step
-    let largestText: CGFloat
+
+    @Environment(\.pocketIonLargestText) private var largestText
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: PocketIonSpec.Distance.iconGap) {
@@ -46,7 +46,9 @@ private struct PairingStepRow: View {
         .accessibilityIdentifier("qr-step-\(number)")
     }
 
-    private var largestSize: CGFloat { PocketIonTypography.Style.callout.basePointSize * largestText }
+    private var largestSize: CGFloat {
+        PocketIonTypography.Style.callout.largestPointSize(largestText, otherwise: 20)
+    }
 
     /// The sentence with the name to look for in semibold.
     private var text: Text {
@@ -62,20 +64,24 @@ private struct PairingStepRow: View {
 struct PairingNoticeRow: View {
     let notice: PairingScan.Notice
     let lang: AppLanguage
-    let largestText: CGFloat
     let onRetry: () -> Void
+
+    @Environment(\.pocketIonLargestText) private var largestText
 
     var body: some View {
         HStack(spacing: PocketIonSpec.Distance.iconGap) {
             Text(notice.text(lang))
-                .pocketIonFont(.footnote, maxPointSize: PocketIonTypography.Style.footnote.basePointSize * largestText)
+                .pocketIonFont(
+                    .footnote,
+                    maxPointSize: PocketIonTypography.Style.footnote.largestPointSize(largestText, otherwise: 16)
+                )
                 .foregroundStyle(notice == .noNetwork ? AntigravityTheme.inkReading : PocketIonAccentSlot.coral.textColor)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityIdentifier("qr-notice")
             if notice == .noNetwork {
                 PocketIonCapsuleButton(
-                    lang.t("Retry", "重试"),
+                    PocketIonWords.retry(lang),
                     role: .secondary,
                     size: .regular,
                     accessibilityIdentifier: "btn-qr-retry",

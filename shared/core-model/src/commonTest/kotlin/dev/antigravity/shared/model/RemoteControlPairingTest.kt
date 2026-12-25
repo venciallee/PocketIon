@@ -1,5 +1,7 @@
 package dev.antigravity.shared.model
 
+import dev.antigravity.shared.model.PairingScan.NoticePlace
+import dev.antigravity.shared.model.PairingScan.Source
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -79,12 +81,13 @@ class RemoteControlPairingTest {
             assertTrue(step.name in step.text)
             assertFalse("→" in step.spoken)
         }
+        assertEquals("Antigravity, Settings, Environments", RemoteControlPairingGuide.spoken(RemoteControlPairingGuide.FULL_PATH))
     }
 
     @Test
     fun ourCodeWithANetworkConnects() {
         for (code in listOf(ours, lan)) {
-            val scan = PairingScan().reading("  $code\n", isNetworkReachable = true)
+            val scan = PairingScan().reading("  $code\n", Source.CAMERA, isNetworkReachable = true)
             assertEquals(code, scan.codeToPair)
             assertNull(scan.notice)
         }
@@ -92,17 +95,17 @@ class RemoteControlPairingTest {
 
     @Test
     fun aCodeOfAnotherAppSaysSoAndTheScannerGoesOnLooking() {
-        val scan = PairingScan().reading(foreign, isNetworkReachable = true)
+        val scan = PairingScan().reading(foreign, Source.CAMERA, isNetworkReachable = true)
         assertEquals(PairingScan(notice = PairingScan.Notice.FOREIGN_CODE), scan)
         assertNull(scan.codeToPair)
         assertEquals("This isn’t an Antigravity code", PairingScan.Notice.FOREIGN_CODE.text(en))
         assertEquals("这不是 Antigravity 的二维码", PairingScan.Notice.FOREIGN_CODE.text(zh))
-        assertEquals(ours, scan.reading(ours, isNetworkReachable = true).codeToPair)
+        assertEquals(ours, scan.reading(ours, Source.CAMERA, isNetworkReachable = true).codeToPair)
     }
 
     @Test
     fun withoutANetworkTheCodeIsKeptAndRetryTakesItFromThere() {
-        val kept = PairingScan().reading(ours, isNetworkReachable = false)
+        val kept = PairingScan().reading(ours, Source.CAMERA, isNetworkReachable = false)
         assertEquals(PairingScan(code = ours, notice = PairingScan.Notice.NO_NETWORK), kept)
         assertNull(kept.codeToPair)
         assertEquals("No internet connection", PairingScan.Notice.NO_NETWORK.text(en))
@@ -122,15 +125,80 @@ class RemoteControlPairingTest {
             PairingScan.Notice.PICTURE_WITHOUT_CODE,
             PairingScan().reading(listOf(" "), isNetworkReachable = true).notice,
         )
+        assertEquals(
+            PairingScan(notice = PairingScan.Notice.PICTURE_UNREADABLE, source = Source.PICTURE),
+            PairingScan().reading(codes = null, isNetworkReachable = true),
+        )
         assertEquals("Couldn’t read the picture", PairingScan.Notice.PICTURE_UNREADABLE.text(en))
         assertEquals("无法读取图片", PairingScan.Notice.PICTURE_UNREADABLE.text(zh))
     }
 
     @Test
+    fun theCameraLeavesTheCodeThatIsKeptAlone() {
+        for (source in Source.entries) {
+            val kept = PairingScan(code = ours, notice = PairingScan.Notice.NO_NETWORK, source = source)
+            assertEquals(kept, kept.reading(foreign, Source.CAMERA, isNetworkReachable = true))
+            assertEquals(kept, kept.reading(lan, Source.CAMERA, isNetworkReachable = true))
+            assertEquals(source, kept.retrying(isNetworkReachable = true).source)
+        }
+        val kept = PairingScan(code = ours, notice = PairingScan.Notice.NO_NETWORK)
+        assertEquals(lan, kept.reading(lan, Source.LINK, isNetworkReachable = true).codeToPair)
+        assertEquals(lan, kept.reading(listOf(lan), isNetworkReachable = true).codeToPair)
+    }
+
+    @Test
+    fun aBareNameCountsOnlyWhereSomebodyTypedIt() {
+        val words = listOf("TICKET12345", "12345678", "my-computer")
+        for (word in words) {
+            assertTrue(PairingScan.isAntigravityCode(word, Source.LINK), word)
+            assertFalse(PairingScan.isAntigravityCode(word, Source.CAMERA), word)
+            assertEquals(
+                PairingScan.Notice.FOREIGN_CODE,
+                PairingScan().reading(listOf(word), isNetworkReachable = true).notice,
+                word,
+            )
+        }
+        for (source in Source.entries) {
+            for (code in listOf(ours, lan)) assertTrue(PairingScan.isAntigravityCode(code, source), code)
+            for (other in listOf(foreign, "https://example.com/?q=menu", "https://www.google.com/search?q=pizza")) {
+                assertFalse(PairingScan.isAntigravityCode(other, source), other)
+            }
+        }
+    }
+
+    @Test
+    fun anotherTextInTheLinkFieldDropsWhatWasReadFromIt() {
+        val fromLink = PairingScan(code = ours, notice = PairingScan.Notice.NO_NETWORK, source = Source.LINK)
+        assertEquals(PairingScan(), fromLink.editingLink())
+        for (source in listOf(Source.CAMERA, Source.PICTURE)) {
+            assertEquals(fromLink.copy(source = source), fromLink.copy(source = source).editingLink())
+        }
+    }
+
+    @Test
+    fun aNoticeAlwaysHasAPlaceThatIsNotFoldedIn() {
+        for (source in Source.entries) {
+            val scan = PairingScan(notice = PairingScan.Notice.FOREIGN_CODE, source = source)
+            assertEquals(NoticePlace.UNDER_CAMERA, scan.noticePlace(hasCamera = true, isLinkExpanded = false))
+            assertEquals(NoticePlace.UNDER_PHOTOS_ROW, scan.noticePlace(hasCamera = false, isLinkExpanded = false))
+            val isLink = source == Source.LINK
+            assertEquals(
+                if (isLink) NoticePlace.IN_LINK_FIELD else NoticePlace.UNDER_CAMERA,
+                scan.noticePlace(hasCamera = true, isLinkExpanded = true),
+            )
+            assertEquals(
+                if (isLink) NoticePlace.IN_LINK_FIELD else NoticePlace.UNDER_PHOTOS_ROW,
+                scan.noticePlace(hasCamera = false, isLinkExpanded = true),
+            )
+            assertNull(PairingScan(code = ours, source = source).noticePlace(hasCamera = true, isLinkExpanded = true))
+        }
+    }
+
+    @Test
     fun nothingTypedChangesNothing() {
         val scan = PairingScan(code = ours, notice = PairingScan.Notice.NO_NETWORK)
-        assertEquals(scan, scan.reading(" \n", isNetworkReachable = true))
-        assertFalse(PairingScan.isAntigravityCode("  "))
+        assertEquals(scan, scan.reading(" \n", Source.LINK, isNetworkReachable = true))
+        assertFalse(PairingScan.isAntigravityCode("  ", Source.LINK))
         assertEquals(PairingScan(), PairingScan().retrying(isNetworkReachable = true))
     }
 

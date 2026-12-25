@@ -84,6 +84,8 @@ public struct PocketIonSectionEyebrow<Trailing: View>: View {
     public var horizontalPadding: CGFloat
     private let trailing: Trailing
 
+    @Environment(\.pocketIonLargestText) private var largestText
+
     public init(
         _ title: String,
         horizontalPadding: CGFloat = 0,
@@ -97,9 +99,13 @@ public struct PocketIonSectionEyebrow<Trailing: View>: View {
     public var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: PocketIonSpacing.s8) {
             Text(title)
-                .pocketIonFont(.eyebrow, maxPointSize: 16)
+                .pocketIonFont(
+                    .eyebrow,
+                    maxPointSize: PocketIonTypography.Style.eyebrow.largestPointSize(largestText, otherwise: 16)
+                )
                 .foregroundStyle(AntigravityTheme.inkSecondary)
-                .lineLimit(1)
+                .lineLimit(largestText == nil ? 1 : 3)
+                .fixedSize(horizontal: false, vertical: largestText != nil)
 
             Spacer(minLength: PocketIonSpacing.s8)
 
@@ -158,6 +164,8 @@ public struct PocketIonListRow<Trailing: View>: View {
     public var trailingInset: CGFloat
     private let trailing: Trailing
 
+    @Environment(\.pocketIonLargestText) private var largestText
+
     public init(
         leading: PocketIonRowLeading? = nil,
         title: String,
@@ -211,15 +219,22 @@ public struct PocketIonListRow<Trailing: View>: View {
 
             VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
                 Text(title)
-                    .pocketIonFont(.calloutSemibold, maxPointSize: 20)
+                    .pocketIonFont(
+                        .calloutSemibold,
+                        maxPointSize: PocketIonTypography.Style.calloutSemibold.largestPointSize(largestText, otherwise: 20)
+                    )
                     .foregroundStyle(titleColor)
                     .lineLimit(titleLineLimit)
                     .multilineTextAlignment(.leading)
                     .truncationMode(.tail)
 
                 if let subtitle, !subtitle.isEmpty {
+                    let subtitleStyle: PocketIonTypography.Style = subtitleIsMonospaced ? .monoSmall : .footnote
                     Text(subtitle)
-                        .pocketIonFont(subtitleIsMonospaced ? .monoSmall : .footnote, maxPointSize: 16)
+                        .pocketIonFont(
+                            subtitleStyle,
+                            maxPointSize: subtitleStyle.largestPointSize(largestText, otherwise: 16)
+                        )
                         .foregroundStyle(subtitleColor)
                         .lineSpacing(PocketIonSpacing.s2)
                         .lineLimit(subtitleLineLimit)

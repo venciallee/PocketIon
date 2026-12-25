@@ -21,10 +21,12 @@ public object RemoteControlPairingGuide {
         public val text: String,
         public val name: String,
     ) {
-        /** For TalkBack: an arrow is read as "rightwards arrow". */
         public val spoken: String
-            get() = text.replace(" → ", ", ")
+            get() = spoken(text)
     }
+
+    /** For TalkBack: an arrow is read as "rightwards arrow". */
+    public fun spoken(text: String): String = text.replace(" → ", ", ")
 
     public fun welcome(language: AppLanguage): String = language.t(
         "On your computer: $FULL_PATH. Scan the code there.",
@@ -71,10 +73,20 @@ public object RemoteControlPairingGuide {
  * is a network, anything else says why it was not taken.
  */
 public data class PairingScan(
-    /** One of ours. While it is kept the camera stops looking. */
+    /** One of ours. While it is kept the camera has nothing to add. */
     public val code: String? = null,
     public val notice: Notice? = null,
+    /** Where the code or the notice came from. */
+    public val source: Source = Source.CAMERA,
 ) {
+    public enum class Source {
+        CAMERA,
+        PICTURE,
+
+        /** Typed or pasted. */
+        LINK,
+    }
+
     public enum class Notice {
         FOREIGN_CODE,
         NO_NETWORK,
@@ -89,39 +101,66 @@ public data class PairingScan(
         }
     }
 
+    /** Where the notice stands on the page. */
+    public enum class NoticePlace {
+        UNDER_CAMERA,
+        IN_LINK_FIELD,
+
+        /** Without a camera "Choose from Photos" is a row, and this is the line below it. */
+        UNDER_PHOTOS_ROW,
+    }
+
     /** The code to connect with now. null: go on looking, or wait for the network. */
     public val codeToPair: String?
         get() = code.takeIf { notice == null }
 
-    /** From the camera, a picture or a pasted link. */
-    public fun reading(raw: String, isNetworkReachable: Boolean): PairingScan {
+    /** There is a place for it whatever is folded in: a notice nobody sees is a silent failure. */
+    public fun noticePlace(hasCamera: Boolean, isLinkExpanded: Boolean): NoticePlace? = when {
+        notice == null -> null
+        source == Source.LINK && isLinkExpanded -> NoticePlace.IN_LINK_FIELD
+        hasCamera -> NoticePlace.UNDER_CAMERA
+        else -> NoticePlace.UNDER_PHOTOS_ROW
+    }
+
+    public fun reading(raw: String, from: Source, isNetworkReachable: Boolean): PairingScan {
         val trimmed = raw.trim()
         return when {
             trimmed.isEmpty() -> this
-            !isAntigravityCode(trimmed) -> PairingScan(notice = Notice.FOREIGN_CODE)
-            !isNetworkReachable -> PairingScan(code = trimmed, notice = Notice.NO_NETWORK)
-            else -> PairingScan(code = trimmed)
+            // The poster behind the computer must not take away the code that waits for the network.
+            from == Source.CAMERA && code != null -> this
+            !isAntigravityCode(trimmed, from) -> PairingScan(notice = Notice.FOREIGN_CODE, source = from)
+            else -> PairingScan(code = trimmed, notice = noticeAboutNetwork(isNetworkReachable), source = from)
         }
     }
 
-    /** From a picture with one or more codes in it: ours first. */
-    public fun reading(codes: List<String>, isNetworkReachable: Boolean): PairingScan {
+    /** From a picture with one or more codes in it: ours first. null when the picture couldn't be read. */
+    public fun reading(codes: List<String>?, isNetworkReachable: Boolean): PairingScan {
+        if (codes == null) return PairingScan(notice = Notice.PICTURE_UNREADABLE, source = Source.PICTURE)
         val found = codes.filter { it.isNotBlank() }
-        val pick = found.firstOrNull(::isAntigravityCode) ?: found.firstOrNull()
-            ?: return PairingScan(notice = Notice.PICTURE_WITHOUT_CODE)
-        return reading(pick, isNetworkReachable)
+        val pick = found.firstOrNull { isAntigravityCode(it, Source.PICTURE) } ?: found.firstOrNull()
+            ?: return PairingScan(notice = Notice.PICTURE_WITHOUT_CODE, source = Source.PICTURE)
+        return reading(pick, Source.PICTURE, isNetworkReachable)
     }
 
     /** Retry, with the code that was kept. */
     public fun retrying(isNetworkReachable: Boolean): PairingScan =
-        code?.let { reading(it, isNetworkReachable) } ?: this
+        if (code == null) this else copy(notice = noticeAboutNetwork(isNetworkReachable))
+
+    /** The text in the link field is another one now, so Retry and the notice about the old one are gone. */
+    public fun editingLink(): PairingScan = if (source == Source.LINK) PairingScan() else this
 
     public companion object {
-        public fun isAntigravityCode(raw: String): Boolean {
+        /**
+         * A link of ours. The bare name of a computer counts only where somebody typed it: in a QR code the same
+         * letters are a ticket or a serial number.
+         */
+        public fun isAntigravityCode(raw: String, from: Source): Boolean {
             val trimmed = raw.trim()
-            return trimmed.isNotEmpty() &&
-                (RemoteHostInstance.parseRemoteControlTarget(trimmed) != null ||
-                    RemoteHostInstance.isDirectLanPairingUri(trimmed))
+            if (RemoteHostInstance.isDirectLanPairingUri(trimmed)) return true
+            val target = RemoteHostInstance.parseRemoteControlTarget(trimmed) ?: return false
+            return from == Source.LINK || target.originalUrlString != null
         }
+
+        private fun noticeAboutNetwork(isReachable: Boolean): Notice? = Notice.NO_NETWORK.takeIf { !isReachable }
     }
 }

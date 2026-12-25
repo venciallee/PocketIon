@@ -1581,7 +1581,8 @@ public struct AntigravityRootContainerView: View {
             AntigravityWelcomeView(store: store)
         case .connectHost:
             AntigravityWelcomeView(store: store, initialShowConnectSheet: true)
-        case .pairQR, .pairQRForeign, .pairQROffline, .pairQRBackOnline, .pairQRNoCamera, .linkExpired:
+        case .pairQR, .pairQRForeign, .pairQROffline, .pairQRBackOnline, .pairQRNoCamera,
+             .pairQRNoCameraOffline, .linkExpired:
             PairingShowcaseScene(store: store, showcaseCase: showcaseCase)
         case .globalSearch:
             AgentsHomeViewController(store: store, initialShowGlobalSearch: true)

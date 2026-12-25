@@ -3,7 +3,7 @@ package dev.antigravity.android.ui.pairing
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
-import androidx.compose.foundation.background
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -43,6 +43,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -82,18 +84,19 @@ import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.model.PairingScan
 import dev.antigravity.shared.model.RemoteControlPairingGuide
 import dev.antigravity.shared.model.UeSpec
+import dev.antigravity.shared.model.UeWords
 
 /** What the scanner's page shows. */
 internal data class PairingScannerState(
     val scan: PairingScan = PairingScan(),
-    /** The last thing read was typed or pasted, so what is wrong with it stands at the field. */
-    val isAboutLink: Boolean = false,
     val hasCamera: Boolean = true,
     val hasTorch: Boolean = false,
     val isTorchOn: Boolean = false,
     val isLinkExpanded: Boolean = false,
     val link: String = "",
-)
+) {
+    val noticePlace: PairingScan.NoticePlace? get() = scan.noticePlace(hasCamera, isLinkExpanded)
+}
 
 internal data class PairingScannerActions(
     val onClose: () -> Unit = {},
@@ -122,7 +125,14 @@ internal fun PairingScannerPage(
     val title = tr("Pair via QR Code", "扫码配对")
     val enter = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
-        enter.animateTo(1f, AntigravityMotion.Sheet.enterSpec(style.profile, style.reducedMotion))
+        enter.animateTo(
+            targetValue = 1f,
+            animationSpec = if (style.reducedMotion) {
+                tween(UeSpec.Motion.Base.FADE)
+            } else {
+                AntigravityMotion.Sheet.enterSpec(style.profile)
+            },
+        )
     }
     BackHandler(onBack = actions.onClose)
 
@@ -200,7 +210,9 @@ private fun CameraPicture(
                 .fillMaxWidth()
                 .height(height)
                 .clip(RoundedCornerShape(UeSpec.Corner.BOX.dp))
-                .background(Brush.radialGradient(QrPictureShades, radius = with(LocalDensity.current) { height.toPx() }))
+                .drawBehind {
+                    drawRect(Brush.radialGradient(QrPictureShades, Offset(size.width * 0.5f, size.height * 0.4f), size.height))
+                }
                 .testTag("qr-camera-viewfinder"),
             contentAlignment = Alignment.Center,
         ) {
@@ -211,10 +223,7 @@ private fun CameraPicture(
             )
             PictureButtons(state, actions, Modifier.align(Alignment.BottomCenter))
         }
-        // Always there, so that TalkBack reads what appears in it.
-        Box(modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
-            if (!state.isAboutLink) NoticeRow(state.scan, actions.onRetry)
-        }
+        NoticeAt(PairingScan.NoticePlace.UNDER_CAMERA, state, actions)
     }
 }
 
@@ -249,14 +258,27 @@ private fun PictureButtons(state: PairingScannerState, actions: PairingScannerAc
     }
 }
 
+/** The notice, when [place] is where it stands now. The box is always there, so that TalkBack reads what appears in it. */
+@Composable
+private fun NoticeAt(
+    place: PairingScan.NoticePlace,
+    state: PairingScannerState,
+    actions: PairingScannerActions,
+    modifier: Modifier = Modifier,
+) {
+    Box(modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
+        if (state.noticePlace == place) NoticeRow(state.scan, actions.onRetry, modifier)
+    }
+}
+
 /** Why a code was not taken, in one line. Without a network there is a code to try again with. */
 @Composable
-private fun NoticeRow(scan: PairingScan, onRetry: () -> Unit) {
+private fun NoticeRow(scan: PairingScan, onRetry: () -> Unit, modifier: Modifier) {
     val notice = scan.notice ?: return
     val style = LocalPocketIonStyle.current
     val isOffline = notice == PairingScan.Notice.NO_NETWORK
     Row(
-        modifier = Modifier.fillMaxWidth().padding(top = UeSpec.Distance.UNDER_TITLE.dp),
+        modifier = modifier.fillMaxWidth().padding(top = UeSpec.Distance.UNDER_TITLE.dp),
         horizontalArrangement = Arrangement.spacedBy(UeSpec.Distance.ICON_GAP.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -268,7 +290,7 @@ private fun NoticeRow(scan: PairingScan, onRetry: () -> Unit) {
         )
         if (isOffline) {
             PocketIonSecondaryButton(
-                text = tr("Retry", "重试"),
+                text = UeWords.retry(LocalAppLanguage.current),
                 onClick = onRetry,
                 size = PocketIonButtonSize.REGULAR_48,
                 modifier = Modifier.testTag("btn-qr-retry"),
@@ -360,6 +382,12 @@ private fun LinkCard(state: PairingScannerState, actions: PairingScannerActions)
                 modifier = Modifier.testTag("btn-qr-pick-photo"),
             )
         }
+        NoticeAt(
+            PairingScan.NoticePlace.UNDER_PHOTOS_ROW,
+            state,
+            actions,
+            Modifier.padding(horizontal = UeSpec.Distance.INSET.dp).padding(bottom = UeSpec.Distance.INSET.dp),
+        )
     }
 }
 
@@ -376,7 +404,7 @@ private fun LinkField(state: PairingScannerState, actions: PairingScannerActions
         OutlinedTextField(
             value = state.link,
             onValueChange = actions.onLinkChange,
-            label = { Text(tr("Remote Control URL or Pairing URI", "远程控制 URL 或配对链接")) },
+            label = { Text(tr("Link", "链接")) },
             placeholder = { Text("https://antigravity.google.com/r/…") },
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
@@ -405,9 +433,7 @@ private fun LinkField(state: PairingScannerState, actions: PairingScannerActions
                 .padding(top = style.spacing.s8)
                 .testTag("btn-submit-remote-link"),
         )
-        Box(modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
-            if (state.isAboutLink || !state.hasCamera) NoticeRow(state.scan, actions.onRetry)
-        }
+        NoticeAt(PairingScan.NoticePlace.IN_LINK_FIELD, state, actions)
     }
 }
 

@@ -287,6 +287,9 @@ object AntigravityDesignTokens {
     val FabCornerRadius = 16.dp
     val FabSize = 56.dp
 
+    /** The middle of the ground behind a camera's picture, dark in both themes. It ends in `surfaceCodeBlock`. */
+    val CameraGround = Color(0xFF2A2C31)
+
     /** Centralized v2 style token tables for fast global adjustments (`v2-ds-standard`). */
     val TypographyScale: PocketIonTypographyScale = PocketIonTypographyScale()
     val IconSizes: PocketIonIconSizes = PocketIonIconSizes()

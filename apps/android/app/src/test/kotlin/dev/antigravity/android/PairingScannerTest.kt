@@ -6,7 +6,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.hapticfeedback.HapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertContentDescriptionEquals
@@ -28,15 +31,21 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.createBitmap
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
+import dev.antigravity.android.ui.AntigravityAppRoot
 import dev.antigravity.android.ui.pairing.PairingScannerActions
 import dev.antigravity.android.ui.pairing.PairingScannerPage
 import dev.antigravity.android.ui.pairing.PairingScannerState
 import dev.antigravity.android.ui.pairing.RemoteControlLinkDialog
 import dev.antigravity.android.ui.pairing.RemoteControlQrScannerDialog
 import dev.antigravity.android.ui.pairing.WelcomeAndPairingScreen
+import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.PairingScan
+import dev.antigravity.shared.model.PairingScan.Source.CAMERA
 import dev.antigravity.shared.model.RemoteControlPairingGuide
+import dev.antigravity.shared.platform.NetworkReachabilityMonitoring
+import dev.antigravity.shared.platform.NetworkReachabilityStatus
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -59,6 +68,7 @@ class PairingScannerTest {
     private val submitted = mutableListOf<String>()
     private lateinit var pageView: View
     private var isNetworkReachable by mutableStateOf(true)
+    private val haptics = mutableListOf<HapticFeedbackType>()
 
     private fun showPage(
         state: PairingScannerState,
@@ -84,12 +94,19 @@ class PairingScannerTest {
     private fun showScanner(link: String) {
         composeRule.setContent {
             AntigravityTheme(reducedMotionOverride = true) {
-                RemoteControlQrScannerDialog(
-                    isNetworkReachable = isNetworkReachable,
-                    initialValue = link,
-                    onSubmitLink = { submitted += it },
-                    onDismiss = {},
-                )
+                val recorder = object : HapticFeedback {
+                    override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) {
+                        haptics += hapticFeedbackType
+                    }
+                }
+                CompositionLocalProvider(LocalHapticFeedback provides recorder) {
+                    RemoteControlQrScannerDialog(
+                        isNetworkReachable = isNetworkReachable,
+                        initialValue = link,
+                        onSubmitLink = { submitted += it },
+                        onDismiss = {},
+                    )
+                }
             }
         }
         composeRule.waitForIdle()
@@ -138,6 +155,7 @@ class PairingScannerTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("On your computer: ${RemoteControlPairingGuide.FULL_PATH}. Scan the code there.")
             .assertIsDisplayed()
+            .assertContentDescriptionEquals("On your computer: Antigravity, Settings, Environments. Scan the code there.")
     }
 
     @Test
@@ -189,7 +207,7 @@ class PairingScannerTest {
 
     @Test
     fun `a code of another app is said under the picture and the scanner goes on`() {
-        showPage(PairingScannerState(scan = PairingScan().reading("https://example.com/menu", isNetworkReachable = true)))
+        showPage(PairingScannerState(scan = PairingScan().reading("https://example.com/menu", CAMERA, isNetworkReachable = true)))
         composeRule.onNodeWithTag("qr-notice").assertTextEquals("This isn’t an Antigravity code").assertIsDisplayed()
         composeRule.onNodeWithTag("btn-qr-retry").assertDoesNotExist()
         assertTrue(bounds("qr-notice").top >= bounds("qr-camera-viewfinder").bottom)
@@ -221,12 +239,90 @@ class PairingScannerTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("qr-notice").assertExists()
         assertEquals("still no network", emptyList<String>(), submitted)
+        assertEquals("both tries are answered", List(2) { HapticFeedbackType.Reject }, haptics)
 
         isNetworkReachable = true
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("btn-qr-retry").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertEquals(listOf(LINK), submitted)
+    }
+
+    @Test
+    fun `after signing out the scanner still knows that there is no network`() {
+        val coordinator = AntigravityCoreCoordinator(networkMonitor = NoNetwork)
+        composeRule.setContent { AntigravityAppRoot(coordinator = coordinator, initialVerifyScene = null) }
+        composeRule.waitForIdle()
+        runBlocking { coordinator.disconnectAndClearCredentials() }
+        composeRule.waitForIdle()
+        assertTrue("nobody watches the network", coordinator.connectionState.value.isDeviceNetworkReachable)
+
+        composeRule.onNodeWithTag("btn-welcome-get-started").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("btn-welcome-scan-qr").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("input-remote-control-link").performTextReplacement(LINK)
+        tapConnect()
+        composeRule.onNodeWithTag("qr-notice").performScrollTo().assertTextEquals("No internet connection")
+        composeRule.onNodeWithTag("btn-qr-retry").assertExists()
+        runBlocking { coordinator.close() }
+    }
+
+    @Test
+    fun `a notice stays in sight when the link field is folded in`() {
+        isNetworkReachable = false
+        showScanner(link = LINK)
+        tapConnect()
+        assertTrue("at the field", bounds("qr-notice").bottom <= bounds("btn-qr-pick-photo").top)
+
+        composeRule.onNodeWithTag("btn-qr-paste-link-toggle").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("input-remote-control-link").assertDoesNotExist()
+        composeRule.onNodeWithTag("qr-notice").performScrollTo().assertIsDisplayed()
+        assertTrue("under the Photos row", bounds("qr-notice").top >= bounds("btn-qr-pick-photo").bottom)
+
+        isNetworkReachable = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("btn-qr-retry").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf(LINK), submitted)
+    }
+
+    @Test
+    fun `what is wrong with a picture is said without a camera and with the link folded in`() {
+        val scan = PairingScan().reading(codes = null, isNetworkReachable = true)
+        showPage(PairingScannerState(scan = scan, hasCamera = false))
+        composeRule.onNodeWithTag("qr-notice").performScrollTo().assertIsDisplayed().assertTextEquals("Couldn’t read the picture")
+        assertTrue(bounds("qr-notice").top >= bounds("btn-qr-pick-photo").bottom)
+    }
+
+    @Test
+    fun `with a camera the notice about a link moves under the picture when the field is folded in`() {
+        var retried = 0
+        val scan = PairingScan().reading(LINK, PairingScan.Source.LINK, isNetworkReachable = false)
+        showPage(PairingScannerState(scan = scan, link = LINK), PairingScannerActions(onRetry = { retried++ }))
+        assertTrue(bounds("qr-notice").top >= bounds("qr-camera-viewfinder").bottom)
+        assertTrue(bounds("qr-notice").bottom <= bounds("qr-step-1").top)
+        composeRule.onNodeWithTag("btn-qr-retry").assertIsDisplayed().performClick()
+        assertEquals(1, retried)
+    }
+
+    @Test
+    fun `another text in the field takes away Retry for the old link`() {
+        isNetworkReachable = false
+        showScanner(link = LINK)
+        tapConnect()
+        composeRule.onNodeWithTag("btn-qr-retry").assertExists()
+
+        composeRule.onNodeWithTag("input-remote-control-link").performTextReplacement(OTHER_LINK)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("btn-qr-retry").assertDoesNotExist()
+        composeRule.onNodeWithTag("qr-notice").assertDoesNotExist()
+
+        isNetworkReachable = true
+        composeRule.waitForIdle()
+        tapConnect()
+        assertEquals(listOf(OTHER_LINK), submitted)
     }
 
     @Test
@@ -282,7 +378,7 @@ class PairingScannerTest {
 
     @Test
     fun `the finder's line stands still while a code is kept`() {
-        val kept = PairingScan().reading(LINK, isNetworkReachable = false)
+        val kept = PairingScan().reading(LINK, CAMERA, isNetworkReachable = false)
         assertFalse(somethingMoves(reducedMotion = false, scan = kept))
     }
 
@@ -300,5 +396,11 @@ class PairingScannerTest {
     private companion object {
         /** Made up. */
         const val LINK = "https://antigravity.google.com/r/11111111-2222-3333-4444-555555555555"
+        const val OTHER_LINK = "https://antigravity.google.com/r/66666666-7777-8888-9999-000000000000"
+
+        val NoNetwork = object : NetworkReachabilityMonitoring {
+            override fun start(onChange: (NetworkReachabilityStatus) -> Unit) = onChange(NetworkReachabilityStatus.Unsatisfied)
+            override fun stop() = Unit
+        }
     }
 }

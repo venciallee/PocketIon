@@ -58,12 +58,15 @@ struct RemoteControlPairingTests {
             #expect(step.text.contains(step.name))
             #expect(!step.spoken.contains("→"))
         }
+        #expect(
+            RemoteControlPairingGuide.spoken(RemoteControlPairingGuide.fullPath) == "Antigravity, Settings, Environments"
+        )
     }
 
     @Test("Our code with a network connects")
     func ourCodeConnects() {
         for code in [ours, lan] {
-            let scan = PairingScan().reading("  \(code)\n", isNetworkReachable: true)
+            let scan = PairingScan().reading("  \(code)\n", from: .camera, isNetworkReachable: true)
             #expect(scan.codeToPair == code)
             #expect(scan.notice == nil)
         }
@@ -71,17 +74,17 @@ struct RemoteControlPairingTests {
 
     @Test("A code of another app says so, and the scanner goes on looking")
     func aForeignCodeSaysSo() {
-        let scan = PairingScan().reading(foreign, isNetworkReachable: true)
+        let scan = PairingScan().reading(foreign, from: .camera, isNetworkReachable: true)
         #expect(scan == PairingScan(notice: .foreignCode))
         #expect(scan.codeToPair == nil)
         #expect(PairingScan.Notice.foreignCode.text(.english) == "This isn’t an Antigravity code")
         #expect(PairingScan.Notice.foreignCode.text(.zhHans) == "这不是 Antigravity 的二维码")
-        #expect(scan.reading(ours, isNetworkReachable: true).codeToPair == ours)
+        #expect(scan.reading(ours, from: .camera, isNetworkReachable: true).codeToPair == ours)
     }
 
     @Test("Without a network the code is kept, and Retry takes it from there")
     func withoutANetworkTheCodeIsKept() {
-        let kept = PairingScan().reading(ours, isNetworkReachable: false)
+        let kept = PairingScan().reading(ours, from: .camera, isNetworkReachable: false)
         #expect(kept == PairingScan(code: ours, notice: .noNetwork))
         #expect(kept.codeToPair == nil)
         #expect(PairingScan.Notice.noNetwork.text(.english) == "No internet connection")
@@ -95,15 +98,67 @@ struct RemoteControlPairingTests {
         #expect(PairingScan().reading(codes: [foreign, ours], isNetworkReachable: true).codeToPair == ours)
         #expect(PairingScan().reading(codes: [foreign], isNetworkReachable: true).notice == .foreignCode)
         #expect(PairingScan().reading(codes: [" "], isNetworkReachable: true).notice == .pictureWithoutCode)
+        #expect(
+            PairingScan().reading(codes: nil, isNetworkReachable: true)
+                == PairingScan(notice: .pictureUnreadable, source: .picture)
+        )
         #expect(PairingScan.Notice.pictureUnreadable.text(.english) == "Couldn’t read the picture")
         #expect(PairingScan.Notice.pictureUnreadable.text(.zhHans) == "无法读取图片")
+    }
+
+    @Test("The camera leaves the code that is kept alone")
+    func theCameraLeavesTheKeptCodeAlone() {
+        for source in PairingScan.Source.allCases {
+            let kept = PairingScan(code: ours, notice: .noNetwork, source: source)
+            #expect(kept.reading(foreign, from: .camera, isNetworkReachable: true) == kept)
+            #expect(kept.reading(lan, from: .camera, isNetworkReachable: true) == kept)
+            #expect(kept.retrying(isNetworkReachable: true).source == source)
+        }
+        let kept = PairingScan(code: ours, notice: .noNetwork)
+        #expect(kept.reading(lan, from: .link, isNetworkReachable: true).codeToPair == lan)
+        #expect(kept.reading(codes: [lan], isNetworkReachable: true).codeToPair == lan)
+    }
+
+    @Test("A bare name counts only where somebody typed it")
+    func aBareNameCountsOnlyWhereTyped() {
+        for word in ["TICKET12345", "12345678", "my-computer"] {
+            #expect(PairingScan.isAntigravityCode(word, from: .link), "\(word)")
+            #expect(!PairingScan.isAntigravityCode(word, from: .camera), "\(word)")
+            #expect(PairingScan().reading(codes: [word], isNetworkReachable: true).notice == .foreignCode, "\(word)")
+        }
+        for source in PairingScan.Source.allCases {
+            for code in [ours, lan] { #expect(PairingScan.isAntigravityCode(code, from: source), "\(code)") }
+            for other in [foreign, "https://example.com/?q=menu", "https://www.google.com/search?q=pizza"] {
+                #expect(!PairingScan.isAntigravityCode(other, from: source), "\(other)")
+            }
+        }
+    }
+
+    @Test("Another text in the link field drops what was read from it")
+    func anotherTextDropsWhatWasRead() {
+        #expect(PairingScan(code: ours, notice: .noNetwork, source: .link).editingLink() == PairingScan())
+        for source in [PairingScan.Source.camera, .picture] {
+            let scan = PairingScan(code: ours, notice: .noNetwork, source: source)
+            #expect(scan.editingLink() == scan)
+        }
+    }
+
+    @Test("A notice always has a place that is not folded in", arguments: PairingScan.Source.allCases)
+    func aNoticeAlwaysHasAPlace(source: PairingScan.Source) {
+        let scan = PairingScan(notice: .foreignCode, source: source)
+        #expect(scan.noticePlace(hasCamera: true, isLinkExpanded: false) == .underCamera)
+        #expect(scan.noticePlace(hasCamera: false, isLinkExpanded: false) == .underPhotosRow)
+        let isLink = source == .link
+        #expect(scan.noticePlace(hasCamera: true, isLinkExpanded: true) == (isLink ? .inLinkField : .underCamera))
+        #expect(scan.noticePlace(hasCamera: false, isLinkExpanded: true) == (isLink ? .inLinkField : .underPhotosRow))
+        #expect(PairingScan(code: ours, source: source).noticePlace(hasCamera: true, isLinkExpanded: true) == nil)
     }
 
     @Test("Nothing typed changes nothing")
     func nothingTyped() {
         let scan = PairingScan(code: ours, notice: .noNetwork)
-        #expect(scan.reading(" \n", isNetworkReachable: true) == scan)
-        #expect(!PairingScan.isAntigravityCode("  "))
+        #expect(scan.reading(" \n", from: .link, isNetworkReachable: true) == scan)
+        #expect(!PairingScan.isAntigravityCode("  ", from: .link))
         #expect(PairingScan().retrying(isNetworkReachable: true) == PairingScan())
     }
 
@@ -137,7 +192,7 @@ struct RemoteControlPairingTests {
         }
 
         #expect(!store.isDeviceNetworkReachable)
-        let scan = PairingScan().reading(ours, isNetworkReachable: store.isDeviceNetworkReachable)
+        let scan = PairingScan().reading(ours, from: .camera, isNetworkReachable: store.isDeviceNetworkReachable)
         #expect(scan == PairingScan(code: ours, notice: .noNetwork))
     }
 }

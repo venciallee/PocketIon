@@ -99,12 +99,10 @@ import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.shared.model.PairingScan
 import dev.antigravity.shared.model.UeSpec
 import java.io.IOException
-import java.util.Locale
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -133,19 +131,21 @@ fun RemoteControlQrScannerDialog(
     var link by rememberSaveable { mutableStateOf(initialValue) }
     var isLinkExpanded by rememberSaveable(camera.isAvailable) { mutableStateOf(!camera.isAvailable) }
     var scan by remember { mutableStateOf(PairingScan()) }
-    var isAboutLink by remember { mutableStateOf(false) }
     var hasTorch by remember { mutableStateOf(false) }
     var isTorchOn by remember { mutableStateOf(false) }
 
     // From callbacks that were made earlier: the picker and the camera.
     val latestReachable by rememberUpdatedState(isNetworkReachable)
 
-    fun take(next: PairingScan, fromLink: Boolean) {
-        isAboutLink = fromLink
+    /** [isAct]: somebody asked for it with Retry, a link or a picture. The camera sees things by itself. */
+    fun take(next: PairingScan, isAct: Boolean) {
         scan = next
-        next.codeToPair?.let { code ->
+        val code = next.codeToPair
+        if (code != null) {
             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
             onSubmitLink(code)
+        } else if (isAct && next.notice != null) {
+            haptic.performHapticFeedback(HapticFeedbackType.Reject)
         }
     }
 
@@ -154,18 +154,14 @@ fun RemoteControlQrScannerDialog(
     ) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
-            val next = readCodes(context, uri).fold(
-                onSuccess = { scan.reading(it, latestReachable) },
-                onFailure = { PairingScan(notice = PairingScan.Notice.PICTURE_UNREADABLE) },
-            )
-            take(next, fromLink = false)
+            val codes = readCodes(context, uri).getOrNull()
+            take(scan.reading(codes, latestReachable), isAct = true)
         }
     }
 
     PairingScannerPage(
         state = PairingScannerState(
             scan = scan,
-            isAboutLink = isAboutLink,
             hasCamera = camera.isAvailable,
             hasTorch = hasTorch,
             isTorchOn = isTorchOn,
@@ -174,14 +170,21 @@ fun RemoteControlQrScannerDialog(
         ),
         actions = PairingScannerActions(
             onClose = onDismiss,
-            onRetry = { take(scan.retrying(isNetworkReachable), isAboutLink) },
+            onRetry = { take(scan.retrying(isNetworkReachable), isAct = true) },
             onToggleTorch = { isTorchOn = !isTorchOn },
             onPickPicture = {
                 picturePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
             },
             onToggleLink = { isLinkExpanded = !isLinkExpanded },
-            onLinkChange = { link = it },
-            onConnect = { take(scan.reading(link, isNetworkReachable), fromLink = true) },
+            onLinkChange = { text ->
+                if (text != link) scan = scan.editingLink()
+                link = text
+            },
+            onConnect = {
+                if (link.isNotBlank()) {
+                    take(scan.reading(link, PairingScan.Source.LINK, isNetworkReachable), isAct = true)
+                }
+            },
             onOpenSettings = { openAppSettings(context) },
         ),
     ) {
@@ -190,7 +193,9 @@ fun RemoteControlQrScannerDialog(
                 isTorchEnabled = isTorchOn,
                 onQrDetected = { raw ->
                     // While a code is kept the camera has nothing to add.
-                    if (scan.code == null) take(scan.reading(raw, latestReachable), fromLink = false)
+                    if (scan.code == null) {
+                        take(scan.reading(raw, PairingScan.Source.CAMERA, latestReachable), isAct = false)
+                    }
                     scan.code != null
                 },
                 onCameraUnavailable = { reason ->
@@ -251,8 +256,10 @@ private fun openAppSettings(context: Context) {
 }
 
 /** Behind the camera's picture, dark in both themes: the finder on it is white. */
-internal val QrPictureShades = AntigravityDesignTokens.extendedColors(darkTheme = true)
-    .let { listOf(it.surfacePopover, it.surfaceCodeBlock) }
+internal val QrPictureShades = listOf(
+    AntigravityDesignTokens.CameraGround,
+    AntigravityDesignTokens.extendedColors(darkTheme = true).surfaceCodeBlock,
+)
 
 /** Four corners and a line that goes up and down while the camera looks. The line stands still with Reduce Motion. */
 @Composable
@@ -693,19 +700,4 @@ internal fun computeSuggestedQrZoomRatio(
     val upperBound = minOf(2.5f, maxOf(minZoom, maxZoom))
     val clamped = suggestedZoom.coerceIn(minZoom, upperBound)
     return if (clamped - currentZoom >= 0.12f) clamped else null
-}
-
-internal fun nextQuickZoomRatio(currentZoom: Float, maxZoom: Float): Float {
-    val safeMax = maxOf(1f, maxZoom)
-    return if (currentZoom < 1.75f) minOf(2f, safeMax) else 1f
-}
-
-internal fun formatQrZoomLabel(zoom: Float): String {
-    val rounded = (zoom * 10f).roundToInt() / 10f
-    val nearestInt = rounded.roundToInt()
-    return if (abs(rounded - nearestInt.toFloat()) < 0.05f) {
-        "${nearestInt}x"
-    } else {
-        String.format(Locale.US, "%.1fx", rounded)
-    }
 }

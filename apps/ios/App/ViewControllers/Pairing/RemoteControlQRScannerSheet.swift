@@ -7,7 +7,6 @@ import PhotosUI
 #if canImport(UIKit)
 import UIKit
 import AVFoundation
-import CoreImage
 #endif
 #if canImport(Vision)
 import Vision
@@ -21,12 +20,6 @@ public struct RemoteControlQRScannerSheet: View {
     struct Showcase {
         var scan = PairingScan()
         var hasCamera = true
-    }
-
-    private enum Source {
-        case camera
-        case picture
-        case link
     }
 
     private static let logger = Logger(subsystem: "com.thousandtimes.pocketion", category: "PairingScanner")
@@ -45,7 +38,6 @@ public struct RemoteControlQRScannerSheet: View {
     @Environment(\.openURL) private var openURL
     @ScaledMetric(relativeTo: .callout) private var textScale: CGFloat = 1
     @State private var scan: PairingScan
-    @State private var lastSource = Source.camera
     @State private var isCameraAvailable: Bool
     @State private var isLinkExpanded: Bool
     @State private var linkDraft = ""
@@ -87,10 +79,10 @@ public struct RemoteControlQRScannerSheet: View {
                     if isCameraAvailable {
                         VStack(alignment: .leading, spacing: PocketIonSpec.Distance.underTitle) {
                             picture
-                            if lastSource != .link { noticeRow }
+                            if noticePlace == .underCamera { noticeRow }
                         }
                     }
-                    PairingStepsSection(lang: lang, largestText: Self.largestText)
+                    PairingStepsSection(lang: lang)
                     if isCameraAvailable {
                         VStack(alignment: .leading, spacing: PocketIonSpec.Distance.underTitle) {
                             linkCard
@@ -110,6 +102,7 @@ public struct RemoteControlQRScannerSheet: View {
             .scrollBounceBehavior(.basedOnSize)
             .scrollDismissesKeyboard(.interactively)
         }
+        .environment(\.pocketIonLargestText, Self.largestText)
         .antigravityLiquidGlassSheetSurface(isNativeSheet: true)
         .pocketIonModalSheetPresentation(
             preset: .largeOnly,
@@ -122,10 +115,6 @@ public struct RemoteControlQRScannerSheet: View {
         .onChange(of: selectedPhotoItem) { _, newItem in
             guard let newItem else { return }
             Task { await readPicture(newItem) }
-        }
-        .onChange(of: scan) { _, newScan in
-            guard let notice = newScan.notice else { return }
-            AccessibilityNotification.Announcement(notice.text(lang)).post()
         }
     }
 
@@ -151,8 +140,8 @@ public struct RemoteControlQRScannerSheet: View {
         return ZStack {
             shape.fill(
                 RadialGradient(
-                    colors: [PocketIonPalette.selectedModelCardDark.swiftUIColor, PocketIonPalette.codeDark.swiftUIColor],
-                    center: .center,
+                    colors: [PocketIonPalette.cameraGround.swiftUIColor, PocketIonPalette.codeDark.swiftUIColor],
+                    center: UnitPoint(x: 0.5, y: 0.4),
                     startRadius: 0,
                     endRadius: height
                 )
@@ -177,7 +166,13 @@ public struct RemoteControlQRScannerSheet: View {
         QRCameraPreviewRepresentable(
             isLooking: scan.code == nil,
             requestedTorchOn: isTorchOn,
-            onCodeDetected: { read($0, from: .camera) },
+            onCodeDetected: { raw in
+                // Read already and waiting for the network, or on its way: the camera has nothing to add.
+                if scan.code == nil {
+                    take(scan.reading(raw, from: .camera, isNetworkReachable: store.isDeviceNetworkReachable), isAct: false)
+                }
+                return scan.code != nil
+            },
             onCameraUnavailable: { reason in
                 Self.logger.notice("No camera: \(reason, privacy: .public)")
                 isCameraAvailable = false
@@ -226,37 +221,42 @@ public struct RemoteControlQRScannerSheet: View {
 
     // MARK: What was read
 
+    private var noticePlace: PairingScan.NoticePlace? {
+        scan.noticePlace(hasCamera: isCameraAvailable, isLinkExpanded: isLinkExpanded)
+    }
+
     @ViewBuilder
     private var noticeRow: some View {
         if let notice = scan.notice {
-            PairingNoticeRow(
-                notice: notice,
-                lang: lang,
-                largestText: Self.largestText,
-                onRetry: {
-                    let next = scan.retrying(isNetworkReachable: store.isDeviceNetworkReachable)
-                    if next.codeToPair == nil { AntigravityHaptics.warningNotification() }
-                    take(next, from: lastSource)
-                }
-            )
+            PairingNoticeRow(notice: notice, lang: lang) {
+                take(scan.retrying(isNetworkReachable: store.isDeviceNetworkReachable), isAct: true)
+            }
         }
     }
 
-    /// true when it is one of ours: the camera can stop looking.
-    @discardableResult
-    private func read(_ raw: String, from source: Source) -> Bool {
-        take(scan.reading(raw, isNetworkReachable: store.isDeviceNetworkReachable), from: source)
+    private func editLink(_ text: String) {
+        guard text != linkDraft else { return }
+        linkDraft = text
+        scan = scan.editingLink()
     }
 
-    @discardableResult
-    private func take(_ next: PairingScan, from source: Source) -> Bool {
-        lastSource = source
+    private func connectWithLink() {
+        guard !linkDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        take(scan.reading(linkDraft, from: .link, isNetworkReachable: store.isDeviceNetworkReachable), isAct: true)
+    }
+
+    /// - Parameter isAct: somebody asked for it with Retry, a link or a picture. The camera sees things by itself.
+    private func take(_ next: PairingScan, isAct: Bool) {
+        let isNew = next != scan
         scan = next
         if let code = next.codeToPair {
             AntigravityHaptics.successNotification()
             onScannedQR(code)
+        } else if let notice = next.notice, isAct || isNew {
+            // Also when it is the same as before: without it a second try seems to do nothing.
+            AccessibilityNotification.Announcement(notice.text(lang)).post()
+            if isAct { AntigravityHaptics.errorNotification() }
         }
-        return next.code != nil
     }
 
     // MARK: Link
@@ -292,19 +292,24 @@ public struct RemoteControlQRScannerSheet: View {
                 photosPicker { PairingPhotosRowLabel(title: lang.t("Choose from Photos", "从相册选择")) }
                     .buttonStyle(.plain)
             }
+            if noticePlace == .underPhotosRow {
+                noticeRow
+                    .padding(.horizontal, PocketIonSpec.Distance.inset)
+                    .padding(.bottom, PocketIonSpacing.s12)
+            }
         }
     }
 
     private var linkInput: some View {
         VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
             HStack(spacing: PocketIonSpec.Distance.inline) {
-                TextField("https://antigravity.google.com/r/…", text: $linkDraft)
+                TextField("https://antigravity.google.com/r/…", text: Binding(get: { linkDraft }, set: editLink))
                     .pocketIonFont(.mono, maxPointSize: 15)
                     .foregroundStyle(AntigravityTheme.inkReading)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .submitLabel(.go)
-                    .onSubmit { read(linkDraft, from: .link) }
+                    .onSubmit { connectWithLink() }
                     .padding(.horizontal, PocketIonSpacing.s12)
                     .frame(minHeight: PocketIonMetrics.Button.regularHeight)
                     .background(
@@ -327,7 +332,7 @@ public struct RemoteControlQRScannerSheet: View {
                     // The clipboard is only read on a tap, never when the page opens.
                     if let pasted = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines),
                        !pasted.isEmpty {
-                        linkDraft = pasted
+                        editLink(pasted)
                     }
                 }
             }
@@ -339,11 +344,11 @@ public struct RemoteControlQRScannerSheet: View {
                 isFullWidth: true,
                 accessibilityIdentifier: "btn-qr-manual-connect"
             ) {
-                read(linkDraft, from: .link)
+                connectWithLink()
             }
             .disabled(linkDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
-            if lastSource == .link || !isCameraAvailable { noticeRow }
+            if noticePlace == .inLinkField { noticeRow }
         }
         .padding(.horizontal, PocketIonSpec.Distance.inset)
         .padding(.vertical, PocketIonSpacing.s12)
@@ -380,44 +385,18 @@ public struct RemoteControlQRScannerSheet: View {
         defer { selectedPhotoItem = nil }
         do {
             guard let data = try await item.loadTransferable(type: Data.self) else {
-                take(PairingScan(notice: .pictureUnreadable), from: .picture)
-                return
+                Self.logger.error("Photos gave no data for the picture")
+                return takePicture(codes: nil)
             }
-            let codes = await Self.codes(in: data)
-            take(scan.reading(codes: codes, isNetworkReachable: store.isDeviceNetworkReachable), from: .picture)
+            takePicture(codes: try await QRPictureReader.codes(in: data))
         } catch {
-            Self.logger.error("Picture not loaded: \(error.localizedDescription, privacy: .public)")
-            take(PairingScan(notice: .pictureUnreadable), from: .picture)
+            Self.logger.error("Picture not read: \(error.localizedDescription, privacy: .public)")
+            takePicture(codes: nil)
         }
     }
 
-    private nonisolated static func codes(in imageData: Data) async -> [String] {
-        await Task.detached(priority: .userInitiated) {
-            let found = codesWithCoreImage(imageData)
-            return found.isEmpty ? codesWithVision(imageData) : found
-        }.value
-    }
-
-    private nonisolated static func codesWithCoreImage(_ imageData: Data) -> [String] {
-        guard let image = CIImage(data: imageData, options: [.applyOrientationProperty: true]),
-              let detector = CIDetector(
-                  ofType: CIDetectorTypeQRCode,
-                  context: nil,
-                  options: [CIDetectorAccuracy: CIDetectorAccuracyHigh]
-              ) else { return [] }
-        return detector.features(in: image).compactMap { ($0 as? CIQRCodeFeature)?.messageString }
-    }
-
-    private nonisolated static func codesWithVision(_ imageData: Data) -> [String] {
-        let request = VNDetectBarcodesRequest()
-        request.symbologies = [.qr]
-        do {
-            try VNImageRequestHandler(data: imageData, options: [:]).perform([request])
-        } catch {
-            logger.error("No codes from Vision: \(error.localizedDescription, privacy: .public)")
-            return []
-        }
-        return (request.results ?? []).compactMap(\.payloadStringValue)
+    private func takePicture(codes: [String]?) {
+        take(scan.reading(codes: codes, isNetworkReachable: store.isDeviceNetworkReachable), isAct: true)
     }
 }
 

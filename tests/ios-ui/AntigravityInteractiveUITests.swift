@@ -3985,6 +3985,82 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertEqual(notice.label, "This isn’t an Antigravity code")
         XCTAssertFalse(app.buttons["btn-qr-retry"].exists)
         XCTAssertFalse(app.staticTexts["showcase-accepted-code"].exists)
+
+        // Folding the field in must not take the reason with it.
+        link.tap()
+        XCTAssertTrue(input.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(notice.exists)
+        XCTAssertGreaterThanOrEqual(notice.frame.minY, photos.frame.maxY)
+    }
+
+    func testPairingWithoutACameraShowsWhatIsWrongWithAPicture() {
+        let app = launchPairingShowcase("pair-qr-no-camera-offline")
+        let retry = app.buttons["btn-qr-retry"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 10))
+        let notice = app.descendants(matching: .any)["qr-notice"].firstMatch
+        let photos = app.buttons["btn-qr-choose-photos"]
+        XCTAssertGreaterThanOrEqual(notice.frame.minY, photos.frame.maxY, "Under the row the picture came from")
+
+        app.buttons["btn-qr-paste-link-toggle"].tap()
+        XCTAssertTrue(app.textFields["input-qr-manual-link"].waitForNonExistence(timeout: 3))
+        XCTAssertEqual(notice.label, "No internet connection")
+        XCTAssertTrue(retry.isHittable)
+        retry.tap()
+        XCTAssertTrue(retry.waitForExistence(timeout: 3), "Still no network: the code stays")
+    }
+
+    func testPairingNoticeAboutALinkOutlivesItsFieldButNotItsText() {
+        let app = launchPairingShowcase("pair-qr-offline")
+        let toggle = app.buttons["btn-qr-paste-link-toggle"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10))
+        toggle.tap()
+        let input = app.textFields["input-qr-manual-link"]
+        XCTAssertTrue(input.waitForExistence(timeout: 3))
+        input.tap()
+        input.typeText("https://antigravity.google.com/r/66666666-7777-8888-9999-000000000000\n")
+        let notice = app.descendants(matching: .any)["qr-notice"].firstMatch
+        let connect = app.buttons["btn-qr-manual-connect"]
+        XCTAssertTrue(notice.waitForExistence(timeout: 5))
+        XCTAssertGreaterThanOrEqual(notice.frame.minY, connect.frame.maxY, "At the field")
+
+        toggle.tap()
+        XCTAssertTrue(input.waitForNonExistence(timeout: 3))
+        let firstStep = app.descendants(matching: .any)["qr-step-1"].firstMatch
+        XCTAssertTrue(notice.waitForExistence(timeout: 3))
+        XCTAssertLessThanOrEqual(notice.frame.maxY, firstStep.frame.minY, "Under the camera")
+        XCTAssertTrue(app.buttons["btn-qr-retry"].exists)
+
+        toggle.tap()
+        XCTAssertTrue(input.waitForExistence(timeout: 3))
+        input.tap()
+        input.typeText("1")
+        XCTAssertTrue(notice.waitForNonExistence(timeout: 3), "Another link: Retry must not connect with the old one")
+        XCTAssertFalse(app.buttons["btn-qr-retry"].exists)
+    }
+
+    /// Passes with Reduce Motion on and off, and says the opposite in each: run it both ways.
+    func testPairingFinderLineFollowsReduceMotion() {
+        let app = launchPairingShowcase("pair-qr")
+        XCTAssertTrue(app.buttons["btn-qr-close"].waitForExistence(timeout: 10))
+        let torch = app.buttons["btn-qr-torch-toggle"]
+        // The camera's picture above its buttons. The bar with the clock is not in it.
+        let area = CGRect(x: 0, y: torch.frame.minY - 200, width: app.frame.width, height: 190)
+        Thread.sleep(forTimeInterval: 2)
+        let pictures = (0..<4).map { _ in
+            Thread.sleep(forTimeInterval: 0.4)
+            return pixels(of: app.screenshot().image, in: area)
+        }
+        let isMoving = Set(pictures).count > 1
+        XCTAssertEqual(isMoving, !UIAccessibility.isReduceMotionEnabled)
+    }
+
+    private func pixels(of image: UIImage, in area: CGRect) -> Data {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = image.scale
+        let cut = UIGraphicsImageRenderer(size: area.size, format: format).image { _ in
+            image.draw(at: CGPoint(x: -area.minX, y: -area.minY))
+        }
+        return cut.pngData() ?? Data()
     }
 
     func testPairingWithoutANetworkKeepsTheCodeAndOffersRetry() {
@@ -4019,7 +4095,8 @@ final class AntigravityInteractiveUITests: XCTestCase {
     func testWelcomeSaysWhereTheCodeIsInChinese() {
         let app = launchPairingShowcase("connect-host", language: "zh-Hans")
         XCTAssertTrue(
-            app.staticTexts["在电脑上打开 Antigravity → Settings → Environments，扫描那里的二维码。"].waitForExistence(timeout: 10)
+            app.staticTexts["在电脑上打开 Antigravity, Settings, Environments，扫描那里的二维码。"].waitForExistence(timeout: 10),
+            "VoiceOver reads the names without the arrows"
         )
     }
 

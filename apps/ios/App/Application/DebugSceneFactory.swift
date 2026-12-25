@@ -234,6 +234,7 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
     case pairQRBackOnline = "UE00F_PAIR_QR_BACK_ONLINE"
     case pairQRNoCamera = "UE00G_PAIR_QR_NO_CAMERA"
     case linkExpired = "UE00H_LINK_EXPIRED"
+    case pairQRNoCameraOffline = "UE00I_PAIR_QR_NO_CAMERA_OFFLINE"
     case globalSearch = "UE01C_GLOBAL_SEARCH"
     case conversationOverview = "UE07C_CONVERSATION_OVERVIEW"
     case modelUsage = "UE09B_MODEL_USAGE"
@@ -266,6 +267,8 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
             return .pairQRNoCamera
         case "ue00h", "link-expired":
             return .linkExpired
+        case "ue00i", "pair-qr-no-camera-offline":
+            return .pairQRNoCameraOffline
         case "ue01c", "global-search", "search":
             return .globalSearch
         case "ue07c", "conversation-overview", "overview":

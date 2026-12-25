@@ -824,7 +824,7 @@ fun RemoteControlLinkDialog(
     var linkText by rememberSaveable { mutableStateOf(initialValue) }
 
     PocketIonModalDialog(
-        title = tr("Pair via Remote Control Link", "通过远程控制链接配对"),
+        title = tr("Pair via Remote Control Link", "通过 Remote Control 链接配对"),
         onDismiss = onDismiss,
         dialogTestTag = "dialog-remote-control-link",
         icon = Icons.Rounded.QrCodeScanner,
@@ -844,16 +844,20 @@ fun RemoteControlLinkDialog(
             )
         },
         body = {
+            val whereTheLinkIs = RemoteControlPairingGuide.pasteLink(LocalAppLanguage.current)
             Text(
-                text = RemoteControlPairingGuide.pasteLink(LocalAppLanguage.current),
+                text = whereTheLinkIs,
                 style = style.typography.bodyMedium,
                 color = colors.inkSecondary,
+                modifier = Modifier.semantics {
+                    contentDescription = RemoteControlPairingGuide.spoken(whereTheLinkIs)
+                },
             )
 
             OutlinedTextField(
                 value = linkText,
                 onValueChange = { linkText = it },
-                label = { Text(tr("Remote Control URL or Pairing URI", "远程控制 URL 或配对链接")) },
+                label = { Text(tr("Link", "链接")) },
                 placeholder = { Text("https://antigravity.google.com/r/...") },
                 singleLine = true,
                 modifier = Modifier

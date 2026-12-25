@@ -20,8 +20,12 @@ public enum RemoteControlPairingGuide {
         public let text: String
         public let name: String
 
-        /// For VoiceOver: an arrow is read as "right arrow".
-        public var spoken: String { text.replacingOccurrences(of: " → ", with: ", ") }
+        public var spoken: String { RemoteControlPairingGuide.spoken(text) }
+    }
+
+    /// For VoiceOver: an arrow is read as "right arrow".
+    public static func spoken(_ text: String) -> String {
+        text.replacingOccurrences(of: " → ", with: ", ")
     }
 
     public static func welcome(_ language: AppLanguage) -> String {
@@ -69,6 +73,13 @@ public enum RemoteControlPairingGuide {
 /// What the scanner has read so far. Nothing is thrown away without a word: a code of ours is kept until there
 /// is a network, anything else says why it was not taken.
 public struct PairingScan: Equatable, Sendable {
+    public enum Source: CaseIterable, Sendable {
+        case camera
+        case picture
+        /// Typed or pasted.
+        case link
+    }
+
     public enum Notice: CaseIterable, Sendable {
         case foreignCode
         case noNetwork
@@ -85,44 +96,74 @@ public struct PairingScan: Equatable, Sendable {
         }
     }
 
-    /// One of ours. While it is kept the camera stops looking.
+    /// Where the notice stands on the page.
+    public enum NoticePlace: CaseIterable, Sendable {
+        case underCamera
+        case inLinkField
+        /// Without a camera "Choose from Photos" is a row, and this is the line below it.
+        case underPhotosRow
+    }
+
+    /// One of ours. While it is kept the camera has nothing to add.
     public let code: String?
     public let notice: Notice?
+    /// Where the code or the notice came from.
+    public let source: Source
 
-    public init(code: String? = nil, notice: Notice? = nil) {
+    public init(code: String? = nil, notice: Notice? = nil, source: Source = .camera) {
         self.code = code
         self.notice = notice
+        self.source = source
     }
 
     /// The code to connect with now. nil: go on looking, or wait for the network.
     public var codeToPair: String? { notice == nil ? code : nil }
 
-    /// From the camera, a picture or a pasted link.
-    public func reading(_ raw: String, isNetworkReachable: Bool) -> PairingScan {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return self }
-        guard Self.isAntigravityCode(trimmed) else { return PairingScan(notice: .foreignCode) }
-        return PairingScan(code: trimmed, notice: isNetworkReachable ? nil : .noNetwork)
+    /// There is a place for it whatever is folded in: a notice nobody sees is a silent failure.
+    public func noticePlace(hasCamera: Bool, isLinkExpanded: Bool) -> NoticePlace? {
+        guard notice != nil else { return nil }
+        if source == .link, isLinkExpanded { return .inLinkField }
+        return hasCamera ? .underCamera : .underPhotosRow
     }
 
-    /// From a picture with one or more codes in it: ours first.
-    public func reading(codes: [String], isNetworkReachable: Bool) -> PairingScan {
-        let found = codes.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-        guard let pick = found.first(where: Self.isAntigravityCode) ?? found.first else {
-            return PairingScan(notice: .pictureWithoutCode)
+    public func reading(_ raw: String, from source: Source, isNetworkReachable: Bool) -> PairingScan {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return self }
+        // The poster behind the computer must not take away the code that waits for the network.
+        if source == .camera, code != nil { return self }
+        guard Self.isAntigravityCode(trimmed, from: source) else {
+            return PairingScan(notice: .foreignCode, source: source)
         }
-        return reading(pick, isNetworkReachable: isNetworkReachable)
+        return PairingScan(code: trimmed, notice: isNetworkReachable ? nil : .noNetwork, source: source)
+    }
+
+    /// From a picture with one or more codes in it: ours first. nil when the picture couldn't be read.
+    public func reading(codes: [String]?, isNetworkReachable: Bool) -> PairingScan {
+        guard let codes else { return PairingScan(notice: .pictureUnreadable, source: .picture) }
+        let found = codes.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        guard let pick = found.first(where: { Self.isAntigravityCode($0, from: .picture) }) ?? found.first else {
+            return PairingScan(notice: .pictureWithoutCode, source: .picture)
+        }
+        return reading(pick, from: .picture, isNetworkReachable: isNetworkReachable)
     }
 
     /// Retry, with the code that was kept.
     public func retrying(isNetworkReachable: Bool) -> PairingScan {
         guard let code else { return self }
-        return reading(code, isNetworkReachable: isNetworkReachable)
+        return PairingScan(code: code, notice: isNetworkReachable ? nil : .noNetwork, source: source)
     }
 
-    public static func isAntigravityCode(_ raw: String) -> Bool {
+    /// The text in the link field is another one now, so Retry and the notice about the old one are gone.
+    public func editingLink() -> PairingScan {
+        source == .link ? PairingScan() : self
+    }
+
+    /// A link of ours. The bare name of a computer counts only where somebody typed it: in a QR code the same
+    /// letters are a ticket or a serial number.
+    public static func isAntigravityCode(_ raw: String, from source: Source) -> Bool {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        return RemoteHostInstance.parseRemoteControlTarget(trimmed) != nil
-            || RemoteHostInstance.isDirectLANPairingURI(trimmed)
+        if RemoteHostInstance.isDirectLANPairingURI(trimmed) { return true }
+        guard let target = RemoteHostInstance.parseRemoteControlTarget(trimmed) else { return false }
+        return source == .link || target.originalURLString != nil
     }
 }

@@ -38,6 +38,9 @@ public enum PocketIonPalette {
     public static let selectedModelCardDark = RGB(0x232427)
     public static let selectedModelCardLight = RGB(0xFFFFFF)
 
+    /// The middle of the ground behind a camera's picture, dark in both themes. It ends in `codeDark`.
+    public static let cameraGround = RGB(0x2A2C31)
+
     // MARK: Text / Ink Hierarchy (All WCAG AA >= 4.5:1)
     public static let inkDark = RGB(0xF4F5F6)       // 18:1 on #08090A
     public static let inkLight = RGB(0x0C0D10)      // 18:1 on #FFFFFF
@@ -436,6 +439,25 @@ public extension View {
         maxPointSize: CGFloat? = nil
     ) -> some View {
         modifier(PocketIonFontModifier(style: style, maxPointSize: maxPointSize))
+    }
+}
+
+private struct PocketIonLargestTextKey: EnvironmentKey {
+    static let defaultValue: CGFloat? = nil
+}
+
+public extension EnvironmentValues {
+    /// How far the text of rows, section titles and notes grows on a page that has room for it: 2 is 200 %.
+    /// nil: each of these parts stops at its own size.
+    var pocketIonLargestText: CGFloat? {
+        get { self[PocketIonLargestTextKey.self] }
+        set { self[PocketIonLargestTextKey.self] = newValue }
+    }
+}
+
+public extension PocketIonTypography.Style {
+    func largestPointSize(_ largestText: CGFloat?, otherwise ownLimit: CGFloat) -> CGFloat {
+        largestText.map { basePointSize * $0 } ?? ownLimit
     }
 }
 

@@ -87,9 +87,24 @@ class PairingScannerPicturesTest(private val look: Look) {
         PairingScannerState(
             hasCamera = false,
             isLinkExpanded = true,
-            isAboutLink = true,
             link = "https://antigravity.google.com/r/11111111",
-            scan = PairingScan(code = "pocketion://pair", notice = PairingScan.Notice.NO_NETWORK),
+            scan = PairingScan(
+                code = "pocketion://pair",
+                notice = PairingScan.Notice.NO_NETWORK,
+                source = PairingScan.Source.LINK,
+            ),
+        ),
+    )
+
+    @Test
+    fun noCameraAndThePictureHasNoCode() = capturePage(
+        "no-camera-picture",
+        PairingScannerState(
+            hasCamera = false,
+            scan = PairingScan(
+                notice = PairingScan.Notice.PICTURE_WITHOUT_CODE,
+                source = PairingScan.Source.PICTURE,
+            ),
         ),
     )
 

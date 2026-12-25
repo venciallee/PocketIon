@@ -914,6 +914,10 @@ public struct RemotePairingViewController: View {
                     title: lang.t("Not Connected", "未连接"),
                     subtitle: RemoteControlPairingGuide.fullPath
                 )
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(
+                    "\(lang.t("Not Connected", "未连接")), \(RemoteControlPairingGuide.spoken(RemoteControlPairingGuide.fullPath))"
+                )
             } else {
                 let allSortedHosts = displayedHosts
                 let selectedLocalId: String? = {
