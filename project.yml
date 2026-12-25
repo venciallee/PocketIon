@@ -279,6 +279,9 @@ targets:
       - path: tests/ios-ui
       # Shared with the app target so views and UI tests use the same identifiers.
       - path: apps/ios/SharedUI/AccessibilityIDs
+      # The sizes a page is measured against.
+      - path: specs/ue/ue-spec.json
+        buildPhase: resources
     dependencies:
       - target: PocketIon
     settings:

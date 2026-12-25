@@ -10,7 +10,7 @@ import UIKit
 /// Surfaces strictly real-protocol capabilities ("Make Things Simple and Safe"):
 /// - Floating glass top bar (`44pt` Back circle + centered `Conversation changes` + `40pt` `Go to file` glass pill)
 /// - Summary strip (`N files · +A −D · since your first message`) + `4pt` proportional emerald/coral diff ratio bar
-/// - Collapsible solid `r=18pt` file cards (first file expanded by default, others collapsed; Board 157 springs)
+/// - Collapsible solid file cards (`PocketIonRadii.card`) (first file expanded by default, others collapsed; Board 157 springs)
 ///   with MIT Material Icon Theme file capsules (`34×28pt`), stable `⋯` menu (`Open file`, `Copy path`, and
 ///   live `.gitVcs`-only `Revert file`), and `#0B0C0E`/`#F6F7F9` unified diff wells with `2pt` leading stripes
 /// - In-place `"N unchanged lines"` expansion when full file text can be fetched via `resolveEmbedResource`
@@ -464,7 +464,7 @@ public struct TurnDiffReviewViewController: View {
                             }
                             .padding(.leading, PocketIonSpacing.rowLeadingInset)
                             .padding(.trailing, PocketIonSpacing.rowTrailingInset)
-                            .frame(minHeight: 54)
+                            .frame(minHeight: PocketIonSpacing.listRowHeightSingle)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -476,9 +476,9 @@ public struct TurnDiffReviewViewController: View {
                     }
                 }
                 .background(AntigravityTheme.surfaceCard)
-                .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
                         .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
                 )
                 .padding(.horizontal, PocketIonSpacing.s14)
@@ -1102,7 +1102,7 @@ public struct TurnDiffReviewViewController: View {
         }
         .padding(.leading, PocketIonSpacing.s12)
         .padding(.trailing, PocketIonSpacing.s8)
-        .frame(minHeight: 54)
+        .frame(minHeight: PocketIonSpacing.listRowHeightSingle)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("diff-file-header-\(index)")
     }
