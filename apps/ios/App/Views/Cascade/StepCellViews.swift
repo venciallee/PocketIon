@@ -615,6 +615,7 @@ private struct AssistantMessageFooterRow: View {
     var createdAt: Date? = nil
     var isAnimatedRelativeTime: Bool = true
     var onFork: (ForkConversationTarget) -> Void = { _ in }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.appLanguage) private var lang
     @State private var didCopy: Bool = false
     @State private var showFeedbackToast: Bool = false
@@ -815,18 +816,18 @@ private struct AssistantMessageFooterRow: View {
             feedbackToastTask?.cancel()
             feedbackToastTask = nil
             if newValue != nil {
-                withAnimation(.easeOut(duration: 0.16)) {
+                withAnimation(AntigravityMotion.fade(0.16, reduceMotion: reduceMotion)) {
                     showFeedbackToast = true
                 }
                 feedbackToastTask = Task { @MainActor in
                     try? await Task.sleep(nanoseconds: 2_000_000_000)
                     guard !Task.isCancelled else { return }
-                    withAnimation(.easeIn(duration: 0.16)) {
+                    withAnimation(AntigravityMotion.fade(0.16, reduceMotion: reduceMotion)) {
                         showFeedbackToast = false
                     }
                 }
             } else {
-                withAnimation(.easeIn(duration: 0.12)) {
+                withAnimation(AntigravityMotion.fade(0.12, reduceMotion: reduceMotion)) {
                     showFeedbackToast = false
                 }
             }
@@ -910,7 +911,7 @@ public struct CollapsibleThoughtRowView: View {
                         .animation(AntigravityMotion.chevronRotate(reduceMotion: reduceMotion), value: isExpanded)
                 }
                 .padding(.leading, PocketIonSpacing.rowLeadingInset)
-                .padding(.trailing, PocketIonSpacing.s14)
+                .padding(.trailing, PocketIonSpacing.rowTrailingInset)
                 .padding(.vertical, PocketIonSpacing.s10)
                 .frame(minHeight: PocketIonSpacing.streamCardMinHeight)
                 .contentShape(Rectangle())
@@ -1141,7 +1142,7 @@ public struct SevenSegmentTaskProgressCardView: View {
         .padding(.top, PocketIonSpacing.s12)
         .padding(.bottom, PocketIonSpacing.s12)
         .padding(.leading, PocketIonSpacing.s16)
-        .padding(.trailing, PocketIonSpacing.s14)
+        .padding(.trailing, PocketIonSpacing.rowTrailingInset)
         .background(AntigravityTheme.surfaceCard)
         .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
         .overlay(
@@ -1408,7 +1409,7 @@ public enum StepsRailMetrics {
     public static let planMarkGap: CGFloat = 8
     public static let planLeadingInset: CGFloat = 3
     public static let planBottomSpacing: CGFloat = 6
-    public static let expandSpring: Animation = .spring(response: 0.32, dampingFraction: 0.90)
+    public static let expandSpring: Animation = AntigravityMotion.expandHeight()
 }
 
 public enum StepsRailMarkKind: Equatable, Sendable {
@@ -2376,7 +2377,7 @@ private struct ExecutedCommandExpandableView: View {
             )
             .padding(.leading, StepsRailMetrics.textLeadingFromGutter)
             .padding(.bottom, 8)
-            .transition(.opacity.animation(.easeOut(duration: 0.15)))
+            .transition(.opacity.animation(AntigravityMotion.fade(0.15, reduceMotion: reduceMotion)))
         }
     }
 
@@ -3216,7 +3217,7 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.leading, StepsRailMetrics.textLeadingFromGutter)
                         .padding(.bottom, 8)
-                        .transition(.opacity.animation(.easeOut(duration: 0.15)))
+                        .transition(.opacity.animation(AntigravityMotion.fade(0.15, reduceMotion: reduceMotion)))
                 }
             }
         } else if step.type == .readUrlContent || step.type == .browserSubagent {
@@ -3280,7 +3281,7 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.leading, StepsRailMetrics.textLeadingFromGutter)
                         .padding(.bottom, 8)
-                        .transition(.opacity.animation(.easeOut(duration: 0.15)))
+                        .transition(.opacity.animation(AntigravityMotion.fade(0.15, reduceMotion: reduceMotion)))
                 }
             }
         } else {
@@ -3660,7 +3661,7 @@ public struct CascadeStepCellView: View {
                                     .foregroundStyle(AntigravityTheme.inkMuted)
                             }
                             .padding(.leading, PocketIonSpacing.rowLeadingInset)
-                            .padding(.trailing, PocketIonSpacing.s14)
+                            .padding(.trailing, PocketIonSpacing.rowTrailingInset)
                             .padding(.vertical, PocketIonSpacing.s10)
                             .frame(minHeight: PocketIonSpacing.streamCardMinHeight)
                             .contentShape(Rectangle())
@@ -3911,6 +3912,7 @@ public struct CascadeStepCellView: View {
 private struct ErrorMessageStepCardView: View {
     let step: CascadeStep
     let store: AntigravitySessionStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.appLanguage) private var lang
     @State private var isCompactExpanded: Bool = false
     @State private var isDetailExpanded: Bool = false
@@ -4000,7 +4002,7 @@ private struct ErrorMessageStepCardView: View {
     private var compactRecoveredErrorBody: some View {
         VStack(alignment: .leading, spacing: 6) {
             Button {
-                withAnimation(.easeInOut(duration: 0.18)) {
+                withAnimation(AntigravityMotion.contentCrossfade(reduceMotion: reduceMotion)) {
                     isCompactExpanded.toggle()
                 }
             } label: {
@@ -4083,7 +4085,7 @@ private struct ErrorMessageStepCardView: View {
             HStack(alignment: .firstTextBaseline, spacing: PocketIonSpacing.s8) {
                 Button {
                     guard canExpand else { return }
-                    withAnimation(.easeInOut(duration: 0.18)) {
+                    withAnimation(AntigravityMotion.contentCrossfade(reduceMotion: reduceMotion)) {
                         isDetailExpanded.toggle()
                     }
                 } label: {
@@ -4170,7 +4172,7 @@ private struct ErrorMessageStepCardView: View {
     private var detailDisclosureBlock: some View {
         if let detail = detailText {
             Button {
-                withAnimation(.easeInOut(duration: 0.16)) {
+                withAnimation(AntigravityMotion.fade(0.16, reduceMotion: reduceMotion)) {
                     isDetailExpanded.toggle()
                 }
             } label: {

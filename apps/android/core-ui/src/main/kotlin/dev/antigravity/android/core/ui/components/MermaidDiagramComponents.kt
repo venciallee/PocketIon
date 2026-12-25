@@ -4,11 +4,13 @@ import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.content.MutableContextWrapper
 import android.os.Handler
 import android.os.Looper
 import android.util.Base64
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -43,6 +45,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -91,6 +95,25 @@ import org.json.JSONObject
 
 private const val MERMAID_VIRTUAL_ORIGIN = "https://antigravity.local/"
 private const val MERMAID_SCRIPT_URL = "https://antigravity.local/mermaid.min.js"
+
+/** Provided by virtualized document containers so cold Mermaid WebViews defer loads mid-fling. */
+internal val LocalMarkdownScrollingActive = compositionLocalOf<(() -> Boolean)?> { null }
+
+/** Caches the bundled 2.5 MB `assets/mermaid.min.js` bytes once per process so WebViews never re-unzip APK assets. */
+private object MermaidAssetScriptCache {
+    @Volatile
+    private var bytes: ByteArray? = null
+
+    fun readBytes(context: Context): ByteArray? {
+        bytes?.let { return it }
+        return synchronized(this) {
+            bytes?.let { return it }
+            runCatching {
+                context.applicationContext.assets.open("mermaid.min.js").use { it.readBytes() }
+            }.getOrNull()?.also { bytes = it }
+        }
+    }
+}
 
 internal data class CachedAndroidMermaidDiagram(
     val svg: String,
@@ -180,18 +203,174 @@ private class MermaidPanWebView(context: Context) : WebView(context) {
 
 private class MermaidJsBridge(
     private val mainHandler: Handler,
-    private val picture: MermaidPicture?,
-    private val onEventJson: (String) -> Unit,
+    @Volatile var picture: MermaidPicture? = null,
+    @Volatile var onEventJson: ((String) -> Unit)? = null,
+    @Volatile var activeSignature: String? = null,
 ) {
     @JavascriptInterface
     fun onEvent(json: String) {
-        mainHandler.post { onEventJson(json) }
+        val emittedForSignature = activeSignature
+        mainHandler.post {
+            if (emittedForSignature == activeSignature) {
+                onEventJson?.invoke(json)
+            }
+        }
     }
 
     /** Megabytes of text for a large diagram, so it stays off the main thread. */
     @JavascriptInterface
     fun onPicture(dataUrl: String) {
         picture?.receive(dataUrl)
+    }
+}
+
+/**
+ * Bounded warm `WebView` pool for inline Mermaid cards so `LazyColumn` scroll recycling reuses
+ * already-initialized WebViews (and warm DOM surfaces matching the same diagram signature)
+ * instead of cold-creating and destroying Chromium WebViews on every scroll pass.
+ */
+@SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
+private object AndroidMermaidWebViewPool {
+    private const val MAX_IDLE = 4
+
+    class PooledWebView(
+        val contextWrapper: MutableContextWrapper,
+        val webView: MermaidPanWebView,
+        val bridge: MermaidJsBridge,
+        var lastSignature: String? = null,
+    )
+
+    private val idlePool = ArrayDeque<PooledWebView>()
+
+    @Synchronized
+    fun hasIdleEntry(): Boolean = idlePool.isNotEmpty()
+
+    @Synchronized
+    fun acquire(
+        context: Context,
+        preferredSignature: String,
+    ): Pair<PooledWebView, Boolean> {
+        val matchIdx = idlePool.indexOfLast { it.lastSignature == preferredSignature }
+        val entry: PooledWebView
+        val matchedWarm: Boolean
+        if (matchIdx >= 0) {
+            entry = idlePool.removeAt(matchIdx)
+            matchedWarm = true
+        } else if (idlePool.isNotEmpty()) {
+            entry = idlePool.removeFirst()
+            matchedWarm = false
+        } else {
+            entry = createEntry(context)
+            matchedWarm = false
+        }
+        entry.contextWrapper.baseContext = context
+        (entry.webView.parent as? ViewGroup)?.removeView(entry.webView)
+        return entry to matchedWarm
+    }
+
+    @Synchronized
+    fun release(entry: PooledWebView, loadedSignature: String?) {
+        entry.bridge.onEventJson = null
+        entry.bridge.picture = null
+        entry.bridge.activeSignature = null
+        entry.webView.alpha = 1f
+        entry.webView.setOnLongClickListener(null)
+        (entry.webView.parent as? ViewGroup)?.removeView(entry.webView)
+        entry.contextWrapper.baseContext = entry.contextWrapper.applicationContext
+        entry.lastSignature = loadedSignature
+        if (idlePool.size >= MAX_IDLE) {
+            val evicted = idlePool.removeFirst()
+            destroyEntry(evicted)
+        }
+        idlePool.addLast(entry)
+    }
+
+    @Synchronized
+    fun drainAll() {
+        while (idlePool.isNotEmpty()) {
+            destroyEntry(idlePool.removeFirst())
+        }
+    }
+
+    private fun destroyEntry(entry: PooledWebView) {
+        runCatching {
+            entry.bridge.onEventJson = null
+            entry.bridge.picture = null
+            entry.webView.removeJavascriptInterface("AntigravityMermaidBridge")
+            entry.webView.stopLoading()
+            entry.webView.loadUrl("about:blank")
+            entry.webView.destroy()
+        }
+    }
+
+    private fun createEntry(context: Context): PooledWebView {
+        val wrapper = MutableContextWrapper(context.applicationContext)
+        val bridge = MermaidJsBridge(Handler(Looper.getMainLooper()))
+        val webView = MermaidPanWebView(wrapper).apply {
+            overScrollMode = View.OVER_SCROLL_NEVER
+            isHorizontalScrollBarEnabled = true
+            settings.apply {
+                javaScriptEnabled = true
+                domStorageEnabled = false
+                allowFileAccess = false
+                allowContentAccess = false
+                @Suppress("DEPRECATION")
+                allowFileAccessFromFileURLs = false
+                @Suppress("DEPRECATION")
+                allowUniversalAccessFromFileURLs = false
+                setSupportZoom(false)
+                builtInZoomControls = false
+                displayZoomControls = false
+                useWideViewPort = true
+                loadWithOverviewMode = false
+                mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            }
+            addJavascriptInterface(bridge, "AntigravityMermaidBridge")
+            webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                    val url = request?.url?.toString() ?: return true
+                    return url != "about:blank" && !url.startsWith(MERMAID_VIRTUAL_ORIGIN)
+                }
+
+                override fun shouldInterceptRequest(
+                    view: WebView?,
+                    request: WebResourceRequest?,
+                ): WebResourceResponse? {
+                    val url = request?.url?.toString() ?: return null
+                    if (url == MERMAID_SCRIPT_URL) {
+                        val bytes = MermaidAssetScriptCache.readBytes(wrapper)
+                        return if (bytes != null) {
+                            WebResourceResponse(
+                                "application/javascript",
+                                "UTF-8",
+                                ByteArrayInputStream(bytes),
+                            )
+                        } else {
+                            WebResourceResponse(
+                                "text/plain",
+                                "UTF-8",
+                                404,
+                                "Not Found",
+                                emptyMap(),
+                                ByteArrayInputStream(ByteArray(0)),
+                            )
+                        }
+                    }
+                    if (url.startsWith(MERMAID_VIRTUAL_ORIGIN) || url == "about:blank" || url.startsWith("data:")) {
+                        return null
+                    }
+                    return WebResourceResponse(
+                        "text/plain",
+                        "UTF-8",
+                        403,
+                        "Forbidden",
+                        emptyMap(),
+                        ByteArrayInputStream(ByteArray(0)),
+                    )
+                }
+            }
+        }
+        return PooledWebView(contextWrapper = wrapper, webView = webView, bridge = bridge)
     }
 }
 
@@ -330,6 +509,7 @@ private fun MermaidInteractiveWebView(
     modifier: Modifier = Modifier,
 ) {
     val isInspection = LocalInspectionMode.current
+    val isScrollingActive = LocalMarkdownScrollingActive.current
     val canvasArgb = if (transparentBackground) android.graphics.Color.TRANSPARENT else canvasColor.toArgb()
     val signature = remember(source, isDarkMode, mode) {
         "$mode|$isDarkMode|${source.length}|${source.hashCode()}"
@@ -340,12 +520,16 @@ private fun MermaidInteractiveWebView(
         return
     }
 
-    var webViewRef by remember { mutableStateOf<MermaidPanWebView?>(null) }
+    val isFullscreen = mode == MermaidRenderMode.FULLSCREEN_INTERACTIVE
+    var pooledRef by remember { mutableStateOf<AndroidMermaidWebViewPool.PooledWebView?>(null) }
     var lastLoadedSignature by remember { mutableStateOf("") }
     var lastZoomCommandId by remember { mutableLongStateOf(-1L) }
     var canScrollXState by remember { mutableStateOf(cachedDiagram?.canScrollX ?: false) }
+    var readyToLoadCold by remember(signature) {
+        mutableStateOf(isFullscreen || cachedDiagram != null || isScrollingActive?.invoke() != true)
+    }
 
-    val mainHandler = remember { Handler(Looper.getMainLooper()) }
+    val latestSignature = remember { mutableStateOf(signature) }.apply { value = signature }
     val latestOnReady = remember { mutableStateOf(onReady) }.apply { value = onReady }
     val latestOnScrollEdge = remember { mutableStateOf(onScrollEdgeChange) }.apply { value = onScrollEdgeChange }
     val latestOnZoom = remember { mutableStateOf(onZoomChange) }.apply { value = onZoomChange }
@@ -353,28 +537,116 @@ private fun MermaidInteractiveWebView(
     val latestOnHold = remember { mutableStateOf(onHold) }.apply { value = onHold }
     val latestOnError = remember { mutableStateOf(onError) }.apply { value = onError }
 
+    LaunchedEffect(signature, readyToLoadCold) {
+        if (readyToLoadCold) return@LaunchedEffect
+        repeat(8) {
+            delay(90L)
+            if (isScrollingActive?.invoke() != true) {
+                readyToLoadCold = true
+                return@LaunchedEffect
+            }
+        }
+        readyToLoadCold = true
+    }
+
     DisposableEffect(Unit) {
         onDispose {
             picture?.webView = null
             picture?.receive("")
-            runCatching {
-                webViewRef?.removeJavascriptInterface("AntigravityMermaidBridge")
-                webViewRef?.stopLoading()
-                webViewRef?.loadUrl("about:blank")
-                webViewRef?.destroy()
+            val entry = pooledRef
+            pooledRef = null
+            if (entry != null) {
+                if (isFullscreen) {
+                    runCatching {
+                        entry.bridge.onEventJson = null
+                        entry.bridge.picture = null
+                        entry.webView.removeJavascriptInterface("AntigravityMermaidBridge")
+                        entry.webView.stopLoading()
+                        entry.webView.loadUrl("about:blank")
+                        entry.webView.destroy()
+                    }
+                } else {
+                    AndroidMermaidWebViewPool.release(
+                        entry = entry,
+                        loadedSignature = lastLoadedSignature.takeIf { it.isNotEmpty() },
+                    )
+                }
             }
-            webViewRef = null
         }
     }
-
-    val isFullscreen = mode == MermaidRenderMode.FULLSCREEN_INTERACTIVE
 
     AndroidView(
         modifier = modifier,
         factory = { ctx ->
-            MermaidPanWebView(ctx).apply {
+            val (entry, matchedWarm) = if (isFullscreen) {
+                // Fullscreen WebView gets an unpooled instance with isolated lifecycle and PNG capture.
+                val fresh = AndroidMermaidWebViewPool.acquire(ctx, "__fullscreen_fresh__").first
+                fresh to false
+            } else {
+                AndroidMermaidWebViewPool.acquire(ctx, signature)
+            }
+            entry.bridge.picture = picture
+            entry.bridge.activeSignature = signature
+            entry.bridge.onEventJson = handler@{ rawJson ->
+                if (entry.bridge.activeSignature != latestSignature.value) return@handler
+                runCatching {
+                    val obj = JSONObject(rawJson)
+                    when (obj.optString("type")) {
+                        "ready" -> {
+                            entry.webView.alpha = 1f
+                            val natW = obj.optDouble("naturalWidth", 0.0)
+                            val natH = obj.optDouble("naturalHeight", 0.0)
+                            val containerH = obj.optDouble("containerHeight", 240.0)
+                                .roundToInt()
+                                .coerceIn(148, 340)
+                            val canScrollX = obj.optBoolean("canScrollX", false)
+                            val atRightEdge = obj.optBoolean("atRightEdge", !canScrollX)
+                            val svg = obj.optString("svg", "")
+                            if (obj.has("zoom")) {
+                                latestOnZoom.value(obj.optDouble("zoom", 1.0))
+                            }
+                            canScrollXState = canScrollX
+                            entry.webView.horizontalPanEnabled = canScrollX
+                            latestOnReady.value(
+                                CachedAndroidMermaidDiagram(
+                                    svg = svg,
+                                    naturalWidth = natW,
+                                    naturalHeight = natH,
+                                    containerHeightDp = containerH,
+                                    canScrollX = canScrollX,
+                                ),
+                            )
+                            latestOnScrollEdge.value(canScrollX, atRightEdge)
+                        }
+                        "scroll" -> {
+                            val canScrollX = obj.optBoolean("canScrollX", false)
+                            val atRightEdge = obj.optBoolean("atRightEdge", !canScrollX)
+                            canScrollXState = canScrollX
+                            entry.webView.horizontalPanEnabled = canScrollX
+                            latestOnScrollEdge.value(canScrollX, atRightEdge)
+                        }
+                        "zoom" -> {
+                            latestOnZoom.value(obj.optDouble("zoom", 1.0))
+                        }
+                        "requestFullscreen" -> {
+                            latestOnFullscreen.value()
+                        }
+                        "error" -> {
+                            entry.webView.alpha = 1f
+                            latestOnError.value(obj.optString("message", "Mermaid render failed"))
+                        }
+                    }
+                }
+            }
+            if (matchedWarm) {
+                lastLoadedSignature = signature
+                readyToLoadCold = true
+                entry.webView.alpha = 1f
+            } else if (!isFullscreen && cachedDiagram == null) {
+                entry.webView.alpha = 0f
+            }
+            entry.webView.apply {
                 setBackgroundColor(canvasArgb)
-                overScrollMode = View.OVER_SCROLL_NEVER
                 fullscreenMode = isFullscreen
                 horizontalPanEnabled = canScrollXState
                 isVerticalScrollBarEnabled = isFullscreen
@@ -385,115 +657,10 @@ private fun MermaidInteractiveWebView(
                         latestOnHold.value?.invoke()
                         latestOnHold.value != null
                     }
+                } else {
+                    setOnLongClickListener(null)
                 }
-                settings.apply {
-                    javaScriptEnabled = true
-                    domStorageEnabled = false
-                    allowFileAccess = false
-                    allowContentAccess = false
-                    @Suppress("DEPRECATION")
-                    allowFileAccessFromFileURLs = false
-                    @Suppress("DEPRECATION")
-                    allowUniversalAccessFromFileURLs = false
-                    setSupportZoom(false)
-                    builtInZoomControls = false
-                    displayZoomControls = false
-                    useWideViewPort = true
-                    loadWithOverviewMode = false
-                    mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                }
-                val bridge = MermaidJsBridge(mainHandler, picture) { rawJson ->
-                    runCatching {
-                        val obj = JSONObject(rawJson)
-                        when (obj.optString("type")) {
-                            "ready" -> {
-                                val natW = obj.optDouble("naturalWidth", 0.0)
-                                val natH = obj.optDouble("naturalHeight", 0.0)
-                                val containerH = obj.optDouble("containerHeight", 240.0)
-                                    .roundToInt()
-                                    .coerceIn(148, 340)
-                                val canScrollX = obj.optBoolean("canScrollX", false)
-                                val atRightEdge = obj.optBoolean("atRightEdge", !canScrollX)
-                                val svg = obj.optString("svg", "")
-                                if (obj.has("zoom")) {
-                                    latestOnZoom.value(obj.optDouble("zoom", 1.0))
-                                }
-                                canScrollXState = canScrollX
-                                horizontalPanEnabled = canScrollX
-                                latestOnReady.value(
-                                    CachedAndroidMermaidDiagram(
-                                        svg = svg,
-                                        naturalWidth = natW,
-                                        naturalHeight = natH,
-                                        containerHeightDp = containerH,
-                                        canScrollX = canScrollX,
-                                    ),
-                                )
-                                latestOnScrollEdge.value(canScrollX, atRightEdge)
-                            }
-                            "scroll" -> {
-                                val canScrollX = obj.optBoolean("canScrollX", false)
-                                val atRightEdge = obj.optBoolean("atRightEdge", !canScrollX)
-                                canScrollXState = canScrollX
-                                horizontalPanEnabled = canScrollX
-                                latestOnScrollEdge.value(canScrollX, atRightEdge)
-                            }
-                            "zoom" -> {
-                                latestOnZoom.value(obj.optDouble("zoom", 1.0))
-                            }
-                            "requestFullscreen" -> {
-                                latestOnFullscreen.value()
-                            }
-                            "error" -> {
-                                latestOnError.value(obj.optString("message", "Mermaid render failed"))
-                            }
-                        }
-                    }
-                }
-                addJavascriptInterface(bridge, "AntigravityMermaidBridge")
-                webViewClient = object : WebViewClient() {
-                    override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                        val url = request?.url?.toString() ?: return true
-                        return url != "about:blank" && !url.startsWith(MERMAID_VIRTUAL_ORIGIN)
-                    }
-
-                    override fun shouldInterceptRequest(
-                        view: WebView?,
-                        request: WebResourceRequest?,
-                    ): WebResourceResponse? {
-                        val url = request?.url?.toString() ?: return null
-                        if (url == MERMAID_SCRIPT_URL) {
-                            return runCatching {
-                                WebResourceResponse(
-                                    "application/javascript",
-                                    "UTF-8",
-                                    ctx.assets.open("mermaid.min.js"),
-                                )
-                            }.getOrElse {
-                                WebResourceResponse(
-                                    "text/plain",
-                                    "UTF-8",
-                                    404,
-                                    "Not Found",
-                                    emptyMap(),
-                                    ByteArrayInputStream(ByteArray(0)),
-                                )
-                            }
-                        }
-                        if (url.startsWith(MERMAID_VIRTUAL_ORIGIN) || url == "about:blank" || url.startsWith("data:")) {
-                            return null
-                        }
-                        return WebResourceResponse(
-                            "text/plain",
-                            "UTF-8",
-                            403,
-                            "Forbidden",
-                            emptyMap(),
-                            ByteArrayInputStream(ByteArray(0)),
-                        )
-                    }
-                }
-                webViewRef = this
+                pooledRef = entry
                 picture?.webView = this
             }
         },
@@ -501,9 +668,17 @@ private fun MermaidInteractiveWebView(
             wv.setBackgroundColor(canvasArgb)
             wv.fullscreenMode = isFullscreen
             wv.horizontalPanEnabled = canScrollXState
-            if (lastLoadedSignature != signature) {
+            pooledRef?.bridge?.activeSignature = signature
+            if (lastLoadedSignature != signature && cachedDiagram == null && !isFullscreen) {
+                wv.alpha = 0f
+            }
+            if (lastLoadedSignature != signature && (readyToLoadCold || cachedDiagram != null)) {
                 lastLoadedSignature = signature
                 val cached = cachedDiagram
+                if (cached != null || isFullscreen) {
+                    wv.alpha = 1f
+                }
+                wv.stopLoading()
                 val html = MermaidDocumentBuilder.buildHtmlDocument(
                     source = source,
                     isDarkMode = isDarkMode,
@@ -527,6 +702,13 @@ private fun MermaidInteractiveWebView(
             }
         },
     )
+}
+
+internal suspend fun prewarmMermaidRuntimeAssets(context: Context) {
+    val appContext = context.applicationContext
+    withContext(Dispatchers.IO) {
+        MermaidAssetScriptCache.readBytes(appContext)
+    }
 }
 
 private val DIAGRAM_EDGE_FADE = 34.dp
@@ -566,36 +748,59 @@ internal fun MermaidDiagramCard(
         return
     }
 
+    val isScrollingActive = LocalMarkdownScrollingActive.current
+    var allowColdMount by remember(source, isDarkMode) {
+        mutableStateOf(
+            cachedInitial != null ||
+                isScrollingActive?.invoke() != true ||
+                AndroidMermaidWebViewPool.hasIdleEntry(),
+        )
+    }
+
+    LaunchedEffect(source, isDarkMode, allowColdMount) {
+        if (allowColdMount) return@LaunchedEffect
+        repeat(8) {
+            delay(90L)
+            if (isScrollingActive?.invoke() != true || AndroidMermaidWebViewPool.hasIdleEntry()) {
+                allowColdMount = true
+                return@LaunchedEffect
+            }
+        }
+        allowColdMount = true
+    }
+
     val height = diagramHeightDp.coerceIn(148, 340).dp
     val shown = diagram
     ReplySurface(modifier = modifier.testTag("mermaid-diagram-card")) {
-        MermaidInteractiveWebView(
-            source = source,
-            isDarkMode = isDarkMode,
-            canvasColor = colors.surfaceReply,
-            mode = MermaidRenderMode.INLINE_READABLE_PAN,
-            cachedDiagram = shown,
-            onReady = { rendered ->
-                if (rendered.svg.isNotEmpty()) {
-                    RenderedMermaidSvgCache.put(source, isDarkMode, rendered)
-                }
-                diagram = rendered
-                if (abs(diagramHeightDp - rendered.containerHeightDp) > 2) {
-                    diagramHeightDp = rendered.containerHeightDp
-                }
-                hasMoreAtRight = rendered.canScrollX
-            },
-            onScrollEdgeChange = { canScroll, isAtRightEdge -> hasMoreAtRight = canScroll && !isAtRightEdge },
-            onRequestFullscreen = {
-                startsWithSource = false
-                showsFullScreen = true
-            },
-            onHold = { showsMenu = true },
-            onError = { didFail = true },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(height),
-        )
+        if (allowColdMount || shown != null) {
+            MermaidInteractiveWebView(
+                source = source,
+                isDarkMode = isDarkMode,
+                canvasColor = colors.surfaceReply,
+                mode = MermaidRenderMode.INLINE_READABLE_PAN,
+                cachedDiagram = shown,
+                onReady = { rendered ->
+                    if (rendered.svg.isNotEmpty()) {
+                        RenderedMermaidSvgCache.put(source, isDarkMode, rendered)
+                    }
+                    diagram = rendered
+                    if (abs(diagramHeightDp - rendered.containerHeightDp) > 2) {
+                        diagramHeightDp = rendered.containerHeightDp
+                    }
+                    hasMoreAtRight = rendered.canScrollX
+                },
+                onScrollEdgeChange = { canScroll, isAtRightEdge -> hasMoreAtRight = canScroll && !isAtRightEdge },
+                onRequestFullscreen = {
+                    startsWithSource = false
+                    showsFullScreen = true
+                },
+                onHold = { showsMenu = true },
+                onError = { didFail = true },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(height),
+            )
+        }
         if (shown == null) {
             ReplyLoading(name = tr("Diagram", "图表"), height = height)
         } else {

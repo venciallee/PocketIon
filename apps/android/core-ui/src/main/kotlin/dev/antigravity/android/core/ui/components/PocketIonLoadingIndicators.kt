@@ -57,8 +57,8 @@ import kotlin.math.tan
 /**
  * Unified PocketIon v2 Brand Ring Spinner (Board 002 & Board 154):
  * - Rotating open ring (`1000ms` linear) with breathing arc length (`5/60 → 24/60 → 5/60` over `1400ms`)
- * - Built-in anti-flash guard when [respectShowDelay] is true: waits `300ms` ([AntigravityMotion.Loading.SHOW_DELAY_MS])
- *   before fading in (`150ms`), and holds visible for at least `500ms` ([AntigravityMotion.Loading.MIN_VISIBLE_MS])
+ * - Built-in anti-flash guard when [respectShowDelay] is true: waits [AntigravityMotion.Loading.SHOW_DELAY_MS]
+ *   before fading in (`150ms`), and holds visible for at least [AntigravityMotion.Loading.MIN_VISIBLE_MS]
  * - Under `LocalReducedMotion`, stops rotating and gently pulses opacity.
  */
 @Composable
@@ -298,7 +298,7 @@ fun PocketIonSkeletonListCard(
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(style.radii.segmentedRow),
+        shape = RoundedCornerShape(style.radii.card),
         color = colors.surfaceElevated,
         border = BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
     ) {
@@ -524,7 +524,7 @@ fun PocketIonStreamingCaret(
 
 /**
  * Centered full-width Empty / Auth-Rejected (401/403) / Error State Card (Board 116):
- * - Solid elevated card (`16dp` corners, `1dp` hairline rim)
+ * - Solid elevated card (`radii.card` corners, `1dp` hairline rim)
  * - Centered `40×40dp r12` tinted [PocketIonLeadingIconBox]
  * - Centered semibold title + secondary description + optional monochrome primary CTA pill.
  */
@@ -545,7 +545,7 @@ fun PocketIonStateCard(
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(style.radii.segmentedRow),
+        shape = RoundedCornerShape(style.radii.card),
         color = colors.surfaceElevated,
         border = BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
     ) {

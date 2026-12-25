@@ -507,7 +507,7 @@ fun AddContextSheetScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(spacing.s16),
+                verticalArrangement = Arrangement.spacedBy(spacing.sectionGap),
             ) {
                 // What is on this phone
                 Row(

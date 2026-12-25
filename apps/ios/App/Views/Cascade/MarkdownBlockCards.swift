@@ -87,7 +87,7 @@ internal struct MarkdownPictureLayout: Layout {
     }
 }
 
-internal struct MarkdownPicture: Equatable {
+internal struct MarkdownPicture: Equatable, Sendable {
     let alt: String
     let src: String
     let title: String?
@@ -754,6 +754,7 @@ internal struct MarkdownCodeBlockCardView: View {
 
     @Environment(\.appLanguage) private var lang
     @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.antigravityInlineTextSelectionEnabled) private var inlineTextSelectionEnabled
     @State private var wrapsLines = false
     @State private var width: CGFloat = 0
 
@@ -807,12 +808,7 @@ internal struct MarkdownCodeBlockCardView: View {
             .padding(.bottom, max(0, 14 - metrics.halfLeading))
         }
         .markdownSurface()
-        .onGeometryChange(for: CGFloat.self) { proxy in
-            floor(proxy.size.width)
-        } action: { newWidth in
-            // Only a change's tint needs it.
-            if isDiff { width = newWidth }
-        }
+        .modifier(ConditionalDiffWidthReader(isEnabled: isDiff, width: $width))
     }
 
     @ViewBuilder
@@ -821,9 +817,7 @@ internal struct MarkdownCodeBlockCardView: View {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(diff.parts.indices, id: \.self) { index in
                     let part = diff.parts[index]
-                    Text(part.text)
-                        .lineSpacing(metrics.lineSpacing)
-                        .textSelection(.enabled)
+                    selectableText(Text(part.text).lineSpacing(metrics.lineSpacing))
                         .padding(.vertical, metrics.halfLeading)
                         .padding(.horizontal, 16)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -842,19 +836,46 @@ internal struct MarkdownCodeBlockCardView: View {
             )
             VStack(alignment: .leading, spacing: metrics.lineSpacing) {
                 ForEach(chunks.indices, id: \.self) { index in
-                    Text(
-                        MarkdownSyntaxHighlighter.highlight(
-                            code: chunks[index],
-                            language: normalizedLanguage,
-                            pointSize: metrics.pointSize
+                    selectableText(
+                        Text(
+                            MarkdownSyntaxHighlighter.highlight(
+                                code: chunks[index],
+                                language: normalizedLanguage,
+                                pointSize: metrics.pointSize
+                            )
                         )
+                        .lineSpacing(metrics.lineSpacing)
                     )
-                    .lineSpacing(metrics.lineSpacing)
-                    .textSelection(.enabled)
                 }
             }
             .padding(.vertical, metrics.halfLeading)
             .padding(.horizontal, 16)
+        }
+    }
+
+    @ViewBuilder
+    private func selectableText<V: View>(_ view: V) -> some View {
+        if inlineTextSelectionEnabled {
+            view.textSelection(.enabled)
+        } else {
+            view
+        }
+    }
+}
+
+private struct ConditionalDiffWidthReader: ViewModifier {
+    let isEnabled: Bool
+    @Binding var width: CGFloat
+
+    func body(content: Content) -> some View {
+        if isEnabled {
+            content.onGeometryChange(for: CGFloat.self) { proxy in
+                floor(proxy.size.width)
+            } action: { newWidth in
+                width = newWidth
+            }
+        } else {
+            content
         }
     }
 }

@@ -143,15 +143,7 @@ public struct LongTextCardView: View, Equatable {
         .accessibilityHint(lang.t("Opens the text", "打开文本"))
         .accessibilityIdentifier("card-long-text-\(sourceId)")
 
-        #if os(iOS)
-        if #available(iOS 18.0, *), let ns = longTextNamespace {
-            button.matchedTransitionSource(id: sourceId, in: ns)
-        } else {
-            button
-        }
-        #else
-        button
-        #endif
+        button.pocketIonZoomTransitionSource(id: sourceId, in: longTextNamespace)
     }
 
     private var cardSurface: some View {
@@ -458,30 +450,14 @@ internal struct LongTextZoomDestinationView: View {
     let onClose: () -> Void
     var onEdit: (() -> Void)? = nil
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isReducedMotionVisible: Bool = false
-
     var body: some View {
-        let content = LongTextViewerView(
+        LongTextViewerView(
             card: presentation.card,
             store: store,
             onClose: onClose,
             onEdit: onEdit
         )
-
-        if #available(iOS 18.0, *), !reduceMotion {
-            content
-                .navigationTransition(.zoom(sourceID: presentation.sourceId, in: namespace))
-        } else {
-            content
-                .opacity(reduceMotion ? (isReducedMotionVisible ? 1 : 0) : 1)
-                .onAppear {
-                    guard reduceMotion else { return }
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        isReducedMotionVisible = true
-                    }
-                }
-        }
+        .pocketIonZoomTransitionDestination(sourceID: presentation.sourceId, in: namespace)
     }
 }
 #endif

@@ -151,7 +151,7 @@ internal fun AutomationFormSheet(
                 .weight(1f)
                 .verticalScroll(rememberScrollState())
                 .padding(start = spacing.s16, end = spacing.s16, top = spacing.s12, bottom = spacing.s24),
-            verticalArrangement = Arrangement.spacedBy(spacing.s20),
+            verticalArrangement = Arrangement.spacedBy(spacing.sectionGap),
             content = content,
         )
     }

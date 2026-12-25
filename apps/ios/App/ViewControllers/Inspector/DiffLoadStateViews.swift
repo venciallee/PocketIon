@@ -77,7 +77,7 @@ private struct DiffRatioBarLayout: Layout {
 
 // MARK: - 1. Loading Card & Code Skeleton Rows (Board 109 & Board 154 — Zero GeometryReader)
 
-/// Board 109 **LOADING** card: solid `r=18pt` card with brand open-ring spinner + `"Loading changed files…"`
+/// Board 109 **LOADING** card: solid card (`PocketIonRadii.card`) with brand open-ring spinner + `"Loading changed files…"`
 /// header and shimmering file-card placeholder rows (Board 154, zero `GeometryReader`).
 struct DiffLoadingCard: View {
     let lang: AppLanguage
@@ -149,7 +149,7 @@ struct DiffSkeletonRows: View {
 
 // MARK: - 2. Syncing Card (Board 109 — SYNCING)
 
-/// Solid `r=18pt` card shown while fresher changes sync behind visible content (`PocketIonRingSpinner`).
+/// Solid card shown while fresher changes sync behind visible content (`PocketIonRingSpinner`).
 struct DiffSyncStrip: View {
     let lang: AppLanguage
 
@@ -177,7 +177,7 @@ struct DiffSyncStrip: View {
 
 // MARK: - 3. Failure State Card (Board 109 — ERROR 401/403 & OTHER)
 
-/// Solid `r=18pt` failure state card with Coral `34×28pt` capsule badge (`lock.fill` for 401/403)
+/// Solid failure state card with Coral `34×28pt` capsule badge (`lock.fill` for 401/403)
 /// and monochrome `.prominent` Retry CTA with refresh glyph.
 struct DiffLoadFailureView: View {
     let failure: DiffLoadFailure
@@ -299,7 +299,7 @@ struct DiffRefreshFailedBanner: View {
 
 // MARK: - 5. Empty State Card (Board 109 — EMPTY)
 
-/// Board 109 **EMPTY** state card (`34×28pt` neutral doc capsule badge inside solid `r=18pt` card).
+/// Board 109 **EMPTY** state card (`34×28pt` neutral doc capsule badge inside a solid card).
 struct DiffEmptyStateCard: View {
     let lang: AppLanguage
 

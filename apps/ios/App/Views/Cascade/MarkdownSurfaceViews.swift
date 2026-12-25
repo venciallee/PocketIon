@@ -305,7 +305,7 @@ internal enum MarkdownHostNotice {
     }
 }
 
-// MARK: - Full screen
+// MARK: - Share sheet
 
 /// The system share sheet.
 internal struct MarkdownShareSheet: UIViewControllerRepresentable {

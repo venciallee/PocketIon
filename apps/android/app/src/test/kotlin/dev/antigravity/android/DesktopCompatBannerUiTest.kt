@@ -82,7 +82,7 @@ class DesktopCompatBannerUiTest {
 
     @Test
     fun `a newer computer offers the update of PocketIon`() {
-        show(DesktopCompatibilityAction.RecommendMobileUpgrade("9.0.0", maxVerifiedVersion = "2.40.0", triggerError = null))
+        show(DesktopCompatibilityAction.RecommendMobileUpgrade("9.0.0", latestAppVersion = "0.2.0", triggerError = "501"))
         assertOneButton("Update PocketIon")
         assertEquals(1, guides)
     }

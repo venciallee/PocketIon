@@ -837,7 +837,7 @@ internal fun ReplyTableFullScreen(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(top = innerPadding.calculateTopPadding() + 12.dp),
+                .padding(top = innerPadding.calculateTopPadding() + LocalPocketIonStyle.current.spacing.s12),
         ) {
             WideTable(model, maxWidth, onLinkClick)
         }

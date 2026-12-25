@@ -10,6 +10,65 @@ import WebKit
 import UIKit
 #endif
 
+// MARK: - Unified Full-Screen Zoom Transition
+
+private struct PocketIonZoomDestinationModifier<SourceID: Hashable>: ViewModifier {
+    let sourceID: SourceID
+    let namespace: Namespace.ID
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isReducedMotionVisible: Bool = false
+
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        if #available(iOS 18.0, *), !reduceMotion {
+            content
+                .navigationTransition(.zoom(sourceID: sourceID, in: namespace))
+        } else {
+            content
+                .opacity(reduceMotion ? (isReducedMotionVisible ? 1 : 0) : 1)
+                .onAppear {
+                    guard reduceMotion else { return }
+                    withAnimation(.easeInOut(duration: PocketIonMotionSpec.reduceMotionCrossfadeDuration)) {
+                        isReducedMotionVisible = true
+                    }
+                }
+        }
+        #else
+        content
+        #endif
+    }
+}
+
+public extension View {
+    /// Marks an inline card or attachment chip as the source of an iOS 18+ interactive
+    /// `.navigationTransition(.zoom)` full-screen preview.
+    @ViewBuilder
+    func pocketIonZoomTransitionSource<ID: Hashable>(
+        id: ID,
+        in namespace: Namespace.ID?
+    ) -> some View {
+        #if os(iOS)
+        if #available(iOS 18.0, *), let namespace {
+            self.matchedTransitionSource(id: id, in: namespace)
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
+    }
+
+    /// Applies the shared iOS 18+ interactive zoom-out shrink transition on a full-screen viewer,
+    /// falling back to the standard 200 ms fade when Reduce Motion is enabled.
+    func pocketIonZoomTransitionDestination<ID: Hashable>(
+        sourceID: ID,
+        in namespace: Namespace.ID
+    ) -> some View {
+        modifier(PocketIonZoomDestinationModifier(sourceID: sourceID, namespace: namespace))
+    }
+}
+
 /// Native v2 Artifact Viewer (`105_iOS_Artifact_查看器`):
 /// - `PocketIonFullScreenFrame`: Close or Back, the title over the name of the conversation, Share
 /// - `vN · time ago` metadata header + generous `20pt` reading margins for Markdown documents
@@ -193,18 +252,21 @@ public struct RichArtifactViewerSheet: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
-                        Text(metadataLine(for: art))
-                            .pocketIonFont(.caption1, maxPointSize: 15)
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-
-                        AntigravityMarkdownView(markdown: effectiveContent, variant: .assistant)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .padding(.horizontal, PocketIonSpacing.s20)
-                    .padding(.top, PocketIonSpacing.s8)
-                    .padding(.bottom, PocketIonSpacing.s16)
+                let meta = metadataLine(for: art)
+                // The frame already keeps the bar and the buttons clear.
+                AntigravityMarkdownDocumentView(
+                    markdown: effectiveContent,
+                    variant: .assistant,
+                    store: store,
+                    horizontalPadding: PocketIonSpacing.s20,
+                    topInset: PocketIonSpacing.s8,
+                    bottomInset: PocketIonSpacing.s16,
+                    headerFooterFingerprint: meta.hashValue
+                ) {
+                    Text(meta)
+                        .pocketIonFont(.caption1, maxPointSize: 15)
+                        .foregroundStyle(AntigravityTheme.inkSecondary)
+                        .padding(.bottom, PocketIonSpacing.s8)
                 }
             }
         }

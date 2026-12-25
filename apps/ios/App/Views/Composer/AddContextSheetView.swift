@@ -177,10 +177,10 @@ public struct AddContextSheetView: View {
         let toolRows: CGFloat = isCloudSession ? 3 : (isGoogleDriveEnabled ? 6 : 5)
         let sectionTitle: CGFloat = 26
         return PocketIonSpacing.s16
-            + (hasTiles ? 52 + PocketIonSpacing.s16 : 0)
+            + (hasTiles ? 52 + PocketIonSpacing.sectionGap : 0)
             + (isCloudSession ? 0 : sectionTitle)
             + toolRows * (PocketIonSpacing.listRowHeightSubtitle + 1)
-            + PocketIonSpacing.s16 + sectionTitle + PocketIonSpacing.streamCardMinHeight
+            + PocketIonSpacing.sectionGap + sectionTitle + PocketIonSpacing.streamCardMinHeight
             + PocketIonSpacing.s20
     }
 
@@ -699,7 +699,7 @@ public struct AddContextSheetView: View {
 
     private var liveMenuRootContent: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: PocketIonSpacing.s16) {
+            VStack(alignment: .leading, spacing: PocketIonSpacing.sectionGap) {
                 // 1. Mobile-Native Device Media & File Uploads (available in both Cloud & Remote Control)
                 if onPickPhotos != nil || onPickDeviceFile != nil {
                     HStack(spacing: PocketIonSpacing.s10) {
@@ -1570,8 +1570,8 @@ public struct AddContextSheetView: View {
                                             }
                                         }
                                     }
-                                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                                    .antigravityGlassSheetCard(cornerRadius: 18)
+                                    .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
+                                    .antigravityGlassSheetCard(cornerRadius: PocketIonRadii.card)
                                 }
                             }
                         }

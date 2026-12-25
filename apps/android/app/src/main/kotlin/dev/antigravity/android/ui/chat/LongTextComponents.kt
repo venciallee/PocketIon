@@ -373,6 +373,7 @@ fun LongTextViewerOverlay(
         containerTag = "sheet-long-text-viewer",
         onShare = ::shareExactText,
         shareTag = "btn-long-text-share",
+        sourceBoundsInRoot = presentation.sourceBoundsInRoot,
         modifier = modifier,
         bottomBar = {
             if (onEdit != null) {

@@ -28,6 +28,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -62,8 +63,10 @@ private val PullToCloseDistance = 96.dp
  *
  * Close is on the left, what it is next to it, Share on the right with [actions] before it and [menu] after it. Back and
  * pulling the bar down close it; only the bar is pulled, so the page below scrolls and zooms on its own. The toast shows
- * in here, because this is a window of its own that covers the app's.
+ * in here, because this is a window of its own that covers the app's. It grows out of what was tapped and shrinks back,
+ * see [PocketIonFullScreenZoomContainer].
  *
+ * @param sourceBoundsInRoot where the tapped card is, if that is known; otherwise it grows out of the middle.
  * @param dark white on black in either theme, for pictures.
  * @param content gets the room the bars take, so it can scroll or zoom beneath them.
  */
@@ -79,6 +82,7 @@ fun PocketIonFullScreenFrame(
     onShare: (() -> Unit)? = null,
     shareTag: String? = null,
     isShareEnabled: Boolean = true,
+    sourceBoundsInRoot: Rect? = null,
     dark: Boolean = false,
     containerColor: Color = if (dark) Color.Black else LocalPocketIonStyle.current.colors.canvasObsidian,
     actions: @Composable RowScope.() -> Unit = {},
@@ -93,49 +97,55 @@ fun PocketIonFullScreenFrame(
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
         DarkSystemBarIcons(isOn = !dark && !style.colors.isDark)
-        Scaffold(
-            modifier = modifier
-                .fillMaxSize()
-                .graphicsLayer { translationY = pull.value }
-                .testTagIfAny(containerTag),
-            containerColor = containerColor,
-            contentColor = if (dark) Color.White else style.colors.inkReading,
-            contentWindowInsets = WindowInsets.navigationBars,
-            topBar = {
-                FrameBar(
-                    title = title,
-                    subtitle = subtitle,
-                    titleTag = titleTag,
-                    subtitleColor = if (dark) Color.White.copy(alpha = 0.62f) else style.colors.inkSecondary,
-                    modifier = Modifier.pullToClose(pull, onClose),
-                    close = {
-                        PocketIonFrameButton(
-                            icon = ReplyGlyphs.Close,
-                            label = UeWords.close(LocalAppLanguage.current),
-                            onClick = onClose,
-                            iconSize = UeSpec.Icon.BAR.dp,
-                            modifier = Modifier.testTag(closeTag),
-                        )
-                    },
-                    actions = {
-                        actions()
-                        if (onShare != null) {
+        PocketIonFullScreenZoomContainer(
+            transitionKey = Unit,
+            onDismiss = onClose,
+            sourceBoundsInRoot = sourceBoundsInRoot,
+        ) { closeWithTransition ->
+            Scaffold(
+                modifier = modifier
+                    .fillMaxSize()
+                    .graphicsLayer { translationY = pull.value }
+                    .testTagIfAny(containerTag),
+                containerColor = containerColor,
+                contentColor = if (dark) Color.White else style.colors.inkReading,
+                contentWindowInsets = WindowInsets.navigationBars,
+                topBar = {
+                    FrameBar(
+                        title = title,
+                        subtitle = subtitle,
+                        titleTag = titleTag,
+                        subtitleColor = if (dark) Color.White.copy(alpha = 0.62f) else style.colors.inkSecondary,
+                        modifier = Modifier.pullToClose(pull, closeWithTransition),
+                        close = {
                             PocketIonFrameButton(
-                                icon = ReplyGlyphs.Share,
-                                label = tr("Share", "分享"),
-                                onClick = onShare,
-                                enabled = isShareEnabled,
-                                modifier = Modifier.testTagIfAny(shareTag),
+                                icon = ReplyGlyphs.Close,
+                                label = UeWords.close(LocalAppLanguage.current),
+                                onClick = closeWithTransition,
+                                iconSize = UeSpec.Icon.BAR.dp,
+                                modifier = Modifier.testTag(closeTag),
                             )
-                        }
-                        menu()
-                    },
-                )
-            },
-            bottomBar = { if (bottomBar != null) FrameBottomBar(bottomBar) },
-            snackbarHost = { PocketIonSnackbarHost(modifier = Modifier.padding(UeSpec.Distance.EDGE.dp)) },
-            content = content,
-        )
+                        },
+                        actions = {
+                            actions()
+                            if (onShare != null) {
+                                PocketIonFrameButton(
+                                    icon = ReplyGlyphs.Share,
+                                    label = tr("Share", "分享"),
+                                    onClick = onShare,
+                                    enabled = isShareEnabled,
+                                    modifier = Modifier.testTagIfAny(shareTag),
+                                )
+                            }
+                            menu()
+                        },
+                    )
+                },
+                bottomBar = { if (bottomBar != null) FrameBottomBar(bottomBar) },
+                snackbarHost = { PocketIonSnackbarHost(modifier = Modifier.padding(UeSpec.Distance.EDGE.dp)) },
+                content = content,
+            )
+        }
     }
 }
 

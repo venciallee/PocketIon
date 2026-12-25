@@ -107,7 +107,6 @@ struct PopupShowcaseScene: View {
                 source: Self.diagram,
                 metadata: MermaidDocumentBuilder.inspect(Self.diagram),
                 cachedDiagram: nil,
-                runtimeScriptSource: nil,
                 showsSource: true
             )
         case .longText:

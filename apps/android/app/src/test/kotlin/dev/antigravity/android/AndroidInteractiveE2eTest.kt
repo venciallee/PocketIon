@@ -1245,6 +1245,7 @@ class AndroidInteractiveE2eTest {
         // Open About PocketIon subpage (Help & support, Privacy policy, Features, Check for Updates)
         composeRule.onNodeWithTag("row-settings-about").performScrollTo().performClick()
         composeRule.onNodeWithTag("screen-about-pocketion").assertIsDisplayed()
+        composeRule.onNodeWithTag("brand-tile").assertIsDisplayed()
         composeRule.onNodeWithText("PocketIon").assertIsDisplayed()
         composeRule.onNodeWithTag("btn-privacy-policy").assertIsDisplayed()
         composeRule.onNodeWithTag("row-about-support").assertIsDisplayed()
@@ -3548,9 +3549,9 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("btn-reconnect-host").assertIsDisplayed()
     }
 
-    /** A computer that is newer than the app says so in Settings, also while it is offline. */
+    /** A newer desktop release stays Compatible online and offline without a false Update app prompt. */
     @Test
-    fun atc33c_offlineNewerHostSaysUpdateAppInSettings() {
+    fun atc33c_offlineNewerHostStaysCompatibleInSettings() {
         val coordinator = AntigravityCoreCoordinator(
             autoPreloadConversations = false,
             enableForegroundHeartbeatLoop = false,
@@ -3575,10 +3576,10 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("banner-settings-connection-alert").assertIsDisplayed()
         composeRule.onNodeWithTag("row-settings-versions").performScrollTo()
         composeRule.onNodeWithText("Antigravity 99.1.0", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("Update app", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Compatible", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("row-settings-versions").performClick()
         composeRule.onNodeWithTag("sheet-desktop-version-compat").assertIsDisplayed()
-        composeRule.onNodeWithText("Update PocketIon", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Versions are compatible", useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test

@@ -1,64 +1,38 @@
 package dev.antigravity.android.core.ui.components
 
 import androidx.annotation.DrawableRes
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.LinearGradientShader
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shader
+import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.ui.theme.LocalAntigravityColors
-
-/**
- * Shared PocketIon rounded brand icon tile used across Welcome hero, Settings About card,
- * and secondary in-app surfaces so all icon badges stay visually consistent with `assets/brand/`.
- */
-@Composable
-fun AntigravityBrandIconBadge(
-    @DrawableRes iconResId: Int,
-    size: Dp,
-    cornerRadius: Dp,
-    surfaceColor: Color,
-    borderColor: Color,
-    modifier: Modifier = Modifier,
-    shadowElevation: Dp = 0.dp,
-    contentDescription: String = "PocketIon",
-) {
-    val shape = RoundedCornerShape(cornerRadius)
-    Surface(
-        modifier = modifier.size(size),
-        shape = shape,
-        color = surfaceColor,
-        border = BorderStroke(1.dp, borderColor),
-        shadowElevation = shadowElevation,
-    ) {
-        Image(
-            painter = painterResource(id = iconResId),
-            contentDescription = contentDescription,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .fillMaxSize()
-                .clip(shape),
-        )
-    }
-}
+import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 
 /**
  * Shared monochrome brand glyph rendered from the single-source-of-truth `ic_stat_brand`
@@ -97,6 +71,10 @@ enum class PocketIonBrandMarkStatus {
 /**
  * Pure-vector PocketIon v2 open-ring + terminal prompt (`>_`) mark matching Boards 002, 003 & 156.
  * Renders cleanly at any size (14dp status chip → 48dp hero) with zero bitmap scaling.
+ *
+ * [ringStops] gives the ring its colours (`brandRingStops`), without them all of it is [tint]. [ringRotation], in degrees
+ * clockwise, turns the ring with its gradient, never the prompt or the dot. It is only read while drawing, so a ring that
+ * turns composes nothing.
  */
 @Composable
 fun PocketIonBrandMark(
@@ -105,8 +83,11 @@ fun PocketIonBrandMark(
     tint: Color = LocalAntigravityColors.current.brandRingStroke,
     status: PocketIonBrandMarkStatus = PocketIonBrandMarkStatus.NONE,
     dotKnockoutColor: Color = LocalAntigravityColors.current.canvasObsidian,
+    ringStops: List<Pair<Float, Color>>? = null,
+    ringRotation: () -> Float = { 0f },
 ) {
     val colors = LocalAntigravityColors.current
+    val ringBrush = remember(ringStops, tint) { ringStops?.let(::BrandRingBrush) ?: SolidColor(tint) }
     val statusDotColor = when (status) {
         PocketIonBrandMarkStatus.NONE -> null
         PocketIonBrandMarkStatus.NEEDS_YOU -> colors.slotAmber
@@ -118,7 +99,7 @@ fun PocketIonBrandMark(
             .size(size)
             .clearAndSetSemantics {},
     ) {
-        val scale = this.size.minDimension / 24f
+        val scale = this.size.minDimension / MARK_GRID
         val strokeWidth = 2.2f * scale
         val ringStroke = Stroke(
             width = strokeWidth,
@@ -129,15 +110,17 @@ fun PocketIonBrandMark(
         // Open ring (viewBox 0 0 24 24, radius 8.2 centered at (12, 12), upper-right gap ~55°)
         val radius = 8.2f * scale
         val center = Offset(12f * scale, 12f * scale)
-        drawArc(
-            color = tint,
-            startAngle = -25f,
-            sweepAngle = 305f,
-            useCenter = false,
-            topLeft = Offset(center.x - radius, center.y - radius),
-            size = Size(radius * 2f, radius * 2f),
-            style = ringStroke,
-        )
+        rotate(degrees = ringRotation(), pivot = center) {
+            drawArc(
+                brush = ringBrush,
+                startAngle = -25f,
+                sweepAngle = 305f,
+                useCenter = false,
+                topLeft = Offset(center.x - radius, center.y - radius),
+                size = Size(radius * 2f, radius * 2f),
+                style = ringStroke,
+            )
+        }
 
         // Chevron `>`
         val chevron = Path().apply {
@@ -170,5 +153,63 @@ fun PocketIonBrandMark(
                 center = dotCenter,
             )
         }
+    }
+}
+
+/** The square the mark is drawn in: `mark.viewBox` in `assets/brand/icon-spec.json`. */
+private const val MARK_GRID = 24f
+
+/** How much of its tile the mark fills, as on the app icon. */
+const val BRAND_TILE_MARK_SHARE: Float = 0.75f
+
+/** The ring's gradient, from bottom left to top right. It is made once for a size, however often the ring is drawn. */
+private class BrandRingBrush(private val stops: List<Pair<Float, Color>>) : ShaderBrush() {
+    override fun createShader(size: Size): Shader {
+        val scale = size.minDimension / MARK_GRID
+        return LinearGradientShader(
+            from = Offset(6.2f, 17.8f) * scale,
+            to = Offset(17.8f, 6.2f) * scale,
+            colors = stops.map { it.second },
+            colorStops = stops.map { it.first },
+        )
+    }
+}
+
+/**
+ * The mark in its colours on its tile, where it stands for the app: Home, the sidebar, Welcome and About. It follows the
+ * appearance. [ringRotation], in degrees, turns the ring. TalkBack passes over it, the words beside it say it all.
+ */
+@Composable
+fun PocketIonBrandTile(
+    size: Dp,
+    cornerRadius: Dp,
+    modifier: Modifier = Modifier,
+    ringRotation: () -> Float = { 0f },
+) {
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val shape = RoundedCornerShape(cornerRadius)
+    val tile = remember(colors) {
+        if (colors.isDark) {
+            Brush.verticalGradient(listOf(colors.surfaceElevated, colors.surfaceObsidian))
+        } else {
+            SolidColor(colors.surfacePopover)
+        }
+    }
+    Box(
+        modifier = modifier
+            .testTag("brand-tile")
+            .size(size)
+            .clip(shape)
+            .background(tile)
+            .border(style.metrics.dividerThickness, colors.cardBorder, shape),
+        contentAlignment = Alignment.Center,
+    ) {
+        PocketIonBrandMark(
+            size = size * BRAND_TILE_MARK_SHARE,
+            tint = colors.inkReading,
+            ringStops = colors.brandRingStops,
+            ringRotation = ringRotation,
+        )
     }
 }

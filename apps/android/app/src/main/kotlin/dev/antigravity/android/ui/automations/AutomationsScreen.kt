@@ -355,7 +355,7 @@ fun AutomationsScreen(
                         .fillMaxSize()
                         .verticalScroll(rememberScrollState())
                         .padding(start = spacing.s16, end = spacing.s16, top = spacing.s8, bottom = spacing.s32),
-                    verticalArrangement = Arrangement.spacedBy(spacing.s20),
+                    verticalArrangement = Arrangement.spacedBy(spacing.sectionGap),
                 ) {
                     if (showsFilters) {
                         AutomationFilterStrip(
@@ -593,7 +593,7 @@ internal fun AutomationsEmptyState(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("automations-empty-card"),
-            shape = RoundedCornerShape(style.radii.xl20),
+            shape = RoundedCornerShape(style.radii.card),
             color = colors.surfaceElevated,
         ) {
             Column(
@@ -819,7 +819,7 @@ private fun AutomationActionFeedback(error: String?, isAwaitingRunReport: Boolea
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(style.radii.lg16))
+            .clip(RoundedCornerShape(style.radii.card))
             .background(slotColor.copy(alpha = 0.12f))
             .padding(horizontal = style.spacing.s12, vertical = style.spacing.s10)
             .testTag(if (hasError) "automation-detail-error" else "automation-detail-awaiting-run"),
@@ -1011,6 +1011,8 @@ fun AutomationDetailScreen(
                 },
             )
 
+            // The page keeps what belongs together 12 apart; between two sections this comes on top.
+            val untilNextSection = spacing.sectionGap - spacing.s12
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1147,6 +1149,7 @@ fun AutomationDetailScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .padding(top = untilNextSection)
                         .padding(horizontal = spacing.s16),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -1171,7 +1174,7 @@ fun AutomationDetailScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("automation-prompt-card"),
-                    shape = RoundedCornerShape(radii.xl20),
+                    shape = RoundedCornerShape(radii.card),
                     color = colors.surfaceElevated,
                 ) {
                     Text(
@@ -1187,6 +1190,7 @@ fun AutomationDetailScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .padding(top = untilNextSection)
                         .padding(horizontal = spacing.s16),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {

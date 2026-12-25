@@ -238,8 +238,8 @@ private struct PocketIonToastStoreKey: EnvironmentKey {
 }
 
 public extension EnvironmentValues {
-    /// The store whose toast a full-screen view shows. Set for the whole app, and again for the cells of the chat,
-    /// which don't inherit it.
+    /// The store whose toast a full-screen view shows. Set for the whole app, and again for the cells of the chat
+    /// and of a long Markdown document, which don't inherit it.
     var pocketIonToastStore: AntigravitySessionStore? {
         get { self[PocketIonToastStoreKey.self] }
         set { self[PocketIonToastStoreKey.self] = newValue }

@@ -246,6 +246,8 @@ class PopupPartsUiTest {
 
         share.performClick()
         close.performClick()
+        // It shrinks back first.
+        composeRule.waitForIdle()
         assertEquals(1, shares)
         assertEquals(1, closes)
     }

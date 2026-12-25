@@ -628,7 +628,7 @@ public struct QueuedDimmedUserBubbleView: View, Equatable {
             }
         }
         .animation(
-            reduceMotion ? .easeOut(duration: 0.15) : .easeOut(duration: 0.18),
+            reduceMotion ? AntigravityMotion.reduceMotionCrossfade() : .easeOut(duration: 0.18),
             value: isEditing
         )
     }
@@ -1006,7 +1006,7 @@ public struct QueuedInlineBubblesView: View, Equatable {
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
             .animation(
-                reduceMotion ? .easeOut(duration: 0.15) : .easeOut(duration: 0.22),
+                reduceMotion ? AntigravityMotion.reduceMotionCrossfade() : .easeOut(duration: 0.22),
                 value: slots.map(\.id)
             )
             .accessibilityElement(children: .contain)
