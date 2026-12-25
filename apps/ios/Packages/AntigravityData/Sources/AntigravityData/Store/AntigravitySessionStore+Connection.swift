@@ -1066,8 +1066,7 @@ extension AntigravitySessionStore {
                 handshake: handshake
             )
             Task { [weak self] in
-                await self?.refreshCustomizations()
-                await self?.prefetchSlashCommandsForVisibleComposer()
+                await self?.refreshCustomizations(skillRead: .savedOnly)
             }
             startKmpSummarySubscriptionIfNeeded()
             let savedCredentials = SavedBackendCredentials(
@@ -2019,6 +2018,7 @@ extension AntigravitySessionStore {
             activeArtifacts = []
             activeTurnDiffs = []
             turnDiffLoadFailure = nil
+            artifactsLoadFailure = nil
             planChanges = []
             planComments = []
             composerAttachments = []
@@ -2047,6 +2047,7 @@ extension AntigravitySessionStore {
         preferencesStore.set(nil, forKey: Self.userDisplayNameDefaultsKey)
         clearAllPendingMarkReadsOnDisconnect()
         LiveQueueSnapshotStore.clear()
+        await shareBridge.clearShares()
         _ = await projectionStore.drainOutbox()
         await projectionStore.clearCachedProjections()
         await secretStore.clearCredentials()
@@ -2714,7 +2715,8 @@ extension AntigravitySessionStore {
         }
     }
 
-    internal func startNetworkPathMonitoringIfNeeded() {
+    /// Public for the pairing scanner: before the first computer nothing else asks whether there is a network.
+    public func startNetworkPathMonitoringIfNeeded() {
         guard !isVerificationMode, !isNetworkingSuspended else { return }
         networkMonitor.start { [weak self] status in
             Task { @MainActor [weak self] in
@@ -2978,8 +2980,15 @@ extension AntigravitySessionStore {
         return (code == -1 || code == 408 || (500...599).contains(code)) && body.hasPrefix("ListInstances ")
     }
 
+    // Matches KMP HttpError.isPhonePathFailure and isLocalCircuitOpen: neither one heard from the Desktop host.
+    internal static func isFailureWithoutHostEvidence(_ error: Error) -> Bool {
+        guard case let AntigravityRPCError.httpError(code, body) = error else { return false }
+        return (code == 504 && body.contains("no answer on the phone network path"))
+            || (code == 503 && body.hasPrefix("CIRCUIT_OPEN:"))
+    }
+
     internal static func isBackendOfflineError(_ error: Error) -> Bool {
-        if isRelayDiscoveryFailure(error) { return false }
+        if isRelayDiscoveryFailure(error) || isFailureWithoutHostEvidence(error) { return false }
         if error is CancellationError {
             return false
         }
@@ -3036,7 +3045,7 @@ extension AntigravitySessionStore {
             return true
         }
         if case let AntigravityRPCError.httpError(statusCode, _) = error {
-            return statusCode == 503
+            return statusCode == 503 || OutboxWaitPolicy.isNotSent(error)
         }
         return false
     }
@@ -3578,9 +3587,6 @@ extension AntigravitySessionStore {
                 }
                 if self?.userDisplayName == nil {
                     await self?.refreshUserProfile()
-                }
-                if self?.liveSlashCommands?.isEmpty != false {
-                    await self?.prefetchSlashCommandsForVisibleComposer()
                 }
             }
         }
@@ -4732,6 +4738,7 @@ extension AntigravitySessionStore {
                     : nil)
             if let existing = matchedExisting {
                 matchedExistingIds.insert(existing.cascadeId)
+                copy.keepTime(of: existing)
                 if remote.isCloud {
                     let canonicalId = AntigravityCloudDetector.preferCanonicalCascadeId(
                         existingId: existing.cascadeId,
@@ -4795,7 +4802,7 @@ extension AntigravitySessionStore {
                     merged: &copy,
                     incoming: remote,
                     stepCountAdvanced: remote.stepCount > existing.stepCount,
-                    timestampAdvanced: remote.updatedAt.timeIntervalSince(existing.updatedAt) > 0.5,
+                    timestampAdvanced: remote.isLater(than: existing),
                     fromAuthoritativeKmp: kmpEngine != nil
                 )
                 applyActivityStatePreservingMerge(
@@ -4829,7 +4836,7 @@ extension AntigravitySessionStore {
         }
         let incomingSummaryIds = Set(mergedIncomingSummaries.map(\.cascadeId))
         let oldestIncomingCloudDate = handshake.hasMoreCloudPages
-            ? mergedIncomingSummaries.filter(\.isCloud).map(\.updatedAt).min()
+            ? Self.oldestCloudDate(in: mergedIncomingSummaries)
             : nil
         let now = Date()
         let preservedOfflineSummaries = existingSummariesBeforeConnect.compactMap { existing -> CascadeSummary? in
@@ -4986,11 +4993,13 @@ extension AntigravitySessionStore {
         lastSwarmBoardError = nil
         activeTurnDiffs = []
         turnDiffLoadFailure = nil
+        artifactsLoadFailure = nil
         let shouldPreserveActiveComposer = isEditingPendingDraft || (wasAlreadyPaired && isViewingActiveChat)
         if !shouldPreserveActiveComposer {
             pendingDraftConversation = nil
             composerWorkflowCommand = nil
-            composerAttachments = []
+            // Pictures and files from the phone stay; mentions belong to the computer that was connected before.
+            composerAttachments = composerAttachments.filter { !($0.inlineBase64Data ?? "").isEmpty }
             if !wasAlreadyPaired {
                 hydratePersistedComposerDrafts()
             } else {
@@ -5071,9 +5080,6 @@ extension AntigravitySessionStore {
                     }
                     group.addTask { [weak self] in
                         await self?.refreshModelCatalog()
-                    }
-                    group.addTask { [weak self] in
-                        await self?.prefetchSlashCommandsForVisibleComposer()
                     }
                     if shouldLaunchDeferredAutomations {
                         group.addTask { [weak self] in

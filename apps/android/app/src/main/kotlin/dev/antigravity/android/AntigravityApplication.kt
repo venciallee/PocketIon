@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.app.Application
 import dev.antigravity.android.core.platform.AntigravityPerfTrace
 import dev.antigravity.android.ui.liveprogress.AndroidNotificationDispatcher
+import dev.antigravity.android.ui.liveprogress.HostOfflineTimes
 
 /**
  * Android [Application] entrypoint kicking off off-main-thread [AppGraph] prewarming,
@@ -18,6 +19,7 @@ class AntigravityApplication : Application() {
             AppGraph.launchGate.processStarted(isForPage = isStartedForPage())
             AppGraph.prewarmAsync(this) { coordinator ->
                 AndroidNotificationDispatcher.startObserving(this, coordinator)
+                HostOfflineTimes.startObserving(this, coordinator)
             }
         }
     }

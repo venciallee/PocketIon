@@ -361,4 +361,23 @@ final class HomeRunningRowStateTests: XCTestCase {
             authoritativeSummaryLocalHostNames: [hostName]
         )
     }
+
+    @MainActor
+    func testARunCountsFromTheLastMessageThatReachedTheComputer() {
+        let store = makeStore([])
+        let asked = Date(timeIntervalSince1970: 1_773_135_000)
+        func message(_ index: Int, _ date: Date, isLocal: Bool = false) -> CascadeStep {
+            CascadeStep(
+                cascadeId: "c1", stepIndex: index, type: .userInput, status: .done, createdAt: date,
+                userInput: "Add a test", isOptimisticLocal: isLocal
+            )
+        }
+        XCTAssertNil(store.turnStartedAt(forCascadeId: "c1"))
+        store.stepsByCascadeId["c1"] = [message(0, asked.addingTimeInterval(-600)), message(4, asked)]
+        XCTAssertEqual(store.turnStartedAt(forCascadeId: "c1"), asked)
+        store.stepsByCascadeId["c1"] = [message(0, asked), message(4, Date(timeIntervalSince1970: 0))]
+        XCTAssertNil(store.turnStartedAt(forCascadeId: "c1"))
+        store.stepsByCascadeId["c1"] = [message(0, asked), message(4, asked, isLocal: true)]
+        XCTAssertNil(store.turnStartedAt(forCascadeId: "c1"))
+    }
 }

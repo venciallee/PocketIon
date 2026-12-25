@@ -149,6 +149,7 @@ class MainActivity : FragmentActivity() {
                         AndroidShareIntakeScreen(
                             coordinator = coordinator,
                             payload = sharedPayload,
+                            sendScope = AppGraph.appScope,
                             onDismiss = { pendingSharedPayload = null },
                             onOpenConversation = { newCascadeId ->
                                 pendingSharedPayload = null

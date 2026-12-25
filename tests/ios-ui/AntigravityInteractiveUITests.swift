@@ -219,6 +219,15 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
         return recordedFeedbackEvents
     }
 
+    /// When this conversation changed, and that it was read since. nil: the computer doesn't say when.
+    func setTime(_ date: Date?, cascadeId: String) {
+        let format = ISO8601DateFormatter()
+        lock.lock()
+        summariesMap[cascadeId]?["lastModifiedTime"] = date.map(format.string)
+        summariesMap[cascadeId]?["annotations"] = ["lastUserViewTime": format.string(from: Date())]
+        lock.unlock()
+    }
+
     /// The computer still answers everything else, as one does whose long list never gets through.
     func setConversationListFailing(_ isFailing: Bool) {
         lock.lock()
@@ -271,6 +280,54 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
                 ]
             ]
         }
+    }
+
+    /// Read and done, the newest first: "Pinned Task 1".
+    func seedPinnedSessions(count: Int) {
+        lock.lock()
+        defer { lock.unlock() }
+        for idx in 1...max(1, count) {
+            let modified = String(format: "2026-11-10T08:%02d:00.000000000Z", max(1, 45 - idx))
+            summariesMap["cid-pinned-\(idx)"] = [
+                "summary": "Pinned Task \(idx)",
+                "stepCount": 2,
+                "status": "CASCADE_RUN_STATUS_DONE",
+                "lastModifiedTime": modified,
+                "annotations": ["pinned": true, "lastUserViewTime": "2026-11-11T08:00:00.000000Z"],
+                "workspaces": [["workspaceFolderAbsoluteUri": "file:///Users/dev/sample_app_ai", "gitBranch": "main"]]
+            ]
+        }
+    }
+
+    /// A turn that began at `start` and still works, after an answered one from `earlier`.
+    func seedRunningTurn(startedAt start: Date, afterTurnAt earlier: Date) {
+        let cid = "cid-timed-turn"
+        let format = ISO8601DateFormatter()
+        func step(_ index: Int, _ type: String, _ status: String, at date: Date, _ content: [String: Any]) -> [String: Any] {
+            [
+                "stepIndex": index,
+                "type": "CORTEX_STEP_TYPE_\(type)",
+                "status": "CORTEX_STEP_STATUS_\(status)",
+                "metadata": ["createdAt": format.string(from: date)]
+            ].merging(content) { $1 }
+        }
+        lock.lock()
+        defer { lock.unlock() }
+        trajectoriesByCascadeId[cid] = [
+            step(0, "USER_INPUT", "DONE", at: earlier, ["userInput": ["items": [["text": "Where is the retry limit?"]]]]),
+            step(1, "PLANNER_RESPONSE", "DONE", at: earlier, ["plannerResponse": ["response": "In internal/retry."]]),
+            step(2, "USER_INPUT", "DONE", at: start, ["userInput": ["items": [["text": "Raise it to five"]]]]),
+            step(3, "VIEW_FILE", "IN_PROGRESS", at: start, [
+                "viewFile": ["absolutePathUri": "file:///Users/dev/sample_app_ai/internal/retry.go", "startLine": 1, "endLine": 40]
+            ])
+        ]
+        summariesMap[cid] = [
+            "summary": "Raise the retry limit",
+            "stepCount": 4,
+            "status": "CASCADE_RUN_STATUS_RUNNING",
+            "lastModifiedTime": format.string(from: Date()),
+            "workspaces": [["workspaceFolderAbsoluteUri": "file:///Users/dev/sample_app_ai", "gitBranch": "main"]]
+        ]
     }
 
     private var streamedTailByCascadeId: [String: Int] = [:]
@@ -2021,6 +2078,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
         let reviewRow = app.buttons["drawer-conv-cid-sample-review"]
         XCTAssertTrue(reviewRow.waitForExistence(timeout: 12))
+        XCTAssertFalse(app.buttons["sidebar-section-pinned"].exists, "Nothing pinned: no title for it")
 
         performSwipeCloseDrawer(in: app)
         XCTAssertTrue(
@@ -2292,6 +2350,63 @@ final class AntigravityInteractiveUITests: XCTestCase {
         }
     }
 
+    /// Domain: Times — a row shows the time the computer gave and says it in full. Without one there is no text in its
+    /// place: neither 1970 nor "now".
+    func testConversationRowShowsATimeOnlyWhenItIsKnown() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+        server.setTime(Date(timeIntervalSinceNow: -3 * 86_400), cascadeId: "cid-sample-tracking")
+        server.setTime(nil, cascadeId: "cid-standalone-noproj")
+
+        let app = launchLiveApp(serverPort: server.port)
+        let sidebarButton = app.buttons[PocketIonAccessibilityID.Home.sidebarButton].firstMatch
+        XCTAssertTrue(sidebarButton.waitForExistence(timeout: 8), "Home must show the sidebar button")
+        sidebarButton.tap()
+
+        let timedRow = app.buttons["drawer-conv-cid-sample-tracking"].firstMatch
+        let untimedRow = app.buttons["drawer-conv-cid-standalone-noproj"].firstMatch
+        XCTAssertTrue(timedRow.waitForExistence(timeout: 8), "The sidebar must list the conversation with a time")
+        XCTAssertTrue(untimedRow.waitForExistence(timeout: 4), "The sidebar must list the conversation without a time")
+
+        let time = app.descendants(matching: .any)["row-time-cid-sample-tracking"].firstMatch
+        XCTAssertTrue(time.waitForExistence(timeout: 4), "A known time must be in the row")
+        XCTAssertEqual(time.label, "3 days ago", "VoiceOver says the time in full")
+        XCTAssertFalse(
+            app.descendants(matching: .any)["row-time-cid-standalone-noproj"].exists,
+            "A row without a time must not have a time"
+        )
+        for invented in ["1970", "January 1", "now"] {
+            XCTAssertFalse(untimedRow.label.contains(invented), "Invented time in '\(untimedRow.label)'")
+        }
+    }
+
+    /// Domain: Times — an answer says how long ago it was. While a turn runs, its row on Home counts from the start of
+    /// the turn, and VoiceOver hears how long that is instead of a clock that changes under the finger.
+    func testAnswerSaysItsAgeAndRunningRowCountsFromTheStartOfItsTurn() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+        server.seedRunningTurn(
+            startedAt: Date(timeIntervalSinceNow: -3_849), afterTurnAt: Date(timeIntervalSinceNow: -3 * 86_400)
+        )
+
+        let app = launchLiveApp(serverPort: server.port)
+        let row = app.buttons["home-running-cid-timed-turn"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 45), "The running conversation must be on Home")
+        XCTAssertTrue(waitUntilResting(row))
+        row.tap()
+        XCTAssertTrue(app.staticTexts["chat-nav-title"].firstMatch.waitForExistence(timeout: 15))
+        XCTAssertTrue(waitForTextContaining("In internal/retry.", in: app, timeout: 15))
+        XCTAssertTrue(app.staticTexts["3 days ago"].firstMatch.waitForExistence(timeout: 6), "The answer must say its age")
+        attachScreenshot(named: "Answer_Age")
+
+        app.buttons["btn-back-sessions"].firstMatch.tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 8))
+        let clock = app.descendants(matching: .any)["row-time-cid-timed-turn"].firstMatch
+        XCTAssertTrue(clock.waitForExistence(timeout: 8), "A running row must show how long its turn has run")
+        XCTAssertTrue(clock.label.hasPrefix("1 hour"), "VoiceOver says '\(clock.label)'")
+        attachScreenshot(named: "Running_Row_Clock")
+    }
+
     /// Domain: Sidebar Drawer (`UE01B`) — Pinned section defaults expanded and collapses/expands via both chevron and header tap.
     func testSidebarPinnedSectionDefaultsExpandedAndSupportsCollapse() throws {
         let app = XCUIApplication()
@@ -2307,9 +2422,9 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(pinnedHeader.waitForExistence(timeout: 8), "Pinned section header must exist in sidebar drawer")
         XCTAssertTrue(pinnedToggle.waitForExistence(timeout: 4), "Pinned section must expose collapse/expand chevron toggle")
         XCTAssertTrue(pinnedConvRow.waitForExistence(timeout: 4), "Pinned section must default to expanded")
-        XCTAssertFalse(pinnedCollapsedBadge.exists, "Collapsed count badge must be hidden while Pinned is expanded")
+        XCTAssertTrue(pinnedCollapsedBadge.exists, "The title keeps its number while Pinned is expanded")
 
-        // Tap chevron toggle -> collapses Pinned section and shows count badge
+        // Tap chevron toggle -> collapses Pinned section, the number stays
         pinnedToggle.tap()
         XCTAssertTrue(
             waitForNonExistence(pinnedConvRow, timeout: 4),
@@ -2317,7 +2432,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
         XCTAssertTrue(
             pinnedCollapsedBadge.waitForExistence(timeout: 4),
-            "Collapsed Pinned header must display entry count badge"
+            "Collapsed Pinned header must keep its number"
         )
 
         // Tap chevron toggle again -> expands Pinned section back
@@ -2326,10 +2441,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
             pinnedConvRow.waitForExistence(timeout: 4),
             "Tapping Pinned collapse toggle a second time must expand pinned conversation rows back"
         )
-        XCTAssertTrue(
-            waitForNonExistence(pinnedCollapsedBadge, timeout: 4),
-            "Expanding Pinned section must hide the collapsed count badge"
-        )
+        XCTAssertTrue(pinnedCollapsedBadge.exists, "Expanding Pinned must keep the number of the title")
 
         // Tap Pinned section header directly -> also collapses and expands cleanly
         pinnedHeader.tap()
@@ -2339,7 +2451,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
         XCTAssertTrue(
             pinnedCollapsedBadge.waitForExistence(timeout: 4),
-            "Collapsed Pinned header must show count badge after tapping header"
+            "Collapsed Pinned header must keep its number after tapping header"
         )
 
         pinnedHeader.tap()
@@ -2843,6 +2955,59 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(waitForNonExistence(notice, timeout: 8), "The notice must go once the automation is on")
         XCTAssertTrue(waitForNonExistence(resume, timeout: 8))
         XCTAssertEqual(server.manageSidecarRequestsSnapshot().filter { $0.action == "SIDECAR_ACTION_CREATE" }.count, 1)
+    }
+
+    /// What the share sheet left for the app: a picture is put into the draft and reaches the computer byte for byte,
+    /// and one that cannot be opened is named instead of being left out silently.
+    func testSharedPictureReachesTheComputerAndABrokenOneIsNamed() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+        let picture = UIGraphicsImageRenderer(size: CGSize(width: 60, height: 40)).pngData { context in
+            UIColor.orange.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 60, height: 40))
+        }
+        let shared = ["shared.png": picture, "broken.png": Data("not a picture".utf8)]
+
+        let app = XCUIApplication()
+        app.launchArguments = ["-antigravity.ios.appLanguage", "en"]
+        app.launchEnvironment = [
+            "ANTIGRAVITY_BACKEND_URL": "http://127.0.0.1:\(server.port)",
+            "ANTIGRAVITY_CSRF_TOKEN": "uitest-csrf-token",
+            "ANTIGRAVITY_HOST_NAME": "MacBook-Pro-Live",
+            "ANTIGRAVITY_UITEST_SKIP_TCC_PROMPT": "1",
+            "ANTIGRAVITY_UITEST_RESET_STATE": "1",
+            "ANTIGRAVITY_UITEST_SHARED_FILES": String(decoding: try JSONEncoder().encode(shared), as: UTF8.self),
+            "NO_PROXY": "127.0.0.1,localhost,::1",
+            "no_proxy": "127.0.0.1,localhost,::1",
+        ]
+        app.launch()
+
+        let preview = app.descendants(matching: .any)["composer-image-chip-shared.png"].firstMatch
+        XCTAssertTrue(preview.waitForExistence(timeout: 20), "A shared picture must wait in the draft of a new conversation")
+        XCTAssertFalse(
+            app.descendants(matching: .any)["composer-image-chip-broken.png"].exists,
+            "A picture that cannot be opened must not be sent"
+        )
+        let problem = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Couldn't add broken.png")).firstMatch
+        XCTAssertTrue(problem.waitForExistence(timeout: 5), "The input box must name the picture it could not add")
+        attachScreenshot(named: "Shared_Picture_In_Draft")
+
+        let sendButton = app.buttons[PocketIonAccessibilityID.Composer.send].firstMatch
+        XCTAssertTrue(sendButton.waitForExistence(timeout: 5) && sendButton.isEnabled, "A picture alone can be sent")
+        sendButton.tap()
+
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 15) { !server.sentMessageBodiesSnapshot().isEmpty },
+            "Send must reach the computer"
+        )
+        let body = try XCTUnwrap(server.sentMessageBodiesSnapshot().first)
+        let message = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any])
+        let media = message["media"] as? [[String: Any]] ?? []
+        XCTAssertEqual(
+            media.map { ($0["inlineData"] as? String).flatMap { Data(base64Encoded: $0) } },
+            [picture],
+            "The computer must get exactly the shared picture"
+        )
     }
 
     /// Domain: New Conversation Home (`UE01`) + Unified ChatComposerView (`UE07`) -> Live `StartCascade` + `SendUserCascadeMessage` round-trip.
@@ -3937,6 +4102,169 @@ final class AntigravityInteractiveUITests: XCTestCase {
         attachScreenshot(named: "07f_Live_Mention_Host_Unsupported_Banner")
     }
 
+    // MARK: Pairing: each thing that can go wrong ends in its own words
+
+    private func launchPairingShowcase(_ name: String, language: String = "en") -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-showcase", name, "--ui-appearance", "light", "--ui-language", language]
+        app.launchEnvironment["ANTIGRAVITY_UITEST_SKIP_TCC_PROMPT"] = "1"
+        app.launch()
+        return app
+    }
+
+    func testPairingScannerSaysWhereTheCodeIs() {
+        let app = launchPairingShowcase("pair-qr")
+        let close = app.buttons["btn-qr-close"]
+        XCTAssertTrue(close.waitForExistence(timeout: 10))
+        XCTAssertLessThan(close.frame.midX, app.frame.midX, "Close is on the left")
+        XCTAssertTrue(app.staticTexts["On your computer, in Antigravity"].exists)
+        let steps = ["1. Settings, Environments", "2. Turn on Remote Control", "3. Scan the code next to Device name"]
+        for (index, spoken) in steps.enumerated() {
+            let row = app.descendants(matching: .any)["qr-step-\(index + 1)"].firstMatch
+            XCTAssertEqual(row.label, spoken)
+            XCTAssertGreaterThanOrEqual(row.frame.height, 44)
+            XCTAssertTrue(app.frame.contains(row.frame), "Row \(index + 1) is on the first screen")
+        }
+        XCTAssertTrue(app.staticTexts["Turn Remote Control off there to end the access."].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["qr-notice"].exists)
+    }
+
+    func testPairingWithoutACameraPutsTheRowsFirstAndRefusesAForeignLink() {
+        let app = launchPairingShowcase("pair-qr-no-camera")
+        let row = app.descendants(matching: .any)["qr-step-1"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        let link = app.buttons["btn-qr-paste-link-toggle"]
+        let photos = app.buttons["btn-qr-choose-photos"]
+        let camera = app.buttons["btn-qr-allow-camera"]
+        XCTAssertTrue(camera.label.contains("Allow the camera in Settings"))
+        XCTAssertLessThan(row.frame.maxY, link.frame.minY)
+        XCTAssertLessThan(link.frame.maxY, camera.frame.minY)
+        XCTAssertTrue(photos.exists, "A picture still works without a camera")
+        XCTAssertFalse(app.buttons["btn-qr-torch-toggle"].exists)
+
+        let input = app.textFields["input-qr-manual-link"]
+        input.tap()
+        input.typeText("https://example.com/menu\n")
+        let notice = app.descendants(matching: .any)["qr-notice"].firstMatch
+        XCTAssertTrue(notice.waitForExistence(timeout: 5))
+        XCTAssertEqual(notice.label, "This isn’t an Antigravity code")
+        XCTAssertFalse(app.buttons["btn-qr-retry"].exists)
+        XCTAssertFalse(app.staticTexts["showcase-accepted-code"].exists)
+
+        // Folding the field in must not take the reason with it.
+        link.tap()
+        XCTAssertTrue(input.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(notice.exists)
+        XCTAssertGreaterThanOrEqual(notice.frame.minY, photos.frame.maxY)
+    }
+
+    func testPairingWithoutACameraShowsWhatIsWrongWithAPicture() {
+        let app = launchPairingShowcase("pair-qr-no-camera-offline")
+        let retry = app.buttons["btn-qr-retry"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 10))
+        let notice = app.descendants(matching: .any)["qr-notice"].firstMatch
+        let photos = app.buttons["btn-qr-choose-photos"]
+        XCTAssertGreaterThanOrEqual(notice.frame.minY, photos.frame.maxY, "Under the row the picture came from")
+
+        app.buttons["btn-qr-paste-link-toggle"].tap()
+        XCTAssertTrue(app.textFields["input-qr-manual-link"].waitForNonExistence(timeout: 3))
+        XCTAssertEqual(notice.label, "No internet connection")
+        XCTAssertTrue(retry.isHittable)
+        retry.tap()
+        XCTAssertTrue(retry.waitForExistence(timeout: 3), "Still no network: the code stays")
+    }
+
+    func testPairingNoticeAboutALinkOutlivesItsFieldButNotItsText() {
+        let app = launchPairingShowcase("pair-qr-offline")
+        let toggle = app.buttons["btn-qr-paste-link-toggle"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10))
+        toggle.tap()
+        let input = app.textFields["input-qr-manual-link"]
+        XCTAssertTrue(input.waitForExistence(timeout: 3))
+        input.tap()
+        input.typeText("https://antigravity.google.com/r/66666666-7777-8888-9999-000000000000\n")
+        let notice = app.descendants(matching: .any)["qr-notice"].firstMatch
+        let connect = app.buttons["btn-qr-manual-connect"]
+        XCTAssertTrue(notice.waitForExistence(timeout: 5))
+        XCTAssertGreaterThanOrEqual(notice.frame.minY, connect.frame.maxY, "At the field")
+
+        toggle.tap()
+        XCTAssertTrue(input.waitForNonExistence(timeout: 3))
+        let firstStep = app.descendants(matching: .any)["qr-step-1"].firstMatch
+        XCTAssertTrue(notice.waitForExistence(timeout: 3))
+        XCTAssertLessThanOrEqual(notice.frame.maxY, firstStep.frame.minY, "Under the camera")
+        XCTAssertTrue(app.buttons["btn-qr-retry"].exists)
+
+        toggle.tap()
+        XCTAssertTrue(input.waitForExistence(timeout: 3))
+        input.tap()
+        input.typeText("1")
+        XCTAssertTrue(notice.waitForNonExistence(timeout: 3), "Another link: Retry must not connect with the old one")
+        XCTAssertFalse(app.buttons["btn-qr-retry"].exists)
+    }
+
+    /// Passes with Reduce Motion on and off, and says the opposite in each: run it both ways.
+    func testPairingFinderLineFollowsReduceMotion() {
+        let app = launchPairingShowcase("pair-qr")
+        XCTAssertTrue(app.buttons["btn-qr-close"].waitForExistence(timeout: 10))
+        let torch = app.buttons["btn-qr-torch-toggle"]
+        // The camera's picture above its buttons. The bar with the clock is not in it.
+        let area = CGRect(x: 0, y: torch.frame.minY - 200, width: app.frame.width, height: 190)
+        Thread.sleep(forTimeInterval: 2)
+        let pictures = (0..<4).map { _ in
+            Thread.sleep(forTimeInterval: 0.4)
+            return pixels(of: app.screenshot().image, in: area)
+        }
+        let isMoving = Set(pictures).count > 1
+        XCTAssertEqual(isMoving, !UIAccessibility.isReduceMotionEnabled)
+    }
+
+    private func pixels(of image: UIImage, in area: CGRect) -> Data {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = image.scale
+        let cut = UIGraphicsImageRenderer(size: area.size, format: format).image { _ in
+            image.draw(at: CGPoint(x: -area.minX, y: -area.minY))
+        }
+        return cut.pngData() ?? Data()
+    }
+
+    func testPairingWithoutANetworkKeepsTheCodeAndOffersRetry() {
+        let app = launchPairingShowcase("pair-qr-offline")
+        let retry = app.buttons["btn-qr-retry"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 10))
+        let notice = app.descendants(matching: .any)["qr-notice"].firstMatch
+        XCTAssertEqual(notice.label, "No internet connection")
+        retry.tap()
+        XCTAssertTrue(retry.waitForExistence(timeout: 3), "Still no network: the code stays")
+        XCTAssertEqual(notice.label, "No internet connection")
+        XCTAssertFalse(app.staticTexts["showcase-accepted-code"].exists)
+    }
+
+    func testPairingRetryConnectsOnceTheNetworkIsBack() {
+        let app = launchPairingShowcase("pair-qr-back-online")
+        let retry = app.buttons["btn-qr-retry"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 10))
+        retry.tap()
+        let accepted = app.staticTexts["showcase-accepted-code"]
+        XCTAssertTrue(accepted.waitForExistence(timeout: 5))
+        XCTAssertEqual(accepted.label, "https://antigravity.google.com/r/11111111-2222-3333-4444-555555555555")
+    }
+
+    func testExpiredLinkIsSaidOnWelcome() {
+        let app = launchPairingShowcase("link-expired")
+        let badge = app.descendants(matching: .any)["badge-welcome-session-expired"].firstMatch
+        XCTAssertTrue(badge.waitForExistence(timeout: 10))
+        XCTAssertTrue(badge.isHittable)
+    }
+
+    func testWelcomeSaysWhereTheCodeIsInChinese() {
+        let app = launchPairingShowcase("connect-host", language: "zh-Hans")
+        XCTAssertTrue(
+            app.staticTexts["在电脑上打开 Antigravity, Settings, Environments，扫描那里的二维码。"].waitForExistence(timeout: 10),
+            "VoiceOver reads the names without the arrows"
+        )
+    }
+
     /// Regression test: pairing via modal `.sheet` on `AntigravityWelcomeView` must defer the root
     /// `Welcome -> pairedShellView` transition until UIKit finishes dismissing the modal sheet,
     /// ensuring zero orphaned touch-blocking overlay on Agents Home after first-time onboarding.
@@ -4256,7 +4584,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(hostPill.waitForExistence(timeout: 5), "Back button must navigate to Home on first tap")
     }
 
-    private func scrollUntilHittable(
+    func scrollUntilHittable(
         _ element: XCUIElement,
         in app: XCUIApplication,
         maxSwipes: Int = 6,
@@ -5309,6 +5637,10 @@ final class AntigravityInteractiveUITests: XCTestCase {
             unreadSheet.waitForExistence(timeout: 5),
             "Tapping home-unread-overflow must open home-unread-sheet"
         )
+        let sheetTime = unreadSheet.descendants(matching: .any)["row-time-cid-extra-unread-4"].firstMatch
+        XCTAssertTrue(sheetTime.waitForExistence(timeout: 5), "A row in the sheet must show its time, as on Home")
+        XCTAssertFalse(sheetTime.label.isEmpty)
+        attachScreenshot(named: "Unread_Sheet_Times")
         XCTAssertFalse(
             unreadSheet.buttons["Mark all read"].exists,
             "Unread overflow sheet must not duplicate Home's Mark all read action"

@@ -32,6 +32,8 @@ import dev.antigravity.shared.domain.DurableOutboxEntry
 import dev.antigravity.shared.domain.FailedSendRequest
 import dev.antigravity.shared.domain.HostProjectionShard
 import dev.antigravity.shared.domain.ProjectionStoragePort
+import dev.antigravity.shared.domain.StoredOutbox
+import dev.antigravity.shared.domain.StoredSkillLists
 import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.CloudRelayWebNavigationPolicy
 import dev.antigravity.shared.model.RemoteConnectionChannel
@@ -46,6 +48,7 @@ import dev.antigravity.shared.platform.SecretStore
 import dev.antigravity.shared.platform.SilentCookieRenewalResult
 import dev.antigravity.shared.protocol.ConnectionPowerPolicy
 import dev.antigravity.shared.protocol.SapisidHashGenerator
+import dev.antigravity.shared.protocol.SkillInventory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -815,88 +818,84 @@ class AndroidProjectionStorage(
     }
 
     override suspend fun loadPendingOutbox(): List<DurableOutboxEntry> = withContext(Dispatchers.IO) {
-        lockFor(FILE_PENDING_OUTBOX).withLock {
-            val raw = readText(FILE_PENDING_OUTBOX) ?: return@withLock emptyList()
-            runCatching { PlatformJson.decodeFromString<List<DurableOutboxEntry>>(raw) }
-                .getOrDefault(emptyList())
-        }
+        lockFor(FILE_PENDING_OUTBOX).withLock { readOutboxLocked() }
     }
 
-    override suspend fun enqueueOutbox(entry: DurableOutboxEntry) {
-        withContext(Dispatchers.IO) {
-            lockFor(FILE_PENDING_OUTBOX).withLock {
-                val existing = readText(FILE_PENDING_OUTBOX)?.let { raw ->
-                    runCatching { PlatformJson.decodeFromString<List<DurableOutboxEntry>>(raw) }.getOrNull()
-                }.orEmpty().toMutableList()
-
-                if (existing.none { it.id == entry.id }) {
-                    existing.add(entry)
-                    writeText(FILE_PENDING_OUTBOX, PlatformJson.encodeToString(existing))
-                }
-            }
-        }
+    override suspend fun enqueueOutbox(entry: DurableOutboxEntry) = changeOutbox { queue ->
+        if (queue.any { it.id == entry.id }) queue else queue + entry
     }
 
-    override suspend fun updateOutbox(entry: DurableOutboxEntry) {
-        withContext(Dispatchers.IO) {
-            lockFor(FILE_PENDING_OUTBOX).withLock {
-                val existing = readText(FILE_PENDING_OUTBOX)?.let { raw ->
-                    runCatching { PlatformJson.decodeFromString<List<DurableOutboxEntry>>(raw) }.getOrNull()
-                }.orEmpty().toMutableList()
-                val idx = existing.indexOfFirst { it.id == entry.id }
-                if (idx >= 0) {
-                    existing[idx] = entry
-                } else {
-                    existing.add(entry)
-                }
-                writeText(FILE_PENDING_OUTBOX, PlatformJson.encodeToString(existing))
-            }
-        }
+    override suspend fun enqueueOutboxFirst(entry: DurableOutboxEntry) = changeOutbox { queue ->
+        listOf(entry) + queue.filterNot { it.id == entry.id }
     }
 
-    override suspend fun removeOutbox(entryId: String) {
-        withContext(Dispatchers.IO) {
-            lockFor(FILE_PENDING_OUTBOX).withLock {
-                val existing = readText(FILE_PENDING_OUTBOX)?.let { raw ->
-                    runCatching { PlatformJson.decodeFromString<List<DurableOutboxEntry>>(raw) }.getOrNull()
-                }.orEmpty()
-                val updated = existing.filterNot { it.id == entryId }
-                writeText(FILE_PENDING_OUTBOX, PlatformJson.encodeToString(updated))
-            }
-        }
+    override suspend fun updateOutbox(entry: DurableOutboxEntry) = changeOutbox { queue ->
+        if (queue.any { it.id == entry.id }) queue.map { if (it.id == entry.id) entry else it } else queue + entry
+    }
+
+    override suspend fun removeOutbox(entryId: String) = changeOutbox { queue ->
+        queue.filterNot { it.id == entryId }
     }
 
     override suspend fun loadFailedSends(): List<FailedSendRequest> = withContext(Dispatchers.IO) {
-        lockFor(FILE_FAILED_SENDS).withLock {
-            val raw = readText(FILE_FAILED_SENDS) ?: return@withLock emptyList()
-            runCatching { PlatformJson.decodeFromString<List<FailedSendRequest>>(raw) }
-                .getOrDefault(emptyList())
-        }
+        lockFor(FILE_FAILED_SENDS).withLock { readFailedSendsLocked() }
     }
 
     override suspend fun saveFailedSend(request: FailedSendRequest) {
         if (request.cascadeId.isBlank()) return
-        withContext(Dispatchers.IO) {
-            lockFor(FILE_FAILED_SENDS).withLock {
-                val existing = readText(FILE_FAILED_SENDS)?.let { raw ->
-                    runCatching { PlatformJson.decodeFromString<List<FailedSendRequest>>(raw) }.getOrNull()
-                }.orEmpty().filterNot { it.cascadeId == request.cascadeId } + request
-                writeText(FILE_FAILED_SENDS, PlatformJson.encodeToString(existing))
-            }
-        }
+        changeFailedSends { failed -> failed.filterNot { it.cascadeId == request.cascadeId } + request }
     }
 
     override suspend fun removeFailedSend(cascadeId: String) {
         if (cascadeId.isBlank()) return
+        changeFailedSends { failed -> failed.filterNot { it.cascadeId == cascadeId } }
+    }
+
+    override suspend fun loadSkillInventories(): List<SkillInventory> = withContext(Dispatchers.IO) {
+        lockFor(FILE_SKILL_LISTS).withLock { StoredSkillLists.read(readText(FILE_SKILL_LISTS)) }
+    }
+
+    override suspend fun saveSkillInventories(inventories: List<SkillInventory>) {
         withContext(Dispatchers.IO) {
-            lockFor(FILE_FAILED_SENDS).withLock {
-                val existing = readText(FILE_FAILED_SENDS)?.let { raw ->
-                    runCatching { PlatformJson.decodeFromString<List<FailedSendRequest>>(raw) }.getOrNull()
-                }.orEmpty()
-                val updated = existing.filterNot { it.cascadeId == cascadeId }
-                writeText(FILE_FAILED_SENDS, PlatformJson.encodeToString(updated))
+            lockFor(FILE_SKILL_LISTS).withLock {
+                if (inventories.isEmpty()) {
+                    delete(FILE_SKILL_LISTS)
+                } else {
+                    writeText(FILE_SKILL_LISTS, StoredSkillLists.write(inventories))
+                }
             }
         }
+    }
+
+    private suspend fun changeOutbox(change: (List<DurableOutboxEntry>) -> List<DurableOutboxEntry>) {
+        withContext(Dispatchers.IO) {
+            lockFor(FILE_PENDING_OUTBOX).withLock {
+                val before = readOutboxLocked()
+                val after = change(before)
+                if (after != before) writeText(FILE_PENDING_OUTBOX, PlatformJson.encodeToString(after))
+            }
+        }
+    }
+
+    private suspend fun changeFailedSends(change: (List<FailedSendRequest>) -> List<FailedSendRequest>) {
+        withContext(Dispatchers.IO) {
+            lockFor(FILE_FAILED_SENDS).withLock {
+                val before = readFailedSendsLocked()
+                val after = change(before)
+                if (after != before) writeText(FILE_FAILED_SENDS, PlatformJson.encodeToString(after))
+            }
+        }
+    }
+
+    private fun readOutboxLocked(): List<DurableOutboxEntry> =
+        StoredOutbox.readMessages(readText(FILE_PENDING_OUTBOX).orEmpty()) { keepDamagedCopy(FILE_PENDING_OUTBOX, it) }
+
+    private fun readFailedSendsLocked(): List<FailedSendRequest> =
+        StoredOutbox.readFailedSends(readText(FILE_FAILED_SENDS).orEmpty()) { keepDamagedCopy(FILE_FAILED_SENDS, it) }
+
+    private fun keepDamagedCopy(fileName: String, raw: String) {
+        Log.w("AndroidProjectionStorage", "Some entries in $fileName could not be read; a copy was kept")
+        writeText(StoredOutbox.damagedCopyName(fileName), raw)
     }
 
     override suspend fun clearAll() {
@@ -939,6 +938,7 @@ class AndroidProjectionStorage(
         private const val FILE_KNOWN_HOSTS = "known_hosts.json"
         private const val FILE_PENDING_OUTBOX = "pending_outbox.json"
         private const val FILE_FAILED_SENDS = "failed_sends.json"
+        private const val FILE_SKILL_LISTS = "skill_lists.json"
         private const val MAX_CACHED_CONVERSATIONS = 48
         const val DEFAULT_MAX_PERSISTED_STEP_FILES = 80
         const val DEFAULT_MAX_PERSISTED_STEPS_BYTES = 40L * 1024L * 1024L
@@ -954,12 +954,19 @@ data class SharedIncomingPayload(
     val text: String,
     val uris: List<String>,
     val mimeType: String?,
+    /** Files left out because they are not offered as `content://` or belong to this app. */
+    val refusedFileCount: Int = 0,
+    /** Files left out because one message takes [AndroidSharePayloadParser.MAX_FILES]. */
+    val extraFileCount: Int = 0,
 )
 
 /**
  * Safely extracts text, subject, MIME type, and attachment URIs from incoming Android Share intents.
  */
 object AndroidSharePayloadParser {
+    /** As many as the iPhone share sheet accepts: five pictures and five other files. */
+    const val MAX_FILES = 10
+
     fun parse(context: Context, intent: Intent?): SharedIncomingPayload? {
         if (intent == null) return null
         val action = intent.action
@@ -975,41 +982,39 @@ object AndroidSharePayloadParser {
             ?: intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
             ?: ""
 
-        val uris = LinkedHashSet<String>()
+        val uris = LinkedHashSet<Uri>()
 
         if (action == Intent.ACTION_SEND) {
             val streamUri = runCatching {
                 IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
             }.getOrNull()
             if (streamUri != null) {
-                uris.add(streamUri.toString())
+                uris.add(streamUri)
             }
         } else {
             val streamUris = runCatching {
                 IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
             }.getOrNull().orEmpty()
-            for (uri in streamUris) {
-                uris.add(uri.toString())
-            }
+            uris.addAll(streamUris.filterNotNull())
         }
 
         val clipData = intent.clipData
         if (clipData != null) {
             for (i in 0 until clipData.itemCount) {
                 val item = clipData.getItemAt(i)
-                item.uri?.let { uris.add(it.toString()) }
+                item.uri?.let { uris.add(it) }
                 if (text.isBlank()) {
-                    val coerced = runCatching { item.coerceToText(context)?.toString() }.getOrNull()
-                    if (!coerced.isNullOrBlank()) {
-                        text = coerced
-                    }
+                    // Only real words: `coerceToText` would turn a picture into its `content://` address.
+                    text = item.text?.toString().orEmpty()
                 }
             }
         }
 
+        val fromAnotherApp = uris.filter { isFromAnotherApp(context, it) }
+        val accepted = fromAnotherApp.take(MAX_FILES)
         val mimeType = intent.type
-            ?: uris.firstOrNull()?.let { uriStr ->
-                runCatching { context.contentResolver.getType(Uri.parse(uriStr)) }.getOrNull()
+            ?: accepted.firstOrNull()?.let { uri ->
+                runCatching { context.contentResolver.getType(uri) }.getOrNull()
             }
 
         val cleanedText = text.trim()
@@ -1020,9 +1025,22 @@ object AndroidSharePayloadParser {
         return SharedIncomingPayload(
             subject = subject,
             text = cleanedText,
-            uris = uris.toList(),
+            uris = accepted.map { it.toString() },
             mimeType = mimeType,
+            refusedFileCount = uris.size - fromAnotherApp.size,
+            extraFileCount = fromAnotherApp.size - accepted.size,
         )
+    }
+
+    /** Another app could name a file of this one and have it sent along, so only its own `content://` files count. */
+    private fun isFromAnotherApp(context: Context, uri: Uri): Boolean {
+        if (!uri.scheme.equals("content", ignoreCase = true)) return false
+        // A work profile address has a user number in front: `content://10@authority/…`.
+        val authority = uri.authority?.substringAfterLast('@')?.takeIf { it.isNotEmpty() } ?: return false
+        val ownPackage = context.packageName
+        if (authority == ownPackage || authority.startsWith("$ownPackage.")) return false
+        val provider = runCatching { context.packageManager.resolveContentProvider(authority, 0) }.getOrNull()
+        return provider?.packageName != ownPackage
     }
 }
 

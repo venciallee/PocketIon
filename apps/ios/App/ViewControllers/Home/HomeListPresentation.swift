@@ -73,7 +73,7 @@ final class HomeApproveProgress {
 struct HomeApprovalPicture {
     let summary: CascadeSummary
     let symbolName: String
-    let subtitle: String
+    let subtitle: TimedText
     let isRisky: Bool
 }
 

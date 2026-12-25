@@ -36,17 +36,21 @@ public struct AntigravityLiquidGlassSheetPresentationModifier: ViewModifier {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     public var detents: Set<PresentationDetent>
+    /// Where the sheet stands, for a sheet that moves itself (`PocketIonModalSheet`).
+    public var selection: Binding<PresentationDetent>?
     public var dragIndicator: Visibility
     public var disableDuoVerticalBar: Bool
     public var duoPlacement: AntigravityDuoSheetPlacement
 
     public init(
         detents: Set<PresentationDetent> = [.medium, .large],
+        selection: Binding<PresentationDetent>? = nil,
         dragIndicator: Visibility = .visible,
         disableDuoVerticalBar: Bool = true,
         duoPlacement: AntigravityDuoSheetPlacement = .automatic
     ) {
         self.detents = detents
+        self.selection = selection
         self.dragIndicator = dragIndicator
         self.disableDuoVerticalBar = disableDuoVerticalBar
         self.duoPlacement = duoPlacement
@@ -54,7 +58,7 @@ public struct AntigravityLiquidGlassSheetPresentationModifier: ViewModifier {
 
     public func body(content: Content) -> some View {
         let base = content
-            .presentationDetents(detents)
+            .modifier(SheetDetents(detents: detents, selection: selection))
             .presentationDragIndicator(dragIndicator)
             .antigravityDuoSheetBehavior(
                 disableVerticalBar: disableDuoVerticalBar,
@@ -96,6 +100,19 @@ public struct AntigravityLiquidGlassSheetPresentationModifier: ViewModifier {
                 }
         }
         #endif
+    }
+}
+
+private struct SheetDetents: ViewModifier {
+    let detents: Set<PresentationDetent>
+    let selection: Binding<PresentationDetent>?
+
+    func body(content: Content) -> some View {
+        if let selection {
+            content.presentationDetents(detents, selection: selection)
+        } else {
+            content.presentationDetents(detents)
+        }
     }
 }
 
@@ -551,7 +568,8 @@ public extension View {
         modifier(AntigravityLiquidGlassSheetSurfaceModifier(isPresentedAsNativeSheet: isNativeSheet))
     }
 
-    /// Grouped section surface harmonized for Liquid Glass sheets.
+    /// Grouped section surface harmonized for Liquid Glass sheets. Goes away with its last callers, the two boxes in
+    /// `AddContextSheetView` (UE PR 22): a box in a sheet is a `PocketIonSheetSection`.
     func antigravityGlassSheetCard(cornerRadius: CGFloat = 20) -> some View {
         modifier(AntigravityGlassSheetCardModifier(cornerRadius: cornerRadius))
     }

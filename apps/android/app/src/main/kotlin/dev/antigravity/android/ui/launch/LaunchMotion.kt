@@ -17,7 +17,7 @@ import androidx.compose.ui.geometry.center
 import androidx.compose.ui.graphics.Color
 import dev.antigravity.android.core.ui.components.BRAND_LINE_WIDTH
 import dev.antigravity.android.core.ui.components.BRAND_RING_RADIUS
-import dev.antigravity.android.ui.home.withUnscaledMotion
+import dev.antigravity.android.core.ui.motion.withUnscaledMotion
 import dev.antigravity.shared.model.LaunchMark
 import dev.antigravity.shared.model.LaunchPage
 import dev.antigravity.shared.model.LaunchPlan

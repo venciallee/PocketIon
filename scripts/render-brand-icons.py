@@ -25,7 +25,8 @@ This single command synchronizes EVERY brand icon surface across:
   - Android 24dp status-bar / Live Update notification icon (`core-platform/.../ic_stat_brand.xml`)
   - Android legacy mipmaps (`mipmap-{mdpi..xxxhdpi}/ic_launcher{,_round}.png`) & Google Play 512x512 icon
 
-Use `--check` in CI to verify deterministic generated files have zero drift from `assets/brand/`.
+Use `--check` in CI to verify deterministic generated files have zero drift from `assets/brand/`. It also reads what is
+kept by hand and has to agree with them: `LaunchScreen.storyboard` and the ring's colours on the website.
 """
 from __future__ import annotations
 
@@ -1154,6 +1155,7 @@ public struct AntigravityBrandAppIconView: View {{
                         lineWidth: max(0.75, size * 0.0104)
                     )
                 )
+                .accessibilityHidden(true)
         }} else {{
             AntigravityBrandVectorBadge(size: size, cornerRadius: cornerRadius)
         }}
@@ -1207,6 +1209,69 @@ def verify_ring_matches_masters(brand_dir: Path, spec: dict[str, Any]) -> None:
         stops = [(off, color.upper()) for off, color, _ in grad.stops] if grad else []
         if stops != [(float(off), color.upper()) for off, color in zip(ring["offsets"], ring[appearance])]:
             raise RuntimeError(f"{path.name}: gradient 'ring' differs from mark.ring.{appearance} in icon-spec.json")
+
+
+def website_ring_problems(repo_root: Path, spec: dict[str, Any]) -> list[str]:
+    """The website has the ring's stops in its stylesheet, its logo and its tab icon. They are written by hand."""
+    web, ring = repo_root / "apps" / "web", spec["mark"]["ring"]
+    offsets = [float(off) for off in ring["offsets"]]
+    css = (web / "src" / "index.css").read_text(encoding="utf-8")
+    logo = (web / "src" / "components" / "BrandMark.tsx").read_text(encoding="utf-8")
+    tab_icon = (web / "public" / "favicon.svg").read_text(encoding="utf-8")
+
+    def stops(pattern: str, text: str) -> list[tuple[int, str]]:
+        return [(int(index), color.upper()) for index, color in re.findall(pattern, text)]
+
+    light, dark = (list(enumerate(color.upper() for color in ring[name])) for name in ("light", "dark"))
+    problems: list[str] = []
+    # The site is dark first, the tab icon light first.
+    if stops(r"--ring-(\d+):\s*(#[0-9A-Fa-f]{6});", css) != dark + light:
+        problems.append("apps/web/src/index.css: `--ring-n` differs from mark.ring in icon-spec.json")
+    if stops(r"\.r(\d+) \{ stop-color: (#[0-9A-Fa-f]{6}); \}", tab_icon) != light + dark:
+        problems.append("apps/web/public/favicon.svg: `.r0` to `.r4` differ from mark.ring in icon-spec.json")
+    if [off for off, _, _ in parse_gradients(ET.fromstring(tab_icon))["ring"].stops] != offsets:
+        problems.append("apps/web/public/favicon.svg: the offsets differ from mark.ring.offsets in icon-spec.json")
+    typed = re.search(r"RING_OFFSETS = \[([^\]]+)\]", logo)
+    if not typed or [float(off) for off in typed[1].split(",")] != offsets:
+        problems.append("apps/web/src/components/BrandMark.tsx: RING_OFFSETS differs from mark.ring.offsets in icon-spec.json")
+    return problems
+
+
+# The launch screen in points. The pictures bring their own room: the mark in LaunchIcon is 56 wide.
+IOS_LAUNCH_LAYOUT = {
+    ("LaunchIcon", "width", 96.0),
+    ("LaunchIcon", "height", 96.0),
+    ("LaunchIcon", "centerX", "page", "centerX", 0.0),
+    ("LaunchIcon", "centerY", "page", "centerY", 0.0),
+    ("LaunchWordmark", "width", 200.0),
+    ("LaunchWordmark", "height", 80.0),
+    ("LaunchWordmark", "centerX", "page", "centerX", 0.0),
+    ("safeArea", "bottom", "LaunchWordmark", "bottom", 5.0),
+}
+
+
+def ios_launch_screen_problems(repo_root: Path) -> list[str]:
+    """iOS draws the launch screen from the storyboard before any code runs, so no UI test can hold on to it."""
+    path = repo_root / "apps" / "ios" / "App" / "Resources" / "LaunchScreen.storyboard"
+    root = ET.fromstring(path.read_text(encoding="utf-8"))
+    page = root.find(".//viewController/view")
+    if page is None:
+        return [f"{path.name}: has no page"]
+    names = {page.get("id"): "page"}
+    names.update({guide.get("id"): "safeArea" for guide in page.iter("viewLayoutGuide")})
+    names.update({view.get("id"): view.get("image", "") for view in page.iter("imageView")})
+    layout = set()
+    for owner in page.iter():
+        for rule in owner.findall("constraints/constraint"):
+            first = names.get(rule.get("firstItem", owner.get("id")), "?")
+            other = (names.get(rule.get("secondItem"), "?"), rule.get("secondAttribute")) if rule.get("secondItem") else ()
+            layout.add((first, rule.get("firstAttribute"), *other, float(rule.get("constant", "0"))))
+    problems = [f"{path.name}: missing {rule}" for rule in sorted(IOS_LAUNCH_LAYOUT - layout, key=str)]
+    problems += [f"{path.name}: unexpected {rule}" for rule in sorted(layout - IOS_LAUNCH_LAYOUT, key=str)]
+    color = page.find("color[@key='backgroundColor']")
+    if color is None or color.get("name") != "LaunchBackground":
+        problems.append(f"{path.name}: the background is not LaunchBackground")
+    return problems
 
 
 def generate_ios_launch_background_colorset(spec: dict[str, Any]) -> str:
@@ -2060,7 +2125,12 @@ def main() -> int:
         missing_rasters = [
             rel for rel in EXPECTED_RASTER_OUTPUTS if not (repo_root / rel).is_file()
         ]
-        if drifted or missing_rasters:
+        differing = website_ring_problems(repo_root, spec) + ios_launch_screen_problems(repo_root)
+        if drifted or missing_rasters or differing:
+            if differing:
+                print("[DIFFERENT] Kept by hand, correct them there:", file=sys.stderr)
+                for problem in differing:
+                    print(f"  - {problem}", file=sys.stderr)
             if drifted:
                 print("[DRIFT] Out-of-sync generated brand assets (run `python3 scripts/render-brand-icons.py`):", file=sys.stderr)
                 for p in drifted:

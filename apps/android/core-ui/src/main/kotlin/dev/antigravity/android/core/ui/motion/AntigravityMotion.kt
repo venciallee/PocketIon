@@ -262,23 +262,12 @@ object AntigravityMotion {
         const val SCRIM_LIGHT_ALPHA: Float = 0.18f
         const val POPOVER_INITIAL_SCALE: Float = 0.92f
         const val PREDICTIVE_BACK_MIN_SCALE: Float = 0.90f
-        const val DISMISS_VELOCITY_DP_PER_SEC: Float = 600f
-        const val DISMISS_FRACTION_THRESHOLD: Float = 0.40f
         const val REDUCED_MOTION_FADE_MS: Int = UeSpec.Motion.Base.FADE
 
         fun scrimAlpha(isDark: Boolean): Float = if (isDark) SCRIM_DARK_ALPHA else SCRIM_LIGHT_ALPHA
 
         fun rowStaggerDelayMs(index: Int): Int =
             index.coerceIn(0, ROW_STAGGER_MAX_COUNT - 1) * ROW_STAGGER_STEP_MS
-
-        fun enterSpec(
-            profile: AntigravityDesignProfile,
-            reducedMotion: Boolean = false,
-        ): FiniteAnimationSpec<Float> = when {
-            reducedMotion -> tween(durationMillis = REDUCED_MOTION_FADE_MS, easing = EaseOutEasing)
-            profile.usesExpressiveMotion -> responsiveSpring(responseSeconds = 0.38f, dampingFraction = 0.86f)
-            else -> tween(durationMillis = ANDROID_ENTER_MS, easing = EmphasizedDecelerateEasing)
-        }
 
         fun androidEnterTween(reducedMotion: Boolean = false): TweenSpec<Float> =
             tween(

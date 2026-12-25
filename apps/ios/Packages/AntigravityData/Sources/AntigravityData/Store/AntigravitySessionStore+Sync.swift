@@ -2714,6 +2714,7 @@ extension AntigravitySessionStore {
                     let existing = workingSummaries[idx]
                     let prevStepCount = existing.stepCount
                     var merged = decoded
+                    merged.keepTime(of: existing)
                     if existing.hasResolvedTitle && !merged.hasResolvedTitle {
                         merged.title = existing.title
                         merged.hasResolvedTitle = true
@@ -2778,7 +2779,7 @@ extension AntigravitySessionStore {
                     merged.hasExplicitStatus = existing.hasExplicitStatus || decoded.hasExplicitStatus
 
                     let stepCountAdvanced = merged.stepCount > prevStepCount
-                    let timestampAdvanced = decoded.updatedAt.timeIntervalSince(existing.updatedAt) > 0.5
+                    let timestampAdvanced = decoded.isLater(than: existing)
                     applyApprovalPreservingSummaryMerge(
                         existing: existing,
                         merged: &merged,
@@ -2825,7 +2826,7 @@ extension AntigravitySessionStore {
                         }
                     } else if merged.status == .inProgress || merged.status == .pending {
                         merged.isUnread = false
-                    } else if let latestViewed {
+                    } else if let latestViewed, merged.hasKnownTime {
                         merged.isUnread = merged.updatedAt.timeIntervalSince(latestViewed) > 0.5
                             || merged.status == .waiting
                             || merged.status == .blocked
@@ -2995,7 +2996,6 @@ extension AntigravitySessionStore {
                     settledEmptyTitleCascadeIds.remove(cid)
                 }
                 updated.updatedAt = Date()
-                updated.relativeTimeLabel = "now"
                 updated.statusSubtitle = AntigravityRPCClient.buildLiveStatusSubtitle(
                     status: newStatus,
                     stepCount: updated.stepCount,
@@ -3555,11 +3555,13 @@ extension AntigravitySessionStore {
               hasOriginOrHydratedTail else {
             return false
         }
-        guard !hasPendingOptimisticUserTurn(for: cascadeId) else { return false }
+        guard !isAwaitingUserTurn(for: cascadeId) else { return false }
         guard !summary.needsTitleHydration else { return false }
-        guard !CascadeStep.hasUnansweredLatestUserTurn(in: cachedSteps) else { return false }
+        // The bubble of a message that was not sent is no step of the host, and nobody is going to answer it.
+        let hostSteps = cachedSteps.filter { !$0.isOptimisticLocal }
+        guard !CascadeStep.hasUnansweredLatestUserTurn(in: hostSteps) else { return false }
         let knownCount = summary.stepCount
-        let cachedExtent = CascadeStep.coveredStepExtent(in: cachedSteps)
+        let cachedExtent = CascadeStep.coveredStepExtent(in: hostSteps)
         let marker = syncedStepsMarkerByCascadeId[cascadeId]
         let satisfiesKnownCountOrSyncedMarker =
             (knownCount > 0 && cachedExtent >= knownCount)
@@ -3669,7 +3671,7 @@ extension AntigravitySessionStore {
             || entrySummary?.status == .waiting
             || entrySummary?.status == .blocked
         let hasOptimisticSendAtEntry = (optimisticActiveUntilByCascadeId[cascadeId].map { $0 > Date() } ?? false)
-            || hasPendingOptimisticUserTurn(for: cascadeId)
+            || isAwaitingUserTurn(for: cascadeId)
             || hasInFlightSend(for: cascadeId)
         let hasPendingPrioritizedRefresh: Bool = {
             guard !cascadeId.isEmpty, let pendingCid = pendingPrioritizedRefreshCascadeId, !pendingCid.isEmpty else {
@@ -3966,7 +3968,7 @@ extension AntigravitySessionStore {
             || initialSummary?.status == .waiting
             || initialSummary?.status == .blocked
         let hasInitialOptimisticTurn = withinInitialOptimisticSend
-            || hasPendingOptimisticUserTurn(for: cascadeId)
+            || isAwaitingUserTurn(for: cascadeId)
             || hasInFlightSend(for: cascadeId)
         let hasInitialHydratedTail = CascadeStep.isHydratedTailSlice(in: initialInMemorySteps)
             || ((initialInMemorySteps.first?.stepIndex ?? 0) > 0
@@ -4117,7 +4119,8 @@ extension AntigravitySessionStore {
                         self.confirmedServerStepsByCascadeId[cascadeId] = reconciledDisk.filter { !$0.isQueuedInOutbox }
                         let mergedCached = self.mergeRemoteStepsPreservingOptimisticTurn(
                             cascadeId: cascadeId,
-                            remoteSteps: reconciledDisk
+                            remoteSteps: reconciledDisk,
+                            source: .diskCache
                         )
                         if mergedCached != latestNow {
                             self.stepsByCascadeId[cascadeId] = mergedCached
@@ -4142,14 +4145,12 @@ extension AntigravitySessionStore {
             if let self, !forceRefresh, !bypassIdleCache {
                 let cachedNow = self.stepsByCascadeId[cascadeId] ?? []
                 if let failedNow = self.lastFailedSendByCascadeId[cascadeId],
-                   failedNow.stepIndex > 0,
-                   cachedNow.contains(where: { $0.stepIndex > failedNow.stepIndex }) {
+                   self.isFailedMessageOnHost(failedNow, in: cascadeId, steps: self.confirmedServerSteps(for: cascadeId)) {
                     self.clearResolvedFailedSend(for: cascadeId)
                 }
                 let currentSummary = self.routingSummary(for: cascadeId)
                 let withinOptimistic = (self.optimisticActiveUntilByCascadeId[cascadeId].map { $0 > Date() } ?? false)
                 if !withinOptimistic,
-                   self.lastFailedSendByCascadeId[cascadeId] == nil,
                    self.isIdleCachedTrajectoryFresh(
                        cascadeId: cascadeId,
                        cachedSteps: cachedNow,
@@ -4228,7 +4229,6 @@ extension AntigravitySessionStore {
                         let serverOnlyPreload = MessageEchoReconciler.extractConfirmedServerSteps(rawPreloadedSteps)
                         self.kmpEngine?.recordChatOpenStage(cascadeId: cascadeId, stage: serverOnlyPreload.isEmpty ? "preloadEmpty" : "preloadHit")
                         if !serverOnlyPreload.isEmpty {
-                    let hadPendingOptimistic = self.hasPendingOptimisticUserTurn(for: cascadeId)
                     let confirmedBase = self.confirmedServerSteps(for: cascadeId)
                     let preloadSource: StepMergeSource = (serverOnlyPreload.first?.stepIndex ?? 0) == 0 ? .fullSnapshot : .tailPage
                     let confirmedPreloaded = MessageEchoReconciler.mergeServerSteps(
@@ -4238,21 +4238,14 @@ extension AntigravitySessionStore {
                         isSnapshotComplete: preloadSource == .fullSnapshot
                     ).steps
                     self.confirmedServerStepsByCascadeId[cascadeId] = confirmedPreloaded
-                    let existingFailedPreload = self.lastFailedSendByCascadeId[cascadeId]
-                    let resolvedFailedByPreload = existingFailedPreload.map { failed in
-                        self.isClientMessageConfirmed(failed.clientMessageId, for: cascadeId)
-                            || Self.isFailedSendResolvedByServerSteps(failed: failed, confirmedServerSteps: confirmedPreloaded)
-                    } ?? false
-                    if resolvedFailedByPreload, let existingFailedPreload {
-                        self.prunePendingOptimisticTurn(forCascadeId: cascadeId, matching: existingFailedPreload)
+                    let (preloadedSteps, isFailedSendSettled) = self.mergeSettlingFailedSend(in: cascadeId) {
+                        self.mergeRemoteStepsPreservingOptimisticTurn(
+                            cascadeId: cascadeId,
+                            remoteSteps: confirmedPreloaded,
+                            source: preloadSource,
+                            isSnapshotComplete: preloadSource == .fullSnapshot
+                        )
                     }
-                    let preloadedSteps = self.mergeRemoteStepsPreservingOptimisticTurn(
-                        cascadeId: cascadeId,
-                        remoteSteps: confirmedPreloaded,
-                        source: preloadSource,
-                        isSnapshotComplete: preloadSource == .fullSnapshot
-                    )
-                    let prevCount = self.stepsByCascadeId[cascadeId]?.count ?? 0
                     if (self.stepsByCascadeId[cascadeId] ?? []) != preloadedSteps {
                         self.stepsByCascadeId[cascadeId] = preloadedSteps
                         self.harvestEmbedResources(from: preloadedSteps)
@@ -4266,10 +4259,7 @@ extension AntigravitySessionStore {
                             cachedSteps: preloadedSteps,
                             summary: refreshedSummary
                         )
-                    let advanced = resolvedFailedByPreload
-                        || preloadedSteps.count > prevCount
-                        || (hadPendingOptimistic && !self.hasPendingOptimisticUserTurn(for: cascadeId))
-                    if advanced, self.lastFailedSendByCascadeId[cascadeId] != nil {
+                    if isFailedSendSettled {
                         self.clearResolvedFailedSend(for: cascadeId)
                     }
                     if self.activeCascadeId == cascadeId {
@@ -4281,9 +4271,7 @@ extension AntigravitySessionStore {
                         if !preloadStillNeedsReply {
                             self.isLoadingSteps = false
                         }
-                        if advanced {
-                            self.stepLoadErrorText = nil
-                        } else if self.lastFailedSendByCascadeId[cascadeId] == nil {
+                        if self.lastFailedSendByCascadeId[cascadeId] == nil {
                             self.stepLoadErrorText = nil
                         }
                     }
@@ -4507,7 +4495,6 @@ extension AntigravitySessionStore {
                         && (!self.isLiveBackendConnected || !self.activeHost.isOnline) {
                         self.markBackendReconnected()
                     }
-                    let hadPendingOptimistic = self.hasPendingOptimisticUserTurn(for: cascadeId)
                     let currentCached = self.stepsByCascadeId[cascadeId] ?? []
                     let rawServerOnlyRemote = MessageEchoReconciler.extractConfirmedServerSteps(remoteSteps)
                     let effectiveRemoteSteps: [CascadeStep]
@@ -4553,20 +4540,14 @@ extension AntigravitySessionStore {
                         }
                         self.confirmedServerStepsByCascadeId[cascadeId] = confirmedMerged
                         self.lastWriteSemanticsByCascadeId[cascadeId] = StepWriteSemantics.tailRefresh().wireName
-                        let existingFailedRemote = self.lastFailedSendByCascadeId[cascadeId]
-                        let resolvedFailedByRemote = existingFailedRemote.map { failed in
-                            self.isClientMessageConfirmed(failed.clientMessageId, for: cascadeId)
-                                || Self.isFailedSendResolvedByServerSteps(failed: failed, confirmedServerSteps: confirmedMerged)
-                        } ?? false
-                        if resolvedFailedByRemote, let existingFailedRemote {
-                            self.prunePendingOptimisticTurn(forCascadeId: cascadeId, matching: existingFailedRemote)
+                        let (rawEffectiveRemoteSteps, isFailedSendSettled) = self.mergeSettlingFailedSend(in: cascadeId) {
+                            self.mergeRemoteStepsPreservingOptimisticTurn(
+                                cascadeId: cascadeId,
+                                remoteSteps: confirmedMerged,
+                                source: syncSource,
+                                isSnapshotComplete: syncSource == .fullSnapshot
+                            )
                         }
-                        let rawEffectiveRemoteSteps = self.mergeRemoteStepsPreservingOptimisticTurn(
-                            cascadeId: cascadeId,
-                            remoteSteps: confirmedMerged,
-                            source: syncSource,
-                            isSnapshotComplete: syncSource == .fullSnapshot
-                        )
                         // P0-3: Normalize missing timestamps (`<= 1.0`) consistently with `applyKmpLiveChatUpdate`
                         // so identical final returns have `stepsChanged == false` and avoid redundant re-projection.
                         if !currentCached.isEmpty {
@@ -4595,19 +4576,12 @@ extension AntigravitySessionStore {
                         } else {
                             stepsChanged = currentCached != effectiveRemoteSteps
                         }
-                        if resolvedFailedByRemote {
+                        if isFailedSendSettled {
                             self.clearResolvedFailedSend(for: cascadeId)
                         }
                     }
-                    let remoteAdvanced = effectiveRemoteSteps.count > existingStepsSnapshot.count
-                        || (hadPendingOptimistic && !self.hasPendingOptimisticUserTurn(for: cascadeId))
                     if self.stepReadTimeoutCascadeId == cascadeId { self.stepReadTimeoutSince = nil }
-                    if remoteAdvanced {
-                        if self.lastFailedSendByCascadeId[cascadeId] != nil {
-                            self.clearResolvedFailedSend(for: cascadeId)
-                        }
-                        self.stepLoadErrorText = nil
-                    } else if self.lastFailedSendByCascadeId[cascadeId] == nil {
+                    if self.lastFailedSendByCascadeId[cascadeId] == nil {
                         self.stepLoadErrorText = nil
                     }
                     let withinOptimisticWindow = (self.optimisticActiveUntilByCascadeId[cascadeId].map { $0 > Date() } ?? false)
@@ -4733,7 +4707,7 @@ extension AntigravitySessionStore {
                                 self.summaries[sumIdx].statusSubtitle = nextStatusSubtitle
                                 summaryDidMutate = true
                             }
-                            if !self.hasPendingOptimisticUserTurn(for: cascadeId) {
+                            if !self.isAwaitingUserTurn(for: cascadeId) {
                                 self.syncedStepsMarkerByCascadeId[cascadeId] = (
                                     stepCount: self.summaries[sumIdx].stepCount,
                                     updatedAt: self.summaries[sumIdx].updatedAt
@@ -4781,8 +4755,7 @@ extension AntigravitySessionStore {
                                 stepCount: effectiveStepExtent,
                                 currentStepIndex: max(1, effectiveStepExtent),
                                 totalSteps: max(1, effectiveStepExtent),
-                                updatedAt: effectiveRemoteSteps.last(where: { $0.createdAt.timeIntervalSince1970 > 1.0 })?.createdAt ?? Date(),
-                                relativeTimeLabel: "now",
+                                updatedAt: effectiveRemoteSteps.last(where: { $0.createdAt.timeIntervalSince1970 > 1.0 })?.createdAt ?? Date(timeIntervalSince1970: 0),
                                 statusSubtitle: AntigravityRPCClient.buildLiveStatusSubtitle(
                                     status: reconciled.status,
                                     stepCount: effectiveStepExtent,
@@ -7316,7 +7289,7 @@ extension AntigravitySessionStore {
         }
         let existingSteps = stepsByCascadeId[cascadeId] ?? []
         guard !existingSteps.isEmpty else { return false }
-        let coveredExtent = CascadeStep.coveredStepExtent(in: existingSteps)
+        let coveredExtent = CascadeStep.coveredStepExtent(in: existingSteps.filter { !$0.isOptimisticLocal })
         let knownCount = max(summary.stepCount, coveredExtent)
         guard knownCount >= 200, summary.stepCount <= coveredExtent else {
             return false
@@ -7329,7 +7302,7 @@ extension AntigravitySessionStore {
         if let until = optimisticActiveUntilByCascadeId[cascadeId], until > Date() {
             return false
         }
-        if hasPendingOptimisticUserTurn(for: cascadeId) { return false }
+        if isAwaitingUserTurn(for: cascadeId) { return false }
         if existingSteps.contains(where: {
             $0.isQueuedInOutbox
                 || $0.status == .inProgress
@@ -7583,7 +7556,7 @@ extension AntigravitySessionStore {
             }
             applyHydratedMetadataIfNeeded(cascadeId: cascadeId, steps: mergedRemote, persist: true)
             if let updatedSummary = summaries.first(where: { $0.cascadeId == cascadeId }) {
-                if !hasPendingOptimisticUserTurn(for: cascadeId) {
+                if !isAwaitingUserTurn(for: cascadeId) {
                     syncedStepsMarkerByCascadeId[cascadeId] = (
                         stepCount: max(updatedSummary.stepCount, CascadeStep.coveredStepExtent(in: mergedRemote)),
                         updatedAt: updatedSummary.updatedAt

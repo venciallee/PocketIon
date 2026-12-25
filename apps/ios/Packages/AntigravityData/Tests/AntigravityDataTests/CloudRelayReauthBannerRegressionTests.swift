@@ -643,6 +643,35 @@ final class CloudRelayReauthBannerRegressionTests: XCTestCase {
         XCTAssertTrue(keyErrEngine.didCancelPendingAttempt, "Store cancelPendingConnectionAttempt must cancel KMP engine too")
     }
 
+    /// Twin of `CloudRelayReauthStateTest` in `shared/core-domain`. Welcome shows this status as its badge
+    /// (`testExpiredLinkIsSaidOnWelcome`).
+    @MainActor
+    func testARefusedLinkOnAFreshPhoneSaysThatTheSignInExpired() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ag-refused-link-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = AntigravitySessionStore.makeLiveStore(
+            projectionStore: LocalProjectionStore(storageDirectory: directory),
+            secretStore: InMemorySecretStore(),
+            preferencesStore: InMemoryPreferencesStore()
+        )
+        store.kmpEngine = KeyErr504AndCancelSpyKmpEngineDouble(relayError: .unauthorized("401"))
+        defer { store.suspendNetworkingForBackground() }
+
+        let isConnected = await store.connectCloudRelay(
+            relayURLString: "https://antigravity.google.com/r/11111111-2222-3333-4444-555555555555",
+            sessionCookie: "SAPISID=made_up; SID=made_up",
+            authUser: "0"
+        )
+
+        XCTAssertFalse(isConnected)
+        XCTAssertEqual(store.connectionStatusText, "Google Sign-In Expired")
+        XCTAssertTrue(store.isCloudReauthRequired)
+        XCTAssertFalse(store.hasPairedBackend)
+        XCTAssertFalse(store.isLiveBackendConnected)
+        XCTAssertNotNil(store.connectionErrorText)
+    }
+
     @MainActor
     func testOfflineRecoveryAndReconnectSkipHeadlessRenewalWhenSignInSheetOrReauthActive() async throws {
         XCTAssertEqual(CloudRelaySignInUXPolicy.navigationRequestTimeoutSeconds, 15.0)
@@ -871,6 +900,17 @@ private final class NSLockedInt: @unchecked Sendable {
 
 private final class KeyErr504AndCancelSpyKmpEngineDouble: AntigravityKmpEnginePort, @unchecked Sendable {
     var didCancelPendingAttempt = false
+    private let relayError: AntigravityRPCError
+
+    init(
+        relayError: AntigravityRPCError = .httpError(
+            statusCode: 504,
+            body: "Cloud Relay handshake timed out after 22s. [trace=list(u=0):keyErr@225ms->discoverKey:start@225ms]"
+        )
+    ) {
+        self.relayError = relayError
+    }
+
     nonisolated var engineName: String { "KeyErr504Spy" }
     nonisolated var isSummaryStreamHealthy: Bool { false }
     nonisolated var isUsingShortPollingFallback: Bool { false }
@@ -902,10 +942,7 @@ private final class KeyErr504AndCancelSpyKmpEngineDouble: AntigravityKmpEnginePo
         isRestoringSavedSession: Bool,
         strictTargetMatch: Bool
     ) async throws -> BackendHandshakeResult {
-        throw AntigravityRPCError.httpError(
-            statusCode: 504,
-            body: "Cloud Relay handshake timed out after 22s. [trace=list(u=0):keyErr@225ms->discoverKey:start@225ms]"
-        )
+        throw relayError
     }
 
     func probeHostReachability(allowCrossHostFallback: Bool) async throws -> HostReachabilityProbeResult {

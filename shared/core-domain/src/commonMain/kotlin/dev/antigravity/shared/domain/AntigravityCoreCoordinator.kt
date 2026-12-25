@@ -56,7 +56,6 @@ import dev.antigravity.shared.model.EmbedResourceSource
 import dev.antigravity.shared.model.EmbedSignInException
 import dev.antigravity.shared.model.ResolvedEmbedResource
 import dev.antigravity.shared.model.RevertPreviewResult
-import dev.antigravity.shared.model.SidebarQuickStatusFilter
 import dev.antigravity.shared.model.SidebarTaskStatusHelper
 import dev.antigravity.shared.model.SkillSummary
 import dev.antigravity.shared.model.SlashCommandCatalog
@@ -112,6 +111,7 @@ import dev.antigravity.shared.protocol.ScopedRefreshTrace
 import dev.antigravity.shared.protocol.SmartHeartbeatDecision
 import dev.antigravity.shared.protocol.WorkspaceProbeSource
 import dev.antigravity.shared.protocol.withNetworkOperationContext
+import dev.antigravity.shared.protocol.withTransferTimeoutOrNull
 import dev.antigravity.shared.protocol.DirectOnePlatformCodec
 import dev.antigravity.shared.protocol.FederatedWorkspaceSyncResult
 import dev.antigravity.shared.protocol.GitHubPullRequestStatusClient
@@ -134,9 +134,13 @@ import dev.antigravity.shared.protocol.RequestPurposeContext
 import dev.antigravity.shared.protocol.SapisidHashGenerator
 import dev.antigravity.shared.protocol.ScheduledTaskDescriptor
 import dev.antigravity.shared.protocol.SchedulerRejectedException
+import dev.antigravity.shared.protocol.SchedulerResourceClass
 import dev.antigravity.shared.protocol.SchedulerTaskIntent
+import dev.antigravity.shared.protocol.SkillInventoryCache
+import dev.antigravity.shared.protocol.SkillRead
 import dev.antigravity.shared.protocol.TargetContext
 import dev.antigravity.shared.protocol.TlsEngineConfig
+import dev.antigravity.shared.protocol.TransportConnectionDeadException
 import dev.antigravity.shared.protocol.UnifiedTaskNetworkScheduler
 import dev.antigravity.shared.protocol.currentTimeMillis
 import kotlinx.coroutines.CancellationException
@@ -255,6 +259,7 @@ public class AntigravityCoreCoordinator(
     public val currentActionFeedback: StateFlow<ActionFeedback?> = _currentActionFeedback.asStateFlow()
     private var currentActionFeedbackHandler: (() -> Unit)? = null
     private var actionFeedbackDismissJob: Job? = null
+    private var isActionFeedbackHeld: Boolean = false
     private val pendingActionFeedbackJobs = mutableMapOf<String, Job>()
     internal var actionFeedbackPendingDelayMs: Long = ActionFeedback.PENDING_SPINNER_DELAY_MS
     internal var actionFeedbackAutoDismissEnabled: Boolean = true
@@ -281,7 +286,6 @@ public class AntigravityCoreCoordinator(
     internal var cookieExpiryLeadTimeMs: Long = DEFAULT_COOKIE_EXPIRY_LEAD_TIME_MS
     internal var proactiveExpiryRetryCooldownMs: Long = DEFAULT_EXPIRY_RETRY_COOLDOWN_MS
     private var streamErrorProbeJob: Job? = null
-    private var outboxAutoReplayJob: Job? = null
     private val unsentTombstoneDismissJobs = MutableStateFlow<Map<String, Job>>(emptyMap())
     public var unsentTombstoneAutoDismissDelayMs: Long = DEFAULT_UNSENT_TOMBSTONE_TTL_MS
     internal var outboxBackoffDelaysMs: List<Long> = OutboxRetryPolicy.BACKOFF_DELAYS_MS
@@ -362,7 +366,8 @@ public class AntigravityCoreCoordinator(
         val confirmed = chatStore.confirmedServerSteps(cascadeId)
         return stepCount > 0 && CascadeStep.coveredStepExtent(confirmed) == stepCount
     }
-    private var liveChatStreamCascadeId: String? = null
+    internal var liveChatStreamCascadeId: String? = null
+        private set
     private var liveChatStreamIsCloud: Boolean = false
     private var liveChatStreamInstanceUuidOverride: String? = null
     private var suspendedLiveChatTarget: Triple<String, Boolean, String?>? = null
@@ -665,7 +670,6 @@ public class AntigravityCoreCoordinator(
     private var lastSlashCommandsIncomplete: Boolean = false
     private var lastSlashCommandsFailedSyncMs: Long = 0L
     private var lastSlashCommandsFailedScopeKey: String? = null
-    private var lastSlashCommandsFailedUserInitiated: Boolean = false
 
     private fun scheduleQuietBackgroundAutomationsRefresh(force: Boolean = false) {
         if (!enablePostConnectHydration || isVerificationMode) return
@@ -704,6 +708,11 @@ public class AntigravityCoreCoordinator(
     private val effectiveAppReleaseUpdateChecker: AppReleaseUpdateChecker
         get() = appReleaseUpdateCheckerOverride ?: appReleaseUpdateChecker
 
+    private val skillInventoryCache = SkillInventoryCache(
+        load = projectionStorage::loadSkillInventories,
+        save = projectionStorage::saveSkillInventories,
+    )
+
     public val connectionStore: ConnectionDomainStore = ConnectionDomainStore(
         secretStore = secretStore,
         networkMonitor = networkMonitor,
@@ -726,6 +735,7 @@ public class AntigravityCoreCoordinator(
             }
         }
         store.taskSchedulerProvider = { taskScheduler }
+        store.skillInventoryCache = skillInventoryCache
     }
 
     /** Per-host business sync health tracker separating transport from verified data freshness. */
@@ -955,6 +965,7 @@ public class AntigravityCoreCoordinator(
 
     public val reviewStore: ReviewAndVcsStore = ReviewAndVcsStore(
         onCapabilityError = ::reportCapabilityError,
+        failureWithoutClient = { connectionStore.state.value.failureWithoutClient },
     )
 
     public val orchestrationStore: OrchestrationAndSideChannelStore = OrchestrationAndSideChannelStore(
@@ -1019,6 +1030,15 @@ public class AntigravityCoreCoordinator(
     public suspend fun exitInteractiveDemoMode() {
         isVerificationMode = false
         disconnectAndClearCredentials()
+    }
+
+    /**
+     * Before anything is paired, for the scanner: signing out and leaving the demo stop the monitor.
+     * Twin of Swift's `startNetworkPathMonitoringIfNeeded`.
+     */
+    public fun startNetworkMonitoring() {
+        if (isVerificationMode || connectionStore.state.value.isNetworkingSuspended) return
+        connectionStore.startNetworkMonitoring()
     }
 
     private fun clearInteractiveDemoStateBeforeLiveConnect() {
@@ -1387,7 +1407,7 @@ public class AntigravityCoreCoordinator(
     }
 
     /**
-     * Unified Home `Unread` projection matching `SidebarTaskStatusHelper.classifyConversation == UNREAD_DONE`
+     * Unified Home `Unread` projection matching `SidebarTaskStatusHelper.isUnreadConversation`
      * (`isUnread`, not archived, not waiting for approval, and not running/pending/background-working).
      * Includes both completed (`DONE`/`UNSPECIFIED`) and failed (`ERROR`/`CANCELLED`) unread turns,
      * sorted most recently updated first. Zero network I/O — pure in-memory O(S) projection.
@@ -1411,15 +1431,11 @@ public class AntigravityCoreCoordinator(
                     summary.cascadeId !in waitingIds &&
                     !isUnsentLocalNewConversation(summary.cascadeId) &&
                     summaryMatchesHostScope(summary, hostScope) &&
-                    SidebarTaskStatusHelper.classifyConversation(
-                        status = summary.status,
-                        pendingInteractionTitle = summary.pendingInteractionTitle,
-                        isUnread = summary.isUnread,
+                    SidebarTaskStatusHelper.isUnreadConversation(
+                        summary = summary,
                         hasFailedSend = summary.cascadeId in failedSendCascadeIds,
                         isRetryingSend = summary.cascadeId in retryingSendCascadeIds,
-                        isBackgroundWorking = summary.isBackgroundWorking,
-                        hasRunningSubagents = summary.hasRunningSubagents,
-                    ) == SidebarQuickStatusFilter.UNREAD_DONE
+                    )
             }
             .sortedByDescending { it.updatedAtEpochMs }
             .toList()
@@ -1915,7 +1931,6 @@ public class AntigravityCoreCoordinator(
     private class SlashRefreshFlight(
         val scopeKey: String,
         val hostGeneration: Long,
-        val userInitiated: Boolean,
         val force: Boolean,
         val partials: StateFlow<List<SlashCommandItem>?>,
         val result: Deferred<List<SlashCommandItem>?>,
@@ -1974,6 +1989,9 @@ public class AntigravityCoreCoordinator(
     /**
      * Refreshes live Desktop slash commands from upstream `GetSlashCommands`, `GetAllSkills`,
      * `GetAllWorkflows`, and `ListMcpPrompts` (throttled per host/workspace unless [force] is `true`).
+     *
+     * Skills can be several MB, so only [userInitiated] (the user opened the list) or [force] asks the computer.
+     * Without them this is [showSavedSlashCommands].
      */
     @Throws(Throwable::class)
     public suspend fun refreshSlashCommands(
@@ -1993,7 +2011,7 @@ public class AntigravityCoreCoordinator(
 
     /**
      * [refreshSlashCommands] with progress. Catalogs are kept per host and workspace:
-     * - a catalog younger than 60s is shown without a request, so prefetched results are used as they are;
+     * - a catalog younger than 60s is shown without a request;
      * - otherwise the best known list is shown at once and live results are added to it as they arrive.
      *
      * Callers of the same scope share one refresh. It belongs to the coordinator, so closing the popup
@@ -2009,13 +2027,14 @@ public class AntigravityCoreCoordinator(
         onPartialCommands: ((List<SlashCommandItem>) -> Unit)? = null,
     ): List<SlashCommandItem>? {
         if (isVerificationMode) return null
-        val client = connectionStore.activeClient() ?: return settingsStore.state.value.liveSlashCommands
         val (scopeKey, cleanedUris) = resolvedSlashCommandsScopeKey(
             workspaceUris = workspaceUris,
             instanceUuidOverride = instanceUuidOverride,
         )
         val capturedGen = hostSwitchGeneration
-        if (userInitiated) slashMenuScopeKey = scopeKey
+        slashMenuScopeKey = scopeKey
+        val client = connectionStore.activeClient()?.takeIf { userInitiated || force }
+            ?: return showSavedSlashCommands(workspaceUris, instanceUuidOverride)
         if (!force) {
             freshSlashCatalog(scopeKey)?.let { fresh ->
                 if (mayPublishSlashScope(scopeKey)) lastSlashCommandsIncomplete = false
@@ -2024,30 +2043,21 @@ public class AntigravityCoreCoordinator(
                 return fresh.commands
             }
         }
-        val targetHostKey = scopeKey.substringBefore('|')
-        val lastKnown = slashCatalogByScopeKey.value[scopeKey]?.commands
-            ?: cachedSlashCommandsByHostId.value[targetHostKey]?.let(SlashCommandCatalog::reusableInOtherWorkspace)
+        val lastKnown = lastKnownSlashCommands(scopeKey, cleanedUris)
         if (lastSlashCommandsScopeKey != scopeKey) publishSlashCommands(scopeKey, lastKnown)
-        // Never let a background failure's cooldown block an explicit interactive `/` open.
-        val cooldownApplies = !userInitiated || lastSlashCommandsFailedUserInitiated
-        val failureCooldownMs = if (userInitiated) 1_500L else 5_000L
         if (!force &&
-            cooldownApplies &&
             lastSlashCommandsFailedScopeKey == scopeKey &&
             lastSlashCommandsFailedSyncMs > 0L &&
-            (currentTimeMillis() - lastSlashCommandsFailedSyncMs) < failureCooldownMs
+            (currentTimeMillis() - lastSlashCommandsFailedSyncMs) < SLASH_FAILURE_COOLDOWN_MS
         ) {
             return settingsStore.state.value.liveSlashCommands
         }
         val flight = slashRefreshMutex.withLock {
-            // An interactive open does not wait behind a background refresh: it starts its own, and the
-            // client joins the RPCs already in flight at the higher priority.
             slashRefreshFlights.value.firstOrNull {
                 it.scopeKey == scopeKey &&
                     it.hostGeneration == capturedGen &&
                     it.result.isActive &&
-                    (it.force || !force) &&
-                    (it.userInitiated || !userInitiated)
+                    (it.force || !force)
             } ?: startSlashRefresh(
                 client = client,
                 scopeKey = scopeKey,
@@ -2097,6 +2107,7 @@ public class AntigravityCoreCoordinator(
         }
         val base = lastKnown ?: SlashCommandCatalog.coldStartBase()
         val partials = MutableStateFlow(lastKnown)
+        val settings = settingsStore.state.value
         val result = scope.async(workDispatcher, start = CoroutineStart.LAZY) {
             val discovery = client.fetchSlashCommandsDetailed(
                 workspaceUris = workspaceUris,
@@ -2104,6 +2115,8 @@ public class AntigravityCoreCoordinator(
                 instanceUuidOverride = instanceUuidOverride,
                 userInitiated = userInitiated,
                 forceFreshRead = force,
+                modelId = settings.resolvedSelectedModelId,
+                isModelAlias = settings.resolvedSelectedIsModelAlias,
                 onPartialCommands = { partial ->
                     if (hostSwitchGeneration == hostGeneration) {
                         val shown = settingsStore.state.value.liveSlashCommands
@@ -2143,7 +2156,6 @@ public class AntigravityCoreCoordinator(
                 } else {
                     lastSlashCommandsFailedScopeKey = scopeKey
                     lastSlashCommandsFailedSyncMs = completedAt
-                    lastSlashCommandsFailedUserInitiated = userInitiated
                 }
                 if (mayPublishSlashScope(scopeKey)) lastSlashCommandsIncomplete = !isComplete
                 if (commands != null) publishSlashCommands(scopeKey, commands)
@@ -2153,7 +2165,6 @@ public class AntigravityCoreCoordinator(
         val flight = SlashRefreshFlight(
             scopeKey = scopeKey,
             hostGeneration = hostGeneration,
-            userInitiated = userInitiated,
             force = force,
             partials = partials,
             result = result,
@@ -2167,9 +2178,42 @@ public class AntigravityCoreCoordinator(
         return flight
     }
 
+    /**
+     * Shows the best `/` list known without asking the computer, for example when the message box gets focus or
+     * before the connection is there. A list that belongs to another repository is replaced.
+     */
+    @Throws(Throwable::class)
+    public suspend fun showSavedSlashCommands(
+        workspaceUris: List<String> = emptyList(),
+        instanceUuidOverride: String? = null,
+    ): List<SlashCommandItem>? {
+        if (isVerificationMode) return null
+        val (scopeKey, cleanedUris) = resolvedSlashCommandsScopeKey(
+            workspaceUris = workspaceUris,
+            instanceUuidOverride = instanceUuidOverride,
+        )
+        slashMenuScopeKey = scopeKey
+        syncSlashRefreshingFlag()
+        val shown = settingsStore.state.value.liveSlashCommands
+        if (!shown.isNullOrEmpty() && lastSlashCommandsScopeKey == scopeKey) return shown
+        publishSlashCommands(scopeKey, lastKnownSlashCommands(scopeKey, cleanedUris))
+        return settingsStore.state.value.liveSlashCommands
+    }
+
+    private suspend fun lastKnownSlashCommands(scopeKey: String, workspaceUris: List<String>): List<SlashCommandItem>? =
+        slashCatalogByScopeKey.value[scopeKey]?.commands
+            ?: cachedSlashCommandsByHostId.value[scopeKey.substringBefore('|')]
+                ?.let(SlashCommandCatalog::reusableInOtherWorkspace)
+            ?: savedSlashCommands(scopeKey, workspaceUris)
+
+    /** What `/` can show before the computer answers: the static commands and the skills saved on the phone. */
+    private suspend fun savedSlashCommands(scopeKey: String, workspaceUris: List<String>): List<SlashCommandItem>? =
+        skillInventoryCache.bestKnownSlashCommands(scopeKey.substringBefore('|'), workspaceUris)
+            ?.let { SlashCommandCatalog.mergePartial(base = SlashCommandCatalog.coldStartBase(), partial = it) }
+
     private fun freshSlashCatalog(scopeKey: String): SlashCatalogEntry? =
         slashCatalogByScopeKey.value[scopeKey]?.takeIf {
-            !it.isIncomplete && (currentTimeMillis() - it.syncedAtMs) < 60_000L
+            !it.isIncomplete && (currentTimeMillis() - it.syncedAtMs) < SLASH_CATALOG_FRESH_MS
         }
 
     private fun rememberSlashCatalog(scopeKey: String, entry: SlashCatalogEntry) {
@@ -2208,7 +2252,6 @@ public class AntigravityCoreCoordinator(
     private fun clearSlashFailure() {
         lastSlashCommandsFailedScopeKey = null
         lastSlashCommandsFailedSyncMs = 0L
-        lastSlashCommandsFailedUserInitiated = false
     }
 
     /** Forgets which scope the `/` list shows, but keeps the per-scope catalogs. */
@@ -2220,35 +2263,16 @@ public class AntigravityCoreCoordinator(
         syncSlashRefreshingFlag()
     }
 
-    private fun evictSlashCatalogs(hostKeys: Set<String>) {
+    private suspend fun evictSlashCatalogs(hostKeys: Set<String>) {
         cachedSlashCommandsByHostId.update { it - hostKeys }
         slashCatalogByScopeKey.update { catalogs -> catalogs.filterValues { it.hostKey !in hostKeys } }
-    }
-
-    /** Loads `/` for the composer the user would open next: the open chat's workspace, else the selected project's. */
-    private suspend fun prefetchSlashCommandsForVisibleComposer() {
-        val activeSummary = chatStore.state.value.activeCascadeId.takeIf { it.isNotBlank() }?.let { cascadeId ->
-            conversationSyncStore.state.value.summaries.firstOrNull { it.cascadeId == cascadeId }
-        }
-        val workspaces = workspaceStore.state.value
-        val selectedProject = workspaces.projects.firstOrNull { it.id == workspaces.selectedProjectId }
-        val (workspaceUri, originUuid) = if (activeSummary != null && activeSummary.workspaceUri.isNotBlank()) {
-            activeSummary.workspaceUri to activeSummary.originInstanceUuid
-        } else {
-            selectedProject?.workspaceUri to selectedProject?.originInstanceUuid
-        }
-        refreshSlashCommands(
-            workspaceUris = listOfNotNull(workspaceUri),
-            instanceUuidOverride = originUuid?.takeIf { it.isNotBlank() },
-            force = false,
-            userInitiated = false,
-        )
+        skillInventoryCache.forgetHosts(hostKeys)
     }
 
     /**
-     * Loads what `@`, Files, Folders, and `/` show first, when the composer gets focus, so the popups open
-     * with content. Best effort: does nothing for cloud chats, offline hosts, or a weak network, and errors
-     * surface when the user opens the list.
+     * Prepares what `@`, Files, Folders, and `/` show first, when the composer gets focus, so the popups open with
+     * content. `/` only shows what is saved on the phone. Best effort: does nothing for cloud chats, offline hosts,
+     * or a weak network, and errors surface when the user opens the list.
      */
     @Throws(Throwable::class)
     public suspend fun prewarmComposerContext(
@@ -2277,18 +2301,31 @@ public class AntigravityCoreCoordinator(
                         onCachedResult = null,
                     )
                 }
-                launch {
-                    // Skill lists can be several MB: load each scope once, and leave refreshes to `/` itself.
-                    val (scopeKey, _) = resolvedSlashCommandsScopeKey(workspaceUris, targetUuid)
-                    if (slashCatalogByScopeKey.value[scopeKey]?.isIncomplete == false) return@launch
-                    refreshSlashCommands(workspaceUris = workspaceUris, instanceUuidOverride = targetUuid)
-                }
+                launch { showSavedSlashCommands(workspaceUris, targetUuid) }
             }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Throwable) {
             // Speculative work: the interactive open repeats the request and shows the error.
         }
+    }
+
+    /**
+     * True when the computer must be asked for its skills before [message] is sent: the user picked a skill, or
+     * the message starts with a command the phone does not know. A `/word` further on is mostly a path like
+     * `/tmp`, so it only counts while the list is loading anyway: then it may be a skill typed by hand.
+     */
+    private fun needsSkillsForSend(
+        message: String,
+        liveCommands: List<SlashCommandItem>?,
+        hasSkillOrWorkflowChip: Boolean,
+    ): Boolean {
+        if (hasSkillOrWorkflowChip && liveCommands.isNullOrEmpty()) return true
+        val isLoading = settingsStore.state.value.isRefreshingSlashCommands
+        return SlashCommandPromptEncoder.containsUnknownSlashCommand(
+            message = if (isLoading) message else message.trimStart().takeWhile { !it.isWhitespace() },
+            knownSlashCommands = liveCommands.orEmpty() + SlashCommandItem.allCommands,
+        )
     }
 
     private suspend fun resolveKnownSlashCommandsForSend(
@@ -2313,17 +2350,14 @@ public class AntigravityCoreCoordinator(
             null
         } else {
             settingsStore.state.value.liveSlashCommands
-                ?: targetHostKey.takeIf { it.isNotEmpty() }?.let { cachedSlashCommandsByHostId.value[it] }
+                ?: targetHostKey.takeIf { it.isNotEmpty() }?.let { hostKey ->
+                    cachedSlashCommandsByHostId.value[hostKey]
+                        ?: savedSlashCommands(hostKey, listOf(workspaceUri.trim()).filter { it.isNotEmpty() })
+                }
         }
 
-        // While skills are still loading, a `/skill` picked by hand may not be in the list yet.
-        val isMissingLoadingSkill = settingsStore.state.value.isRefreshingSlashCommands &&
-            SlashCommandPromptEncoder.containsUnknownSlashCommand(
-                message = message,
-                knownSlashCommands = liveCommands.orEmpty() + SlashCommandItem.allCommands,
-            )
         if (allowHydration &&
-            (liveCommands.isNullOrEmpty() || isMissingLoadingSkill) &&
+            needsSkillsForSend(message, liveCommands, hasSkillOrWorkflowChip) &&
             !isCloud &&
             !isVerificationMode &&
             connectionStore.activeClient() != null
@@ -2743,22 +2777,32 @@ public class AntigravityCoreCoordinator(
         feedback: ActionFeedback,
         onAction: (() -> Unit)? = null,
     ) {
-        actionFeedbackDismissJob?.cancel()
-        actionFeedbackDismissJob = null
         _currentActionFeedback.value = feedback
         currentActionFeedbackHandler = onAction
+        restartActionFeedbackTimer()
+    }
+
+    /** A sheet covers the toast: it waits, and has its whole time once the sheet is closed. */
+    public fun setActionFeedbackHeld(isHeld: Boolean) {
+        if (isActionFeedbackHeld == isHeld) return
+        isActionFeedbackHeld = isHeld
+        restartActionFeedbackTimer()
+    }
+
+    private fun restartActionFeedbackTimer() {
+        actionFeedbackDismissJob?.cancel()
+        actionFeedbackDismissJob = null
+        val feedback = _currentActionFeedback.value ?: return
         val dismissMs = feedback.autoDismissMs
-        if (actionFeedbackAutoDismissEnabled && dismissMs != null) {
-            val feedbackId = feedback.id
-            actionFeedbackDismissJob = scope.launch {
-                try {
-                    kotlinx.coroutines.delay(dismissMs)
-                    dismissActionFeedback(id = feedbackId)
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (_: Throwable) {
-                    // Best-effort timer dismissal; never crash host scope
-                }
+        if (!actionFeedbackAutoDismissEnabled || isActionFeedbackHeld || dismissMs == null) return
+        actionFeedbackDismissJob = scope.launch {
+            try {
+                kotlinx.coroutines.delay(dismissMs)
+                dismissActionFeedback(id = feedback.id)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Best-effort timer dismissal; never crash host scope
             }
         }
     }
@@ -4910,7 +4954,7 @@ public class AntigravityCoreCoordinator(
         showLatestSyncIndicator = false,
     )
 
-    private fun buildHistoryPagingTransport(
+    internal fun buildHistoryPagingTransport(
         budgetOverride: OperationDeadlineBudget? = null,
         isSpeculativeOverride: Boolean? = null,
     ): ChatHistoryPagingTransport = object : ChatHistoryPagingTransport {
@@ -5150,7 +5194,7 @@ public class AntigravityCoreCoordinator(
                         }
                         val attemptStartMs = deadlineClockMs()
                         try {
-                            val boxed = withTimeoutOrNull(stageTimeoutMs) {
+                            val boxed = withTransferTimeoutOrNull(stageTimeoutMs, MAX_PAGE_TRANSFER_MS) {
                                 PageSliceBox(
                                     client.fetchBoundedHistoryPage(
                                         cascadeId = scope.cascadeId,
@@ -5163,6 +5207,7 @@ public class AntigravityCoreCoordinator(
                                         priority = priority,
                                         dataVersion = scope.dataVersion,
                                         graceMs = graceMs,
+                                        maxTransferMs = MAX_PAGE_TRANSFER_MS,
                                     ),
                                 )
                             }
@@ -6097,13 +6142,13 @@ public class AntigravityCoreCoordinator(
                     val isRelay = channel == RemoteConnectionChannel.CLOUD_RELAY
                     if (isRelay && !resolvedIsCloud && summary != null && conversationSyncStore.state.value.isStreamHealthy) {
                         val existingStepsNow = chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty()
-                        val coveredExtentNow = CascadeStep.coveredStepExtent(existingStepsNow)
+                        val coveredExtentNow = CascadeStep.coveredStepExtent(existingStepsNow.filterNot { it.isOptimisticLocal })
                         val knownStepsNow = maxOf(summary.stepCount, coveredExtentNow)
                         val summaryActiveNow = summary.isEffectivelyRunning ||
                             summary.status == CortexStepStatus.WAITING ||
                             summary.status == CortexStepStatus.BLOCKED
                         val optimisticActiveNow = (optimisticSendActiveUntilMsByCascadeId.value[cascadeId] ?: 0L) > currentTimeMillis()
-                        val hasPendingOptimisticNow = chatStore.hasPendingOptimisticUserTurn(cascadeId)
+                        val hasPendingOptimisticNow = chatStore.isAwaitingUserTurn(cascadeId)
                         val stepsRunningNow = existingStepsNow.any {
                             it.isQueuedInOutbox ||
                                 it.status == CortexStepStatus.IN_PROGRESS ||
@@ -6493,6 +6538,10 @@ public class AntigravityCoreCoordinator(
                             throw e
                         } catch (e: AntigravityRpcError.Unauthorized) {
                             break
+                        } catch (_: TransportConnectionDeadException) {
+                            // Only the phone's connection was replaced. Reopen at once; the host did not fail.
+                            delay(REPLACED_CONNECTION_REOPEN_DELAY_MS)
+                            continue
                         } catch (e: Throwable) {
                             if (ProtocolCompatibilityEngine.isMethodUnimplementedError(e)) {
                                 streamUnsupported = true
@@ -9355,15 +9404,17 @@ public class AntigravityCoreCoordinator(
             }
             return true
         }
-        if (existingSummary != null && existingSummary.status == CortexStepStatus.ERROR) {
-            val restored = existingSummary.copy(
-                status = CortexStepStatus.DONE,
-                statusSubtitle = "Idle",
-            )
-            conversationSyncStore.upsertSummary(restored)
-            conversationSyncStore.persistSummaryShard(connectionStore.state.value.activeHost, restored)
-        }
+        clearFailedSendStatus(effectiveCid)
         return false
+    }
+
+    /** The failure is settled, so the conversation is no longer marked as failed in the list. */
+    private suspend fun clearFailedSendStatus(cascadeId: String) {
+        val failed = conversationSyncStore.state.value.summaries
+            .firstOrNull { it.cascadeId == cascadeId && it.status == CortexStepStatus.ERROR } ?: return
+        val restored = failed.copy(status = CortexStepStatus.DONE, statusSubtitle = "Idle")
+        conversationSyncStore.upsertSummary(restored)
+        conversationSyncStore.persistSummaryShard(connectionStore.state.value.activeHost, restored)
     }
 
     /**
@@ -9425,7 +9476,7 @@ public class AntigravityCoreCoordinator(
         }
     }
 
-    private fun applySendMessageOutcome(
+    private suspend fun applySendMessageOutcome(
         originalCascadeId: String,
         outcome: SendMessageOutcome,
         isCloud: Boolean,
@@ -9435,6 +9486,12 @@ public class AntigravityCoreCoordinator(
         previousPinned: Boolean = false,
         draftPermissionOverrideToSync: AgentPermissionPreset? = null,
     ) {
+        if (outcome.endedByDeliveryCheck) {
+            optimisticSendActiveUntilMsByCascadeId.update { it - originalCascadeId }
+            if (outcome.dispatchedLive) clearFailedSendStatus(originalCascadeId)
+            scheduleOutboxAutoReplay()
+            return
+        }
         if (outcome.resolvedCascadeId.isNotBlank() && outcome.resolvedCascadeId != originalCascadeId) {
             conversationSyncStore.replaceCascadeId(originalCascadeId, outcome.resolvedCascadeId)
             orchestrationStore.migrateCascadeId(originalCascadeId, outcome.resolvedCascadeId)
@@ -9609,85 +9666,62 @@ public class AntigravityCoreCoordinator(
             )
             wakeOfflineRecoveryLoopIfNeeded()
         }
-        if (outcome.queuedInOutbox && !isVerificationMode) {
-            scheduleOutboxAutoReplay()
-        }
+        scheduleOutboxAutoReplay()
     }
 
+    private val outboxReplayLoop = OutboxReplayLoop(
+        scope = scope,
+        failedSends = chatStore.state.map { it.lastFailedSendByCascadeId }.distinctUntilChanged(),
+        backoffDelaysMs = { outboxBackoffDelaysMs.ifEmpty { OutboxRetryPolicy.BACKOFF_DELAYS_MS } },
+        // Returning to the foreground hydrates the queue and starts the loop again.
+        isPaused = { connectionStore.state.value.isNetworkingSuspended },
+        look = chatStore::lookAtOutbox,
+        replayDue = ::replayDueOutboxEntries,
+        onReplayFailed = { error ->
+            connectionStore.recordDiagnosticEvent(
+                code = "outbox-replay-failed",
+                detail = error.message ?: error::class.simpleName.orEmpty(),
+            )
+        },
+    )
+
     private fun scheduleOutboxAutoReplay() {
-        if (isVerificationMode || outboxAutoReplayJob?.isActive == true) return
-        outboxAutoReplayJob = scope.launch {
-            try {
-                val backoffDelays = outboxBackoffDelaysMs.ifEmpty { OutboxRetryPolicy.BACKOFF_DELAYS_MS }
-                val maxRetries = backoffDelays.size.coerceAtLeast(1)
-                val maxTicks = maxRetries * 4 + 4
-                for (tick in 0 until maxTicks) {
-                    val pendingBefore = projectionStorage.loadPendingOutbox()
-                        .filter { it.kind == OutboxPayloadKind.USER_MESSAGE }
-                    if (pendingBefore.isEmpty()) break
+        if (!isVerificationMode) outboxReplayLoop.request()
+    }
 
-                    val earliestAttempt = pendingBefore.minOf { it.retryCount }
-                    val nowMs = currentTimeMillis()
-                    val earliestScheduledAt = pendingBefore.minOfOrNull { it.nextRetryAtEpochMs } ?: 0L
-                    val floorMs = minOf(backoffDelays.firstOrNull() ?: 250L, 250L).coerceAtLeast(1L)
-                    val delayMs = if (earliestScheduledAt > nowMs) {
-                        (earliestScheduledAt - nowMs).coerceAtLeast(floorMs)
-                    } else {
-                        OutboxRetryPolicy.jitteredBackoffDelayMs(
-                            attemptIndex = earliestAttempt,
-                            delays = backoffDelays,
-                        )
-                    }
-                    delay(delayMs)
-
-                    val pendingNow = projectionStorage.loadPendingOutbox()
-                        .filter { it.kind == OutboxPayloadKind.USER_MESSAGE }
-                    if (pendingNow.isEmpty()) break
-
-                    val conn = connectionStore.state.value
-                    val needsLocalRecoveryProbe = conn.isDeviceNetworkReachable &&
-                        connectionStore.activeClient() != null &&
-                        pendingNow.any { entry ->
-                            !entry.isCloud && (
-                                !conn.isConnected ||
-                                    if (!entry.instanceUuidOverride.isNullOrBlank()) {
-                                        !conn.isLocalHostOnline(instanceId = entry.instanceUuidOverride, hostname = null)
-                                    } else {
-                                        conn.activeHost?.isOnline == false
-                                    }
-                                )
+    private suspend fun replayDueOutboxEntries() {
+        val pending = projectionStorage.loadPendingOutbox().filter { it.kind == OutboxPayloadKind.USER_MESSAGE }
+        val conn = connectionStore.state.value
+        val needsLocalRecoveryProbe = conn.isDeviceNetworkReachable &&
+            connectionStore.activeClient() != null &&
+            pending.any { entry ->
+                !entry.isCloud && (
+                    !conn.isConnected ||
+                        if (!entry.instanceUuidOverride.isNullOrBlank()) {
+                            !conn.isLocalHostOnline(instanceId = entry.instanceUuidOverride, hostname = null)
+                        } else {
+                            conn.activeHost?.isOnline == false
                         }
-                    if (needsLocalRecoveryProbe) {
-                        try {
-                            connectionStore.probeHostReachability(
-                                allowCrossHostFallback = false,
-                                verifyEndToEnd = false,
-                            )
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (_: Throwable) {
-                            // Host still offline; replayPendingOutboxInternal will advance retryCount cleanly.
-                        }
-                    }
-
-                    val cfg = settingsStore.state.value
-                    replayPendingOutboxInternal(
-                        modelId = cfg.selectedModelId,
-                        effort = cfg.selectedEffort,
-                        mode = cfg.selectedMode,
-                        promotePersistentFailureToRetry = false,
-                        incrementRetryOnSkippedUnreachable = true,
-                        respectRetrySchedule = true,
                     )
-                    if (projectionStorage.loadPendingOutbox().isEmpty()) {
-                        break
-                    }
-                }
+            }
+        if (needsLocalRecoveryProbe) {
+            try {
+                connectionStore.probeHostReachability(allowCrossHostFallback = false, verifyEndToEnd = false)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Throwable) {
+                // Host still offline. The replay below keeps its messages waiting and says why.
             }
         }
+        val cfg = settingsStore.state.value
+        replayPendingOutboxInternal(
+            modelId = cfg.selectedModelId,
+            effort = cfg.selectedEffort,
+            mode = cfg.selectedMode,
+            promotePersistentFailureToRetry = false,
+            incrementRetryOnSkippedUnreachable = true,
+            respectRetrySchedule = true,
+        )
     }
 
     // Keep the original target, never a decision or a replayable write.
@@ -9832,6 +9866,20 @@ public class AntigravityCoreCoordinator(
         live
     }
 
+    /** The stored status can be out of date. Asks this exact host once before a decision is refused. */
+    private suspend fun isHostOnlineNow(hostId: String, hostName: String?): Boolean {
+        try {
+            connectionStore.probeHostReachabilityInternal(allowCrossHostFallback = false, targetHostId = hostId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: AntigravityRpcError.Unauthorized) {
+            throw e
+        } catch (_: Throwable) {
+            // The probe stored what it learned; the status below decides.
+        }
+        return connectionStore.state.value.isLocalHostOnline(instanceId = hostId, hostname = hostName)
+    }
+
     public fun requestApprovalCheck(cascadeId: String) {
         scheduleApprovalCheck(cascadeId, ApprovalCheckTrigger.MANUAL)
     }
@@ -9846,11 +9894,12 @@ public class AntigravityCoreCoordinator(
             .forEach { scheduleApprovalCheck(it, ApprovalCheckTrigger.HOST_RECOVERED) }
     }
 
+    /** A few bounded reads, further and further apart, so a weak network settles by itself without a retry storm. */
     private suspend fun approvalCheckDelaysMs(trigger: ApprovalCheckTrigger): List<Long> {
         val retries = if (connectionStore.activeClient()?.isWeakNetworkLink() == true) {
-            listOf(2_500L, 6_000L)
+            listOf(2_500L, 6_000L, 10_000L, 20_000L)
         } else {
-            listOf(1_500L, 4_500L)
+            listOf(1_500L, 4_500L, 10_000L, 20_000L)
         }
         return when (trigger) {
             ApprovalCheckTrigger.MANUAL -> listOf(0L)
@@ -10254,11 +10303,12 @@ public class AntigravityCoreCoordinator(
                         val connSnapshot = connectionStore.state.value
                         if (connSnapshot.hasPairedBackend &&
                             connSnapshot.availableRelayInstances.isNotEmpty() &&
-                            !connSnapshot.isLocalHostOnline(instanceId = resolvedOrigin, hostname = summary?.originHostName)
+                            !connSnapshot.isLocalHostOnline(instanceId = resolvedOrigin, hostname = summary?.originHostName) &&
+                            !isHostOnlineNow(resolvedOrigin, summary?.originHostName)
                         ) {
-                            throw AntigravityRpcError.HttpError(
-                                503,
-                                "${summary?.originHostName ?: "Target Desktop"} is offline; approval requires live confirmation.",
+                            // Nothing was sent, so the decision stays available. A 503 would read as "result unknown".
+                            throw AntigravityRpcError.InteractionRejected(
+                                "${summary?.originHostName ?: "Target Desktop"} is offline. Your decision was not sent.",
                             )
                         }
                     }
@@ -10362,7 +10412,7 @@ public class AntigravityCoreCoordinator(
                                     )
                                     throw AntigravityRpcError.HttpError(
                                         409,
-                                        "This approval was already resolved on Desktop.",
+                                        APPROVAL_ALREADY_RESOLVED,
                                     )
                                 }
                                 showCurrentRequest(
@@ -10436,7 +10486,7 @@ public class AntigravityCoreCoordinator(
                                 )
                                 throw AntigravityRpcError.HttpError(
                                     409,
-                                    "This approval was already resolved on Desktop.",
+                                    APPROVAL_ALREADY_RESOLVED,
                                 )
                             }
                             if (liveStep != null && liveStep.isWaitingForUser) {
@@ -11312,7 +11362,6 @@ public class AntigravityCoreCoordinator(
             status = CortexStepStatus.DONE,
             stepCount = (if (result.forkedAtStepIndex >= 0) result.forkedAtStepIndex + 1 else (forkAtStepIndex + 1)).coerceAtLeast(1),
             updatedAtEpochMs = nowMs,
-            relativeTimeLabel = "now",
             statusSubtitle = "Forked conversation",
             isUnread = false,
             modelLabel = summary?.modelLabel
@@ -11441,7 +11490,7 @@ public class AntigravityCoreCoordinator(
             mode = mode,
             promotePersistentFailureToRetry = false,
             respectRetrySchedule = false,
-        )
+        ).also { scheduleOutboxAutoReplay() }
     }
 
     @Throws(Throwable::class)
@@ -11455,7 +11504,7 @@ public class AntigravityCoreCoordinator(
             effort = effort,
             mode = mode,
             promotePersistentFailureToRetry = true,
-        )
+        ).also { scheduleOutboxAutoReplay() }
     }
 
     internal suspend fun replayPendingOutboxInternal(
@@ -12422,28 +12471,6 @@ public class AntigravityCoreCoordinator(
                     hostSwitchGeneration == expectedSwitchGeneration &&
                     connectionStore.state.value.isLocalHostOnline(targetInstanceUuid, targetScope.name)
                 ) {
-                    val hasCachedSlashes = cachedSlashCommandsByHostId.value[targetInstanceUuid] != null
-                    if (!hasCachedSlashes) {
-                        try {
-                            taskScheduler.execute(
-                                ScheduledTaskDescriptor(
-                                    intent = SchedulerTaskIntent.LIST_OR_PROJECT_METADATA,
-                                    rpcMethod = "RefreshSlashCommands",
-                                    accountKey = accountKey,
-                                    hostKey = hostKey,
-                                    consumer = "host-switch-aux",
-                                ),
-                            ) {
-                                if (hostSwitchGeneration == expectedSwitchGeneration) {
-                                    refreshSlashCommands(instanceUuidOverride = targetInstanceUuid, force = false)
-                                }
-                            }
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (_: Throwable) {
-                            // Best-effort live slash commands sync on host switch.
-                        }
-                    }
                     val hasCachedPerms = cachedPermissionsByHostId.value[targetInstanceUuid] != null
                     if (!hasCachedPerms) {
                         try {
@@ -13521,7 +13548,7 @@ public class AntigravityCoreCoordinator(
         val resolvedUuid = instanceUuidOverride ?: existing?.originInstanceUuid
         conversationSyncStore.deleteConversation(cascadeId)
         chatStore.removeDraftForCascade(cascadeId)
-        chatStore.dismissFailedSend(cascadeId)
+        chatStore.dismissFailedSend(cascadeId, includingQueued = true)
         if (isVerificationMode) return
         val client = awaitActiveClientIfConnecting() ?: return
         try {
@@ -13546,7 +13573,7 @@ public class AntigravityCoreCoordinator(
         conversationSyncStore.deleteConversation(cascadeId)
         chatStore.removeDraftForCascade(cascadeId)
         scope.launch {
-            chatStore.dismissFailedSend(cascadeId)
+            chatStore.dismissFailedSend(cascadeId, includingQueued = true)
         }
         val conn = connectionStore.state.value
         val canDispatch = conn.isConnected || conn.hasPairedBackend || (existing?.isCloud == true && conn.isCloudOnline)
@@ -13616,9 +13643,7 @@ public class AntigravityCoreCoordinator(
         }
     }
 
-    private val trackedActiveLiveIds: MutableSet<String> = mutableSetOf()
-    private val completedWhileAwayLiveIds: MutableSet<String> = mutableSetOf()
-    private val liveRunStartEpochByCascadeId: MutableMap<String, Long> = mutableMapOf()
+    private val liveRunTracking = MutableStateFlow(LiveRunTracking())
 
     /**
      * Returns true when at least one non-archived conversation on a currently reachable host
@@ -13704,7 +13729,6 @@ public class AntigravityCoreCoordinator(
      * keeping currently active runs on reachable hosts tracked so future background transitions stay accurate.
      */
     public fun markLiveTasksAcknowledged() {
-        completedWhileAwayLiveIds.clear()
         val summaries = conversationSyncStore.state.value.summaries
         val activeNow = summaries.filter {
             !it.isArchived &&
@@ -13715,11 +13739,8 @@ public class AntigravityCoreCoordinator(
                         it.isEffectivelyRunning
                     )
         }.map { it.cascadeId }.toSet()
-        trackedActiveLiveIds.clear()
-        trackedActiveLiveIds.addAll(activeNow)
-        val now = currentTimeMillis()
-        activeNow.forEach { id -> liveRunStartEpochByCascadeId.getOrPut(id) { now } }
-        liveRunStartEpochByCascadeId.keys.retainAll(activeNow)
+        val nowMs = currentTimeMillis()
+        liveRunTracking.update { it.acknowledge(activeNow, nowMs) }
     }
 
     public fun liveProgressSnapshot(): LiveProgressSnapshot? {
@@ -13741,19 +13762,10 @@ public class AntigravityCoreCoordinator(
 
         val nowMs = currentTimeMillis()
         val activeNowIds = (waitingSummaries + runningSummaries).map { it.cascadeId }.toSet()
-        for (id in activeNowIds) {
-            trackedActiveLiveIds.add(id)
-            completedWhileAwayLiveIds.remove(id)
-            liveRunStartEpochByCascadeId.getOrPut(id) { nowMs }
-        }
         val summaryById = eligible.associateBy { it.cascadeId }
-        val newlyFinishedIds = trackedActiveLiveIds.filter { it !in activeNowIds }
-        for (finishedId in newlyFinishedIds) {
-            trackedActiveLiveIds.remove(finishedId)
-            liveRunStartEpochByCascadeId.remove(finishedId)
-            val finishedSummary = summaryById[finishedId]
-            if (finishedSummary != null && finishedSummary.status != CortexStepStatus.CANCELLED) {
-                completedWhileAwayLiveIds.add(finishedId)
+        val tracking = liveRunTracking.updateAndGet { previous ->
+            previous.observe(activeNowIds, nowMs) { finishedId ->
+                summaryById[finishedId]?.let { it.status != CortexStepStatus.CANCELLED } == true
             }
         }
 
@@ -13761,7 +13773,7 @@ public class AntigravityCoreCoordinator(
             return null
         }
 
-        val completedCount = completedWhileAwayLiveIds.count { summaryById.containsKey(it) }
+        val completedCount = tracking.completedWhileAway.count { summaryById.containsKey(it) }
             .let { trackedDone ->
                 if (trackedDone > 0) {
                     trackedDone
@@ -13786,7 +13798,7 @@ public class AntigravityCoreCoordinator(
                 ?: waitingSummaries.firstOrNull()
                 ?: runningSummaries.firstOrNull { it.cascadeId == activeId }
                 ?: runningSummaries.firstOrNull()
-                ?: eligible.firstOrNull { it.cascadeId in completedWhileAwayLiveIds }
+                ?: eligible.firstOrNull { it.cascadeId in tracking.completedWhileAway }
                 ?: eligible.firstOrNull { it.cascadeId == activeId }
                 ?: eligible.firstOrNull()
                 ?: summaries.first()
@@ -13827,7 +13839,7 @@ public class AntigravityCoreCoordinator(
                 executed to 0
             }
         }
-        val startedAtMs = liveRunStartEpochByCascadeId[target.cascadeId] ?: 0L
+        val startedAtMs = tracking.startedAtMs(target.cascadeId)
         val elapsedSeconds = parseElapsedSeconds(taskBoundary?.elapsedLabel).let { parsed ->
             if (parsed > 0) parsed else if (startedAtMs > 0L) ((nowMs - startedAtMs) / 1000L).toInt().coerceAtLeast(1) else 0
         }
@@ -14056,6 +14068,9 @@ public class AntigravityCoreCoordinator(
                 }
                 artifactsDeferred.await() to diffsDeferred.await()
             }
+            reviewStore.state.value.logLoadFailures()
+            // The user has opened another conversation meanwhile: this is about the one before.
+            if (!reviewStore.state.value.belongsTo(cascadeId)) return orchestrationStore.state.value.overview
             val snapshot = ConversationOverviewSnapshot(
                 goals = emptyList(),
                 activeSubagents = emptyList(),
@@ -14078,6 +14093,16 @@ public class AntigravityCoreCoordinator(
             }
         }
         return orchestrationStore.state.value.overview
+    }
+
+    /** The sheet only says that the computer answered with an error. What it said is in the diagnostics. */
+    private fun ReviewAndVcsState.logLoadFailures() {
+        artifactsLoadFailure?.let {
+            connectionStore.recordDiagnosticEvent("Artifacts.failed", "kind=${it.kind} ${it.detail}")
+        }
+        turnDiffLoadFailure?.let {
+            connectionStore.recordDiagnosticEvent("Diff.failed", "kind=${it.kind} ${it.detail}")
+        }
     }
 
     /**
@@ -14403,6 +14428,11 @@ public class AntigravityCoreCoordinator(
                 origin = "reused",
                 connectGeneration = conn.connectGeneration,
             )
+        }
+
+        if (client != null && conn.isDeviceNetworkReachable) {
+            // A connection may have died while the app was away. Find out now, not on the user's next tap.
+            scope.launch { client.warmTransport() }
         }
 
         if (backgroundElapsedMs >= 15_000L) {
@@ -14819,8 +14849,7 @@ public class AntigravityCoreCoordinator(
         hostSwitchGeneration += 1L
         lastRelayTopologyProbeAtMs = 0L
         relayTopologyEpoch.update { it + 1L }
-        outboxAutoReplayJob?.cancel()
-        outboxAutoReplayJob = null
+        outboxReplayLoop.cancel()
         cancelAllUnsentTombstoneAutoDismissJobs()
         cloudTriggerOAuthPollJob?.cancel()
         cloudTriggerOAuthPollJob = null
@@ -14840,6 +14869,7 @@ public class AntigravityCoreCoordinator(
         slashRefreshFlights.value.forEach { it.result.cancelAndJoin() }
         cachedSlashCommandsByHostId.value = emptyMap()
         slashCatalogByScopeKey.value = emptyMap()
+        skillInventoryCache.clear()
         resetSlashMenuState()
         cachedPermissionsByHostId.value = emptyMap()
         deviceSwitchTelemetry.clear()
@@ -14883,8 +14913,7 @@ public class AntigravityCoreCoordinator(
     public suspend fun close() {
         hostSwitchGeneration += 1L
         clearStreamingIdleGrace()
-        outboxAutoReplayJob?.cancel()
-        outboxAutoReplayJob = null
+        outboxReplayLoop.cancel()
         cancelAllUnsentTombstoneAutoDismissJobs()
         cloudTriggerOAuthPollJob?.cancel()
         cloudTriggerOAuthPollJob = null
@@ -15159,22 +15188,16 @@ public class AntigravityCoreCoordinator(
     public suspend fun fetchCustomizationsCatalog(
         workspaceUris: List<String> = emptyList(),
         instanceUuidOverride: String? = null,
+        skillRead: SkillRead = SkillRead.OPENED,
+        onPartialCatalog: ((CustomizationsCatalog) -> Unit)? = null,
     ): CustomizationsCatalog = withContext(workDispatcher) {
-        fetchCustomizationsCatalogInternal(
-            workspaceUris = workspaceUris,
-            instanceUuidOverride = instanceUuidOverride,
-        )
-    }
-
-    private suspend fun fetchCustomizationsCatalogInternal(
-        workspaceUris: List<String> = emptyList(),
-        instanceUuidOverride: String? = null,
-    ): CustomizationsCatalog {
         val client = connectionStore.activeClient()
             ?: throw AntigravityRpcError.HttpError(503, "No connected Antigravity Desktop host.")
-        return client.fetchCustomizationsCatalog(
+        client.fetchCustomizationsCatalog(
             workspaceUris = workspaceUris,
             instanceUuidOverride = instanceUuidOverride,
+            skillRead = skillRead,
+            onPartialCatalog = onPartialCatalog,
         )
     }
 
@@ -15375,6 +15398,7 @@ public class AntigravityCoreCoordinator(
         instanceUuidOverride: String? = null,
         isCloudProject: Boolean = false,
         probeIfOffline: Boolean = false,
+        skillRead: SkillRead = if (probeIfOffline) SkillRead.REFRESH else SkillRead.OPENED,
     ): CustomizationsCatalog {
         val cleanedUri = workspaceUri?.trim()?.takeIf { it.isNotEmpty() }
         val scopeKey = if (cleanedUri == null) "global" else "project:$cleanedUri"
@@ -15462,6 +15486,7 @@ public class AntigravityCoreCoordinator(
                     scopeKey = scopeKey,
                     hostName = resolved.hostName,
                     instanceUuidOverride = resolved.instanceUuid,
+                    skillRead = skillRead,
                 )
             }
         }
@@ -15790,6 +15815,8 @@ public class AntigravityCoreCoordinator(
     private fun handleNetworkRecovered() {
         if (isVerificationMode || !enableForegroundHeartbeatLoop) return
         if (connectionStore.state.value.isConnecting) return
+        // The old connections usually died with the old network, so find out before the first request does.
+        scope.launch { connectionStore.activeClient()?.warmTransport() }
         scope.launch {
             try {
                 if (networkHandoffSettleMs > 0L) {
@@ -16299,7 +16326,7 @@ public class AntigravityCoreCoordinator(
                                     elapsedSinceLastRealEvidenceMs = decision.elapsedSinceLastRealEvidenceMs,
                                     requiredIdleWindowMs = decision.requiredIdleWindowMs,
                                     isExcludedSample = e is AntigravityRpcError.Unauthorized ||
-                                        (e is AntigravityRpcError.HttpError && e.isDiscoveryFailure) ||
+                                        (e is AntigravityRpcError.HttpError && e.saysNothingAboutHost) ||
                                         (e is AntigravityRpcError.HttpError && e.statusCode == 429),
                                 )
                             }
@@ -16394,15 +16421,6 @@ public class AntigravityCoreCoordinator(
                                     throw e
                                 } catch (_: Throwable) {
                                     // Best-effort post-recovery refresh.
-                                }
-                                if (settingsStore.state.value.liveSlashCommands.isNullOrEmpty()) {
-                                    try {
-                                        prefetchSlashCommandsForVisibleComposer()
-                                    } catch (e: CancellationException) {
-                                        throw e
-                                    } catch (_: Throwable) {
-                                        // Best-effort post-recovery slash catalog refresh.
-                                    }
                                 }
                                 try {
                                     replayPendingOutbox()
@@ -16559,17 +16577,6 @@ public class AntigravityCoreCoordinator(
                         }
                         scope.launch {
                             try {
-                                prefetchSlashCommandsForVisibleComposer()
-                                recordLaunchResumeHydration("slashCommands", succeeded = true)
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (e: Throwable) {
-                                val (cat, _) = OperationDiagnosticTrace.classifyThrowable(e)
-                                recordLaunchResumeHydration("slashCommands", succeeded = false, errorTag = cat.label)
-                            }
-                        }
-                        scope.launch {
-                            try {
                                 refreshUserProfile()
                                 recordLaunchResumeHydration("userProfile", succeeded = true)
                             } catch (e: CancellationException) {
@@ -16593,7 +16600,7 @@ public class AntigravityCoreCoordinator(
                         if (host.channel != RemoteConnectionChannel.CLOUD_RELAY) {
                             scope.launch {
                                 try {
-                                    refreshCustomizations()
+                                    refreshCustomizations(skillRead = SkillRead.SAVED_ONLY)
                                     recordLaunchResumeHydration("customizations", succeeded = true)
                                 } catch (e: CancellationException) {
                                     throw e
@@ -17080,6 +17087,8 @@ public class AntigravityCoreCoordinator(
         private const val CLOUD_RELAY_IDLE_STREAM_DEFER_MIN_STEPS: Int = 200
         private const val PRELOAD_RETRY_COOLDOWN_MS: Long = 30_000L
         private const val MAX_SLASH_CATALOG_SCOPES: Int = 12
+        private const val SLASH_CATALOG_FRESH_MS: Long = 60_000L
+        private const val SLASH_FAILURE_COOLDOWN_MS: Long = 1_500L
         private const val OFFLINE_HOST_RECHECK_MIN_INTERVAL_MS: Long = 5_000L
         private const val PEER_SYNC_RETRY_DELAY_MS: Long = 10_000L
         private const val HOST_KEY_PREFIX: String = "host:"
@@ -17093,6 +17102,15 @@ public class AntigravityCoreCoordinator(
         private const val STEP_READ_REUSE_MS: Long = 2_000L
         private const val REQUEST_NO_LONGER_WAITING: String =
             "This request is no longer waiting. Open the conversation to review it."
+
+        /** Pause before reopening a stream whose connection was replaced. The guard limits how often that happens. */
+        private const val REPLACED_CONNECTION_REOPEN_DELAY_MS: Long = 300L
+
+        /**
+         * Longest a page may keep downloading, as long as data keeps arriving. Prefetches get the same time,
+         * because someone who scrolls up joins the prefetch that is already running.
+         */
+        private const val MAX_PAGE_TRANSFER_MS: Long = 25_000L
         public const val DEFAULT_PROACTIVE_COOKIE_RENEWAL_INTERVAL_MS: Long = 12L * 60L * 1_000L
         public const val DEFAULT_COOKIE_EXPIRY_LEAD_TIME_MS: Long = 60L * 60L * 1_000L
         public const val DEFAULT_EXPIRY_RETRY_COOLDOWN_MS: Long = 5L * 60L * 1_000L

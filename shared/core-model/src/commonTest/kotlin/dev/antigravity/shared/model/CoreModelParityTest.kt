@@ -210,7 +210,7 @@ class CoreModelParityTest {
         assertEquals(3, cmdItems.size)
         val cmdGroup = cmdItems[1] as CascadeDisplayItem.EvidenceGroup
         assertEquals(2, cmdGroup.steps.size)
-        assertEquals("1m 35s", cmdGroup.formatWorkedDuration())
+        assertEquals("Worked for 1m · 2 commands", cmdGroup.formatFoldTitle())
 
         // Waiting RUN_COMMAND approval MUST remain standalone Single
         val waitingCmdStep = CascadeStep("cas-3", 1, CortexStepType.RUN_COMMAND, CortexStepStatus.WAITING, runCommand = RunCommandPayload("cmd-3", "git push", cwd = "~"))
@@ -854,7 +854,6 @@ class CoreModelParityTest {
         assertEquals(2, group.steps.size, "Expanded work group should only list concrete actions (read1, cmd1), zero thoughts")
         assertEquals(listOf(3, 6), group.steps.map { it.stepIndex })
         assertEquals(39, group.resolveWorkedDurationSeconds(), "Expected 9s + 11s + 15s + 4s = 39s")
-        assertEquals("39s", group.formatWorkedDuration())
         assertEquals("Running swipe-paging tests", group.latestFocus)
         assertEquals(2, group.stepPlan?.completedCount)
         assertEquals(2, group.stepPlan?.totalCount)
@@ -1074,9 +1073,6 @@ class CoreModelParityTest {
         assertEquals(20, tail.totalLines)
         assertEquals(13, tail.hiddenAboveCount)
         assertEquals((14..20).map { "out-$it" }, tail.tailLines)
-        assertEquals("2.4s", RunCommandPayload.formatDuration(2_400))
-        assertEquals("450ms", RunCommandPayload.formatDuration(450))
-        assertEquals(null, RunCommandPayload.formatDuration(null))
     }
 
     @Test
@@ -1481,9 +1477,6 @@ class CoreModelParityTest {
         val items = CascadeDisplayItem.buildDisplayItems(steps)
         assertEquals(hostStartMs, CascadeDisplayItem.activeTurnStartedAtEpochMs(items))
         assertEquals("Searching host folders", CascadeDisplayItem.activeTurnLatestFocus(items))
-        assertEquals("11:29", CascadeDisplayItem.EvidenceGroup.formatClockElapsedSeconds(689))
-        assertEquals("0:01", CascadeDisplayItem.EvidenceGroup.formatClockElapsedSeconds(1))
-        assertEquals("1:01:05", CascadeDisplayItem.EvidenceGroup.formatClockElapsedSeconds(3665))
 
         val group = items.last() as CascadeDisplayItem.EvidenceGroup
         assertEquals(4, group.steps.size)

@@ -1057,13 +1057,14 @@ final class AntigravityV233Tests: XCTestCase {
             id: "share-42",
             text: "panic: runtime error: slice bounds out of range",
             urlString: "https://github.com/venciallee/iOSAntigravity/pull/42",
-            fileName: "crash.log"
+            files: [PendingSharedFile(fileName: "crash.log", byteSize: 12)],
+            targetProjectId: "ledger-svc"
         )
         await bridge.saveSharePayload(share)
-        let consumed = await bridge.consumeSharePayload(id: "share-42")
-        XCTAssertEqual(consumed, share)
-        let consumedAgain = await bridge.consumeSharePayload(id: "share-42")
-        XCTAssertNil(consumedAgain)
+        let taken = await bridge.takeSharePayloads()
+        XCTAssertEqual(taken, [share])
+        let takenAgain = await bridge.takeSharePayloads()
+        XCTAssertTrue(takenAgain.isEmpty)
 
         // SharedAppGroupLanguageStore prioritizes explicit tag > App Group stored app language > system locale
         let testSuite = "group.com.thousandtimes.pocketion.lang.\(UUID().uuidString)"
@@ -1820,10 +1821,6 @@ final class AntigravityV233Tests: XCTestCase {
             "离线 · MacBook Pro"
         )
         XCTAssertEqual(
-            AppLocalizationFormatter.localizeRelativeTime("4m ago", language: .zhHans),
-            "4分钟前"
-        )
-        XCTAssertEqual(
             AppLocalizationFormatter.localizeAgentPersona("Default", language: .zhHans),
             "默认"
         )
@@ -1952,7 +1949,6 @@ final class AntigravityV233Tests: XCTestCase {
                 currentStepIndex: 2,
                 totalSteps: 2,
                 updatedAt: Date(),
-                relativeTimeLabel: "now",
                 statusSubtitle: "Running",
                 isPinned: false,
                 isArchived: false,
@@ -2635,7 +2631,6 @@ final class AntigravityV233Tests: XCTestCase {
             currentStepIndex: 4,
             totalSteps: 4,
             updatedAt: Date(),
-            relativeTimeLabel: "now",
             statusSubtitle: "Idle · 4 steps",
             isCloud: false,
             originInstanceUuid: host.instanceId,
@@ -2700,7 +2695,6 @@ final class AntigravityV233Tests: XCTestCase {
                 currentStepIndex: 2,
                 totalSteps: 2,
                 updatedAt: Date(),
-                relativeTimeLabel: "now",
                 statusSubtitle: "Running",
                 isPinned: false,
                 isArchived: false,

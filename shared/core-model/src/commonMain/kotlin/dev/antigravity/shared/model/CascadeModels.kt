@@ -338,16 +338,6 @@ public data class RunCommandPayload(
         get() = exitCode != null && exitCode != 0
 
     public companion object {
-        public fun formatDuration(ms: Int?): String? {
-            if (ms == null || ms <= 0) return null
-            if (ms < 1_000) return "${ms}ms"
-            if (ms < 60_000) {
-                val tenths = (ms + 50) / 100
-                return "${tenths / 10}.${tenths % 10}s"
-            }
-            return CascadeDisplayItem.EvidenceGroup.formatDurationSeconds(ms / 1_000)
-        }
-
         public fun splitOutputLines(rawOutput: String): List<String> {
             val trimmed = rawOutput.trimEnd('\n', '\r')
             if (trimmed.isEmpty()) return emptyList()
@@ -3177,9 +3167,6 @@ public sealed interface CascadeDisplayItem {
             )
         }
 
-        public fun formatWorkedDuration(overrideSeconds: Int? = null): String =
-            formatDurationSeconds(overrideSeconds ?: resolveWorkedDurationSeconds())
-
         /**
          * Steps v4 fold summary counts (`"6 edits, 12 commands"` / zh `"编辑 6 个文件，运行 12 条命令"`):
          * picks up to the two biggest kinds, prioritizing edits and commands before subagents/reads/searches.
@@ -3195,7 +3182,7 @@ public sealed interface CascadeDisplayItem {
             )
 
         /**
-         * The work line: `"Worked for 6m 40s · 1 edit, 14 commands"`. Time, then the two biggest kinds of work, never a
+         * The work line: `"Worked for 6m · 1 edit, 14 commands"`. Time, then the two biggest kinds of work, never a
          * failed count: a step that failed and was retried is counted inside the line ([CascadeTimelineRow.EvidenceWorkRow]).
          */
         public fun formatFoldTitle(
@@ -3204,7 +3191,7 @@ public sealed interface CascadeDisplayItem {
             isChinese: Boolean = false,
         ): String {
             val sec = overrideSeconds ?: resolveWorkedDurationSeconds()
-            val dur = if (isChinese) formatDurationSecondsChinese(sec) else formatDurationSeconds(sec)
+            val dur = UeTime.took(maxOf(1, sec).toLong(), if (isChinese) AppLanguage.ZH_HANS else AppLanguage.ENGLISH)
             val base = when (resolvedOutcome) {
                 EvidenceGroupOutcome.COMPLETED ->
                     if (isChinese) "工作了 $dur" else "Worked for $dur"
@@ -3304,18 +3291,6 @@ public sealed interface CascadeDisplayItem {
                 return combined.joinToString(if (isChinese) "，" else ", ")
             }
 
-            public fun formatDurationSecondsChinese(seconds: Int): String {
-                val s = maxOf(1, seconds)
-                if (s < 60) return "${s} 秒"
-                if (s < 3600) {
-                    val mins = s / 60
-                    val rem = s % 60
-                    return if (rem == 0) "${mins} 分" else "${mins} 分 ${rem} 秒"
-                }
-                val hours = s / 3600
-                val mins = (s % 3600) / 60
-                return if (mins == 0) "${hours} 小时" else "${hours} 小时 ${mins} 分"
-            }
             public fun computeWorkedDurationSeconds(
                 steps: List<CascadeStep>,
                 absorbedThinkingSeconds: Int = 0,
@@ -3359,32 +3334,6 @@ public sealed interface CascadeDisplayItem {
                     }
                 }
                 return uniqueKeys.size + anonymousCount
-            }
-
-            public fun formatClockElapsedSeconds(seconds: Int): String {
-                val s = maxOf(0, seconds)
-                if (s < 3600) {
-                    val mins = s / 60
-                    val rem = s % 60
-                    return "$mins:${rem.toString().padStart(2, '0')}"
-                }
-                val hours = s / 3600
-                val mins = (s % 3600) / 60
-                val rem = s % 60
-                return "$hours:${mins.toString().padStart(2, '0')}:${rem.toString().padStart(2, '0')}"
-            }
-
-            public fun formatDurationSeconds(seconds: Int): String {
-                val s = maxOf(1, seconds)
-                if (s < 60) return "${s}s"
-                if (s < 3600) {
-                    val mins = s / 60
-                    val rem = s % 60
-                    return if (rem == 0) "${mins}m" else "${mins}m ${rem}s"
-                }
-                val hours = s / 3600
-                val mins = (s % 3600) / 60
-                return if (mins == 0) "${hours}h" else "${hours}h ${mins}m"
             }
         }
     }
@@ -4458,7 +4407,6 @@ public data class CascadeSummary(
     public val currentStepIndex: Int = 1,
     public val totalSteps: Int = 7,
     public val updatedAtEpochMs: Long = 0L,
-    public val relativeTimeLabel: String = "now",
     public val statusSubtitle: String = status.displayBadgeText,
     public val isPinned: Boolean = false,
     public val isArchived: Boolean = false,

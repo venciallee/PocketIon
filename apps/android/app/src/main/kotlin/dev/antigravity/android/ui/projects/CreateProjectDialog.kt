@@ -140,6 +140,9 @@ fun CreateProjectScreen(
     var localFolderPath by remember { mutableStateOf("") }
     var showFolderPicker by remember { mutableStateOf(false) }
     var driveFolderUrl by remember { mutableStateOf("") }
+    // A name the form filled in by itself comes back with what it was taken from.
+    val isDirty = (projectName.isNotBlank() && projectName != lastAutoFilledName) || repoSearchQuery.isNotBlank() ||
+        selectedRepo != null || localFolderPath.isNotBlank() || driveFolderUrl.isNotBlank()
 
     LaunchedEffect(targetResolution) {
         val currentValidHost = selectedHostId?.let { id ->
@@ -242,6 +245,7 @@ fun CreateProjectScreen(
         PocketIonModalSheet(
             title = tr("New project", "新建项目"),
             onDismiss = onDismiss,
+            isDirty = isDirty,
             showCloseButton = true,
             closeTestTag = "btn-cancel-create-project",
             modifier = Modifier
@@ -765,19 +769,19 @@ private val defaultFallbackRepos = listOf(
     GitHubRepoItem(
         id = "repo-ledger-svc",
         fullName = "acme/ledger-svc",
-        visibilityLabel = "Private · Go · updated 2h ago",
+        visibilityLabel = "Private · Go",
         defaultBranch = "main",
     ),
     GitHubRepoItem(
         id = "repo-web-console",
         fullName = "acme/web-console",
-        visibilityLabel = "Private · TypeScript · updated 1d ago",
+        visibilityLabel = "Private · TypeScript",
         defaultBranch = "main",
     ),
     GitHubRepoItem(
         id = "repo-design-tokens",
         fullName = "acme/design-tokens",
-        visibilityLabel = "Public · updated 5d ago",
+        visibilityLabel = "Public",
         defaultBranch = "main",
     ),
 )
