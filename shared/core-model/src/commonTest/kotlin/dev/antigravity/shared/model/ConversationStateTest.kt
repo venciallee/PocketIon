@@ -67,10 +67,17 @@ class ConversationStateTest {
     }
 
     @Test
+    fun aFailureThatWasOpenedHasNoDotAnyMoreAsInTheLists() {
+        val opened = summary(CortexStepStatus.ERROR)
+        assertEquals(UeConversationState.READ, opened.conversationState())
+        assertEquals(null, SidebarTaskStatusHelper.classifyConversation(status = opened.status, isUnread = opened.isUnread))
+    }
+
+    @Test
     fun aConversationOnAComputerThatIsOffline() {
         assertEquals(UeConversationState.NOT_CONNECTED, summary(CortexStepStatus.WAITING).conversationState(isConnected = false))
         assertEquals(UeConversationState.NOT_CONNECTED, summary(CortexStepStatus.IN_PROGRESS).conversationState(isConnected = false))
-        assertEquals(UeConversationState.FAILED, summary(CortexStepStatus.ERROR).conversationState(isConnected = false))
+        assertEquals(UeConversationState.FAILED, summary(CortexStepStatus.ERROR, isUnread = true).conversationState(isConnected = false))
         assertEquals(UeConversationState.UNREAD, summary(isUnread = true).conversationState(isConnected = false))
         assertEquals(UeConversationState.READ, summary().conversationState(isConnected = false))
     }

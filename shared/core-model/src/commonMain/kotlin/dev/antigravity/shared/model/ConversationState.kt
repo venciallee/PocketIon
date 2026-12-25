@@ -17,7 +17,8 @@ public fun LiveProgressPhase.conversationState(isConnected: Boolean = true): UeC
 public fun CascadeSummary.conversationState(isConnected: Boolean = true): UeConversationState = UeConversationState.of(
     needsYou = status == CortexStepStatus.WAITING || status == CortexStepStatus.BLOCKED,
     running = isEffectivelyRunning,
-    failed = status == CortexStepStatus.ERROR,
+    // Opening it or marking it as read puts the dot out, as in the lists (`SidebarTaskStatusHelper`).
+    failed = status == CortexStepStatus.ERROR && isUnread,
     unread = isUnread,
     connected = isConnected,
 )
