@@ -43,6 +43,7 @@ ALL_XCUITESTS: list[str] = [
     "testAutomationsCreateWithPromptDraftFlow",
     "testAutomationNewAndEditPagesSaveToTheHost",
     "testNewAutomationThatCannotBeTurnedOnSaysSo",
+    "testSharedPictureReachesTheComputerAndABrokenOneIsNamed",
     "testComposeFABStartCascadeAndStreamedReply",
     "testAppearanceModeSwitchingLightAndDarkInSettingsAndChat",
     "testDisplayOptionsPopoverDismissAndStoreSync",
@@ -186,6 +187,7 @@ STORE_EXTRA_XCUITESTS: list[tuple[str, list[str]]] = [
     ("Host", ["testTopHostSwitcherMenuHorizontalStability", "testSidebarCollapsedProjectShowsStatusSignalsWithoutSummaryBar"]),
     ("Device", ["testTopHostSwitcherMenuHorizontalStability"]),
     ("Drawer", ["testSidebarPinnedSectionDefaultsExpandedAndSupportsCollapse"]),
+    ("SharedFile", ["testSharedPictureReachesTheComputerAndABrokenOneIsNamed"]),
 ]
 
 

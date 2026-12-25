@@ -424,7 +424,7 @@
   "apps/ios/App/Views/Composer/PermissionsSheetView.swift": 11,
   "apps/ios/App/Views/Composer/SlashCommandAutocompletePopupView.swift": 2,
   "apps/ios/App/Views/Feedback/FeedbackIssueSheetView.swift": 3,
-  "apps/ios/Extensions/Share/AntigravityShareViewController.swift": 3,
+  "apps/ios/Extensions/Share/AntigravityShareViewController.swift": 2,
   "apps/ios/Packages/AntigravityData/Sources/AntigravityData/Models/AntigravityMarkdownParser.swift": 4,
   "apps/ios/Packages/AntigravityData/Sources/AntigravityData/Models/AppLocalization.swift": 3,
   "apps/ios/Packages/AntigravityData/Sources/AntigravityData/Models/AutomationAndContextModels.swift": 1,

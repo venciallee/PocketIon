@@ -1709,6 +1709,11 @@ public final class AntigravitySessionStore {
 
     internal let projectionStore: LocalProjectionStore
     internal let secretStore: any SecretStore
+    /// Where the share sheet leaves pictures, files and text for the app.
+    @ObservationIgnored internal var shareBridge: SharedAppGroupBridge = .shared
+    /// Shared files that could not be added, until the new-conversation page has taken it to show it.
+    /// Not a toast: on a cold start that would be over before the page is on screen.
+    public var sharedFilesFailure: ActionFeedback? = nil
     internal let networkMonitor: any NetworkReachabilityMonitoring
     internal let powerStateProvider: any PowerStateProviding
     internal let preferencesStore: any KeyValuePreferencesStore
