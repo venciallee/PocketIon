@@ -626,9 +626,18 @@ fun CascadeChatScreen(
     var dismissedCompatKeys by remember { mutableStateOf(setOf<String>()) }
     var showCompatGuideSheet by remember { mutableStateOf(false) }
     var hasPendingLocalDraftEdit by remember(activeCascadeId) { mutableStateOf(false) }
+    // What this screen stored last. When it comes back, it must not undo a key pressed since.
+    var ownStoredDraft by remember(activeCascadeId) { mutableStateOf<String?>(null) }
+    fun storeLocalDraft() {
+        ownStoredDraft = localDraftText
+        coordinator.chatStore.setDraftInputText(localDraftText)
+    }
     LaunchedEffect(chatState.draftInputText) {
-        if (chatState.draftInputText != localDraftText) {
-            localDraftText = chatState.draftInputText
+        val storedDraft = coordinator.chatState.value.draftInputText
+        if (storedDraft == ownStoredDraft) return@LaunchedEffect
+        ownStoredDraft = null
+        if (storedDraft != localDraftText) {
+            localDraftText = storedDraft
             hasPendingLocalDraftEdit = false
         }
     }
@@ -638,14 +647,14 @@ fun CascadeChatScreen(
             return@LaunchedEffect
         }
         if (localDraftText.isEmpty() || coordinator.isVerificationMode) {
-            coordinator.chatStore.setDraftInputText(localDraftText)
+            storeLocalDraft()
             hasPendingLocalDraftEdit = false
         } else {
             delay(180)
             if (coordinator.chatState.value.activeCascadeId == activeCascadeId &&
                 localDraftText != coordinator.chatState.value.draftInputText
             ) {
-                coordinator.chatStore.setDraftInputText(localDraftText)
+                storeLocalDraft()
             }
             hasPendingLocalDraftEdit = false
         }
