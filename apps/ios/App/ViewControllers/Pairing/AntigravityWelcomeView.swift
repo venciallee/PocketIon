@@ -175,7 +175,13 @@ public struct AntigravityWelcomeView: View {
                 Spacer(minLength: PocketIonSpacing.s48)
 
                 VStack(spacing: PocketIonSpacing.s20) {
-                    AntigravityBrandVectorBadge(size: PocketIonSpec.Tile.welcome, cornerRadius: 20)
+                    TurningBrandRing(isTurning: isCheckingOrConnecting) { angle in
+                        AntigravityBrandVectorBadge(
+                            size: PocketIonSpec.Tile.welcome,
+                            cornerRadius: 20,
+                            ringRotation: angle
+                        )
+                    }
 
                     VStack(spacing: PocketIonSpacing.s10) {
                         Text("PocketIon")
@@ -334,8 +340,7 @@ public struct AntigravityWelcomeView: View {
                 CloudRelaySignInSheet(
                     targetRelayURLString: targetRelayURL,
                     clearExistingSession: shouldClearGoogleCookiesOnSignIn,
-                    hostDisplayName: isSessionExpired ? expiredHostDisplayName : nil,
-                    isReauthFlow: isSessionExpired || hasRelayRetryAction,
+                    hostDisplayName: store.signInComputerName(relayURL: targetRelayURL),
                     onAuthenticated: { cookieHeader, finalURL, detectedAuthUser, detectedRelayApiKey in
                         // Defer flipping `store.hasPairedBackend = true` until `onDismiss` fires so
                         // `AntigravityRootContainerView` never destroys this presenting view while
@@ -361,7 +366,6 @@ public struct AntigravityWelcomeView: View {
                         activeModalSheet = nil
                     }
                 )
-                .pocketIonModalSheetPresentation(preset: .largeOnly)
             }
         }
     }
@@ -371,33 +375,30 @@ public struct AntigravityWelcomeView: View {
     @ViewBuilder
     private var heroActionArea: some View {
         if isCheckingOrConnecting {
-            // Board 009: Connecting state — 26pt GPU brand ring + direct canvas status + primary ink Cancel
+            // The ring of the tile above turns: who it connects to, and Cancel.
             VStack(spacing: PocketIonSpacing.s14) {
-                PocketIonRingSpinner(
-                    isLoading: true,
-                    size: 26,
-                    respectsShowDelay: false
-                )
+                UsualRingUnderStillMark()
 
                 Text(
                     store.isConnectingToBackend
-                        ? AppLocalizationFormatter.localizeConnectionStatus(store.connectionStatusText, language: lang)
+                        ? CloudRelaySignInWords.connectingTo(store.activeHost.hostname, lang)
                         : lang.t("Checking saved connection…", "正在检查已保存的连接…")
                 )
                 .pocketIonFont(.subhead, maxPointSize: 18)
                 .foregroundStyle(AntigravityTheme.inkSecondary)
-                .lineLimit(1)
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
 
                 if store.isConnectingToBackend {
                     Button {
                         AntigravityHaptics.selection()
                         store.cancelPendingConnectionAttempt()
                     } label: {
-                        Text(lang.t("Cancel", "取消"))
+                        Text(PocketIonWords.cancel(lang))
                             .pocketIonFont(.subheadSemibold, maxPointSize: 18)
                             .foregroundStyle(AntigravityTheme.inkReading)
                             .padding(.horizontal, 18)
-                            .frame(minHeight: 40)
+                            .frame(minHeight: PocketIonMetrics.minTouchTargetPt)
                             .contentShape(Capsule())
                     }
                     .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.80))

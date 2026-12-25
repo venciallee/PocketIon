@@ -138,3 +138,193 @@ final class AntigravityShowcaseUITests: XCTestCase {
         return (Double(black) / total, Double(bright) / total)
     }
 }
+
+/// The sign-in page at each of its stages, and Welcome while it connects. The scenes have fixed values and a drawn page in
+/// Google's place: never a web view, never a network, nobody signs in.
+final class SignInPageUITests: XCTestCase {
+    private struct Scene {
+        let name: String
+        /// Both lines on the cover as VoiceOver says them, `nil` when Google's page shows.
+        let words: String?
+        var button: String?
+        var smallPrint: String?
+    }
+
+    private static let scenes = [
+        Scene(
+            name: "UE00C_SIGN_IN_OPENING",
+            words: "Opening Google, This can take a few seconds.",
+            smallPrint: "signin-note"
+        ),
+        Scene(
+            name: "UE00D_SIGN_IN_SLOW",
+            words: "Still opening, Check your network or your VPN.",
+            smallPrint: "signin-note"
+        ),
+        Scene(name: "UE00E_SIGN_IN_PAGE", words: nil),
+        Scene(name: "UE00J_SIGN_IN_RETURNING", words: "Connecting to MacBook Pro"),
+        Scene(name: "UE00F_SIGN_IN_DONE", words: "Signed in, Connecting to MacBook Pro"),
+        Scene(
+            name: "UE00G_SIGN_IN_CONTINUE",
+            words: "Signed in, Connecting to MacBook Pro",
+            button: "btn-signin-continue"
+        ),
+        Scene(
+            name: "UE00H_SIGN_IN_ERROR",
+            words: "Google can’t be reached, Check your network or your VPN. It tries again by itself when the network is back.",
+            button: "btn-signin-retry",
+            smallPrint: "signin-error-code"
+        ),
+    ]
+
+    /// Words of the inside that nobody has to know.
+    private static let insideWords = ["Step 1 of 3", "API key", "session", "cookie", "relay", "redirect"]
+
+    override func setUp() {
+        super.setUp()
+        continueAfterFailure = false
+    }
+
+    @MainActor
+    func testEveryStageSaysItsWordsAndCoversGooglesPage() {
+        for scene in Self.scenes {
+            let app = launch(scene.name)
+            checkBar(in: app, scene.name)
+            checkCover(scene, in: app)
+            checkButtonsAndSmallPrint(scene, in: app)
+            checkInsideWords(in: app, scene.name)
+        }
+    }
+
+    @MainActor
+    func testTheBarAndItsMenu() {
+        let app = launch("UE00E_SIGN_IN_PAGE")
+        let taps = element("showcase-signin-taps", in: app)
+
+        openMenu(in: app)
+        XCTAssertEqual(app.collectionViews.buttons.allElementsBoundByIndex.map(\.label), ["Reload", "Use another account"])
+        app.buttons["Reload"].tap()
+        XCTAssertTrue(waitForLabel("reload", of: taps))
+        openMenu(in: app)
+        app.buttons["Use another account"].tap()
+        XCTAssertTrue(waitForLabel("reload another-account", of: taps))
+
+        // It closes with its X and never by a swipe.
+        let title = app.staticTexts["Sign in with Google"]
+        title.press(forDuration: 0.05, thenDragTo: app.windows.firstMatch)
+        XCTAssertTrue(title.waitForExistence(timeout: 2) && title.isHittable, "A swipe must not close the page")
+        app.buttons["btn-signin-cancel"].tap()
+        XCTAssertTrue(waitForLabel("reload another-account close", of: taps))
+    }
+
+    @MainActor
+    func testWelcomeSaysWhichComputerItConnectsTo() {
+        let app = launch("UE00I_WELCOME_CONNECTING")
+        XCTAssertTrue(app.staticTexts["Connecting to MacBook Pro"].waitForExistence(timeout: 10))
+        for word in ["Pairing", "Cloud Relay"] {
+            XCTAssertEqual(elements(saying: word, in: app).count, 0, "Welcome says \"\(word)\"")
+        }
+
+        let cancel = app.buttons["btn-welcome-cancel-connecting"]
+        XCTAssertEqual(cancel.label, "Cancel")
+        XCTAssertGreaterThanOrEqual(cancel.frame.height, 44)
+        cancel.tap()
+        XCTAssertTrue(app.buttons["btn-welcome-get-started"].waitForExistence(timeout: 5), "Cancel must stop connecting")
+    }
+
+    // MARK: Checks
+
+    @MainActor
+    private func checkBar(in app: XCUIApplication, _ scene: String) {
+        XCTAssertTrue(app.staticTexts["Sign in with Google"].waitForExistence(timeout: 10), "\(scene): no title")
+        XCTAssertEqual(element("signin-address", in: app).label, "Address accounts.google.com", scene)
+        for (id, label) in [("btn-signin-cancel", "Close"), ("btn-signin-more", "More options")] {
+            let button = app.buttons[id].firstMatch
+            XCTAssertEqual(button.label, label, scene)
+            XCTAssertTrue(button.isHittable, "\(scene): \(id) can't be tapped")
+            XCTAssertGreaterThanOrEqual(button.frame.height, 44, "\(scene): \(id)")
+            XCTAssertGreaterThanOrEqual(button.frame.width, 44, "\(scene): \(id)")
+        }
+    }
+
+    @MainActor
+    private func checkCover(_ scene: Scene, in app: XCUIApplication) {
+        let cover = element("signin-cover", in: app)
+        let page = element("showcase-signin-page", in: app)
+        let taps = element("showcase-signin-taps", in: app)
+        guard let words = scene.words else {
+            XCTAssertFalse(cover.exists, "\(scene.name): a cover lies over Google's page")
+            page.tap()
+            XCTAssertTrue(waitForLabel("page", of: taps), "\(scene.name): the page can't be tapped")
+            return
+        }
+        XCTAssertEqual(element("signin-words", in: app).label, words, scene.name)
+        XCTAssertFalse(page.exists && page.isHittable, "\(scene.name): the page under the cover can be tapped")
+        print("AXTREE \(app.debugDescription)")
+        // Where the page has its button, in the middle and near the edges, but nothing of the cover.
+        for place in [CGVector(dx: 0.5, dy: 0.15), CGVector(dx: 0.1, dy: 0.5), CGVector(dx: 0.9, dy: 0.7)] {
+            cover.coordinate(withNormalizedOffset: place).tap()
+        }
+        XCTAssertEqual(taps.label, "none", "\(scene.name): a tap went through the cover")
+    }
+
+    @MainActor
+    private func checkButtonsAndSmallPrint(_ scene: Scene, in app: XCUIApplication) {
+        for id in ["btn-signin-continue", "btn-signin-retry"] {
+            let button = app.buttons[id]
+            XCTAssertEqual(button.exists, id == scene.button, "\(scene.name): \(id)")
+            guard button.exists else { continue }
+            XCTAssertGreaterThanOrEqual(button.frame.height, 44, "\(scene.name): \(id)")
+            button.tap()
+            XCTAssertTrue(
+                waitForLabel(id.replacingOccurrences(of: "btn-signin-", with: ""), of: element("showcase-signin-taps", in: app)),
+                "\(scene.name): \(id) does nothing"
+            )
+        }
+        for id in ["signin-note", "signin-error-code"] {
+            XCTAssertEqual(element(id, in: app).exists, id == scene.smallPrint, "\(scene.name): \(id)")
+        }
+        if scene.smallPrint == "signin-error-code" {
+            XCTAssertEqual(element("signin-error-code", in: app).label, "Code -1001")
+        }
+    }
+
+    @MainActor
+    private func checkInsideWords(in app: XCUIApplication, _ scene: String) {
+        for word in Self.insideWords {
+            XCTAssertEqual(elements(saying: word, in: app).count, 0, "\(scene) says \"\(word)\"")
+        }
+    }
+
+    // MARK: Helpers
+
+    @MainActor
+    private func launch(_ scene: String) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-showcase", scene, "--ui-appearance", "dark"]
+        app.launch()
+        return app
+    }
+
+    @MainActor
+    private func element(_ id: String, in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any)[id].firstMatch
+    }
+
+    @MainActor
+    private func elements(saying word: String, in app: XCUIApplication) -> XCUIElementQuery {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] %@", word))
+    }
+
+    @MainActor
+    private func openMenu(in app: XCUIApplication) {
+        app.buttons["btn-signin-more"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Reload"].waitForExistence(timeout: 5), "The menu did not open")
+    }
+
+    @MainActor
+    private func waitForLabel(_ label: String, of element: XCUIElement) -> Bool {
+        let matches = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", label), object: element)
+        return XCTWaiter.wait(for: [matches], timeout: 5) == .completed
+    }
+}

@@ -380,6 +380,8 @@ public struct PocketIonCapsuleButton: View {
     public var role: PocketIonButtonRole
     public var size: PocketIonButtonSize
     public var isFullWidth: Bool
+    /// The room on both sides of the words, when it isn't the one of `size`.
+    public var horizontalPadding: CGFloat?
     public var isLoading: Bool
     public var accessibilityIdentifier: String?
     public var action: () -> Void
@@ -391,6 +393,7 @@ public struct PocketIonCapsuleButton: View {
         role: PocketIonButtonRole = .prominent,
         size: PocketIonButtonSize = .regular,
         isFullWidth: Bool = false,
+        horizontalPadding: CGFloat? = nil,
         isLoading: Bool = false,
         accessibilityIdentifier: String? = nil,
         action: @escaping () -> Void
@@ -401,6 +404,7 @@ public struct PocketIonCapsuleButton: View {
         self.role = role
         self.size = size
         self.isFullWidth = isFullWidth
+        self.horizontalPadding = horizontalPadding
         self.isLoading = isLoading
         self.accessibilityIdentifier = accessibilityIdentifier
         self.action = action
@@ -437,7 +441,7 @@ public struct PocketIonCapsuleButton: View {
                     .foregroundStyle(foregroundColor)
                     .lineLimit(1)
             }
-            .padding(.horizontal, size.horizontalPadding)
+            .padding(.horizontal, horizontalPadding ?? size.horizontalPadding)
             .frame(maxWidth: isFullWidth ? .infinity : nil)
             .frame(height: size.height)
             .background { buttonBackground }

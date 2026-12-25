@@ -488,6 +488,7 @@ public struct RemotePairingViewController: View {
                 CloudRelaySignInSheet(
                     targetRelayURLString: targetRelayURL,
                     clearExistingSession: store.shouldClearCookiesOnNextCloudReauth,
+                    hostDisplayName: store.signInComputerName(relayURL: targetRelayURL),
                     onAuthenticated: { cookieHeader, finalURL, detectedAuthUser, detectedRelayApiKey in
                         // Defer connect + root/navigation transition until `onDismiss` fires so
                         // UIKit completes sheet teardown cleanly before the presenter can unmount.

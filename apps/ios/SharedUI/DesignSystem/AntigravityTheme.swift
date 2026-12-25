@@ -417,6 +417,9 @@ public enum AntigravityTheme {
     public static var canvasObsidianUIColor: UIColor {
         dynamicUIColor(dark: PocketIonPalette.canvasDark, light: PocketIonPalette.canvasLight)
     }
+    public static var surfaceSheetUIColor: UIColor {
+        dynamicUIColor(dark: PocketIonPalette.drawerSheetDark, light: PocketIonPalette.drawerSheetLight)
+    }
     public static var accentPeriwinkleUIColor: UIColor {
         dynamicUIColor(dark: PocketIonPalette.ionBlueDark, light: PocketIonPalette.ionBlueLight)
     }

@@ -664,6 +664,7 @@ public struct AgentsHomeViewController: View {
                 CloudRelaySignInSheet(
                     targetRelayURLString: targetURL.isEmpty ? SAPISIDHashGenerator.defaultOrigin : targetURL,
                     clearExistingSession: store.shouldClearCookiesOnNextCloudReauth,
+                    hostDisplayName: store.signInComputerName(relayURL: targetURL),
                     onAuthenticated: { cookieHeader, finalURL, detectedAuthUser, detectedRelayApiKey in
                         let effectiveURL = RemoteHostInstance.resolveEffectiveRelayTarget(
                             scannedInput: targetURL,

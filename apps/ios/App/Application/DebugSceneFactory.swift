@@ -220,6 +220,14 @@ public enum DebugSceneFactory {
 public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
     case welcome = "UE00_WELCOME"
     case connectHost = "UE00B_CONNECT_HOST"
+    case signInOpening = "UE00C_SIGN_IN_OPENING"
+    case signInSlow = "UE00D_SIGN_IN_SLOW"
+    case signInPage = "UE00E_SIGN_IN_PAGE"
+    case signInDone = "UE00F_SIGN_IN_DONE"
+    case signInContinue = "UE00G_SIGN_IN_CONTINUE"
+    case signInError = "UE00H_SIGN_IN_ERROR"
+    case welcomeConnecting = "UE00I_WELCOME_CONNECTING"
+    case signInReturning = "UE00J_SIGN_IN_RETURNING"
     case globalSearch = "UE01C_GLOBAL_SEARCH"
     case conversationOverview = "UE07C_CONVERSATION_OVERVIEW"
     case modelUsage = "UE09B_MODEL_USAGE"
@@ -240,6 +248,22 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
             return .welcome
         case "ue00b", "connect-host", "connect":
             return .connectHost
+        case "ue00c", "sign-in-opening":
+            return .signInOpening
+        case "ue00d", "sign-in-slow":
+            return .signInSlow
+        case "ue00e", "sign-in-page":
+            return .signInPage
+        case "ue00f", "sign-in-done":
+            return .signInDone
+        case "ue00g", "sign-in-continue":
+            return .signInContinue
+        case "ue00h", "sign-in-error":
+            return .signInError
+        case "ue00i", "welcome-connecting":
+            return .welcomeConnecting
+        case "ue00j", "sign-in-returning":
+            return .signInReturning
         case "ue01c", "global-search", "search":
             return .globalSearch
         case "ue07c", "conversation-overview", "overview":
@@ -261,5 +285,16 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
         default:
             return nil
         }
+    }
+}
+
+extension ShowcaseSceneCase {
+    /// What a scene needs of the store besides its data.
+    @MainActor
+    func prepare(_ store: AntigravitySessionStore) {
+        guard self == .welcomeConnecting else { return }
+        store.isConnectingToBackend = true
+        // The long way of saying it, which must not be on screen.
+        store.connectionStatusText = "Pairing with MacBook Pro via Google Cloud Relay…"
     }
 }

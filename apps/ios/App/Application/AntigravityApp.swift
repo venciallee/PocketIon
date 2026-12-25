@@ -39,6 +39,7 @@ public struct AntigravityApp: App {
                 initialStore = AntigravitySessionStore.makeESDDVerificationStore()
             }
             initialStore.isInitialSessionCheckComplete = true
+            showcaseCase.prepare(initialStore)
             if showcaseCase == .conversationOverview || showcaseCase == .liveActivityLive {
                 initialStore.configureForVerifyScene(.chatAndComposer)
             }
@@ -439,6 +440,7 @@ public struct AntigravityApp: App {
             default:
                 showcaseStore = AntigravitySessionStore.makeESDDVerificationStore()
             }
+            showcaseCase.prepare(showcaseStore)
             if let deepLinkAppearance {
                 showcaseStore.appearancePreferences.appearanceMode = deepLinkAppearance
             }
