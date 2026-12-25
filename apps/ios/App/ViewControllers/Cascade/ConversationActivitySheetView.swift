@@ -191,7 +191,7 @@ public struct ConversationActivitySheetView: View {
                 )
             } else {
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: PocketIonSpacing.s16) {
+                    LazyVStack(alignment: .leading, spacing: PocketIonSpacing.sectionGap) {
                         if effectiveTab == .swarm {
                             swarmTopologySection
                         } else {
@@ -572,7 +572,7 @@ public struct ConversationActivitySheetView: View {
             )
         }()
 
-        return PocketIonSheetNestedCard(cornerRadius: 20) {
+        return PocketIonSheetNestedCard {
             HStack(spacing: PocketIonSpacing.s12) {
                 AntigravityIconBadge(systemName: "sparkles", slot: .ionBlue)
 
@@ -612,7 +612,7 @@ public struct ConversationActivitySheetView: View {
             AntigravityHaptics.selection()
             navPath.append(.workerDetail(member.name))
         } label: {
-            PocketIonSheetNestedCard(cornerRadius: 20) {
+            PocketIonSheetNestedCard {
                 VStack(alignment: .leading, spacing: PocketIonSpacing.s6) {
                     AntigravityBrandMark(size: 22, statusDotColor: workerMarkDotColor(for: member.status))
                         .padding(.bottom, PocketIonSpacing.s2)
@@ -693,7 +693,7 @@ public struct ConversationActivitySheetView: View {
                 )
 
                 ScrollView {
-                    VStack(alignment: .leading, spacing: PocketIonSpacing.s16) {
+                    VStack(alignment: .leading, spacing: PocketIonSpacing.sectionGap) {
                         VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
                             Text(task.title)
                                 .pocketIonFont(.headline, maxPointSize: 20)
@@ -808,7 +808,7 @@ public struct ConversationActivitySheetView: View {
                 )
 
                 ScrollView {
-                    VStack(alignment: .leading, spacing: PocketIonSpacing.s16) {
+                    VStack(alignment: .leading, spacing: PocketIonSpacing.sectionGap) {
                         VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
                             if !member.role.isEmpty {
                                 Text(member.role)

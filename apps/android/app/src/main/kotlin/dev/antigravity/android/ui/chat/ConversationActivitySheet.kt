@@ -50,6 +50,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -682,7 +683,7 @@ private fun ActivityRootContent(
                     .weight(1f)
                     .fillMaxWidth(),
                 contentPadding = PaddingValues(bottom = spacing.s24),
-                verticalArrangement = Arrangement.spacedBy(spacing.s14),
+                verticalArrangement = Arrangement.spacedBy(spacing.sectionGap),
             ) {
                 if (effectiveTab == ConversationActivityTab.SWARM) {
                     val board = snapshot.swarmBoard
@@ -844,38 +845,38 @@ private fun ActivityRootContent(
                     }
 
                     if (finished.isNotEmpty()) {
-                        item(key = "tasks-finished-header") {
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(style.radii.sm8))
-                                    .clickable(role = Role.Button, onClick = onToggleFinished)
-                                    .padding(horizontal = spacing.s16, vertical = spacing.s4),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(spacing.s4),
-                            ) {
-                                Text(
-                                    text = tr("Finished today", "今日已完成"),
-                                    style = style.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                    color = colors.inkSecondary,
-                                )
-                                Icon(
-                                    imageVector = if (isFinishedExpanded) LineGlyphs.ChevronDown else LineGlyphs.ChevronRight,
-                                    contentDescription = null,
-                                    tint = colors.inkSecondary,
-                                    modifier = Modifier.size(style.iconSizes.badge),
-                                )
-                            }
-                        }
-                        if (isFinishedExpanded) {
-                            item(key = "tasks-finished-card") {
-                                PocketIonSegmentedGroup {
-                                    finished.forEachIndexed { index, task ->
-                                        ActivityFinishedTaskRow(
-                                            task = task,
-                                            language = language,
-                                            position = PocketIonSegmentedPosition.forIndex(index, finished.size),
-                                            onOpenTask = { onOpenTask(task.id) },
-                                        )
+                        item(key = "tasks-finished") {
+                            Column(verticalArrangement = Arrangement.spacedBy(spacing.s10)) {
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(style.radii.sm8))
+                                        .clickable(role = Role.Button, onClick = onToggleFinished)
+                                        .padding(horizontal = spacing.s16, vertical = spacing.s4),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(spacing.s4),
+                                ) {
+                                    Text(
+                                        text = tr("Finished today", "今日已完成"),
+                                        style = style.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = colors.inkSecondary,
+                                    )
+                                    Icon(
+                                        imageVector = if (isFinishedExpanded) LineGlyphs.ChevronDown else LineGlyphs.ChevronRight,
+                                        contentDescription = null,
+                                        tint = colors.inkSecondary,
+                                        modifier = Modifier.size(style.iconSizes.badge),
+                                    )
+                                }
+                                if (isFinishedExpanded) {
+                                    PocketIonSegmentedGroup {
+                                        finished.forEachIndexed { index, task ->
+                                            ActivityFinishedTaskRow(
+                                                task = task,
+                                                language = language,
+                                                position = PocketIonSegmentedPosition.forIndex(index, finished.size),
+                                                onOpenTask = { onOpenTask(task.id) },
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1087,7 +1088,7 @@ internal fun SwarmHierarchyTreeSection(
         // Parent Orchestrator Card (`102` / `v2-and-activity-swarm.png`)
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(radii.segmentedRow),
+            shape = RoundedCornerShape(radii.card),
             color = colors.surfacePopover,
             border = if (colors.isDark) null else BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
             shadowElevation = 0.dp,
@@ -1190,7 +1191,7 @@ private fun SwarmWorkerMiniCard(
     val colors = style.colors
     val spacing = style.spacing
     val interactionSource = remember { MutableInteractionSource() }
-    val shape = RoundedCornerShape(style.radii.segmentedRow)
+    val shape = RoundedCornerShape(style.radii.card)
 
     val markStatus = when (member.status) {
         CortexStepStatus.WAITING, CortexStepStatus.BLOCKED -> PocketIonBrandMarkStatus.NEEDS_YOU
@@ -1335,7 +1336,7 @@ private fun ActivityTaskDetailContent(
                     .weight(1f)
                     .fillMaxWidth(),
                 contentPadding = PaddingValues(bottom = spacing.s24),
-                verticalArrangement = Arrangement.spacedBy(spacing.s14),
+                verticalArrangement = Arrangement.spacedBy(spacing.sectionGap),
             ) {
                 item(key = "task-title") {
                     Column(verticalArrangement = Arrangement.spacedBy(spacing.s8)) {
@@ -1366,7 +1367,7 @@ private fun ActivityTaskDetailContent(
                     item(key = "task-waiting-note") {
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(style.radii.segmentedRow),
+                            shape = RoundedCornerShape(style.radii.card),
                             color = colors.slotAmber.copy(alpha = if (colors.isDark) 0.14f else 0.12f),
                             shadowElevation = 0.dp,
                         ) {
@@ -1532,7 +1533,7 @@ private fun ActivityWorkerDetailContent(
                     .weight(1f)
                     .fillMaxWidth(),
                 contentPadding = PaddingValues(bottom = spacing.s24),
-                verticalArrangement = Arrangement.spacedBy(spacing.s14),
+                verticalArrangement = Arrangement.spacedBy(spacing.sectionGap),
             ) {
                 if (member.role.isNotBlank()) {
                     item(key = "worker-role") {
@@ -1569,35 +1570,33 @@ private fun ActivityWorkerDetailContent(
                     }
                 }
 
-                item(key = "worker-posts-header") {
-                    Text(
-                        text = tr("Board Posts (${relatedPosts.size})", "相关讨论 (${relatedPosts.size})"),
-                        style = style.typography.eyebrow,
-                        color = colors.inkSecondary,
-                        modifier = Modifier.padding(horizontal = spacing.s4),
-                    )
-                }
-
-                if (relatedPosts.isEmpty()) {
-                    item(key = "worker-posts-empty") {
-                        PocketIonGroupedCard(
-                            containerColor = colors.surfacePopover,
-                            borderColor = if (colors.isDark) Color.Transparent else colors.cardBorder,
-                        ) {
-                            Text(
-                                text = tr(
-                                    "No board posts mentioning @${member.name} yet.",
-                                    "暂无涉及 @${member.name} 的讨论记录。",
-                                ),
-                                style = style.typography.bodyMedium,
-                                color = colors.inkSecondary,
-                                modifier = Modifier.padding(spacing.s14),
-                            )
+                item(key = "worker-posts") {
+                    Column(verticalArrangement = Arrangement.spacedBy(spacing.s8)) {
+                        Text(
+                            text = tr("Board Posts (${relatedPosts.size})", "相关讨论 (${relatedPosts.size})"),
+                            style = style.typography.eyebrow,
+                            color = colors.inkSecondary,
+                            modifier = Modifier.padding(horizontal = spacing.s4),
+                        )
+                        if (relatedPosts.isEmpty()) {
+                            PocketIonGroupedCard(
+                                containerColor = colors.surfacePopover,
+                                borderColor = if (colors.isDark) Color.Transparent else colors.cardBorder,
+                            ) {
+                                Text(
+                                    text = tr(
+                                        "No board posts mentioning @${member.name} yet.",
+                                        "暂无涉及 @${member.name} 的讨论记录。",
+                                    ),
+                                    style = style.typography.bodyMedium,
+                                    color = colors.inkSecondary,
+                                    modifier = Modifier.padding(spacing.s14),
+                                )
+                            }
                         }
-                    }
-                } else {
-                    items(relatedPosts, key = { "worker-post-${it.id}" }) { post ->
-                        SwarmPostCard(post = post)
+                        relatedPosts.forEach { post ->
+                            key(post.id) { SwarmPostCard(post = post) }
+                        }
                     }
                 }
 
@@ -1756,7 +1755,7 @@ private fun SwarmPostCard(
     PocketIonGroupedCard(
         containerColor = colors.surfacePopover,
         borderColor = if (colors.isDark) Color.Transparent else colors.cardBorder,
-        cornerRadius = style.radii.segmentedRow,
+        cornerRadius = style.radii.card,
     ) {
         Column(
             modifier = Modifier.padding(spacing.s14),

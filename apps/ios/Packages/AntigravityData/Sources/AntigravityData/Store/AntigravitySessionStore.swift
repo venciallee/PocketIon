@@ -1535,6 +1535,8 @@ public final class AntigravitySessionStore {
             isHostOffline: !hasHost || !isReachable,
             capabilityProfile: activeHostCapabilities,
             recentProtocolError: lastProtocolCompatibilityError,
+            hasAppUpdateAvailable: latestAppUpdateResult?.isUpdateAvailable == true,
+            latestAppVersion: latestAppUpdateResult?.latestVersion,
             range: .current
         )
     }
