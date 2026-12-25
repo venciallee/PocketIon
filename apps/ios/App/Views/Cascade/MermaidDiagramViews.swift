@@ -600,6 +600,9 @@ internal struct MarkdownMermaidCardView: View {
     @State private var runtimeScriptSource: String?
     @State private var cachedDiagram: CachedMermaidDiagram?
     @State private var fullScreen: FullScreen?
+    @Namespace private var mermaidZoomNamespace
+
+    private static let mermaidZoomSourceID = "mermaid-diagram-card"
 
     private enum FullScreen: String, Identifiable {
         case diagram
@@ -689,6 +692,7 @@ internal struct MarkdownMermaidCardView: View {
                     }
             }
         }
+        .pocketIonZoomTransitionSource(id: Self.mermaidZoomSourceID, in: mermaidZoomNamespace)
         .task(id: "\(source.hashValue)|\(isDarkMode)") {
             if let existing = RenderedMermaidSVGCache.entry(for: source, isDarkMode: isDarkMode) {
                 cachedDiagram = existing
@@ -726,6 +730,7 @@ internal struct MarkdownMermaidCardView: View {
                 runtimeScriptSource: runtimeScriptSource,
                 showsSource: shown == .source
             )
+            .pocketIonZoomTransitionDestination(sourceID: Self.mermaidZoomSourceID, in: mermaidZoomNamespace)
         }
     }
 
@@ -819,13 +824,17 @@ internal struct MermaidFullScreenModalView: View {
     }
 
     var body: some View {
-        MarkdownFullScreenFrame(
+        PocketIonDocumentViewerFrame(
             title: lang.t("Diagram", "图表"),
             subtitle: metadata.compactBadge(isChinese: lang == .zhHans),
-            closeIdentifier: "mermaid-fullscreen-done",
-            shareIdentifier: "mermaid-fullscreen-share",
-            onShare: drawnDiagram.map { diagram in { share(diagram) } },
-            extra: { buttons },
+            titleTruncationMode: .middle,
+            closeAccessibilityLabel: lang.t("Close", "关闭"),
+            closeAccessibilityIdentifier: "mermaid-fullscreen-done",
+            shareAction: drawnDiagram.map { diagram in .action { share(diagram) } } ?? .none,
+            shareAccessibilityLabel: lang.t("Share", "分享"),
+            shareAccessibilityIdentifier: "mermaid-fullscreen-share",
+            topBarPlacement: .dockedAboveContent,
+            trailingExtra: { buttons },
             content: {
                 if showCode || renderError != nil {
                     sourceText
