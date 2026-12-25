@@ -3594,7 +3594,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                     dismissDrawer()
                 } label: {
                     HStack(spacing: PocketIonSpacing.s10) {
-                        AntigravityBrandVectorBadge(size: 30, cornerRadius: 8)
+                        AntigravityBrandVectorBadge(size: PocketIonSpec.Tile.sidebar, cornerRadius: 8)
 
                         Text("PocketIon")
                             .font(.system(size: 17, weight: .bold))

@@ -51,6 +51,12 @@
   --icon-tile: linear-gradient(180deg, #1a1b1d 0%, #141517 52%, #0e0f11 100%);
   --icon-ink: #f4f5f6;
   --icon-edge: inset 0 0 0 1px rgba(255, 255, 255, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  /* the ring of the mark: mark.ring in assets/brand/icon-spec.json */
+  --ring-0: #3f6ff5;
+  --ring-1: #6f9dff;
+  --ring-2: #c3d6ff;
+  --ring-3: #fbe7b4;
+  --ring-4: #f7c750;
   /* 7 accent slots: soft fill, edge, text-safe colour */
   --tone-emerald-soft: rgba(111, 216, 166, 0.16);
   --tone-emerald-edge: rgba(111, 216, 166, 0.3);
@@ -116,6 +122,12 @@
   --icon-tile: #ffffff;
   --icon-ink: #0c0d10;
   --icon-edge: inset 0 0 0 1px rgba(12, 13, 16, 0.08), 0 1px 3px rgba(12, 13, 16, 0.12);
+  /* the ring of the mark: mark.ring in assets/brand/icon-spec.json */
+  --ring-0: #1746c4;
+  --ring-1: #255ce6;
+  --ring-2: #6a9dff;
+  --ring-3: #f6cf73;
+  --ring-4: #e8a81e;
   --tone-emerald-soft: rgba(25, 135, 84, 0.1);
   --tone-emerald-edge: rgba(25, 135, 84, 0.22);
   --tone-emerald-text: #157347;

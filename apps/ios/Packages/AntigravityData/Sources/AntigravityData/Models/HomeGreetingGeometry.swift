@@ -30,8 +30,8 @@ public struct HomeGreetingGeometry: Equatable, Sendable {
         }
     }
 
-    public static let largeBadge: CGFloat = 52
-    public static let smallBadge: CGFloat = 40
+    public static let largeBadge = PocketIonSpec.Tile.home
+    public static let smallBadge = PocketIonSpec.Tile.homeSmall
     /// Left edge of the text beside the small badge (`40 + 12`).
     public static let smallTextLeading: CGFloat = 52
     /// Room over the large badge.
