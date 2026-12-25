@@ -765,19 +765,19 @@ private val defaultFallbackRepos = listOf(
     GitHubRepoItem(
         id = "repo-ledger-svc",
         fullName = "acme/ledger-svc",
-        visibilityLabel = "Private · Go · updated 2h ago",
+        visibilityLabel = "Private · Go",
         defaultBranch = "main",
     ),
     GitHubRepoItem(
         id = "repo-web-console",
         fullName = "acme/web-console",
-        visibilityLabel = "Private · TypeScript · updated 1d ago",
+        visibilityLabel = "Private · TypeScript",
         defaultBranch = "main",
     ),
     GitHubRepoItem(
         id = "repo-design-tokens",
         fullName = "acme/design-tokens",
-        visibilityLabel = "Public · updated 5d ago",
+        visibilityLabel = "Public",
         defaultBranch = "main",
     ),
 )

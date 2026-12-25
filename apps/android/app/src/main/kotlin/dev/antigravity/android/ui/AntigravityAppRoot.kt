@@ -142,11 +142,13 @@ import dev.antigravity.android.ui.projects.ProjectRulesAndSkillsScreen
 import dev.antigravity.android.ui.review.ImplementationPlanReviewScreen
 import dev.antigravity.android.ui.review.SingleFileDiffSheet
 import dev.antigravity.android.ui.review.TurnDiffReviewScreen
+import dev.antigravity.android.ui.time.ProvidePageNow
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.CapabilityNoticeEvent
 import dev.antigravity.shared.model.ActionFeedback
 import dev.antigravity.shared.model.ActionFeedbackKind
 import dev.antigravity.shared.model.ActionFeedbackTone
+import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.domain.EsddVerificationFixtures
 import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.AppAppearanceMode
@@ -1138,7 +1140,8 @@ fun AntigravityAppRoot(
     val latestIsDrawerOpen by rememberUpdatedState(isDrawerOpen)
     val latestCanSwipeOpen by rememberUpdatedState(canSwipeOpenDrawer)
 
-    AntigravityTheme(
+    AntigravityThemeAndClock(
+        isVerificationMode = coordinator.isVerificationMode,
         darkTheme = resolvedDark,
         useDynamicColor = appearance.useDynamicColor,
         language = appearance.language,
@@ -2274,6 +2277,24 @@ fun AntigravityAppRoot(
                 }
             }
         }
+    }
+}
+
+/** The theme, and one clock for the page on the screen, its drawer and its sheets. */
+@Composable
+private fun AntigravityThemeAndClock(
+    isVerificationMode: Boolean,
+    darkTheme: Boolean,
+    useDynamicColor: Boolean,
+    language: AppLanguage,
+    content: @Composable () -> Unit,
+) {
+    // Made-up data has a time of its own and stands still at it, so that `1h` is the same on every picture.
+    val clock: () -> Long = remember(isVerificationMode) {
+        if (isVerificationMode) ({ EsddVerificationFixtures.BASE_NOW_EPOCH_MS }) else System::currentTimeMillis
+    }
+    ProvidePageNow(clock = clock) {
+        AntigravityTheme(darkTheme = darkTheme, useDynamicColor = useDynamicColor, language = language, content = content)
     }
 }
 

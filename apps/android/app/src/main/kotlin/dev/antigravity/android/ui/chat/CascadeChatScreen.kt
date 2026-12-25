@@ -179,6 +179,7 @@ import dev.antigravity.android.core.ui.components.RemoteArtifactPreviewDialog
 import dev.antigravity.android.core.ui.components.animateScrollToBottom
 import dev.antigravity.android.core.ui.components.antigravityDismissKeyboardOnTap
 import dev.antigravity.android.core.ui.components.rememberIsLazyListContentOccludedBelow
+import dev.antigravity.android.core.ui.components.spokenAs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.shared.protocol.DesktopVersionCompatibilityEvaluator
@@ -197,6 +198,7 @@ import dev.antigravity.android.ui.ApprovalCheckButton
 import dev.antigravity.android.ui.connectionLostText
 import dev.antigravity.android.ui.hostStatusSlot
 import dev.antigravity.android.ui.hostStatusText
+import dev.antigravity.android.ui.time.LocalPageNow
 import dev.antigravity.shared.model.CascadeTimelineRow
 import dev.antigravity.shared.model.localizedTitle
 import dev.antigravity.shared.model.CascadeDisplayItem
@@ -204,6 +206,7 @@ import dev.antigravity.android.core.ui.motion.antigravityInteractiveScrollDismis
 import dev.antigravity.shared.domain.ChatHistoryPagingConstants
 import dev.antigravity.shared.domain.ChatViewportHistory
 import dev.antigravity.shared.model.CascadeStep
+import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.ComposerAttachmentChip
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
@@ -230,6 +233,7 @@ import dev.antigravity.shared.model.SlashCommandExecutionKind
 import dev.antigravity.shared.model.StepInterval
 import dev.antigravity.shared.model.SlashCommandItem
 import dev.antigravity.shared.model.StepDisplayPathFormatter
+import dev.antigravity.shared.model.UeTime
 import dev.antigravity.shared.model.availableForkTargets
 import dev.antigravity.shared.model.canForkAssistantStep
 import dev.antigravity.shared.protocol.ConnectionPowerPolicy
@@ -3786,6 +3790,7 @@ fun CascadeChatScreen(
                         isNoInternet = isNoInternet,
                         isUncachedEmpty = isUncachedOfflineEmptyTopLevel,
                         pendingOutboxCount = chatState.pendingOutboxCount,
+                        lastSyncedAtMs = lastSyncedAtMs(chatState.activeSteps, activeSummary),
                         animated = !coordinator.isVerificationMode,
                     )
                 }
@@ -6176,6 +6181,7 @@ fun CascadeChatScreen(
                                 isNoInternet = isNoInternet,
                                 isUncachedEmpty = false,
                                 pendingOutboxCount = chatState.pendingOutboxCount,
+                                lastSyncedAtMs = lastSyncedAtMs(chatState.activeSteps, activeSummary),
                                 animated = !coordinator.isVerificationMode,
                                 modifier = Modifier.padding(
                                     top = ChatRowSpacingPolicy.WORK_LINE_TOP_DP.dp,
@@ -6931,14 +6937,6 @@ fun CascadeChatScreen(
             activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY -> "Cloud relay"
             else -> "LAN"
         }
-        val relTime = lastErrTs?.let { ts ->
-            val sec = ((dev.antigravity.shared.protocol.currentTimeMillis() - ts) / 1000L).coerceAtLeast(0L)
-            when {
-                sec < 60L -> "${sec}s ago"
-                sec < 3600L -> "${sec / 60L}m ago"
-                else -> "${sec / 3600L}h ago"
-            }
-        }
         val feedbackUriHandler = androidx.compose.ui.platform.LocalUriHandler.current
         dev.antigravity.android.ui.feedback.FeedbackIssueSheet(
             environment = dev.antigravity.shared.model.FeedbackEnvironmentSnapshot(
@@ -6949,8 +6947,8 @@ fun CascadeChatScreen(
                 desktopVersion = activeHost?.version,
                 connectionLabel = connLabel,
                 lastErrorCode = lastErrCode,
-                lastErrorRelativeTime = relTime,
             ),
+            lastErrorAtMs = lastErrTs,
             initialTitle = feedbackInitialTitle,
             onCompleted = { outcome ->
                 localDraftText = ""
@@ -7862,23 +7860,40 @@ private fun ChatComposerCard(
     }
 }
 
+/** The newest thing this phone knows of a conversation. `null` when it has no time for it. */
+private fun lastSyncedAtMs(steps: List<CascadeStep>, summary: CascadeSummary?): Long? =
+    steps.lastOrNull { it.createdAtEpochMs > 0L }?.createdAtEpochMs ?: summary?.updatedAtEpochMs
+
 /**
  * Quiet process-layer live line shown at the bottom of the chat stream when the host or device
  * network is offline (`v2-and-chat-offline`): spinner + `"Reconnecting to <Host>…"` and an
  * optional muted subtitle. No top banner and no Retry button — reconnection runs automatically.
  */
 @Composable
-private fun OfflineReconnectingLiveLine(
+internal fun OfflineReconnectingLiveLine(
     hostLabel: String,
     isNoInternet: Boolean,
     isUncachedEmpty: Boolean,
     pendingOutboxCount: Int,
+    lastSyncedAtMs: Long?,
     animated: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
+    val now = LocalPageNow.current
+    val language = LocalAppLanguage.current
+    val saysWhen = !isNoInternet && !isUncachedEmpty && now.isKnown(lastSyncedAtMs)
+    fun lastSyncedText(timeStyle: UeTime.Style): String {
+        val ago = now.ago(lastSyncedAtMs, language, timeStyle).orEmpty()
+        return if (pendingOutboxCount > 0) {
+            language.t("$pendingOutboxCount queued for reconnect · last synced $ago", "$pendingOutboxCount 条消息将在重连后发送 · 上次同步 $ago")
+        } else {
+            language.t("Last synced $ago · showing state as of last sync", "上次同步 $ago · 当前展示为上次同步时的状态")
+        }
+    }
     val subtitle = when {
+        saysWhen -> lastSyncedText(UeTime.Style.LINE)
         isNoInternet && isUncachedEmpty -> tr(
             "No internet connection · history loads when back online",
             "当前无网络连接 · 恢复联网后自动加载历史",
@@ -7942,9 +7957,12 @@ private fun OfflineReconnectingLiveLine(
                 lineHeight = 16.sp,
             ),
             color = colors.inkMuted,
-            maxLines = 2,
+            // The sentence is never longer than two lines at the usual size. Larger text needs more, and cutting would take the time.
+            maxLines = if (LocalDensity.current.fontScale > 1f) Int.MAX_VALUE else 2,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(start = 21.dp, top = 2.dp),
+            modifier = Modifier
+                .padding(start = 21.dp, top = 2.dp)
+                .spokenAs(subtitle, if (saysWhen) lastSyncedText(UeTime.Style.VOICE) else null),
         )
     }
 }

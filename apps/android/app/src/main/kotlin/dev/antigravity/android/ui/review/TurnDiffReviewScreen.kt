@@ -1136,7 +1136,6 @@ fun RichArtifactViewerSheet(
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val spacing = style.spacing
-    val lang = LocalAppLanguage.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val embedResolver = LocalEmbedResourceResolver.current
@@ -1174,13 +1173,6 @@ fun RichArtifactViewerSheet(
         artifact.content.ifBlank {
             resolvedResource?.textContent.orEmpty()
         }.ifBlank { artifact.summary.ifBlank { cleanPath } }
-    }
-    val metaCaption = remember(artifact.version, artifact.updatedAtEpochMs, lang) {
-        val rel = formatRelativeArtifactTime(artifact.updatedAtEpochMs, lang.isChinese)
-        buildList {
-            add("v${artifact.version}")
-            if (rel.isNotBlank()) add(rel)
-        }.joinToString(" · ")
     }
 
     fun copyPayload(text: String) {
@@ -1275,10 +1267,10 @@ fun RichArtifactViewerSheet(
                 contentPadding = PaddingValues(horizontal = spacing.s20, vertical = spacing.s12),
                 header = {
                     item(key = "artifact-meta", contentType = "chrome") {
-                        Text(
-                            text = metaCaption,
-                            style = style.typography.secondary,
-                            color = colors.inkSecondary,
+                        ArtifactVersionCaption(
+                            version = artifact.version,
+                            updatedAtMs = artifact.updatedAtEpochMs,
+                            textStyle = style.typography.secondary,
                         )
                     }
                 },
@@ -1294,10 +1286,10 @@ fun RichArtifactViewerSheet(
                 .padding(horizontal = spacing.s20, vertical = spacing.s12),
             verticalArrangement = Arrangement.spacedBy(spacing.s12),
         ) {
-            Text(
-                text = metaCaption,
-                style = style.typography.secondary,
-                color = colors.inkSecondary,
+            ArtifactVersionCaption(
+                version = artifact.version,
+                updatedAtMs = artifact.updatedAtEpochMs,
+                textStyle = style.typography.secondary,
             )
 
             when (artifact.kind) {

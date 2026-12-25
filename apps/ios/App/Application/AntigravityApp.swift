@@ -19,6 +19,9 @@ public struct AntigravityApp: App {
         let showcaseCase = DebugSceneFactory.launchShowcaseCase()
         let isSettingsVerify = DebugSceneFactory.isVerifySettingsLaunch()
         let appearanceOverride = DebugSceneFactory.launchAppearanceOverride()
+        if launchCase != nil || showcaseCase != nil || isSettingsVerify {
+            PageNow.standsAt = AntigravitySessionStore.verificationNow
+        }
         let initialStore: AntigravitySessionStore
         if let launchCase {
             initialStore = AntigravitySessionStore.makeESDDVerificationStore()
@@ -421,6 +424,7 @@ public struct AntigravityApp: App {
         if let sceneCase = DebugSceneFactory.resolveDeepLink(url) {
             let deepLinkAppearance = DebugSceneFactory.resolveDeepLinkAppearance(url)
             if !store.isVerificationMode {
+                PageNow.standsAt = AntigravitySessionStore.verificationNow
                 let verifyStore = AntigravitySessionStore.makeESDDVerificationStore()
                 verifyStore.configureForVerifyScene(sceneCase)
                 if let deepLinkAppearance {
@@ -440,6 +444,7 @@ public struct AntigravityApp: App {
         }
         if let showcaseCase = DebugSceneFactory.resolveShowcaseDeepLink(url) {
             let deepLinkAppearance = DebugSceneFactory.resolveDeepLinkAppearance(url)
+            PageNow.standsAt = AntigravitySessionStore.verificationNow
             let showcaseStore: AntigravitySessionStore
             switch showcaseCase {
             case .richMediaStress:

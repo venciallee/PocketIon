@@ -2714,6 +2714,7 @@ extension AntigravitySessionStore {
                     let existing = workingSummaries[idx]
                     let prevStepCount = existing.stepCount
                     var merged = decoded
+                    merged.keepTime(of: existing)
                     if existing.hasResolvedTitle && !merged.hasResolvedTitle {
                         merged.title = existing.title
                         merged.hasResolvedTitle = true
@@ -2778,7 +2779,7 @@ extension AntigravitySessionStore {
                     merged.hasExplicitStatus = existing.hasExplicitStatus || decoded.hasExplicitStatus
 
                     let stepCountAdvanced = merged.stepCount > prevStepCount
-                    let timestampAdvanced = decoded.updatedAt.timeIntervalSince(existing.updatedAt) > 0.5
+                    let timestampAdvanced = decoded.isLater(than: existing)
                     applyApprovalPreservingSummaryMerge(
                         existing: existing,
                         merged: &merged,
@@ -2825,7 +2826,7 @@ extension AntigravitySessionStore {
                         }
                     } else if merged.status == .inProgress || merged.status == .pending {
                         merged.isUnread = false
-                    } else if let latestViewed {
+                    } else if let latestViewed, merged.hasKnownTime {
                         merged.isUnread = merged.updatedAt.timeIntervalSince(latestViewed) > 0.5
                             || merged.status == .waiting
                             || merged.status == .blocked
@@ -2995,7 +2996,6 @@ extension AntigravitySessionStore {
                     settledEmptyTitleCascadeIds.remove(cid)
                 }
                 updated.updatedAt = Date()
-                updated.relativeTimeLabel = "now"
                 updated.statusSubtitle = AntigravityRPCClient.buildLiveStatusSubtitle(
                     status: newStatus,
                     stepCount: updated.stepCount,
@@ -4755,8 +4755,7 @@ extension AntigravitySessionStore {
                                 stepCount: effectiveStepExtent,
                                 currentStepIndex: max(1, effectiveStepExtent),
                                 totalSteps: max(1, effectiveStepExtent),
-                                updatedAt: effectiveRemoteSteps.last(where: { $0.createdAt.timeIntervalSince1970 > 1.0 })?.createdAt ?? Date(),
-                                relativeTimeLabel: "now",
+                                updatedAt: effectiveRemoteSteps.last(where: { $0.createdAt.timeIntervalSince1970 > 1.0 })?.createdAt ?? Date(timeIntervalSince1970: 0),
                                 statusSubtitle: AntigravityRPCClient.buildLiveStatusSubtitle(
                                     status: reconciled.status,
                                     stepCount: effectiveStepExtent,

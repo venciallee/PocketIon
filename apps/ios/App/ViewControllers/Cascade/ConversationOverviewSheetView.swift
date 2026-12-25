@@ -221,6 +221,7 @@ public struct ConversationOverviewSheetView: View {
                 }
         }
         .accessibilityIdentifier("sheet_conversation_overview")
+        .pageNow()
         .task {
             defer { hasSettledItemCount = true }
             guard !store.isVerificationMode,
@@ -432,7 +433,7 @@ public struct ConversationOverviewSheetView: View {
                                     .foregroundStyle(AntigravityTheme.inkReading)
                                     .lineLimit(1)
 
-                                Text(documentSubtitle(for: artifact))
+                                documentSubtitle(for: artifact)
                                     .pocketIonFont(.footnote, maxPointSize: 15)
                                     .foregroundStyle(AntigravityTheme.inkSecondary)
                                     .lineLimit(1)
@@ -619,7 +620,7 @@ public struct ConversationOverviewSheetView: View {
                                 .foregroundStyle(AntigravityTheme.inkReading)
                                 .lineLimit(1)
 
-                            Text(documentSubtitle(for: media))
+                            documentSubtitle(for: media)
                                 .pocketIonFont(.footnote, maxPointSize: 15)
                                 .foregroundStyle(AntigravityTheme.inkSecondary)
                                 .lineLimit(1)
@@ -733,33 +734,24 @@ public struct ConversationOverviewSheetView: View {
 
     // MARK: - Metadata & Semantic Mapping Helpers
 
-    private func documentSubtitle(for artifact: ArtifactSnapshot) -> String {
+    private func documentSubtitle(for artifact: ArtifactSnapshot) -> TimedText {
         let trimmedSummary = artifact.summary.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedSummary.isEmpty {
-            return trimmedSummary
+            return TimedText([trimmedSummary], nil, lang)
         }
-        let rel = Self.relativeTimeString(from: artifact.updatedAt, lang: lang)
         if artifact.requestFeedback {
-            return lang.t("Draft · updated \(rel)", "草稿 · \(rel)更新")
+            return TimedText(artifact.updatedAt, lang) { [lang] ago in
+                guard let ago else { return lang.t("Draft", "草稿") }
+                return lang.t("Draft · updated \(ago)", "草稿 · \(ago)更新")
+            }
         }
         if artifact.kind == .implementationPlan {
-            return lang.t("v\(artifact.version) · \(rel)", "v\(artifact.version) · \(rel)")
+            return TimedText(["v\(artifact.version)"], artifact.updatedAt, lang)
         }
         if artifact.kind == .walkthrough {
-            return lang.t("Ready · \(rel)", "已就绪 · \(rel)")
+            return TimedText([lang.t("Ready", "已就绪")], artifact.updatedAt, lang)
         }
-        return FilePatchDiff.cleanDisplayFilePath(artifact.artifactPath)
-    }
-
-    private static func relativeTimeString(from date: Date, lang: AppLanguage) -> String {
-        let seconds = max(0, Int(Date().timeIntervalSince(date)))
-        if seconds < 60 { return lang.t("just now", "刚刚") }
-        let minutes = seconds / 60
-        if minutes < 60 { return lang.t("\(minutes)m ago", "\(minutes) 分钟前") }
-        let hours = minutes / 60
-        if hours < 24 { return lang.t("\(hours)h ago", "\(hours) 小时前") }
-        let days = hours / 24
-        return lang.t("\(days)d ago", "\(days) 天前")
+        return TimedText([FilePatchDiff.cleanDisplayFilePath(artifact.artifactPath)], nil, lang)
     }
 
     private func artifactIconName(for kind: ArtifactKind) -> String {

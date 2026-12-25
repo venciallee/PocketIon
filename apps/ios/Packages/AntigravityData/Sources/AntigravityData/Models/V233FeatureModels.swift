@@ -331,8 +331,10 @@ public struct SwarmBoardPost: Codable, Sendable, Equatable, Identifiable {
     public var authorName: String
     public var mentions: [String]
     public var bodyMarkdown: String
-    public var createdAt: Date
+    /// nil when the computer sent no time that can be read.
+    public var createdAt: Date?
     public var channel: String
+    /// The computer's own short text for a time in another form. Shown only without `createdAt`.
     public var timestampLabel: String?
 
     public init(
@@ -340,7 +342,7 @@ public struct SwarmBoardPost: Codable, Sendable, Equatable, Identifiable {
         authorName: String,
         mentions: [String] = [],
         bodyMarkdown: String,
-        createdAt: Date = Date(),
+        createdAt: Date? = nil,
         channel: String = "general",
         timestampLabel: String? = nil
     ) {

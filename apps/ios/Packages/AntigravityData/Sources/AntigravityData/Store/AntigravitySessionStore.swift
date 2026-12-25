@@ -4077,8 +4077,7 @@ public final class AntigravitySessionStore {
                 stepCount: stepCount,
                 currentStepIndex: max(1, stepCount),
                 totalSteps: max(1, stepCount),
-                updatedAt: currentSteps.last(where: { $0.createdAt.timeIntervalSince1970 > 1.0 })?.createdAt ?? Date(),
-                relativeTimeLabel: "now",
+                updatedAt: currentSteps.last(where: { $0.createdAt.timeIntervalSince1970 > 1.0 })?.createdAt ?? Date(timeIntervalSince1970: 0),
                 statusSubtitle: AntigravityRPCClient.buildLiveStatusSubtitle(
                     status: reconciled.status,
                     stepCount: stepCount,
@@ -4378,6 +4377,7 @@ public final class AntigravitySessionStore {
                         let rawIncomingStatus = incoming.status
                         var merged = incoming
                         merged.cascadeId = preferredCid
+                        merged.keepTime(of: existing)
                         if existing.hasResolvedTitle && !merged.hasResolvedTitle {
                             merged.title = existing.title
                             merged.hasResolvedTitle = true
@@ -4444,7 +4444,7 @@ public final class AntigravitySessionStore {
                         merged.hasExplicitStatus = existing.hasExplicitStatus || incoming.hasExplicitStatus
 
                         let stepCountAdvanced = merged.stepCount > existing.stepCount
-                        let timestampAdvanced = incoming.updatedAt.timeIntervalSince(existing.updatedAt) > 0.5
+                        let timestampAdvanced = incoming.isLater(than: existing)
                         self.applyApprovalPreservingSummaryMerge(
                             existing: existing,
                             merged: &merged,
@@ -4504,7 +4504,7 @@ public final class AntigravitySessionStore {
                             merged.isUnread = false
                         } else if let localViewed = self.locallyViewedAtByCascadeId[preferredCid] ?? self.locallyViewedAtByCascadeId[matchedKey], merged.updatedAt <= localViewed {
                             merged.isUnread = false
-                        } else if let latestViewed, merged.updatedAt <= latestViewed {
+                        } else if let latestViewed, merged.hasKnownTime, merged.updatedAt <= latestViewed {
                             merged.isUnread = false
                         } else {
                             merged.isUnread = incoming.isUnread

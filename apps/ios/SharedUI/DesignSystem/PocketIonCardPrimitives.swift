@@ -162,6 +162,8 @@ public struct PocketIonListRow<Trailing: View>: View {
     public var showsChevron: Bool
     public var minHeight: CGFloat?
     public var trailingInset: CGFloat
+    private var timedTitle: TimedText?
+    private var timedSubtitle: TimedText?
     private let trailing: Trailing
 
     @Environment(\.pocketIonLargestText) private var largestText
@@ -199,7 +201,7 @@ public struct PocketIonListRow<Trailing: View>: View {
     }
 
     public var body: some View {
-        let hasSubtitle = subtitle.map { !$0.isEmpty } ?? false
+        let hasSubtitle = !(timedSubtitle?.isEmpty ?? (subtitle ?? "").isEmpty)
         let resolvedMinHeight = minHeight ?? (
             hasSubtitle
                 ? PocketIonSpacing.listRowHeightSubtitle
@@ -218,28 +220,32 @@ public struct PocketIonListRow<Trailing: View>: View {
             }
 
             VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
-                Text(title)
+                Group {
+                    if let timedTitle { timedTitle } else { Text(title) }
+                }
+                .pocketIonFont(
+                    .calloutSemibold,
+                    maxPointSize: PocketIonTypography.Style.calloutSemibold.largestPointSize(largestText, otherwise: 20)
+                )
+                .foregroundStyle(titleColor)
+                .lineLimit(titleLineLimit)
+                .multilineTextAlignment(.leading)
+                .truncationMode(.tail)
+
+                if hasSubtitle {
+                    let subtitleStyle: PocketIonTypography.Style = subtitleIsMonospaced ? .monoSmall : .footnote
+                    Group {
+                        if let timedSubtitle { timedSubtitle } else { Text(subtitle ?? "") }
+                    }
                     .pocketIonFont(
-                        .calloutSemibold,
-                        maxPointSize: PocketIonTypography.Style.calloutSemibold.largestPointSize(largestText, otherwise: 20)
+                        subtitleStyle,
+                        maxPointSize: subtitleStyle.largestPointSize(largestText, otherwise: 16)
                     )
-                    .foregroundStyle(titleColor)
-                    .lineLimit(titleLineLimit)
+                    .foregroundStyle(subtitleColor)
+                    .lineSpacing(PocketIonSpacing.s2)
+                    .lineLimit(subtitleLineLimit)
                     .multilineTextAlignment(.leading)
                     .truncationMode(.tail)
-
-                if let subtitle, !subtitle.isEmpty {
-                    let subtitleStyle: PocketIonTypography.Style = subtitleIsMonospaced ? .monoSmall : .footnote
-                    Text(subtitle)
-                        .pocketIonFont(
-                            subtitleStyle,
-                            maxPointSize: subtitleStyle.largestPointSize(largestText, otherwise: 16)
-                        )
-                        .foregroundStyle(subtitleColor)
-                        .lineSpacing(PocketIonSpacing.s2)
-                        .lineLimit(subtitleLineLimit)
-                        .multilineTextAlignment(.leading)
-                        .truncationMode(.tail)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -302,6 +308,22 @@ public struct PocketIonListRow<Trailing: View>: View {
         case .custom(let view):
             view
         }
+    }
+}
+
+public extension PocketIonListRow {
+    /// A title with a time in it, which counts on with the page.
+    func title(_ text: TimedText) -> Self {
+        var row = self
+        row.timedTitle = text
+        return row
+    }
+
+    /// The same for the subtitle.
+    func subtitle(_ text: TimedText) -> Self {
+        var row = self
+        row.timedSubtitle = text
+        return row
     }
 }
 

@@ -286,6 +286,9 @@ fun PocketIonListRow(
     onLongClickLabel: String? = null,
     /** More than one where large text must not be cut off. */
     titleMaxLines: Int = 1,
+    /** For a title or a subtitle with a time in it, what TalkBack says: `5 minutes ago` for `5m ago`. See [TimedLine]. */
+    titleSpoken: String? = null,
+    subtitleSpoken: String? = null,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
@@ -389,21 +392,34 @@ fun PocketIonListRow(
             modifier = Modifier.weight(1f),
             verticalArrangement = if (isRoomy) Arrangement.Top else Arrangement.spacedBy(spacing.s2),
         ) {
-            Text(
-                text = title,
-                style = style.typography.rowTitle.copy(
-                    fontWeight = titleWeight ?: if (rhythm == PocketIonRowRhythm.COMPACT_CAPSULE) {
-                        FontWeight.SemiBold
-                    } else {
-                        FontWeight.Medium
-                    },
-                ),
-                color = titleColor,
-                maxLines = titleMaxLines,
-                overflow = TextOverflow.Ellipsis,
+            val titleStyle = style.typography.rowTitle.copy(
+                fontWeight = titleWeight ?: if (rhythm == PocketIonRowRhythm.COMPACT_CAPSULE) {
+                    FontWeight.SemiBold
+                } else {
+                    FontWeight.Medium
+                },
             )
+            if (titleSpoken != null) {
+                TimedLine(text = title, spoken = titleSpoken, style = titleStyle, color = titleColor, maxLines = titleMaxLines)
+            } else {
+                Text(
+                    text = title,
+                    style = titleStyle,
+                    color = titleColor,
+                    maxLines = titleMaxLines,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             if (subtitleContent != null) {
                 subtitleContent()
+            } else if (hasSubtitle && subtitleSpoken != null) {
+                TimedLine(
+                    text = subtitle.orEmpty(),
+                    spoken = subtitleSpoken,
+                    style = style.typography.rowSubtitle,
+                    color = colors.inkSecondary,
+                    maxLines = subtitleMaxLines,
+                )
             } else if (hasSubtitle) {
                 Text(
                     text = subtitle.orEmpty(),

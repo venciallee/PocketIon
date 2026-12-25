@@ -4724,6 +4724,7 @@ extension AntigravitySessionStore {
                     : nil)
             if let existing = matchedExisting {
                 matchedExistingIds.insert(existing.cascadeId)
+                copy.keepTime(of: existing)
                 if remote.isCloud {
                     let canonicalId = AntigravityCloudDetector.preferCanonicalCascadeId(
                         existingId: existing.cascadeId,
@@ -4787,7 +4788,7 @@ extension AntigravitySessionStore {
                     merged: &copy,
                     incoming: remote,
                     stepCountAdvanced: remote.stepCount > existing.stepCount,
-                    timestampAdvanced: remote.updatedAt.timeIntervalSince(existing.updatedAt) > 0.5,
+                    timestampAdvanced: remote.isLater(than: existing),
                     fromAuthoritativeKmp: kmpEngine != nil
                 )
                 applyActivityStatePreservingMerge(
@@ -4821,7 +4822,7 @@ extension AntigravitySessionStore {
         }
         let incomingSummaryIds = Set(mergedIncomingSummaries.map(\.cascadeId))
         let oldestIncomingCloudDate = handshake.hasMoreCloudPages
-            ? mergedIncomingSummaries.filter(\.isCloud).map(\.updatedAt).min()
+            ? Self.oldestCloudDate(in: mergedIncomingSummaries)
             : nil
         let now = Date()
         let preservedOfflineSummaries = existingSummariesBeforeConnect.compactMap { existing -> CascadeSummary? in

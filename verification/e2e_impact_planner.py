@@ -33,6 +33,8 @@ ALL_XCUITESTS: list[str] = [
     "testSidebarProjectCollapseAndConversationNavigationBack",
     "testChatMoreMenuTapsSurviveLiveUpdates",
     "testHomeMenuTapsSurviveLiveUpdates",
+    "testConversationRowShowsATimeOnlyWhenItIsKnown",
+    "testAnswerSaysItsAgeAndRunningRowCountsFromTheStartOfItsTurn",
     "testSidebarPinnedSectionDefaultsExpandedAndSupportsCollapse",
     "testSidebarCollapsedProjectShowsStatusSignalsWithoutSummaryBar",
     "testApprovalSettlesByItselfAfterShortHostDrop",
@@ -716,6 +718,8 @@ def classify_file(path: str) -> dict[str, Any]:
             "testTopHostSwitcherMenuHorizontalStability",
             "testHomeHostMenuHidesSyncNowAndPullToRefreshSyncsHome",
             "testMissingConversationListIsShownUntilItArrives",
+            "testConversationRowShowsATimeOnlyWhenItIsKnown",
+            "testAnswerSaysItsAgeAndRunningRowCountsFromTheStartOfItsTurn",
         ]
         res["simulator_screens"] = ["UE01_AGENTS_HOME"]
         res["esdd_stages"] = [1, 3, 4]
@@ -805,6 +809,7 @@ def classify_file(path: str) -> dict[str, Any]:
             "testDemoChatOpensWithApprovalButtonsUncovered",
             "testApprovalSettlesByItselfAfterShortHostDrop",
             "testLongRunningTurnKeepsStatusAtTheTopAndToDoUnderTheSteps",
+            "testAnswerSaysItsAgeAndRunningRowCountsFromTheStartOfItsTurn",
             "testLongTextMessageCardOpenCopyAndPreserveScroll",
             "testLongPasteBecomesComposerCardEditRemoveAndSend",
             "testCodeInSentencesStaysInsideTheMargins",

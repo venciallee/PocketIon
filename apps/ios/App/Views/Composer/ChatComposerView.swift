@@ -2450,9 +2450,7 @@ private struct VoiceElapsedTimerLabel: View {
                 guard let startedAt else { return 0 }
                 return max(0, Int(context.date.timeIntervalSince(startedAt)))
             }()
-            let minutes = elapsedSeconds / 60
-            let seconds = elapsedSeconds % 60
-            Text(String(format: "%d:%02d", minutes, seconds))
+            Text(PocketIonTime.clock(elapsedSeconds))
                 .pocketIonFont(.monoSmall, maxPointSize: 14)
                 .foregroundStyle(AntigravityTheme.inkSecondary)
                 .monospacedDigit()

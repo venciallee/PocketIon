@@ -67,6 +67,7 @@ import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonRowRhythm
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedGroup
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
+import dev.antigravity.android.core.ui.components.TimedLine
 import dev.antigravity.android.core.ui.components.pocketIonSegmentedShape
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
@@ -79,6 +80,7 @@ import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.ui.home.AgentsHomeScreen
+import dev.antigravity.android.ui.time.LocalPageNow
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.ComposerAttachmentChip
@@ -1419,15 +1421,7 @@ fun AddContextSheetScreen(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
-                                    if (item.subtitle.isNotBlank()) {
-                                        Text(
-                                            text = item.subtitle,
-                                            style = style.typography.secondary,
-                                            color = colors.inkSecondary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
+                                    ContextCandidateSubtitle(item)
                                 }
                             }
                         }
@@ -1435,6 +1429,33 @@ fun AddContextSheetScreen(
                 }
             }
         }
+    }
+}
+
+/** The project and, for a conversation, how long ago it changed. */
+@Composable
+internal fun ContextCandidateSubtitle(item: ContextCandidateItem) {
+    val style = LocalPocketIonStyle.current
+    val now = LocalPageNow.current
+    val lang = LocalAppLanguage.current
+    val shown = now.after(item.subtitle, item.updatedAtEpochMs, lang)
+    if (shown.isBlank()) return
+    val spoken = now.spokenAfter(item.subtitle, item.updatedAtEpochMs, lang)
+    if (spoken == null) {
+        Text(
+            text = shown,
+            style = style.typography.secondary,
+            color = style.colors.inkSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    } else {
+        TimedLine(
+            text = shown,
+            spoken = spoken,
+            style = style.typography.secondary,
+            color = style.colors.inkSecondary,
+        )
     }
 }
 

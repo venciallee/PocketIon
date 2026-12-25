@@ -63,7 +63,11 @@ public struct ConversationActivityTask: Codable, Sendable, Equatable, Hashable, 
     public var outputText: String?
     public var cwd: String?
     public var exitCode: Int?
+    /// The computer's own text, `4/7` or `2m`. What we measured is `durationMs`.
     public var durationLabel: String?
+    public var durationMs: Int?
+    /// Where the clock of a running task counts from. nil when that isn't known.
+    public var startedAt: Date?
     public var stepIndex: Int?
     public var modelLabel: String?
     public var waitingApprovalTitle: String?
@@ -81,6 +85,8 @@ public struct ConversationActivityTask: Codable, Sendable, Equatable, Hashable, 
         cwd: String? = nil,
         exitCode: Int? = nil,
         durationLabel: String? = nil,
+        durationMs: Int? = nil,
+        startedAt: Date? = nil,
         stepIndex: Int? = nil,
         modelLabel: String? = nil,
         waitingApprovalTitle: String? = nil,
@@ -97,6 +103,8 @@ public struct ConversationActivityTask: Codable, Sendable, Equatable, Hashable, 
         self.cwd = cwd
         self.exitCode = exitCode
         self.durationLabel = durationLabel
+        self.durationMs = durationMs
+        self.startedAt = startedAt
         self.stepIndex = stepIndex
         self.modelLabel = modelLabel
         self.waitingApprovalTitle = waitingApprovalTitle
@@ -157,19 +165,27 @@ public struct ConversationActivityTask: Codable, Sendable, Equatable, Hashable, 
         }
     }
 
+    /// `42s` when it is over, otherwise the computer's own text. A length measured while it still runs would stand
+    /// still, so there the clock counts from `startedAt`.
+    public func durationText(for language: AppLanguage) -> String? {
+        if !isRunning, let took = PocketIonTime.tookOrNil(milliseconds: durationMs, language) { return took }
+        let label = durationLabel?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return label.isEmpty ? nil : label
+    }
+
     public func subtitleLine(for language: AppLanguage) -> String {
         var parts: [String] = [kindDisplayTitle(for: language)]
         if isWaiting {
             parts.append(language.t("Needs approval", "等待审批"))
         } else if isRunning {
-            let dur = durationLabel?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let dur = durationText(for: language) ?? ""
             if !dur.isEmpty && dur.lowercased() != "running" {
                 parts.append(language.t("Running \(dur)", "运行中 \(dur)"))
             } else {
                 parts.append(language.t("Running", "运行中"))
             }
         } else {
-            if let dur = durationLabel?.trimmingCharacters(in: .whitespacesAndNewlines), !dur.isEmpty {
+            if let dur = durationText(for: language) {
                 parts.append(dur)
             }
             if let code = exitCode {
@@ -324,7 +340,10 @@ public struct ConversationActivitySnapshot: Sendable, Equatable {
                             outputText: (trimmedOutput?.isEmpty == false) ? trimmedOutput : nil,
                             cwd: trimmedCwd.isEmpty ? nil : trimmedCwd,
                             exitCode: cmd.exitCode,
-                            durationLabel: formatDurationMs(cmd.durationMs),
+                            durationMs: cmd.durationMs,
+                            // A command that had to be allowed first began later, and nobody says when.
+                            startedAt: step.requestedInteraction == nil && PocketIonTime.isKnown(step.createdAt)
+                                ? step.createdAt : nil,
                             stepIndex: step.stepIndex,
                             waitingApprovalTitle: (effectiveStatus == .waiting || effectiveStatus == .blocked)
                                 ? step.requestedInteraction?.rawSummary
@@ -465,16 +484,6 @@ public struct ConversationActivitySnapshot: Sendable, Equatable {
         if stepStatus != .unspecified { return stepStatus }
         guard let code = exitCode else { return .done }
         return code == 0 ? .done : .error
-    }
-
-    public static func formatDurationMs(_ durationMs: Int?) -> String? {
-        guard let ms = durationMs, ms >= 0 else { return nil }
-        if ms < 1_000 { return "<1s" }
-        let totalSec = ms / 1_000
-        if totalSec < 60 { return "\(totalSec)s" }
-        let minutes = totalSec / 60
-        let seconds = totalSec % 60
-        return seconds > 0 ? "\(minutes)m \(seconds)s" : "\(minutes)m"
     }
 
     public static func formatCommandTitle(fallbackSummary: String?, commandLine: String) -> String {

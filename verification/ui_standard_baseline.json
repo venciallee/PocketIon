@@ -124,11 +124,6 @@
   "apps/android/core-ui/src/main/kotlin/dev/antigravity/android/core/ui/components/ReplyType.kt": 1,
   "apps/android/core-ui/src/main/kotlin/dev/antigravity/android/core/ui/components/RichMediaPreviewComponents.kt": 2
  },
- "android-time": {
-  "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/chat/ChatStepCardComponents.kt": 5,
-  "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/review/ImplementationPlanReviewScreen.kt": 6,
-  "shared/core-model/src/commonMain/kotlin/dev/antigravity/shared/model/AppLocalization.kt": 2
- },
  "android-word": {
   "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/ApprovalCheckPresentation.kt": 5,
   "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/automations/AutomationFormParts.kt": 2,
@@ -362,7 +357,7 @@
  "ios-text-size": {
   "apps/ios/App/Navigation/AntigravityShellController.swift": 1,
   "apps/ios/App/ViewControllers/Cascade/CascadeChatViewController.swift": 55,
-  "apps/ios/App/ViewControllers/Cascade/ConversationActivitySheetView.swift": 22,
+  "apps/ios/App/ViewControllers/Cascade/ConversationActivitySheetView.swift": 20,
   "apps/ios/App/ViewControllers/Cascade/ConversationOverviewSheetView.swift": 4,
   "apps/ios/App/ViewControllers/Cascade/SideQuestionSheetView.swift": 3,
   "apps/ios/App/ViewControllers/Home/AgentsHomeViewController.swift": 12,
@@ -394,18 +389,6 @@
   "apps/ios/SharedUI/DesignSystem/AntigravityLiquidGlassChrome.swift": 1,
   "apps/ios/SharedUI/DesignSystem/AntigravityScrollToBottomButton.swift": 1,
   "apps/ios/SharedUI/DesignSystem/PocketIonToast.swift": 2
- },
- "ios-time": {
-  "apps/ios/App/Services/GitHubFeedbackService.swift": 2,
-  "apps/ios/App/ViewControllers/Cascade/CascadeChatViewController.swift": 5,
-  "apps/ios/App/ViewControllers/Cascade/ConversationOverviewSheetView.swift": 5,
-  "apps/ios/App/ViewControllers/Inspector/ImplementationPlanReviewViewController.swift": 6,
-  "apps/ios/App/ViewControllers/Inspector/RichArtifactViewerSheet.swift": 5,
-  "apps/ios/App/Views/Cascade/StepCellViews.swift": 5,
-  "apps/ios/Packages/AntigravityData/Sources/AntigravityData/Models/AppLocalization.swift": 2,
-  "apps/ios/Packages/AntigravityData/Sources/AntigravityData/Models/AutomationAndContextModels.swift": 3,
-  "apps/ios/Packages/AntigravityData/Sources/AntigravityData/Models/WatchCompanionModels.swift": 4,
-  "apps/ios/Packages/AntigravityData/Sources/AntigravityData/Protocol/AntigravityRPCClient+Decoders.swift": 4
  },
  "ios-word": {
   "apps/ios/App/Services/VoiceInputManager.swift": 1,
