@@ -403,13 +403,6 @@ public data class ContextCandidateItem(
     /** A conversation's last change, `0` for everything else. */
     public val updatedAtEpochMs: Long = 0L,
 ) {
-    /** The second line: the project and how long ago, `ledger-svc · 2h ago`. Made when it is shown. */
-    public fun subtitleText(nowMs: Long, utcOffsetSeconds: Int, language: AppLanguage): String =
-        listOfNotNull(
-            subtitle.takeIf { it.isNotBlank() },
-            UeTime.agoOrNull(updatedAtEpochMs, nowMs, utcOffsetSeconds, language, UeTime.Style.LINE),
-        ).joinToString(" · ")
-
     public val attachmentKind: ComposerAttachmentChip.Kind
         get() = when (category) {
             ContextCandidateCategory.FILES -> ComposerAttachmentChip.Kind.FILE_MENTION

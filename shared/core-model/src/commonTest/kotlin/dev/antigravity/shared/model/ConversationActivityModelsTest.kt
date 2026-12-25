@@ -71,6 +71,24 @@ class ConversationActivityModelsTest {
     }
 
     @Test
+    fun aRunningCommandCountsFromItsStartWhenThatIsKnown() {
+        val startMs = 1_773_135_000_000L
+        fun startOf(createdAtMs: Long, asked: RequestedInteraction? = null): Long = ConversationActivitySnapshot.build(
+            steps = listOf(
+                CascadeStep(
+                    cascadeId = "cas-1", stepIndex = 1, type = CortexStepType.RUN_COMMAND, status = CortexStepStatus.IN_PROGRESS,
+                    createdAtEpochMs = createdAtMs, requestedInteraction = asked,
+                    runCommand = RunCommandPayload(commandId = "c1", commandLine = "swift test", cwd = ".", durationMs = 18_000),
+                ),
+            ),
+        ).tasks.single().startedAtEpochMs
+        assertEquals(startMs, startOf(startMs))
+        assertEquals(0L, startOf(0L))
+        // The step is older than the answer to its ask, so it can't say when the command began.
+        assertEquals(0L, startOf(startMs, RequestedInteraction(kind = RequestedInteraction.MemberKind.RUN_COMMAND)))
+    }
+
+    @Test
     fun swarmAndTasksCoexistenceShowsTabSwitcherAndPrioritizesWaitingSwarm() {
         val board = SwarmBoardPayload(
             swarmId = "swarm-1",

@@ -56,6 +56,8 @@ public data class ConversationActivityTask(
     public val backgroundTaskId: String? = null,
     public val canStop: Boolean = false,
     public val durationMs: Int? = null,
+    /** Where the clock of a running task counts from. `0` when that isn't known. */
+    public val startedAtEpochMs: Long = 0L,
 ) {
     public val isWaiting: Boolean
         get() = status == CortexStepStatus.WAITING || status == CortexStepStatus.BLOCKED
@@ -81,8 +83,8 @@ public data class ConversationActivityTask(
     }
 
     /**
-     * `42s` when it is over, otherwise the computer's own text. A length measured while it still runs is left out: it would
-     * stand still.
+     * `42s` when it is over, otherwise the computer's own text. A length measured while it still runs would stand still, so
+     * there the clock counts from [startedAtEpochMs].
      */
     public fun durationText(language: AppLanguage): String? {
         val computersText = durationLabel?.trim()?.takeIf { it.isNotEmpty() }
@@ -242,6 +244,8 @@ public data class ConversationActivitySnapshot(
                                 cwd = cmd.cwd.trim().takeIf { it.isNotEmpty() },
                                 exitCode = cmd.exitCode,
                                 durationMs = cmd.durationMs,
+                                // A command that had to be allowed first began later, and nobody says when.
+                                startedAtEpochMs = if (step.requestedInteraction == null) step.createdAtEpochMs else 0L,
                                 stepIndex = step.stepIndex,
                                 waitingApprovalTitle = if (effectiveStatus == CortexStepStatus.WAITING || effectiveStatus == CortexStepStatus.BLOCKED) {
                                     step.requestedInteraction?.rawSummary
