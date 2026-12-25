@@ -188,7 +188,6 @@ import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.FailedSendRequest
 import dev.antigravity.shared.domain.HistoryPaginationPhase
-import dev.antigravity.shared.domain.HistoryPaginationTopState
 import dev.antigravity.shared.domain.OutboxRetryStatus
 import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AgentsHostFilterScope
@@ -754,6 +753,12 @@ fun CascadeChatScreen(
             summary = activeSummary,
             isCloudOverride = resolvedIsCloud,
         )
+    }
+    // The name alone. The header says in front of it that it is offline.
+    val computerName = when {
+        !resolvedIsCloud -> cleanHostLabel
+        connectionState.hasPairedBackend || connectionState.isConnected -> "Antigravity"
+        else -> tr("Cloud", "云端")
     }
     val effectiveHeaderHostLabel = when {
         resolvedIsCloud -> {
@@ -2759,6 +2764,11 @@ fun CascadeChatScreen(
             if (activeCascadeId.isNotBlank() && !isUnsentLocalDraft) {
                 coordinator.chatStore.setHistoryPaginationTopState(activeCascadeId, topPaginationState)
             }
+        }
+        val earlierMessagesTimer = remember(activeCascadeId) { EarlierMessagesTimer() }
+        LaunchedEffect(earlierMessagesTimer, topPaginationState.phase) {
+            val isLocal = topPaginationState.phase == HistoryPaginationPhase.LOADING_LOCAL_DELAYED
+            earlierMessagesTimer.follow(topPaginationState.phase, localExpandStartedAtMs.takeIf { isLocal })
         }
         val showExplicitLoadEarlierPill = ChatViewportHistory.shouldOfferExplicitLoadEarlierPill(
             hasUnloadedServerHistoryPrefix = hasUnloadedServerHistoryPrefix,
@@ -5490,22 +5500,25 @@ fun CascadeChatScreen(
                     // cancels active fling inertia.
                     if (renderedRows.isNotEmpty()) {
                         item(key = CHAT_TOP_STATUS_SLOT_KEY) {
-                            ChatHistoryTopStatusSlot(
-                                topState = topPaginationState,
-                                hiddenPrefixCount = hiddenPrefixCount,
-                                showExplicitLoadEarlierPill = showExplicitLoadEarlierPill,
-                                isPreparingLocalBatch = isPreparingLocalBatch,
-                                isPullRefreshing = isPullRefreshing,
-                                onLoadEarlierLocal = { olderMessagesLoadNonce += 1 },
-                                onRetryEarlierRemote = {
-                                    isAutoScrollPinnedToBottom = false
-                                    remoteRelayTracker.clearFailureBoundary()
-                                    failedEarlierServerHistoryBeforeStepIndex = null
-                                    earlierServerHistoryErrorMessage = null
-                                    requestRemoteHistoryPaging(
-                                        triggerSource = ChatHistoryPagingTriggerSource.EXPLICIT_TOP_OR_RETRY,
-                                    )
-                                },
+                            val requestRemote = {
+                                isAutoScrollPinnedToBottom = false
+                                remoteRelayTracker.clearFailureBoundary()
+                                failedEarlierServerHistoryBeforeStepIndex = null
+                                earlierServerHistoryErrorMessage = null
+                                requestRemoteHistoryPaging(
+                                    triggerSource = ChatHistoryPagingTriggerSource.EXPLICIT_TOP_OR_RETRY,
+                                )
+                            }
+                            EarlierMessagesRow(
+                                phase = topPaginationState.phase,
+                                offersMore = showExplicitLoadEarlierPill,
+                                hasHiddenMessages = hiddenPrefixCount > 0,
+                                canTap = !isPullRefreshing && (!isPreparingLocalBatch ||
+                                    topPaginationState.phase == HistoryPaginationPhase.RETRYABLE_ERROR),
+                                computer = computerName,
+                                timer = earlierMessagesTimer,
+                                onLoad = { if (hiddenPrefixCount > 0) olderMessagesLoadNonce += 1 else requestRemote() },
+                                onRetry = requestRemote,
                             )
                         }
                     }
@@ -7926,301 +7939,5 @@ private fun OfflineReconnectingLiveLine(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(start = 21.dp, top = 2.dp),
         )
-    }
-}
-
-/**
- * Constant-height (`44.dp`) stable-key top status slot for chat history pagination.
- *
- * Renders empty transparent space when `IDLE`, a compact capsule loading indicator for
- * `LOADING_LOCAL_DELAYED` / `LOADING_REMOTE`, an in-place retry capsule for `RETRYABLE_ERROR`,
- * a calm offline notice for `OFFLINE_CACHED_ONLY`, and a hairline divider labeled
- * "Reached earliest message" / "已到达最早消息" for confirmed `EXHAUSTED_EARLIEST`.
- */
-@Composable
-private fun ChatHistoryTopStatusSlot(
-    topState: HistoryPaginationTopState,
-    hiddenPrefixCount: Int,
-    showExplicitLoadEarlierPill: Boolean = false,
-    isPreparingLocalBatch: Boolean,
-    isPullRefreshing: Boolean,
-    onLoadEarlierLocal: () -> Unit,
-    onRetryEarlierRemote: () -> Unit,
-) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(AndroidChatHistoryPagingConstants.TOP_STATUS_SLOT_HEIGHT_DP.dp)
-            .testTag(CHAT_TOP_STATUS_SLOT_KEY),
-        contentAlignment = Alignment.Center,
-    ) {
-        when (topState.phase) {
-            HistoryPaginationPhase.IDLE -> {
-                if (showExplicitLoadEarlierPill) {
-                    val loadLabel = tr("Load earlier messages", "加载更早消息")
-                    val buttonTag = if (hiddenPrefixCount > 0) {
-                        "btn-load-earlier-messages"
-                    } else {
-                        "btn-load-earlier-server-history"
-                    }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .testTag(
-                                if (hiddenPrefixCount > 0) CHAT_TOP_SENTINEL_KEY else CHAT_TOP_SERVER_HISTORY_KEY,
-                            ),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.9f),
-                            border = BorderStroke(
-                                width = 0.75.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
-                            ),
-                            modifier = Modifier
-                                .height(34.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .clickable(
-                                    enabled = !isPreparingLocalBatch && !isPullRefreshing,
-                                    role = Role.Button,
-                                ) {
-                                    if (hiddenPrefixCount > 0) {
-                                        onLoadEarlierLocal()
-                                    } else {
-                                        onRetryEarlierRemote()
-                                    }
-                                }
-                                .testTag(buttonTag),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.ArrowUpward,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(14.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                Text(
-                                    text = loadLabel,
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                    }
-                } else if (hiddenPrefixCount > 0) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .testTag(CHAT_TOP_SENTINEL_KEY),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .clickable(enabled = !isPreparingLocalBatch && !isPullRefreshing) {
-                                    onLoadEarlierLocal()
-                                }
-                                .testTag("btn-load-earlier-messages"),
-                        )
-                    }
-                } else {
-                    Spacer(modifier = Modifier.fillMaxSize())
-                }
-            }
-
-            HistoryPaginationPhase.LOADING_LOCAL_DELAYED -> {
-                val loadingLabel = tr("Loading earlier messages...", "正在加载更早消息...")
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .testTag(CHAT_TOP_SENTINEL_KEY),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.9f),
-                        border = BorderStroke(
-                            width = 0.75.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
-                        ),
-                        modifier = Modifier
-                            .height(34.dp)
-                            .semantics { stateDescription = loadingLabel }
-                            .testTag("btn-load-earlier-messages"),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .padding(horizontal = 12.dp)
-                                .testTag(CHAT_TOP_LOADING_TAG),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(12.dp),
-                                strokeWidth = 1.6.dp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                text = loadingLabel,
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
-            }
-
-            HistoryPaginationPhase.LOADING_REMOTE,
-            HistoryPaginationPhase.RETRYABLE_ERROR,
-            HistoryPaginationPhase.OFFLINE_CACHED_ONLY -> {
-                val isFetchingEarlier = topState.phase == HistoryPaginationPhase.LOADING_REMOTE
-                var isRemoteLoadSlow by remember(topState.phase) { mutableStateOf(false) }
-                LaunchedEffect(topState.phase) {
-                    if (topState.phase == HistoryPaginationPhase.LOADING_REMOTE) {
-                        delay(2_500L)
-                        isRemoteLoadSlow = true
-                    }
-                }
-                val hasError = topState.phase == HistoryPaginationPhase.RETRYABLE_ERROR
-                val isOfflineOnly = topState.phase == HistoryPaginationPhase.OFFLINE_CACHED_ONLY
-                val pillContentColor = when {
-                    hasError -> MaterialTheme.colorScheme.error
-                    isOfflineOnly -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
-                    else -> MaterialTheme.colorScheme.onSurfaceVariant
-                }
-                val pillBorderColor = when {
-                    hasError -> MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
-                    isOfflineOnly -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                    else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-                }
-                val feedbackLabel = when (topState.phase) {
-                    HistoryPaginationPhase.LOADING_REMOTE ->
-                        if (isRemoteLoadSlow) {
-                            tr("Slow network · Loading earlier messages...", "网络较慢，正在加载更早消息...")
-                        } else {
-                            tr("Loading earlier messages...", "正在加载更早消息...")
-                        }
-                    HistoryPaginationPhase.RETRYABLE_ERROR ->
-                        tr("Retry loading earlier messages", "加载失败，点击重试")
-                    HistoryPaginationPhase.OFFLINE_CACHED_ONLY ->
-                        tr("Offline · Showing cached messages only", "当前离线，仅显示已缓存消息")
-                    else -> ""
-                }
-                val semanticStateDesc = topState.errorMessage?.takeIf { it.isNotBlank() } ?: feedbackLabel
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .testTag(CHAT_TOP_SERVER_HISTORY_KEY),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.9f),
-                        border = BorderStroke(
-                            width = 0.75.dp,
-                            color = pillBorderColor,
-                        ),
-                        modifier = Modifier
-                            .height(34.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                            .clickable(
-                                enabled = hasError && !isFetchingEarlier && !isOfflineOnly && !isPullRefreshing,
-                                role = Role.Button,
-                            ) {
-                                onRetryEarlierRemote()
-                            }
-                            .semantics {
-                                stateDescription = semanticStateDesc
-                            }
-                            .testTag("btn-load-earlier-server-history"),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .padding(horizontal = 12.dp)
-                                .let { base ->
-                                    if (isFetchingEarlier) base.testTag(CHAT_TOP_LOADING_TAG) else base
-                                },
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            when (topState.phase) {
-                                HistoryPaginationPhase.LOADING_REMOTE -> {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(12.dp),
-                                        strokeWidth = 1.6.dp,
-                                        color = pillContentColor,
-                                    )
-                                }
-                                HistoryPaginationPhase.RETRYABLE_ERROR -> {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Refresh,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(14.dp),
-                                        tint = pillContentColor,
-                                    )
-                                }
-                                HistoryPaginationPhase.OFFLINE_CACHED_ONLY -> {
-                                    Icon(
-                                        imageVector = Icons.Rounded.WifiOff,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(14.dp),
-                                        tint = pillContentColor,
-                                    )
-                                }
-                                else -> Unit
-                            }
-                            Text(
-                                text = feedbackLabel,
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                                color = pillContentColor,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
-            }
-
-            HistoryPaginationPhase.EXHAUSTED_EARLIEST -> {
-                val earliestLabel = tr("Reached earliest message", "已到达最早消息")
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 12.dp)
-                        .semantics {
-                            contentDescription = earliestLabel
-                        }
-                        .testTag(CHAT_TOP_END_OF_HISTORY_KEY),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    HorizontalDivider(
-                        modifier = Modifier.weight(1f),
-                        thickness = 0.5.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-                    )
-                    Text(
-                        text = earliestLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    HorizontalDivider(
-                        modifier = Modifier.weight(1f),
-                        thickness = 0.5.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-                    )
-                }
-            }
-        }
     }
 }

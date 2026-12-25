@@ -40,14 +40,18 @@ import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.pullToRefresh
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,6 +74,7 @@ import dev.antigravity.android.core.ui.components.AntigravityFileIcon
 import dev.antigravity.android.core.ui.components.AntigravityFileIconContainer
 import dev.antigravity.android.core.ui.components.AntigravityFileIconHelpers
 import dev.antigravity.android.core.ui.components.AntigravityMaterialSheetContainer
+import dev.antigravity.android.core.ui.components.AntigravityPullToRefreshIndicator
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedGroup
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
 import dev.antigravity.android.core.ui.components.PocketIonSheetHeader
@@ -88,9 +93,11 @@ import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.ArtifactKind
 import dev.antigravity.shared.model.ArtifactSnapshot
 import dev.antigravity.shared.model.FilePatchDiff
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 private enum class ArtifactsSheetFilterTab(val tag: String) {
     ALL("all"),
@@ -115,6 +122,7 @@ private sealed interface ArtifactsSheetDrilldown {
  * - Centered bottom capsule CTA `"Review all changes ›"` + in-sheet drill-down to Artifact Viewer & Single-File Diff.
  */
 @Suppress("UNUSED_PARAMETER")
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ArtifactsSheet(
     coordinator: AntigravityCoreCoordinator,
@@ -133,6 +141,9 @@ fun ArtifactsSheet(
 
     val orchState by coordinator.orchestrationStore.state.collectAsStateWithLifecycle()
     val reviewState by coordinator.reviewStore.state.collectAsStateWithLifecycle()
+    val hasPairedBackend by remember(coordinator) {
+        coordinator.connectionState.map { it.hasPairedBackend }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = coordinator.connectionState.value.hasPairedBackend)
     val chatSlice by remember(coordinator) {
         coordinator.chatState
             .map { it.activeCascadeId to it.activeSteps }
@@ -175,6 +186,21 @@ fun ArtifactsSheet(
     )
 
     var isRefreshing by remember(activeCascadeId) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    var isPullRefreshing by remember(activeCascadeId) { mutableStateOf(false) }
+    val pullRefreshState = rememberPullToRefreshState()
+
+    fun triggerPullRefresh() {
+        if (isPullRefreshing) return
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            isPullRefreshing = true
+            try {
+                coordinator.refreshArtifactsFromPull(activeCascadeId)
+            } finally {
+                isPullRefreshing = false
+            }
+        }
+    }
     // The cached list can be partial, so its size is shown only once the live refresh has finished.
     var hasSettledItemCount by remember(activeCascadeId) { mutableStateOf(isVerify) }
     var selectedTab by remember(activeCascadeId) { mutableStateOf(ArtifactsSheetFilterTab.ALL) }
@@ -401,276 +427,292 @@ fun ArtifactsSheet(
                                 )
                             }
                         } else {
-                            LazyColumn(
+                            Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .fillMaxWidth(),
-                                contentPadding = PaddingValues(
-                                    start = spacing.s12,
-                                    end = spacing.s12,
-                                    top = spacing.s4,
-                                    bottom = spacing.s24,
-                                ),
-                                verticalArrangement = Arrangement.spacedBy(spacing.s12),
+                                    .fillMaxWidth()
+                                    .pullToRefresh(
+                                        isRefreshing = isPullRefreshing,
+                                        state = pullRefreshState,
+                                        enabled = !isVerify && hasPairedBackend,
+                                        onRefresh = ::triggerPullRefresh,
+                                    )
+                                    .testTag("artifacts-pull-refresh"),
                             ) {
-                                // 1. Documents Section
-                                if (docArtifacts.isNotEmpty() && (effectiveTab == ArtifactsSheetFilterTab.ALL || effectiveTab == ArtifactsSheetFilterTab.DOCS)) {
-                                    item(key = "section-documents") {
-                                        Column(verticalArrangement = Arrangement.spacedBy(spacing.s8)) {
-                                            Text(
-                                                text = tr("Documents", "文档"),
-                                                style = style.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                                color = colors.inkSecondary,
-                                                modifier = Modifier.padding(horizontal = spacing.s16, vertical = spacing.s2),
-                                            )
-                                            PocketIonSegmentedGroup {
-                                                docArtifacts.forEachIndexed { index, artifact ->
-                                                    ArtifactDocumentSegmentedRow(
-                                                        artifact = artifact,
-                                                        commentCount = if (artifact.kind == ArtifactKind.IMPLEMENTATION_PLAN) {
-                                                            reviewState.planComments.size
-                                                        } else {
-                                                            0
-                                                        },
-                                                        position = PocketIonSegmentedPosition.forIndex(index, docArtifacts.size),
-                                                        onClick = {
-                                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                            coordinator.reviewStore.selectArtifact(artifact.artifactPath)
-                                                            drilldownTarget = ArtifactsSheetDrilldown.Artifact(artifact)
-                                                        },
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-
-                                // 2. Code changes Section
-                                if (changedFilePaths.isNotEmpty() && (effectiveTab == ArtifactsSheetFilterTab.ALL || effectiveTab == ArtifactsSheetFilterTab.CODE)) {
-                                    item(key = "section-code-changes") {
-                                        Column(verticalArrangement = Arrangement.spacedBy(spacing.s8)) {
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(horizontal = spacing.s16, vertical = spacing.s2),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                            ) {
+                                LazyColumn(
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentPadding = PaddingValues(
+                                        start = spacing.s12,
+                                        end = spacing.s12,
+                                        top = spacing.s4,
+                                        bottom = spacing.s24,
+                                    ),
+                                    verticalArrangement = Arrangement.spacedBy(spacing.s12),
+                                ) {
+                                    // 1. Documents Section
+                                    if (docArtifacts.isNotEmpty() && (effectiveTab == ArtifactsSheetFilterTab.ALL || effectiveTab == ArtifactsSheetFilterTab.DOCS)) {
+                                        item(key = "section-documents") {
+                                            Column(verticalArrangement = Arrangement.spacedBy(spacing.s8)) {
                                                 Text(
-                                                    text = if (changedFilePaths.size == 1) {
-                                                        tr("Code changes · 1 file", "代码变更 · 1 个文件")
-                                                    } else {
-                                                        tr(
-                                                            "Code changes · ${changedFilePaths.size} files",
-                                                            "代码变更 · ${changedFilePaths.size} 个文件",
-                                                        )
-                                                    },
+                                                    text = tr("Documents", "文档"),
                                                     style = style.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                                                     color = colors.inkSecondary,
+                                                    modifier = Modifier.padding(horizontal = spacing.s16, vertical = spacing.s2),
                                                 )
-                                                if (totalAdditions > 0 || totalDeletions > 0) {
-                                                    Row(horizontalArrangement = Arrangement.spacedBy(spacing.s6)) {
-                                                        Text(
-                                                            text = "+$totalAdditions",
-                                                            style = style.typography.mono.copy(fontWeight = FontWeight.SemiBold),
-                                                            color = colors.diffAdditionText,
-                                                        )
-                                                        Text(
-                                                            text = "−$totalDeletions",
-                                                            style = style.typography.mono.copy(fontWeight = FontWeight.SemiBold),
-                                                            color = colors.diffDeletionText,
+                                                PocketIonSegmentedGroup {
+                                                    docArtifacts.forEachIndexed { index, artifact ->
+                                                        ArtifactDocumentSegmentedRow(
+                                                            artifact = artifact,
+                                                            commentCount = if (artifact.kind == ArtifactKind.IMPLEMENTATION_PLAN) {
+                                                                reviewState.planComments.size
+                                                            } else {
+                                                                0
+                                                            },
+                                                            position = PocketIonSegmentedPosition.forIndex(index, docArtifacts.size),
+                                                            onClick = {
+                                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                                coordinator.reviewStore.selectArtifact(artifact.artifactPath)
+                                                                drilldownTarget = ArtifactsSheetDrilldown.Artifact(artifact)
+                                                            },
                                                         )
                                                     }
                                                 }
                                             }
-
-                                            PocketIonSegmentedGroup {
-                                                changedFilePaths.forEachIndexed { index, filePath ->
-                                                    val matchingDiff = diffs.firstOrNull { it.filePath == filePath }
-                                                    ArtifactCodeChangeSegmentedRow(
-                                                        filePath = filePath,
-                                                        additions = matchingDiff?.additions ?: 0,
-                                                        deletions = matchingDiff?.deletions ?: 0,
-                                                        position = PocketIonSegmentedPosition.forIndex(index, changedFilePaths.size),
-                                                        onClick = {
-                                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                            drilldownTarget = ArtifactsSheetDrilldown.FileDiff(filePath)
-                                                        },
-                                                    )
-                                                }
-                                            }
                                         }
                                     }
-                                }
 
-                                // 3. Media Section
-                                if (mediaArtifacts.isNotEmpty() && (effectiveTab == ArtifactsSheetFilterTab.ALL || effectiveTab == ArtifactsSheetFilterTab.MEDIA)) {
-                                    item(key = "section-media") {
-                                        Column(verticalArrangement = Arrangement.spacedBy(spacing.s8)) {
-                                            Text(
-                                                text = tr("Media", "媒体"),
-                                                style = style.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                                color = colors.inkSecondary,
-                                                modifier = Modifier.padding(horizontal = spacing.s16, vertical = spacing.s2),
-                                            )
-                                            PocketIonSegmentedGroup {
-                                                mediaArtifacts.forEachIndexed { index, artifact ->
-                                                    ArtifactDocumentSegmentedRow(
-                                                        artifact = artifact,
-                                                        commentCount = 0,
-                                                        position = PocketIonSegmentedPosition.forIndex(index, mediaArtifacts.size),
-                                                        onClick = {
-                                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                            coordinator.reviewStore.selectArtifact(artifact.artifactPath)
-                                                            drilldownTarget = ArtifactsSheetDrilldown.Artifact(artifact)
+                                    // 2. Code changes Section
+                                    if (changedFilePaths.isNotEmpty() && (effectiveTab == ArtifactsSheetFilterTab.ALL || effectiveTab == ArtifactsSheetFilterTab.CODE)) {
+                                        item(key = "section-code-changes") {
+                                            Column(verticalArrangement = Arrangement.spacedBy(spacing.s8)) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = spacing.s16, vertical = spacing.s2),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                ) {
+                                                    Text(
+                                                        text = if (changedFilePaths.size == 1) {
+                                                            tr("Code changes · 1 file", "代码变更 · 1 个文件")
+                                                        } else {
+                                                            tr(
+                                                                "Code changes · ${changedFilePaths.size} files",
+                                                                "代码变更 · ${changedFilePaths.size} 个文件",
+                                                            )
                                                         },
+                                                        style = style.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                        color = colors.inkSecondary,
                                                     )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-
-                                // 4. Linked Pull Requests Section (real KMP data when present)
-                                if (linkedPrs.isNotEmpty() && (effectiveTab == ArtifactsSheetFilterTab.ALL || effectiveTab == ArtifactsSheetFilterTab.PULL_REQUESTS)) {
-                                    item(key = "section-pull-requests") {
-                                        Column(verticalArrangement = Arrangement.spacedBy(spacing.s8)) {
-                                            Text(
-                                                text = tr("Pull requests", "拉取请求"),
-                                                style = style.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                                color = colors.inkSecondary,
-                                                modifier = Modifier.padding(horizontal = spacing.s16, vertical = spacing.s2),
-                                            )
-                                            PocketIonSegmentedGroup {
-                                                linkedPrs.forEachIndexed { index, rawPr ->
-                                                    val pr = orchState.resolvedPullRequest(rawPr)
-                                                    val state = pr.normalizedState
-                                                    val slot = when (state) {
-                                                        "OPEN" -> PocketIonAccentSlot.EMERALD
-                                                        "MERGED" -> PocketIonAccentSlot.VIOLET
-                                                        "CLOSED" -> PocketIonAccentSlot.CORAL
-                                                        else -> PocketIonAccentSlot.NEUTRAL
-                                                    }
-                                                    val subtitle = buildList {
-                                                        if (pr.title.isNotBlank()) add(pr.title)
-                                                        if (pr.checksStatus.isNotBlank()) {
-                                                            add(tr("Checks: ${pr.checksStatus}", "检查：${pr.checksStatus}"))
-                                                        }
-                                                    }.joinToString(" · ")
-                                                    val shape = pocketIonSegmentedShape(
-                                                        position = PocketIonSegmentedPosition.forIndex(index, linkedPrs.size),
-                                                    )
-                                                    Surface(
-                                                        onClick = {
-                                                            coordinator.markPullRequestOpenedExternally(pr)
-                                                            runCatching { uriHandler.openUri(pr.url) }
-                                                        },
-                                                        shape = shape,
-                                                        color = colors.surfaceElevated,
-                                                        modifier = Modifier.fillMaxWidth(),
-                                                    ) {
-                                                        Row(
-                                                            modifier = Modifier
-                                                                .fillMaxWidth()
-                                                                .defaultMinSize(minHeight = spacing.s48 + spacing.s16)
-                                                                .padding(horizontal = spacing.s16, vertical = spacing.s10),
-                                                            verticalAlignment = Alignment.CenterVertically,
-                                                            horizontalArrangement = Arrangement.spacedBy(spacing.s16),
-                                                        ) {
-                                                            Box(
-                                                                modifier = Modifier
-                                                                    .size(style.metrics.androidIconBoxSize)
-                                                                    .clip(RoundedCornerShape(style.radii.androidIconBox))
-                                                                    .background(colors.androidIconBoxNeutral),
-                                                                contentAlignment = Alignment.Center,
-                                                            ) {
-                                                                Icon(
-                                                                    imageVector = Icons.Rounded.DeviceHub,
-                                                                    contentDescription = null,
-                                                                    tint = slot.textColor(colors),
-                                                                    modifier = Modifier.size(style.iconSizes.toolbar),
-                                                                )
-                                                            }
-                                                            Column(
-                                                                modifier = Modifier.weight(1f),
-                                                                verticalArrangement = Arrangement.spacedBy(spacing.s2),
-                                                            ) {
-                                                                Text(
-                                                                    text = "#${pr.number}" + if (state != "UNKNOWN") " · $state" else "",
-                                                                    style = style.typography.titleMedium,
-                                                                    color = colors.inkReading,
-                                                                    maxLines = 1,
-                                                                    overflow = TextOverflow.Ellipsis,
-                                                                )
-                                                                if (subtitle.isNotBlank()) {
-                                                                    Text(
-                                                                        text = subtitle,
-                                                                        style = style.typography.bodyMedium,
-                                                                        color = colors.inkSecondary,
-                                                                        maxLines = 1,
-                                                                        overflow = TextOverflow.Ellipsis,
-                                                                    )
-                                                                }
-                                                            }
-                                                            Icon(
-                                                                imageVector = LineGlyphs.ChevronRight,
-                                                                contentDescription = null,
-                                                                tint = colors.inkSecondary,
-                                                                modifier = Modifier.size(style.iconSizes.toolbar),
+                                                    if (totalAdditions > 0 || totalDeletions > 0) {
+                                                        Row(horizontalArrangement = Arrangement.spacedBy(spacing.s6)) {
+                                                            Text(
+                                                                text = "+$totalAdditions",
+                                                                style = style.typography.mono.copy(fontWeight = FontWeight.SemiBold),
+                                                                color = colors.diffAdditionText,
+                                                            )
+                                                            Text(
+                                                                text = "−$totalDeletions",
+                                                                style = style.typography.mono.copy(fontWeight = FontWeight.SemiBold),
+                                                                color = colors.diffDeletionText,
                                                             )
                                                         }
                                                     }
                                                 }
+
+                                                PocketIonSegmentedGroup {
+                                                    changedFilePaths.forEachIndexed { index, filePath ->
+                                                        val matchingDiff = diffs.firstOrNull { it.filePath == filePath }
+                                                        ArtifactCodeChangeSegmentedRow(
+                                                            filePath = filePath,
+                                                            additions = matchingDiff?.additions ?: 0,
+                                                            deletions = matchingDiff?.deletions ?: 0,
+                                                            position = PocketIonSegmentedPosition.forIndex(index, changedFilePaths.size),
+                                                            onClick = {
+                                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                                drilldownTarget = ArtifactsSheetDrilldown.FileDiff(filePath)
+                                                            },
+                                                        )
+                                                    }
+                                                }
                                             }
                                         }
                                     }
-                                }
 
-                                // 5. Centered Bottom CTA (`Review all changes ›`)
-                                if (changedFilePaths.isNotEmpty() && (effectiveTab == ArtifactsSheetFilterTab.ALL || effectiveTab == ArtifactsSheetFilterTab.CODE)) {
-                                    item(key = "cta-review-all-changes") {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(top = spacing.s4),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Surface(
-                                                onClick = {
-                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    onDismiss()
-                                                    onOpenDiffReview()
-                                                },
-                                                shape = RoundedCornerShape(style.radii.buttonSmall),
-                                                color = Color.Transparent,
+                                    // 3. Media Section
+                                    if (mediaArtifacts.isNotEmpty() && (effectiveTab == ArtifactsSheetFilterTab.ALL || effectiveTab == ArtifactsSheetFilterTab.MEDIA)) {
+                                        item(key = "section-media") {
+                                            Column(verticalArrangement = Arrangement.spacedBy(spacing.s8)) {
+                                                Text(
+                                                    text = tr("Media", "媒体"),
+                                                    style = style.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                    color = colors.inkSecondary,
+                                                    modifier = Modifier.padding(horizontal = spacing.s16, vertical = spacing.s2),
+                                                )
+                                                PocketIonSegmentedGroup {
+                                                    mediaArtifacts.forEachIndexed { index, artifact ->
+                                                        ArtifactDocumentSegmentedRow(
+                                                            artifact = artifact,
+                                                            commentCount = 0,
+                                                            position = PocketIonSegmentedPosition.forIndex(index, mediaArtifacts.size),
+                                                            onClick = {
+                                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                                coordinator.reviewStore.selectArtifact(artifact.artifactPath)
+                                                                drilldownTarget = ArtifactsSheetDrilldown.Artifact(artifact)
+                                                            },
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // 4. Linked Pull Requests Section (real KMP data when present)
+                                    if (linkedPrs.isNotEmpty() && (effectiveTab == ArtifactsSheetFilterTab.ALL || effectiveTab == ArtifactsSheetFilterTab.PULL_REQUESTS)) {
+                                        item(key = "section-pull-requests") {
+                                            Column(verticalArrangement = Arrangement.spacedBy(spacing.s8)) {
+                                                Text(
+                                                    text = tr("Pull requests", "拉取请求"),
+                                                    style = style.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                    color = colors.inkSecondary,
+                                                    modifier = Modifier.padding(horizontal = spacing.s16, vertical = spacing.s2),
+                                                )
+                                                PocketIonSegmentedGroup {
+                                                    linkedPrs.forEachIndexed { index, rawPr ->
+                                                        val pr = orchState.resolvedPullRequest(rawPr)
+                                                        val state = pr.normalizedState
+                                                        val slot = when (state) {
+                                                            "OPEN" -> PocketIonAccentSlot.EMERALD
+                                                            "MERGED" -> PocketIonAccentSlot.VIOLET
+                                                            "CLOSED" -> PocketIonAccentSlot.CORAL
+                                                            else -> PocketIonAccentSlot.NEUTRAL
+                                                        }
+                                                        val subtitle = buildList {
+                                                            if (pr.title.isNotBlank()) add(pr.title)
+                                                            if (pr.checksStatus.isNotBlank()) {
+                                                                add(tr("Checks: ${pr.checksStatus}", "检查：${pr.checksStatus}"))
+                                                            }
+                                                        }.joinToString(" · ")
+                                                        val shape = pocketIonSegmentedShape(
+                                                            position = PocketIonSegmentedPosition.forIndex(index, linkedPrs.size),
+                                                        )
+                                                        Surface(
+                                                            onClick = {
+                                                                coordinator.markPullRequestOpenedExternally(pr)
+                                                                runCatching { uriHandler.openUri(pr.url) }
+                                                            },
+                                                            shape = shape,
+                                                            color = colors.surfaceElevated,
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                        ) {
+                                                            Row(
+                                                                modifier = Modifier
+                                                                    .fillMaxWidth()
+                                                                    .defaultMinSize(minHeight = spacing.s48 + spacing.s16)
+                                                                    .padding(horizontal = spacing.s16, vertical = spacing.s10),
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                horizontalArrangement = Arrangement.spacedBy(spacing.s16),
+                                                            ) {
+                                                                Box(
+                                                                    modifier = Modifier
+                                                                        .size(style.metrics.androidIconBoxSize)
+                                                                        .clip(RoundedCornerShape(style.radii.androidIconBox))
+                                                                        .background(colors.androidIconBoxNeutral),
+                                                                    contentAlignment = Alignment.Center,
+                                                                ) {
+                                                                    Icon(
+                                                                        imageVector = Icons.Rounded.DeviceHub,
+                                                                        contentDescription = null,
+                                                                        tint = slot.textColor(colors),
+                                                                        modifier = Modifier.size(style.iconSizes.toolbar),
+                                                                    )
+                                                                }
+                                                                Column(
+                                                                    modifier = Modifier.weight(1f),
+                                                                    verticalArrangement = Arrangement.spacedBy(spacing.s2),
+                                                                ) {
+                                                                    Text(
+                                                                        text = "#${pr.number}" + if (state != "UNKNOWN") " · $state" else "",
+                                                                        style = style.typography.titleMedium,
+                                                                        color = colors.inkReading,
+                                                                        maxLines = 1,
+                                                                        overflow = TextOverflow.Ellipsis,
+                                                                    )
+                                                                    if (subtitle.isNotBlank()) {
+                                                                        Text(
+                                                                            text = subtitle,
+                                                                            style = style.typography.bodyMedium,
+                                                                            color = colors.inkSecondary,
+                                                                            maxLines = 1,
+                                                                            overflow = TextOverflow.Ellipsis,
+                                                                        )
+                                                                    }
+                                                                }
+                                                                Icon(
+                                                                    imageVector = LineGlyphs.ChevronRight,
+                                                                    contentDescription = null,
+                                                                    tint = colors.inkSecondary,
+                                                                    modifier = Modifier.size(style.iconSizes.toolbar),
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // 5. Centered Bottom CTA (`Review all changes ›`)
+                                    if (changedFilePaths.isNotEmpty() && (effectiveTab == ArtifactsSheetFilterTab.ALL || effectiveTab == ArtifactsSheetFilterTab.CODE)) {
+                                        item(key = "cta-review-all-changes") {
+                                            Box(
                                                 modifier = Modifier
-                                                    .defaultMinSize(minHeight = style.metrics.minTouchTarget)
-                                                    .testTag("btn-overview-open-diff-review"),
+                                                    .fillMaxWidth()
+                                                    .padding(top = spacing.s4),
+                                                contentAlignment = Alignment.Center,
                                             ) {
-                                                Row(
-                                                    modifier = Modifier.padding(
-                                                        horizontal = spacing.s16,
-                                                        vertical = spacing.s10,
-                                                    ),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(spacing.s6),
+                                                Surface(
+                                                    onClick = {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        onDismiss()
+                                                        onOpenDiffReview()
+                                                    },
+                                                    shape = RoundedCornerShape(style.radii.buttonSmall),
+                                                    color = Color.Transparent,
+                                                    modifier = Modifier
+                                                        .defaultMinSize(minHeight = style.metrics.minTouchTarget)
+                                                        .testTag("btn-overview-open-diff-review"),
                                                 ) {
-                                                    Text(
-                                                        text = tr("Review all changes", "审查全部变更"),
-                                                        style = style.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                                        color = colors.inkReading,
-                                                    )
-                                                    Icon(
-                                                        imageVector = LineGlyphs.ChevronRight,
-                                                        contentDescription = null,
-                                                        tint = colors.inkSecondary,
-                                                        modifier = Modifier.size(style.iconSizes.row),
-                                                    )
+                                                    Row(
+                                                        modifier = Modifier.padding(
+                                                            horizontal = spacing.s16,
+                                                            vertical = spacing.s10,
+                                                        ),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(spacing.s6),
+                                                    ) {
+                                                        Text(
+                                                            text = tr("Review all changes", "审查全部变更"),
+                                                            style = style.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                                            color = colors.inkReading,
+                                                        )
+                                                        Icon(
+                                                            imageVector = LineGlyphs.ChevronRight,
+                                                            contentDescription = null,
+                                                            tint = colors.inkSecondary,
+                                                            modifier = Modifier.size(style.iconSizes.row),
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
                                     }
                                 }
+                                AntigravityPullToRefreshIndicator(
+                                    state = pullRefreshState,
+                                    isRefreshing = isPullRefreshing,
+                                    modifier = Modifier.align(Alignment.TopCenter),
+                                )
                             }
                         }
                     }

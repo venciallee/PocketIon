@@ -225,6 +225,23 @@ public data class ActionFeedback(
             tone = ActionFeedbackTone.ERROR,
         )
 
+        /** A list that was pulled and got nothing. */
+        public fun failedRefresh(
+            id: String,
+            retryActionId: String = "retry_refresh",
+        ): ActionFeedback = ActionFeedback(
+            id = id,
+            kind = ActionFeedbackKind.SYNC,
+            textEn = UeWords.couldnt("refresh", AppLanguage.ENGLISH),
+            textZh = UeWords.couldnt("刷新", AppLanguage.ZH_HANS),
+            action = ActionFeedbackAction(
+                id = retryActionId,
+                labelEn = UeWords.retry(AppLanguage.ENGLISH),
+                labelZh = UeWords.retry(AppLanguage.ZH_HANS),
+            ),
+            tone = ActionFeedbackTone.ERROR,
+        )
+
         public fun failedHostRemoval(
             id: String,
             hostName: String,

@@ -3,9 +3,7 @@ package dev.antigravity.android.core.ui.components
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
@@ -116,7 +114,6 @@ fun AntigravityPullToRefreshIndicator(
 
     val isExpressive = profile.designLanguage == AndroidDesignLanguage.ANDROID_16_EXPRESSIVE
     val isThresholdReached = isRefreshing || rawFraction >= 1f
-    val allowMotion = animated && !reducedMotion
 
     var hasFiredThresholdHaptic by remember { mutableStateOf(false) }
     LaunchedEffect(rawFraction >= 1f, isRefreshing, rawFraction <= 0.05f) {
@@ -228,8 +225,7 @@ fun AntigravityPullToRefreshIndicator(
                 ExpressiveRefreshingArc(
                     arcColor = colors.brandRingStroke,
                     trackColor = colors.brandRingTrack,
-                    animated = allowMotion,
-                    reducedMotion = reducedMotion,
+                    animated = animated,
                 )
             } else {
                 val sweep = AntigravityPullToRefreshMetrics.pullArcSweepDegrees(rawFraction)
@@ -258,59 +254,20 @@ private fun ExpressiveRefreshingArc(
     arcColor: Color,
     trackColor: Color,
     animated: Boolean,
-    reducedMotion: Boolean,
 ) {
     val style = LocalPocketIonStyle.current
     val ringSize = style.iconSizes.toolbar
     val ringStroke = style.iconSizes.strokeWidth
 
     if (animated) {
-        val transition = rememberInfiniteTransition(label = "antigravityPullRefreshSpin")
-        val rotation by transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 360f,
-            animationSpec = AntigravityMotion.Loading.ringRotateSpec(),
-            label = "pullRefreshRotation",
-        )
-        val arcFraction by transition.animateFloat(
-            initialValue = AntigravityMotion.Loading.RING_ARC_MIN_FRACTION,
-            targetValue = AntigravityMotion.Loading.RING_ARC_MAX_FRACTION,
-            animationSpec = AntigravityMotion.Loading.ringArcBreatheSpec(),
-            label = "pullRefreshSweepBreath",
-        )
-
+        PocketIonListRing(size = ringSize, tint = arcColor, trackColor = trackColor, strokeWidth = ringStroke)
+    } else {
         Canvas(modifier = Modifier.size(ringSize)) {
             val strokeWidth = ringStroke.toPx()
             val stroke = Stroke(width = strokeWidth, cap = StrokeCap.Round)
-            val sweep = (arcFraction * 360f).coerceIn(30f, 240f)
             drawCircle(color = trackColor, style = stroke)
             drawArc(
                 color = arcColor,
-                startAngle = rotation - 90f,
-                sweepAngle = sweep,
-                useCenter = false,
-                style = stroke,
-            )
-        }
-    } else {
-        val pulseAlpha = if (reducedMotion) {
-            val transition = rememberInfiniteTransition(label = "antigravityPullRefreshPulse")
-            val value by transition.animateFloat(
-                initialValue = AntigravityMotion.Loading.SEGMENT_PULSE_MIN_ALPHA,
-                targetValue = AntigravityMotion.Loading.SEGMENT_PULSE_MAX_ALPHA,
-                animationSpec = AntigravityMotion.Loading.activeSegmentPulseSpec(),
-                label = "pullRefreshPulseAlpha",
-            )
-            value
-        } else {
-            1f
-        }
-        Canvas(modifier = Modifier.size(ringSize)) {
-            val strokeWidth = ringStroke.toPx()
-            val stroke = Stroke(width = strokeWidth, cap = StrokeCap.Round)
-            drawCircle(color = trackColor, style = stroke)
-            drawArc(
-                color = arcColor.copy(alpha = pulseAlpha),
                 startAngle = -90f,
                 sweepAngle = 210f,
                 useCenter = false,

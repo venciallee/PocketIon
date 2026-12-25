@@ -4360,6 +4360,94 @@ public class AntigravityCoreCoordinator(
         connectionStore.state.value.isConnected
     }
 
+    /**
+     * The pull on Home and in the sidebar. Returns when the list is new, when it failed (a toast says so), or at once
+     * while the computer is offline: the ring goes back, and the phone goes on looking for the computer.
+     * Swift twin: `refreshFromHomePull`, `refreshFromDrawerPull`.
+     */
+    @Throws(CancellationException::class)
+    public suspend fun refreshFromPull(list: PulledList) {
+        val scopeAtStart = connectionStore.state.value.selectedHostScope
+        val isOnline = when (list) {
+            PulledList.HOME -> true
+            PulledList.SIDEBAR -> connectionStore.state.value.let { it.isConnected || it.isCloudOnline }
+        }
+        if (!isOnline || isShownOffline(scopeAtStart)) {
+            reconnectInBackground()
+            return
+        }
+        val isNew = try {
+            if (list == PulledList.HOME) refreshAvailableRelayHosts(verifyEndToEnd = true)
+            refreshWorkspacesAndSummaries(skipRelayListRefresh = list == PulledList.HOME, userInitiated = true)
+                .hasReached(scopeAtStart, connectionStore.state.value.activeHost)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            false
+        }
+        // An offline computer says so in its own capsule.
+        if (isNew || connectionStore.state.value.selectedHostScope != scopeAtStart || isShownOffline(scopeAtStart)) return
+        postFailedRefresh { refreshFromPull(list) }
+    }
+
+    /** Pulling Automations. The page says itself what is wrong, with Retry. Swift twin: `refreshAutomationsFromPull`. */
+    @Throws(Throwable::class)
+    public suspend fun refreshAutomationsFromPull() {
+        val connection = connectionStore.state.value
+        val isOffline = connection.hasPairedBackend &&
+            (!connection.isDeviceNetworkReachable || !connection.isConnected || connection.activeHost?.isOnline == false)
+        if (isOffline) {
+            reconnectInBackground { refreshAutomations(silent = false) }
+        } else {
+            refreshAutomations(silent = false)
+        }
+    }
+
+    /** Pulling Artifacts. Swift twin: `refreshArtifactsFromPull`. */
+    @Throws(CancellationException::class)
+    public suspend fun refreshArtifactsFromPull(cascadeId: String) {
+        val connection = connectionStore.state.value
+        val state = conversationSyncStore.state.value.summaries.firstOrNull { it.cascadeId == cascadeId }
+            ?.let { connection.displaySyncState(it, hostSyncHealthFlow.value, isVerificationMode) }
+            ?: connection.displaySyncState(connection.selectedHostScope, hostSyncHealthFlow.value, isVerificationMode)
+        if (state == HostBusinessSyncState.UNAVAILABLE) {
+            reconnectInBackground()
+            return
+        }
+        val isNew = try {
+            refreshConversationOverview(cascadeId)
+            // Asking an older computer again for what it doesn't know wouldn't help.
+            reviewStore.state.value.turnDiffLoadFailure.let { it == null || it.kind == DiffLoadFailure.Kind.UNSUPPORTED }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            false
+        }
+        if (!isNew) postFailedRefresh { refreshArtifactsFromPull(cascadeId) }
+    }
+
+    private fun isShownOffline(hostScope: AgentsHostFilterScope): Boolean = connectionStore.state.value
+        .displaySyncState(hostScope, hostSyncHealthFlow.value, isVerificationMode) == HostBusinessSyncState.UNAVAILABLE
+
+    private fun postFailedRefresh(again: suspend () -> Unit) {
+        postActionFeedback(ActionFeedback.failedRefresh(id = nextActionFeedbackId("refresh"))) {
+            scope.launch { again() }
+        }
+    }
+
+    private fun reconnectInBackground(then: suspend () -> Unit = {}) {
+        scope.launch {
+            try {
+                reconnectNow()
+                then()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // The computer's capsule and the page's own notice say what is wrong.
+            }
+        }
+    }
+
     @Throws(Throwable::class)
     public suspend fun refreshWorkspacesAndSummaries(
         hostScope: AgentsHostFilterScope? = null,
