@@ -7431,7 +7431,7 @@ private fun ChatComposerCard(
                 chips = chips,
                 onRemoveChip = onRemoveChip,
                 onOpenPastedText = onOpenPastedText,
-                modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp),
+                modifier = Modifier.padding(horizontal = style.metrics.composerTextInset).padding(top = 10.dp),
             )
         }
 
@@ -7444,7 +7444,7 @@ private fun ChatComposerCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 12.dp, end = 12.dp, top = 10.dp),
+                    .padding(horizontal = style.metrics.composerTextInset).padding(top = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Surface(

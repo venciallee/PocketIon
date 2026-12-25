@@ -2672,7 +2672,7 @@ fun AgentsHomeScreen(
                                     chips = workspaceState.attachedComposerChips,
                                     onRemoveChip = { coordinator.workspaceStore.removeComposerChip(it) },
                                     onOpenPastedText = { activeHomePastedTextChip = it },
-                                    modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp),
+                                    modifier = Modifier.padding(horizontal = style.metrics.composerTextInset).padding(top = 10.dp),
                                 )
                             }
 
@@ -2684,7 +2684,7 @@ fun AgentsHomeScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(start = 12.dp, end = 12.dp, top = 10.dp),
+                                        .padding(horizontal = style.metrics.composerTextInset).padding(top = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Surface(
