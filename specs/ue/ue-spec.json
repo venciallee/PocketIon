@@ -52,6 +52,13 @@
       "chip": ["Next to a list’s title, chips", 32, 32]
     },
     "icon": {"inline": ["In a line of text", 13, 16], "badge": ["In a tinted badge", 15, 20], "row": ["In a row", 18, 20], "bar": ["In a bar, in the composer", 20, 24]},
+    "tile": {
+      "home": ["The mark on its tile: Home, one list or none", 52, 52],
+      "homeSmall": ["Home, beside the counts", 40, 40],
+      "sidebar": ["The top of the sidebar", 30, 30],
+      "welcome": ["Welcome", 88, 88],
+      "about": ["About", 72, 72]
+    },
     "composer": {
       "height": ["One line", 50, 56],
       "corner": ["Its corner, with one line and with more", 25, 28],
@@ -350,8 +357,8 @@
       "use": "PocketIon, and the state of a conversation",
       "holds": "Ring, prompt, one dot",
       "rules": ["Always blue and gold. The dot says the state"],
-      "ios": "AntigravityBrandMark",
-      "android": "PocketIonBrandMark",
+      "ios": "AntigravityBrandMark, on its tile AntigravityBrandVectorBadge",
+      "android": "PocketIonBrandMark, on its tile PocketIonBrandTile",
       "watch": "WatchPocketIonMark"
     }
   ],

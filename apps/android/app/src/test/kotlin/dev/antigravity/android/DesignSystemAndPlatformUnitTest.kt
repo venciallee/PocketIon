@@ -12,6 +12,7 @@ import dev.antigravity.android.core.platform.AndroidProjectionStorage
 import dev.antigravity.android.core.platform.AndroidSharePayloadParser
 import dev.antigravity.android.core.platform.LiveUpdateDismissTracker
 import dev.antigravity.android.core.ui.components.AntigravityFileIconHelpers
+import dev.antigravity.android.core.ui.components.BRAND_TILE_MARK_SHARE
 import dev.antigravity.android.core.ui.components.PocketIonHostMark
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.icons.toAccentSlot
@@ -20,6 +21,7 @@ import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.theme.AntigravityDesignProfile
 import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
+import java.io.File
 import kotlin.math.pow
 import dev.antigravity.android.ui.chat.formatPlanQuotaLabel
 import dev.antigravity.android.ui.connectionLostText
@@ -50,6 +52,7 @@ import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.RemoteHostInstance
 import dev.antigravity.shared.model.SemanticIcon
 import kotlinx.coroutines.test.runTest
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -69,6 +72,38 @@ class DesignSystemAndPlatformUnitTest {
         for (icon in SemanticIcon.entries) {
             val vector = icon.toMaterialIcon()
             assertNotNull("Missing Material icon mapping for $icon", vector)
+        }
+    }
+
+    /** A file of the repository, wherever Gradle starts the tests. */
+    private fun repositoryFile(path: String): File =
+        generateSequence(File("").absoluteFile) { it.parentFile }.map { it.resolve(path) }.first { it.isFile }
+
+    @Test
+    fun theRingHasTheStopsOfTheIconSpec() {
+        val mark = JSONObject(repositoryFile("assets/brand/icon-spec.json").readText()).getJSONObject("mark")
+        val ring = mark.getJSONObject("ring")
+        for ((appearance, isDark) in listOf("light" to false, "dark" to true)) {
+            val wanted = (0 until ring.getJSONArray("offsets").length()).map { i ->
+                ring.getJSONArray("offsets").getDouble(i).toFloat() to ring.getJSONArray(appearance).getString(i)
+            }
+            val stops = AntigravityDesignTokens.extendedColors(darkTheme = isDark).brandRingStops
+                .map { (offset, color) -> offset to "#%06X".format(color.toArgb() and 0xFFFFFF) }
+            assertEquals(appearance, wanted, stops)
+        }
+        assertEquals(mark.getDouble("androidMarkScale").toFloat(), BRAND_TILE_MARK_SHARE, 0f)
+    }
+
+    @Test
+    fun iconsTheSystemColoursHaveOneColour() {
+        for (path in listOf(
+            "apps/android/core-platform/src/main/res/drawable/ic_stat_brand.xml",
+            "apps/android/app/src/main/res/drawable/ic_launcher_monochrome.xml",
+        )) {
+            val xml = repositoryFile(path).readText()
+            val colours = Regex("android:(?:fill|stroke)Color=\"([^\"]+)\"").findAll(xml).map { it.groupValues[1] }.toSet() - "#00000000"
+            assertEquals("$path: $colours", 1, colours.size)
+            assertFalse(path, xml.contains("<gradient"))
         }
     }
 

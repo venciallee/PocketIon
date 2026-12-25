@@ -15,6 +15,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -969,19 +970,18 @@ private fun EmbedFullScreen(load: EmbedLoad, uri: String, explicitTitle: String?
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
-        Surface(
-            modifier = Modifier
-                .fillMaxSize()
-                .testTag("dialog-remote-artifact-preview"),
-            color = colors.canvasObsidian,
-            shadowElevation = 0.dp,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .navigationBarsPadding(),
-            ) {
-                ReplyFullScreenBar(title = name, subtitle = subtitle, onClose = onDismiss, closeTag = "embed-close") {
+        PocketIonFullScreenZoomContainer(
+            transitionKey = uri,
+            onDismiss = onDismiss,
+        ) { dismissWithTransition ->
+            PocketIonDocumentViewerFrame(
+                title = name,
+                subtitle = subtitle,
+                onDismiss = dismissWithTransition,
+                containerColor = colors.canvasObsidian,
+                containerTestTag = "dialog-remote-artifact-preview",
+                closeTestTag = "embed-close",
+                topBarActions = {
                     if (resource?.hasSomethingToShare == true) {
                         ReplyBarButton(
                             icon = ReplyGlyphs.Share,
@@ -1021,8 +1021,13 @@ private fun EmbedFullScreen(load: EmbedLoad, uri: String, explicitTitle: String?
                             )
                         }
                     }
-                }
-                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                },
+            ) { innerPadding ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding),
+                ) {
                     when {
                         resource != null -> EmbedFullScreenContent(
                             uri = uri,
@@ -1093,6 +1098,13 @@ private fun EmbedFullScreenContent(
         text != null && !resource.isMermaid && ResolvedEmbedResource.fileCategory(uri) != EmbedFileCategory.MARKDOWN ->
             EmbedText(text = text, resource = resource, onGrown = onGrown)
 
+        text != null && !resource.isMermaid && !resource.isImage && !resource.isAudio && !resource.isPdf ->
+            PocketIonMarkdownDocumentLazyList(
+                markdown = text,
+                contentPadding = PaddingValues(LocalPocketIonStyle.current.spacing.s16),
+                modifier = Modifier.fillMaxSize(),
+            )
+
         else -> Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -1114,8 +1126,6 @@ private fun EmbedFullScreenContent(
                 resource.isPdf && bytes != null -> SandboxedPdfPreviewView(pdfBytes = bytes)
 
                 text != null && resource.isMermaid -> MermaidDiagramCard(source = text)
-
-                text != null -> PocketIonMarkdownContentView(markdown = text)
 
                 resource.isDocument && bytes != null ->
                     DocumentOpenWithCard(documentBytes = bytes, fileName = name, mimeType = resource.mimeType)
