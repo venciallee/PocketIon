@@ -313,12 +313,10 @@ internal fun ApprovalCommandDetailBottomSheet(
 
     AntigravityMaterialSheetContainer(
         onDismiss = onDismiss,
-        scrimTestTag = "approval-command-sheet-scrim",
         sheetModifier = Modifier
             .fillMaxWidth()
             .fillMaxHeight(0.94f),
         showDragHandle = true,
-        showBorder = false,
         containerColor = colors.surfaceSheetContainer,
     ) {
         Column(

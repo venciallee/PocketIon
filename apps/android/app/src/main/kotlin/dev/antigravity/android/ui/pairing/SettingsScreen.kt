@@ -335,13 +335,8 @@ fun SettingsAndCustomizationsScreen(
     }
     val heroTint = heroSlot.fillColor(colors)
 
-    BackHandler(enabled = showVersionsGuideSheet || showRateFallbackSheet || activeSubpage != AndroidSettingsSubpage.NONE) {
-        when {
-            showVersionsGuideSheet -> showVersionsGuideSheet = false
-            showRateFallbackSheet -> showRateFallbackSheet = false
-            else -> activeSubpage = AndroidSettingsSubpage.NONE
-        }
-    }
+    // The two sheets are windows of their own and take Back themselves.
+    BackHandler(enabled = activeSubpage != AndroidSettingsSubpage.NONE) { activeSubpage = AndroidSettingsSubpage.NONE }
 
     val slideOffsetPx = remember(density) {
         with(density) { AntigravityMotion.Navigation.SharedAxisOffset.roundToPx() }

@@ -55,9 +55,10 @@ public struct AntigravityApp: App {
                 initialStore = AntigravitySessionStore.makeESDDVerificationStore()
             }
             initialStore.isInitialSessionCheckComplete = true
-            if showcaseCase == .conversationOverview || showcaseCase == .liveActivityLive {
+            if showcaseCase == .liveActivityLive || showcaseCase.isSheet {
                 initialStore.configureForVerifyScene(.chatAndComposer)
             }
+            showcaseCase.setUpArtifacts(in: initialStore)
         } else if isSettingsVerify {
             initialStore = AntigravitySessionStore.makeESDDVerificationStore()
             initialStore.selectedTab = .agents

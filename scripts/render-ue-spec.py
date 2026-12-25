@@ -135,8 +135,9 @@ def sq(text: str) -> str:
     return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-def num(value: float) -> str:
-    return f"{value:g}"
+def num(value: float | None) -> str:
+    """None: this platform's own part decides, so it has no number of ours."""
+    return "the system’s" if value is None else f"{value:g}"
 
 
 def timed(template: str, d: dict) -> str:
@@ -150,7 +151,7 @@ def swift(d: dict) -> str:
     for group, items in d["size"].items():
         o.append(f"    public enum {cap(group)} {{")
         for k, (use, ios, _) in items.items():
-            o += [f"        /// {use}", f"        public static let {k}: CGFloat = {num(ios)}"]
+            o += [f"        /// {use}", f"        public static let {k}: CGFloat = {num(ios)}"] if ios is not None else []
         o += ["    }", ""]
     o += ["    /// The only distances there are.", f"    public static let steps: [CGFloat] = {d['steps']}", "", "    /// From here on a list or a row looks different", "    public enum Limit {"]
     for k, (use, n) in d["limit"].items():
@@ -344,7 +345,7 @@ def kotlin(d: dict) -> str:
     for group, items in d["size"].items():
         o.append(f"    public object {cap(group)} {{")
         for k, (use, _, android) in items.items():
-            o += [f"        /** {use} */", f"        public const val {up(k)}: Int = {num(android)}"]
+            o += [f"        /** {use} */", f"        public const val {up(k)}: Int = {num(android)}"] if android is not None else []
         o += ["    }", ""]
     o += ["    /** The only distances there are. */", f"    public val steps: List<Int> = listOf({', '.join(map(str, d['steps']))})", "", "    /** From here on a list or a row looks different */", "    public object Limit {"]
     for k, (use, n) in d["limit"].items():

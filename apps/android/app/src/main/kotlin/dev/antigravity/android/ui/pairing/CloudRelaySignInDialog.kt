@@ -81,6 +81,7 @@ import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonStatusBanner
 import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
 import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
+import dev.antigravity.android.core.ui.components.keepsItsDrags
 import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
@@ -150,6 +151,8 @@ fun CloudRelaySignInScreen(
     var loadErrorMeta by remember { mutableStateOf<WebViewLoadErrorMeta?>(null) }
     var transientStatusHint by remember { mutableStateOf<String?>(null) }
     var overflowMenuExpanded by remember { mutableStateOf(false) }
+    // Something may be typed into it: from here on only the button and Back close the sheet.
+    var isPageTouched by remember { mutableStateOf(false) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
 
     val loadErrorText = remember(loadErrorMeta, lang) {
@@ -382,6 +385,7 @@ fun CloudRelaySignInScreen(
     PocketIonModalSheet(
         title = tr("Sign in with Google", "使用 Google 登录"),
         onDismiss = dismissSignIn,
+        isDirty = isPageTouched,
         modifier = modifier,
         sheetModifier = Modifier
             .fillMaxHeight(0.95f)
@@ -590,6 +594,7 @@ fun CloudRelaySignInScreen(
                     factory = { ctx ->
                         WebView(ctx).apply {
                             webViewRef = this
+                            keepsItsDrags(onTouch = { isPageTouched = true })
                             val cookieManager = CookieManager.getInstance()
                             cookieManager.setAcceptCookie(true)
                             cookieManager.setAcceptThirdPartyCookies(this, true)

@@ -627,7 +627,7 @@ public struct AutomationDetailView: View {
 }
 
 /// State `UE06C_AUTOMATION_EDIT`: Edit Automation floating Liquid Glass sheet (UE v2 Board `120` / `v2-ios-automation-edit.png`).
-/// Consumes `PocketIonModalSheet`, `PocketIonSheetNestedCard`, and Stage 1 tokens (zero hardcoded hexes/radii/springs).
+/// Consumes `PocketIonTitledSheet`, `PocketIonSheetNestedCard`, and Stage 1 tokens (zero hardcoded hexes/radii/springs).
 public struct AutomationEditSheetView: View {
     @Bindable public var store: AntigravitySessionStore
     public var automationId: String?
@@ -747,7 +747,7 @@ public struct AutomationEditSheetView: View {
     }
 
     public var body: some View {
-        PocketIonModalSheet(
+        PocketIonTitledSheet(
             title: lang.t("Edit Automation", "编辑自动化"),
             isPresentedAsNativeSheet: true,
             contentHorizontalPadding: PocketIonSpacing.s16,

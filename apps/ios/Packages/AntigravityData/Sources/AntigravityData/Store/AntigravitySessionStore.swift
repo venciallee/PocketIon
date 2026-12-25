@@ -866,6 +866,9 @@ public final class AntigravitySessionStore {
     public var isLoadingTurnDiffs: Bool = false
     /// Why the last live turn-diff load failed (cleared on the next attempt); `activeTurnDiffs` may still hold a fallback.
     public var turnDiffLoadFailure: DiffLoadFailure? = nil
+    /// Why the last load of the artifacts failed. Stays until the next one has ended, so that a sheet can say so
+    /// while it tries again; `activeArtifacts` keeps what was there.
+    public var artifactsLoadFailure: SheetListFailure? = nil
     @ObservationIgnored internal var lastLiveTurnDiffFetchedCascadeId: String = ""
     @ObservationIgnored internal var lastLiveTurnDiffFetchedAt: TimeInterval = 0
     @ObservationIgnored internal var cachedSynthesizedDiffsKey: (cascadeId: String, stepCount: Int, mergeRev: Int64) = ("", -1, -1)

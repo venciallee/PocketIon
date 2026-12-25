@@ -30,6 +30,8 @@ public object UeSpec {
         public const val TWO: Int = 72
         /** A conversation in the sidebar */
         public const val CONVERSATION: Int = 48
+        /** The dot in front of a row’s second line */
+        public const val DOT: Int = 7
     }
 
     public object NameStart {
@@ -122,6 +124,21 @@ public object UeSpec {
         public const val NAME_BELOW: Int = 2
     }
 
+    public object Sheet {
+        /** The search field in its header */
+        public const val FIELD: Int = 56
+        /** Header to what is under it */
+        public const val UNDER_HEADER: Int = 16
+        /** Above what stays at the bottom */
+        public const val PINNED_TOP: Int = 8
+        /** Under what stays at the bottom */
+        public const val PINNED_BOTTOM: Int = 24
+        /** The list fades out above it over */
+        public const val PINNED_FADE: Int = 28
+        /** A grey section title while a list comes, its length */
+        public const val GREY_TITLE: Int = 92
+    }
+
     /** The only distances there are. */
     public val steps: List<Int> = listOf(2, 4, 6, 8, 12, 16, 20, 24, 32)
 
@@ -131,6 +148,8 @@ public object UeSpec {
         public const val PINNED: Int = 5
         /** Text size in per cent from which a name in the sidebar has two lines, and its time or its number a line of its own. On iPhone the accessibility sizes */
         public const val LARGE_TEXT: Int = 150
+        /** Grey rows while a list comes */
+        public const val SKELETON_ROWS: Int = 5
     }
 
     /** 0xAARRGGBB */
@@ -474,6 +493,16 @@ public object UeWords {
     public fun reconnecting(language: AppLanguage): String = language.t("Reconnecting", "正在重连")
     /** What a tap on “9 more” does, read aloud. Not: Expand, Load more */
     public fun showAll(language: AppLanguage): String = language.t("Show them all", "全部显示")
+    /** The name of the computer in the cloud. Not: Antigravity, Remote */
+    public fun cloud(language: AppLanguage): String = language.t("Cloud", "云端")
+    /** Starts a sentence about a computer without a name. Not: The host */
+    public fun theComputer(language: AppLanguage): String = language.t("The computer", "电脑")
+    /** The computer is reached through Google, and the sign-in on this phone ran out. Not: Sign in again on the computer */
+    public fun googleSignInExpired(language: AppLanguage): String = language.t("Your Google sign-in has expired. Sign in again, then retry.", "Google 登录已过期。请重新登录，然后重试。")
+    /** Only read aloud, for a row that can’t be picked. Its second line says why. Not: Disabled */
+    public fun notAvailable(language: AppLanguage): String = language.t("Not available", "不可用")
+    /** Only read aloud, for the button that empties a search field. Not: Reset */
+    public fun clearSearch(language: AppLanguage): String = language.t("Clear search", "清除搜索内容")
     public fun needYou(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count needs you" else "$count need you", "$count 项等你处理")
     public fun unread(count: Int, language: AppLanguage): String = language.t("$count unread", "$count 项未读")
     public fun running(count: Int, language: AppLanguage): String = language.t("$count running", "$count 项运行中")
@@ -487,6 +516,14 @@ public object UeWords {
     public fun couldnt(what: String, language: AppLanguage): String = language.t("Couldn’t ${what}", "无法${what}")
     /** The computer can’t be reached. what: its name. Not: Host offline */
     public fun isOffline(what: String, language: AppLanguage): String = language.t("${what} is offline", "${what} 已离线")
+    /** The second line when it is there but nothing came back. what: its name. Not: Host didn’t answer, Request timed out */
+    public fun didntAnswer(what: String, language: AppLanguage): String = language.t("${what} didn’t answer.", "${what} 没有回应。")
+    /** The second line when something came back that the app can’t use. what: its name. Not: HTTP 500, what the computer wrote */
+    public fun answeredWithError(what: String, language: AppLanguage): String = language.t("${what} answered with an error.", "${what} 返回了错误。")
+    /** The computer rejected this phone. what: its name. Not: Unauthorized, HTTP 401 */
+    public fun signInAgain(what: String, language: AppLanguage): String = language.t("Sign in again on ${what}, then retry.", "请在 ${what} 上重新登录，然后重试。")
+    /** Only read aloud, while grey bars show. what: artifacts · 产物. Not: Loading… */
+    public fun loading(what: String, language: AppLanguage): String = language.t("Loading ${what}", "正在加载${what}")
     /** A search without results. Not: No results */
     public fun noMatches(what: String, language: AppLanguage): String = language.t("No matches for “${what}”", "没有找到“${what}”")
     /** 7, 99+ */

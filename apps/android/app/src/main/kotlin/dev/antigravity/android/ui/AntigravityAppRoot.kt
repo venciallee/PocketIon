@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.sp
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -98,6 +99,8 @@ import dev.antigravity.android.core.platform.CloudRelayCookieBridge
 import dev.antigravity.android.core.ui.components.AntigravityTopNoticeBanner
 import dev.antigravity.android.core.ui.components.DEFAULT_TOP_NOTICE_AUTO_DISMISS_MS
 import dev.antigravity.android.core.ui.components.DefaultTopBarNoticeClearance
+import dev.antigravity.android.core.ui.components.LocalOpenSheets
+import dev.antigravity.android.core.ui.components.OpenSheets
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.motion.rememberInteractiveImeScrubber
 import dev.antigravity.android.core.ui.theme.AntigravityDesignProfile
@@ -253,6 +256,35 @@ fun AntigravityAppRoot(
     onResolvedDarkThemeChanged: (Boolean) -> Unit = {},
     onBiometricPrompt: (title: String, onSuccess: () -> Unit) -> Unit = { _, onSuccess -> onSuccess() },
     onRequestNotificationPermission: (forceFromUserToggle: Boolean) -> Unit = {},
+) {
+    CompositionLocalProvider(LocalOpenSheets provides remember { OpenSheets() }) {
+        AntigravityAppShell(
+            coordinator = coordinator,
+            initialVerifyScene = initialVerifyScene,
+            initialShowcaseScene = initialShowcaseScene,
+            darkThemeOverride = darkThemeOverride,
+            deepLinkCascadeId = deepLinkCascadeId,
+            deepLinkNavigationNonce = deepLinkNavigationNonce,
+            noticeAutoDismissMs = noticeAutoDismissMs,
+            onResolvedDarkThemeChanged = onResolvedDarkThemeChanged,
+            onBiometricPrompt = onBiometricPrompt,
+            onRequestNotificationPermission = onRequestNotificationPermission,
+        )
+    }
+}
+
+@Composable
+private fun AntigravityAppShell(
+    coordinator: AntigravityCoreCoordinator,
+    initialVerifyScene: EsddVerifySceneCase?,
+    initialShowcaseScene: AndroidShowcaseScene?,
+    darkThemeOverride: Boolean?,
+    deepLinkCascadeId: String?,
+    deepLinkNavigationNonce: Int,
+    noticeAutoDismissMs: Long,
+    onResolvedDarkThemeChanged: (Boolean) -> Unit,
+    onBiometricPrompt: (title: String, onSuccess: () -> Unit) -> Unit,
+    onRequestNotificationPermission: (forceFromUserToggle: Boolean) -> Unit,
 ) {
     // Synchronously configure coordinator for deterministic ESDD verification scenes before Frame 0
     remember(coordinator, initialVerifyScene, initialShowcaseScene) {
@@ -2046,9 +2078,16 @@ fun AntigravityAppRoot(
                     }
                 }
 
+                // A sheet is a window over the page: what the page says under it waits until it is closed, with its whole time.
+                val isUnderSheet = LocalOpenSheets.current.isAnyOpen
+                DisposableEffect(coordinator, isUnderSheet) {
+                    coordinator.setActionFeedbackHeld(isUnderSheet)
+                    onDispose { coordinator.setActionFeedbackHeld(false) }
+                }
+
                 // Auto-dismissing floating notice toast positioned cleanly below top navigation bars
                 val visibleNotice = capabilityNotice?.takeIf {
-                    !coordinator.isVerificationMode && it.message.isNotBlank()
+                    !isUnderSheet && !coordinator.isVerificationMode && it.message.isNotBlank()
                 }
                 var lastRenderedNotice by remember { mutableStateOf<CapabilityNoticeEvent?>(null) }
                 if (visibleNotice != null) {
@@ -2086,8 +2125,8 @@ fun AntigravityAppRoot(
                 }
 
                 val isChineseLocale = settingsState.appearance.language.isChinese
-                LaunchedEffect(currentActionFeedback?.id, isChineseLocale) {
-                    val feedback = currentActionFeedback
+                LaunchedEffect(currentActionFeedback?.id, isChineseLocale, isUnderSheet) {
+                    val feedback = currentActionFeedback?.takeIf { !isUnderSheet }
                     if (feedback == null) {
                         actionSnackbarHostState.currentSnackbarData?.dismiss()
                         return@LaunchedEffect

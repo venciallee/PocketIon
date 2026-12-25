@@ -37,7 +37,7 @@
       "inline": ["Between things side by side", 8, 8],
       "lines": ["Title to its second line", 2, 0]
     },
-    "row": {"slot": ["Room for a row’s icon", 34, 40], "one": ["Row, one line", 52, 56], "two": ["Row, two lines", 60, 72], "conversation": ["A conversation in the sidebar", 44, 48]},
+    "row": {"slot": ["Room for a row’s icon", 34, 40], "one": ["Row, one line", 52, 56], "two": ["Row, two lines", 60, 72], "conversation": ["A conversation in the sidebar", 44, 48], "dot": ["The dot in front of a row’s second line", 7, 7]},
     "nameStart": {
       "section": ["A name in the sidebar, under a section title", 16, 28],
       "project": ["A project in the sidebar, and a name under it", 62, 64]
@@ -81,12 +81,22 @@
       "column": ["Between columns", 16, 16],
       "nameAbove": ["Above a name that stands for several rows", 14, 14],
       "nameBelow": ["From that name to its first row", 2, 2]
+    },
+    "sheet": {
+      "field": ["The search field in its header", 44, 56],
+      "underHeader": ["Header to what is under it", 16, 16],
+      "pinnedTop": ["Above what stays at the bottom", 8, 8],
+      "pinnedBottom": ["Under what stays at the bottom", 16, 24],
+      "pinnedFade": ["The list fades out above it over", 28, 28],
+      "greyTitle": ["A grey section title while a list comes, its length", 92, 92],
+      "fittedMax": ["A list opens as high as its rows up to here, else half. Android: half, from Material", 440, null]
     }
   },
   "steps": [2, 4, 6, 8, 12, 16, 20, 24, 32],
   "limit": {
     "pinned": ["Pinned conversations in the sidebar, then “9 more”. One more than this shows all", 5],
-    "largeText": ["Text size in per cent from which a name in the sidebar has two lines, and its time or its number a line of its own. On iPhone the accessibility sizes", 150]
+    "largeText": ["Text size in per cent from which a name in the sidebar has two lines, and its time or its number a line of its own. On iPhone the accessibility sizes", 150],
+    "skeletonRows": ["Grey rows while a list comes", 5]
   },
   "color": {
     "canvas": ["The page", "#F4F5F7", "#08090A"],
@@ -471,7 +481,12 @@
       "syncing": ["Syncing", "正在同步", "Reached, getting what is new, for more than 2 s", "Loading, Refreshing"],
       "delayed": ["Delayed", "同步延迟", "Behind for 10 s, and the last check failed", "Sync delayed, Degraded, Stale"],
       "reconnecting": ["Reconnecting", "正在重连", "It was there a moment ago, the app tries again", "Connecting again"],
-      "showAll": ["Show them all", "全部显示", "What a tap on “9 more” does, read aloud", "Expand, Load more"]
+      "showAll": ["Show them all", "全部显示", "What a tap on “9 more” does, read aloud", "Expand, Load more"],
+      "cloud": ["Cloud", "云端", "The name of the computer in the cloud", "Antigravity, Remote"],
+      "theComputer": ["The computer", "电脑", "Starts a sentence about a computer without a name", "The host"],
+      "googleSignInExpired": ["Your Google sign-in has expired. Sign in again, then retry.", "Google 登录已过期。请重新登录，然后重试。", "The computer is reached through Google, and the sign-in on this phone ran out", "Sign in again on the computer"],
+      "notAvailable": ["Not available", "不可用", "Only read aloud, for a row that can’t be picked. Its second line says why", "Disabled"],
+      "clearSearch": ["Clear search", "清除搜索内容", "Only read aloud, for the button that empties a search field", "Reset"]
     },
     "counts": {
       "needYou": ["{n} needs you", "{n} need you", "{n} 项等你处理"],
@@ -487,6 +502,10 @@
     "patterns": {
       "couldnt": ["Couldn’t {what}", "无法{what}", "Something failed. what: open the conversation · 打开对话", "Failed to, Unable to, Could not"],
       "isOffline": ["{what} is offline", "{what} 已离线", "The computer can’t be reached. what: its name", "Host offline"],
+      "didntAnswer": ["{what} didn’t answer.", "{what} 没有回应。", "The second line when it is there but nothing came back. what: its name", "Host didn’t answer, Request timed out"],
+      "answeredWithError": ["{what} answered with an error.", "{what} 返回了错误。", "The second line when something came back that the app can’t use. what: its name", "HTTP 500, what the computer wrote"],
+      "signInAgain": ["Sign in again on {what}, then retry.", "请在 {what} 上重新登录，然后重试。", "The computer rejected this phone. what: its name", "Unauthorized, HTTP 401"],
+      "loading": ["Loading {what}", "正在加载{what}", "Only read aloud, while grey bars show. what: artifacts · 产物", "Loading…"],
       "noMatches": ["No matches for “{what}”", "没有找到“{what}”", "A search without results", "No results"]
     },
     "catch": {

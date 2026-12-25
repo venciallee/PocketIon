@@ -39,8 +39,6 @@
   "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/pairing/AboutPocketIonScreen.kt": 1,
   "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/pairing/PairingAndSettingsScreens.kt": 1,
   "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/pairing/SettingsScreen.kt": 1,
-  "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/projects/RemoteFolderPickerDialog.kt": 1,
-  "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/review/ArtifactsSheet.kt": 1,
   "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/review/SingleFileDiffSheet.kt": 1
  },
  "android-radius": {
@@ -157,7 +155,6 @@
   "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/projects/CreateProjectDialog.kt": 5,
   "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/projects/ProjectRulesAndSkillsScreen.kt": 28,
   "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/projects/RemoteFolderPickerDialog.kt": 4,
-  "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/review/ArtifactsSheet.kt": 2,
   "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/review/DiffLoadStates.kt": 12,
   "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/review/ImplementationPlanReviewScreen.kt": 7,
   "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/review/SingleFileDiffSheet.kt": 6,
@@ -224,7 +221,6 @@
   "apps/ios/App/ViewControllers/Automations/AutomationsViewController.swift": 2,
   "apps/ios/App/ViewControllers/Cascade/CascadeChatViewController.swift": 8,
   "apps/ios/App/ViewControllers/Cascade/ConversationActivitySheetView.swift": 9,
-  "apps/ios/App/ViewControllers/Cascade/ConversationOverviewSheetView.swift": 1,
   "apps/ios/App/ViewControllers/Cascade/SideQuestionSheetView.swift": 1,
   "apps/ios/App/ViewControllers/Cascade/StructuredQuestionCardView.swift": 2,
   "apps/ios/App/ViewControllers/Home/AgentsHomeViewController.swift": 14,
@@ -272,7 +268,6 @@
  "ios-radius": {
   "apps/ios/App/ViewControllers/Cascade/CascadeChatViewController.swift": 12,
   "apps/ios/App/ViewControllers/Cascade/ConversationActivitySheetView.swift": 1,
-  "apps/ios/App/ViewControllers/Cascade/ConversationOverviewSheetView.swift": 1,
   "apps/ios/App/ViewControllers/Cascade/StructuredQuestionCardView.swift": 2,
   "apps/ios/App/ViewControllers/Home/AgentsHomeViewController.swift": 4,
   "apps/ios/App/ViewControllers/Home/HomeBranchPickerSheet.swift": 1,
@@ -295,7 +290,7 @@
   "apps/ios/SharedUI/DesignSystem/PocketIonLoadingIndicators.swift": 2
  },
  "ios-sheet-height": {
-  "apps/ios/App/Navigation/AntigravityShellController.swift": 10,
+  "apps/ios/App/Navigation/AntigravityShellController.swift": 9,
   "apps/ios/App/ViewControllers/Cascade/CascadeChatViewController.swift": 1,
   "apps/ios/App/ViewControllers/Home/AgentsHomeViewController.swift": 2,
   "apps/ios/App/ViewControllers/Home/HomeBranchPickerSheet.swift": 1,
@@ -308,7 +303,6 @@
   "apps/ios/App/Navigation/AntigravityShellController.swift": 9,
   "apps/ios/App/ViewControllers/Cascade/CascadeChatViewController.swift": 102,
   "apps/ios/App/ViewControllers/Cascade/ConversationActivitySheetView.swift": 7,
-  "apps/ios/App/ViewControllers/Cascade/ConversationOverviewSheetView.swift": 1,
   "apps/ios/App/ViewControllers/Cascade/SideQuestionSheetView.swift": 5,
   "apps/ios/App/ViewControllers/Home/AgentsHomeViewController.swift": 27,
   "apps/ios/App/ViewControllers/Home/DisplayOptionsSheetView.swift": 1,
@@ -358,7 +352,6 @@
   "apps/ios/App/Navigation/AntigravityShellController.swift": 1,
   "apps/ios/App/ViewControllers/Cascade/CascadeChatViewController.swift": 55,
   "apps/ios/App/ViewControllers/Cascade/ConversationActivitySheetView.swift": 20,
-  "apps/ios/App/ViewControllers/Cascade/ConversationOverviewSheetView.swift": 4,
   "apps/ios/App/ViewControllers/Cascade/SideQuestionSheetView.swift": 3,
   "apps/ios/App/ViewControllers/Home/AgentsHomeViewController.swift": 12,
   "apps/ios/App/ViewControllers/Home/HomeBranchPickerSheet.swift": 1,
@@ -397,7 +390,6 @@
   "apps/ios/App/ViewControllers/Automations/AutomationsViewController.swift": 15,
   "apps/ios/App/ViewControllers/Cascade/CascadeChatViewController.swift": 60,
   "apps/ios/App/ViewControllers/Cascade/ConversationActivitySheetView.swift": 9,
-  "apps/ios/App/ViewControllers/Cascade/ConversationOverviewSheetView.swift": 2,
   "apps/ios/App/ViewControllers/Cascade/SideQuestionSheetView.swift": 2,
   "apps/ios/App/ViewControllers/Home/AgentsHomeViewController.swift": 28,
   "apps/ios/App/ViewControllers/Home/ConversationContextPreviewMenu.swift": 3,

@@ -622,8 +622,7 @@ public struct AntigravityRootContainerView: View {
                 .sheet(item: $store.presentedSheet) { modal in
                     switch modal {
                     case .conversationOverview:
-                        ConversationOverviewSheetView(store: store, isPresentedAsNativeSheet: true)
-                            .antigravityLiquidGlassSheet(detents: [.fraction(0.76), .large], dragIndicator: .visible)
+                        ConversationOverviewSheetView(store: store)
                     case .sideQuestion:
                         SideQuestionSheetView(store: store)
                     case .swarmBoard(let stepIndex):
@@ -1588,8 +1587,28 @@ public struct AntigravityRootContainerView: View {
             AgentsHomeViewController(store: store, initialShowGlobalSearch: true)
         case .sidebarPinned, .sidebarOffline, .sidebarFolded:
             AgentsSidebarDrawerView(store: store, showWelcomeBackdrop: true)
-        case .conversationOverview:
-            ConversationOverviewSheetView(store: store)
+        case .conversationOverview, .artifactsEmpty, .artifactsFailed:
+            SheetShowcaseScene(store: store) { ConversationOverviewSheetView(store: store) }
+        case .artifactsLoading:
+            SheetShowcaseScene(store: store) { ConversationOverviewSheetView(store: store, showcase: .loading) }
+        case .artifactsOffline:
+            SheetShowcaseScene(store: store) { ConversationOverviewSheetView(store: store, showcase: .offline) }
+        case .sheetSearch:
+            SheetShowcaseScene(store: store) { SheetShowcaseSearch() }
+        case .sheetForm:
+            SheetShowcaseScene(store: store) { SheetShowcaseForm(name: "") }
+        case .sheetFormTyped:
+            SheetShowcaseScene(store: store) { SheetShowcaseForm(name: "feat/rate-limit") }
+        case .sheetFormPages:
+            SheetShowcaseScene(store: store) { SheetShowcaseFormPages() }
+        case .sheetFew:
+            SheetShowcaseScene(store: store) { SheetShowcaseFew(loads: false) }
+        case .sheetFewLoads:
+            SheetShowcaseScene(store: store) { SheetShowcaseFew(loads: true) }
+        case .sheetShort:
+            SheetShowcaseScene(store: store) { SheetShowcaseShort(hasPinned: false) }
+        case .sheetShortPinned:
+            SheetShowcaseScene(store: store) { SheetShowcaseShort(hasPinned: true) }
         case .modelUsage:
             ModelAndModeSheetView(store: store, initialShowUsagePage: true)
         case .liveActivityLive:

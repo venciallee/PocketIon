@@ -168,7 +168,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -260,6 +259,7 @@ public class AntigravityCoreCoordinator(
     public val currentActionFeedback: StateFlow<ActionFeedback?> = _currentActionFeedback.asStateFlow()
     private var currentActionFeedbackHandler: (() -> Unit)? = null
     private var actionFeedbackDismissJob: Job? = null
+    private var isActionFeedbackHeld: Boolean = false
     private val pendingActionFeedbackJobs = mutableMapOf<String, Job>()
     internal var actionFeedbackPendingDelayMs: Long = ActionFeedback.PENDING_SPINNER_DELAY_MS
     internal var actionFeedbackAutoDismissEnabled: Boolean = true
@@ -965,6 +965,7 @@ public class AntigravityCoreCoordinator(
 
     public val reviewStore: ReviewAndVcsStore = ReviewAndVcsStore(
         onCapabilityError = ::reportCapabilityError,
+        failureWithoutClient = { connectionStore.state.value.failureWithoutClient },
     )
 
     public val orchestrationStore: OrchestrationAndSideChannelStore = OrchestrationAndSideChannelStore(
@@ -2754,22 +2755,32 @@ public class AntigravityCoreCoordinator(
         feedback: ActionFeedback,
         onAction: (() -> Unit)? = null,
     ) {
-        actionFeedbackDismissJob?.cancel()
-        actionFeedbackDismissJob = null
         _currentActionFeedback.value = feedback
         currentActionFeedbackHandler = onAction
+        restartActionFeedbackTimer()
+    }
+
+    /** A sheet covers the toast: it waits, and has its whole time once the sheet is closed. */
+    public fun setActionFeedbackHeld(isHeld: Boolean) {
+        if (isActionFeedbackHeld == isHeld) return
+        isActionFeedbackHeld = isHeld
+        restartActionFeedbackTimer()
+    }
+
+    private fun restartActionFeedbackTimer() {
+        actionFeedbackDismissJob?.cancel()
+        actionFeedbackDismissJob = null
+        val feedback = _currentActionFeedback.value ?: return
         val dismissMs = feedback.autoDismissMs
-        if (actionFeedbackAutoDismissEnabled && dismissMs != null) {
-            val feedbackId = feedback.id
-            actionFeedbackDismissJob = scope.launch {
-                try {
-                    kotlinx.coroutines.delay(dismissMs)
-                    dismissActionFeedback(id = feedbackId)
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (_: Throwable) {
-                    // Best-effort timer dismissal; never crash host scope
-                }
+        if (!actionFeedbackAutoDismissEnabled || isActionFeedbackHeld || dismissMs == null) return
+        actionFeedbackDismissJob = scope.launch {
+            try {
+                kotlinx.coroutines.delay(dismissMs)
+                dismissActionFeedback(id = feedback.id)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Best-effort timer dismissal; never crash host scope
             }
         }
     }
@@ -14027,6 +14038,9 @@ public class AntigravityCoreCoordinator(
                 }
                 artifactsDeferred.await() to diffsDeferred.await()
             }
+            reviewStore.state.value.logLoadFailures()
+            // The user has opened another conversation meanwhile: this is about the one before.
+            if (!reviewStore.state.value.belongsTo(cascadeId)) return orchestrationStore.state.value.overview
             val snapshot = ConversationOverviewSnapshot(
                 goals = emptyList(),
                 activeSubagents = emptyList(),
@@ -14049,6 +14063,16 @@ public class AntigravityCoreCoordinator(
             }
         }
         return orchestrationStore.state.value.overview
+    }
+
+    /** The sheet only says that the computer answered with an error. What it said is in the diagnostics. */
+    private fun ReviewAndVcsState.logLoadFailures() {
+        artifactsLoadFailure?.let {
+            connectionStore.recordDiagnosticEvent("Artifacts.failed", "kind=${it.kind} ${it.detail}")
+        }
+        turnDiffLoadFailure?.let {
+            connectionStore.recordDiagnosticEvent("Diff.failed", "kind=${it.kind} ${it.detail}")
+        }
     }
 
     /**
