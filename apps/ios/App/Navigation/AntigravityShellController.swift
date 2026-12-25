@@ -1592,7 +1592,8 @@ public struct AntigravityRootContainerView: View {
             ModelAndModeSheetView(store: store, initialShowUsagePage: true)
         case .liveActivityLive:
             LiveActivityShowcaseScene(store: store)
-        case .richMediaStress, .markdownPreviewStress, .stepsRailRunning, .stepsRailDone, .stepsRailOpen, .stepsRailWaiting:
+        case .richMediaStress, .markdownPreviewStress, .stepsRailRunning, .stepsRailDone, .stepsRailOpen, .stepsRailWaiting,
+             .tableGroups, .tableWide, .tableNames:
             CascadeChatViewController(store: store)
         }
     }

@@ -77,6 +77,9 @@ ALL_XCUITESTS: list[str] = [
     "testExpiredGoogleSignInOnFilesAndRetryThroughRelay",
     "testDragOnDiagramScrollsConversationAndFullScreenPansAndZooms",
     "testCodeInSentencesStaysInsideTheMargins",
+    "testTableWithOneNameForSeveralRowsNeedsNoSwipe",
+    "testWideTableMovesAsOneWithItsNames",
+    "testNameOfSeveralRowsHoldsStillWhileItsTableMoves",
     # AntigravityDesignSizeUITests.swift, another one
     "testSettingsRowsAndSectionsFollowTheData",
     "testSettingsSubpagesKeepTheGapBetweenSections",
@@ -805,6 +808,9 @@ def classify_file(path: str) -> dict[str, Any]:
             "testLongTextMessageCardOpenCopyAndPreserveScroll",
             "testLongPasteBecomesComposerCardEditRemoveAndSend",
             "testCodeInSentencesStaysInsideTheMargins",
+            "testTableWithOneNameForSeveralRowsNeedsNoSwipe",
+            "testWideTableMovesAsOneWithItsNames",
+            "testNameOfSeveralRowsHoldsStillWhileItsTableMoves",
         ]
         res["simulator_screens"] = ["UE07_CHAT_AND_COMPOSER"]
         res["esdd_stages"] = [1, 3, 4]

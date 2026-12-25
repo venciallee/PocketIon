@@ -222,6 +222,13 @@ iPhone `AntigravityBrandMark, on its tile AntigravityBrandVectorBadge` · Androi
 | The finder’s line | 4 | 4 | `Scanner.finderLine` |
 | A row that says where the code is | 44 | 48 | `Scanner.step` |
 
+| Table | iPhone | Android | Name |
+|---|---|---|---|
+| Above and below a cell | 10 | 12 | `Table.row` |
+| Between columns | 16 | 16 | `Table.column` |
+| Above a name that stands for several rows | 14 | 14 | `Table.nameAbove` |
+| From that name to its first row | 2 | 2 | `Table.nameBelow` |
+
 Allowed distances: 2, 4, 6, 8, 12, 16, 20, 24, 32.
 
 Pinned conversations in the sidebar, then “9 more”. One more than this shows all: 5 (`Limit.pinned`).

@@ -37,6 +37,12 @@ public struct AntigravityApp: App {
                 initialStore = AntigravitySessionStore.makeStepsRailVerificationStore(mode: .open)
             case .stepsRailWaiting:
                 initialStore = AntigravitySessionStore.makeStepsRailVerificationStore(mode: .waiting)
+            case .tableGroups:
+                initialStore = AntigravitySessionStore.makeTablesVerificationStore(mode: .groups)
+            case .tableWide:
+                initialStore = AntigravitySessionStore.makeTablesVerificationStore(mode: .wide)
+            case .tableNames:
+                initialStore = AntigravitySessionStore.makeTablesVerificationStore(mode: .names)
             default:
                 initialStore = AntigravitySessionStore.makeESDDVerificationStore()
             }
@@ -443,6 +449,12 @@ public struct AntigravityApp: App {
                 showcaseStore = AntigravitySessionStore.makeStepsRailVerificationStore(mode: .open)
             case .stepsRailWaiting:
                 showcaseStore = AntigravitySessionStore.makeStepsRailVerificationStore(mode: .waiting)
+            case .tableGroups:
+                showcaseStore = AntigravitySessionStore.makeTablesVerificationStore(mode: .groups)
+            case .tableWide:
+                showcaseStore = AntigravitySessionStore.makeTablesVerificationStore(mode: .wide)
+            case .tableNames:
+                showcaseStore = AntigravitySessionStore.makeTablesVerificationStore(mode: .names)
             default:
                 showcaseStore = AntigravitySessionStore.makeESDDVerificationStore()
             }

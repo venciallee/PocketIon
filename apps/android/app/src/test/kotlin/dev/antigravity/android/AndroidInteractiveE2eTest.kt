@@ -1745,6 +1745,76 @@ class AndroidInteractiveE2eTest {
     }
 
     @Test
+    fun atc24f_tableInAConversationKeepsItsNamesWhileItMovesAndIsCopiedAndExpanded() {
+        val coordinator = AntigravityCoreCoordinator()
+        val cascadeId = "cas-md-table"
+        coordinator.chatStore.setActiveCascade(cascadeId)
+        coordinator.chatStore.injectDebugSteps(
+            listOf(
+                CascadeStep(
+                    cascadeId = cascadeId,
+                    stepIndex = 0,
+                    type = CortexStepType.PLANNER_RESPONSE,
+                    status = CortexStepStatus.DONE,
+                    plannerResponse = PlannerResponsePayload(
+                        response = """
+                            | Tenant | Day | Rate | Burst | p50 | p95 | p99 | Errors |
+                            |---|---|---:|---:|---:|---:|---:|---:|
+                            | acme | Monday | 2,000/s | 400 | 1.2 ms | 2.6 ms | 3.1 ms | 0 |
+                            | | Tuesday | 1,800/s | 400 | 1.1 ms | 2.4 ms | 2.9 ms | 0 |
+                        """.trimIndent(),
+                    ),
+                ),
+            ),
+        )
+
+        composeRule.setContent {
+            AntigravityTheme {
+                dev.antigravity.android.ui.chat.CascadeChatScreen(
+                    coordinator = coordinator,
+                    onBack = {},
+                    onOpenDiffReview = {},
+                    onOpenPlanReview = {},
+                    onOpenAddContext = {},
+                    onOpenModelAndMode = {},
+                    onOpenOverview = {},
+                    onOpenSideQuestion = {},
+                    onOpenSwarmBoard = {},
+                    onOpenVoiceMode = {},
+                    onBiometricPrompt = { _, onSuccess -> onSuccess() },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val name = composeRule.onNodeWithTag("markdown-table-name-0")
+        name.assertIsDisplayed().assertContentDescriptionEquals("Tenant: acme")
+        val left = name.getUnclippedBoundsInRoot().left
+        repeat(5) { composeRule.onNodeWithTag("markdown-table-track").performTouchInput { swipeLeft() } }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("markdown-table-cell-0-6").assertIsDisplayed()
+        name.assertIsDisplayed()
+        assertEquals(left.value, name.getUnclippedBoundsInRoot().left.value, 0.5f)
+
+        composeRule.onNodeWithTag("markdown-table-card").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("markdown-table-copy").performClick()
+        composeRule.waitForIdle()
+        val clipboard = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()
+            .getSystemService(android.content.ClipboardManager::class.java)
+        val copied = clipboard.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
+        assertTrue("the table as it was written: $copied", copied.startsWith("Tenant\tDay\tRate") && copied.contains("\n\tTuesday\t"))
+
+        composeRule.onNodeWithTag("markdown-table-expand").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("markdown-table-full-name-0").assertIsDisplayed()
+        composeRule.onNodeWithTag("markdown-table-close").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("markdown-table-full-screen").assertDoesNotExist()
+        name.assertIsDisplayed()
+    }
+
+    @Test
     fun atc25_cascadeChatRendersStepLoadErrorCardAndRetryButton() {
         val coordinator = AntigravityCoreCoordinator()
         coordinator.chatStore.setActiveCascade("v1/sync-mobile-concept")
