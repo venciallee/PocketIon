@@ -20,6 +20,7 @@ public struct PocketIonPageBar<Leading: View, Trailing: View, TitleContent: View
     private let title: String
     private let subtitle: String?
     private let titleAccessibilityIdentifier: String
+    private let titleTruncationMode: Text.TruncationMode
     private let titleStaysInBar: Bool
     private let keepsButtonsBesideSystemBar: Bool
     private let backdropFadeHeight: CGFloat
@@ -39,6 +40,7 @@ public struct PocketIonPageBar<Leading: View, Trailing: View, TitleContent: View
         self.title = ""
         self.subtitle = nil
         self.titleAccessibilityIdentifier = PocketIonPageTitle.defaultAccessibilityIdentifier
+        self.titleTruncationMode = .tail
         self.titleStaysInBar = titleStaysInBar
         self.keepsButtonsBesideSystemBar = keepsButtonsBesideSystemBar
         self.backdropFadeHeight = backdropFadeHeight
@@ -120,10 +122,15 @@ public struct PocketIonPageBar<Leading: View, Trailing: View, TitleContent: View
             } else {
                 VStack(alignment: .leading, spacing: PocketIonSpec.Distance.lines) {
                     if !title.isEmpty {
-                        PocketIonPageTitle(title, accessibilityIdentifier: titleAccessibilityIdentifier, place: titlePlace)
+                        PocketIonPageTitle(
+                            title,
+                            accessibilityIdentifier: titleAccessibilityIdentifier,
+                            place: titlePlace,
+                            truncationMode: titleTruncationMode
+                        )
                     }
                     if let shownSubtitle {
-                        PocketIonPageSubtitle(shownSubtitle, place: titlePlace)
+                        PocketIonPageSubtitle(shownSubtitle, place: titlePlace, truncationMode: titleTruncationMode)
                     }
                 }
             }
@@ -135,10 +142,12 @@ public struct PocketIonPageBar<Leading: View, Trailing: View, TitleContent: View
 
 public extension PocketIonPageBar where TitleContent == EmptyView {
     /// The usual bar. An empty title leaves the buttons where they are and shows nothing between them.
+    /// `titleTruncationMode` is `.middle` for a file's name, whose end says what it is.
     init(
         title: String,
         subtitle: String? = nil,
         titleAccessibilityIdentifier: String = PocketIonPageTitle.defaultAccessibilityIdentifier,
+        titleTruncationMode: Text.TruncationMode = .tail,
         keepsButtonsBesideSystemBar: Bool = false,
         backdropFadeHeight: CGFloat = PocketIonSpacing.s6,
         @ViewBuilder leading: () -> Leading,
@@ -147,6 +156,7 @@ public extension PocketIonPageBar where TitleContent == EmptyView {
         self.title = title
         self.subtitle = subtitle
         self.titleAccessibilityIdentifier = titleAccessibilityIdentifier
+        self.titleTruncationMode = titleTruncationMode
         self.titleStaysInBar = false
         self.keepsButtonsBesideSystemBar = keepsButtonsBesideSystemBar
         self.backdropFadeHeight = backdropFadeHeight
@@ -163,15 +173,18 @@ public struct PocketIonPageTitle: View {
     private let title: String
     private let accessibilityIdentifier: String
     private let place: TopBarPolicy.TitlePlace
+    private let truncationMode: Text.TruncationMode
 
     public init(
         _ title: String,
         accessibilityIdentifier: String = Self.defaultAccessibilityIdentifier,
-        place: TopBarPolicy.TitlePlace = .inBar
+        place: TopBarPolicy.TitlePlace = .inBar,
+        truncationMode: Text.TruncationMode = .tail
     ) {
         self.title = title
         self.accessibilityIdentifier = accessibilityIdentifier
         self.place = place
+        self.truncationMode = truncationMode
     }
 
     public var body: some View {
@@ -179,7 +192,7 @@ public struct PocketIonPageTitle: View {
             .pocketIonFont(.title1, maxPointSize: place == .inBar ? 30 : nil)
             .foregroundStyle(AntigravityTheme.inkReading)
             .lineLimit(place == .inBar ? 1 : Int(PocketIonSpec.Bar.titleLines))
-            .truncationMode(.tail)
+            .truncationMode(truncationMode)
             .minimumScaleFactor(PocketIonSpec.Bar.titleLeast / 100)
             .fixedSize(horizontal: false, vertical: place == .underBar)
             .accessibilityAddTraits(.isHeader)
@@ -191,10 +204,12 @@ public struct PocketIonPageTitle: View {
 private struct PocketIonPageSubtitle: View {
     private let text: String
     private let place: TopBarPolicy.TitlePlace
+    private let truncationMode: Text.TruncationMode
 
-    init(_ text: String, place: TopBarPolicy.TitlePlace) {
+    init(_ text: String, place: TopBarPolicy.TitlePlace, truncationMode: Text.TruncationMode) {
         self.text = text
         self.place = place
+        self.truncationMode = truncationMode
     }
 
     var body: some View {
@@ -203,7 +218,7 @@ private struct PocketIonPageSubtitle: View {
             .pocketIonFont(.caption1, maxPointSize: place == .inBar ? 15 : 17)
             .foregroundStyle(AntigravityTheme.inkSecondary)
             .lineLimit(1)
-            .truncationMode(.tail)
+            .truncationMode(truncationMode)
             .accessibilityIdentifier("page-bar-subtitle")
     }
 }

@@ -2437,9 +2437,9 @@ final class AntigravityInteractiveUITests: XCTestCase {
     }
 
     /// Domain: Host Reachability / Offline Recovery + Settings (`UE15`) Copyright & Language.
-    /// A computer that is newer than the app says so in Settings, also while it is offline, and the sheet behind
-    /// that row is as tall as its text.
-    func testNewerHostSaysUpdateAppOnlineAndOffline() throws {
+    /// A newer desktop release stays Compatible online and offline (no false "Update app" prompt), and the sheet
+    /// behind that row is as tall as its text.
+    func testNewerHostStaysCompatibleOnlineAndOffline() throws {
         let server = try EmbeddedDesktopMockServer()
         defer { server.stop() }
         server.desktopVersion = "v99.1.0-v2"
@@ -2458,20 +2458,20 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(settingsNav.waitForExistence(timeout: 5))
         settingsNav.tap()
 
-        let updateApp = app.buttons.matching(
+        let compatibleRow = app.buttons.matching(
             NSPredicate(
                 format: "identifier == %@ AND label CONTAINS %@ AND label CONTAINS %@",
-                "row-settings-versions", "Antigravity 99.1.0", "Update app"
+                "row-settings-versions", "Antigravity 99.1.0", "Compatible"
             )
         ).firstMatch
-        XCTAssertTrue(updateApp.waitForExistence(timeout: 10), "A newer computer needs a newer app")
+        XCTAssertTrue(compatibleRow.waitForExistence(timeout: 10), "A newer desktop release must stay Compatible without a false Update app warning")
 
         server.setSimulatedOffline(true)
         XCTAssertTrue(waitForTextContaining("MacBook-Pro-Live · Offline", in: app, timeout: 60))
-        XCTAssertTrue(updateApp.exists, "An offline computer must not turn into a compatible one")
+        XCTAssertTrue(compatibleRow.exists, "An offline newer computer must stay Compatible")
         attachScreenshot(named: "Settings_Offline_Newer_Host")
 
-        updateApp.tap()
+        compatibleRow.tap()
         let done = app.buttons["btn-compat-sheet-done"]
         XCTAssertTrue(done.waitForExistence(timeout: 5))
         attachScreenshot(named: "Version_Sheet")
@@ -4256,7 +4256,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(hostPill.waitForExistence(timeout: 5), "Back button must navigate to Home on first tap")
     }
 
-    private func scrollUntilHittable(
+    func scrollUntilHittable(
         _ element: XCUIElement,
         in app: XCUIApplication,
         maxSwipes: Int = 6,
@@ -4692,6 +4692,90 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
     }
 
+    /// Domain: Composer (`v2-ds-composer-model`) — A tap on the input box brings the keyboard and a second line. The + and
+    /// the one button keep their place in the box: the text goes up a line, the model takes its place, and everything
+    /// comes back when the keyboard goes. The page keeps its colour beside the round corners of the keyboard.
+    func testInputBoxKeepsPlusAndActionInPlaceWhenItOpensOnHomeAndChat() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+        let app = launchLiveApp(serverPort: server.port)
+        XCTAssertTrue(app.buttons["host-switcher-pill"].firstMatch.waitForExistence(timeout: 12), "Home must appear on launch")
+
+        let greeting = app.descendants(matching: .any)[PocketIonAccessibilityID.Home.heroGreeting].firstMatch
+        try checkInputBoxOpensInPlace(in: app, page: "Home") { greeting.tap() }
+
+        XCTAssertTrue(openSampleReviewFromHome(in: app), "Expected seeded conversation row on Home")
+        try checkInputBoxOpensInPlace(in: app, page: "Conversation") {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.30)).tap()
+        }
+    }
+
+    private func checkInputBoxOpensInPlace(in app: XCUIApplication, page: String, close: () -> Void) throws {
+        let input = app.descendants(matching: .any)[PocketIonAccessibilityID.Composer.textInput].firstMatch
+        let plus = app.buttons[PocketIonAccessibilityID.Composer.addContext].firstMatch
+        let mic = app.buttons[PocketIonAccessibilityID.Composer.mic].firstMatch
+        let send = app.buttons[PocketIonAccessibilityID.Composer.send].firstMatch
+        let model = app.buttons[PocketIonAccessibilityID.Composer.model].firstMatch
+        XCTAssertTrue(input.waitForExistence(timeout: 8), "\(page): the input box must exist")
+        XCTAssertTrue(mic.waitForExistence(timeout: 4), "\(page): an empty input box must offer the microphone")
+
+        let closedPlus = plus.frame
+        let closedMic = mic.frame
+        XCTAssertFalse(model.exists, "\(page): one line has no room for the model")
+        XCTAssertEqual(input.frame.midY, closedPlus.midY, accuracy: 3, "\(page): closed, the text is beside the +")
+        XCTAssertGreaterThanOrEqual(input.frame.minX, closedPlus.maxX - 2, "\(page): the text must not run under the +")
+        XCTAssertLessThanOrEqual(input.frame.maxX, closedMic.minX + 2, "\(page): the text must not run under the microphone")
+
+        input.tap()
+        XCTAssertTrue(model.waitForExistence(timeout: 5), "\(page): the open input box must show the model")
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 5) { input.frame.maxY <= plus.frame.minY + 2 },
+            "\(page): open, the text must be a line above the + (text \(input.frame), + \(plus.frame))"
+        )
+        XCTAssertEqual(plus.frame.midX, closedPlus.midX, accuracy: 1, "\(page): the + must not move sideways")
+        XCTAssertEqual(mic.frame.midX, closedMic.midX, accuracy: 1, "\(page): the microphone must not move sideways")
+        XCTAssertEqual(plus.frame.midY, mic.frame.midY, accuracy: 1, "\(page): the + and the microphone share one row")
+        XCTAssertGreaterThanOrEqual(model.frame.minX, plus.frame.maxX - 1, "\(page): the model must not cover the +")
+        XCTAssertLessThanOrEqual(model.frame.maxX, mic.frame.minX + 1, "\(page): the model must not cover the microphone")
+        let keyboard = app.keyboards.firstMatch
+        if keyboard.exists {
+            XCTAssertLessThan(plus.frame.maxY, keyboard.frame.minY, "\(page): the input box must be above the keyboard")
+        }
+
+        input.typeText("Retry budget")
+        XCTAssertTrue(send.waitForExistence(timeout: 5), "\(page): a draft must offer Send")
+        XCTAssertEqual(send.frame.midX, closedMic.midX, accuracy: 1, "\(page): Send must be where the microphone was")
+        input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: "Retry budget".count))
+        XCTAssertTrue(
+            mic.waitForExistence(timeout: 5),
+            "\(page): without a draft the microphone must come back (left in the box: \(String(describing: input.value)))"
+        )
+
+        if keyboard.exists {
+            // At the edge of the screen: the page beside the box, then down past the top corners of the keyboard.
+            for x in [1, app.frame.width - 3] {
+                let beside = CGRect(x: x, y: plus.frame.minY - 60, width: 2, height: 60 + plus.frame.height)
+                let below = CGRect(x: x, y: plus.frame.maxY, width: 2, height: 60)
+                let pageGrey = try XCTUnwrap(greysOnScreen(in: beside, of: app).max())
+                let greys = try greysOnScreen(in: below, of: app)
+                let lighter = greys.filter { Int($0) > Int(pageGrey) + 4 }.count
+                XCTAssertLessThan(
+                    Double(lighter) / Double(greys.count),
+                    0.1,
+                    "\(page): the page must keep its colour (\(pageGrey)) by the keyboard at x \(x), found \(greys.max() ?? 0)"
+                )
+            }
+        }
+
+        close()
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 5) {
+                !model.exists && abs(input.frame.midY - plus.frame.midY) <= 3 && abs(plus.frame.midY - closedPlus.midY) <= 2
+            },
+            "\(page): the closed input box must come back to one line (text \(input.frame), + \(plus.frame), before \(closedPlus))"
+        )
+    }
+
     /// Domain: Turn Diff Review (`UE12`) — Diff lines are read-only; tapping a line must not reveal an inline
     /// comment composer or "Send to agent" action, and the footer tap-line hint is removed.
     func testTurnDiffReviewDisablesInlineLineCommentAndSendToAgent() throws {
@@ -5116,6 +5200,14 @@ final class AntigravityInteractiveUITests: XCTestCase {
 
     /// Whether that part of the screen shows only one colour.
     private func isBlankOnScreen(_ rect: CGRect, of app: XCUIApplication) throws -> Bool {
+        let greys = try greysOnScreen(in: rect, of: app)
+        let darkest = try XCTUnwrap(greys.min())
+        let lightest = try XCTUnwrap(greys.max())
+        return lightest - darkest < 16
+    }
+
+    /// How light each pixel of that part of the screen is, 0 to 255.
+    private func greysOnScreen(in rect: CGRect, of app: XCUIApplication) throws -> [UInt8] {
         let screen = try XCTUnwrap(XCUIScreen.main.screenshot().image.cgImage)
         let scale = CGFloat(screen.width) / app.frame.width
         let part = try XCTUnwrap(
@@ -5136,9 +5228,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
             )
             context.draw(part, in: CGRect(x: 0, y: 0, width: part.width, height: part.height))
         }
-        let darkest = try XCTUnwrap(greys.min())
-        let lightest = try XCTUnwrap(greys.max())
-        return lightest - darkest < 16
+        return greys
     }
 
     /// Verifies that the online Home top Host Switcher menu omits "Sync ... Now"

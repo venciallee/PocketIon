@@ -8,6 +8,7 @@ import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.antigravity.shared.model.UeSpec
 
 /**
  * Supported Android OS design language generations resolved from `Build.VERSION.SDK_INT`.
@@ -43,8 +44,8 @@ data class AntigravityDesignProfile(
     val supportsShapeMorph: Boolean = usesExpressiveMotion,
     /** Android 10–11 M2 fallback avoids expensive RenderEffect blur and uses crisp 1dp hairline surfaces. */
     val supportsSurfaceBlur: Boolean = designLanguage != AndroidDesignLanguage.ANDROID_10_LEGACY_FALLBACK,
-    /** Grouped card corner radius adapted by OS generation (Board 001: 20dp Android). */
-    val cardCornerRadius: Dp = 20.dp,
+    /** The corner of a box, a little less on Android 10 and 11. */
+    val cardCornerRadius: Dp = UeSpec.Corner.BOX.dp,
     /** Segmented M3 list row corner radius (Board 005: 16dp). */
     val segmentedRowCornerRadius: Dp = 16.dp,
     /** Predictive back gesture corner radius (Board 155: 28dp). */
@@ -60,12 +61,12 @@ data class AntigravityDesignProfile(
                 usesExpressiveMotion = true,
                 supportsPredictiveBack = true,
                 drawerCornerRadius = 24.dp,
-                sheetCornerRadius = 28.dp,
+                sheetCornerRadius = UeSpec.Corner.SHEET.dp,
                 drawerBackgroundParallax = 20.dp,
                 usesWavyProgressIndicator = true,
                 supportsShapeMorph = true,
                 supportsSurfaceBlur = true,
-                cardCornerRadius = 20.dp,
+                cardCornerRadius = UeSpec.Corner.BOX.dp,
                 segmentedRowCornerRadius = 16.dp,
                 predictiveBackCornerRadius = 28.dp,
                 predictiveBackMinScale = 0.90f,
@@ -77,12 +78,12 @@ data class AntigravityDesignProfile(
                 usesExpressiveMotion = false,
                 supportsPredictiveBack = sdkInt >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE,
                 drawerCornerRadius = 20.dp,
-                sheetCornerRadius = 28.dp,
+                sheetCornerRadius = UeSpec.Corner.SHEET.dp,
                 drawerBackgroundParallax = 16.dp,
                 usesWavyProgressIndicator = false,
                 supportsShapeMorph = false,
                 supportsSurfaceBlur = true,
-                cardCornerRadius = 20.dp,
+                cardCornerRadius = UeSpec.Corner.BOX.dp,
                 segmentedRowCornerRadius = 16.dp,
                 predictiveBackCornerRadius = 28.dp,
                 predictiveBackMinScale = 0.90f,
@@ -94,12 +95,12 @@ data class AntigravityDesignProfile(
                 usesExpressiveMotion = false,
                 supportsPredictiveBack = false,
                 drawerCornerRadius = 16.dp,
-                sheetCornerRadius = 24.dp,
+                sheetCornerRadius = UeSpec.Corner.SHEET.dp - 4.dp,
                 drawerBackgroundParallax = 12.dp,
                 usesWavyProgressIndicator = false,
                 supportsShapeMorph = false,
                 supportsSurfaceBlur = false,
-                cardCornerRadius = 18.dp,
+                cardCornerRadius = UeSpec.Corner.BOX.dp - 2.dp,
                 segmentedRowCornerRadius = 14.dp,
                 predictiveBackCornerRadius = 24.dp,
                 predictiveBackMinScale = 0.94f,

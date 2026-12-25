@@ -247,8 +247,12 @@ internal struct MarkdownTableCardView: View {
 
     @Environment(\.appLanguage) private var lang
     @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.antigravityOpenTableFullScreen) private var parentOpenTableFullScreen
     @State private var width: CGFloat = MarkdownTableLayoutCache.lastWidth
     @State private var showsWholeTable = false
+    @Namespace private var tableZoomNamespace
+
+    private static let tableZoomSourceID = "markdown-table-card"
 
     init(
         headers: [[MarkdownInline]],
@@ -260,11 +264,27 @@ internal struct MarkdownTableCardView: View {
         self.title = title
     }
 
+    private func openFullScreenTable() {
+        let resolvedTitle = title ?? lang.t("Table", "表格")
+        if let parentOpenTableFullScreen {
+            parentOpenTableFullScreen(
+                MarkdownTableFullScreenPresentation(
+                    headers: table.headers,
+                    alignments: table.alignments,
+                    rows: table.rows,
+                    title: resolvedTitle
+                )
+            )
+        } else {
+            showsWholeTable = true
+        }
+    }
+
     var body: some View {
         if table.columnCount > 0 {
             // 360: a phone's reply, until the first table has told its width.
             let layout = MarkdownTableLayoutCache.layout(of: table, width: width > 1 ? width : 360, textSize: textSize)
-            Group {
+            let tableContent = Group {
                 switch layout.shape {
                 case .grid:
                     MarkdownTableGridView(table: table, layout: layout)
@@ -272,7 +292,7 @@ internal struct MarkdownTableCardView: View {
                     MarkdownTableRecordsView(table: table, layout: layout)
                 case .swipe:
                     MarkdownTableSwipeView(table: table, layout: layout, viewport: width > 1 ? width : 360) {
-                        showsWholeTable = true
+                        openFullScreenTable()
                     }
                 }
             }
@@ -294,8 +314,16 @@ internal struct MarkdownTableCardView: View {
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("markdown-table-card")
-            .fullScreenCover(isPresented: $showsWholeTable) {
-                MarkdownTableFullScreenView(table: table, title: title ?? lang.t("Table", "表格"))
+
+            if parentOpenTableFullScreen != nil {
+                tableContent
+            } else {
+                tableContent
+                    .pocketIonZoomTransitionSource(id: Self.tableZoomSourceID, in: tableZoomNamespace)
+                    .fullScreenCover(isPresented: $showsWholeTable) {
+                        MarkdownTableFullScreenView(table: table, title: title ?? lang.t("Table", "表格"))
+                            .pocketIonZoomTransitionDestination(sourceID: Self.tableZoomSourceID, in: tableZoomNamespace)
+                    }
             }
         }
     }
@@ -711,16 +739,19 @@ internal struct MarkdownTableFullScreenView: View {
     }
 
     var body: some View {
-        MarkdownFullScreenFrame(
+        PocketIonDocumentViewerFrame(
             title: title,
             subtitle: lang.t(
                 "\(table.columnCount) columns, \(table.rows.count) rows",
                 "\(table.columnCount) 列，\(table.rows.count) 行"
             ),
-            closeIdentifier: "markdown-table-close",
-            shareIdentifier: "markdown-table-share",
-            onShare: { sharedText = table.plainText },
-            extra: {},
+            titleTruncationMode: .middle,
+            closeAccessibilityLabel: lang.t("Close", "关闭"),
+            closeAccessibilityIdentifier: "markdown-table-close",
+            shareAction: .action { sharedText = table.plainText },
+            shareAccessibilityLabel: lang.t("Share", "分享"),
+            shareAccessibilityIdentifier: "markdown-table-share",
+            topBarPlacement: .dockedAboveContent,
             content: {
                 ZStack {
                     Color.clear
@@ -738,7 +769,6 @@ internal struct MarkdownTableFullScreenView: View {
                     guard width > 1 else { return }
                     plan = makePlan()
                 }
-                .padding(.top, 12)
             }
         )
         .sheet(isPresented: Binding(get: { sharedText != nil }, set: { if !$0 { sharedText = nil } })) {

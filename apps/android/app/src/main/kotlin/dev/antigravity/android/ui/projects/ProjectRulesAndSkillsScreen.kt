@@ -269,7 +269,7 @@ fun ProjectRulesAndSkillsScreen(
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
                 .padding(start = spacing.s16, end = spacing.s16, top = TopBarPolicy.contentTop().dp, bottom = spacing.s24),
-            verticalArrangement = Arrangement.spacedBy(if (isGlobalCustomizations) spacing.s20 else spacing.s16),
+            verticalArrangement = Arrangement.spacedBy(spacing.sectionGap),
         ) {
             if (!isGlobalCustomizations) {
                 val access = if (catalog.supportsPluginToggle) {

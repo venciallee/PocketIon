@@ -27,6 +27,8 @@ public struct AntigravityApp: App {
             switch showcaseCase {
             case .richMediaStress:
                 initialStore = AntigravitySessionStore.makeRichMediaStressVerificationStore()
+            case .markdownPreviewStress:
+                initialStore = AntigravitySessionStore.makeMarkdownPreviewStressVerificationStore()
             case .stepsRailRunning:
                 initialStore = AntigravitySessionStore.makeStepsRailVerificationStore(mode: .running)
             case .stepsRailDone:
@@ -431,6 +433,8 @@ public struct AntigravityApp: App {
             switch showcaseCase {
             case .richMediaStress:
                 showcaseStore = AntigravitySessionStore.makeRichMediaStressVerificationStore()
+            case .markdownPreviewStress:
+                showcaseStore = AntigravitySessionStore.makeMarkdownPreviewStressVerificationStore()
             case .stepsRailRunning:
                 showcaseStore = AntigravitySessionStore.makeStepsRailVerificationStore(mode: .running)
             case .stepsRailDone:

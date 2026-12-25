@@ -5,7 +5,7 @@ import AntigravityData
 /// - Floating iOS 26 Liquid Glass partial-detent sheet (`.presentationBackground` omitted on partial detents)
 /// - `22pt` Bold `Artifacts` header + `"<conversation> · N items"` subtitle + `38pt` glass `Done` pill
 /// - 4-segment filter pill bar (`All N`, `Docs N`, `Code N`, `Media N`)
-/// - Solid `r=20pt` grouped cards (`#131416` dark / `#FFFFFF` light) with `62pt` Board 005 inset dividers:
+/// - Solid grouped cards (`PocketIonRadii.card`, `#131416` dark / `#FFFFFF` light) with `62pt` Board 005 inset dividers:
 ///   - `Documents`: `34×28pt` 7-slot tinted glass capsule badges + Amber `Review` pill when `requestFeedback`
 ///   - `Code changes · N files`: 4pt proportional emerald/coral bar + MIT Material Icon Theme file capsules
 ///     + `test` badge + centered `Review all changes >` footer
@@ -264,7 +264,7 @@ public struct ConversationOverviewSheetView: View {
                 emptyArtifactsState
             } else {
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: PocketIonSpacing.s12) {
+                    LazyVStack(alignment: .leading, spacing: PocketIonSpacing.sectionGap) {
                         if !documentArtifacts.isEmpty && (effectiveSelectedTab == .all || effectiveSelectedTab == .docs) {
                             documentsSection
                         }
@@ -399,7 +399,7 @@ public struct ConversationOverviewSheetView: View {
         VStack(alignment: .leading, spacing: PocketIonSpacing.s6) {
             PocketIonSectionEyebrow(lang.t("Documents", "文档"))
 
-            PocketIonGroupedCard(cornerRadius: 20) {
+            PocketIonGroupedCard {
                 ForEach(Array(documentArtifacts.enumerated()), id: \.element.id) { index, artifact in
                     Button {
                         AntigravityHaptics.selection()
@@ -547,7 +547,7 @@ public struct ConversationOverviewSheetView: View {
                         }
                         .padding(.leading, PocketIonSpacing.rowLeadingInset)
                         .padding(.trailing, PocketIonSpacing.rowTrailingInset)
-                        .frame(minHeight: 52)
+                        .frame(minHeight: PocketIonSpacing.listRowHeightSingle)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -582,9 +582,9 @@ public struct ConversationOverviewSheetView: View {
                 .accessibilityIdentifier("btn-overview-open-diff-review")
             }
             .background(AntigravityTheme.surfaceCard)
-            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
                     .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
             )
         }
@@ -593,7 +593,7 @@ public struct ConversationOverviewSheetView: View {
     // MARK: - 5. Media Section (Boards 103 & 104)
 
     private var mediaSection: some View {
-        PocketIonGroupedCard(cornerRadius: 20) {
+        PocketIonGroupedCard {
             ForEach(Array(mediaArtifacts.enumerated()), id: \.element.id) { index, media in
                 Button {
                     AntigravityHaptics.selection()
@@ -664,7 +664,7 @@ public struct ConversationOverviewSheetView: View {
         VStack(alignment: .leading, spacing: PocketIonSpacing.s6) {
             PocketIonSectionEyebrow(lang.t("Pull requests", "拉取请求"))
 
-            PocketIonGroupedCard(cornerRadius: 20) {
+            PocketIonGroupedCard {
                 ForEach(Array(linkedPullRequests.enumerated()), id: \.element.id) { index, pr in
                     let slot = pullRequestSlot(for: pr.state)
                     let detailLine = pr.checksSummary.isEmpty ? pr.title : "\(pr.title) · \(pr.checksSummary)"

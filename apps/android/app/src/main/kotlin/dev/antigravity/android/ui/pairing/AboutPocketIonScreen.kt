@@ -84,10 +84,9 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.BuildConfig
-import dev.antigravity.android.R
 import dev.antigravity.android.core.ui.components.AntigravityBackButton
-import dev.antigravity.android.core.ui.components.AntigravityBrandIconBadge
 import dev.antigravity.android.core.ui.components.AntigravityThinSpinner
+import dev.antigravity.android.core.ui.components.PocketIonBrandTile
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
 import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
 import dev.antigravity.android.core.ui.components.PocketIonListRow
@@ -116,6 +115,7 @@ import dev.antigravity.shared.model.PocketIonAppMetadata
 import dev.antigravity.shared.model.PocketIonFeatureCatalog
 import dev.antigravity.shared.model.PocketIonLicenseCatalog
 import dev.antigravity.shared.model.TopBarPolicy
+import dev.antigravity.shared.model.UeSpec
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -356,13 +356,7 @@ fun AboutPocketIonScreen(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(spacing.s10),
                             ) {
-                                AntigravityBrandIconBadge(
-                                    iconResId = R.drawable.ic_brand_badge,
-                                    size = spacing.s48 + spacing.s24,
-                                    cornerRadius = radii.lg16,
-                                    surfaceColor = colors.surfaceCard,
-                                    borderColor = colors.cardBorder,
-                                )
+                                PocketIonBrandTile(size = UeSpec.Tile.ABOUT.dp, cornerRadius = radii.lg16)
                                 PocketIonWordmark(
                                     fontSize = style.typography.titleLarge.fontSize,
                                     fontWeight = FontWeight.Bold,
@@ -635,7 +629,7 @@ fun AboutPocketIonScreen(
                     if (result.releaseHighlights.isNotEmpty()) {
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(radii.lg16),
+                            shape = RoundedCornerShape(radii.card),
                             color = colors.surfacePopover,
                         ) {
                             Column(
@@ -748,7 +742,7 @@ fun AboutFeaturesScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = spacing.s12)
                 .padding(top = TopBarPolicy.contentTop().dp, bottom = spacing.s28),
-            verticalArrangement = Arrangement.spacedBy(spacing.s16),
+            verticalArrangement = Arrangement.spacedBy(spacing.sectionGap),
         ) {
             // 1. Current Release Highlights
             PocketIonFeatureCatalog.latestReleases.forEach { release ->
@@ -800,47 +794,48 @@ fun AboutFeaturesScreen(
             }
 
             // 2. Core Capabilities Overview
-            Text(
-                text = tr("Key capabilities", "核心能力"),
-                style = style.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = colors.inkSecondary,
-                modifier = Modifier.padding(horizontal = spacing.s16),
-            )
-
-            PocketIonSegmentedGroup {
-                val capabilities = PocketIonFeatureCatalog.coreCapabilities
-                capabilities.forEachIndexed { index, item ->
-                    val pos = PocketIonSegmentedPosition.forIndex(index, capabilities.size)
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = pocketIonSegmentedShape(pos),
-                        color = colors.surfaceElevated,
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = spacing.s16, vertical = spacing.s14),
-                            horizontalArrangement = Arrangement.spacedBy(spacing.s16),
-                            verticalAlignment = Alignment.Top,
+            Column(verticalArrangement = Arrangement.spacedBy(spacing.s8)) {
+                Text(
+                    text = tr("Key capabilities", "核心能力"),
+                    style = style.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.inkSecondary,
+                    modifier = Modifier.padding(horizontal = spacing.s16),
+                )
+                PocketIonSegmentedGroup {
+                    val capabilities = PocketIonFeatureCatalog.coreCapabilities
+                    capabilities.forEachIndexed { index, item ->
+                        val pos = PocketIonSegmentedPosition.forIndex(index, capabilities.size)
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = pocketIonSegmentedShape(pos),
+                            color = colors.surfaceElevated,
                         ) {
-                            PocketIonLeadingIconBox(
-                                icon = featureIconForKey(item.iconKey),
-                                slot = featureSlotForKey(item.iconKey),
-                            )
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(spacing.s2),
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = spacing.s16, vertical = spacing.s14),
+                                horizontalArrangement = Arrangement.spacedBy(spacing.s16),
+                                verticalAlignment = Alignment.Top,
                             ) {
-                                Text(
-                                    text = item.localizedTitle(lang),
-                                    style = style.typography.rowTitle.copy(fontWeight = FontWeight.Medium),
-                                    color = colors.inkReading,
+                                PocketIonLeadingIconBox(
+                                    icon = featureIconForKey(item.iconKey),
+                                    slot = featureSlotForKey(item.iconKey),
                                 )
-                                Text(
-                                    text = item.localizedDescription(lang),
-                                    style = style.typography.rowSubtitle,
-                                    color = colors.inkSecondary,
-                                )
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(spacing.s2),
+                                ) {
+                                    Text(
+                                        text = item.localizedTitle(lang),
+                                        style = style.typography.rowTitle.copy(fontWeight = FontWeight.Medium),
+                                        color = colors.inkReading,
+                                    )
+                                    Text(
+                                        text = item.localizedDescription(lang),
+                                        style = style.typography.rowSubtitle,
+                                        color = colors.inkSecondary,
+                                    )
+                                }
                             }
                         }
                     }
@@ -936,7 +931,7 @@ fun OpenSourceLicensesScreen(
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = spacing.s12)
                     .padding(top = TopBarPolicy.contentTop().dp, bottom = spacing.s28),
-                verticalArrangement = Arrangement.spacedBy(spacing.s16),
+                verticalArrangement = Arrangement.spacedBy(spacing.sectionGap),
             ) {
                 Text(
                     text = tr(
@@ -1029,7 +1024,7 @@ fun OpenSourceLicensesScreen(
                 ) {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(radii.lg16),
+                        shape = RoundedCornerShape(radii.card),
                         color = colors.surfacePopover,
                     ) {
                         Column(
@@ -1058,7 +1053,7 @@ fun OpenSourceLicensesScreen(
                         )
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(radii.lg16),
+                            shape = RoundedCornerShape(radii.card),
                             color = colors.surfacePopover,
                         ) {
                             Text(
@@ -1078,7 +1073,7 @@ fun OpenSourceLicensesScreen(
                     )
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(radii.lg16),
+                        shape = RoundedCornerShape(radii.card),
                         color = colors.surfacePopover,
                     ) {
                         SelectionContainer {

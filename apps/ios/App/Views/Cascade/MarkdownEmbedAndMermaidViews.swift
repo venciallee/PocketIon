@@ -336,13 +336,17 @@ internal struct EmbedFullScreenModalView: View {
                 store: store
             )
         } else {
-            MarkdownFullScreenFrame(
+            PocketIonDocumentViewerFrame(
                 title: title,
                 subtitle: subtitle,
-                closeIdentifier: "embed-fullscreen-done",
-                shareIdentifier: "embed-fullscreen-share",
-                onShare: resource == nil ? nil : { share() },
-                extra: { if resource != nil { moreMenu } },
+                titleTruncationMode: .middle,
+                closeAccessibilityLabel: lang.t("Close", "关闭"),
+                closeAccessibilityIdentifier: "embed-fullscreen-done",
+                shareAction: resource == nil ? .none : .action { share() },
+                shareAccessibilityLabel: lang.t("Share", "分享"),
+                shareAccessibilityIdentifier: "embed-fullscreen-share",
+                topBarPlacement: .dockedAboveContent,
+                trailingExtra: { if resource != nil { moreMenu } },
                 content: { content }
             )
             .sheet(item: $shared) { file in
@@ -384,12 +388,7 @@ internal struct EmbedFullScreenModalView: View {
                 }
             }
         } label: {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(AntigravityTheme.inkReading)
-                .frame(width: 44, height: 44)
-                .antigravityLiquidGlass(in: Circle(), isInteractive: true)
-                .contentShape(Circle())
+            PocketIonPageBarButtonFace(systemImage: "ellipsis")
         }
         .accessibilityLabel(lang.t("More options", "更多操作"))
     }
@@ -485,11 +484,14 @@ internal struct EmbedFullScreenModalView: View {
                         .padding(.horizontal, 16)
                 }
             } else if MarkdownEmbedKind.detect(from: src) == .markdown {
-                ScrollView {
-                    AntigravityMarkdownView(markdown: text, store: store)
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 24)
-                }
+                AntigravityMarkdownDocumentView(
+                    markdown: text,
+                    variant: .assistant,
+                    store: store,
+                    horizontalPadding: 16,
+                    topInset: 0,
+                    bottomInset: 24
+                )
             } else {
                 source(text, of: resource)
             }
@@ -1180,23 +1182,36 @@ internal enum InlineWebPreviewPrewarmer {
     private static let webViewCount = 2
     private static var hasPrewarmed = false
 
-    static func prewarmIfNeeded(for steps: [CascadeStep], isBusy: @MainActor () -> Bool) async {
-        guard !hasPrewarmed, !steps.isEmpty else { return }
-        let hasWebPreview = await Task.detached(priority: .utility) {
-            steps.contains { $0.plannerResponse?.response.contains("<agent-embed") == true }
+    static func prewarmIfNeeded(for steps: [CascadeStep], isBusy: @escaping @MainActor () -> Bool) async {
+        guard !steps.isEmpty else { return }
+        let (hasWebPreview, hasMermaid) = await Task.detached(priority: .utility) {
+            var web = false
+            var mermaid = false
+            for step in steps {
+                guard let response = step.plannerResponse?.response else { continue }
+                if !web && response.contains("<agent-embed") { web = true }
+                if !mermaid && response.contains("```mermaid") { mermaid = true }
+                if web && mermaid { break }
+            }
+            return (web, mermaid)
         }.value
-        guard hasWebPreview, !hasPrewarmed else { return }
 
-        for _ in 0..<webViewCount {
-            repeat {
-                do {
-                    try await Task.sleep(for: .milliseconds(400))
-                } catch {
-                    return
-                }
-            } while isBusy()
-            hasPrewarmed = true
-            InlineWKWebViewPool.shared.addIdleInlineWebView()
+        if hasWebPreview, !hasPrewarmed {
+            for _ in 0..<webViewCount {
+                repeat {
+                    do {
+                        try await Task.sleep(for: .milliseconds(400))
+                    } catch {
+                        return
+                    }
+                } while isBusy()
+                hasPrewarmed = true
+                InlineWKWebViewPool.shared.addIdleInlineWebView()
+            }
+        }
+
+        if hasMermaid {
+            await MermaidWebViewPrewarmer.prewarmIfNeeded(isBusy: isBusy)
         }
     }
 }
