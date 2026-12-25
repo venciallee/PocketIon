@@ -152,7 +152,7 @@ public struct RemoteControlQRScannerSheet: View {
                                     )
                                     .contentShape(Rectangle())
                             }
-                            .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.92, pressedOpacity: 0.80))
+                            .buttonStyle(AntigravityTactileButtonStyle())
                             .opacity(hasTorch ? 1.0 : 0.42)
                             .disabled(!hasTorch)
                             .accessibilityIdentifier("btn-qr-torch-toggle")
@@ -165,7 +165,7 @@ public struct RemoteControlQRScannerSheet: View {
                         PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
                             QRViewfinderPhotosIconLabel(color: cameraInk)
                         }
-                        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.92, pressedOpacity: 0.80))
+                        .buttonStyle(AntigravityTactileButtonStyle())
                         .accessibilityLabel(lang.t("Choose from Photos", "从相册选择"))
                         .accessibilityIdentifier("btn-qr-choose-photos")
                         .onChange(of: selectedPhotoItem) { _, newItem in

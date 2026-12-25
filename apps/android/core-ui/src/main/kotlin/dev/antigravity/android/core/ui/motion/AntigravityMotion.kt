@@ -648,7 +648,6 @@ object AntigravityMotion {
     // Motion 08 · Board 160: Model Switch
     // -------------------------------------------------------------------------
     object ModelSwitch {
-        const val PRESS_SCALE: Float = 0.98f
         const val PRESS_MS: Int = 90
         const val OLD_CHECK_FADE_MS: Int = 90
         const val CHECK_STROKE_DRAW_MS: Int = 170
@@ -690,7 +689,7 @@ object AntigravityMotion {
 
 /**
  * Adds subtle spring press-scale tactile feedback adapted to the active [AntigravityDesignProfile]
- * and [LocalReducedMotion].
+ * and [LocalReducedMotion]. Only the composer's action button still has it: it goes with that button (UE PRs 02, 06, 07).
  */
 fun Modifier.antigravityTactilePress(
     interactionSource: InteractionSource,

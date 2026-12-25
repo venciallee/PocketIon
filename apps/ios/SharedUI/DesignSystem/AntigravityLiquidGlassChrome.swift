@@ -1,3 +1,4 @@
+import AntigravityData
 import SwiftUI
 
 /// Groups sibling Liquid Glass controls inside iOS 26 `GlassEffectContainer` so optical lensing
@@ -153,7 +154,10 @@ public struct AntigravityGlassSheetCardModifier: ViewModifier {
 
 /// Reusable circular Liquid Glass icon action button (`sidebar.left`, `ellipsis`, `xmark`, `checkmark`, `arrow.clockwise`)
 /// matching Board 002 & iOS 26 HIG floating chrome (`44×44pt` minimum touch target).
+/// While it works (`isLoading`) a ring takes the place of its glyph; `workingLabel` is read aloud.
 public struct AntigravityGlassIconButton: View {
+    @Environment(\.isEnabled) private var isEnabled
+
     public var systemImage: String
     public var diameter: CGFloat
     public var iconSize: CGFloat
@@ -161,9 +165,12 @@ public struct AntigravityGlassIconButton: View {
     public var iconTint: Color
     public var glassTint: Color?
     public var isLoading: Bool
+    public var workingLabel: String?
     public var accessibilityLabel: String
     public var accessibilityIdentifier: String
     public var action: () -> Void
+
+    @State private var showsRing: Bool
 
     public init(
         systemImage: String,
@@ -173,6 +180,7 @@ public struct AntigravityGlassIconButton: View {
         iconTint: Color = AntigravityTheme.inkReading,
         glassTint: Color? = nil,
         isLoading: Bool = false,
+        workingLabel: String? = nil,
         accessibilityLabel: String,
         accessibilityIdentifier: String,
         action: @escaping () -> Void
@@ -184,25 +192,22 @@ public struct AntigravityGlassIconButton: View {
         self.iconTint = iconTint
         self.glassTint = glassTint
         self.isLoading = isLoading
+        self.workingLabel = workingLabel
         self.accessibilityLabel = accessibilityLabel
         self.accessibilityIdentifier = accessibilityIdentifier
         self.action = action
+        self._showsRing = State(initialValue: isLoading)
     }
 
     public var body: some View {
-        Button(action: action) {
-            Group {
-                if isLoading {
-                    AntigravityRunningArcIndicatorView(
-                        isAnimated: true,
-                        size: PocketIonMetrics.Progress.inlineRingSize,
-                        tint: iconTint
-                    )
-                } else {
-                    Image(systemName: systemImage)
-                        .font(.system(size: iconSize, weight: iconWeight))
-                        .foregroundStyle(iconTint)
-                }
+        Button {
+            guard WorkingButton.takesTaps(isEnabled: isEnabled, isWorking: isLoading) else { return }
+            action()
+        } label: {
+            PocketIonWorkingLabel(showsRing: showsRing, tint: iconTint) {
+                Image(systemName: systemImage)
+                    .font(.system(size: iconSize, weight: iconWeight))
+                    .foregroundStyle(iconTint)
             }
             .frame(width: diameter, height: diameter)
             .antigravityLiquidGlass(in: Circle(), isInteractive: true, tint: glassTint)
@@ -213,6 +218,7 @@ public struct AntigravityGlassIconButton: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .pocketIonWorking(isLoading, showsRing: $showsRing, saying: workingLabel, touchShape: Rectangle())
         .accessibilityLabel(accessibilityLabel)
         .accessibilityIdentifier(accessibilityIdentifier)
     }

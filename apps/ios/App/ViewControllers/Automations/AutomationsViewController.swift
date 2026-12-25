@@ -508,22 +508,13 @@ public struct AutomationsViewController: View {
 
     /// Paused is said by its section; the row only offers the way out of it.
     private func resumeButton(accessibilityIdentifier: String, action: @escaping () -> Void) -> some View {
-        Button {
-            AntigravityHaptics.selection()
-            action()
-        } label: {
-            Text(lang.t("Resume", "恢复"))
-                .pocketIonFont(.footnoteSemibold, maxPointSize: 16)
-                .foregroundStyle(AntigravityTheme.inkReading)
-                .lineLimit(1)
-                .padding(.horizontal, PocketIonSpacing.s14)
-                .frame(height: PocketIonMetrics.FilterPill.height)
-                .background(Capsule().fill(AntigravityTheme.surfaceWell))
-                .frame(minHeight: PocketIonMetrics.minTouchTargetPt)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.97, pressedOpacity: 0.86))
-        .accessibilityIdentifier(accessibilityIdentifier)
+        PocketIonCapsuleButton(
+            lang.t("Resume", "恢复"),
+            role: .secondary,
+            size: .compact,
+            accessibilityIdentifier: accessibilityIdentifier,
+            action: action
+        )
     }
 
     // MARK: - 4. Live Backend Automations View (Board 118 + Shipped Cloud / Always-On Parity)
@@ -999,10 +990,11 @@ public struct AutomationsViewController: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
 
             PocketIonCapsuleButton(
-                isBusy ? lang.t("Refreshing…", "正在关联…") : lang.t("Connect", "关联"),
+                lang.t("Connect", "关联"),
                 role: .secondary,
                 size: .compact,
                 isLoading: isBusy,
+                workingLabel: lang.t("Refreshing…", "正在关联…"),
                 accessibilityIdentifier: "btn-cloud-trigger-oauth-connect"
             ) {
                 Task {
@@ -1011,7 +1003,6 @@ public struct AutomationsViewController: View {
                     }
                 }
             }
-            .disabled(isBusy)
         }
         .padding(.horizontal, PocketIonSpacing.s12)
         .padding(.vertical, PocketIonSpacing.s10)
@@ -1046,15 +1037,15 @@ public struct AutomationsViewController: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
 
             PocketIonCapsuleButton(
-                isBusy ? lang.t("Refreshing…", "刷新中…") : lang.t("Refresh", "刷新凭证"),
+                lang.t("Refresh", "刷新凭证"),
                 role: .secondary,
                 size: .compact,
                 isLoading: isBusy,
+                workingLabel: lang.t("Refreshing…", "刷新中…"),
                 accessibilityIdentifier: "btn-cloud-trigger-renew-credentials"
             ) {
                 Task { await store.renewAllCloudTriggerCredentials() }
             }
-            .disabled(isBusy)
         }
         .padding(.horizontal, PocketIonSpacing.s12)
         .padding(.vertical, PocketIonSpacing.s10)

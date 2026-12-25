@@ -16,7 +16,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -92,7 +91,6 @@ import dev.antigravity.android.core.ui.components.pocketIonSegmentedShape
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
-import dev.antigravity.android.core.ui.motion.antigravityTactilePress
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
@@ -429,7 +427,7 @@ fun ModelAndModeSheetScreen(
                                                     }
                                                 }
                                             },
-                                            enabled = !settingsState.isRefreshingModels,
+                                            isLoading = settingsState.isRefreshingModels,
                                             tint = colors.slotIonBlueText,
                                             leadingIcon = Icons.Rounded.Refresh,
                                             modifier = Modifier.testTag("btn-usage-refresh"),
@@ -967,13 +965,11 @@ private fun UnselectedModelSegmentedRow(
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val spacing = style.spacing
-    val interactionSource = remember { MutableInteractionSource() }
     val shape = pocketIonSegmentedShape(position)
     val subtitle = model.subtitle.trim().takeIf { it.isNotEmpty() }
 
     Surface(
         onClick = onClick,
-        interactionSource = interactionSource,
         shape = shape,
         color = colors.surfacePopover,
         border = if (colors.isDark) null else BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
@@ -986,10 +982,6 @@ private fun UnselectedModelSegmentedRow(
                 } else {
                     spacing.androidRowSingleLineHeight
                 },
-            )
-            .antigravityTactilePress(
-                interactionSource = interactionSource,
-                pressedScale = AntigravityMotion.ModelSwitch.PRESS_SCALE,
             )
             .testTag("model-row-${model.modelId}"),
     ) {
@@ -1103,22 +1095,16 @@ private fun QuotaMetricTile(
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val spacing = style.spacing
-    val interactionSource = remember { MutableInteractionSource() }
     val shape = RoundedCornerShape(style.radii.card)
 
     Surface(
         onClick = onClick,
-        interactionSource = interactionSource,
         shape = shape,
         color = colors.surfacePopover,
         border = if (colors.isDark) null else BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
         shadowElevation = 0.dp,
         modifier = modifier
-            .defaultMinSize(minHeight = spacing.s48 + spacing.s16)
-            .antigravityTactilePress(
-                interactionSource = interactionSource,
-                pressedScale = AntigravityMotion.ModelSwitch.PRESS_SCALE,
-            ),
+            .defaultMinSize(minHeight = spacing.s48 + spacing.s16),
     ) {
         Row(
             modifier = Modifier

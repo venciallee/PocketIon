@@ -186,7 +186,7 @@ struct HomeApproveButton: View {
                 }
             }
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 1))
+        .buttonStyle(AntigravityTactileButtonStyle())
         .disabled(phase != nil || !isEnabled)
         .opacity(phase != nil || isEnabled ? 1 : 0.42)
         .accessibilityIdentifier(accessibilityIdentifier)
@@ -225,7 +225,7 @@ struct HomeMarkReadButton: View {
                     .stroked(side: 16, weight: 2.6)
             }
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 1))
+        .buttonStyle(AntigravityTactileButtonStyle())
         .disabled(isRead)
         .accessibilityIdentifier(accessibilityIdentifier)
         .homeListButtonOutset(isWide: false)
@@ -456,7 +456,7 @@ struct HomeNeedsYouRow: View {
                 .frame(minHeight: HomeListMetrics.rowHeight)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.84))
+            .buttonStyle(.row)
             .accessibilityIdentifier(openIdentifier)
 
             switch trailing {
@@ -477,7 +477,7 @@ struct HomeNeedsYouRow: View {
                         .frame(minHeight: PocketIonMetrics.minTouchTargetPt)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.95, pressedOpacity: 0.86))
+                .buttonStyle(AntigravityTactileButtonStyle())
                 .padding(.leading, PocketIonSpacing.s8)
                 .accessibilityIdentifier("btn-check-approval-\(cascadeId)")
             case .checking:
@@ -485,27 +485,16 @@ struct HomeNeedsYouRow: View {
                     .padding(.leading, HomeListMetrics.chevronGap)
                     .accessibilityIdentifier("home-check-approval-spinner-\(cascadeId)")
             case .retry:
-                Button {
-                    AntigravityHaptics.selection()
-                    onRetry()
-                } label: {
-                    HStack(spacing: PocketIonSpacing.s4) {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 12, weight: .semibold))
-                        Text(language.t("Retry", "重试"))
-                            .pocketIonFont(.footnoteSemibold, maxPointSize: 15)
-                            .fixedSize()
-                    }
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                    .padding(.horizontal, PocketIonSpacing.s12)
-                    .frame(height: 30)
-                    .antigravityFlatLiquidGlass(in: Capsule(), isInteractive: true)
-                    .frame(minHeight: PocketIonMetrics.minTouchTargetPt)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.95, pressedOpacity: 0.86))
+                PocketIonCapsuleButton(
+                    language.t("Retry", "重试"),
+                    systemImage: "arrow.clockwise",
+                    role: .secondary,
+                    size: .compact,
+                    accessibilityIdentifier: "btn-retry-approval-\(cascadeId)",
+                    action: onRetry
+                )
+                .fixedSize(horizontal: true, vertical: false)
                 .padding(.leading, PocketIonSpacing.s8)
-                .accessibilityIdentifier("btn-retry-approval-\(cascadeId)")
             }
         }
         .padding(.trailing, HomeListMetrics.edge)

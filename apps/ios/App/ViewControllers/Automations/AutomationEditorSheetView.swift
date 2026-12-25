@@ -100,18 +100,18 @@ struct AutomationEditorSheetView: View {
             },
             trailing: {
                 PocketIonSheetNestedPillButton(
-                    isSubmitting
-                        ? lang.t("Saving…", "保存中…")
-                        : lang.t("Create", "创建"),
-                    foregroundColor: canSubmit ? AntigravityTheme.monochromeCTAForeground : AntigravityTheme.inkMuted,
-                    isProminent: canSubmit,
+                    lang.t("Create", "创建"),
+                    foregroundColor: hasValidPrompt ? AntigravityTheme.monochromeCTAForeground : AntigravityTheme.inkMuted,
+                    isProminent: hasValidPrompt,
                     horizontalPadding: PocketIonSpacing.s16,
                     height: 40,
+                    isLoading: isSubmitting,
+                    workingLabel: lang.t("Saving…", "保存中…"),
                     accessibilityIdentifier: "btn-automation-editor-submit"
                 ) {
                     Task { await submit() }
                 }
-                .disabled(!canSubmit)
+                .disabled(!hasValidPrompt)
             },
             content: {
                 if let err = submitError, !err.isEmpty {

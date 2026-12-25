@@ -35,6 +35,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -47,11 +48,13 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -61,6 +64,7 @@ import dev.antigravity.android.core.ui.motion.antigravityTactilePress
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.shared.model.WorkingButton
 
 /**
  * Standardized Android Material 3 Expressive button sizes (`v2-ds-standard`: S 40 / M 56 + 48dp regular).
@@ -78,6 +82,9 @@ enum class PocketIonButtonSize {
     SMALL_40,
 }
 
+/** From this text size on a label may take a second line, and the button grows with it. */
+private const val LARGE_TEXT_FONT_SCALE = 1.3f
+
 /**
  * Primary monochrome capsule CTA (`monochromeCtaBackground` / `monochromeCtaForeground` — Porcelain White
  * on Dark, Obsidian Ink on Light, 18:1 contrast, Board 002 + `v2-ds-standard`).
@@ -90,6 +97,8 @@ fun PocketIonPrimaryButton(
     size: PocketIonButtonSize = PocketIonButtonSize.REGULAR_48,
     enabled: Boolean = true,
     isLoading: Boolean = false,
+    /** Read aloud while it works. Null: "Working". */
+    workingLabel: String? = null,
     leadingIcon: ImageVector? = null,
     contentDescription: String? = null,
     /** The room beside the label when a board asks for more than [size] gives. */
@@ -100,13 +109,15 @@ fun PocketIonPrimaryButton(
     PocketIonCapsuleButtonCore(
         text = text,
         onClick = onClick,
-        containerColor = if (enabled) colors.monochromeCtaBackground else colors.surfaceWell,
-        contentColor = if (enabled) colors.monochromeCtaForeground else colors.inkMuted,
+        containerColor = colors.monochromeCtaBackground,
+        contentColor = colors.monochromeCtaForeground,
+        disabledContainerColor = colors.surfaceWell,
         borderColor = Color.Transparent,
         modifier = modifier,
         size = size,
-        enabled = enabled && !isLoading,
+        enabled = enabled,
         isLoading = isLoading,
+        workingLabel = workingLabel,
         leadingIcon = leadingIcon,
         contentDescription = contentDescription,
         horizontalPadding = horizontalPadding,
@@ -124,6 +135,8 @@ fun PocketIonSecondaryButton(
     size: PocketIonButtonSize = PocketIonButtonSize.REGULAR_48,
     enabled: Boolean = true,
     isLoading: Boolean = false,
+    /** Read aloud while it works. Null: "Working". */
+    workingLabel: String? = null,
     leadingIcon: ImageVector? = null,
     contentDescription: String? = null,
     containerColor: Color = LocalPocketIonStyle.current.colors.tonalButtonBackground,
@@ -136,12 +149,13 @@ fun PocketIonSecondaryButton(
         text = text,
         onClick = onClick,
         containerColor = containerColor,
-        contentColor = if (enabled) colors.tonalButtonForeground else colors.inkMuted,
+        contentColor = colors.tonalButtonForeground,
         borderColor = Color.Transparent,
         modifier = modifier,
         size = size,
-        enabled = enabled && !isLoading,
+        enabled = enabled,
         isLoading = isLoading,
+        workingLabel = workingLabel,
         leadingIcon = leadingIcon,
         contentDescription = contentDescription,
         horizontalPadding = horizontalPadding,
@@ -161,6 +175,8 @@ fun PocketIonDestructiveButton(
     textOnly: Boolean = false,
     enabled: Boolean = true,
     isLoading: Boolean = false,
+    /** Read aloud while it works. Null: "Working". */
+    workingLabel: String? = null,
     leadingIcon: ImageVector? = null,
     contentDescription: String? = null,
 ) {
@@ -170,12 +186,13 @@ fun PocketIonDestructiveButton(
         text = text,
         onClick = onClick,
         containerColor = if (textOnly) Color.Transparent else colors.destructiveSurface,
-        contentColor = if (enabled) colors.destructiveForeground else colors.inkMuted,
+        contentColor = colors.destructiveForeground,
         borderColor = Color.Transparent,
         modifier = modifier,
         size = size,
-        enabled = enabled && !isLoading,
+        enabled = enabled,
         isLoading = isLoading,
+        workingLabel = workingLabel,
         leadingIcon = leadingIcon,
         contentDescription = contentDescription,
     )
@@ -192,20 +209,23 @@ fun PocketIonTextActionButton(
     size: PocketIonButtonSize = PocketIonButtonSize.SMALL_40,
     enabled: Boolean = true,
     tint: Color = LocalPocketIonStyle.current.colors.inkReading,
+    isLoading: Boolean = false,
+    /** Read aloud while it works. Null: "Working". */
+    workingLabel: String? = null,
     leadingIcon: ImageVector? = null,
     contentDescription: String? = null,
 ) {
-    val style = LocalPocketIonStyle.current
     PocketIonCapsuleButtonCore(
         text = text,
         onClick = onClick,
         containerColor = Color.Transparent,
-        contentColor = if (enabled) tint else style.colors.inkMuted,
+        contentColor = tint,
         borderColor = Color.Transparent,
         modifier = modifier,
         size = size,
         enabled = enabled,
-        isLoading = false,
+        isLoading = isLoading,
+        workingLabel = workingLabel,
         leadingIcon = leadingIcon,
         contentDescription = contentDescription,
     )
@@ -222,15 +242,21 @@ private fun PocketIonCapsuleButtonCore(
     size: PocketIonButtonSize,
     enabled: Boolean,
     isLoading: Boolean,
+    workingLabel: String?,
     leadingIcon: ImageVector?,
     contentDescription: String?,
     horizontalPadding: Dp? = null,
+    disabledContainerColor: Color = containerColor,
 ) {
     val style = LocalPocketIonStyle.current
     val metrics = style.metrics
     val spacing = style.spacing
     val radii = style.radii
-    val interactionSource = remember { MutableInteractionSource() }
+    val showsRing = rememberWorkingRing(isLoading)
+    // A caller turns the button off while it works. That alone doesn't grey it out.
+    val looksDisabled = WorkingButton.looksDisabled(enabled, isLoading || showsRing)
+    val inkColor = if (looksDisabled) style.colors.inkMuted else contentColor
+    val allowsTwoLines = LocalDensity.current.fontScale >= LARGE_TEXT_FONT_SCALE
 
     val visualHeight = when (size) {
         PocketIonButtonSize.MEDIUM_56 -> metrics.buttonMediumHeight
@@ -260,11 +286,10 @@ private fun PocketIonCapsuleButtonCore(
 
     Surface(
         onClick = onClick,
-        enabled = enabled,
-        interactionSource = interactionSource,
+        enabled = WorkingButton.takesTaps(enabled, isLoading),
         modifier = modifier
             .defaultMinSize(minHeight = visualHeight)
-            .antigravityTactilePress(interactionSource = interactionSource)
+            .pocketIonWorking(isLoading, workingLabel)
             .then(
                 if (contentDescription != null) {
                     Modifier.semantics { this.contentDescription = contentDescription }
@@ -273,39 +298,36 @@ private fun PocketIonCapsuleButtonCore(
                 },
             ),
         shape = RoundedCornerShape(cornerRadius),
-        color = containerColor,
-        contentColor = contentColor,
+        color = if (looksDisabled) disabledContainerColor else containerColor,
+        contentColor = inkColor,
         border = if (borderColor.alpha > 0f) BorderStroke(metrics.dividerThickness, borderColor) else null,
     ) {
-        Row(
-            modifier = Modifier
-                .defaultMinSize(minHeight = visualHeight)
-                .padding(horizontal = sidePadding),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(spacing.s8, Alignment.CenterHorizontally),
-        ) {
-            if (isLoading) {
-                AntigravityThinSpinner(
-                    size = style.metrics.progressRingInlineSize,
-                    strokeWidth = style.metrics.progressRingStrokeWidth,
-                    tint = contentColor,
-                )
-            } else if (leadingIcon != null) {
-                Icon(
-                    imageVector = leadingIcon,
-                    contentDescription = null,
-                    tint = contentColor,
-                    modifier = Modifier.size(iconSize),
+        PocketIonWorkingContent(showsRing = showsRing, color = inkColor) { contentModifier ->
+            Row(
+                modifier = contentModifier
+                    .defaultMinSize(minHeight = visualHeight)
+                    .padding(horizontal = sidePadding, vertical = if (allowsTwoLines) spacing.s8 else 0.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(spacing.s8, Alignment.CenterHorizontally),
+            ) {
+                if (leadingIcon != null) {
+                    Icon(
+                        imageVector = leadingIcon,
+                        contentDescription = null,
+                        tint = inkColor,
+                        modifier = Modifier.size(iconSize),
+                    )
+                }
+                Text(
+                    text = text,
+                    style = textStyle,
+                    color = inkColor,
+                    textAlign = TextAlign.Center,
+                    maxLines = if (allowsTwoLines) 2 else 1,
+                    softWrap = allowsTwoLines,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
-            Text(
-                text = text,
-                style = textStyle,
-                color = contentColor,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-            )
         }
     }
 }
@@ -326,6 +348,8 @@ fun PocketIonApprovalActionBar(
     enabled: Boolean = true,
     isAllowLoading: Boolean = false,
     allowContentDescription: String? = null,
+    /** Read aloud with Allow while the answer is on its way. Null: "Working". */
+    workingLabel: String? = null,
 ) {
     val style = LocalPocketIonStyle.current
     Row(
@@ -346,6 +370,7 @@ fun PocketIonApprovalActionBar(
             size = PocketIonButtonSize.MEDIUM_56,
             enabled = enabled,
             isLoading = isAllowLoading,
+            workingLabel = workingLabel,
             leadingIcon = allowIcon,
             contentDescription = allowContentDescription,
             modifier = Modifier.weight(1f),
@@ -439,7 +464,6 @@ fun PocketIonFilterPill(
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val metrics = style.metrics
-    val interactionSource = remember { MutableInteractionSource() }
 
     val bgColor by animateColorAsState(
         targetValue = if (selected) colors.monochromeCtaBackground else colors.surfaceWell,
@@ -455,10 +479,8 @@ fun PocketIonFilterPill(
 
     Surface(
         onClick = onClick,
-        interactionSource = interactionSource,
         modifier = modifier
-            .defaultMinSize(minHeight = metrics.filterPillHeight)
-            .antigravityTactilePress(interactionSource = interactionSource),
+            .defaultMinSize(minHeight = metrics.filterPillHeight),
         shape = RoundedCornerShape(style.radii.filterPill),
         color = bgColor,
     ) {
@@ -496,14 +518,11 @@ fun PocketIonOutlinedChip(
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val spacing = style.spacing
-    val interactionSource = remember { MutableInteractionSource() }
 
     Surface(
         onClick = onClick,
-        interactionSource = interactionSource,
         modifier = modifier
             .defaultMinSize(minHeight = style.metrics.filterPillHeight)
-            .antigravityTactilePress(interactionSource = interactionSource)
             .then(
                 if (contentDescription != null) {
                     Modifier.semantics { this.contentDescription = contentDescription }
@@ -572,7 +591,6 @@ fun PocketIonFloatingGlassPill(
     val style = LocalPocketIonStyle.current
     val glass = style.glass
     val shape = RoundedCornerShape(style.radii.capsule)
-    val interactionSource = remember { MutableInteractionSource() }
 
     val bgBrush = Brush.verticalGradient(
         colors = listOf(glass.controlTopFill, glass.controlBottomFill),
@@ -589,10 +607,9 @@ fun PocketIonFloatingGlassPill(
             .border(style.metrics.glassBorderWidth, glass.controlBorder, shape)
             .padding(0.5.dp)
             .border(0.5.dp, specularBrush, shape)
-            .antigravityTactilePress(interactionSource = interactionSource)
             .clickable(
-                interactionSource = interactionSource,
-                indication = null,
+                interactionSource = null,
+                indication = ripple(),
                 role = Role.Button,
                 onClick = onClick,
             )

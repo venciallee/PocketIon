@@ -921,7 +921,7 @@ public struct AddContextSheetView: View {
                 }
             }
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.85))
+        .buttonStyle(.row)
         .accessibilityValue(isAdded ? lang.t("Added", "已添加") : "")
         .accessibilityIdentifier(testId)
     }
@@ -1225,7 +1225,7 @@ public struct AddContextSheetView: View {
                 minHeight: PocketIonSpacing.listRowHeightSingle
             )
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.85))
+        .buttonStyle(.row)
         .accessibilityIdentifier("ctx-dir-\(item.path)")
     }
 
@@ -1540,7 +1540,7 @@ public struct AddContextSheetView: View {
                                     )
                             )
                         }
-                        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.96))
+                        .buttonStyle(.row)
                         .accessibilityIdentifier(tile.testId)
                     }
                 }
@@ -1592,19 +1592,12 @@ public struct AddContextSheetView: View {
 
                     Spacer()
 
-                    Button {
-                        AntigravityHaptics.lightImpact()
+                    PocketIonCapsuleButton(
+                        lang.t("Add to message", "添加到消息"),
+                        accessibilityIdentifier: "btn-add-to-message"
+                    ) {
                         commitVerificationSelection()
-                    } label: {
-                        Text(lang.t("Add to message", "添加到消息"))
-                            .font(.system(size: 15.5, weight: .bold))
-                            .foregroundStyle(AntigravityTheme.inkOnPrimaryCTA)
-                            .padding(.horizontal, 24)
-                            .frame(minHeight: 46)
-                            .background(AntigravityTheme.accentPeriwinkle, in: Capsule())
                     }
-                    .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.96))
-                    .accessibilityIdentifier("btn-add-to-message")
                 }
                 .padding(.horizontal, 18)
                 .padding(.vertical, 12)
@@ -1754,7 +1747,7 @@ private struct AddContextConversationConfigCard: View {
                         minHeight: PocketIonSpacing.streamCardMinHeight
                     )
                 }
-                .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.85))
+                .buttonStyle(.row)
                 .accessibilityIdentifier(PocketIonAccessibilityID.AddContext.permission)
             }
         }

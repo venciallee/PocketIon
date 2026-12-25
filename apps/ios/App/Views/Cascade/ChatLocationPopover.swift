@@ -109,7 +109,7 @@ struct ChatLocationPopover: View {
                     .foregroundStyle(PocketIonAccentSlot.coral.textColor)
             }
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.84))
+        .buttonStyle(.row)
         .accessibilityIdentifier("btn-host-popover-reconnect")
     }
 
@@ -141,7 +141,7 @@ struct ChatLocationPopover: View {
                     .frame(width: Self.iconSlot, height: Self.iconSlot)
             }
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.84))
+        .buttonStyle(.row)
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isButton)
         .accessibilityLabel("\(name), \(shown)")

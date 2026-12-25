@@ -1,0 +1,559 @@
+package dev.antigravity.android
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.drawable.RippleDrawable
+import android.view.View
+import android.view.ViewGroup
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHeightIsEqualTo
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.assertTouchHeightIsEqualTo
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.isToggleable
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.DpRect
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
+import androidx.compose.ui.unit.width
+import androidx.core.view.children
+import dev.antigravity.android.core.ui.components.PocketIonButtonSize
+import dev.antigravity.android.core.ui.components.PocketIonDestructiveButton
+import dev.antigravity.android.core.ui.components.PocketIonDrawnSizeLayout
+import dev.antigravity.android.core.ui.components.PocketIonListRow
+import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
+import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
+import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
+import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
+import dev.antigravity.android.core.ui.components.WORKING_RING_TEST_TAG
+import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
+import dev.antigravity.android.core.ui.theme.AntigravityTheme
+import dev.antigravity.android.ui.ApprovalCheckButton
+import dev.antigravity.android.ui.chat.DockedAgentQuestionPanel
+import dev.antigravity.android.ui.chat.GenericFallbackInteractionCard
+import dev.antigravity.android.ui.chat.InChatAutomationCard
+import dev.antigravity.shared.domain.ApprovalCheckProgress
+import dev.antigravity.shared.model.AppLanguage
+import dev.antigravity.shared.model.AskQuestionInteractionSpec
+import dev.antigravity.shared.model.AutomationItem
+import dev.antigravity.shared.model.AutomationSectionKind
+import dev.antigravity.shared.model.CascadeStep
+import dev.antigravity.shared.model.CortexStepStatus
+import dev.antigravity.shared.model.CortexStepType
+import dev.antigravity.shared.model.PermissionInteractionSpec
+import dev.antigravity.shared.model.RequestedInteraction
+import dev.antigravity.shared.model.UeSpec
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+private const val BUTTON = "the-button"
+private const val FRAME = 16L
+
+/** One press and one set of buttons: what they do while they work, and what a finger on a row shows. */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w412dp-h915dp-xhdpi")
+class PartsButtonsTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private enum class Kind { PRIMARY, SECONDARY, DESTRUCTIVE, TEXT }
+
+    private var isWorking by mutableStateOf(false)
+    private var taps = 0
+    private val ring get() = composeRule.onNodeWithTag(WORKING_RING_TEST_TAG, useUnmergedTree = true)
+    private val button get() = composeRule.onNodeWithTag(BUTTON)
+
+    @Composable
+    private fun AnyButton(
+        kind: Kind,
+        size: PocketIonButtonSize = PocketIonButtonSize.REGULAR_48,
+        text: String = "Save",
+        isLoading: Boolean = isWorking,
+        isEnabled: Boolean = true,
+        workingLabel: String? = null,
+        modifier: Modifier = Modifier.testTag(BUTTON),
+    ) {
+        val icon = Icons.Rounded.Refresh
+        val onClick: () -> Unit = { taps += 1 }
+        when (kind) {
+            Kind.PRIMARY -> PocketIonPrimaryButton(text, onClick, modifier, size, isEnabled, isLoading, workingLabel, icon)
+            Kind.SECONDARY -> PocketIonSecondaryButton(text, onClick, modifier, size, isEnabled, isLoading, workingLabel, icon)
+            Kind.DESTRUCTIVE ->
+                PocketIonDestructiveButton(text, onClick, modifier, size, false, isEnabled, isLoading, workingLabel, icon)
+            Kind.TEXT -> PocketIonTextActionButton(
+                text, onClick, modifier, size, isEnabled, isLoading = isLoading, workingLabel = workingLabel, leadingIcon = icon,
+            )
+        }
+    }
+
+    private lateinit var page: View
+
+    private fun show(
+        fontScale: Float = 1f,
+        language: AppLanguage = AppLanguage.ENGLISH,
+        content: @Composable () -> Unit,
+    ) = composeRule.setContent {
+        page = LocalView.current
+        CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+            AntigravityTheme(darkTheme = false, language = language, content = content)
+        }
+    }
+
+    // --- Size ---
+
+    @Test
+    fun everyButtonIsAsBigWorkingAsIdle() = assertSameSizeEverywhere(fontScale = 1f)
+
+    @Test
+    fun everyButtonIsAsBigWorkingAsIdleAtTwiceTheTextSize() = assertSameSizeEverywhere(fontScale = 2f)
+
+    private fun assertSameSizeEverywhere(fontScale: Float) {
+        show(fontScale) {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                forEveryButton { kind, size, name ->
+                    AnyButton(kind, size, isLoading = false, modifier = Modifier.testTag("$name-idle"))
+                    AnyButton(kind, size, isLoading = true, modifier = Modifier.testTag("$name-working"))
+                }
+            }
+        }
+        composeRule.onAllNodesWithTag(WORKING_RING_TEST_TAG, useUnmergedTree = true).fetchSemanticsNodes().let {
+            assertEquals(Kind.entries.size * PocketIonButtonSize.entries.size, it.size)
+        }
+        forEveryButton { _, _, name ->
+            assertSameSize(name, bounds(composeRule.onNodeWithTag("$name-idle")), bounds(composeRule.onNodeWithTag("$name-working")))
+        }
+    }
+
+    private inline fun forEveryButton(action: (Kind, PocketIonButtonSize, String) -> Unit) {
+        for (kind in Kind.entries) for (size in PocketIonButtonSize.entries) action(kind, size, "$kind-$size")
+    }
+
+    private fun bounds(node: SemanticsNodeInteraction): DpRect = node.getUnclippedBoundsInRoot()
+
+    private fun assertSameSize(what: String, before: DpRect, after: DpRect) {
+        assertEquals("$what: width", before.width.value, after.width.value, 0.5f)
+        assertEquals("$what: height", before.height.value, after.height.value, 0.5f)
+    }
+
+    @Test
+    fun theSizeStaysWhenTheRingComes() {
+        show { AnyButton(Kind.PRIMARY, text = "Continue with GitHub") }
+        val idle = bounds(button)
+        workUntilTheRingShows()
+        assertSameSize("Continue with GitHub", idle, bounds(button))
+    }
+
+    @Test
+    fun theHeightsAreTheOnesOfTheStandard() {
+        val height = AntigravityDesignTokens.Metrics
+        show {
+            Column {
+                PocketIonDrawnSizeLayout {
+                    PocketIonButtonSize.entries.forEach {
+                        AnyButton(Kind.PRIMARY, it, modifier = Modifier.testTag("drawn-$it"))
+                    }
+                }
+                AnyButton(Kind.TEXT, PocketIonButtonSize.SMALL_40)
+            }
+        }
+        composeRule.onNodeWithTag("drawn-MEDIUM_56").assertHeightIsEqualTo(height.buttonMediumHeight)
+        composeRule.onNodeWithTag("drawn-REGULAR_48").assertHeightIsEqualTo(height.ctaHeight)
+        composeRule.onNodeWithTag("drawn-SMALL_40").assertHeightIsEqualTo(height.buttonSmallHeight)
+            .assertTouchHeightIsEqualTo(height.minTouchTarget)
+        button.assertTouchHeightIsEqualTo(height.minTouchTarget)
+    }
+
+    @Test
+    fun aLongLabelStaysOnOneLineAtTheUsualTextSize() {
+        show { AnyButton(Kind.PRIMARY, text = LONG_LABEL, modifier = Modifier.width(200.dp).testTag(BUTTON)) }
+        button.assertHeightIsEqualTo(48.dp)
+    }
+
+    @Test
+    fun aLongLabelTakesASecondLineAtTwiceTheTextSize() {
+        show(fontScale = 2f) {
+            Column {
+                AnyButton(Kind.PRIMARY, text = "Save", modifier = Modifier.width(200.dp).testTag("one-line"))
+                AnyButton(Kind.PRIMARY, text = LONG_LABEL, modifier = Modifier.width(200.dp).testTag(BUTTON))
+            }
+        }
+        val oneLine = bounds(composeRule.onNodeWithTag("one-line")).height
+        val twoLines = bounds(button).height
+        assertTrue("$twoLines is not a line more than $oneLine", twoLines > oneLine + 24.dp)
+    }
+
+    // --- Time ---
+
+    @Test
+    fun theRingComesAfterTheWaitAndNotBefore() {
+        showIdleAndStart()
+        advanceBy(UeSpec.Wait.SHOW - 1)
+        ring.assertDoesNotExist()
+        advanceBy(1 + 3 * FRAME)
+        ring.assertExists()
+    }
+
+    @Test
+    fun quickWorkShowsNoRing() {
+        showIdleAndStart()
+        advanceBy(250)
+        nowWorking(false)
+        repeat(60) {
+            composeRule.mainClock.advanceTimeByFrame()
+            ring.assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun aRingThatShowsStaysLongEnoughToBeSeen() {
+        showIdleAndStart()
+        while (!hasRing()) composeRule.mainClock.advanceTimeByFrame()
+        val came = composeRule.mainClock.currentTime
+        advanceBy(100)
+        nowWorking(false)
+        advanceBy(came + UeSpec.Wait.HOLD - 1 - composeRule.mainClock.currentTime)
+        ring.assertExists()
+        advanceBy(1 + 3 * FRAME)
+        ring.assertDoesNotExist()
+    }
+
+    @Test
+    fun aButtonThatAppearsWorkingHasItsRingAtOnce() {
+        composeRule.mainClock.autoAdvance = false
+        isWorking = true
+        show { AnyButton(Kind.PRIMARY) }
+        ring.assertExists()
+    }
+
+    private fun showIdleAndStart() {
+        composeRule.mainClock.autoAdvance = false
+        show { AnyButton(Kind.PRIMARY) }
+        composeRule.mainClock.advanceTimeByFrame()
+        nowWorking(true)
+    }
+
+    /** With a clock that stands still, only an idle main thread hands the change to the page, and a frame draws it. */
+    private fun nowWorking(value: Boolean) {
+        isWorking = value
+        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeByFrame()
+    }
+
+    private fun workUntilTheRingShows() {
+        isWorking = true
+        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeBy(UeSpec.Wait.SHOW + 3 * FRAME)
+        assertTrue(hasRing())
+    }
+
+    private fun advanceBy(milliseconds: Long) =
+        composeRule.mainClock.advanceTimeBy(milliseconds, ignoreFrameDuration = true)
+
+    private fun hasRing(): Boolean =
+        composeRule.onAllNodesWithTag(WORKING_RING_TEST_TAG, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+
+    // --- Taps ---
+
+    @Test
+    fun aTapWhileItWorksDoesNothingAndDoesNotReachTheRowBehind() {
+        var rowTaps = 0
+        isWorking = true
+        show {
+            Box(Modifier.fillMaxWidth().height(120.dp).clickable { rowTaps += 1 }.testTag("row")) { AnyButton(Kind.PRIMARY) }
+        }
+        button.assertIsNotEnabled().performClick()
+        assertEquals(0, taps)
+        assertEquals(0, rowTaps)
+
+        isWorking = false
+        composeRule.waitForIdle()
+        button.assertIsEnabled().performClick()
+        assertEquals(1, taps)
+        assertEquals(0, rowTaps)
+    }
+
+    @Test
+    fun aListStillScrollsWhenTheFingerStartsOnAWorkingButton() {
+        val scroll = ScrollState(0)
+        isWorking = true
+        show {
+            Column(Modifier.height(200.dp).verticalScroll(scroll)) {
+                AnyButton(Kind.PRIMARY, PocketIonButtonSize.MEDIUM_56, modifier = Modifier.height(190.dp).testTag(BUTTON))
+                Box(Modifier.height(900.dp))
+            }
+        }
+        button.performTouchInput { swipeUp() }
+        composeRule.waitForIdle()
+        assertTrue(scroll.value > 0)
+    }
+
+    // --- TalkBack ---
+
+    private fun stateIs(text: String?) = SemanticsMatcher("state is $text") {
+        it.config.getOrElseNullable(SemanticsProperties.StateDescription) { null } == text
+    }
+
+    @Test
+    fun itKeepsItsNameAndSaysThatItWorks() {
+        show {
+            Column {
+                AnyButton(Kind.PRIMARY)
+                AnyButton(Kind.SECONDARY, isLoading = true, workingLabel = "Refreshing…", modifier = Modifier.testTag("own-words"))
+            }
+        }
+        button.assert(stateIs(null)).assertTextEquals("Save")
+        workUntilTheRingShows()
+        button.assert(stateIs("Working")).assertTextEquals("Save")
+        composeRule.onNodeWithTag("own-words").assert(stateIs("Refreshing…")).assertTextEquals("Save")
+    }
+
+    @Test
+    fun itSaysInChineseThatItWorks() {
+        isWorking = true
+        show(language = AppLanguage.ZH_HANS) { AnyButton(Kind.PRIMARY, text = "保存") }
+        button.assert(stateIs("正在处理")).assertTextEquals("保存")
+    }
+
+    // --- Colours ---
+
+    @Test
+    fun aWorkingButtonKeepsItsColourAlsoWhenThePageTurnsItOff() {
+        show {
+            Column {
+                AnyButton(Kind.PRIMARY, isLoading = false, modifier = Modifier.testTag("idle"))
+                AnyButton(Kind.PRIMARY, isLoading = true, isEnabled = false, modifier = Modifier.testTag("working"))
+                AnyButton(Kind.PRIMARY, isLoading = false, isEnabled = false, modifier = Modifier.testTag("off"))
+            }
+        }
+        val idle = fillOf("idle")
+        assertEquals(idle, fillOf("working"))
+        assertNotEquals(idle, fillOf("off"))
+    }
+
+    /** The colour between the left edge and the words. */
+    private fun fillOf(tag: String): Int {
+        val place = composeRule.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
+        return picture().getPixel((place.left + place.height / 4).toInt(), place.center.y.toInt())
+    }
+
+    private fun picture(): Bitmap = composeRule.runOnIdle {
+        Bitmap.createBitmap(page.width, page.height, Bitmap.Config.ARGB_8888).also { page.draw(Canvas(it)) }
+    }
+
+    // --- The press ---
+
+    @Test
+    fun aPressedRowShowsTheRippleAndDoesNotShrink() {
+        show {
+            PocketIonListRow(
+                title = "Appearance",
+                onClick = {},
+                segmentPosition = PocketIonSegmentedPosition.SINGLE,
+                modifier = Modifier.testTag("row"),
+            )
+        }
+        val row = composeRule.onNodeWithTag("row")
+        val title = composeRule.onNodeWithText("Appearance", useUnmergedTree = true)
+        val idleBounds = bounds(title)
+        assertEquals(0, pressedRipples())
+
+        composeRule.mainClock.autoAdvance = false
+        row.performTouchInput { down(center) }
+        advanceBy(600)
+
+        assertEquals(idleBounds, bounds(title))
+        assertEquals("nothing answers the finger", 1, pressedRipples())
+        row.performTouchInput { up() }
+        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeByFrame()
+        assertEquals(0, pressedRipples())
+    }
+
+    /** The system draws its ripple only on the phone's own canvas, so a picture can't show it here. Its state can. */
+    private fun pressedRipples(): Int = composeRule.runOnIdle {
+        page.rootView.withDescendants().count { view ->
+            (view.background as? RippleDrawable)?.state?.contains(android.R.attr.state_pressed) == true
+        }
+    }
+
+    private fun View.withDescendants(): Sequence<View> =
+        sequenceOf(this) + ((this as? ViewGroup)?.children.orEmpty()).flatMap { it.withDescendants() }
+
+    // --- Where the app uses them ---
+
+    private fun waitingStep(requested: RequestedInteraction) = CascadeStep(
+        cascadeId = "demo-chat",
+        stepIndex = 7,
+        type = CortexStepType.GENERIC,
+        status = CortexStepStatus.WAITING,
+        requestedInteraction = requested,
+    )
+
+    @Test
+    fun allowKeepsItsNameAndItsSizeWhileTheAnswerIsOnItsWay() {
+        val requested = RequestedInteraction(
+            kind = RequestedInteraction.MemberKind.PERMISSION,
+            permission = PermissionInteractionSpec(action = "command", target = "echo hello"),
+            rawMemberKey = "permission",
+        )
+        var answers = 0
+        show {
+            GenericFallbackInteractionCard(
+                step = waitingStep(requested),
+                requested = requested,
+                isSubmitting = isWorking,
+                onResolve = { answers += 1 },
+            )
+        }
+        val allow = composeRule.onNodeWithTag("btn-generic-gate-allow-7")
+        val idle = bounds(allow)
+        workUntilTheRingShows()
+        allow.assertIsNotEnabled().assert(stateIs("Allowing…")).assertTextEquals("Allow").performClick()
+        composeRule.onNodeWithTag("btn-generic-gate-deny-7").assertIsNotEnabled()
+        composeRule.onNodeWithText("Allowing…").assertDoesNotExist()
+        assertSameSize("Allow", idle, bounds(allow))
+        assertEquals(0, answers)
+    }
+
+    @Test
+    fun submittingAnAnswerPutsTheRingInItsButton() {
+        val requested = RequestedInteraction(
+            kind = RequestedInteraction.MemberKind.ASK_QUESTION,
+            askQuestion = AskQuestionInteractionSpec(question = "Which colour?", options = listOf("Blue (recommended)", "Gold")),
+            rawMemberKey = "askQuestion",
+        )
+        show {
+            DockedAgentQuestionPanel(
+                step = waitingStep(requested),
+                requested = requested,
+                onSubmit = {},
+                isSubmitting = isWorking,
+            )
+        }
+        val submit = composeRule.onNodeWithTag("q-btn-next")
+        val idle = bounds(submit)
+        workUntilTheRingShows()
+        submit.assertIsNotEnabled().assert(stateIs("Working")).assertTextEquals("Submit")
+        assertSameSize("Submit", idle, bounds(submit))
+    }
+
+    @Test
+    fun theApprovalCheckKeepsItsWordsBesideTheRing() {
+        var progress by mutableStateOf<ApprovalCheckProgress?>(null)
+        var checks = 0
+        show {
+            ApprovalCheckButton(
+                connectionLostText = null,
+                progress = progress,
+                lang = AppLanguage.ENGLISH,
+                onCheck = { checks += 1 },
+            )
+        }
+        val line = composeRule.onNodeWithTag("btn-chat-check-approval")
+        line.assertHeightIsEqualTo(48.dp).assertTextEquals("Approval unconfirmed · Check status").performClick()
+        assertEquals(1, checks)
+
+        progress = ApprovalCheckProgress(isChecking = true)
+        composeRule.waitForIdle()
+        line.assertHeightIsEqualTo(48.dp).assertIsNotEnabled().assertTextEquals("Checking approval…").performClick()
+        assertEquals(1, checks)
+    }
+
+    private fun automation(section: AutomationSectionKind, isRunning: Boolean = false, error: String? = null) = AutomationItem(
+        id = "$section-$isRunning-$error",
+        title = "Nightly check",
+        projectSlug = "acme/pocketion",
+        scheduleSummary = "Every day",
+        section = section,
+        nextRunText = "",
+        lastRunText = "",
+        isRunningNow = isRunning,
+        lastError = error,
+    )
+
+    @Test
+    fun theButtonsOfAnAutomationFitOnASmallPhone() = assertAutomationButtonsFit(AppLanguage.ENGLISH, 1f)
+
+    @Test
+    fun theButtonsOfAnAutomationFitOnASmallPhoneInChinese() = assertAutomationButtonsFit(AppLanguage.ZH_HANS, 1f)
+
+    @Test
+    fun theButtonsOfAnAutomationFitOnASmallPhoneAtTwiceTheTextSize() = assertAutomationButtonsFit(AppLanguage.ENGLISH, 2f)
+
+    private fun assertAutomationButtonsFit(language: AppLanguage, fontScale: Float) {
+        val items = listOf(
+            automation(AutomationSectionKind.PAUSED) to listOf("Turn on" to "开启", "Edit" to "编辑"),
+            automation(AutomationSectionKind.SCHEDULED) to listOf("Run now" to "立即运行"),
+            automation(AutomationSectionKind.SCHEDULED, isRunning = true) to listOf("Open run" to "查看运行", "Cancel" to "取消"),
+            automation(AutomationSectionKind.SCHEDULED, error = "Stopped") to listOf("Retry" to "重试", "Edit" to "编辑"),
+        )
+        var shown by mutableStateOf(items.first().first)
+        show(fontScale, language) {
+            Box(Modifier.width(328.dp)) {
+                InChatAutomationCard(shown, "Studio Mac", language, {}, {}, {}, {}, {}, {})
+            }
+        }
+        for ((item, labels) in items) {
+            shown = item
+            composeRule.waitForIdle()
+            var end = 0.dp
+            for ((english, chinese) in labels) {
+                val label = if (language == AppLanguage.ENGLISH) english else chinese
+                val place = bounds(composeRule.onNodeWithText(label))
+                assertTrue("$label starts at ${place.left}, before the one beside it ends at $end", place.left >= end)
+                assertTrue("$label ends at ${place.right}", place.right <= 314.dp)
+                assertTrue("$label is ${place.height} high", place.height >= 40.dp)
+                end = place.right
+            }
+            if (item.isEnabled && !item.isRunningNow && item.lastError == null) {
+                val switch = bounds(composeRule.onNode(isToggleable()))
+                assertTrue("The switch is at ${switch.left}..${switch.right}", switch.left >= end && switch.right <= 314.dp)
+            }
+        }
+    }
+
+    private companion object {
+        const val LONG_LABEL = "Continue with GitHub"
+    }
+}

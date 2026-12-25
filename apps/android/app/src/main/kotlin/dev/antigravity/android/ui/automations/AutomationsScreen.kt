@@ -759,10 +759,10 @@ private fun CloudTriggerOAuthConsentBanner(
                 modifier = Modifier.weight(1f),
             )
             PocketIonSecondaryButton(
-                text = if (isBusy) tr("Refreshing…", "正在关联…") else tr("Connect", "关联"),
+                text = tr("Connect", "关联"),
                 onClick = onConnect,
-                enabled = !isBusy,
                 isLoading = isBusy,
+                workingLabel = tr("Refreshing…", "正在关联…"),
                 size = PocketIonButtonSize.SMALL_40,
                 modifier = Modifier.testTag("btn-cloud-trigger-oauth-connect"),
             )
@@ -821,10 +821,10 @@ private fun CloudTriggerCredentialExpiryBanner(
                 modifier = Modifier.weight(1f),
             )
             PocketIonSecondaryButton(
-                text = if (isBusy) tr("Refreshing…", "刷新中…") else tr("Refresh", "刷新凭证"),
+                text = tr("Refresh", "刷新凭证"),
                 onClick = onRefresh,
-                enabled = !isBusy,
                 isLoading = isBusy,
+                workingLabel = tr("Refreshing…", "刷新中…"),
                 size = PocketIonButtonSize.SMALL_40,
                 modifier = Modifier.testTag("btn-cloud-trigger-renew-credentials"),
             )
@@ -1242,13 +1242,10 @@ fun AutomationDetailScreen(
 
                     val isStarting = automation.recentRuns.firstOrNull()?.status == AutomationRunStatus.STARTING
                     PocketIonPrimaryButton(
-                        text = when {
-                            automation.isRunningNow && isStarting -> tr("Starting…", "正在启动…")
-                            automation.isRunningNow -> tr("Running…", "运行中…")
-                            else -> tr("Run Now", "立即运行")
-                        },
-                        leadingIcon = if (automation.isRunningNow) null else LineGlyphs.Play,
+                        text = tr("Run Now", "立即运行"),
+                        leadingIcon = LineGlyphs.Play,
                         isLoading = automation.isRunningNow,
+                        workingLabel = if (isStarting) tr("Starting…", "正在启动…") else tr("Running…", "运行中…"),
                         size = PocketIonButtonSize.SMALL_40,
                         onClick = {
                             scope.launch(start = CoroutineStart.UNDISPATCHED) {

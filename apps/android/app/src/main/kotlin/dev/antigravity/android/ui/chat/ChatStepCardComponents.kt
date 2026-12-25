@@ -78,7 +78,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -144,14 +143,18 @@ import dev.antigravity.android.core.ui.components.FullScreenImagePreviewDialog
 import dev.antigravity.android.core.ui.components.ImagePreviewItem
 import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
+import dev.antigravity.android.core.ui.components.PocketIonDestructiveButton
 import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
 import dev.antigravity.android.core.ui.components.PocketIonMarkdownContentView
 import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
+import dev.antigravity.android.core.ui.components.PocketIonWorkingContent
 import dev.antigravity.android.core.ui.components.RemoteArtifactPreviewDialog
 import dev.antigravity.android.core.ui.components.SevenSegmentProgressBar
 import dev.antigravity.android.core.ui.components.StatusDot
 import dev.antigravity.android.core.ui.components.StepMediaThumbnailTile
+import dev.antigravity.android.core.ui.components.pocketIonWorking
+import dev.antigravity.android.core.ui.components.rememberWorkingRing
 import dev.antigravity.android.core.ui.components.statusColorFor
 import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
@@ -197,6 +200,7 @@ import dev.antigravity.shared.model.SwarmBoardPayload
 import dev.antigravity.shared.model.TaskBoundaryPayload
 import dev.antigravity.shared.model.TaskChecklistStatus
 import dev.antigravity.shared.model.VoiceCallTranscriptSummary
+import dev.antigravity.shared.model.WorkingButton
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -1197,19 +1201,13 @@ internal fun UserInputStepView(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    TextButton(
+                    PocketIonDestructiveButton(
+                        text = tr("Delete", "删除"),
                         onClick = onDismissFailedSend,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                        modifier = Modifier
-                            .defaultMinSize(minHeight = 32.dp)
-                            .testTag("btn-user-failed-dismiss"),
-                    ) {
-                        Text(
-                            text = tr("Delete", "删除"),
-                            style = style.typography.labelMedium,
-                            color = colors.inkSecondary,
-                        )
-                    }
+                        size = PocketIonButtonSize.SMALL_40,
+                        textOnly = true,
+                        modifier = Modifier.testTag("btn-user-failed-dismiss"),
+                    )
                     Surface(
                         onClick = onRetryFailedSend,
                         shape = CircleShape,
@@ -3692,7 +3690,7 @@ internal fun GenericFallbackInteractionCard(
 
             ChatApprovalActionRow(
                 denyText = tr("Deny", "拒绝"),
-                allowText = if (isSubmitting) tr("Allowing…", "允许中…") else tr("Allow", "允许"),
+                allowText = tr("Allow", "允许"),
                 onDeny = { onResolve(InteractionDecision.Reject) },
                 onAllow = { onResolve(InteractionDecision.AllowOnce) },
                 onAllowInConversation = if (supportsScopedAllow) {
@@ -3707,6 +3705,7 @@ internal fun GenericFallbackInteractionCard(
                 },
                 enabled = !isSubmitting,
                 isAllowLoading = isSubmitting,
+                workingLabel = tr("Allowing…", "允许中…"),
                 denyTestTag = "btn-generic-gate-deny-${step.stepIndex}",
                 allowTestTag = "btn-generic-gate-allow-${step.stepIndex}",
             )
@@ -5313,6 +5312,8 @@ private fun ChatApprovalActionRow(
     onAlwaysAllow: (() -> Unit)? = null,
     enabled: Boolean = true,
     isAllowLoading: Boolean = false,
+    /** Read aloud with Allow while the answer is on its way. */
+    workingLabel: String? = null,
     denyTestTag: String? = null,
     allowTestTag: String? = null,
 ) {
@@ -5321,8 +5322,10 @@ private fun ChatApprovalActionRow(
     val haptics = LocalHapticFeedback.current
     val pillShape = RoundedCornerShape(24.dp)
     val denyBorderColor = if (colors.isDark) Color.White.copy(alpha = 0.16f) else colors.cardBorder
-    val allowContainerColor = if (enabled) colors.monochromeCtaBackground else colors.surfaceWell
-    val allowContentColor = if (enabled) colors.monochromeCtaForeground else colors.inkMuted
+    val showsAllowRing = rememberWorkingRing(isAllowLoading)
+    val isAllowGrey = WorkingButton.looksDisabled(enabled, isAllowLoading || showsAllowRing)
+    val allowContainerColor = if (isAllowGrey) colors.surfaceWell else colors.monochromeCtaBackground
+    val allowContentColor = if (isAllowGrey) colors.inkMuted else colors.monochromeCtaForeground
     val hasScopedAllowMenu = onAllowInConversation != null || onAlwaysAllow != null
     val allowMoreOptionsLabel = tr("More allow options", "更多允许选项")
     val allowAccessibilityDesc = if (hasScopedAllowMenu) {
@@ -5385,8 +5388,9 @@ private fun ChatApprovalActionRow(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
+                        .pocketIonWorking(isAllowLoading, workingLabel)
                         .combinedClickable(
-                            enabled = enabled && !isAllowLoading,
+                            enabled = WorkingButton.takesTaps(enabled, isAllowLoading),
                             role = Role.Button,
                             onClickLabel = allowText,
                             onLongClickLabel = if (hasScopedAllowMenu) allowMoreOptionsLabel else null,
@@ -5410,18 +5414,7 @@ private fun ChatApprovalActionRow(
                         .then(if (allowTestTag != null) Modifier.testTag(allowTestTag) else Modifier),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                    ) {
-                        if (isAllowLoading) {
-                            PocketIonBrandRingSpinner(
-                                size = style.metrics.progressRingInlineSize,
-                                strokeWidth = style.metrics.progressRingStrokeWidth,
-                                tint = allowContentColor,
-                                trackColor = allowContentColor.copy(alpha = 0.22f),
-                            )
-                        }
+                    PocketIonWorkingContent(showsRing = showsAllowRing, color = allowContentColor) { contentModifier ->
                         Text(
                             text = allowText,
                             style = style.typography.labelLarge.copy(
@@ -5432,6 +5425,7 @@ private fun ChatApprovalActionRow(
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = contentModifier,
                         )
                     }
                 }

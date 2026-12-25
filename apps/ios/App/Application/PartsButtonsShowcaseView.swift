@@ -1,0 +1,138 @@
+import AntigravityData
+import SwiftUI
+
+/// `UE18_PARTS_BUTTONS`: every button part once, as it is and while it works. The Android gallery has the same order.
+struct PartsButtonsShowcaseView: View {
+    @Environment(\.appLanguage) private var lang
+    @State private var taps = 0
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: PocketIonSpacing.s12) {
+                ForEach(Self.sizes, id: \.name) { size in
+                    save(size.value, name: size.name)
+                }
+                small(lang.t("Retry", "重试"), role: .secondary, name: "retry")
+                small(lang.t("Delete", "删除"), role: .destructive, name: "delete")
+                refresh
+                runNow
+                PocketIonCapsuleButton(
+                    lang.t("Continue with GitHub", "连接 GitHub 并提交"),
+                    size: .compact,
+                    isFullWidth: true,
+                    accessibilityIdentifier: "parts-button-long"
+                ) {}
+                .frame(width: 200)
+                rowWithAButton
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(PocketIonSpacing.s16)
+        }
+        .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("parts-buttons-gallery")
+    }
+
+    private static let sizes: [(name: String, value: PocketIonButtonSize)] = [
+        ("large", .large), ("regular", .regular), ("compact", .compact)
+    ]
+
+    private func save(_ size: PocketIonButtonSize, name: String) -> some View {
+        VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
+            HStack(spacing: PocketIonSpacing.s8) {
+                PocketIonCapsuleButton(
+                    lang.t("Save", "保存"),
+                    size: size,
+                    accessibilityIdentifier: "parts-button-save-\(name)"
+                ) {}
+                PocketIonCapsuleButton(
+                    lang.t("Save", "保存"),
+                    size: size,
+                    isLoading: true,
+                    accessibilityIdentifier: "parts-button-save-\(name)-working"
+                ) {}
+            }
+            HStack(spacing: PocketIonSpacing.s8) {
+                PocketIonCapsuleButton(
+                    lang.t("Save", "保存"),
+                    size: size,
+                    accessibilityIdentifier: "parts-button-save-\(name)-off"
+                ) {}
+                .disabled(true)
+                Text(lang.t("Write a prompt first", "先写提示词"))
+                    .pocketIonFont(.footnote)
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
+            }
+        }
+    }
+
+    private func small(_ title: String, role: PocketIonButtonRole, name: String) -> some View {
+        HStack(spacing: PocketIonSpacing.s8) {
+            ForEach([false, true], id: \.self) { isWorking in
+                PocketIonCapsuleButton(
+                    title,
+                    role: role,
+                    size: .compact,
+                    isLoading: isWorking,
+                    accessibilityIdentifier: "parts-button-\(name)" + (isWorking ? "-working" : "")
+                ) {}
+            }
+        }
+    }
+
+    private var refresh: some View {
+        HStack(spacing: PocketIonSpacing.s8) {
+            ForEach([false, true], id: \.self) { isWorking in
+                AntigravityGlassIconButton(
+                    systemImage: "arrow.clockwise",
+                    diameter: PocketIonMetrics.GlassControl.iconButtonSize,
+                    isLoading: isWorking,
+                    accessibilityLabel: lang.t("Refresh", "刷新"),
+                    accessibilityIdentifier: "parts-button-refresh" + (isWorking ? "-working" : "")
+                ) {}
+            }
+        }
+    }
+
+    private var runNow: some View {
+        ForEach([false, true], id: \.self) { isWorking in
+            PocketIonCapsuleButton(
+                lang.t("Run now", "立即运行"),
+                systemImage: "play.fill",
+                size: .large,
+                isFullWidth: true,
+                isLoading: isWorking,
+                accessibilityIdentifier: "parts-button-full" + (isWorking ? "-working" : "")
+            ) {}
+        }
+    }
+
+    /// A tap on the button that works must not open the row behind it.
+    private var rowWithAButton: some View {
+        PocketIonGroupedCard {
+            HStack(spacing: PocketIonSpacing.s8) {
+                Text(lang.t("Taps", "点击次数"))
+                    .pocketIonFont(.callout)
+                    .accessibilityIdentifier("parts-buttons-row")
+                Text(taps, format: .number)
+                    .pocketIonFont(.callout)
+                    .accessibilityIdentifier("parts-buttons-taps")
+                Spacer(minLength: PocketIonSpacing.s8)
+                PocketIonCapsuleButton(
+                    lang.t("Retry", "重试"),
+                    role: .secondary,
+                    size: .compact,
+                    isLoading: true,
+                    accessibilityIdentifier: "parts-button-in-row-working"
+                ) {
+                    taps += 1
+                }
+            }
+            .foregroundStyle(AntigravityTheme.inkReading)
+            .padding(.horizontal, PocketIonSpacing.s16)
+            .padding(.vertical, PocketIonSpacing.s8)
+            .contentShape(Rectangle())
+            .onTapGesture { taps += 1 }
+        }
+    }
+}

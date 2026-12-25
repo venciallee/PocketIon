@@ -61,7 +61,7 @@ internal struct MarkdownExpandCapsule: View {
             .frame(height: Self.touchHeight)
             .contentShape(Rectangle())
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.8))
+        .buttonStyle(AntigravityTactileButtonStyle())
         // The touch area is taller than the capsule; the layout only counts the capsule.
         .padding(.vertical, (Self.height - Self.touchHeight) / 2)
         .accessibilityLabel(accessibilityLabel)

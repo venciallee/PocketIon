@@ -23,6 +23,7 @@ public struct RemoteFolderPickerSheetView: View {
     @State private var currentPath: String = ""
     @State private var entries: [RemoteDirectoryEntry] = []
     @State private var isLoading: Bool = true
+    @State private var goShowsRing = false
     @State private var errorMessage: String? = nil
     @State private var isReadDirUnsupported: Bool = false
     @State private var showHiddenFolders: Bool = false
@@ -216,18 +217,19 @@ public struct RemoteFolderPickerSheetView: View {
                     .accessibilityIdentifier("input-folder-picker-manual-path")
 
                     Button {
+                        guard !isResolvingManualPath else { return }
                         Task { await navigateOrValidateManualPath() }
                     } label: {
-                        if isResolvingManualPath {
-                            PocketIonRingSpinner(isLoading: true, size: PocketIonMetrics.Progress.inlineRingSize)
-                        } else {
+                        PocketIonWorkingLabel(showsRing: goShowsRing, tint: AntigravityTheme.inkReading) {
                             Text(lang.t("Go", "前往"))
                                 .pocketIonFont(.chrome, maxPointSize: 16)
                                 .foregroundStyle(AntigravityTheme.inkReading)
                         }
                     }
                     .buttonStyle(.plain)
-                    .disabled(manualPathInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isResolvingManualPath)
+                    .pocketIonWorking(isResolvingManualPath, showsRing: $goShowsRing)
+                    .accessibilityLabel(lang.t("Go", "前往"))
+                    .disabled(manualPathInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     .accessibilityIdentifier("btn-folder-picker-go")
 
                     if !isReadDirUnsupported {
@@ -414,7 +416,7 @@ public struct RemoteFolderPickerSheetView: View {
                                         subtitle: lang.t("Parent folder", "上一级目录")
                                     )
                                 }
-                                .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.82))
+                                .buttonStyle(.row)
                                 .accessibilityIdentifier("row-parent-folder")
 
                                 if !visibleEntries.isEmpty {
@@ -449,7 +451,7 @@ public struct RemoteFolderPickerSheetView: View {
                                             showsChevron: true
                                         )
                                     }
-                                    .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.82))
+                                    .buttonStyle(.row)
                                     .accessibilityIdentifier("folder-row-\(entry.name)")
 
                                     if index < visibleEntries.count - 1 {

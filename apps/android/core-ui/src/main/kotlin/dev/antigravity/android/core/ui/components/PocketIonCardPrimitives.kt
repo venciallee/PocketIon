@@ -8,7 +8,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,9 +27,9 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -50,7 +49,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
-import dev.antigravity.android.core.ui.motion.antigravityTactilePress
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
@@ -289,7 +287,6 @@ fun PocketIonListRow(
     val colors = style.colors
     val spacing = style.spacing
     val reducedMotion = style.reducedMotion
-    val interactionSource = remember { MutableInteractionSource() }
     val isOnSheet = LocalIsOnSheet.current
 
     val hasSubtitle = subtitleContent != null || !subtitle.isNullOrBlank()
@@ -345,14 +342,10 @@ fun PocketIonListRow(
         .then(
             if (onClick != null) {
                 Modifier
-                    .antigravityTactilePress(
-                        interactionSource = interactionSource,
-                        pressedScale = AntigravityMotion.ModelSwitch.PRESS_SCALE,
-                    )
                     .combinedClickable(
                         enabled = enabled,
-                        interactionSource = interactionSource,
-                        indication = null,
+                        interactionSource = null,
+                        indication = ripple(),
                         role = Role.Button,
                         onLongClickLabel = onLongClickLabel,
                         onLongClick = onLongClick,

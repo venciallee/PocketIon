@@ -989,7 +989,7 @@ public struct EmbeddedImplementationPlanCardView: View {
                 )
             }
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.94))
+        .buttonStyle(.row)
         .accessibilityIdentifier("card-artifact-plan")
     }
 }
@@ -2610,7 +2610,7 @@ public struct CommandOutputFullScreenSheetView: View {
                 .pocketIonGlassNestedSurface(.sheetNestedControl, in: Capsule())
                 .contentShape(Capsule())
             }
-            .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.97, pressedOpacity: 0.86))
+            .buttonStyle(AntigravityTactileButtonStyle())
             .accessibilityLabel(didCopy ? lang.t("Copied", "已复制") : lang.t("Copy", "复制"))
             .accessibilityIdentifier("btn-command-output-copy")
             .padding(.horizontal, 18)
@@ -3704,7 +3704,7 @@ public struct CascadeStepCellView: View {
                             .contentShape(Rectangle())
                         }
                     }
-                    .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.94))
+                    .buttonStyle(.row)
                 }
 
             case .viewFile, .listDirectory, .viewContentChunk:

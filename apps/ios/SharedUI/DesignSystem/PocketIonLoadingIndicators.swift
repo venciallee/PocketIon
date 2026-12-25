@@ -394,7 +394,7 @@ public struct PocketIonFloatingProgressStrip: View {
             } label: {
                 cardContent
             }
-            .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.985, pressedOpacity: 0.92))
+            .buttonStyle(.row)
         } else {
             cardContent
         }

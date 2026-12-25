@@ -5105,9 +5105,12 @@ final class AntigravityInteractiveUITests: XCTestCase {
         server.setConversationListFailing(true)
         app.buttons[PocketIonAccessibilityID.Home.sidebarButton].firstMatch.tap()
         XCTAssertTrue(app.buttons["drawer-conv-cid-sample-review"].waitForExistence(timeout: 12))
-        // Home keeps its own notice behind the sidebar, so look for the button that can be tapped.
+        // Home keeps its own notice behind the sidebar, so look for the button that can be tapped. While the app
+        // asks for the list the button stays, says so in its value and takes no tap.
         func visibleRetryButton() -> XCUIElement? {
-            retryButtons.allElementsBoundByIndex.first { $0.exists && $0.isHittable }
+            retryButtons.allElementsBoundByIndex.first {
+                $0.exists && $0.isHittable && ($0.value as? String ?? "").isEmpty
+            }
         }
         XCTAssertTrue(
             waitUntilCondition(timeout: 20) { visibleRetryButton() != nil },

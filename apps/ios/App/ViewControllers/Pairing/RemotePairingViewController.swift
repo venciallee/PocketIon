@@ -1569,7 +1569,7 @@ public struct RemotePairingViewController: View {
                         .frame(maxWidth: .infinity)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.97))
+                    .buttonStyle(.row)
                     .accessibilityIdentifier(appearanceModeAccessibilityId(for: mode))
                     .accessibilityAddTraits(isSelected ? [.isSelected] : [])
                     .accessibilityValue(isSelected ? "selected" : "unselected")

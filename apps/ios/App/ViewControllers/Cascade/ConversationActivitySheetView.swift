@@ -296,7 +296,7 @@ public struct ConversationActivitySheetView: View {
                         .frame(minHeight: PocketIonSpacing.listRowHeightSubtitle)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.985, pressedOpacity: 0.90))
+                    .buttonStyle(.row)
                     .accessibilityIdentifier("activity-task-row-\(task.id)")
 
                     if index < items.count - 1 {
@@ -491,7 +491,7 @@ public struct ConversationActivitySheetView: View {
                                 .frame(minHeight: PocketIonSpacing.listRowHeightSubtitle)
                                 .contentShape(Rectangle())
                             }
-                            .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.985, pressedOpacity: 0.90))
+                            .buttonStyle(.row)
                             .accessibilityIdentifier("btn-swarm-open-board")
 
                             if hasBranchRow {
@@ -645,7 +645,7 @@ public struct ConversationActivitySheetView: View {
                 .frame(maxWidth: .infinity, minHeight: 118, alignment: .topLeading)
             }
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.975, pressedOpacity: 0.90))
+        .buttonStyle(.row)
         .accessibilityIdentifier("swarm-member-\(member.name)")
     }
 
@@ -1256,7 +1256,7 @@ internal struct ChatHeaderActivityMenuCluster<MenuContent: View>: View {
                         .frame(minHeight: 36)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.94, pressedOpacity: 0.88))
+                    .buttonStyle(AntigravityTactileButtonStyle())
                     .accessibilityLabel(
                         lang.t(
                             "Background tasks and Swarm (\(activity.badgeCount))",
@@ -1379,29 +1379,17 @@ private struct SwarmSheetRefreshLeafButton: View {
     let lang: AppLanguage
 
     var body: some View {
-        Button {
-            AntigravityHaptics.selection()
+        PocketIonSheetNestedIconButton(
+            systemImage: "arrow.clockwise",
+            diameter: 40,
+            isLoading: store.isRefreshingSwarmBoard,
+            accessibilityLabel: lang.t("Refresh Swarm", "刷新 Swarm"),
+            accessibilityIdentifier: "btn-swarm-refresh"
+        ) {
             Task { @MainActor in
                 await store.refreshSwarmBoard(forceRefresh: true)
             }
-        } label: {
-            Group {
-                if store.isRefreshingSwarmBoard {
-                    ProgressView()
-                        .controlSize(.small)
-                } else {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                }
-            }
-            .frame(width: 40, height: 40)
-            .background(AntigravityTheme.surfaceWell, in: Circle())
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.94, pressedOpacity: 0.85))
-        .disabled(store.isRefreshingSwarmBoard)
-        .accessibilityLabel(lang.t("Refresh Swarm", "刷新 Swarm"))
-        .accessibilityIdentifier("btn-swarm-refresh")
     }
 }
 

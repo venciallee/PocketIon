@@ -10,17 +10,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
+import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
 import dev.antigravity.android.core.ui.components.StatusDot
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
@@ -48,7 +46,6 @@ internal fun MissingConversationListNotice(
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val spacing = style.spacing
-    val loadingLabel = tr("Loading conversations", "正在加载会话")
     Surface(
         modifier = modifier
             .fillMaxWidth()
@@ -73,25 +70,13 @@ internal fun MissingConversationListNotice(
                     .weight(1f)
                     .semantics { liveRegion = LiveRegionMode.Polite },
             )
-            if (isReloading) {
-                PocketIonBrandRingSpinner(
-                    size = 18.dp,
-                    modifier = Modifier
-                        .padding(horizontal = spacing.s12)
-                        .semantics { contentDescription = loadingLabel },
-                )
-            } else {
-                TextButton(
-                    onClick = onRetry,
-                    modifier = Modifier.testTag("btn-missing-conversation-list-retry"),
-                ) {
-                    Text(
-                        text = tr("Retry", "重试"),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = colors.accentPeriwinkle,
-                    )
-                }
-            }
+            PocketIonTextActionButton(
+                text = tr("Retry", "重试"),
+                onClick = onRetry,
+                isLoading = isReloading,
+                workingLabel = tr("Loading conversations", "正在加载会话"),
+                modifier = Modifier.testTag("btn-missing-conversation-list-retry"),
+            )
         }
     }
 }

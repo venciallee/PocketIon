@@ -32,7 +32,6 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -62,6 +61,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -123,7 +123,6 @@ import dev.antigravity.android.core.ui.components.PocketIonRowRhythm
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
 import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
-import dev.antigravity.android.core.ui.motion.antigravityTactilePress
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
@@ -636,7 +635,6 @@ private fun QrViewfinderGlassButton(
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val glass = style.glass
-    val interactionSource = remember { MutableInteractionSource() }
 
     val backgroundModifier = if (active) {
         Modifier.background(colors.monochromeCtaBackground, CircleShape)
@@ -657,14 +655,13 @@ private fun QrViewfinderGlassButton(
             .size(style.metrics.buttonSmallHeight)
             .clip(CircleShape)
             .then(backgroundModifier)
-            .antigravityTactilePress(interactionSource = interactionSource)
             .semantics {
                 this.contentDescription = contentDescription
                 this.role = Role.Button
             }
             .clickable(
-                interactionSource = interactionSource,
-                indication = null,
+                interactionSource = null,
+                indication = ripple(),
                 onClick = onClick,
             ),
         contentAlignment = Alignment.Center,

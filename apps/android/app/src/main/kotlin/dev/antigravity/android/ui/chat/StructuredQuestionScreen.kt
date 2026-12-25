@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -47,6 +48,8 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.core.ui.components.AntigravityBackButton
+import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
+import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
 import dev.antigravity.android.core.ui.components.PocketIonTopAppBar
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
@@ -186,16 +189,18 @@ fun StructuredQuestionScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             if (activeIdx > 0) {
-                                AgentQuestionSecondaryPillButton(
+                                PocketIonSecondaryButton(
                                     text = tr("Back", "上一步"),
                                     onClick = {
                                         coordinator.chatStore.setActiveQuestionStepIndex(activeIdx - 1)
                                     },
-                                    modifier = Modifier.testTag("btn-question-prev"),
+                                    modifier = Modifier
+                                        .widthIn(min = QuestionBackMinWidth)
+                                        .testTag("btn-question-prev"),
                                 )
                             }
 
-                            AgentQuestionPrimaryPillButton(
+                            PocketIonPrimaryButton(
                                 text = if (isLastStep) tr("Submit", "提交") else tr("Next", "下一步"),
                                 onClick = {
                                     if (!isLastStep) {
@@ -237,6 +242,7 @@ fun StructuredQuestionScreen(
                                         onBack()
                                     }
                                 },
+                                isLoading = isSubmitting,
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("btn-question-next"),

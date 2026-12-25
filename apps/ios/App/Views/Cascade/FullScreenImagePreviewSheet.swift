@@ -921,7 +921,7 @@ internal struct StepMediaThumbnailView: View {
                         .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
                 )
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.92))
+        .buttonStyle(.row)
         .accessibilityLabel(lang.t("Preview image \(media.label)", "预览图片 \(media.label)"))
         .accessibilityIdentifier("step-media-thumb-\(media.id)")
         .task(id: currentTaskId) {
@@ -1990,7 +1990,7 @@ private struct ZoomableImagePageView: View {
                             .padding(.vertical, 5)
                             .background(Color.white.opacity(0.18), in: Capsule())
                         }
-                        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.94, pressedOpacity: 0.85))
+                        .buttonStyle(AntigravityTactileButtonStyle())
                         .accessibilityIdentifier("image-preview-retry")
                     }
                     .padding(.horizontal, 14)
@@ -2079,7 +2079,7 @@ private struct ZoomableImagePageView: View {
                             .strokeBorder(Color.white.opacity(0.24), lineWidth: 0.75)
                     )
                 }
-                .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.94, pressedOpacity: 0.85))
+                .buttonStyle(AntigravityTactileButtonStyle())
                 .padding(.top, 4)
                 .accessibilityIdentifier("image-preview-retry")
             }

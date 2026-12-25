@@ -229,6 +229,7 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
     case stepsRailDone = "UE07F_STEPS_RAIL_DONE"
     case stepsRailOpen = "UE07G_STEPS_RAIL_OPEN"
     case stepsRailWaiting = "UE07H_STEPS_RAIL_WAITING"
+    case partsButtons = "UE18_PARTS_BUTTONS"
 
     public static func resolve(_ raw: String) -> ShowcaseSceneCase? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -258,6 +259,8 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
             return .stepsRailOpen
         case "ue07h", "steps-rail-waiting":
             return .stepsRailWaiting
+        case "parts-buttons":
+            return .partsButtons
         default:
             return nil
         }

@@ -671,7 +671,7 @@ private struct ModelPickerOrchestratorSection: View {
                         .padding(.vertical, PocketIonSpacing.s12)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(AntigravityTactileButtonStyle(pressedScale: PocketIonMotionSpec.modelPressScale, pressedOpacity: 0.90))
+                    .buttonStyle(.row)
                     .accessibilityIdentifier("model-row-orchestrator")
                     .accessibilityAddTraits(isOrchSelected ? [.isSelected] : [])
 
@@ -879,7 +879,7 @@ private struct ModelPickerListSection: View {
             .frame(minHeight: 48)
             .contentShape(Rectangle())
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: PocketIonMotionSpec.modelPressScale, pressedOpacity: 0.86))
+        .buttonStyle(.row)
         .accessibilityIdentifier("btn-more-models")
     }
 }
@@ -1087,7 +1087,7 @@ private struct ModelPickerUnselectedRowView: View, Equatable {
             .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
             .contentShape(Rectangle())
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: PocketIonMotionSpec.modelPressScale, pressedOpacity: 0.88))
+        .buttonStyle(.row)
         .accessibilityIdentifier(accessibilityId)
     }
 }
@@ -1140,7 +1140,6 @@ private struct ModelPickerRefreshButton: View {
                 onRefreshCompleted()
             }
         }
-        .disabled(store.isRefreshingModels)
     }
 }
 
@@ -1148,32 +1147,29 @@ private struct ModelPickerRefreshButton: View {
 private struct ModelUsageInlineRefreshButton: View {
     let store: AntigravitySessionStore
     let lang: AppLanguage
+    @State private var showsRing = false
 
     var body: some View {
         Button {
+            guard WorkingButton.takesTaps(isEnabled: true, isWorking: store.isRefreshingModels) else { return }
             AntigravityHaptics.selection()
             Task {
                 await store.refreshModelCatalog(forceRefresh: true)
             }
         } label: {
-            HStack(spacing: PocketIonSpacing.s6) {
-                if store.isRefreshingModels {
-                    AntigravityRunningArcIndicatorView(
-                        isAnimated: true,
-                        size: PocketIonMetrics.Progress.inlineRingSize,
-                        tint: AntigravityTheme.inkReading
-                    )
-                } else {
+            PocketIonWorkingLabel(showsRing: showsRing, tint: AntigravityTheme.inkReading) {
+                HStack(spacing: PocketIonSpacing.s6) {
                     Image(systemName: "arrow.counterclockwise")
                         .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
+                    Text(lang.t("Refresh", "刷新"))
+                        .pocketIonFont(.footnoteSemibold, maxPointSize: 16)
                 }
-                Text(lang.t("Refresh", "刷新"))
-                    .pocketIonFont(.footnoteSemibold, maxPointSize: 16)
+                .foregroundStyle(AntigravityTheme.inkReading)
             }
-            .foregroundStyle(AntigravityTheme.inkReading)
         }
         .buttonStyle(.plain)
-        .disabled(store.isRefreshingModels)
+        .pocketIonWorking(store.isRefreshingModels, showsRing: $showsRing)
+        .accessibilityLabel(lang.t("Refresh", "刷新"))
         .accessibilityIdentifier("btn-usage-refresh")
     }
 }
@@ -1260,7 +1256,7 @@ private struct ModelPickerQuotaFooter: View {
                     .padding(.vertical, PocketIonSpacing.s4)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.78))
+                .buttonStyle(AntigravityTactileButtonStyle())
                 .accessibilityIdentifier("btn-view-usage")
             }
 
@@ -1327,7 +1323,7 @@ private struct ModelPickerQuotaFooter: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.98, pressedOpacity: 0.85))
+        .buttonStyle(.row)
     }
 }
 

@@ -98,7 +98,6 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.pullToRefresh
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
@@ -209,6 +208,7 @@ import dev.antigravity.shared.model.ComposerAttachmentChip
 import dev.antigravity.shared.model.PromptCapsuleKind
 import dev.antigravity.shared.model.RemoteConnectionChannel
 import androidx.compose.material.icons.rounded.Public
+import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
 import dev.antigravity.android.ui.chat.AddContextSheetScreen
 import dev.antigravity.android.ui.chat.ComposerModelAssistChip
 import dev.antigravity.android.ui.chat.MentionAutocompletePopup
@@ -2064,7 +2064,8 @@ fun AgentsHomeScreen(
                                                         overflow = TextOverflow.Ellipsis,
                                                         modifier = Modifier.weight(1f),
                                                     )
-                                                    TextButton(
+                                                    PocketIonTextActionButton(
+                                                        text = tr("Retry", "重试"),
                                                         onClick = {
                                                             scope.launch {
                                                                 try {
@@ -2079,15 +2080,8 @@ fun AgentsHomeScreen(
                                                                 }
                                                             }
                                                         },
-                                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                                                         modifier = Modifier.testTag("btn-home-cloud-sync-retry"),
-                                                    ) {
-                                                        Text(
-                                                            text = tr("Retry", "重试"),
-                                                            style = MaterialTheme.typography.labelMedium,
-                                                            color = colors.accentPeriwinkle,
-                                                        )
-                                                    }
+                                                    )
                                                 }
                                             }
                                         } else if (isConversationListMissing) {
@@ -3728,28 +3722,14 @@ private fun HomeNeedsYouSegmentedRow(
                 modifier = Modifier.testTag("home-check-approval-spinner-$cascadeIdForTags"),
             )
             onCheckClick != null -> {
-                TextButton(onClick = onCheckClick) {
-                    Text(tr("Check status", "核对状态"))
-                }
+                PocketIonTextActionButton(text = tr("Check status", "核对状态"), onClick = onCheckClick)
             }
             failureReason != null && onRetryClick != null && !isOffline -> {
-                TextButton(
+                PocketIonTextActionButton(
+                    text = tr("Retry", "重试"),
                     onClick = onRetryClick,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                    modifier = if (cascadeIdForTags != null) {
-                        Modifier
-                            .height(36.dp)
-                            .testTag("btn-retry-approval-$cascadeIdForTags")
-                    } else {
-                        Modifier.height(36.dp)
-                    },
-                ) {
-                    Text(
-                        text = tr("Retry", "重试"),
-                        style = style.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
-                        color = colors.inkReading,
-                    )
-                }
+                    modifier = cascadeIdForTags?.let { Modifier.testTag("btn-retry-approval-$it") } ?: Modifier,
+                )
             }
             else -> {
                 HomeRowChevron()
@@ -5335,19 +5315,15 @@ fun AgentsSidebarDrawerContent(
                                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                                 color = colors.inkSecondary,
                             )
-                            TextButton(
+                            PocketIonTextActionButton(
+                                text = tr("Show all conversations", "显示全部对话"),
                                 onClick = {
                                     coordinator.workspaceStore.updateDisplayOptions {
                                         it.copy(archivedOnly = false, filterScopeLabel = "All conversations")
                                     }
                                 },
                                 modifier = Modifier.testTag("btn-sidebar-clear-filter"),
-                            ) {
-                                Text(
-                                    text = tr("Show all conversations", "显示全部对话"),
-                                    color = colors.accentPeriwinkle,
-                                )
-                            }
+                            )
                         }
                     }
                 }

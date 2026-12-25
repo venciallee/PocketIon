@@ -1,14 +1,20 @@
+import AntigravityData
 import SwiftUI
 
-/// Reusable tactile press-feedback button style replacing flat `.buttonStyle(.plain)` on cards,
-/// pills, and primary controls with subtle iOS spring compression and release rebound.
+/// How a button answers the finger: it gets a little smaller and fainter and springs back.
+/// A row, a card or a picture takes `.buttonStyle(.row)`: it only gets fainter. The values are in `PocketIonSpec.Press`.
 public struct AntigravityTactileButtonStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public var pressedScale: CGFloat
     public var pressedOpacity: Double
 
-    public init(pressedScale: CGFloat = 0.97, pressedOpacity: Double = 0.88) {
+    public init() {
+        self.init(pressedScale: PocketIonSpec.Press.buttonScale, pressedOpacity: PocketIonSpec.Press.buttonOpacity)
+    }
+
+    /// Only for the buttons inside the composer: it goes with their rebuild in UE pull requests 02, 06 and 07.
+    public init(pressedScale: CGFloat, pressedOpacity: Double) {
         self.pressedScale = pressedScale
         self.pressedOpacity = pressedOpacity
     }
@@ -21,6 +27,16 @@ public struct AntigravityTactileButtonStyle: ButtonStyle {
                 AntigravityMotion.pressFeedback(reduceMotion: reduceMotion),
                 value: configuration.isPressed
             )
+    }
+}
+
+public extension ButtonStyle where Self == AntigravityTactileButtonStyle {
+    /// A row, a card, a picture: it gets fainter and keeps its size.
+    static var row: AntigravityTactileButtonStyle {
+        AntigravityTactileButtonStyle(
+            pressedScale: PocketIonSpec.Press.rowScale,
+            pressedOpacity: PocketIonSpec.Press.rowOpacity
+        )
     }
 }
 
@@ -307,18 +323,7 @@ public struct AntigravityTopNoticeBanner: View {
             Spacer(minLength: PocketIonSpacing.xxs)
 
             if let actionTitle, let onAction {
-                Button {
-                    AntigravityHaptics.selection()
-                    onAction()
-                } label: {
-                    Text(actionTitle)
-                        .pocketIonFont(.eyebrow, maxPointSize: 15)
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .padding(.horizontal, PocketIonSpacing.md)
-                        .frame(height: 30)
-                        .background(Capsule().fill(AntigravityTheme.surfaceWell))
-                }
-                .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.94, pressedOpacity: 0.84))
+                PocketIonCapsuleButton(actionTitle, role: .secondary, size: .compact, action: onAction)
             }
 
             Button {
@@ -331,7 +336,7 @@ public struct AntigravityTopNoticeBanner: View {
                     .frame(width: 28, height: 28)
                     .contentShape(Circle())
             }
-            .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.90, pressedOpacity: 0.78))
+            .buttonStyle(AntigravityTactileButtonStyle())
             .accessibilityLabel(dismissAccessibilityLabel)
             .accessibilityIdentifier("btn-dismiss-compat-notice")
         }

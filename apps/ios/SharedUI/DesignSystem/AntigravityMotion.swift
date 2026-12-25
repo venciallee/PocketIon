@@ -110,8 +110,6 @@ public enum PocketIonMotionSpec {
     public static let voiceCancelFadeDuration: Double = 0.15
 
     // MARK: Motion 08 — Model Switch (Board 160)
-    public static let modelPressScale: CGFloat = 0.98
-    public static let modelPressDuration: Double = 0.09
     public static let modelOldCheckFadeDuration: Double = 0.09
     public static let modelCardMoveSpringResponse: Double = 0.35
     public static let modelCardMoveSpringDamping: Double = 0.86
@@ -514,11 +512,6 @@ public enum AntigravityMotion {
     }
 
     // MARK: - Motion 08: Model Switch (Board 160)
-
-    /// Model row press compression (`scale 0.98`, `90ms ease-out`).
-    public static func modelPressScale(reduceMotion: Bool = false) -> Animation {
-        .easeOut(duration: PocketIonMotionSpec.modelPressDuration)
-    }
 
     /// Previous checkmark exit (`90ms ease-in`).
     public static func modelOldCheckFade(reduceMotion: Bool = false) -> Animation {

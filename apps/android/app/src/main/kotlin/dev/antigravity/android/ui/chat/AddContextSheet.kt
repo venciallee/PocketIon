@@ -7,7 +7,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -72,8 +71,6 @@ import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.icons.toAccentSlot
 import dev.antigravity.android.core.ui.icons.toMaterialIcon
-import dev.antigravity.android.core.ui.motion.AntigravityMotion
-import dev.antigravity.android.core.ui.motion.antigravityTactilePress
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
@@ -1530,20 +1527,14 @@ private fun AddContextMediaTile(
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val spacing = style.spacing
-    val interactionSource = remember { MutableInteractionSource() }
 
     Surface(
         onClick = onClick,
-        interactionSource = interactionSource,
         shape = RoundedCornerShape(style.radii.card),
         color = colors.surfacePopover,
         shadowElevation = 0.dp,
         modifier = modifier
-            .defaultMinSize(minHeight = spacing.androidRowSingleLineHeight)
-            .antigravityTactilePress(
-                interactionSource = interactionSource,
-                pressedScale = AntigravityMotion.ModelSwitch.PRESS_SCALE,
-            ),
+            .defaultMinSize(minHeight = spacing.androidRowSingleLineHeight),
     ) {
         Row(
             modifier = Modifier

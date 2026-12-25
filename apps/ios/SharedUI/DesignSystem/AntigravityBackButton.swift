@@ -1,3 +1,4 @@
+import AntigravityData
 import SwiftUI
 
 /// Tactile press-feedback style for pre-iOS 26 frosted-glass controls while letting native iOS 26
@@ -20,8 +21,8 @@ private struct AntigravityLiquidGlassPressButtonStyle: ButtonStyle {
 
     private func fallbackStyledLabel(_ configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.94 : 1.0)
-            .opacity(configuration.isPressed ? 0.84 : 1.0)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? PocketIonSpec.Press.buttonScale : 1.0)
+            .opacity(configuration.isPressed ? PocketIonSpec.Press.buttonOpacity : 1.0)
             .animation(AntigravityMotion.pressFeedback(reduceMotion: reduceMotion), value: configuration.isPressed)
     }
 }

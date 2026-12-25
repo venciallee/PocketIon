@@ -340,7 +340,7 @@ public struct PocketIonActionMenuItem: View {
             .frame(minHeight: PocketIonMetrics.minTouchTargetPt)
             .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.98, pressedOpacity: 0.78))
+        .buttonStyle(.row)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .modifier(OptionalAccessibilityIdentifierModifier(identifier: accessibilityIdentifier))
     }
@@ -373,6 +373,8 @@ public struct PocketIonApprovalActionPair<AllowContextMenu: View>: View {
     public var allowTitle: String
     public var allowSystemImage: String?
     public var isSubmitting: Bool
+    /// What VoiceOver says on Allow while the answer is on its way.
+    public var workingLabel: String?
     public var denyWidth: CGFloat
     public var denyRole: PocketIonButtonRole
     public var spacing: CGFloat
@@ -390,6 +392,7 @@ public struct PocketIonApprovalActionPair<AllowContextMenu: View>: View {
         allowTitle: String = "Allow",
         allowSystemImage: String? = nil,
         isSubmitting: Bool = false,
+        workingLabel: String? = nil,
         denyWidth: CGFloat = 104,
         denyRole: PocketIonButtonRole = .glass,
         spacing: CGFloat = PocketIonSpacing.s8,
@@ -406,6 +409,7 @@ public struct PocketIonApprovalActionPair<AllowContextMenu: View>: View {
         self.allowTitle = allowTitle
         self.allowSystemImage = allowSystemImage
         self.isSubmitting = isSubmitting
+        self.workingLabel = workingLabel
         self.denyWidth = denyWidth
         self.denyRole = denyRole
         self.spacing = spacing
@@ -445,6 +449,7 @@ public struct PocketIonApprovalActionPair<AllowContextMenu: View>: View {
             size: buttonSize,
             isFullWidth: true,
             isLoading: isSubmitting,
+            workingLabel: workingLabel,
             accessibilityIdentifier: allowAccessibilityIdentifier,
             action: onAllow
         )
@@ -453,7 +458,8 @@ public struct PocketIonApprovalActionPair<AllowContextMenu: View>: View {
 
         if hasAllowContextMenu {
             base.contextMenu {
-                allowContextMenu
+                // Nothing to choose any more once the answer is on its way.
+                if !isSubmitting { allowContextMenu }
             }
         } else {
             base
@@ -467,6 +473,7 @@ public extension PocketIonApprovalActionPair where AllowContextMenu == EmptyView
         allowTitle: String = "Allow",
         allowSystemImage: String? = nil,
         isSubmitting: Bool = false,
+        workingLabel: String? = nil,
         denyWidth: CGFloat = 104,
         denyRole: PocketIonButtonRole = .glass,
         spacing: CGFloat = PocketIonSpacing.s8,
@@ -482,6 +489,7 @@ public extension PocketIonApprovalActionPair where AllowContextMenu == EmptyView
             allowTitle: allowTitle,
             allowSystemImage: allowSystemImage,
             isSubmitting: isSubmitting,
+            workingLabel: workingLabel,
             denyWidth: denyWidth,
             denyRole: denyRole,
             spacing: spacing,

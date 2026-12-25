@@ -2,14 +2,12 @@ package dev.antigravity.android.ui.chat
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -17,7 +15,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
@@ -32,12 +29,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.antigravity.android.core.ui.components.PocketIonButtonSize
+import dev.antigravity.android.core.ui.components.PocketIonDestructiveButton
+import dev.antigravity.android.core.ui.components.PocketIonDrawnSizeLayout
+import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
+import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSwitch
+import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
+import dev.antigravity.android.core.ui.components.tonalFillOnCard
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
@@ -210,119 +215,66 @@ fun InChatAutomationCard(
                 )
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                when (state) {
-                    AutoCardState.OFF -> {
-                        Button(
-                            onClick = onTurnOn,
-                            shape = RoundedCornerShape(18.dp),
-                            modifier = Modifier.height(36.dp),
-                        ) {
-                            Text(tr("Turn on", "开启"), fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+            val runNow = {
+                isStartingLocally = true
+                onRunNow()
+            }
+            PocketIonDrawnSizeLayout {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    when (state) {
+                        AutoCardState.OFF -> {
+                            PocketIonPrimaryButton(
+                                text = tr("Turn on", "开启"),
+                                onClick = onTurnOn,
+                                size = PocketIonButtonSize.SMALL_40,
+                            )
+                            AutoCardTonalButton(text = tr("Edit", "编辑"), onClick = onEdit)
                         }
-                        Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = colors.surfaceElevated,
-                            modifier = Modifier
-                                .height(36.dp)
-                                .clickable(onClick = onEdit),
-                        ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.padding(horizontal = 14.dp),
-                            ) {
-                                Text(tr("Edit", "编辑"), color = colors.inkReading, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
-                            }
+                        AutoCardState.ON -> {
+                            AutoCardTonalButton(tr("Run now", "立即运行"), onClick = runNow, icon = LineGlyphs.Play)
+                            Spacer(modifier = Modifier.weight(1f))
+                            PocketIonSwitch(
+                                checked = item.isEnabled,
+                                onCheckedChange = { enabled -> if (enabled) onTurnOn() else onPause() },
+                            )
                         }
-                    }
-                    AutoCardState.ON -> {
-                        Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = colors.surfaceElevated,
-                            modifier = Modifier
-                                .height(36.dp)
-                                .clickable {
-                                    isStartingLocally = true
-                                    onRunNow()
-                                },
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 14.dp),
-                            ) {
-                                Icon(LineGlyphs.Play, contentDescription = null, tint = colors.inkReading, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(tr("Run now", "立即运行"), color = colors.inkReading, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
-                            }
-                        }
-                        Spacer(modifier = Modifier.weight(1f))
-                        PocketIonSwitch(
-                            checked = item.isEnabled,
-                            onCheckedChange = { enabled -> if (enabled) onTurnOn() else onPause() },
-                        )
-                    }
-                    AutoCardState.STARTING, AutoCardState.RUNNING -> {
-                        Text(
-                            text = tr("Open run", "查看运行"),
-                            color = colors.inkReading,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier
-                                .clickable(onClick = onOpenRun)
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
-                        )
-                        Spacer(modifier = Modifier.weight(1f))
-                        Text(
-                            text = tr("Cancel", "取消"),
-                            color = AutoCoral,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier
-                                .clickable {
+                        AutoCardState.STARTING, AutoCardState.RUNNING -> {
+                            PocketIonTextActionButton(text = tr("Open run", "查看运行"), onClick = onOpenRun)
+                            Spacer(modifier = Modifier.weight(1f))
+                            PocketIonDestructiveButton(
+                                text = tr("Cancel", "取消"),
+                                onClick = {
                                     isStartingLocally = false
                                     onCancelRun()
-                                }
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
-                        )
-                    }
-                    AutoCardState.FAILED -> {
-                        Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = colors.surfaceElevated,
-                            modifier = Modifier
-                                .height(36.dp)
-                                .clickable {
-                                    isStartingLocally = true
-                                    onRunNow()
                                 },
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 14.dp),
-                            ) {
-                                Icon(Icons.Rounded.Refresh, contentDescription = null, tint = colors.inkReading, modifier = Modifier.size(15.dp))
-                                Spacer(modifier = Modifier.width(5.dp))
-                                Text(tr("Retry", "重试"), color = colors.inkReading, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
-                            }
+                                size = PocketIonButtonSize.SMALL_40,
+                                textOnly = true,
+                            )
                         }
-                        Text(
-                            text = tr("Edit", "编辑"),
-                            color = colors.inkReading,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier
-                                .clickable(onClick = onEdit)
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
-                        )
+                        AutoCardState.FAILED -> {
+                            AutoCardTonalButton(tr("Retry", "重试"), onClick = runNow, icon = Icons.Rounded.Refresh)
+                            PocketIonTextActionButton(text = tr("Edit", "编辑"), onClick = onEdit)
+                        }
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun AutoCardTonalButton(text: String, onClick: () -> Unit, icon: ImageVector? = null) {
+    PocketIonSecondaryButton(
+        text = text,
+        onClick = onClick,
+        size = PocketIonButtonSize.SMALL_40,
+        leadingIcon = icon,
+        containerColor = LocalPocketIonStyle.current.colors.tonalFillOnCard,
+    )
 }
 
 @Composable

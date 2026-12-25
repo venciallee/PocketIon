@@ -427,7 +427,8 @@ fun RemoteFolderPickerDialog(
                             PocketIonTextActionButton(
                                 text = tr("Go", "前往"),
                                 onClick = { scope.launch { navigateOrValidateManualPath(selectOnValid = false) } },
-                                enabled = manualPathInput.trim().isNotEmpty() && !isResolvingManualPath,
+                                enabled = manualPathInput.trim().isNotEmpty(),
+                                isLoading = isResolvingManualPath,
                                 tint = colors.slotIonBlueText,
                                 modifier = Modifier.testTag("btn-folder-picker-go"),
                             )

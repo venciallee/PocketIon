@@ -1,6 +1,5 @@
 package dev.antigravity.android.core.ui.components
 
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -16,7 +15,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -25,7 +23,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.antigravity.android.core.ui.motion.antigravityTactilePress
 import dev.antigravity.android.core.ui.theme.LocalAntigravityColors
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
@@ -36,7 +33,7 @@ import dev.antigravity.android.core.ui.theme.wholeLines
  *
  * Follows Material 3 Top App Bar guidelines (`v2-ds-standard`):
  * - Guaranteed `48dp × 48dp` minimum touch target (`metrics.minTouchTarget`)
- * - Native circular Material 3 [IconButton] state layer and ripple with tactile press feedback
+ * - Native circular Material 3 [IconButton] state layer and ripple
  * - RTL-mirrored `24dp` (`iconSizes.androidBar`) [Icons.AutoMirrored.Rounded.ArrowBack] tinted in `inkReading`
  */
 @Composable
@@ -58,8 +55,7 @@ fun AntigravityBackButton(
 }
 
 /**
- * Standardized `48×48dp` circular Material 3 Top App Bar icon button (`v2-ds-standard` + Android boards)
- * with tactile press feedback honoring `LocalReducedMotion`.
+ * Standardized `48×48dp` circular Material 3 Top App Bar icon button (`v2-ds-standard` + Android boards).
  */
 @Composable
 fun PocketIonTopBarIconButton(
@@ -72,17 +68,14 @@ fun PocketIonTopBarIconButton(
     enabled: Boolean = true,
 ) {
     val style = LocalPocketIonStyle.current
-    val interactionSource = remember { MutableInteractionSource() }
     IconButton(
         onClick = onClick,
         enabled = enabled,
-        interactionSource = interactionSource,
         modifier = modifier
             .defaultMinSize(
                 minWidth = style.metrics.minTouchTarget,
                 minHeight = style.metrics.minTouchTarget,
-            )
-            .antigravityTactilePress(interactionSource = interactionSource),
+            ),
     ) {
         Icon(
             imageVector = icon,

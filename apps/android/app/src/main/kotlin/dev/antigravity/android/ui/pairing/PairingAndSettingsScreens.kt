@@ -5,7 +5,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -61,7 +60,6 @@ import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
-import dev.antigravity.android.core.ui.motion.antigravityTactilePress
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
@@ -148,7 +146,6 @@ fun WelcomeAndPairingScreen(
         label = "welcomeHeroDimAlpha",
     )
 
-    val settingsInteraction = remember { MutableInteractionSource() }
 
     Box(
         modifier = modifier
@@ -323,7 +320,6 @@ fun WelcomeAndPairingScreen(
         // Bottom-Left M3 Expressive Squircle Settings FAB (56×56dp, r16, Boards 012–015)
         Surface(
             onClick = onOpenSettings,
-            interactionSource = settingsInteraction,
             shape = RoundedCornerShape(radii.fab),
             color = if (colors.isDark) colors.surfacePopover else colors.surfaceWell,
             shadowElevation = 0.dp,
@@ -333,7 +329,6 @@ fun WelcomeAndPairingScreen(
                 .padding(start = spacing.s20, bottom = spacing.s20)
                 .size(metrics.buttonMediumHeight)
                 .graphicsLayer { alpha = heroDimAlpha }
-                .antigravityTactilePress(interactionSource = settingsInteraction)
                 .testTag("btn-welcome-settings"),
         ) {
             Box(contentAlignment = Alignment.Center) {

@@ -259,7 +259,7 @@ public struct ConversationContextPreviewMenu: View {
             .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.78))
+        .buttonStyle(.row)
         .accessibilityIdentifier(accessibilityId)
     }
 }

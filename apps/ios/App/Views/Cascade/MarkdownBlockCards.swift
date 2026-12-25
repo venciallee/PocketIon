@@ -525,7 +525,7 @@ internal struct MarkdownImageBlockView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.94))
+        .buttonStyle(.row)
         .accessibilityLabel(lang.t("Preview image \(captionText)", "预览图片 \(captionText)"))
     }
 

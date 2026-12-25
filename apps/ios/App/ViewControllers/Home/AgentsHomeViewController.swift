@@ -1298,7 +1298,7 @@ public struct AgentsHomeViewController: View {
                 )
             }
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.84))
+        .buttonStyle(.row)
         .modifier(HomeConversationRowMenu(store: store, summary: summary, placeLabel: envLabel, dialog: $conversationDialog))
         .accessibilityIdentifier(inSheet ? "sheet-unread-\(summary.cascadeId)" : "home-unread-\(summary.cascadeId)")
     }
@@ -1398,7 +1398,7 @@ public struct AgentsHomeViewController: View {
                 }
             }
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.84))
+        .buttonStyle(.row)
         .modifier(HomeConversationRowMenu(store: store, summary: summary, placeLabel: envLabel, dialog: $conversationDialog))
         .accessibilityIdentifier("home-running-\(summary.cascadeId)")
     }
@@ -4060,7 +4060,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                 .frame(maxWidth: .infinity, minHeight: PocketIonSpacing.streamCardMinHeight)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.82))
+            .buttonStyle(.row)
             .accessibilityIdentifier(PocketIonAccessibilityID.Home.drawerNavSettings)
         }
         .background(AntigravityTheme.surfaceSheet.ignoresSafeArea())
@@ -4930,7 +4930,7 @@ public struct AgentsSidebarDrawerPanelView: View {
             .frame(maxWidth: .infinity, minHeight: PocketIonSpacing.streamCardMinHeight)
             .contentShape(Rectangle())
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.80))
+        .buttonStyle(.row)
         .accessibilityIdentifier(testId)
     }
 
@@ -5469,7 +5469,7 @@ private struct GlobalConversationSearchSheet: View {
                                                     showsChevron: true
                                                 )
                                             }
-                                            .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.84))
+                                            .buttonStyle(.row)
                                             .accessibilityIdentifier("search-project-\(proj.id)")
 
                                             if index < projectResults.count - 1 {
@@ -5581,7 +5581,7 @@ private struct GlobalConversationSearchSheet: View {
                 .frame(minHeight: PocketIonSpacing.listRowHeightSubtitle)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.84))
+            .buttonStyle(.row)
             .onAppear {
                 preloadCoalescer.handleVisible(id: summary.cascadeId) { id in
                     store.requestPreloadForVisibleConversation(id)

@@ -49,7 +49,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -98,6 +97,7 @@ import dev.antigravity.android.core.platform.CloudRelayCookieBridge
 import dev.antigravity.android.core.ui.components.AntigravityTopNoticeBanner
 import dev.antigravity.android.core.ui.components.DEFAULT_TOP_NOTICE_AUTO_DISMISS_MS
 import dev.antigravity.android.core.ui.components.DefaultTopBarNoticeClearance
+import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.motion.rememberInteractiveImeScrubber
 import dev.antigravity.android.core.ui.theme.AntigravityDesignProfile
@@ -2192,20 +2192,11 @@ fun AntigravityAppRoot(
                                 modifier = Modifier.weight(1f, fill = false),
                             )
                             snackbarData.visuals.actionLabel?.let { actionLabel ->
-                                TextButton(
+                                PocketIonTextActionButton(
+                                    text = actionLabel,
                                     onClick = { snackbarData.performAction() },
                                     modifier = Modifier.testTag("action-feedback-snackbar-action"),
-                                ) {
-                                    Text(
-                                        text = actionLabel,
-                                        style = style.typography.rowTitle.copy(
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                        ),
-                                        color = colors.accentPeriwinkle,
-                                        maxLines = 1,
-                                    )
-                                }
+                                )
                             }
                         }
                     }

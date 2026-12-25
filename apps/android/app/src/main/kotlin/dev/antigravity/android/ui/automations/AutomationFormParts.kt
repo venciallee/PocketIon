@@ -140,6 +140,7 @@ internal fun AutomationFormSheet(
                 onClick = onSubmit,
                 enabled = canSubmit,
                 isLoading = isSubmitting,
+                workingLabel = tr("Saving…", "保存中…"),
                 size = PocketIonButtonSize.SMALL_40,
                 horizontalPadding = spacing.s20,
                 modifier = Modifier.testTag(submitTestTag),

@@ -2116,9 +2116,10 @@ public struct CascadeChatViewController: View {
         // reuse never allocates/tears down `UITextInteraction` + gesture trees.
         .environment(\.antigravityInlineTextSelectionEnabled, false)
         // `UIHostingConfiguration` cells don't inherit custom SwiftUI
-        // environment, so forward the Duo profile for the 720pt readable measure.
+        // environment, so forward the Duo profile for the 720pt readable measure, and the language.
         .antigravityReadableContentWidth()
         .environment(\.antigravityDuoLayoutProfile, duoLayout)
+        .environment(\.appLanguage, lang)
     }
 
     @ViewBuilder
@@ -4085,27 +4086,15 @@ public struct CascadeChatViewController: View {
                     .lineSpacing(2)
 
                 if isPendingDraftSendBlocked {
-                    Button {
+                    PocketIonCapsuleButton(
+                        lang.t("Check Again", "重新检测"),
+                        role: .secondary,
+                        size: .compact,
+                        isLoading: store.isRefreshingRelayHosts,
+                        accessibilityIdentifier: "btn-draft-recheck-host"
+                    ) {
                         triggerRetryOrReconnect()
-                    } label: {
-                        HStack(spacing: 6) {
-                            if store.isRefreshingRelayHosts {
-                                ProgressView()
-                                    .controlSize(.mini)
-                                    .tint(AntigravityTheme.accentPeriwinkle)
-                            }
-                            Text(lang.t("Check Again", "重新检测"))
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                        }
-                        .padding(.horizontal, 12)
-                        .frame(minHeight: 34)
-                        .background(AntigravityTheme.surfaceElevated)
-                        .clipShape(Capsule())
                     }
-                    .buttonStyle(.plain)
-                    .disabled(store.isRefreshingRelayHosts)
-                    .accessibilityIdentifier("btn-draft-recheck-host")
                 }
             }
             .padding(14)
@@ -4963,7 +4952,7 @@ public struct CascadeChatViewController: View {
             )
             .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.985))
+        .buttonStyle(.row)
         .accessibilityIdentifier("card-docked-question-\(waitingStep.stepIndex)")
     }
 }
@@ -5065,37 +5054,22 @@ private struct RevertConfirmationSheetView: View {
             Spacer(minLength: 0)
 
             HStack(spacing: 12) {
-                Button {
-                    onCancel()
-                } label: {
-                    Text(lang.t("Cancel", "取消"))
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .frame(maxWidth: .infinity, minHeight: 42)
-                        .background(
-                            Capsule()
-                                .fill(AntigravityTheme.surfaceCard)
-                                .overlay(
-                                    Capsule()
-                                        .stroke(AntigravityTheme.cardBorder, lineWidth: 1)
-                                )
-                        )
-                }
-                .buttonStyle(AntigravityTactileButtonStyle())
-                .accessibilityIdentifier("btn-cancel-user-revert")
+                PocketIonCapsuleButton(
+                    lang.t("Cancel", "取消"),
+                    role: .secondary,
+                    isFullWidth: true,
+                    accessibilityIdentifier: "btn-cancel-user-revert",
+                    action: onCancel
+                )
 
-                Button {
-                    AntigravityHaptics.lightImpact()
+                PocketIonCapsuleButton(
+                    lang.t("Revert", "回退"),
+                    role: .destructive,
+                    isFullWidth: true,
+                    accessibilityIdentifier: "btn-confirm-user-revert"
+                ) {
                     onConfirm(effectiveConversationOnly)
-                } label: {
-                    Text(lang.t("Revert", "回退"))
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity, minHeight: 42)
-                        .background(Capsule().fill(AntigravityTheme.statusError))
                 }
-                .buttonStyle(AntigravityTactileButtonStyle())
-                .accessibilityIdentifier("btn-confirm-user-revert")
             }
         }
         .padding(.horizontal, 20)
