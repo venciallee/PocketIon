@@ -269,7 +269,9 @@ public struct AntigravityRootContainerView: View {
         }
         .antigravityDesignProfileAuto()
         .antigravityDuoLayoutProfileAuto()
+        .launchedPage(launchPage, isDataReady: store.isLaunchDataReady)
         .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
+        .overlay { LaunchOverlay(page: launchPage) }
         .onChange(of: store.activeRoute) { _, newRoute in
             if activeVerifyCase == nil {
                 syncNavigationPath(from: newRoute)
@@ -288,6 +290,14 @@ public struct AntigravityRootContainerView: View {
             case .settings:    store.selectedTab = .settings
             }
         }
+    }
+
+    /// The page on top, for the launch: its ring only opens Home and Welcome.
+    private var launchPage: LaunchPage {
+        if activeVerifyCase != nil || activeShowcaseCase != nil { return .other }
+        if shouldShowWelcomeShell { return .welcome }
+        let isHome = store.activeRoute == .tabRoot && selectedTab != .automations && store.presentedSheet == nil
+        return isHome ? .home : .other
     }
 
     // MARK: - Interactive Navigation Shell

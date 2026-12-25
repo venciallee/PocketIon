@@ -321,6 +321,11 @@ public struct PocketIonGlassHostPillLabel: View {
                 }
             }
             .fixedSize()
+            .launchMark(
+                color: isLoading ? AntigravityTheme.brandRingStroke : statusSlot.swatchColor,
+                order: 0,
+                kind: isLoading ? .icon : .dot
+            )
             .accessibilityHidden(true)
 
             Text(hostName)

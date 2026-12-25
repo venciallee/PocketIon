@@ -28,7 +28,7 @@ struct HomeGreetingStack<Lists: View>: View {
             : .identity
 
         HomeGreetingLayout(progress: progress, isCompact: isCompact) {
-            AntigravityBrandVectorBadge(size: HomeGreetingGeometry.largeBadge, cornerRadius: 12)
+            LaunchedBadge(size: HomeGreetingGeometry.largeBadge, cornerRadius: 12)
                 .scaleEffect(
                     isCompact ? HomeGreetingGeometry.smallBadge / HomeGreetingGeometry.largeBadge : 1,
                     anchor: .topLeading

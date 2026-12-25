@@ -69,6 +69,7 @@ public struct AgentsHomeViewController: View {
     public typealias HostFilterTarget = AgentsHostFilterScope
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(LaunchMotion.self) private var launch: LaunchMotion?
     private let initialShowGlobalSearch: Bool
     @State private var homeListOrder: [String] = []
     @State private var listContentHeight: CGFloat = 0
@@ -480,6 +481,7 @@ public struct AgentsHomeViewController: View {
             }
             .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
             .clipped()
+            .coordinateSpace(.named(LaunchSpace.viewport))
             .onGeometryChange(for: CGFloat.self) { proxy in
                 proxy.size.height
             } action: { newHeight in
@@ -568,7 +570,7 @@ public struct AgentsHomeViewController: View {
                 }
             }
         }
-        .task { await presentation.becomeSettled() }
+        .task { await presentation.becomeSettled(after: launch) }
         .onChange(of: lists.liveUnread.isEmpty) { _, isEmpty in
             // Undo, or a new reply while the dots go out.
             if !isEmpty { presentation.endReadEarly() }
@@ -930,7 +932,8 @@ public struct AgentsHomeViewController: View {
                     lists.unread,
                     liveCount: lists.liveUnread.count,
                     isRead: lists.isUnreadRead,
-                    rowLimit: lists.budget.unreadLimit
+                    rowLimit: lists.budget.unreadLimit,
+                    rowsAbove: min(lists.waiting.count, lists.budget.needsYouLimit)
                 )
                 .transition(transition)
             }
@@ -1025,7 +1028,12 @@ public struct AgentsHomeViewController: View {
 
             PocketIonGroupedCard {
                 ForEach(Array(visibleItems.enumerated()), id: \.element.id) { index, summary in
-                    homeNeedsYouRow(summary, isFirst: index == 0, isAnimated: isHomeRingAnimated)
+                    homeNeedsYouRow(
+                        summary,
+                        isFirst: index == 0,
+                        isAnimated: isHomeRingAnimated,
+                        launchOrder: index + 1
+                    )
                         .transition(homeListTransition)
                     if index < visibleItems.count - 1 || overflowCount > 0 {
                         homeRowDivider.transition(homeListTransition)
@@ -1049,7 +1057,13 @@ public struct AgentsHomeViewController: View {
         }
     }
 
-    private func homeNeedsYouRow(_ summary: CascadeSummary, isFirst: Bool, isAnimated: Bool) -> some View {
+    /// `launchOrder`: the row's place among the marks an ion of the launch lands on. Nil in a sheet.
+    private func homeNeedsYouRow(
+        _ summary: CascadeSummary,
+        isFirst: Bool,
+        isAnimated: Bool,
+        launchOrder: Int? = nil
+    ) -> some View {
         let cid = summary.cascadeId
         let approval = presentation.approvals[cid]
         let failureReason = approval == nil ? presentation.failureReasons[cid] : nil
@@ -1078,6 +1092,7 @@ public struct AgentsHomeViewController: View {
             language: lang,
             cascadeId: cid,
             openIdentifier: isFirst ? "banner-needs-approval" : "home-needs-you-\(cid)",
+            launchOrder: launchOrder,
             onOpen: { triggerOpenConversation(cid) },
             onCheck: { Task { await store.requestApprovalCheck(cid) } },
             onRetry: { triggerRetrySingleApproval(summary) }
@@ -1193,7 +1208,8 @@ public struct AgentsHomeViewController: View {
         _ summaries: [CascadeSummary],
         liveCount: Int,
         isRead: Bool,
-        rowLimit: Int
+        rowLimit: Int,
+        rowsAbove: Int
     ) -> some View {
         let visibleUnread = Array(summaries.prefix(rowLimit))
         let overflowCount = summaries.count - visibleUnread.count
@@ -1224,7 +1240,13 @@ public struct AgentsHomeViewController: View {
 
             PocketIonGroupedCard {
                 ForEach(Array(visibleUnread.enumerated()), id: \.element.id) { index, summary in
-                    homeUnreadRow(summary, inSheet: false, isRead: isRead, index: index)
+                    homeUnreadRow(
+                        summary,
+                        inSheet: false,
+                        isRead: isRead,
+                        index: index,
+                        launchOrder: rowsAbove + index + 1
+                    )
                         .transition(homeListTransition)
                     if index < visibleUnread.count - 1 || overflowCount > 0 {
                         homeRowDivider.transition(homeListTransition)
@@ -1261,9 +1283,11 @@ public struct AgentsHomeViewController: View {
         _ summary: CascadeSummary,
         inSheet: Bool,
         isRead: Bool = false,
-        index: Int = 0
+        index: Int = 0,
+        launchOrder: Int? = nil
     ) -> some View {
         let isError = summary.status == .error
+        let dotColor = (isError ? PocketIonAccentSlot.coral : .emerald).swatchColor
         let envLabel = homePlaceLabel(for: summary)
         let previewText: String = {
             if let preview = summary.lastMessagePreview?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -1291,11 +1315,8 @@ public struct AgentsHomeViewController: View {
                 subtitleColor: isError ? PocketIonAccentSlot.coral.textColor : AntigravityTheme.inkSecondary,
                 time: relTime
             ) {
-                HomeDotMark(
-                    color: (isError ? PocketIonAccentSlot.coral : .emerald).swatchColor,
-                    isOut: isRead,
-                    index: index
-                )
+                HomeDotMark(color: dotColor, isOut: isRead, index: index)
+                    .launchMark(color: dotColor, order: launchOrder, kind: .dot)
             }
         }
         .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.84))

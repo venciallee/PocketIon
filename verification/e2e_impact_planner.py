@@ -56,6 +56,7 @@ ALL_XCUITESTS: list[str] = [
     "testHomeHostMenuHidesSyncNowAndPullToRefreshSyncsHome",
     "testLongRunningTurnKeepsStatusAtTheTopAndToDoUnderTheSteps",
     "testMissingConversationListIsShownUntilItArrives",
+    "testLaunchOpensIntoHomeAndLeavesNothingOverIt",
     "testHomeUnreadSectionMarkAllReadAndUndo",
     "testLongTextMessageCardOpenCopyAndPreserveScroll",
     "testDemoChatOpensWithApprovalButtonsUncovered",
@@ -127,6 +128,7 @@ GLOBAL_FULL_ESCALATION_PATTERNS: list[tuple[str, str]] = [
 # Central app files: many tests could notice a change, so the core tests run, plus what the area adds.
 APP_CORE_PATTERNS: list[tuple[str, str, list[str]]] = [
     ("apps/ios/App/Application/*", "App root changed", ["testWelcomeSheetDismissAndPairingTransitionKeepsHomeInteractive"]),
+    ("apps/ios/App/Views/Launch/*", "Launch over the first page changed", ["testLaunchOpensIntoHomeAndLeavesNothingOverIt"]),
     ("apps/ios/App/Navigation/*", "Root navigation shell changed", [
         "testHomeMenuTapsSurviveLiveUpdates",
         "testSingleTapBlankAreaDismissesKeyboardOnHomeAndChat",

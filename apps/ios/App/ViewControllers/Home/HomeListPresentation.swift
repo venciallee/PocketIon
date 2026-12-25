@@ -244,9 +244,12 @@ final class HomeListPresentation {
 
     // MARK: Life of the view
 
-    /// Runs with the view. Changes in its first moment (launch, coming back) show without a motion.
-    func becomeSettled() async {
-        try? await Task.sleep(for: .milliseconds(700))
+    /// Runs with the view. Changes in its first moment (launch, coming back) show without a motion. At launch that
+    /// moment ends when the launch picture goes: until then nobody sees them.
+    func becomeSettled(after launch: LaunchMotion?) async {
+        if await launch?.untilGo() != true {
+            try? await Task.sleep(for: .milliseconds(700))
+        }
         guard !Task.isCancelled else { return }
         isSettled = true
     }

@@ -869,6 +869,7 @@ def generate_apple_swift_brand_mark(mono_svg_path: Path, spec: dict[str, Any]) -
     ring_radius = 8.2 / vb * mark_px / f_span
     ring_cx, ring_cy = ((mark_off + 12.0 / vb * mark_px - o) / f_span for o in (f_ox, f_oy))
     core_layers_full = _emit_swift_path_statements(core_shapes, f_ox, f_oy, f_span, min_line_width=1.25)
+    prompt_path = [line for layer in core_layers_full for line in layer.splitlines() if line.startswith(" " * 16 + "path.")]
 
     def unit_point(x: float, y: float) -> str:
         nx = (mark_off + x / vb * mark_px - f_ox) / f_span
@@ -964,6 +965,25 @@ public struct AntigravityBrandRing: Shape {{
     }}
 }}
 
+/// The prompt inside the ring, `>_`, drawn with the ring's own line. The launch moves it without the ring.
+public struct AntigravityBrandPrompt: Shape {{
+    public init() {{}}
+
+    public static func tint(isDark: Bool) -> Color {{
+        isDark
+            ? Color(red: {dark_glyph[0]:.4f}, green: {dark_glyph[1]:.4f}, blue: {dark_glyph[2]:.4f})
+            : Color(red: {light_glyph[0]:.4f}, green: {light_glyph[1]:.4f}, blue: {light_glyph[2]:.4f})
+    }}
+
+    public func path(in rect: CGRect) -> Path {{
+        let size = min(rect.width, rect.height)
+        return Path {{ path in
+{chr(10).join(line[4:] for line in prompt_path)}
+        }}
+        .offsetBy(dx: rect.minX, dy: rect.minY)
+    }}
+}}
+
 /// The mark in its colors: the ring blue, and gold on both sides of its gap; the prompt in ink.
 /// The ring never changes its color for a state. What is going on is said by `statusDotColor` alone: amber needs you,
 /// emerald unread, coral failed. None while it runs and once it is read.
@@ -985,9 +1005,6 @@ public struct AntigravityBrandMark: View {{
     public static let ringStopsDark: [Gradient.Stop] = [
 {swift_stops("dark")}
     ]
-
-    private static let darkGlyph = Color(red: {dark_glyph[0]:.4f}, green: {dark_glyph[1]:.4f}, blue: {dark_glyph[2]:.4f})
-    private static let lightGlyph = Color(red: {light_glyph[0]:.4f}, green: {light_glyph[1]:.4f}, blue: {light_glyph[2]:.4f})
 
     public init(
         size: CGFloat,
@@ -1014,7 +1031,8 @@ public struct AntigravityBrandMark: View {{
                     .stroke(Color.black, style: AntigravityBrandRing.style(size: size))
             )
             .rotationEffect(ringRotation, anchor: {unit_point(12, 12)})
-            prompt(tint: isDark ? Self.darkGlyph : Self.lightGlyph)
+            AntigravityBrandPrompt()
+                .stroke(AntigravityBrandPrompt.tint(isDark: isDark), style: AntigravityBrandRing.style(size: size))
             if let statusDotColor {{
                 Circle()
                     .fill(statusDotColor)
@@ -1023,12 +1041,6 @@ public struct AntigravityBrandMark: View {{
             }}
         }}
         .frame(width: size, height: size)
-    }}
-
-    private func prompt(tint: Color) -> some View {{
-        ZStack {{
-{chr(10).join(core_layers_full)}
-        }}
     }}
 }}
 
