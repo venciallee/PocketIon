@@ -72,7 +72,6 @@ class GlanceWidgetPresentationTest {
         currentStepIndex = 4,
         totalSteps = 7,
         updatedAtEpochMs = updatedAt,
-        relativeTimeLabel = "4m",
         statusSubtitle = COMMAND,
         pendingInteractionTitle = COMMAND.takeIf { status == CortexStepStatus.WAITING },
         lastMessagePreview = REPLY,
@@ -85,6 +84,9 @@ class GlanceWidgetPresentationTest {
     private val failed = summary("cas-3", "Migrate the ledger", CortexStepStatus.ERROR, isUnread = true, updatedAt = 3)
     private val unread = summary("cas-4", "Fix flaky test", CortexStepStatus.DONE, isUnread = true, updatedAt = 2)
     private val read = summary("cas-5", "Update the README", CortexStepStatus.DONE, updatedAt = 1)
+
+    /** The same failure after somebody has opened the conversation. */
+    private val failureSeen = failed.copy(isUnread = false)
     private val all = listOf(needsYou, running, failed, unread, read)
 
     private fun present(
@@ -95,6 +97,9 @@ class GlanceWidgetPresentationTest {
         summaries = summaries,
         isHostOnline = { online },
         isUnsentDraft = { false },
+        offlineSinceMs = { NOW_MS - 4 * 60_000 },
+        nowMs = NOW_MS,
+        utcOffsetSeconds = 0,
         language = language,
     )
 
@@ -133,27 +138,41 @@ class GlanceWidgetPresentationTest {
     fun onAComputerThatIsOfflineOnlyWhatCannotGetOldStays() {
         assertEquals(
             listOf(
-                Row(UeConversationState.NOT_CONNECTED, true, "MacBook Pro offline · 4m", "4m"),
-                Row(UeConversationState.NOT_CONNECTED, true, "MacBook Pro offline · 4m", "4m"),
+                Row(UeConversationState.NOT_CONNECTED, true, "MacBook Pro offline · 4m ago", "4m"),
+                Row(UeConversationState.NOT_CONNECTED, true, "MacBook Pro offline · 4m ago", "4m"),
                 Row(UeConversationState.FAILED, false, "Failed", "Failed"),
                 Row(UeConversationState.UNREAD, false, "New reply", "New reply"),
-                Row(UeConversationState.READ, true, "MacBook Pro offline · 4m", "4m"),
+                Row(UeConversationState.READ, true, "MacBook Pro offline · 4m ago", "4m"),
             ),
             rows(AppLanguage.ENGLISH, online = false),
         )
         assertEquals(
             listOf(
-                Row(UeConversationState.NOT_CONNECTED, true, "MacBook Pro 离线 · 4m", "4m"),
-                Row(UeConversationState.NOT_CONNECTED, true, "MacBook Pro 离线 · 4m", "4m"),
+                Row(UeConversationState.NOT_CONNECTED, true, "MacBook Pro 离线 · 4 分钟前", "4 分钟前"),
+                Row(UeConversationState.NOT_CONNECTED, true, "MacBook Pro 离线 · 4 分钟前", "4 分钟前"),
                 Row(UeConversationState.FAILED, false, "失败", "失败"),
                 Row(UeConversationState.UNREAD, false, "新回复", "新回复"),
-                Row(UeConversationState.READ, true, "MacBook Pro 离线 · 4m", "4m"),
+                Row(UeConversationState.READ, true, "MacBook Pro 离线 · 4 分钟前", "4 分钟前"),
             ),
             rows(AppLanguage.ZH_HANS, online = false),
         )
-        assertEquals("MacBook Pro 离线 · 4m", present(all, AppLanguage.ZH_HANS, online = false).offlineHostLabel)
-        assertEquals("MacBook Pro offline · 4m", present(all, online = false).offlineHostLabel)
+        assertEquals("MacBook Pro 离线 · 4 分钟前", present(all, AppLanguage.ZH_HANS, online = false).offlineHostLabel)
+        assertEquals("MacBook Pro offline · 4m ago", present(all, online = false).offlineHostLabel)
         assertTrue(present(all, online = false).isOffline)
+    }
+
+    @Test
+    fun aFailureThatWasOpenedLosesItsDotAndStillDoesNotSayDone() {
+        fun row(language: AppLanguage, online: Boolean) = present(listOf(failureSeen), language, online).rows.single()
+            .let { Row(it.state, it.isGrey, it.compactSubtitle, it.trailingLabel) }
+        assertEquals(Row(UeConversationState.READ, false, "Failed", "Failed"), row(AppLanguage.ENGLISH, online = true))
+        assertEquals(Row(UeConversationState.READ, false, "失败", "失败"), row(AppLanguage.ZH_HANS, online = true))
+        assertEquals(
+            Row(UeConversationState.READ, true, "MacBook Pro offline · 4m ago", "4m"),
+            row(AppLanguage.ENGLISH, online = false),
+        )
+        val widget = draw(present(listOf(failureSeen)), isWide = false)
+        assertEquals("The word is as quiet as every word without a dot", colors.inkSecondary, widget.colorOf("Failed"))
     }
 
     @Test
@@ -298,7 +317,7 @@ class GlanceWidgetPresentationTest {
             .filterIsInstance<ImageView>().mapNotNull { it.contentDescription?.toString() }.filter { it.isNotEmpty() }
         assertEquals(listOf("PocketIon"), said(isWide = false, AppLanguage.ENGLISH))
         assertEquals(listOf("PocketIon", "New conversation"), said(isWide = true, AppLanguage.ENGLISH))
-        assertEquals(listOf("PocketIon", "新对话"), said(isWide = true, AppLanguage.ZH_HANS))
+        assertEquals(listOf("PocketIon", "新建对话"), said(isWide = true, AppLanguage.ZH_HANS))
     }
 
     @Test
@@ -307,7 +326,7 @@ class GlanceWidgetPresentationTest {
         assertTrue("Ready" in draw(present(archived), isWide = false).texts())
         assertTrue("Tap + to start a conversation" in draw(present(archived), isWide = true).texts())
         assertTrue("就绪" in draw(present(archived, AppLanguage.ZH_HANS), isWide = false).texts())
-        assertTrue("点 + 开始对话" in draw(present(archived, AppLanguage.ZH_HANS), isWide = true).texts())
+        assertTrue("轻点 + 开始对话" in draw(present(archived, AppLanguage.ZH_HANS), isWide = true).texts())
     }
 
     private fun picture(name: String, presentation: GlanceWidgetPresentation) {
@@ -349,6 +368,7 @@ class GlanceWidgetPresentationTest {
     }
 
     private companion object {
+        const val NOW_MS = 1_790_000_000_000L
         const val COMMAND = "vegeta attack -rate=2000/s"
         const val REPLY = "The limiter now falls back to memory"
     }

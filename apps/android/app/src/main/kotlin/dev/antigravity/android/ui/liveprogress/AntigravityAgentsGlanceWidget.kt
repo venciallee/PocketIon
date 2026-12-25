@@ -62,6 +62,7 @@ import dev.antigravity.android.ui.time.PageNow
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.CortexStepStatus
+import dev.antigravity.shared.model.LiveProgressPhase
 import dev.antigravity.shared.model.UeConversationState
 import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.conversationState
@@ -158,6 +159,7 @@ internal fun buildGlanceWidgetPresentation(
                 ?: fallbackHostName?.takeIf { it.isNotBlank() },
             offlineSinceMs = offlineSinceMs(summary),
             now = now,
+            isFailure = summary.status == CortexStepStatus.ERROR,
             language = language,
         )
     }
@@ -195,6 +197,7 @@ private fun demoRows(now: PageNow, language: AppLanguage): List<GlanceWidgetRowM
             hostName = null,
             offlineSinceMs = null,
             now = now,
+            isFailure = item.phase == LiveProgressPhase.FAILED,
             language = language,
         )
     }
@@ -210,6 +213,7 @@ private fun glanceRow(
     hostName: String?,
     offlineSinceMs: Long?,
     now: PageNow,
+    isFailure: Boolean,
     language: AppLanguage,
 ): GlanceWidgetRowModel {
     val cloud = language.t("Cloud", "云端")
@@ -222,6 +226,8 @@ private fun glanceRow(
             val place = if (isCloud) cloud else host.takeIf { stepRatio != null }
             listOfNotNull(progress, place).joinToString(" · ") to progress
         }
+        // Opening a failed conversation puts the dot out. It still didn't get done.
+        isFailure -> UeConversationState.FAILED.word(language).orEmpty().let { it to it }
         else -> (state.word(language) ?: language.t("Done", "已完成")).let { it to it }
     }
     return GlanceWidgetRowModel(
