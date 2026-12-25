@@ -30,7 +30,7 @@ struct EarlierMessagesShowcase: View {
                 ForEach(samples) { sample in
                     SampleRow(phase: sample.phase, offersMore: sample.offersMore, waitedMs: sample.waitedMs, language: language)
                     Text(verbatim: "cache.ts keeps sessions for 24 hours.")
-                        .font(.system(size: 15))
+                        .pocketIonFont(.subhead, maxPointSize: PocketIonTypography.Style.subhead.basePointSize)
                         .foregroundStyle(AntigravityTheme.inkReading)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .frame(height: 28)

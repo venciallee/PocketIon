@@ -129,6 +129,7 @@ private struct EarlierMessagesCapsule: View {
     @ScaledMetric(relativeTo: .footnote) private var cornerRadius = PocketIonSpec.Top.capsule / 2
 
     static var ring: some View {
+        // ui-standard-allow: ios-part this ring goes on turning under Reduce Motion, PocketIonRingSpinner stops
         AntigravityRunningArcIndicatorView(
             isAnimated: true,
             size: PocketIonSpec.Top.ring,

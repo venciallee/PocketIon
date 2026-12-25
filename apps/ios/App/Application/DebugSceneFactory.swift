@@ -225,11 +225,12 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
     case modelUsage = "UE09B_MODEL_USAGE"
     case liveActivityLive = "UE13B_LIVE_ACTIVITY_LIVE"
     case richMediaStress = "UE07D_RICH_MEDIA_STRESS"
+    case markdownPreviewStress = "UE07I_MARKDOWN_PREVIEW_STRESS"
     case stepsRailRunning = "UE07E_STEPS_RAIL_RUNNING"
     case stepsRailDone = "UE07F_STEPS_RAIL_DONE"
     case stepsRailOpen = "UE07G_STEPS_RAIL_OPEN"
     case stepsRailWaiting = "UE07H_STEPS_RAIL_WAITING"
-    case topOfList = "UE07I_TOP_OF_LIST"
+    case topOfList = "UE07J_TOP_OF_LIST"
 
     public static func resolve(_ raw: String) -> ShowcaseSceneCase? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -251,6 +252,8 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
             return .liveActivityLive
         case "ue07d", "rich-media-stress", "rich-media":
             return .richMediaStress
+        case "ue07i", "markdown-preview-stress", "markdown-preview":
+            return .markdownPreviewStress
         case "ue07e", "steps-rail-running":
             return .stepsRailRunning
         case "ue07f", "steps-rail-done":
@@ -259,7 +262,7 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
             return .stepsRailOpen
         case "ue07h", "steps-rail-waiting":
             return .stepsRailWaiting
-        case "ue07i", "top-of-list":
+        case "ue07j", "top-of-list":
             return .topOfList
         default:
             return nil

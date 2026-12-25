@@ -60,6 +60,7 @@ ANDROID_GRADLE_TASKS = [
 
 PY_COMPILE_FILES = [
     "scripts/verify.py",
+    "scripts/ship-pr.py",
     "scripts/release_version.py",
     "scripts/render-ue-spec.py",
     "scripts/macos_queue.py",

@@ -465,7 +465,7 @@ fun SettingsAndCustomizationsScreen(
                             .verticalScroll(rememberScrollState())
                             .padding(horizontal = spacing.s16)
                             .padding(top = spacing.s8, bottom = spacing.s24),
-                        verticalArrangement = Arrangement.spacedBy(spacing.s20),
+                        verticalArrangement = Arrangement.spacedBy(spacing.sectionGap),
                     ) {
                         if (showRecoveryBanner) {
                             val bannerTone = when {
@@ -614,6 +614,8 @@ fun SettingsAndCustomizationsScreen(
                         val versionAssessment = DesktopVersionCompatibilityEvaluator.evaluate(
                             serverVersion = activeHost?.version,
                             isHostOffline = !(activeHost?.isOnline ?: false) && !connectionState.isConnected,
+                            hasAppUpdateAvailable = latestAppUpdate?.isUpdateAvailable == true,
+                            latestAppVersion = latestAppUpdate?.latestVersion,
                         )
                         val versionStatusText = when (versionAssessment.settingsStatus) {
                             DesktopVersionSettingsStatus.COMPATIBLE -> tr("Compatible", "兼容")
@@ -845,8 +847,11 @@ fun SettingsAndCustomizationsScreen(
                                 .verticalScroll(rememberScrollState())
                                 .padding(horizontal = spacing.s16)
                                 .padding(top = spacing.s8, bottom = spacing.s28),
-                            verticalArrangement = Arrangement.spacedBy(spacing.s12),
+                            verticalArrangement = Arrangement.spacedBy(spacing.s8),
                         ) {
+                            // The page keeps a title 8 from its box; between two sections this comes on top.
+                            val untilNextSection = spacing.sectionGap - spacing.s8
+
                             // Contextual recovery banner when offline / expired / demo / unpaired
                             if (isDemoMode) {
                                 PocketIonStatusBanner(
@@ -858,7 +863,7 @@ fun SettingsAndCustomizationsScreen(
                                     tone = PocketIonBannerTone.INFO,
                                     actionText = tr("Exit Demo", "退出演示"),
                                     onActionClick = onExitDemoMode,
-                                    modifier = Modifier.testTag("btn-settings-exit-demo"),
+                                    modifier = Modifier.padding(bottom = untilNextSection).testTag("btn-settings-exit-demo"),
                                 )
                             } else if (!coordinator.isVerificationMode && connectionState.hasPairedBackend && !isOnlineConnected) {
                                 val isZh = (lang == AppLanguage.ZH_HANS)
@@ -942,7 +947,7 @@ fun SettingsAndCustomizationsScreen(
                                             }
                                         }
                                     } else null,
-                                    modifier = Modifier.testTag("btn-reconnect-host"),
+                                    modifier = Modifier.padding(bottom = untilNextSection).testTag("btn-reconnect-host"),
                                 )
                             }
 
@@ -1266,7 +1271,9 @@ fun SettingsAndCustomizationsScreen(
                             }
 
                             PocketIonSegmentedGroup(
-                                modifier = Modifier.testTag("card-connection-diagnostics"),
+                                modifier = Modifier
+                                    .padding(top = untilNextSection)
+                                    .testTag("card-connection-diagnostics"),
                             ) {
                                 PocketIonListRow(
                                     title = tr("Scan New QR", "扫描新二维码"),
@@ -1402,6 +1409,7 @@ fun SettingsAndCustomizationsScreen(
                                         }
                                     },
                                     modifier = Modifier
+                                        .padding(top = untilNextSection)
                                         .fillMaxWidth()
                                         .testTag("btn-sign-out-disconnect"),
                                 )
@@ -1418,6 +1426,8 @@ fun SettingsAndCustomizationsScreen(
             val modalAssessment = DesktopVersionCompatibilityEvaluator.evaluate(
                 serverVersion = activeHost?.version,
                 isHostOffline = !(activeHost?.isOnline ?: false) && !connectionState.isConnected,
+                hasAppUpdateAvailable = latestAppUpdate?.isUpdateAvailable == true,
+                latestAppVersion = latestAppUpdate?.latestVersion,
             )
             DesktopCompatUpdateGuideSheet(
                 assessment = modalAssessment,
@@ -1676,6 +1686,17 @@ private fun SettingsSubpageScaffold(
     }
 }
 
+/** A titled section below another one: a subpage keeps its parts 14 apart, this adds what a section's gap has more. */
+@Composable
+private fun SettingsSubpageSection(title: String, content: @Composable ColumnScope.() -> Unit) {
+    val spacing = LocalPocketIonStyle.current.spacing
+    PocketIonPageSection(
+        title = title,
+        modifier = Modifier.padding(top = spacing.sectionGap - spacing.s14),
+        content = content,
+    )
+}
+
 /**
  * Board `137_Android_外观.html` (`v2-and-settings-appearance.png`):
  * - 3 visual 150dp theme preview cards (`System`, `Light`, `Dark`) with selected border + checkmark
@@ -1739,32 +1760,33 @@ private fun SettingsAppearanceSubpage(
         )
 
         // Material You Dynamic Color (Android 12–15+ requirement)
-        SettingsSectionHeader(tr("Color", "配色"))
-        PocketIonSegmentedGroup {
-            PocketIonListRow(
-                title = tr("Dynamic color", "动态取色"),
-                subtitle = tr(
-                    "Material You from wallpaper · status colors stay fixed",
-                    "跟随壁纸自动适配 Material You · 状态色保持固定",
-                ),
-                segmentPosition = PocketIonSegmentedPosition.SINGLE,
-                onClick = {
-                    coordinator.settingsStore.updateAppearance {
-                        it.copy(useDynamicColor = !it.useDynamicColor)
-                    }
-                },
-                trailingContent = {
-                    PocketIonSwitch(
-                        checked = appearance.useDynamicColor,
-                        onCheckedChange = { enabled ->
-                            coordinator.settingsStore.updateAppearance {
-                                it.copy(useDynamicColor = enabled)
-                            }
-                        },
-                        modifier = Modifier.testTag("switch-dynamic-color"),
-                    )
-                },
-            )
+        SettingsSubpageSection(tr("Color", "配色")) {
+            PocketIonSegmentedGroup {
+                PocketIonListRow(
+                    title = tr("Dynamic color", "动态取色"),
+                    subtitle = tr(
+                        "Material You from wallpaper · status colors stay fixed",
+                        "跟随壁纸自动适配 Material You · 状态色保持固定",
+                    ),
+                    segmentPosition = PocketIonSegmentedPosition.SINGLE,
+                    onClick = {
+                        coordinator.settingsStore.updateAppearance {
+                            it.copy(useDynamicColor = !it.useDynamicColor)
+                        }
+                    },
+                    trailingContent = {
+                        PocketIonSwitch(
+                            checked = appearance.useDynamicColor,
+                            onCheckedChange = { enabled ->
+                                coordinator.settingsStore.updateAppearance {
+                                    it.copy(useDynamicColor = enabled)
+                                }
+                            },
+                            modifier = Modifier.testTag("switch-dynamic-color"),
+                        )
+                    },
+                )
+            }
         }
     }
 }
@@ -1788,7 +1810,7 @@ private fun AppearancePreviewCard(
         animationSpec = AntigravityMotion.Springs.fastEffects(reducedMotion = style.reducedMotion),
         label = "appearancePreviewBorder",
     )
-    val previewShape = RoundedCornerShape(style.radii.cardCompact)
+    val previewShape = RoundedCornerShape(style.radii.card)
 
     Column(
         modifier = modifier
@@ -2289,36 +2311,37 @@ private fun SettingsNotificationsSubpage(
         }
 
         // Group 2: Live progress (Android-native Live Updates — zero iOS Dynamic Island copy!)
-        SettingsSectionHeader(tr("Live progress", "实时进度"))
-        PocketIonSegmentedGroup {
-            PocketIonListRow(
-                title = tr("Live Updates", "实时进度通知"),
-                subtitle = tr("Status bar & Lock Screen progress", "在状态栏与锁屏中实时显示运行进度"),
-                segmentPosition = PocketIonSegmentedPosition.SINGLE,
-                leadingContent = {
-                    PocketIonLeadingIconBox(slot = PocketIonAccentSlot.NEUTRAL) {
-                        PocketIonBrandMark(
-                            size = style.iconSizes.toolbar,
-                            tint = colors.slotNeutralText,
+        SettingsSubpageSection(tr("Live progress", "实时进度")) {
+            PocketIonSegmentedGroup {
+                PocketIonListRow(
+                    title = tr("Live Updates", "实时进度通知"),
+                    subtitle = tr("Status bar & Lock Screen progress", "在状态栏与锁屏中实时显示运行进度"),
+                    segmentPosition = PocketIonSegmentedPosition.SINGLE,
+                    leadingContent = {
+                        PocketIonLeadingIconBox(slot = PocketIonAccentSlot.NEUTRAL) {
+                            PocketIonBrandMark(
+                                size = style.iconSizes.toolbar,
+                                tint = colors.slotNeutralText,
+                            )
+                        }
+                    },
+                    onClick = {
+                        val next = !appearance.liveUpdatesEnabled
+                        coordinator.settingsStore.updateAppearance { it.copy(liveUpdatesEnabled = next) }
+                        if (next) onRequestNotificationPermission()
+                    },
+                    trailingContent = {
+                        PocketIonSwitch(
+                            checked = appearance.liveUpdatesEnabled,
+                            onCheckedChange = { enabled ->
+                                coordinator.settingsStore.updateAppearance { it.copy(liveUpdatesEnabled = enabled) }
+                                if (enabled) onRequestNotificationPermission()
+                            },
+                            modifier = Modifier.testTag("switch-notif-live-updates"),
                         )
-                    }
-                },
-                onClick = {
-                    val next = !appearance.liveUpdatesEnabled
-                    coordinator.settingsStore.updateAppearance { it.copy(liveUpdatesEnabled = next) }
-                    if (next) onRequestNotificationPermission()
-                },
-                trailingContent = {
-                    PocketIonSwitch(
-                        checked = appearance.liveUpdatesEnabled,
-                        onCheckedChange = { enabled ->
-                            coordinator.settingsStore.updateAppearance { it.copy(liveUpdatesEnabled = enabled) }
-                            if (enabled) onRequestNotificationPermission()
-                        },
-                        modifier = Modifier.testTag("switch-notif-live-updates"),
-                    )
-                },
-            )
+                    },
+                )
+            }
         }
     }
 }

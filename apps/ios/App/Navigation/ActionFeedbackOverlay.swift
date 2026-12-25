@@ -30,7 +30,7 @@ struct ActionFeedbackOverlay: View {
                         }
                     }
                 )
-                .padding(.horizontal, 16)
+                .padding(.horizontal, PocketIonSpacing.pageMargin)
                 .padding(.bottom, bottomPadding)
                 .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }

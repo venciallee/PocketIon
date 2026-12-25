@@ -2,14 +2,33 @@
   <style>
     .tile { fill: #ffffff; stroke: rgba(12, 13, 16, 0.14); }
     .mark { stroke: #0c0d10; }
+    .r0 { stop-color: #1746c4; }
+    .r1 { stop-color: #255ce6; }
+    .r2 { stop-color: #6a9dff; }
+    .r3 { stop-color: #f6cf73; }
+    .r4 { stop-color: #e8a81e; }
     @media (prefers-color-scheme: dark) {
       .tile { fill: #141517; stroke: rgba(255, 255, 255, 0.16); }
       .mark { stroke: #f4f5f6; }
+      .r0 { stop-color: #3f6ff5; }
+      .r1 { stop-color: #6f9dff; }
+      .r2 { stop-color: #c3d6ff; }
+      .r3 { stop-color: #fbe7b4; }
+      .r4 { stop-color: #f7c750; }
     }
   </style>
+  <defs>
+    <linearGradient id="ring" gradientUnits="userSpaceOnUse" x1="6.2" y1="17.8" x2="17.8" y2="6.2">
+      <stop class="r0" offset="0" />
+      <stop class="r1" offset="0.35" />
+      <stop class="r2" offset="0.66" />
+      <stop class="r3" offset="0.76" />
+      <stop class="r4" offset="1" />
+    </linearGradient>
+  </defs>
   <rect class="tile" x="0.5" y="0.5" width="31" height="31" rx="7.2" stroke-width="1" />
   <g class="mark" fill="none" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" transform="translate(4 4)">
-    <path d="M19.43 8.53A8.2 8.2 0 1 1 13.42 3.92" />
+    <path d="M19.43 8.53A8.2 8.2 0 1 1 13.42 3.92" stroke="url(#ring)" />
     <path d="M8.7 9.5 11.2 12l-2.5 2.5" />
     <path d="M12.6 14.7h3" />
   </g>

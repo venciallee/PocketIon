@@ -23,12 +23,21 @@
                                     <constraint firstAttribute="height" constant="96" id="7yN-2Q-hIcon"/>
                                 </constraints>
                             </imageView>
+                            <imageView clipsSubviews="NO" userInteractionEnabled="NO" contentMode="scaleAspectFit" horizontalHuggingPriority="251" verticalHuggingPriority="251" image="LaunchWordmark" translatesAutoresizingMaskIntoConstraints="NO" id="wM4-7R-dEf">
+                                <rect key="frame" x="101" y="755" width="200" height="80"/>
+                                <constraints>
+                                    <constraint firstAttribute="width" constant="200" id="w8R-3S-wWord"/>
+                                    <constraint firstAttribute="height" constant="80" id="h9T-4U-hWord"/>
+                                </constraints>
+                            </imageView>
                         </subviews>
                         <viewLayoutGuide key="safeArea" id="Bcu-3y-fUS"/>
                         <color key="backgroundColor" name="LaunchBackground"/>
                         <constraints>
                             <constraint firstItem="hR0-9K-aBc" firstAttribute="centerX" secondItem="Ze5-6b-2t3" secondAttribute="centerX" id="cX1-Icon"/>
                             <constraint firstItem="hR0-9K-aBc" firstAttribute="centerY" secondItem="Ze5-6b-2t3" secondAttribute="centerY" id="cY1-Icon"/>
+                            <constraint firstItem="wM4-7R-dEf" firstAttribute="centerX" secondItem="Ze5-6b-2t3" secondAttribute="centerX" id="cX2-Word"/>
+                            <constraint firstItem="Bcu-3y-fUS" firstAttribute="bottom" secondItem="wM4-7R-dEf" secondAttribute="bottom" constant="5" id="bT2-Word"/>
                         </constraints>
                     </view>
                 </viewController>
@@ -39,6 +48,7 @@
     </scenes>
     <resources>
         <image name="LaunchIcon" width="96" height="96"/>
+        <image name="LaunchWordmark" width="200" height="80"/>
         <namedColor name="LaunchBackground">
             <color red="0.95686274509803926" green="0.96078431372549022" blue="0.96862745098039216" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
         </namedColor>

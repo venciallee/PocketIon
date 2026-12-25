@@ -174,7 +174,8 @@ public object JsonStepAndSummaryDecoder {
         trajMeta: JsonObject?,
         sourceMetadata: JsonObject?,
     ): Boolean {
-        val containers = listOfNotNull(obj, sourceMetadata, annotations, trajMeta)
+        val nestedSourceMetadata = trajMeta?.obj("sourceMetadata") ?: trajMeta?.obj("source_metadata")
+        val containers = listOfNotNull(obj, sourceMetadata, nestedSourceMetadata, annotations, trajMeta)
         val hasParentConversation = containers.any { container ->
             nonEmpty(container.str("parentConversationId")) != null ||
                 nonEmpty(container.str("parent_conversation_id")) != null ||
@@ -182,6 +183,12 @@ public object JsonStepAndSummaryDecoder {
                 nonEmpty(container.str("parent_cascade_id")) != null
         }
         if (hasParentConversation) return true
+
+        val hasSubagentSpec = trajMeta?.obj("subagentSpec") != null ||
+            trajMeta?.obj("subagent_spec") != null ||
+            obj.obj("subagentSpec") != null ||
+            obj.obj("subagent_spec") != null
+        if (hasSubagentSpec) return true
 
         val isBattleModeFork = containers.any { container ->
             container.bool("isBattleModeFork") == true ||
@@ -202,6 +209,12 @@ public object JsonStepAndSummaryDecoder {
         }
         if (isSoftDeleted) return true
 
+        val numericSource = obj.int("source") ?: trajMeta?.int("source")
+        if (numericSource == 16) return true // CORTEX_TRAJECTORY_SOURCE_SUBAGENT
+
+        val numericTrajectoryType = obj.int("trajectoryType") ?: obj.int("trajectory_type")
+        if (numericTrajectoryType == 22 || numericTrajectoryType == 23) return true // SIDE_QUESTION / COMMIT_MESSAGE_GENERATION
+
         val sourceTokens = containers.flatMap { container ->
             listOfNotNull(
                 container.str("source"),
@@ -215,7 +228,10 @@ public object JsonStepAndSummaryDecoder {
         }
         return sourceTokens.any { token ->
             val upper = token.trim().uppercase()
-            upper.contains("SIDE_QUESTION") || upper.contains("COMMIT_MESSAGE_GENERATION")
+            upper == "SUBAGENT" ||
+                upper == "CORTEX_TRAJECTORY_SOURCE_SUBAGENT" ||
+                upper.contains("SIDE_QUESTION") ||
+                upper.contains("COMMIT_MESSAGE_GENERATION")
         }
     }
 
