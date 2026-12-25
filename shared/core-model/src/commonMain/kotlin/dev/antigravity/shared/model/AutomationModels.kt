@@ -81,10 +81,11 @@ public object AutomationRunStatusSerializer : ResilientEnumSerializer<Automation
 public data class AutomationRunRecord(
     public val id: String,
     public val status: AutomationRunStatus,
-    public val timestampLabel: String,
     public val summary: String,
     public val canRetry: Boolean = status == AutomationRunStatus.FAILED,
     public val cascadeId: String? = null,
+    /** When it finished or, while it runs, when it started. `0` when the computer didn't say. */
+    public val atEpochMs: Long = 0L,
 )
 
 @Serializable
@@ -117,6 +118,8 @@ public data class AutomationItem(
     public val credentialExpirationTimeEpochMs: Long? = null,
     /** The model as the host stores it (`--model=…`), `null` for the host's default. [modelLabel] is only its short name. */
     public val modelArg: String? = null,
+    /** When [lastRunText] happened, `0` when it has no time of its own ("Active", "Scheduled · Ready"). */
+    public val lastRunAtEpochMs: Long = 0L,
     /** Only on the answer to a create: what the computer refused right after it. A list never has it. */
     @Transient
     public val setupIssue: AutomationSetupIssue? = null,
@@ -126,7 +129,7 @@ public data class AutomationItem(
         get() = lastRunText == AWAITING_RUN_REPORT_TEXT
 
     public companion object {
-        public const val AWAITING_RUN_REPORT_TEXT: String = "Triggered · just now"
+        public const val AWAITING_RUN_REPORT_TEXT: String = "Triggered"
     }
 }
 
@@ -397,6 +400,8 @@ public data class ContextCandidateItem(
     public val targetUri: String? = null,
     public val isRecent: Boolean = false,
     public val arrivedLate: Boolean = false,
+    /** A conversation's last change, `0` for everything else. */
+    public val updatedAtEpochMs: Long = 0L,
 ) {
     public val attachmentKind: ComposerAttachmentChip.Kind
         get() = when (category) {

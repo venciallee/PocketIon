@@ -357,23 +357,15 @@ public enum MentionAutocompleteEngine: Sendable {
                 let title = summary.title.trimmingCharacters(in: .whitespacesAndNewlines)
                 let projectPart = summary.projectSlug.trimmingCharacters(in: .whitespacesAndNewlines)
                 let showProject = !projectPart.isEmpty && !AntigravityCloudDetector.isNoProjectSlug(projectPart)
-                let timePart = summary.relativeTimeLabel.trimmingCharacters(in: .whitespacesAndNewlines)
-                let sub: String = {
-                    switch (showProject, !timePart.isEmpty) {
-                    case (true, true): return "\(projectPart) · \(timePart)"
-                    case (true, false): return projectPart
-                    case (false, true): return timePart
-                    case (false, false): return ""
-                    }
-                }()
                 addCandidate(
                     ContextCandidateItem(
                         id: "conv:\(summary.cascadeId)",
                         category: .mentions,
                         title: title,
-                        subtitle: sub,
+                        subtitle: showProject ? projectPart : "",
                         chipLabel: "@\(title)",
-                        targetUri: summary.cascadeId
+                        targetUri: summary.cascadeId,
+                        updatedAt: summary.updatedAt
                     )
                 )
             }

@@ -120,6 +120,11 @@ public struct HostSyncHealth: Sendable, Equatable {
         self.streamHealthy = streamHealthy
         self.lastFailureReason = lastFailureReason
     }
+
+    /// When the computer last answered. nil when it hasn't since the app started.
+    public var lastHeardAt: Date? {
+        [lastTargetRpcSuccessAt, lastStreamFrameAt, lastSummaryVerifiedAt, lastApprovalVerifiedAt].compactMap { $0 }.max()
+    }
 }
 
 /// Thread-safe per-host tracker strictly separating transport connectivity from verified

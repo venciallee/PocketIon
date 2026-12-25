@@ -204,20 +204,16 @@ class SlashCommandProgressiveCatalogTest {
     }
 
     @Test
-    fun backgroundRefreshOfAnotherWorkspaceOnlyFillsTheCache() = runTest {
+    fun enteringAnotherWorkspaceHidesTheSkillsOfTheFirstWithoutADownload() = runTest {
         withContext(Dispatchers.Default) {
             val host = Host()
             val coordinator = host.connect()
             coordinator.open(repoA)
-            val shown = coordinator.live()
-            coordinator.refreshSlashCommands(workspaceUris = repoB, userInitiated = false)
-            assertEquals(shown, coordinator.live())
-            assertFalse(coordinator.settingsStore.state.value.isRefreshingSlashCommands)
-
-            val calls = host.calls("GetAllSkills")
-            coordinator.open(repoB)
-            assertTrue("/repo-b-skill" in coordinator.live())
-            assertEquals(calls, host.calls("GetAllSkills"))
+            coordinator.showSavedSlashCommands(workspaceUris = repoB)
+            assertTrue("/shared-skill" in coordinator.live())
+            assertFalse("/repo-a-skill" in coordinator.live(), "Skills of another repository must not be offered")
+            assertTrue(coordinator.needsSlashCommandsRefresh(workspaceUris = repoB))
+            assertEquals(1, host.calls("GetAllSkills"))
         }
     }
 
@@ -257,22 +253,6 @@ class SlashCommandProgressiveCatalogTest {
             assertTrue("/repo-a-skill" in coordinator.live())
             assertTrue(coordinator.isLastSlashCommandsFetchIncomplete())
             assertTrue(coordinator.needsSlashCommandsRefresh(workspaceUris = repoA))
-        }
-    }
-
-    @Test
-    fun prewarmLoadsAScopeOnce() = runTest {
-        withContext(Dispatchers.Default) {
-            val host = Host()
-            val coordinator = host.connect()
-            coordinator.prewarmComposerContext(workspaceUri = repoA.single())
-            assertEquals(1, host.calls("ReadDir"))
-            assertEquals(1, host.calls("GetAllSkills"))
-            coordinator.prewarmComposerContext(workspaceUri = repoA.single())
-            assertEquals(1, host.calls("GetAllSkills"))
-            assertFalse(coordinator.needsSlashCommandsRefresh(workspaceUris = repoA))
-            coordinator.prewarmComposerContext(workspaceUri = "cloud://repo", isCloudSession = true)
-            assertEquals(1, host.calls("GetAllSkills"))
         }
     }
 }

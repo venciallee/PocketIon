@@ -33,6 +33,7 @@ import dev.antigravity.shared.protocol.ProtocolCompatibilityEngine
 import dev.antigravity.shared.protocol.SchedulerTaskIntent
 import dev.antigravity.shared.protocol.WorkspaceProbeSource
 import dev.antigravity.shared.protocol.currentTimeMillis
+import dev.antigravity.shared.protocol.TransportConnectionDeadException
 import dev.antigravity.shared.protocol.withNetworkOperationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -389,7 +390,7 @@ public class ConversationSyncStore(
             refreshedSummaryHostKeys = refreshedSummaryKeys,
             refreshedWorkspaceHostKeys = refreshedWorkspaceKeys,
             preserveOlderCloudTailBeforeMs = if (handshake.hasMoreCloudPages) {
-                handshake.summaries.filter { it.isCloud }.minOfOrNull { it.updatedAtEpochMs }
+                handshake.summaries.filter { it.isCloud && it.updatedAtEpochMs > 0L }.minOfOrNull { it.updatedAtEpochMs }
             } else {
                 null
             },
@@ -628,7 +629,7 @@ public class ConversationSyncStore(
             val hasMoreCloudPages = isRelay && includeCloud && result.cloudSucceeded &&
                 (result.hasMoreCloudPages || client.hasPendingCloudConversationsPage())
             val preserveOlderCloudTailBeforeMs = if (hasMoreCloudPages) {
-                result.summaries.filter { it.isCloud }.minOfOrNull { it.updatedAtEpochMs }
+                result.summaries.filter { it.isCloud && it.updatedAtEpochMs > 0L }.minOfOrNull { it.updatedAtEpochMs }
             } else {
                 null
             }
@@ -872,6 +873,7 @@ public class ConversationSyncStore(
                                 var firstFrameAtMs = 0L
                                 var lastFrameAtMs = streamOpenedAtMs
                                 var recycledByWatchdog = false
+                                var isConnectionReplaced = false
                                 var firstFrameTimedOut = false
                                 var collectorFailure: Throwable? = null
                                 hostSyncHealthTracker?.recordStreamConnected(healthHostId)
@@ -1008,6 +1010,8 @@ public class ConversationSyncStore(
                                                 }
                                             } catch (ce: CancellationException) {
                                                 if (!recycledByWatchdog && !firstFrameTimedOut) throw ce
+                                            } catch (_: TransportConnectionDeadException) {
+                                                isConnectionReplaced = true
                                             } catch (err: Throwable) {
                                                 collectorFailure = err
                                             }
@@ -1139,10 +1143,15 @@ public class ConversationSyncStore(
                                     }
                                     collectorFailure?.let { throw it }
                                     if (!isActive) break
-                                    if (recycledByWatchdog) {
+                                    if (recycledByWatchdog || isConnectionReplaced) {
                                         needsReconnectCatchUp = true
-                                        client.recordSummaryStreamFailure(targetUuid, failedAtMs = clockMsProvider())
-                                        hostSyncHealthTracker?.recordStreamDisconnected(healthHostId, reason = "watchdog-recycle")
+                                        if (!isConnectionReplaced) {
+                                            client.recordSummaryStreamFailure(targetUuid, failedAtMs = clockMsProvider())
+                                        }
+                                        hostSyncHealthTracker?.recordStreamDisconnected(
+                                            healthHostId,
+                                            reason = if (isConnectionReplaced) "connection-replaced" else "watchdog-recycle",
+                                        )
                                         approvalSyncCoordinator?.markHostCatchUpDebt(healthHostId, reason = "stream-watchdog-recycle")
                                         val (primaryHealthy, primaryDegraded) = healthMutex.withLock {
                                             healthyTargetKeys.remove(targetKey)
@@ -1200,7 +1209,9 @@ public class ConversationSyncStore(
                                             summaryStreamSingleRebuildCount += 1
                                         }
                                     }
-                                    delay(cleanEofDelayMs)
+                                    // The relay ends long streams normally. Reopen soon, or updates arrive seconds late.
+                                    val didLiveLong = receivedFrame && clockMsProvider() - streamOpenedAtMs >= LONG_LIVED_STREAM_MS
+                                    delay(if (didLiveLong) minOf(cleanEofDelayMs, LONG_LIVED_STREAM_REOPEN_DELAY_MS) else cleanEofDelayMs)
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (e: Throwable) {
@@ -1952,8 +1963,16 @@ public class ConversationSyncStore(
         }
         val nowMs = currentTimeMillis()
         val mergedStepCount = maxOf(existing.stepCount, incoming.stepCount)
-        val hasNewActivity = incoming.stepCount > existing.stepCount ||
-            (incoming.updatedAtEpochMs - existing.updatedAtEpochMs) > 500L
+        val cameWithoutTime = incoming.updatedAtEpochMs <= 0L
+        // A row that came without a time keeps the time that is known.
+        val incomingUpdatedAtMs = if (cameWithoutTime) existing.updatedAtEpochMs else incoming.updatedAtEpochMs
+        // A row that only gets its time is the same row. Without two times to compare, only the end of a run is news.
+        val isLater = if (cameWithoutTime || existing.updatedAtEpochMs <= 0L) {
+            existing.isRunningStatus && incoming.hasExplicitStatus && !incoming.isRunningStatus
+        } else {
+            incomingUpdatedAtMs - existing.updatedAtEpochMs > 500L
+        }
+        val hasNewActivity = incoming.stepCount > existing.stepCount || isLater
         val latestViewed = listOfNotNull(existing.lastUserViewTimeEpochMs, incoming.lastUserViewTimeEpochMs).maxOrNull()
         val trackedByCoordinator = approvalSyncCoordinator?.hasPendingApproval(
             cascadeId = incoming.cascadeId,
@@ -2066,7 +2085,7 @@ public class ConversationSyncStore(
                 resolvedBackgroundTaskCount > 0 -> false
             resolvedStatus == CortexStepStatus.WAITING || resolvedStatus == CortexStepStatus.BLOCKED -> true
             hasNewActivity -> incoming.isUnread
-            latestViewed != null && incoming.updatedAtEpochMs <= latestViewed -> false
+            latestViewed != null && incomingUpdatedAtMs in 1L..latestViewed -> false
             else -> incoming.isUnread
         }
         val effectiveUnread = resolveMergedUnreadState(
@@ -2170,7 +2189,6 @@ public class ConversationSyncStore(
             currentStepIndex = incoming.currentStepIndex,
             totalSteps = maxOf(existing.totalSteps, incoming.totalSteps),
             updatedAtEpochMs = maxOf(existing.updatedAtEpochMs, incoming.updatedAtEpochMs),
-            relativeTimeLabel = incoming.relativeTimeLabel,
             statusSubtitle = effectiveSubtitle,
             isPinned = resolvedPinned,
             isArchived = resolvedArchived,
@@ -2379,7 +2397,7 @@ public class ConversationSyncStore(
                     stepCount = coveredStepCount,
                     currentStepIndex = maxOf(1, coveredStepCount),
                     totalSteps = maxOf(1, coveredStepCount),
-                    updatedAtEpochMs = steps.lastOrNull()?.createdAtEpochMs?.takeIf { it > 0L } ?: currentTimeMillis(),
+                    updatedAtEpochMs = steps.lastKnownTimeMs(),
                     statusSubtitle = "$coveredStepCount steps",
                     lastMessagePreview = derivedPreview,
                     isCloud = resolvedCloud,
@@ -2634,7 +2652,7 @@ public class ConversationSyncStore(
                     stepCount = effectiveCount,
                     currentStepIndex = maxOf(1, effectiveCount),
                     totalSteps = maxOf(1, effectiveCount),
-                    updatedAtEpochMs = steps.lastOrNull()?.createdAtEpochMs?.takeIf { it > 0L } ?: currentTimeMillis(),
+                    updatedAtEpochMs = steps.lastKnownTimeMs(),
                     statusSubtitle = JsonStepAndSummaryDecoder.buildLiveStatusSubtitle(
                         status = nextStatus,
                         stepCount = effectiveCount,
@@ -4389,6 +4407,10 @@ public class ConversationSyncStore(
 
         private const val MAX_SENT_CONVERSATION_RUNTIMES: Int = 64
 
+        /** A summary stream open for this long was healthy, so its normal end needs no cool-down. */
+        private const val LONG_LIVED_STREAM_MS: Long = 10_000L
+        private const val LONG_LIVED_STREAM_REOPEN_DELAY_MS: Long = 500L
+
         /**
          * Formats the subtitle for a conversation summary with stale-sync awareness:
          * when the owning host is offline/disconnected and the cached summary was `IN_PROGRESS`
@@ -4433,3 +4455,10 @@ public class ConversationSyncStore(
         )
     }
 }
+
+private val CascadeSummary.isRunningStatus: Boolean
+    get() = status == CortexStepStatus.IN_PROGRESS || status == CortexStepStatus.PENDING
+
+/** When the last step that says so was made, or `0`: the list then shows no time. */
+private fun List<CascadeStep>.lastKnownTimeMs(): Long =
+    lastOrNull { it.createdAtEpochMs > 0L }?.createdAtEpochMs ?: 0L

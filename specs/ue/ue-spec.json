@@ -37,7 +37,11 @@
       "inline": ["Between things side by side", 8, 8],
       "lines": ["Title to its second line", 2, 0]
     },
-    "row": {"slot": ["Room for a row’s icon", 34, 40], "one": ["Row, one line", 52, 56], "two": ["Row, two lines", 60, 72]},
+    "row": {"slot": ["Room for a row’s icon", 34, 40], "one": ["Row, one line", 52, 56], "two": ["Row, two lines", 60, 72], "conversation": ["A conversation in the sidebar", 44, 48], "dot": ["The dot in front of a row’s second line", 7, 7]},
+    "nameStart": {
+      "section": ["A name in the sidebar, under a section title", 16, 28],
+      "project": ["A project in the sidebar, and a name under it", 62, 64]
+    },
     "corner": {
       "box": ["A box", 22, 20],
       "between": ["Between the rows of a box", 0, 4],
@@ -64,11 +68,35 @@
       "corner": ["Its corner, with one line and with more", 25, 28],
       "button": ["Room for + and for send, stop and speak. The circle is as big", 36, 48],
       "inset": ["From that button to the sides and the bottom", 7, 4]
+    },
+    "scanner": {
+      "picture": ["What the camera sees, how high", 300, 300],
+      "pictureLeast": ["The same with text at 200 %", 200, 200],
+      "finder": ["The finder in it", 200, 200],
+      "finderLine": ["The finder’s line", 4, 4],
+      "step": ["A row that says where the code is", 44, 48]
+    },
+    "table": {
+      "row": ["Above and below a cell", 10, 12],
+      "column": ["Between columns", 16, 16],
+      "nameAbove": ["Above a name that stands for several rows", 14, 14],
+      "nameBelow": ["From that name to its first row", 2, 2]
+    },
+    "sheet": {
+      "field": ["The search field in its header", 44, 56],
+      "underHeader": ["Header to what is under it", 16, 16],
+      "pinnedTop": ["Above what stays at the bottom", 8, 8],
+      "pinnedBottom": ["Under what stays at the bottom", 16, 24],
+      "pinnedFade": ["The list fades out above it over", 28, 28],
+      "greyTitle": ["A grey section title while a list comes, its length", 92, 92],
+      "fittedMax": ["A list opens as high as its rows up to here, else half. Android: half, from Material", 440, null]
     }
   },
   "steps": [2, 4, 6, 8, 12, 16, 20, 24, 32],
   "limit": {
-    "pinned": ["Pinned conversations in the sidebar, then “9 more”. One more than this shows all", 5]
+    "pinned": ["Pinned conversations in the sidebar, then “9 more”. One more than this shows all", 5],
+    "largeText": ["Text size in per cent from which a name in the sidebar has two lines, and its time or its number a line of its own. On iPhone the accessibility sizes", 150],
+    "skeletonRows": ["Grey rows while a list comes", 5]
   },
   "color": {
     "canvas": ["The page", "#F4F5F7", "#08090A"],
@@ -463,16 +491,32 @@
       "offline": ["Offline", "离线", "It can’t", "Disconnected, Unavailable"],
       "syncing": ["Syncing", "正在同步", "Reached, getting what is new, for more than 2 s", "Loading, Refreshing"],
       "delayed": ["Delayed", "同步延迟", "Behind for 10 s, and the last check failed", "Sync delayed, Degraded, Stale"],
-      "reconnecting": ["Reconnecting", "正在重连", "It was there a moment ago, the app tries again", "Connecting again"]
+      "reconnecting": ["Reconnecting", "正在重连", "It was there a moment ago, the app tries again", "Connecting again"],
+      "showAll": ["Show them all", "全部显示", "What a tap on “9 more” does, read aloud", "Expand, Load more"],
+      "cloud": ["Cloud", "云端", "The name of the computer in the cloud", "Antigravity, Remote"],
+      "theComputer": ["The computer", "电脑", "Starts a sentence about a computer without a name", "The host"],
+      "googleSignInExpired": ["Your Google sign-in has expired. Sign in again, then retry.", "Google 登录已过期。请重新登录，然后重试。", "The computer is reached through Google, and the sign-in on this phone ran out", "Sign in again on the computer"],
+      "notAvailable": ["Not available", "不可用", "Only read aloud, for a row that can’t be picked. Its second line says why", "Disabled"],
+      "clearSearch": ["Clear search", "清除搜索内容", "Only read aloud, for the button that empties a search field", "Reset"]
     },
     "counts": {
       "needYou": ["{n} needs you", "{n} need you", "{n} 项等你处理"],
       "unread": ["{n} unread", "{n} unread", "{n} 项未读"],
-      "running": ["{n} running", "{n} running", "{n} 项运行中"]
+      "running": ["{n} running", "{n} running", "{n} 项运行中"],
+      "more": ["{n} more", "{n} more", "还有 {n} 条"],
+      "morePinned": ["{n} more pinned conversation", "{n} more pinned conversations", "还有 {n} 条已置顶对话"],
+      "conversationsNeedYou": ["{n} needs you", "{n} need you", "{n} 条等你处理"],
+      "conversationsFailed": ["{n} failed", "{n} failed", "{n} 条失败"],
+      "conversationsRunning": ["{n} running", "{n} running", "{n} 条运行中"],
+      "conversationsUnread": ["{n} unread", "{n} unread", "{n} 条未读"]
     },
     "patterns": {
       "couldnt": ["Couldn’t {what}", "无法{what}", "Something failed. what: open the conversation · 打开对话", "Failed to, Unable to, Could not"],
       "isOffline": ["{what} is offline", "{what} 已离线", "The computer can’t be reached. what: its name", "Host offline"],
+      "didntAnswer": ["{what} didn’t answer.", "{what} 没有回应。", "The second line when it is there but nothing came back. what: its name", "Host didn’t answer, Request timed out"],
+      "answeredWithError": ["{what} answered with an error.", "{what} 返回了错误。", "The second line when something came back that the app can’t use. what: its name", "HTTP 500, what the computer wrote"],
+      "signInAgain": ["Sign in again on {what}, then retry.", "请在 {what} 上重新登录，然后重试。", "The computer rejected this phone. what: its name", "Unauthorized, HTTP 401"],
+      "loading": ["Loading {what}", "正在加载{what}", "Only read aloud, while grey bars show. what: artifacts · 产物", "Loading…"],
       "noMatches": ["No matches for “{what}”", "没有找到“{what}”", "A search without results", "No results"]
     },
     "catch": {
@@ -492,9 +536,13 @@
       ["Read aloud", "just now · 5 minutes ago · 3 hours ago · yesterday · 4 days ago · December 19", "the same"],
       ["While it runs", "0:42 · 6:12 · 1:04:09", "the same"],
       ["How long it took", "42s · 6m · 1h 4m", "42 秒 · 6 分钟 · 1 小时 4 分钟"],
+      ["Both of these, read aloud", "42 seconds · 6 minutes · 1 hour 4 minutes", "the same"],
       ["Counts", "4/7 · 99+ · +128 −14", "the same"]
     ],
     "note": "Hours while it is the same day or less than 12 hours ago. Yesterday is the day before today, not 24 hours. From the 7th day on it is a date, with the year if it isn’t this one. Made when it is shown, from the time itself, so it never gets old.",
+    "every": 60,
+    "ahead": 60,
+    "missing": "A page that shows times makes them again every minute while it is on the screen, not in the background. A time that is missing, or more than a minute ahead of the phone’s clock, isn’t shown and takes no space.",
     "catch": {"ios": "\\\\\\([^)]*\\)\\s?(?:m|h|d|min|hr) ago\"|\"\\\\\\(Int\\(delta|分钟前\"|小时前\"", "android": "\\$\\{?\\w+\\}?\\s?(?:m|h|d|min|hr) ago\"|分钟前\"|小时前\""}
   },
   "change": {

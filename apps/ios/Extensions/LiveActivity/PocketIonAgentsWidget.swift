@@ -172,14 +172,17 @@ public struct PocketIonAgentsWidgetEntry: TimelineEntry {
         SharedAppGroupLanguageStore.resolveIsChinese(explicitLanguageTag: snapshot.preferredLanguageCode)
     }
 
-    public func offlineDurationText(now: Date = Date()) -> String {
-        let reference = snapshot.hostOfflineSince ?? snapshot.generatedAt
-        let minutes = max(1, Int(now.timeIntervalSince(reference) / 60.0))
-        if minutes >= 60 {
-            let hours = minutes / 60
-            return isChinese ? "\(hours)小时" : "\(hours)h"
-        }
-        return isChinese ? "\(minutes)分钟" : "\(minutes)m"
+    /// `workshop offline · 4m ago`, seen at the date of this entry.
+    public func offlineText(namesHost: Bool = true, _ style: PocketIonTime.Style = .line) -> String {
+        let language: AppLanguage = isChinese ? .zhHans : .english
+        let offline = language.t("offline", "离线")
+        return WidgetTime.line(
+            namesHost ? "\(snapshot.activeHostName) \(offline)" : offline,
+            since: snapshot.hostOfflineSince,
+            at: date,
+            style: style,
+            language
+        )
     }
 }
 
@@ -219,9 +222,11 @@ public struct PocketIonAgentsWidgetProvider: TimelineProvider {
             waitingCount: 0,
             items: []
         )
-        let entry = PocketIonAgentsWidgetEntry(date: now, snapshot: snapshot, isPreview: false)
         let nextRefresh = Calendar.current.date(byAdding: .minute, value: 15, to: now) ?? now.addingTimeInterval(900)
-        completion(Timeline(entries: [entry], policy: .after(nextRefresh)))
+        // Only the offline line has a time in it.
+        let dates = snapshot.isHostOnline ? [now] : WidgetTime.entryDates(from: now, to: nextRefresh)
+        let entries = dates.map { PocketIonAgentsWidgetEntry(date: $0, snapshot: snapshot, isPreview: false) }
+        completion(Timeline(entries: entries, policy: .after(nextRefresh)))
     }
 }
 
@@ -356,6 +361,7 @@ struct PocketIonAgentsWidgetView: View {
                     .lineLimit(2)
 
                 Text(smallStatusText(for: item, isOffline: effectiveOffline))
+                    .accessibilityLabel(smallStatusText(for: item, isOffline: effectiveOffline, .voice))
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(statusColor(for: item, isOffline: effectiveOffline))
                     .lineLimit(1)
@@ -367,8 +373,11 @@ struct PocketIonAgentsWidgetView: View {
 
                 Text(
                     isOffline
-                        ? "\(entry.snapshot.activeHostName) \(t("offline", "离线")) · \(entry.offlineDurationText(now: entry.date))"
+                        ? entry.offlineText()
                         : t("No active agents", "暂无运行中任务")
+                )
+                .accessibilityLabel(
+                    isOffline ? entry.offlineText(.voice) : t("No active agents", "暂无运行中任务")
                 )
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(PocketIonPalette.secondaryDark.swiftUIColor)
@@ -379,9 +388,11 @@ struct PocketIonAgentsWidgetView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    private func smallStatusText(for item: PocketIonWidgetConversationItem, isOffline: Bool) -> String {
+    private func smallStatusText(
+        for item: PocketIonWidgetConversationItem, isOffline: Bool, _ style: PocketIonTime.Style = .line
+    ) -> String {
         if item.phase.isGrey(whenOffline: isOffline) {
-            return "\(entry.snapshot.activeHostName) \(t("offline", "离线")) · \(entry.offlineDurationText(now: entry.date))"
+            return entry.offlineText(style)
         }
         switch item.phase {
         case .waitingApproval:
@@ -433,7 +444,8 @@ struct PocketIonAgentsWidgetView: View {
 
                 Spacer(minLength: PocketIonSpacing.s6)
 
-                Text(mediumHeaderTrailing)
+                Text(mediumHeaderTrailing(.line))
+                    .accessibilityLabel(mediumHeaderTrailing(.voice))
                     .font(.system(size: 12, weight: .regular))
                     .monospacedDigit()
                     .foregroundStyle(PocketIonPalette.secondaryDark.swiftUIColor)
@@ -451,7 +463,12 @@ struct PocketIonAgentsWidgetView: View {
                     )
                     Text(
                         isOffline
-                            ? "\(entry.snapshot.activeHostName) \(t("offline", "离线")) · \(entry.offlineDurationText(now: entry.date))"
+                            ? entry.offlineText()
+                            : t("No active agents · Tap to start", "暂无运行中任务 · 轻点开始")
+                    )
+                    .accessibilityLabel(
+                        isOffline
+                            ? entry.offlineText(.voice)
                             : t("No active agents · Tap to start", "暂无运行中任务 · 轻点开始")
                     )
                     .font(.system(size: 13.5, weight: .medium))
@@ -497,9 +514,9 @@ struct PocketIonAgentsWidgetView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    private var mediumHeaderTrailing: String {
+    private func mediumHeaderTrailing(_ style: PocketIonTime.Style) -> String {
         if isOffline {
-            return "\(t("offline", "离线")) · \(entry.offlineDurationText(now: entry.date))"
+            return entry.offlineText(namesHost: false, style)
         }
         let active = entry.snapshot.runningCount + entry.snapshot.waitingCount
         if active > 0 {
@@ -568,6 +585,7 @@ struct PocketIonAgentsWidgetView: View {
             }
 
             Text(lockScreenStatusText(for: item))
+                .accessibilityLabel(lockScreenStatusText(for: item, .voice))
                 .font(.system(size: 12, weight: .regular))
                 .lineLimit(1)
 
@@ -586,12 +604,14 @@ struct PocketIonAgentsWidgetView: View {
         .widgetAccentable()
     }
 
-    private func lockScreenStatusText(for item: PocketIonWidgetConversationItem?) -> String {
+    private func lockScreenStatusText(
+        for item: PocketIonWidgetConversationItem?, _ style: PocketIonTime.Style = .line
+    ) -> String {
         guard let item else {
             return t("No active agents", "暂无运行中任务")
         }
         if item.phase.isGrey(whenOffline: isOffline && !item.isCloud) {
-            return "\(entry.snapshot.activeHostName) \(t("offline", "离线")) · \(entry.offlineDurationText(now: entry.date))"
+            return entry.offlineText(style)
         }
         switch item.phase {
         case .waitingApproval:
@@ -612,7 +632,7 @@ struct PocketIonAgentsWidgetView: View {
 
     @ViewBuilder
     private var lockScreenInlineWidget: some View {
-        let inlineLabelText = lockScreenInlineText
+        let inlineLabelText = lockScreenInlineText(.line)
         #if canImport(UIKit) && !os(watchOS)
         Label {
             Text(inlineLabelText)
@@ -620,17 +640,19 @@ struct PocketIonAgentsWidgetView: View {
             Image(uiImage: PocketIonInlineMarkImageCache.templateMark14)
                 .renderingMode(.template)
         }
+        .accessibilityLabel(lockScreenInlineText(.voice))
         #else
         Label(inlineLabelText, systemImage: "terminal")
+            .accessibilityLabel(lockScreenInlineText(.voice))
         #endif
     }
 
-    private var lockScreenInlineText: String {
+    private func lockScreenInlineText(_ style: PocketIonTime.Style) -> String {
         guard let item = entry.primaryItem else {
             return t("PocketIon · Idle", "PocketIon · 空闲")
         }
         if item.phase.isGrey(whenOffline: isOffline && !item.isCloud) {
-            return "\(entry.snapshot.activeHostName) \(t("offline", "离线")) · \(entry.offlineDurationText(now: entry.date))"
+            return entry.offlineText(style)
         }
         var parts: [String] = [item.shortTitle]
         if let fraction = item.stepFractionText {

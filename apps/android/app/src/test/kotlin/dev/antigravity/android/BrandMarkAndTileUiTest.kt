@@ -27,11 +27,13 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.splashscreen.R as SplashScreenR
 import androidx.test.core.app.ApplicationProvider
@@ -244,17 +246,21 @@ class BrandMarkAndTileUiTest {
     private fun capture(name: String) =
         composeRule.onRoot().captureRoboImage("build/outputs/android_ue/BRAND_$name.png")
 
-    private fun sidebar(dark: Boolean) {
+    private fun sidebar(dark: Boolean, name: String) {
         openScene(EsddVerifySceneCase.SIDEBAR_DRAWER, dark)
-        capture(if (dark) "SIDEBAR" else "SIDEBAR_LIGHT")
+        // Home, behind the sidebar, has a tile of its own.
+        val sizes = composeRule.onAllNodesWithTag("brand-tile", useUnmergedTree = true).fetchSemanticsNodes().map { it.size }
+        val side = with(composeRule.density) { UeSpec.Tile.SIDEBAR.dp.roundToPx() }
+        assertTrue("$sizes", IntSize(side, side) in sizes)
+        capture(name)
     }
 
-    private fun about(dark: Boolean) {
+    private fun about(dark: Boolean, name: String) {
         openScene(EsddVerifySceneCase.SETTINGS, dark)
         composeRule.onNodeWithTag("row-settings-about").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertTile(UeSpec.Tile.ABOUT)
-        capture(if (dark) "ABOUT" else "ABOUT_LIGHT")
+        capture(name)
     }
 
     private fun welcome(dark: Boolean, language: AppLanguage = AppLanguage.ENGLISH, fontScale: Float = 1f, name: String) {
@@ -270,19 +276,27 @@ class BrandMarkAndTileUiTest {
 
     @Test
     @Config(qualifiers = "w412dp-h915dp-xhdpi")
-    fun aboutDark() = about(dark = true)
+    fun aboutDark() = about(dark = true, name = "ABOUT")
 
     @Test
     @Config(qualifiers = "w412dp-h915dp-xhdpi")
-    fun aboutLight() = about(dark = false)
+    fun aboutLight() = about(dark = false, name = "ABOUT_LIGHT")
+
+    @Test
+    @Config(qualifiers = "w412dp-h915dp-xhdpi", fontScale = 2f)
+    fun aboutWithLargeText() = about(dark = false, name = "ABOUT_LARGE_TEXT")
 
     @Test
     @Config(qualifiers = "w412dp-h915dp-xhdpi")
-    fun sidebarDark() = sidebar(dark = true)
+    fun sidebarDark() = sidebar(dark = true, name = "SIDEBAR")
 
     @Test
     @Config(qualifiers = "w412dp-h915dp-xhdpi")
-    fun sidebarLight() = sidebar(dark = false)
+    fun sidebarLight() = sidebar(dark = false, name = "SIDEBAR_LIGHT")
+
+    @Test
+    @Config(qualifiers = "w412dp-h915dp-xhdpi", fontScale = 2f)
+    fun sidebarWithLargeText() = sidebar(dark = true, name = "SIDEBAR_LARGE_TEXT")
 
     @Test
     @Config(qualifiers = "w412dp-h915dp-xhdpi")
@@ -303,6 +317,8 @@ class BrandMarkAndTileUiTest {
         fun attribute(id: Int) = TypedValue().also { assertTrue(context.theme.resolveAttribute(id, it, true)) }
         assertEquals(R.drawable.launch_wordmark, attribute(android.R.attr.windowSplashScreenBrandingImage).resourceId)
         assertEquals(R.color.launch_background, attribute(SplashScreenR.attr.windowSplashScreenBackground).resourceId)
+        val discColor = attribute(SplashScreenR.attr.windowSplashScreenIconBackgroundColor)
+        assertEquals(R.color.launch_icon_background, discColor.resourceId)
         val icon = requireNotNull(context.getDrawable(attribute(SplashScreenR.attr.windowSplashScreenAnimatedIcon).resourceId))
         val words = requireNotNull(context.getDrawable(R.drawable.launch_wordmark))
         assertEquals("the size Android gives a branding image", 200 to 80, words.intrinsicWidth to words.intrinsicHeight)
@@ -310,7 +326,7 @@ class BrandMarkAndTileUiTest {
         val picture = Bitmap.createBitmap(412, 915, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(picture)
         canvas.drawColor(context.getColor(R.color.launch_background))
-        val disc = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = context.getColor(R.color.launch_icon_background) }
+        val disc = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = context.getColor(discColor.resourceId) }
         canvas.drawCircle(206f, 457f, 80f, disc)
         icon.setBounds(206 - 120, 457 - 120, 206 + 120, 457 + 120)
         icon.draw(canvas)
@@ -319,13 +335,19 @@ class BrandMarkAndTileUiTest {
         File("build/outputs/android_ue/BRAND_$name.png").apply { parentFile?.mkdirs() }.outputStream()
             .use { picture.compress(Bitmap.CompressFormat.PNG, 100, it) }
 
-        // The ring is 82 wide, so its middle line has a radius of 41 less half the line.
+        // The middle of the ring's line is 82 across, the line is 11: it covers 35.5 to 46.5 from the middle of the disc.
         val stops = AntigravityDesignTokens.extendedColors(darkTheme = night).brandRingStops
-        fun ring(degrees: Double) =
-            picture.getPixel((206 + 36.2 * cos(Math.toRadians(degrees))).toInt(), (457 + 36.2 * sin(Math.toRadians(degrees))).toInt())
-        assertColor("bottom left", stops.first().second, ring(135.0), tolerance = 12)
-        assertColor("beside the gap", stops.last().second, ring(-24.0), tolerance = 40)
-        assertColor("the gap", Color(disc.color), ring(-45.0))
+        fun at(radius: Double, degrees: Double) = picture.getPixel(
+            (206 + radius * cos(Math.toRadians(degrees))).toInt(),
+            (457 + radius * sin(Math.toRadians(degrees))).toInt(),
+        )
+        assertColor("bottom left", stops.first().second, at(41.0, 135.0), tolerance = 12)
+        assertColor("beside the gap", stops.last().second, at(41.0, -24.0), tolerance = 24)
+        assertColor("the gap", Color(disc.color), at(41.0, -45.0))
+        for (degrees in listOf(45.0, 90.0, 135.0, 180.0, 225.0)) {
+            assertColor("inside the ring at $degrees", Color(disc.color), at(34.0, degrees))
+            assertColor("outside the ring at $degrees", Color(disc.color), at(48.0, degrees))
+        }
     }
 
     @Test

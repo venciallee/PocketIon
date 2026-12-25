@@ -185,7 +185,7 @@ final class UserGreetingTests: XCTestCase {
 
         XCTAssertEqual(store.activeHost.version, "v99.1.0-v2")
         XCTAssertEqual(store.hosts.first?.version, "v99.1.0-v2")
-        XCTAssertEqual(store.desktopVersionCompatibility.settingsStatus, .updateApp)
+        XCTAssertEqual(store.desktopVersionCompatibility.settingsStatus, .compatible)
     }
 
     @MainActor

@@ -8,12 +8,14 @@ import dev.antigravity.shared.protocol.ProtocolCompatibilityEngine
 
 /** An unacknowledged decision is never a reason to issue a second write. */
 internal fun Throwable.isUncertainApproval(): Boolean = when (this) {
-    is AntigravityRpcError.HttpError -> statusCode in setOf(408, 502, 503, 504) ||
-        ProtocolCompatibilityEngine.isInstanceNotRegisteredError(this)
+    is AntigravityRpcError.HttpError -> !isNotSent && (statusCode in setOf(408, 502, 503, 504) ||
+        ProtocolCompatibilityEngine.isInstanceNotRegisteredError(this))
     is AntigravityRpcError.Unauthorized, is AntigravityRpcError.InvalidEndpoint,
     is AntigravityRpcError.InteractionRejected -> false
     else -> true
 }
+
+internal const val APPROVAL_ALREADY_RESOLVED: String = "This approval was already resolved on Desktop."
 
 internal fun CascadeStep.sameApprovalSlot(other: CascadeStep): Boolean =
     effectiveApprovalTargetCascadeId == other.effectiveApprovalTargetCascadeId &&

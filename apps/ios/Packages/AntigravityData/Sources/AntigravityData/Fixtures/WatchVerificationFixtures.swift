@@ -42,7 +42,7 @@ public enum WatchVerificationFixtures {
                 kind: .desktop,
                 isOnline: false,
                 runningCount: 0,
-                lastSeenLabel: "seen 3h ago",
+                lastSeenLabel: nil,
                 isSelected: false
             ),
         ]
@@ -175,7 +175,6 @@ public enum WatchVerificationFixtures {
             totalSteps: 7,
             promptTitle: "Run this command?",
             commandLine: "vegeta attack -rate=2000/s -duration=30s",
-            relativeTimeLabel: "now",
             workingDirectory: "/Users/dev/ledger-svc",
             detailSummary: "Load-test staging POST /transfers endpoint at 2,000 req/s for 30 seconds.",
             isWholeCommand: true,
@@ -193,7 +192,6 @@ public enum WatchVerificationFixtures {
             totalSteps: 7,
             promptTitle: "Run this command?",
             commandLine: "pytest tests/test_ratelimit.py -q",
-            relativeTimeLabel: "now",
             workingDirectory: "/Users/dev/ledger-svc",
             detailSummary: "Run local unit tests for token bucket burst & TTL behavior.",
             isWholeCommand: true,
@@ -211,7 +209,6 @@ public enum WatchVerificationFixtures {
             totalSteps: 7,
             promptTitle: "Run this command?",
             commandLine: "rm -rf build/ && git push --force origin staging",
-            relativeTimeLabel: "now",
             workingDirectory: "/Users/dev/ledger-svc",
             detailSummary: "Deletes build output and force-pushes the staging branch.",
             isWholeCommand: true,
@@ -229,7 +226,6 @@ public enum WatchVerificationFixtures {
             totalSteps: 7,
             promptTitle: "Run this command?",
             commandLine: "vegeta attack \\\n  -rate=2000/s \\\n  -duration=30s \\\n  -targets=api.txt",
-            relativeTimeLabel: "now",
             workingDirectory: "/Users/dev/ledger-svc",
             isWholeCommand: true,
             hostName: "MacBook Pro"
@@ -246,7 +242,6 @@ public enum WatchVerificationFixtures {
             totalSteps: 7,
             promptTitle: "Run this command?",
             commandLine: "cd ledger-svc &&\n  go test ./... -race &&\n  go build ./cmd/api &&\n  docker compose build &&\n  docker compose up -d",
-            relativeTimeLabel: "now",
             workingDirectory: "/Users/dev/ledger-svc",
             isWholeCommand: true,
             hostName: "Mac mini"
@@ -263,14 +258,17 @@ public enum WatchVerificationFixtures {
             totalSteps: 7,
             promptTitle: "Allow access to file?",
             commandLine: "Read /Users/dev/ledger-svc/config/staging.yaml",
-            relativeTimeLabel: "now",
             isWholeCommand: false,
             hostName: "MacBook Pro"
         )
     }
 
     /// Canonical Watch snapshot matching the 8 reference mockups (`W01`..`W08`).
-    public static func makeSnapshot(for scene: WatchVerifySceneCase = .sessions) -> WatchCompanionSnapshot {
+    public static func makeSnapshot(
+        for scene: WatchVerifySceneCase = .sessions,
+        ageMinutes: Int = 8,
+        now: Date = Date()
+    ) -> WatchCompanionSnapshot {
         let rateLimiterStatus: WatchSessionStatus = (scene == .chatStream) ? .running : .waitingApproval
         let rateLimiterChanges = (scene == .changedFilesGrouped) ? makeGroupedChanges() : makeCompactChanges()
         let approval = makePendingApproval()
@@ -366,7 +364,8 @@ public enum WatchVerificationFixtures {
         ]
 
         return WatchCompanionSnapshot(
-            generatedAt: Date(timeIntervalSince1970: 1_760_000_000),
+            // Whole seconds, so it is the same after it was sent as JSON.
+            generatedAt: Date(timeIntervalSince1970: now.timeIntervalSince1970.rounded(.down) - Double(ageMinutes * 60)),
             activeDeviceId: "macbook-pro",
             activeDeviceName: "MacBook Pro",
             activeDeviceKind: .laptop,

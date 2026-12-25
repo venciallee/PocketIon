@@ -90,31 +90,15 @@ public struct MermaidFullScreenPresentation: Identifiable, Sendable {
     public let id = UUID()
     public let source: String
     public let showsSource: Bool
-
-    public init(source: String, showsSource: Bool = false) {
-        self.source = source
-        self.showsSource = showsSource
-    }
+    let zoomSource: PocketIonZoomSource
 }
 
 public struct MarkdownTableFullScreenPresentation: Identifiable, Sendable {
     public let id = UUID()
-    public let headers: [[MarkdownInline]]
-    public let alignments: [MarkdownTableAlignment]
-    public let rows: [[[MarkdownInline]]]
-    public let title: String
-
-    public init(
-        headers: [[MarkdownInline]],
-        alignments: [MarkdownTableAlignment],
-        rows: [[[MarkdownInline]]],
-        title: String
-    ) {
-        self.headers = headers
-        self.alignments = alignments
-        self.rows = rows
-        self.title = title
-    }
+    let written: MarkdownTableData
+    let shown: MarkdownTableShown
+    let title: String
+    let zoomSource: PocketIonZoomSource
 }
 
 private struct AntigravityInspectArtifactKey: EnvironmentKey {

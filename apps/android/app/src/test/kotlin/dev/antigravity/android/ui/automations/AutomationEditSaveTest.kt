@@ -1,7 +1,9 @@
 package dev.antigravity.android.ui.automations
 
+import android.view.inspector.WindowInspector
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -32,6 +34,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -258,6 +261,27 @@ class AutomationEditSaveTest {
         composeRule.waitForIdle()
         assertTrue(closed)
         assertEquals(AutomationSectionKind.PAUSED, coordinator.automation(NIGHTLY).section)
+    }
+
+    // endregion
+
+    // region Deleting
+
+    @Test
+    fun `the question before deleting stands over the form, and Delete deletes`() {
+        val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
+        edit(coordinator, NIGHTLY)
+        composeRule.onNodeWithTag("btn-delete-automation").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        val dialog = composeRule.onNodeWithTag("dialog-delete-automation").assertIsDisplayed().fetchSemanticsNode()
+        // The form is a window of its own: under it the question would still count as displayed.
+        val front = composeRule.runOnIdle { WindowInspector.getGlobalWindowViews().last() }
+        assertSame("the form covers the question", front, (dialog.root as ViewRootForTest).view.rootView)
+
+        composeRule.onNodeWithTag("btn-confirm-delete-automation").performClick()
+        composeRule.waitUntil(WAIT_MS) { closed }
+        assertTrue(coordinator.workspaceStore.state.value.automations.none { it.id == NIGHTLY })
     }
 
     // endregion

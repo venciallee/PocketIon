@@ -58,6 +58,7 @@ import dev.antigravity.android.core.ui.components.brandRingShader
 import dev.antigravity.android.core.ui.components.dotColor
 import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
 import dev.antigravity.android.core.ui.theme.AntigravityExtendedColors
+import dev.antigravity.android.ui.time.PageNow
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.CortexStepStatus
@@ -98,22 +99,27 @@ internal data class GlanceWidgetPresentation(
  * Pure Kotlin presentation mapper for [AntigravityAgentsGlanceWidget] (Board 143):
  * - Sorts by urgency (`WAITING`/`BLOCKED` -> `IN_PROGRESS`/`PENDING` -> recency), taking top 3.
  * - Never includes raw shell commands or tool arguments (titles + step counts only).
- * - Without a connection a row says `"<HostName> offline · <age>"` on a grey mark. A failure and a new reply can't get
- *   old, so they keep their dot, word and colour.
+ * - Without a connection a row says `"<HostName> offline · 4m ago"` on a grey mark: since when the computer is offline
+ *   ([offlineSinceMs]), not when the conversation last changed. Without that time only the words. A failure and a new
+ *   reply can't get old, so they keep their dot, word and colour.
  */
 internal fun buildGlanceWidgetPresentation(
     summaries: List<CascadeSummary>,
     isHostOnline: (CascadeSummary) -> Boolean,
     isUnsentDraft: (CascadeSummary) -> Boolean,
+    offlineSinceMs: (CascadeSummary) -> Long?,
+    nowMs: Long,
+    utcOffsetSeconds: Int,
     language: AppLanguage,
     fallbackHostName: String? = null,
 ): GlanceWidgetPresentation {
+    val now = PageNow(nowMs, utcOffsetSeconds)
     val nonArchived = summaries.filter { summary ->
         !summary.isArchived && !isUnsentDraft(summary)
     }
     if (nonArchived.isEmpty()) {
         return GlanceWidgetPresentation(
-            rows = if (summaries.isEmpty()) demoRows(language) else emptyList(),
+            rows = if (summaries.isEmpty()) demoRows(now, language) else emptyList(),
             isOffline = false,
             offlineHostLabel = null,
             language = language,
@@ -150,7 +156,8 @@ internal fun buildGlanceWidgetPresentation(
             isCloud = summary.isCloud,
             hostName = summary.originHostName?.takeIf { it.isNotBlank() }
                 ?: fallbackHostName?.takeIf { it.isNotBlank() },
-            age = summary.relativeTimeLabel.takeIf { it.isNotBlank() } ?: "now",
+            offlineSinceMs = offlineSinceMs(summary),
+            now = now,
             language = language,
         )
     }
@@ -160,8 +167,7 @@ internal fun buildGlanceWidgetPresentation(
             val host = first.originHostName?.takeIf { it.isNotBlank() }
                 ?: fallbackHostName?.takeIf { it.isNotBlank() }
                 ?: language.t("Computer", "电脑")
-            val age = first.relativeTimeLabel.takeIf { it.isNotBlank() } ?: "4m"
-            offlineLine(host, age, language)
+            offlineLine(host, offlineSinceMs(first), now, language)
         }
     } else {
         null
@@ -176,7 +182,7 @@ internal fun buildGlanceWidgetPresentation(
 }
 
 /** What the widget shows while there is no conversation at all. */
-private fun demoRows(language: AppLanguage): List<GlanceWidgetRowModel> =
+private fun demoRows(now: PageNow, language: AppLanguage): List<GlanceWidgetRowModel> =
     defaultLiveProgressSpecSnapshot().multiAgentItems.take(3).map { item ->
         val state = item.phase.conversationState()
         glanceRow(
@@ -187,7 +193,8 @@ private fun demoRows(language: AppLanguage): List<GlanceWidgetRowModel> =
             stepRatio = item.trailingLabel,
             isCloud = true,
             hostName = null,
-            age = "now",
+            offlineSinceMs = null,
+            now = now,
             language = language,
         )
     }
@@ -201,13 +208,14 @@ private fun glanceRow(
     stepRatio: String?,
     isCloud: Boolean,
     hostName: String?,
-    age: String,
+    offlineSinceMs: Long?,
+    now: PageNow,
     language: AppLanguage,
 ): GlanceWidgetRowModel {
     val cloud = language.t("Cloud", "云端")
     val host = hostName ?: if (isCloud) cloud else language.t("Computer", "电脑")
     val (compactSubtitle, trailingLabel) = when {
-        isGrey -> offlineLine(host, age, language) to age
+        isGrey -> offlineLine(host, offlineSinceMs, now, language) to now.ago(offlineSinceMs, language).orEmpty()
         state == UeConversationState.NEEDS_YOU -> state.word(language).orEmpty() to language.t("Review", "审批")
         state == UeConversationState.RUNNING -> {
             val progress = stepRatio ?: language.t("Running", "运行中")
@@ -226,8 +234,8 @@ private fun glanceRow(
     )
 }
 
-private fun offlineLine(host: String, age: String, language: AppLanguage): String =
-    "$host ${language.t("offline", "离线")} · $age"
+private fun offlineLine(host: String, sinceMs: Long?, now: PageNow, language: AppLanguage): String =
+    now.after(language.t("$host offline", "$host 离线"), sinceMs, language)
 
 /** The word of a state that has a dot is in the dot's colour. Everything else is quiet. */
 internal fun UeConversationState.widgetInk(colors: AntigravityExtendedColors): Color =
@@ -271,6 +279,7 @@ class AntigravityAgentsGlanceWidget : GlanceAppWidget() {
 
     private fun currentPresentation(context: Context): GlanceWidgetPresentation {
         val coordinator = runCatching { AppGraph.coordinator(context) }.getOrNull()
+        val now = PageNow.read()
         return buildGlanceWidgetPresentation(
             summaries = coordinator?.syncState?.value?.summaries.orEmpty(),
             isHostOnline = { summary ->
@@ -279,6 +288,11 @@ class AntigravityAgentsGlanceWidget : GlanceAppWidget() {
             isUnsentDraft = { summary ->
                 coordinator != null && coordinator.isUnsentLocalNewConversation(summary.cascadeId)
             },
+            offlineSinceMs = { summary ->
+                coordinator?.let { HostOfflineTimes.sinceMs(context, it.connectionState.value, summary) }
+            },
+            nowMs = now.nowMs,
+            utcOffsetSeconds = now.utcOffsetSeconds,
             language = AndroidNotificationDispatcher.preferredLanguage(context),
             fallbackHostName = coordinator?.connectionState?.value?.activeHost?.hostname,
         )
@@ -452,7 +466,7 @@ internal fun AntigravityGlanceWide4x2(presentation: GlanceWidgetPresentation) {
             ) {
                 Image(
                     provider = ImageProvider(plusIcon),
-                    contentDescription = presentation.language.t("New conversation", "新对话"),
+                    contentDescription = presentation.language.t("New conversation", "新建对话"),
                     modifier = GlanceModifier.size(18.dp),
                 )
             }
@@ -473,7 +487,7 @@ internal fun AntigravityGlanceWide4x2(presentation: GlanceWidgetPresentation) {
                 contentAlignment = Alignment.CenterStart,
             ) {
                 Text(
-                    text = presentation.language.t("Tap + to start a conversation", "点 + 开始对话"),
+                    text = presentation.language.t("Tap + to start a conversation", "轻点 + 开始对话"),
                     style = TextStyle(
                         color = ColorProvider(colors.inkSecondary),
                         fontSize = 14.sp,
@@ -537,7 +551,9 @@ internal fun AntigravityGlanceWide4x2(presentation: GlanceWidgetPresentation) {
                             maxLines = 1,
                             modifier = GlanceModifier.defaultWeight(),
                         )
-                        Spacer(modifier = GlanceModifier.width(spacing.s8))
+                        if (row.trailingLabel.isNotEmpty()) {
+                            Spacer(modifier = GlanceModifier.width(spacing.s8))
+                        }
                         if (row.state == UeConversationState.NEEDS_YOU) {
                             // Board 143 + Board 001: ONLY "needs you" gets a button, monochrome white pill
                             Box(
@@ -559,7 +575,7 @@ internal fun AntigravityGlanceWide4x2(presentation: GlanceWidgetPresentation) {
                                     maxLines = 1,
                                 )
                             }
-                        } else {
+                        } else if (row.trailingLabel.isNotEmpty()) {
                             Text(
                                 text = row.trailingLabel,
                                 style = TextStyle(

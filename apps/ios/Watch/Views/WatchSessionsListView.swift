@@ -483,7 +483,7 @@ public struct WatchSessionsListView: View {
                     .watchFont(.glance)
                     .foregroundStyle(WatchTheme.soft)
             } else {
-                Text("Cached · \(store.cachedAgeLabel())")
+                WatchCachedText(words: "Cached", snapshot: store.snapshot)
                     .watchFont(.glance)
                     .foregroundStyle(WatchTheme.soft)
             }

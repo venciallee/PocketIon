@@ -163,6 +163,7 @@ public struct CascadeChatViewController: View {
     @State private var isHostInfoPopoverPresented: Bool = false
     @State private var topFloatingChromeHeight: CGFloat = 56
     @State private var draftState: ChatDraftUIState
+    @State private var pageNow = PageNow()
 
     public init(
         store: AntigravitySessionStore,
@@ -204,72 +205,15 @@ public struct CascadeChatViewController: View {
     }
 
     private var activeProjectWorkspace: ProjectWorkspace? {
-        if let draft = activePendingDraft {
-            if AntigravityCloudDetector.isNoProjectSlug(draft.projectSlug) {
-                return nil
-            }
-            return store.projects.first(where: { $0.id == draft.projectSlug })
-                ?? store.projects.first(where: {
-                    $0.name == draft.projectSlug
-                        && ($0.runtime == .cloud) == draft.isCloud
-                        && (draft.isCloud
-                            || draft.originInstanceUuid == nil
-                            || $0.originInstanceUuid == draft.originInstanceUuid)
-                })
-                ?? store.projects.first(where: { $0.name == draft.projectSlug && ($0.runtime == .cloud) == draft.isCloud })
-                ?? store.projects.first(where: { $0.name == draft.projectSlug })
-        }
-        if let summary = store.activeSummary {
-            let summaryIsCloud = store.isSummaryCloudRuntime(summary)
-            if AntigravityCloudDetector.isNoProjectSlug(summary.projectSlug)
-                && !summary.projectSlug.lowercased().hasPrefix("host:") {
-                return nil
-            }
-            return store.projects.first(where: { $0.id == summary.projectSlug })
-                ?? store.projects.first(where: {
-                    $0.name == summary.projectSlug
-                        && ($0.runtime == .cloud) == summaryIsCloud
-                        && (summaryIsCloud
-                            || summary.originInstanceUuid == nil
-                            || $0.originInstanceUuid == summary.originInstanceUuid)
-                })
-                ?? store.projects.first(where: { $0.name == summary.projectSlug && ($0.runtime == .cloud) == summaryIsCloud })
-                ?? store.projects.first(where: { $0.name == summary.projectSlug })
-        }
-        return store.selectedProject
+        store.openConversationProject
     }
 
     private var isActiveSessionCloud: Bool {
-        if let draft = activePendingDraft {
-            return draft.isCloud
-        }
-        if let summary = store.activeSummary {
-            return store.isSummaryCloudRuntime(summary)
-        }
-        return store.isActiveSessionCloud
+        store.isOpenConversationInCloud
     }
 
     private var isActiveSessionHostOnline: Bool {
-        if isActiveSessionCloud {
-            guard store.hasPairedBackend else { return true }
-            guard store.isDeviceNetworkReachable else { return false }
-            if store.activeHost.channel == .cloudRelay {
-                return store.isCloudOnline && !store.isCloudReauthRequired
-            }
-            return store.isLiveBackendConnected && store.activeHost.isOnline
-        }
-        if !store.hasPairedBackend { return true }
-        let targetUuid = activePendingDraft?.originInstanceUuid
-            ?? store.activeSummary?.originInstanceUuid
-            ?? activeProjectWorkspace?.originInstanceUuid
-        let hostTitle = activePendingDraft?.originHostName
-            ?? store.activeSummary?.originHostName
-            ?? activeProjectWorkspace?.hostName
-            ?? store.activeHost.hostname
-        return store.isLocalHostOnline(
-            instanceId: targetUuid,
-            hostname: hostTitle
-        )
+        store.isOpenConversationHostOnline
     }
 
     private var isPendingDraftSendBlocked: Bool {
@@ -2131,6 +2075,7 @@ public struct CascadeChatViewController: View {
         // environment, so forward the Duo profile for the 720pt readable measure.
         .antigravityReadableContentWidth()
         .environment(\.antigravityDuoLayoutProfile, duoLayout)
+        .environment(pageNow)
     }
 
     @ViewBuilder
@@ -2857,6 +2802,7 @@ public struct CascadeChatViewController: View {
                 )
             )
         )
+        .pageNow(pageNow)
     }
 
     private var activeChatMentionInstanceUuidOverride: String? {
@@ -3907,19 +3853,16 @@ public struct CascadeChatViewController: View {
                             ),
                             showsSource: presentation.showsSource
                         )
+                        .pocketIonZoomTransitionDestination(from: presentation.zoomSource)
                     }
+                    .pocketIonCoverFadesUnderReduceMotion(value: mermaidFullScreenPresentation?.id)
                 Color.clear
                     .frame(width: 0, height: 0)
                     .fullScreenCover(item: $tableFullScreenPresentation) { presentation in
-                        MarkdownTableFullScreenView(
-                            table: MarkdownTableData(
-                                headers: presentation.headers,
-                                alignments: presentation.alignments,
-                                rows: presentation.rows
-                            ),
-                            title: presentation.title
-                        )
+                        MarkdownTableFullScreenView(written: presentation.written, shown: presentation.shown, title: presentation.title)
+                            .pocketIonZoomTransitionDestination(from: presentation.zoomSource)
                     }
+                    .pocketIonCoverFadesUnderReduceMotion(value: tableFullScreenPresentation?.id)
                 #else
                 Color.clear
                     .frame(width: 0, height: 0)
@@ -8266,25 +8209,11 @@ private struct ChatOfflineReconnectingLiveLine: View {
         return lang.t("Reconnecting to \(host)…", "正在重连 \(host)…")
     }
 
-    private var relativeLastUpdateLabel: String? {
-        guard let lastUpdatedAt else { return nil }
-        let seconds = max(0, Int(Date().timeIntervalSince(lastUpdatedAt)))
-        if seconds < 60 {
-            return lang.t("just now", "刚刚")
-        }
-        let minutes = seconds / 60
-        if minutes < 60 {
-            return lang.t("\(minutes) min ago", "\(minutes) 分钟前")
-        }
-        let hours = minutes / 60
-        if hours < 24 {
-            return lang.t("\(hours) hr ago", "\(hours) 小时前")
-        }
-        let days = hours / 24
-        return lang.t("\(days)d ago", "\(days) 天前")
+    private var subtitle: TimedText {
+        TimedText(lastUpdatedAt, lang) { subtitleText(lastSynced: $0) }
     }
 
-    private var subtitleText: String {
+    private func subtitleText(lastSynced: String?) -> String {
         if isUncachedEmpty {
             return isNoInternet
                 ? lang.t("No internet · history loads when back online", "无网络连接 · 恢复联网后自动加载历史")
@@ -8303,7 +8232,7 @@ private struct ChatOfflineReconnectingLiveLine: View {
             )
         }
         if pendingOutboxCount > 0 {
-            if let relative = relativeLastUpdateLabel {
+            if let relative = lastSynced {
                 return lang.t(
                     "\(pendingOutboxCount) queued for reconnect · last synced \(relative)",
                     "\(pendingOutboxCount) 条消息将在重连后发送 · 上次同步 \(relative)"
@@ -8314,7 +8243,7 @@ private struct ChatOfflineReconnectingLiveLine: View {
                 "\(pendingOutboxCount) 条消息将在重连后发送 · 当前展示缓存状态"
             )
         }
-        if let relative = relativeLastUpdateLabel {
+        if let relative = lastSynced {
             return lang.t(
                 "Last synced \(relative) · showing state as of last sync",
                 "上次同步 \(relative) · 当前展示为上次同步时的状态"
@@ -8331,6 +8260,7 @@ private struct ChatOfflineReconnectingLiveLine: View {
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(AntigravityTheme.inkSecondary)
                         .frame(width: 16, height: 16)
+                        .accessibilityHidden(true)
                 } else {
                     AntigravityRunningArcIndicatorView(
                         isAnimated: shouldAnimateLive,
@@ -8338,6 +8268,7 @@ private struct ChatOfflineReconnectingLiveLine: View {
                         tint: AntigravityTheme.inkSecondary
                     )
                     .frame(width: 16, height: 16)
+                    .accessibilityHidden(true)
                 }
 
                 Text(titleText)
@@ -8348,7 +8279,7 @@ private struct ChatOfflineReconnectingLiveLine: View {
             }
             .frame(minHeight: 24, alignment: .leading)
 
-            Text(subtitleText)
+            subtitle
                 .font(.system(size: 12, weight: .regular))
                 .foregroundStyle(AntigravityTheme.inkMuted)
                 .lineLimit(2)
@@ -8358,7 +8289,6 @@ private struct ChatOfflineReconnectingLiveLine: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, PocketIonSpacing.s4)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(titleText). \(subtitleText)")
         .accessibilityIdentifier("chat-offline-reconnecting-line")
     }
 }

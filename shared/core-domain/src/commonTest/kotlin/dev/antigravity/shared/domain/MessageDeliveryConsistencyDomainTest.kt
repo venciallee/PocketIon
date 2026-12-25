@@ -775,4 +775,167 @@ class MessageDeliveryConsistencyDomainTest {
         assertEquals("file:///Users/dev/demo/photo-1.png", merged.first().uri)
         assertEquals("tiny-thumb", merged.first().thumbnailBase64Data)
     }
+
+    // Section 13: Short prompts ("好" / "ok") on tail-loaded long chats never falsely retire against older turns
+    @Test
+    fun shortPromptOnTailLoadedChatSurvivesFullSnapshotAndEarlierHistoryContainingMatchingText() = runTest {
+        val store = makeStore()
+        val cid = "cas-kmp-short-prompt-tail"
+        val tail = (160..199).map { idx ->
+            when (idx) {
+                165 -> userStep(cid, idx, "Investigate step 165")
+                else -> assistantStep(cid, idx, "Reply $idx")
+            }
+        }
+        store.applyLiveSteps(cid, tail, source = StepMergeSource.TAIL_PAGE)
+
+        store.sendMessage(
+            client = null,
+            cascadeId = cid,
+            message = "好",
+            knownStepCount = 200,
+            isDeviceNetworkReachable = false,
+            clientMessageId = "msg-short-hao-1",
+        )
+
+        // Full snapshot 0..199 arrives from stream before step 200 ("好") is echoed by server.
+        // Earlier unloaded steps include both a substring match ("好的，继续") and an exact historical "好".
+        val fullPreEchoSnapshot = (0..199).map { idx ->
+            when (idx) {
+                12 -> userStep(cid, idx, "好的，继续排查")
+                45 -> userStep(cid, idx, "好")
+                90 -> userStep(cid, idx, "帮我把这个修好")
+                165 -> userStep(cid, idx, "Investigate step 165")
+                else -> assistantStep(cid, idx, "Reply $idx")
+            }
+        }
+        store.applyLiveSteps(
+            cascadeId = cid,
+            steps = fullPreEchoSnapshot,
+            totalLengthHint = 200,
+            isSnapshotComplete = true,
+            source = StepMergeSource.FULL_SNAPSHOT,
+        )
+
+        val stepsBeforeEcho = store.state.value.stepsByCascadeId[cid].orEmpty()
+        assertEquals("好", stepsBeforeEcho.last().userInput, "Optimistic short prompt must stay visible at the tail")
+        assertEquals("msg-short-hao-1", stepsBeforeEcho.last().clientMessageId)
+        assertTrue(stepsBeforeEcho.last().isOptimisticLocal)
+        assertTrue(store.hasPendingOptimisticUserTurn(cid))
+        assertFalse(store.isClientMessageConfirmed("msg-short-hao-1", cid))
+
+        // Once the server actually echoes step 200 ("好"), it confirms cleanly in place.
+        val afterServerEcho = fullPreEchoSnapshot + userStep(cid, 200, "好")
+        store.applyLiveSteps(
+            cascadeId = cid,
+            steps = afterServerEcho,
+            totalLengthHint = 201,
+            isSnapshotComplete = false,
+            source = StepMergeSource.STREAM_DELTA,
+        )
+        val stepsAfterEcho = store.state.value.stepsByCascadeId[cid].orEmpty()
+        assertEquals(200, stepsAfterEcho.last().stepIndex)
+        assertEquals("好", stepsAfterEcho.last().userInput)
+        assertEquals("msg-short-hao-1", stepsAfterEcho.last().displayId)
+        assertFalse(stepsAfterEcho.last().isOptimisticLocal)
+        assertFalse(store.hasPendingOptimisticUserTurn(cid))
+        assertTrue(store.isClientMessageConfirmed("msg-short-hao-1", cid))
+    }
+
+    @Test
+    fun emptyBaselinePendingShortPromptDoesNotMatchHistoricalTurnFromMinutesAgo() {
+        val cid = "cas-kmp-empty-baseline-stale"
+        val sixMinutesAgoMs = 1_760_000_000_000L
+        val sendNowMs = sixMinutesAgoMs + 360_000L
+        val localStep = userStep(
+            cascadeId = cid,
+            stepIndex = 200,
+            text = "好",
+            clientMessageId = "msg-fresh-hao",
+            localDisplayId = "msg-fresh-hao",
+            isOptimisticLocal = true,
+        ).copy(createdAtEpochMs = sendNowMs)
+        val pending = PendingMessageRecord(
+            identity = MessageIdentity(
+                clientMessageId = "msg-fresh-hao",
+                cascadeId = cid,
+                createdAtMs = sendNowMs,
+                sendSequence = 1L,
+                localDisplayId = "msg-fresh-hao",
+            ),
+            baselineMaxStepIndex = 199,
+            preExistingUserStepIndices = emptySet(),
+            normalizedPrompt = "好",
+            attachmentSignature = AttachmentMatchSignature.fromStep(localStep),
+            isBrandNewSession = false,
+            step = localStep,
+            expiresAtEpochMs = sendNowMs + 90_000L,
+            baselineMinLoadedStepIndex = null,
+            baselineFromConfirmedSteps = false,
+        )
+        val staleServerSteps = listOf(
+            userStep(cid, 180, "好").copy(createdAtEpochMs = sixMinutesAgoMs),
+            assistantStep(cid, 199, "Previous reply").copy(createdAtEpochMs = sixMinutesAgoMs + 5_000L),
+        )
+
+        val res = MessageEchoReconciler.reconcile(
+            cascadeId = cid,
+            confirmedServerSteps = staleServerSteps,
+            pendingMessages = listOf(pending),
+            confirmedMappings = emptyMap(),
+            source = StepMergeSource.STREAM_DELTA,
+            nowMs = sendNowMs + 500L,
+        )
+        assertEquals(1, res.remainingPending.size, "Stale historical turn 6m ago must not consume new pending send")
+        assertEquals("msg-fresh-hao", res.presentationSteps.last().clientMessageId)
+        assertEquals("好", res.presentationSteps.last().userInput)
+        assertTrue(res.newlyConfirmedClientMessageIds.isEmpty())
+    }
+
+    @Test
+    fun promptCompatibleRejectsShortMidWordSubstringsWhileAllowingExactAndStandaloneTokens() {
+        assertTrue(MessageEchoReconciler.promptCompatible("好", "好"))
+        assertTrue(MessageEchoReconciler.promptCompatible("好", "@App.kt 好"))
+        assertFalse(MessageEchoReconciler.promptCompatible("好", "好的，继续"))
+        assertFalse(MessageEchoReconciler.promptCompatible("好", "帮我修好这个"))
+        assertTrue(MessageEchoReconciler.promptCompatible("ok", "ok"))
+        assertTrue(MessageEchoReconciler.promptCompatible("ok", "@file.kt ok"))
+        assertFalse(MessageEchoReconciler.promptCompatible("ok", "look at token"))
+        assertTrue(MessageEchoReconciler.promptCompatible("explain reconciler", "@file.kt explain reconciler please"))
+    }
+
+    /** The baseline is a guess here, so only the last user steps of the host may be the echo of a pending message. */
+    @Test
+    fun aFailedMessageBeforeItDoesNotLetASentMessageTakeAnOlderStepWithTheSameText() {
+        val cid = "cas-kmp-failed-before-sent"
+        fun pending(id: String, text: String, sequence: Long, state: SendDeliveryState): PendingMessageRecord {
+            val step = userStep(cid, 200, text, clientMessageId = id, localDisplayId = id, isOptimisticLocal = true)
+            return PendingMessageRecord(
+                identity = MessageIdentity(id, cascadeId = cid, createdAtMs = 1_000L, sendSequence = sequence, localDisplayId = id),
+                baselineMaxStepIndex = 199,
+                preExistingUserStepIndices = emptySet(),
+                normalizedPrompt = text,
+                attachmentSignature = AttachmentMatchSignature.fromStep(step),
+                isBrandNewSession = false,
+                deliveryState = state,
+                step = step,
+                expiresAtEpochMs = 90_000L,
+            )
+        }
+
+        val result = MessageEchoReconciler.reconcile(
+            cascadeId = cid,
+            confirmedServerSteps = listOf(userStep(cid, 190, "ok"), assistantStep(cid, 191, "Done"), userStep(cid, 198, "ok")),
+            pendingMessages = listOf(
+                pending("msg-failed", "Fix the sign-in page", sequence = 1L, state = SendDeliveryState.FAILED),
+                pending("msg-sent", "ok", sequence = 2L, state = SendDeliveryState.SENDING),
+            ),
+            confirmedMappings = emptyMap(),
+            source = StepMergeSource.STREAM_DELTA,
+            nowMs = 2_000L,
+        )
+
+        assertEquals(198, result.confirmedMappings["msg-sent"]?.serverStepIndex)
+        assertEquals(listOf("msg-failed"), result.remainingPending.map { it.clientMessageId })
+    }
 }

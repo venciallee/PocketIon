@@ -464,6 +464,7 @@ final class WatchCompanionTests: XCTestCase {
         }
         """.utf8)
         let decodedLegacy = try JSONDecoder().decode(WatchPendingApproval.self, from: legacyApprovalJson)
+        XCTAssertEqual(decodedLegacy.relativeTimeLabel, "now")
         XCTAssertEqual(decodedLegacy.riskLevel, .low)
         XCTAssertTrue(decodedLegacy.allowsAlwaysAllow)
     }
@@ -592,7 +593,6 @@ final class WatchCompanionTests: XCTestCase {
                 currentStepIndex: 16,
                 totalSteps: 16,
                 updatedAt: twoMinAgo,
-                relativeTimeLabel: "2m ago",
                 statusSubtitle: "Idle · 16 steps"
             )
         ]
