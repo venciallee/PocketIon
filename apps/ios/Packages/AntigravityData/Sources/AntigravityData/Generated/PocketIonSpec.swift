@@ -462,6 +462,16 @@ public enum PocketIonWords {
     public static func delayed(_ language: AppLanguage) -> String { language.t("Delayed", "同步延迟") }
     /// It was there a moment ago, the app tries again. Not: Connecting again
     public static func reconnecting(_ language: AppLanguage) -> String { language.t("Reconnecting", "正在重连") }
+    /// The name of the computer in the cloud. Not: Antigravity, Remote
+    public static func cloud(_ language: AppLanguage) -> String { language.t("Cloud", "云端") }
+    /// Starts a sentence about a computer without a name. Not: The host
+    public static func theComputer(_ language: AppLanguage) -> String { language.t("The computer", "电脑") }
+    /// The computer is reached through Google, and the sign-in on this phone ran out. Not: Sign in again on the computer
+    public static func googleSignInExpired(_ language: AppLanguage) -> String { language.t("Your Google sign-in has expired. Sign in again, then retry.", "Google 登录已过期。请重新登录，然后重试。") }
+    /// Only read aloud, for a row that can’t be picked. Its second line says why. Not: Disabled
+    public static func notAvailable(_ language: AppLanguage) -> String { language.t("Not available", "不可用") }
+    /// Only read aloud, for the button that empties a search field. Not: Reset
+    public static func clearSearch(_ language: AppLanguage) -> String { language.t("Clear search", "清除搜索内容") }
     public static func needYou(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) needs you" : "\(count) need you", "\(count) 项等你处理") }
     public static func unread(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) unread", "\(count) 项未读") }
     public static func running(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) running", "\(count) 项运行中") }
@@ -471,6 +481,10 @@ public enum PocketIonWords {
     public static func isOffline(_ what: String, _ language: AppLanguage) -> String { language.t("\(what) is offline", "\(what) 已离线") }
     /// The second line when it is there but nothing came back. what: its name. Not: Host didn’t answer, Request timed out
     public static func didntAnswer(_ what: String, _ language: AppLanguage) -> String { language.t("\(what) didn’t answer.", "\(what) 没有回应。") }
+    /// The second line when something came back that the app can’t use. what: its name. Not: HTTP 500, what the computer wrote
+    public static func answeredWithError(_ what: String, _ language: AppLanguage) -> String { language.t("\(what) answered with an error.", "\(what) 返回了错误。") }
+    /// The computer rejected this phone. what: its name. Not: Unauthorized, HTTP 401
+    public static func signInAgain(_ what: String, _ language: AppLanguage) -> String { language.t("Sign in again on \(what), then retry.", "请在 \(what) 上重新登录，然后重试。") }
     /// Only read aloud, while grey bars show. what: artifacts · 产物. Not: Loading…
     public static func loading(_ what: String, _ language: AppLanguage) -> String { language.t("Loading \(what)", "正在加载\(what)") }
     /// A search without results. Not: No results

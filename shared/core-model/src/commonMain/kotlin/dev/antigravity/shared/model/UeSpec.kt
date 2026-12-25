@@ -439,6 +439,16 @@ public object UeWords {
     public fun delayed(language: AppLanguage): String = language.t("Delayed", "同步延迟")
     /** It was there a moment ago, the app tries again. Not: Connecting again */
     public fun reconnecting(language: AppLanguage): String = language.t("Reconnecting", "正在重连")
+    /** The name of the computer in the cloud. Not: Antigravity, Remote */
+    public fun cloud(language: AppLanguage): String = language.t("Cloud", "云端")
+    /** Starts a sentence about a computer without a name. Not: The host */
+    public fun theComputer(language: AppLanguage): String = language.t("The computer", "电脑")
+    /** The computer is reached through Google, and the sign-in on this phone ran out. Not: Sign in again on the computer */
+    public fun googleSignInExpired(language: AppLanguage): String = language.t("Your Google sign-in has expired. Sign in again, then retry.", "Google 登录已过期。请重新登录，然后重试。")
+    /** Only read aloud, for a row that can’t be picked. Its second line says why. Not: Disabled */
+    public fun notAvailable(language: AppLanguage): String = language.t("Not available", "不可用")
+    /** Only read aloud, for the button that empties a search field. Not: Reset */
+    public fun clearSearch(language: AppLanguage): String = language.t("Clear search", "清除搜索内容")
     public fun needYou(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count needs you" else "$count need you", "$count 项等你处理")
     public fun unread(count: Int, language: AppLanguage): String = language.t("$count unread", "$count 项未读")
     public fun running(count: Int, language: AppLanguage): String = language.t("$count running", "$count 项运行中")
@@ -448,6 +458,10 @@ public object UeWords {
     public fun isOffline(what: String, language: AppLanguage): String = language.t("${what} is offline", "${what} 已离线")
     /** The second line when it is there but nothing came back. what: its name. Not: Host didn’t answer, Request timed out */
     public fun didntAnswer(what: String, language: AppLanguage): String = language.t("${what} didn’t answer.", "${what} 没有回应。")
+    /** The second line when something came back that the app can’t use. what: its name. Not: HTTP 500, what the computer wrote */
+    public fun answeredWithError(what: String, language: AppLanguage): String = language.t("${what} answered with an error.", "${what} 返回了错误。")
+    /** The computer rejected this phone. what: its name. Not: Unauthorized, HTTP 401 */
+    public fun signInAgain(what: String, language: AppLanguage): String = language.t("Sign in again on ${what}, then retry.", "请在 ${what} 上重新登录，然后重试。")
     /** Only read aloud, while grey bars show. what: artifacts · 产物. Not: Loading… */
     public fun loading(what: String, language: AppLanguage): String = language.t("Loading ${what}", "正在加载${what}")
     /** A search without results. Not: No results */
