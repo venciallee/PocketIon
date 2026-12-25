@@ -207,7 +207,7 @@ public struct PocketIonWidgetSnapshot: Codable, Sendable, Hashable {
                     id: "cas-flaky-test",
                     title: "Fix flaky test",
                     shortTitle: "Flaky test",
-                    phase: .completed,
+                    phase: .unread,
                     currentStepIndex: 5,
                     totalSteps: 5,
                     isCloud: false,

@@ -224,11 +224,13 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
     case conversationOverview = "UE07C_CONVERSATION_OVERVIEW"
     case modelUsage = "UE09B_MODEL_USAGE"
     case liveActivityLive = "UE13B_LIVE_ACTIVITY_LIVE"
+    case widgets = "UE13D_WIDGETS"
     case richMediaStress = "UE07D_RICH_MEDIA_STRESS"
     case stepsRailRunning = "UE07E_STEPS_RAIL_RUNNING"
     case stepsRailDone = "UE07F_STEPS_RAIL_DONE"
     case stepsRailOpen = "UE07G_STEPS_RAIL_OPEN"
     case stepsRailWaiting = "UE07H_STEPS_RAIL_WAITING"
+    case activitySwarm = "UE07I_ACTIVITY_SWARM"
 
     public static func resolve(_ raw: String) -> ShowcaseSceneCase? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -248,6 +250,8 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
             return .modelUsage
         case "ue13b", "live-activity-live", "dynamic-island":
             return .liveActivityLive
+        case "ue13d", "widgets":
+            return .widgets
         case "ue07d", "rich-media-stress", "rich-media":
             return .richMediaStress
         case "ue07e", "steps-rail-running":
@@ -258,6 +262,8 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
             return .stepsRailOpen
         case "ue07h", "steps-rail-waiting":
             return .stepsRailWaiting
+        case "ue07i", "activity-swarm":
+            return .activitySwarm
         default:
             return nil
         }

@@ -588,8 +588,7 @@ public struct ConversationActivitySheetView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                AntigravityBrandMonochromeMark(
-                    tint: AntigravityTheme.inkReading,
+                AntigravityBrandMark(
                     size: 26,
                     statusDotColor: snapshot.waitingCount > 0 ? AntigravityTheme.statusWaiting : nil
                 )
@@ -615,12 +614,8 @@ public struct ConversationActivitySheetView: View {
         } label: {
             PocketIonSheetNestedCard(cornerRadius: 20) {
                 VStack(alignment: .leading, spacing: PocketIonSpacing.s6) {
-                    AntigravityBrandMonochromeMark(
-                        tint: AntigravityTheme.inkReading,
-                        size: 22,
-                        statusDotColor: workerMarkDotColor(for: member.status)
-                    )
-                    .padding(.bottom, PocketIonSpacing.s2)
+                    AntigravityBrandMark(size: 22, statusDotColor: workerMarkDotColor(for: member.status))
+                        .padding(.bottom, PocketIonSpacing.s2)
 
                     Text("@\(member.name)")
                         .font(.system(size: 14, weight: .bold))
@@ -657,11 +652,11 @@ public struct ConversationActivitySheetView: View {
         return "v\(artifact.version) · \(trimmed)"
     }
 
+    /// A finished agent has no dot: nobody has to read it. The word says that it is done.
     private func workerMarkDotColor(for status: CortexStepStatus) -> Color? {
         switch status {
         case .waiting, .blocked: return AntigravityTheme.statusWaiting
         case .error: return AntigravityTheme.statusError
-        case .done: return AntigravityTheme.statusDone
         default: return nil
         }
     }
@@ -1429,10 +1424,7 @@ private struct SwarmAwareEmptyActivityState: View {
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, PocketIonSpacing.s28)
             } else {
-                AntigravityBrandMonochromeMark(
-                    tint: AntigravityTheme.inkSecondary,
-                    size: 36
-                )
+                AntigravityBrandMark(size: 36)
                 Text(
                     isSwarmFocused
                         ? lang.t("No active Swarm found", "暂未检测到活跃的 Swarm")

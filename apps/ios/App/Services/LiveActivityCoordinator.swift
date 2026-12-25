@@ -38,8 +38,6 @@ public final class LiveActivityCoordinator {
 
     /// Freshness horizon while live background updates are actively running (refreshed every 6-10s).
     private static let activeLiveStaleInterval: TimeInterval = 45
-    /// Board 143: Budget-friendly widget timeline reload throttle (<= 1 per minute).
-    private static let widgetReloadMinIntervalSeconds: TimeInterval = 60.0
 
     private struct StaleActivityTarget: Sendable {
         let id: String
@@ -52,8 +50,7 @@ public final class LiveActivityCoordinator {
     private var runStartTimes: [String: Date] = [:]
     private var lastAlertedWaitingKey: String? = nil
     private var hostOfflineSince: Date? = nil
-    private var lastWidgetReloadAt: Date? = nil
-    private var lastWidgetUrgencySignature: String? = nil
+    private var widgetReloadPlan = WidgetReloadPlan()
 
     private var lastQueueState: LiveQueueState = LiveQueueSnapshotStore.load() ?? LiveQueueState()
     private var programmaticallyEndedActivityIds: Set<String> = []
@@ -264,7 +261,7 @@ public final class LiveActivityCoordinator {
         guard !store.isVerificationMode else { return }
         attachedStore = store
 
-        // Keep Home/Lock Screen widgets & Share destinations fresh (throttled <= 1/min).
+        // Keep Home/Lock Screen widgets & Share destinations fresh (`WidgetReloadPlan` says when they are drawn again).
         publishWidgetSnapshot(from: store, forceReload: false)
 
         // Fast-path when app is actively in the foreground: skip ActivityKit IPCs on startup/scroll.
@@ -1371,13 +1368,21 @@ public final class LiveActivityCoordinator {
         PocketIonWidgetSnapshotStore.save(snapshot)
 
         #if canImport(WidgetKit) && os(iOS)
-        let urgencySignature = "\(isLocalHostOnline)|\(waitingCount)|\(runningCount)|" + widgetItems.map { "\($0.id):\($0.phase.rawValue):\($0.currentStepIndex)/\($0.totalSteps)" }.joined(separator: ",")
-        let isUrgentChange = urgencySignature != lastWidgetUrgencySignature && (waitingCount > 0 || !isLocalHostOnline || lastWidgetUrgencySignature == nil)
-        let elapsedSinceLastReload = lastWidgetReloadAt.map { now.timeIntervalSince($0) } ?? .greatestFiniteMagnitude
-
-        if forceReload || isUrgentChange || elapsedSinceLastReload >= Self.widgetReloadMinIntervalSeconds {
-            lastWidgetUrgencySignature = urgencySignature
-            lastWidgetReloadAt = now
+        let content = WidgetReloadPlan.Content(
+            isHostOnline: isLocalHostOnline,
+            waitingCount: waitingCount,
+            runningCount: runningCount,
+            rows: widgetItems.map {
+                WidgetReloadPlan.Row(
+                    id: $0.id,
+                    phase: $0.phase,
+                    currentStepIndex: $0.currentStepIndex,
+                    totalSteps: $0.totalSteps
+                )
+            }
+        )
+        if forceReload || widgetReloadPlan.isDue(for: content, now: now) {
+            widgetReloadPlan = widgetReloadPlan.showing(content, at: now)
             WidgetCenter.shared.reloadTimelines(ofKind: PocketIonAgentsWidget.kind)
         }
         #endif
