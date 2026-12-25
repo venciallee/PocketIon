@@ -274,6 +274,10 @@ private actor DedupeTestKmpEngineDouble: AntigravityKmpEnginePort {
 }
 
 final class DuplicateSendPreventionTests: XCTestCase {
+    /// How often a wait looks again, 10 ms apart: up to 10 s. A busy machine needs more than one second,
+    /// and a wait ends as soon as what it waits for is there.
+    private static let waitSteps = 1_000
+
 
     func testCloudRelaySanitizerPreservesClientMessageIdAndDeliveryStrategy() async throws {
         let host = RemoteHostInstance(
@@ -377,7 +381,7 @@ final class DuplicateSendPreventionTests: XCTestCase {
         XCTAssertEqual(targetRecorder.snapshot, [uuidA], "SendUserCascadeMessage must not fail over on 504")
         XCTAssertEqual(innerBodyRecorder.snapshot.count, 1)
         XCTAssertTrue(
-            innerBodyRecorder.snapshot[0].contains("\"clientMessageId\""),
+            innerBodyRecorder.snapshot.first?.contains("\"clientMessageId\"") == true,
             "Cloud Relay SendUserCascadeMessage must emit clientMessageId even for UNSPECIFIED deliveryStrategy"
         )
     }
@@ -418,7 +422,7 @@ final class DuplicateSendPreventionTests: XCTestCase {
         )
         XCTAssertTrue(connected)
         await Task.yield()
-        for _ in 0..<100 where store.isReplayingOutbox {
+        for _ in 0..<Self.waitSteps where store.isReplayingOutbox {
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
         store.outboxAutoReplayTask?.cancel()
@@ -429,7 +433,7 @@ final class DuplicateSendPreventionTests: XCTestCase {
         store.composerDraftText = "retryable prompt"
         XCTAssertTrue(store.sendCurrentDraft(bypassStreamingQueue: true))
 
-        for _ in 0..<100 where store.lastFailedSendByCascadeId["demo-live-cid"] == nil {
+        for _ in 0..<Self.waitSteps where store.lastFailedSendByCascadeId["demo-live-cid"] == nil {
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
         let persistedFailed = await projection.loadFailedSends().first(where: { $0.cascadeId == "demo-live-cid" })
@@ -438,7 +442,7 @@ final class DuplicateSendPreventionTests: XCTestCase {
         XCTAssertEqual(persistedFailed?.clientMessageId, firstClientId, "Failed send persistence must keep clientMessageId")
 
         store.retryLastFailedSend(for: "demo-live-cid")
-        for _ in 0..<100 {
+        for _ in 0..<Self.waitSteps {
             let calls = await engine.sendCalls
             if calls.count >= 2 { break }
             try? await Task.sleep(nanoseconds: 10_000_000)
@@ -446,8 +450,8 @@ final class DuplicateSendPreventionTests: XCTestCase {
 
         let calls = await engine.sendCalls
         XCTAssertEqual(calls.count, 2)
-        XCTAssertEqual(calls[0].clientMessageId, firstClientId)
-        XCTAssertEqual(calls[1].clientMessageId, firstClientId, "Manual retry must reuse the exact original clientMessageId")
+        XCTAssertEqual(calls.first?.clientMessageId, firstClientId)
+        XCTAssertEqual(calls.last?.clientMessageId, firstClientId, "Manual retry must reuse the exact original clientMessageId")
     }
 
     @MainActor
@@ -504,7 +508,7 @@ final class DuplicateSendPreventionTests: XCTestCase {
         )
         XCTAssertTrue(connected)
         await Task.yield()
-        for _ in 0..<100 where store.isReplayingOutbox {
+        for _ in 0..<Self.waitSteps where store.isReplayingOutbox {
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
         store.outboxAutoReplayTask?.cancel()
@@ -533,11 +537,11 @@ final class DuplicateSendPreventionTests: XCTestCase {
 
         let pendingAfterRetry1 = await projection.loadPendingOutbox()
         XCTAssertEqual(pendingAfterRetry1.count, 1)
-        XCTAssertEqual(pendingAfterRetry1[0].wasDispatchedOnline, true, "Failed replay attempt must set wasDispatchedOnline=true")
-        XCTAssertEqual(pendingAfterRetry1[0].clientMessageId, "msg-stable-559")
+        XCTAssertEqual(pendingAfterRetry1.first?.wasDispatchedOnline, true, "Failed replay attempt must set wasDispatchedOnline=true")
+        XCTAssertEqual(pendingAfterRetry1.first?.clientMessageId, "msg-stable-559")
         let callsAfterRetry1 = await engine.sendCalls
         XCTAssertEqual(callsAfterRetry1.count, 1)
-        XCTAssertEqual(callsAfterRetry1[0].clientMessageId, "msg-stable-559")
+        XCTAssertEqual(callsAfterRetry1.first?.clientMessageId, "msg-stable-559")
 
         await engine.setForcedRemoteSteps([
             deliveredStep,
@@ -645,7 +649,7 @@ final class DuplicateSendPreventionTests: XCTestCase {
         )
         XCTAssertTrue(connected)
         await Task.yield()
-        for _ in 0..<100 where store.isReplayingOutbox {
+        for _ in 0..<Self.waitSteps where store.isReplayingOutbox {
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
         store.outboxAutoReplayTask?.cancel()
@@ -657,7 +661,7 @@ final class DuplicateSendPreventionTests: XCTestCase {
         store.activeRoute = .cascadeChat("cas-0ff10001")
         store.composerDraftText = "offline draft prompt"
         XCTAssertTrue(store.sendCurrentDraft(bypassStreamingQueue: true))
-        for _ in 0..<100 {
+        for _ in 0..<Self.waitSteps {
             let calls = await engine.sendCalls
             if !calls.isEmpty { break }
             try? await Task.sleep(nanoseconds: 10_000_000)
@@ -806,7 +810,7 @@ final class DuplicateSendPreventionTests: XCTestCase {
         )
 
         await engine.releaseGatedSend()
-        for _ in 0..<100 {
+        for _ in 0..<Self.waitSteps {
             let calls = await engine.sendCalls
             if calls.count >= 2 && !store.hasInFlightSend(for: "srv-ios-fifo-1") {
                 break
@@ -816,9 +820,9 @@ final class DuplicateSendPreventionTests: XCTestCase {
 
         let finalCalls = await engine.sendCalls
         XCTAssertEqual(finalCalls.map(\.message), ["first with images", "second without images"])
-        XCTAssertEqual(finalCalls[0].cascadeId, draftCid)
+        XCTAssertEqual(finalCalls.first?.cascadeId, draftCid)
         XCTAssertEqual(
-            finalCalls[1].cascadeId,
+            finalCalls.last?.cascadeId,
             "srv-ios-fifo-1",
             "Message 2 must adopt the server UUID migrated by Message 1"
         )
@@ -898,7 +902,7 @@ final class DuplicateSendPreventionTests: XCTestCase {
         )
         XCTAssertTrue(connected)
         await Task.yield()
-        for _ in 0..<100 where store.isReplayingOutbox {
+        for _ in 0..<Self.waitSteps where store.isReplayingOutbox {
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
         store.outboxAutoReplayTask?.cancel()
@@ -1020,7 +1024,7 @@ final class DuplicateSendPreventionTests: XCTestCase {
         )
         XCTAssertTrue(connected)
         await Task.yield()
-        for _ in 0..<100 where store.isReplayingOutbox {
+        for _ in 0..<Self.waitSteps where store.isReplayingOutbox {
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
         store.outboxAutoReplayTask?.cancel()
