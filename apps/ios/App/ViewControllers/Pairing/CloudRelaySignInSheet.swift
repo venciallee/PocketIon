@@ -891,6 +891,7 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
     private var webView: WKWebView!
     private var loadObservations: [NSKeyValueObservation] = []
     private var lastStartedNavigation: WKNavigation?
+    private var arrival = CloudRelaySignInArrival()
     private var showsPageBackground = false
     private var didCompleteCapture = false
     private var hasCommittedPage = false
@@ -1052,9 +1053,38 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
         webView.underPageBackgroundColor = AntigravityTheme.surfaceSheetUIColor
     }
 
+    /// The page has begun to arrive. It is shown when something of it is drawn. Should the web view never say so, the page
+    /// is shown when it has loaded, or after as long as a page may keep somebody waiting.
+    private func showWhenDrawn(_ page: CloudRelaySignInArrival.Page) {
+        webView.whenFirstContentIsDrawn { [weak self] result in
+            switch result {
+            case .success:
+                self?.showIfNew(page)
+            case .failure(let error):
+                // Another page has taken its place, or it can't be asked: then loading or the time below decides.
+                Self.log("First content unknown host=\(page.host ?? "unknown") error=\(error.localizedDescription)")
+            }
+        }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(PocketIonSpec.Motion.SignIn.stuck))
+            self?.showIfNew(page)
+        }
+    }
+
+    private func showIfNew(_ page: CloudRelaySignInArrival.Page) {
+        guard arrival.drawn(page) else { return }
+        show(page)
+    }
+
+    private func show(_ page: CloudRelaySignInArrival.Page?) {
+        guard let page else { return }
+        showPageBackgroundIfNeeded(host: page.host)
+        onPageEvent?(.committed(page.host))
+    }
+
     /// Pages that say nothing about their background expect white, and the web view chooses again what is behind them.
-    private func showPageBackgroundIfNeeded() {
-        guard !showsPageBackground, webView.url?.host?.isEmpty == false else { return }
+    private func showPageBackgroundIfNeeded(host: String?) {
+        guard !showsPageBackground, host?.isEmpty == false else { return }
         showsPageBackground = true
         webView.isOpaque = true
         webView.backgroundColor = .white
@@ -1193,6 +1223,7 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
         didTerminateWebContent = false
         cancelPendingFallbackTimer()
         // Abort any stalled pre-VPN provisional socket immediately before issuing a fresh request.
+        arrival.dropped()
         webView?.stopLoading()
         if let current = webView?.url,
            let scheme = current.scheme?.lowercased(),
@@ -1229,6 +1260,7 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
             nil,
             CloudRelaySignInUXPolicy.localizedClearingCookiesHint(language: appLanguage)
         )
+        arrival.dropped()
         Task { @MainActor [weak self] in
             self?.onPageEvent?(.reset)
             await CloudRelayCookieExtractor.clearGoogleCookies()
@@ -1470,6 +1502,7 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
             CloudRelaySignInUXPolicy.localizedLoadingHostHint(host: host, language: appLanguage)
         )
         lastStartedNavigation = navigation
+        arrival.started()
         onPageEvent?(.started(webView.url?.host))
     }
 
@@ -1495,8 +1528,7 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
         pendingAutoRetryTask = nil
         cancelProvisionalLoadTimeoutWatchdog()
         Self.log("WebView didCommit host=\(webView.url?.host ?? "unknown")")
-        showPageBackgroundIfNeeded()
-        onPageEvent?(.committed(webView.url?.host))
+        showWhenDrawn(arrival.committed(host: webView.url?.host))
         lookForCookies(onRelayHost: webView.url?.host)
     }
 
@@ -1511,6 +1543,7 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
         lastLoadErrorText = nil
         didTerminateWebContent = false
         Self.log("WebView didFinish host=\(webView.url?.host ?? "unknown")")
+        show(arrival.loaded())
         onPageEvent?(.loaded(webView.url?.host))
         Task { @MainActor [weak self] in
             guard let self else { return }
@@ -1540,6 +1573,7 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
             lastLoadErrorText,
             nil
         )
+        arrival.dropped()
         onPageEvent?(.failed(code: nil))
     }
 
@@ -1569,7 +1603,10 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
         let nsError = error as NSError
         if CloudRelaySignInUXPolicy.shouldIgnoreNavigationError(domain: nsError.domain, code: nsError.code) {
             // A load that a newer one has replaced says nothing about the newer one.
-            if let navigation, navigation === lastStartedNavigation { onPageEvent?(.stopped) }
+            if let navigation, navigation === lastStartedNavigation {
+                show(arrival.stopped())
+                onPageEvent?(.stopped)
+            }
             return
         }
         cancelProvisionalLoadTimeoutWatchdog()
@@ -1596,6 +1633,7 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
             lastLoadErrorText,
             nil
         )
+        arrival.dropped()
         onPageEvent?(.failed(code: String(nsError.code)))
     }
 
@@ -1804,6 +1842,30 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
             }
             scheduleBoundedKeyInspectRetriesIfNeeded()
         }
+    }
+}
+
+private extension WKWebView {
+    /// Calls back when the page that has just been committed has drawn its first text or picture. Asked from a world of
+    /// its own: the page can't see it, and nothing in the page changes.
+    func whenFirstContentIsDrawn(_ done: @escaping @MainActor (Result<Any, any Error>) -> Void) {
+        // With a completion handler and not with `await`: that would keep a web view whose sheet is closed.
+        callAsyncJavaScript(
+            """
+            const isDrawn = () => performance.getEntriesByName('first-contentful-paint').length > 0;
+            if (isDrawn()) { return true; }
+            return await new Promise((resolve) => {
+              new PerformanceObserver((_, observer) => {
+                if (!isDrawn()) { return; }
+                observer.disconnect();
+                resolve(true);
+              }).observe({ entryTypes: ['paint'] });
+            });
+            """,
+            in: nil,
+            in: .world(name: "PocketIonFirstContent"),
+            completionHandler: done
+        )
     }
 }
 
