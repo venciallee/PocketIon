@@ -96,6 +96,7 @@ public final class LaunchMotion {
     @ObservationIgnored private var middle = CGPoint.zero
     @ObservationIgnored private var reported: [UUID: Reported] = [:]
     @ObservationIgnored private var settlers: [CheckedContinuation<Void, Never>] = []
+    @ObservationIgnored private var idlers: [CheckedContinuation<Void, Never>] = []
 
     /// `isStaged`: verify and showcase scenes and UI tests. They never see it.
     public init(
@@ -157,6 +158,15 @@ public final class LaunchMotion {
         return show != .nothing
     }
 
+    /// Waits until everything stands still; at once when nothing was shown. Work that keeps the main thread busy, like
+    /// warming up the keyboard, would stop Home and its marks in the middle of their way.
+    public func untilDone() async {
+        guard !isDone else { return }
+        await withCheckedContinuation { idlers.append($0) }
+    }
+
+    private var isDone: Bool { cover == .gone && flight == nil }
+
     // MARK: What happens
 
     /// The overlay appears for the first time. Only the first call counts.
@@ -199,7 +209,8 @@ public final class LaunchMotion {
             startRadius: startRadius,
             startLine: startLine,
             reach: hypot(screen.width, screen.height) / 2,
-            go: nil
+            go: nil,
+            startsAfter: PocketIonSpec.Motion.Launch.ringAfter
         )
     }
 
@@ -219,10 +230,8 @@ public final class LaunchMotion {
         updateWaitingIon()
         guard flight != nil else { return }
         flight = nil
-        if cover == .opening {
-            cover = .fading(since: time)
-            advance()
-        }
+        if cover == .opening { cover = .fading(since: time) }
+        advance()
     }
 
     public func wentToBackground() {
@@ -260,6 +269,7 @@ public final class LaunchMotion {
         default: break
         }
         if flight != nil, LaunchPlan.isDone(time - go) { flight = nil }
+        letIdle()
 
         var next: [Double] = []
         if cover == .opening { next.append(go + PocketIonSpec.Motion.Launch.widen) }
@@ -307,7 +317,8 @@ public final class LaunchMotion {
             startRadius: picture.startRadius,
             startLine: picture.startLine,
             reach: picture.reach,
-            go: go
+            go: go,
+            startsAfter: picture.startsAfter
         )
         let byOrder = Dictionary(reported.map { ($1.mark.order, $0) }, uniquingKeysWith: { first, _ in first })
         let marks = LaunchPlan.ions(byOrder.values.compactMap { reported[$0]?.mark }, page: page)
@@ -327,6 +338,14 @@ public final class LaunchMotion {
         flight = nil
         cover = .gone
         letSettle()
+        letIdle()
+    }
+
+    private func letIdle() {
+        guard isDone, !idlers.isEmpty else { return }
+        let waiting = idlers
+        idlers = []
+        waiting.forEach { $0.resume() }
     }
 
     private func letSettle() {

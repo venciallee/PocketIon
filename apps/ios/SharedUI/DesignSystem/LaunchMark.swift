@@ -91,7 +91,9 @@ private final class LaunchMarkPlace {
     var middle: CGPoint?
 }
 
-nonisolated private struct LaunchMarkEffect: ViewModifier, Animatable {
+/// A mark before, while and after its ion turns into it; nothing of it shows before. A geometry effect, not a scale and an
+/// opacity in a body: those would be animated once more by themselves, and wait for the main thread with every frame.
+nonisolated private struct LaunchMarkEffect: GeometryEffect {
     let flight: LaunchFlight?
     let owner: UUID
     var sinceGo: Double
@@ -101,18 +103,21 @@ nonisolated private struct LaunchMarkEffect: ViewModifier, Animatable {
         set { sinceGo = newValue }
     }
 
-    @MainActor
-    func body(content: Content) -> some View {
-        let scale = flight?.markScale(of: owner, sinceGo: sinceGo) ?? 1
-        content
-            .scaleEffect(scale)
-            .opacity(scale > 0 ? 1 : 0)
+    func effectValue(size: CGSize) -> ProjectionTransform {
+        guard let flight else { return ProjectionTransform() }
+        return ProjectionTransform(
+            LaunchPlan.scaling(
+                by: flight.markScale(of: owner, sinceGo: sinceGo),
+                around: CGPoint(x: size.width / 2, y: size.height / 2)
+            )
+        )
     }
 }
 
 extension View {
     /// Runs `effect` with the seconds since go, while there is a flight. Without one it is still, at once.
-    public func launchAnimated<Effect: ViewModifier>(
+    /// Only for effects without a body: whatever is animated inside of one would be animated twice.
+    public func launchAnimated<Effect: GeometryEffect>(
         _ flight: LaunchFlight?,
         effect: @escaping (Double) -> Effect
     ) -> some View {

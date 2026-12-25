@@ -251,6 +251,35 @@ struct LaunchPlanTests {
         }
     }
 
+    /// Only on iPhone: the system's own picture still fades out over the first frames.
+    @Test(arguments: [0.3, 0.52, 0.8])
+    func theRingCanStandStillAtFirstWithoutGoingLater(go: Double) throws {
+        let after = PocketIonSpec.Motion.Launch.ringAfter
+        func ring(go: Double?) -> LaunchRing {
+            LaunchRing(startRadius: 24.6, startLine: 6.6, reach: hypot(width, height) / 2, go: go, startsAfter: after)
+        }
+        for time in [0, after / 2, after] {
+            #expect(ring(go: nil).turn(time) == 0)
+            #expect(ring(go: nil).radius(time) == 24.6)
+            #expect(ring(go: nil).line(time) == 6.6)
+            #expect(ring(go: nil).promptScale(time) == 1)
+        }
+        #expect(ring(go: nil).turn(after + 0.05) > 1)
+
+        // At go nothing jumps, and from there on the ring is as large as without the wait.
+        let waiting = ring(go: nil)
+        let gone = ring(go: go)
+        #expect(isNear(waiting.turn(go), gone.turn(go + 0.0001), 0.3))
+        #expect(isNear(waiting.radius(go), gone.radius(go + 0.0001), 0.1))
+        #expect(isNear(waiting.promptScale(go), gone.promptScale(go + 0.0001), 0.003))
+        let usual = LaunchRing(startRadius: 24.6, startLine: 6.6, reach: hypot(width, height) / 2, go: go)
+        #expect(gone.radius(go + 0.2) == usual.radius(go + 0.2))
+        let landsAt = try #require(gone.landsAt(x: -154, y: -180))
+        #expect(landsAt == usual.landsAt(x: -154, y: -180))
+        let last = gone.ion(0, landsAt, x: -154, y: -180, landsAt: landsAt)
+        #expect(isNear(atan2(-180, -154), atan2(last.y, last.x), 0.001))
+    }
+
     /// Only on iPhone: a gradient layer as tall as a screen tilts its colors. The ring must have the ones a square
     /// layer gives it, like the picture the system shows before.
     @Test(arguments: [0.0, 0.17, 0.5])

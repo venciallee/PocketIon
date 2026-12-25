@@ -22,8 +22,8 @@ struct LaunchOverlay: View {
             .ignoresSafeArea()
             // Home takes the finger from go on.
             .allowsHitTesting(launch.isWaiting)
-            .accessibilityHidden(true)
             .accessibilityIdentifier("launch-overlay")
+            .accessibilityHidden(true)
             .transition(.identity)
             .onAppear {
                 launch.start(
@@ -72,6 +72,9 @@ final class LaunchPictureView: UIView {
     private static let frameLength = 1.0 / 60
     /// The ring goes on turning for so long should the main thread not get to go in time.
     private static let waitingLength = Spec.latest + 1
+    /// Core Animation reads a gradient from a table whose last place comes just before 1. With the launch color only at
+    /// 1, everything outside the ring would let Home through a little.
+    private static let holeOpaque = 0.99
 
     private let launch: LaunchMotion
     private let hole = CAGradientLayer()
@@ -147,7 +150,13 @@ final class LaunchPictureView: UIView {
     }
 
     private var still: LaunchRing {
-        LaunchRing(startRadius: LaunchPicture.ringRadius, startLine: LaunchPicture.ringLine, reach: 0, go: nil)
+        LaunchRing(
+            startRadius: LaunchPicture.ringRadius,
+            startLine: LaunchPicture.ringLine,
+            reach: 0,
+            go: nil,
+            startsAfter: Spec.ringAfter
+        )
     }
 
     /// The phone's appearance, like the system's picture. The app's own is chosen in Settings and may be the other one.
@@ -163,7 +172,8 @@ final class LaunchPictureView: UIView {
             cover.backgroundColor = color.cgColor
             hole.type = .radial
             hole.startPoint = CGPoint(x: 0.5, y: 0.5)
-            hole.colors = [color.withAlphaComponent(0).cgColor, color.withAlphaComponent(0).cgColor, color.cgColor]
+            let clear = color.withAlphaComponent(0).cgColor
+            hole.colors = [clear, clear, color.cgColor, color.cgColor]
             words.contents = UIImage(named: "LaunchWordmark", in: nil, compatibleWith: phone)?.cgImage
             words.contentsGravity = .resizeAspect
             ring.type = .axial
@@ -217,7 +227,7 @@ final class LaunchPictureView: UIView {
                 return CGPoint(x: middle.x + ion.x, y: middle.y + ion.y)
             }
             move(ions[0], "transform.scale") { still.ionScale(0, $0, landsAt: nil) }
-            move(prompt, "transform.scale") { LaunchPlan.promptScale($0, go: nil) }
+            move(prompt, "transform.scale") { still.promptScale($0) }
             withoutAnimation { ions[0].opacity = 1 }
         }
     }
@@ -231,7 +241,7 @@ final class LaunchPictureView: UIView {
         // The app's own appearance reaches the window only after the first picture.
         let clear = LaunchPlan.holeClear(sameAppearance: phone.userInterfaceStyle == traitCollection.userInterfaceStyle)
         withoutAnimation {
-            hole.locations = [0, NSNumber(value: clear), 1]
+            hole.locations = [0, NSNumber(value: clear), NSNumber(value: Self.holeOpaque), 1]
             hole.isHidden = false
             for (n, layer) in ions.enumerated() {
                 let ion = flight.ions.indices.contains(n) ? flight.ions[n] : nil
@@ -249,7 +259,7 @@ final class LaunchPictureView: UIView {
             move(cover, "opacity") { LaunchPlan.colour($0 - go) }
             move(words, "opacity") { LaunchPlan.words($0 - go) }
             move(prompt, "opacity") { LaunchPlan.prompt($0 - go) }
-            move(prompt, "transform.scale") { LaunchPlan.promptScale($0, go: go) }
+            move(prompt, "transform.scale") { flight.ring.promptScale($0) }
             for (n, ion) in flight.ions.enumerated() {
                 move(ions[n], "position") { time in
                     let place = flight.ring.ion(n, time, x: ion.x, y: ion.y, landsAt: ion.landsAt)
@@ -281,7 +291,7 @@ final class LaunchPictureView: UIView {
     }
 
     private func path(_ ring: LaunchRing, _ time: Double) -> CGPath {
-        let start = LaunchPlan.turn(time, go: ring.go) + LaunchPlan.ringStart
+        let start = ring.turn(time) + LaunchPlan.ringStart
         let path = CGMutablePath()
         path.addRelativeArc(
             center: middle,

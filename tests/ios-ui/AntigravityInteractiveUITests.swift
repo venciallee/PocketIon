@@ -5246,10 +5246,13 @@ final class AntigravityInteractiveUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment = ["NO_PROXY": "127.0.0.1,localhost,::1", "no_proxy": "127.0.0.1,localhost,::1"]
         app.launch()
-        XCTAssertFalse(
-            app.descendants(matching: .any)["launch-overlay"].exists,
-            "VoiceOver must never meet the launch picture"
-        )
+        // XCTest finds everything that has an identifier, also what VoiceOver doesn't: that needs something to say.
+        let overlay = app.descendants(matching: .any)["launch-overlay"].firstMatch
+        if let picture = try? overlay.snapshot() {
+            XCTAssertEqual(picture.label, "", "VoiceOver must never meet the launch picture")
+            XCTAssertTrue(picture.children.isEmpty, "VoiceOver must never meet a part of the launch picture")
+        }
+        XCTAssertTrue(overlay.waitForNonExistence(timeout: 5), "The launch picture must leave the tree when it is over")
         let unread = app.descendants(matching: .any)["home-unread-count"].firstMatch
         XCTAssertTrue(unread.waitForExistence(timeout: 5), "Home must come with the lists the phone has stored")
         XCTAssertEqual(

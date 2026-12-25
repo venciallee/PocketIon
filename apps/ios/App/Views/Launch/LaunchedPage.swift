@@ -57,12 +57,7 @@ nonisolated private struct LaunchedPageScale: GeometryEffect {
 
     func effectValue(size: CGSize) -> ProjectionTransform {
         guard let flight else { return ProjectionTransform() }
-        let scale = LaunchPlan.homeScale(sinceGo)
-        return ProjectionTransform(
-            CGAffineTransform(translationX: flight.middle.x, y: flight.middle.y)
-                .scaledBy(x: scale, y: scale)
-                .translatedBy(x: -flight.middle.x, y: -flight.middle.y)
-        )
+        return ProjectionTransform(LaunchPlan.scaling(by: LaunchPlan.homeScale(sinceGo), around: flight.middle))
     }
 }
 
@@ -95,29 +90,20 @@ struct LaunchedBadge: View {
     let cornerRadius: CGFloat
 
     var body: some View {
+        // One whole round: where it begins and ends it looks the same, so it can stop at any time.
         let isTurning = launch?.flight != nil
-        LaunchTurningBadge(size: size, cornerRadius: cornerRadius, isTurning: isTurning, sinceGo: isTurning ? LaunchPlan.done : 0)
-            .animation(isTurning ? .linear(duration: LaunchPlan.done) : nil, value: isTurning)
-    }
-}
-
-nonisolated private struct LaunchTurningBadge: View, Animatable {
-    let size: CGFloat
-    let cornerRadius: CGFloat
-    let isTurning: Bool
-    var sinceGo: Double
-
-    var animatableData: Double {
-        get { sinceGo }
-        set { sinceGo = newValue }
-    }
-
-    @MainActor
-    var body: some View {
         AntigravityBrandVectorBadge(
             size: size,
             cornerRadius: cornerRadius,
-            ringRotation: .degrees(isTurning ? LaunchPlan.badgeTurn(sinceGo) : 0)
+            ringRotation: .degrees(isTurning ? 360 : 0)
         )
+        .animation(isTurning ? Self.turn : nil, value: isTurning)
+    }
+
+    /// `LaunchPlan.badgeTurn` for SwiftUI.
+    private static var turn: Animation {
+        let curve = PocketIonSpec.Motion.Curve.settle
+        return .timingCurve(curve[0], curve[1], curve[2], curve[3], duration: PocketIonSpec.Motion.Launch.badge)
+            .delay(PocketIonSpec.Motion.Launch.badgeAfter)
     }
 }

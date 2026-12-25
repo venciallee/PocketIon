@@ -201,6 +201,12 @@ public enum LaunchPlan {
 
     // MARK: Helpers
 
+    public static func scaling(by scale: Double, around middle: CGPoint) -> CGAffineTransform {
+        CGAffineTransform(translationX: middle.x, y: middle.y)
+            .scaledBy(x: scale, y: scale)
+            .translatedBy(x: -middle.x, y: -middle.y)
+    }
+
     static func share(_ time: Double, _ length: Double) -> Double { min(max(time / length, 0), 1) }
 
     static func lerp(_ from: Double, _ to: Double, _ x: Double) -> Double { from + (to - from) * x }
@@ -246,12 +252,16 @@ public struct LaunchRing: Equatable, Sendable {
     public let reach: Double
     /// Nil while it waits for the stored data.
     public let go: Double?
+    /// How long the ring stands still at first. Only iPhone needs it: the system fades its own picture out over the
+    /// first frames, and next to a ring that moves already its still one would show. Go doesn't come later for it.
+    public let startsAfter: Double
 
-    public init(startRadius: Double, startLine: Double, reach: Double, go: Double?) {
+    public init(startRadius: Double, startLine: Double, reach: Double, go: Double?, startsAfter: Double = 0) {
         self.startRadius = startRadius
         self.startLine = startLine
         self.reach = reach
         self.go = go
+        self.startsAfter = startsAfter
     }
 
     private typealias M = PocketIonSpec.Motion.Launch
@@ -261,14 +271,21 @@ public struct LaunchRing: Equatable, Sendable {
     private var pressed: Double { startRadius * Double(M.pressScale) }
     private var end: Double { reach + Double(M.beyond) }
 
+    public func turn(_ time: Double) -> Double { LaunchPlan.turn(time - startsAfter, go: go.map { $0 - startsAfter }) }
+
+    /// The prompt's, which is pressed together with the ring.
+    public func promptScale(_ time: Double) -> Double {
+        LaunchPlan.promptScale(time - startsAfter, go: go.map { $0 - startsAfter })
+    }
+
     public func radius(_ time: Double) -> Double {
-        guard let go, time > go else { return startRadius * LaunchPlan.press(time) }
+        guard let go, time > go else { return startRadius * LaunchPlan.press(time - startsAfter) }
         let x = LaunchPlan.curve(PocketIonSpec.Motion.Curve.widen, LaunchPlan.share(time - go, M.widen))
         return pressed * pow(end / pressed, x)
     }
 
     public func line(_ time: Double) -> Double {
-        guard let go, time > go else { return startLine * LaunchPlan.press(time) }
+        guard let go, time > go else { return startLine * LaunchPlan.press(time - startsAfter) }
         let thin = Double(M.line)
         return thin + (startLine * Double(M.pressScale) - thin) * pow(pressed / radius(time), 0.8)
     }
@@ -300,14 +317,14 @@ public struct LaunchRing: Equatable, Sendable {
 
     /// The computer's ion in the ring's gap, before go.
     public func waitingIon(_ time: Double) -> CGPoint {
-        at(LaunchPlan.gap + LaunchPlan.turn(time, go: go), radius(time))
+        at(LaunchPlan.gap + turn(time), radius(time))
     }
 
     /// Ion number `ion` on its way to the mark at (`x`, `y`) from the ring's middle, which it reaches at `landsAt`.
     /// It goes round at least half a circle, slower and slower.
     public func ion(_ ion: Int, _ time: Double, x: Double, y: Double, landsAt: Double) -> CGPoint {
         guard let go else { return waitingIon(time) }
-        let begin = LaunchPlan.gap + LaunchPlan.turn(min(time, go), go: go) + LaunchPlan.begin(of: ion)
+        let begin = LaunchPlan.gap + turn(min(time, go)) + LaunchPlan.begin(of: ion)
         if time <= go || landsAt <= go { return at(begin, radius(time)) }
         let there = atan2(y, x) * 180 / .pi
         let rest = (there - begin).truncatingRemainder(dividingBy: 360)
@@ -321,7 +338,7 @@ public struct LaunchRing: Equatable, Sendable {
     /// left to upper right, turned with the ring. Such a layer stretches its colors with its sides, so on a screen the
     /// two points alone would tilt them; the end is moved to where the stretch puts them right again.
     public func axis(_ time: Double, size: CGSize) -> (start: CGPoint, end: CGPoint) {
-        let turn = LaunchPlan.turn(time, go: go)
+        let turn = turn(time)
         let from = at(turn + 135, radius(time))
         let to = at(turn - 45, radius(time))
         let x = to.x - from.x
