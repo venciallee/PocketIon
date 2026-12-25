@@ -36,7 +36,7 @@ ALL_XCUITESTS: list[str] = [
     "testSidebarPinnedSectionDefaultsExpandedAndSupportsCollapse",
     "testSidebarCollapsedProjectShowsStatusSignalsWithoutSummaryBar",
     "testApprovalSettlesByItselfAfterShortHostDrop",
-    "testNewerHostSaysUpdateAppOnlineAndOffline",
+    "testNewerHostStaysCompatibleOnlineAndOffline",
     "testOfflineHostRecoveryAndSettingsAttribution",
     "testAutomationsCreateWithPromptDraftFlow",
     "testAutomationNewAndEditPagesSaveToTheHost",
@@ -856,7 +856,7 @@ def classify_file(path: str) -> dict[str, Any]:
         res = _empty_impact("ui-pairing-settings", "Pairing, Cloud Relay sign-in & Settings views changed")
         res["gate3_ios_build"] = True
         res["xcuitests"] = [
-            "testNewerHostSaysUpdateAppOnlineAndOffline",
+            "testNewerHostStaysCompatibleOnlineAndOffline",
             "testOfflineHostRecoveryAndSettingsAttribution",
             "testAppearanceModeSwitchingLightAndDarkInSettingsAndChat",
             "testWelcomeSheetDismissAndPairingTransitionKeepsHomeInteractive",
@@ -1919,7 +1919,7 @@ def run_self_tests() -> None:
     assert p16["mode"] == "scoped" and not p16["isRelease"]
     assert p16["gates"]["iosSimulatorMode"] == "scoped"
     assert p16["xcuitests"] == [
-        "testNewerHostSaysUpdateAppOnlineAndOffline",
+        "testNewerHostStaysCompatibleOnlineAndOffline",
         "testOfflineHostRecoveryAndSettingsAttribution",
         "testAppearanceModeSwitchingLightAndDarkInSettingsAndChat",
         "testWelcomeSheetDismissAndPairingTransitionKeepsHomeInteractive",

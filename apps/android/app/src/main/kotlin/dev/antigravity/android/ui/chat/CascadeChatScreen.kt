@@ -613,6 +613,7 @@ fun CascadeChatScreen(
     val workspaceState by coordinator.workspaceStore.state.collectAsStateWithLifecycle()
     val settingsState by coordinator.settingsStore.state.collectAsStateWithLifecycle()
     val orchState by coordinator.orchestrationStore.state.collectAsStateWithLifecycle()
+    val latestAppUpdate by coordinator.latestAppUpdateResult.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val effectiveSendScope = sendScope ?: scope
     // Keyboard dismissal on route exit is centralized in AntigravityAppRoot.navigateBack()/navigateTo()
@@ -2045,11 +2046,14 @@ fun CascadeChatScreen(
                     connectionState.activeHost?.isOnline,
                     connectionState.isConnected,
                     chatState.stepLoadErrorText,
+                    latestAppUpdate,
                 ) {
                     DesktopVersionCompatibilityEvaluator.evaluate(
                         serverVersion = connectionState.activeHost?.version,
                         isHostOffline = !(connectionState.activeHost?.isOnline ?: false) && !connectionState.isConnected,
                         recentProtocolError = chatState.stepLoadErrorText,
+                        hasAppUpdateAvailable = latestAppUpdate?.isUpdateAvailable == true,
+                        latestAppVersion = latestAppUpdate?.latestVersion,
                     )
                 }
                 if (!coordinator.isVerificationMode &&
@@ -6982,11 +6986,14 @@ fun CascadeChatScreen(
             connectionState.activeHost?.isOnline,
             connectionState.isConnected,
             chatState.stepLoadErrorText,
+            latestAppUpdate,
         ) {
             DesktopVersionCompatibilityEvaluator.evaluate(
                 serverVersion = connectionState.activeHost?.version,
                 isHostOffline = !(connectionState.activeHost?.isOnline ?: false) && !connectionState.isConnected,
                 recentProtocolError = chatState.stepLoadErrorText,
+                hasAppUpdateAvailable = latestAppUpdate?.isUpdateAvailable == true,
+                latestAppVersion = latestAppUpdate?.latestVersion,
             )
         }
         DesktopCompatUpdateGuideSheet(
