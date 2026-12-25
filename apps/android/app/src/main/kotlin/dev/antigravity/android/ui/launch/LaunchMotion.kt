@@ -25,6 +25,9 @@ import dev.antigravity.shared.model.LaunchPoint
 import dev.antigravity.shared.model.LaunchRing
 import dev.antigravity.shared.model.LaunchShow
 import dev.antigravity.shared.model.UeSpec
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlin.math.hypot
 
 /** The launch that is going on, for the marks on Home. Null: there is none, and everything is simply there. */
@@ -69,6 +72,23 @@ internal data class LaunchPicture(
         /** The disc and the grid of `ic_splash_foreground` on it. */
         const val DISC: Float = 160f
         private const val UNIT = 5f
+
+        /** `launch_wordmark` and its place in Android's own launch screen. */
+        private val Words = Size(200f, 80f)
+        private const val WORDS_ABOVE_BOTTOM = 60f
+
+        /** Where Android puts both on a page of this size. Right from the first drawing on, before the system has said it. */
+        fun on(screen: Size, hasWords: Boolean) = LaunchPicture(
+            middle = screen.center,
+            words = if (hasWords) {
+                Rect(
+                    offset = Offset(screen.center.x - Words.width / 2f, screen.height - WORDS_ABOVE_BOTTOM - Words.height),
+                    size = Words,
+                )
+            } else {
+                null
+            },
+        )
     }
 }
 
@@ -100,6 +120,7 @@ internal class LaunchMotion private constructor(
     private val start: LaunchStart,
     show: LaunchShow,
     showsMark: Boolean,
+    private val showsWords: Boolean,
     /** Milliseconds since the first frame of the page. */
     private val clock: () -> Float,
 ) {
@@ -195,8 +216,8 @@ internal class LaunchMotion private constructor(
 
     // ---------------------------------------------------------------- what the overlay asks
 
-    /** Where the launch picture is: in the middle of the page as long as the system has not said it. */
-    val picture: LaunchPicture get() = known ?: LaunchPicture(screen.center)
+    /** Where the launch picture is: at its usual place as long as the system has not said it. */
+    val picture: LaunchPicture get() = known ?: LaunchPicture.on(screen, hasWords = showsWords)
 
     val overlayAlpha: Float get() = if (phase == Phase.FADING) LaunchPlan.fade(ms - fadesFrom) else 1f
 
@@ -396,10 +417,10 @@ internal class LaunchMotion private constructor(
     companion object {
         private const val FRAME = 17f
 
-        /** Null: this start shows nothing. [showsMark]: the system's launch screen had the mark on it. */
-        fun of(start: LaunchStart, showsMark: Boolean, clock: () -> Float): LaunchMotion? {
+        /** Null: this start shows nothing. [showsMark], [showsWords]: the system's launch screen had them on it. */
+        fun of(start: LaunchStart, showsMark: Boolean, showsWords: Boolean, clock: () -> Float): LaunchMotion? {
             val show = start.showWith(if (start.isFromIcon) LaunchPage.HOME else LaunchPage.OTHER)
-            return if (show == LaunchShow.NOTHING) null else LaunchMotion(start, show, showsMark, clock)
+            return if (show == LaunchShow.NOTHING) null else LaunchMotion(start, show, showsMark, showsWords, clock)
         }
     }
 }
@@ -429,12 +450,25 @@ internal class LaunchGate {
     var startedInBackground: Boolean = false
         private set
     private var isClaimed = false
+    private val moving = MutableStateFlow(false)
+
+    /** A launch picture is up or Home is still on its way: what takes the main thread waits. */
+    val isMoving: StateFlow<Boolean> = moving.asStateFlow()
+
+    fun launchBegins() {
+        moving.value = true
+    }
+
+    fun launchIsOver() {
+        moving.value = false
+    }
 
     /** [isForPage]: the process was started for a page and not for a service, a widget or a notification. */
     @Synchronized
     fun processStarted(isForPage: Boolean) {
         startedInBackground = !isForPage
         isClaimed = false
+        moving.value = false
     }
 
     /** True for the first page only. */

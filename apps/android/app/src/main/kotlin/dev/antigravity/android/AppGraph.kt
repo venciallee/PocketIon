@@ -22,7 +22,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Pure Kotlin application dependency graph wiring `:shared:core-domain` ([AntigravityCoreCoordinator])
@@ -131,6 +133,8 @@ object AppGraph {
                         // Defer Chromium WebView classloading past Frame 0 Compose inflation;
                         // defaultAndroidChromeUserAgent() already serves initial requests cleanly.
                         delay(1_500L)
+                        // Chromium takes the main thread for 100 ms and more: not while the launch picture opens.
+                        withTimeoutOrNull(5_000L) { launchGate.isMoving.first { !it } }
                         val nativeUa = WebSettings.getDefaultUserAgent(ctx)
                         if (!nativeUa.isNullOrBlank()) {
                             PlatformRelayUserAgentRegistry.overrideUserAgent =

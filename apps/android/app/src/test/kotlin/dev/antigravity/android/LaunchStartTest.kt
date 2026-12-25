@@ -30,6 +30,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -156,14 +157,18 @@ class LaunchStartTest {
         freshProcess()
         opened(fromIcon) { scenario ->
             overlay().assertCountEquals(1)
+            assertTrue("Chromium waits", AppGraph.launchGate.isMoving.value)
             // Nothing says here that the system's launch screen is gone: it ends all the same.
             composeRule.mainClock.advanceTimeBy(700)
             overlay().assertCountEquals(1)
             composeRule.mainClock.advanceTimeBy(400)
             overlay().assertCountEquals(0)
             composeRule.onAllNodesWithTag("welcome-pairing-screen").assertCountEquals(1)
+            composeRule.mainClock.advanceTimeByFrame()
+            assertFalse("and starts now", AppGraph.launchGate.isMoving.value)
             scenario.recreate()
             overlay().assertCountEquals(0)
+            assertFalse(AppGraph.launchGate.isMoving.value)
         }
         opened(fromIcon) { overlay().assertCountEquals(0) }
     }

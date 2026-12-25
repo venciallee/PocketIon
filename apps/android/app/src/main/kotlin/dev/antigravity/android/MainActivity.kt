@@ -106,6 +106,7 @@ class MainActivity : FragmentActivity() {
         val launchClock = LaunchClock()
         val motion = createLaunchMotion(savedInstanceState, isFromIcon, launchClock)
         launchMotion = motion
+        if (motion != null) AppGraph.launchGate.launchBegins()
 
         setContent {
             val coordinator = activeCoordinator ?: AppGraph.coordinator(applicationContext)
@@ -161,8 +162,13 @@ class MainActivity : FragmentActivity() {
                 if (motion != null) {
                     LaunchDataEffect(motion, coordinator)
                     LaunchedEffect(motion) {
-                        snapshotFlow { motion.isCovering }.first { !it }
-                        styleSystemBars()
+                        try {
+                            snapshotFlow { motion.isCovering }.first { !it }
+                            if (isAppDark != isPhoneDark()) styleSystemBars()
+                            snapshotFlow { motion.isOver }.first { it }
+                        } finally {
+                            AppGraph.launchGate.launchIsOver()
+                        }
                     }
                     LaunchCover(motion, launchClock, isAppDark = isAppDark ?: isPhoneDark())
                 }
@@ -171,8 +177,8 @@ class MainActivity : FragmentActivity() {
         if (motion != null && isFromIcon) {
             splashScreen.setOnExitAnimationListener { provider ->
                 motion.start(provider.launchPicture(page = findViewById(android.R.id.content)))
-                // The next drawing already has to have the words where the system had them. Told with the next frame of the
-                // clock, which can be late now, they would be gone for a moment.
+                // The next drawing already has to have all of it where the system had it. Told with the next frame of the
+                // clock, which can be late now, it would jump there.
                 Snapshot.sendApplyNotifications()
                 provider.remove()
                 // On Android 12 and later that gave the bars the look of the theme.
@@ -202,6 +208,7 @@ class MainActivity : FragmentActivity() {
             ),
             // Since Android 12 the launch screen has its icon only for sure when the app is opened from its own.
             showsMark = isFromIcon || !isLaunchScreenOfSystem,
+            showsWords = isFromIcon && isLaunchScreenOfSystem,
             clock = clock::ms,
         )
     }

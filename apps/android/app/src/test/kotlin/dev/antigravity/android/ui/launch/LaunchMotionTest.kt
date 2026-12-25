@@ -33,7 +33,7 @@ class LaunchMotionTest {
     ) = LaunchStart(isFirst, startedInBackground, isStaged, isFromIcon, reduceMotion)
 
     private fun motionOf(start: LaunchStart = startOf()): LaunchMotion? =
-        LaunchMotion.of(start, showsMark = true) { now }?.also { it.measured(PAGE) }
+        LaunchMotion.of(start, showsMark = true, showsWords = true) { now }?.also { it.measured(PAGE) }
 
     /** A start from the icon whose launch screen has just gone. */
     private fun running(start: LaunchStart = startOf()): LaunchMotion =
@@ -256,6 +256,16 @@ class LaunchMotionTest {
         motion.start(LaunchPicture(MIDDLE))
         assertTrue(motion.isOver)
         assertFalse(motion.isOverlayShown)
+    }
+
+    @Test
+    fun `the words are in the first drawing, before the system has said where they are`() {
+        val motion = requireNotNull(motionOf())
+        assertEquals(LaunchPicture(MIDDLE, words = WORDS), motion.picture)
+        motion.start(LaunchPicture(MIDDLE))
+        assertNull("a system that showed none has the last word", motion.picture.words)
+        val before12 = requireNotNull(LaunchMotion.of(startOf(), showsMark = true, showsWords = false) { now })
+        assertNull(before12.also { it.measured(PAGE) }.picture.words)
     }
 
     /** Nothing else draws it again: a picture that only fades never looks at the clock. */
@@ -484,6 +494,6 @@ class LaunchMotionTest {
     private companion object {
         val PAGE = Size(412f, 915f)
         val MIDDLE = Offset(206f, 457.5f)
-        val WORDS = Rect(106f, 790f, 306f, 870f)
+        val WORDS = Rect(106f, 775f, 306f, 855f)
     }
 }

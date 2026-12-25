@@ -196,6 +196,7 @@ class LaunchIntoHomeUiTest {
                     reduceMotion = reduceMotion,
                 ),
                 showsMark = true,
+                showsWords = true,
                 clock = clock::ms,
             ),
         )
@@ -219,7 +220,7 @@ class LaunchIntoHomeUiTest {
         }
         frame()
         composeRule.runOnUiThread {
-            motion.start(LaunchPicture(middle = Offset(206f, 457.5f), words = Rect(106f, 790f, 306f, 870f)))
+            motion.start(LaunchPicture(middle = Offset(206f, 457.5f), words = Rect(106f, 775f, 306f, 855f)))
         }
     }
 
@@ -447,7 +448,7 @@ class LaunchIntoHomeUiTest {
         open()
         frame()
         val left = 106 * 3
-        val top = 790 * 3
+        val top = 775 * 3
         val system = Bitmap.createBitmap(200 * 3, 80 * 3, Bitmap.Config.ARGB_8888)
         composeRule.runOnUiThread {
             val canvas = Canvas(system)
