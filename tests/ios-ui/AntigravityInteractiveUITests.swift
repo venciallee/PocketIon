@@ -4256,7 +4256,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(hostPill.waitForExistence(timeout: 5), "Back button must navigate to Home on first tap")
     }
 
-    private func scrollUntilHittable(
+    func scrollUntilHittable(
         _ element: XCUIElement,
         in app: XCUIApplication,
         maxSwipes: Int = 6,
