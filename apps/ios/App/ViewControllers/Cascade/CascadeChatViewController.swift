@@ -114,6 +114,7 @@ public struct CascadeChatViewController: View {
     }
 
     @Environment(\.antigravityDuoLayoutProfile) private var duoLayout
+    @Environment(\.colorScheme) private var colorScheme
     @State private var isTurnStopped: Bool = false
     @State private var isHistoryPageLoadSlow: Bool = false
     @State private var reconnectingReadSince: Date?
@@ -152,6 +153,8 @@ public struct CascadeChatViewController: View {
     @State private var pendingRevertStep: CascadeStep? = nil
     @State private var inspectedArtifactURI: String? = nil
     @State private var imagePreviewPresentation: ImagePreviewPresentation? = nil
+    @State private var mermaidFullScreenPresentation: MermaidFullScreenPresentation? = nil
+    @State private var tableFullScreenPresentation: MarkdownTableFullScreenPresentation? = nil
     @State private var longTextPresentation: LongTextPresentation? = nil
     @State private var desktopOnlyLinkNotice: MarkdownDesktopOnlyLinkKind? = nil
     @State private var isRenameAlertPresented: Bool = false
@@ -2104,6 +2107,15 @@ public struct CascadeChatViewController: View {
         .environment(\.antigravityOpenImagePreview) { presentation in
             imagePreviewPresentation = presentation
         }
+        .environment(\.antigravityOpenMermaidFullScreen) { presentation in
+            mermaidFullScreenPresentation = presentation
+        }
+        .environment(\.antigravityOpenTableFullScreen) { presentation in
+            tableFullScreenPresentation = presentation
+        }
+        .environment(\.antigravityIsScrollingActive) { [weak store = store] in
+            store?.isUiBusyForPreload == true
+        }
         .environment(\.antigravityOpenLongText) { presentation in
             longTextPresentation = presentation
         }
@@ -3287,6 +3299,15 @@ public struct CascadeChatViewController: View {
                 .environment(\.antigravityOpenImagePreview) { presentation in
                     imagePreviewPresentation = presentation
                 }
+                .environment(\.antigravityOpenMermaidFullScreen) { presentation in
+                    mermaidFullScreenPresentation = presentation
+                }
+                .environment(\.antigravityOpenTableFullScreen) { presentation in
+                    tableFullScreenPresentation = presentation
+                }
+                .environment(\.antigravityIsScrollingActive) { [weak store = store] in
+                    store?.isUiBusyForPreload == true
+                }
                 .environment(\.antigravityOpenLongText) { presentation in
                     longTextPresentation = presentation
                 }
@@ -3563,7 +3584,8 @@ public struct CascadeChatViewController: View {
                 .id(store.activeCascadeId)
             }
         }
-        .background(AntigravityTheme.canvasObsidian)
+        // Also behind the keyboard: its top corners are round and show what is under them.
+        .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
     }
 
     private func applyChatLifecycleModifiers<Content: View>(_ content: Content) -> some View {
@@ -3769,8 +3791,9 @@ public struct CascadeChatViewController: View {
     @MainActor
     private func prewarmInlineWebPreviews() async {
         #if canImport(WebKit) && canImport(UIKit)
-        guard !store.isVerificationMode else { return }
         TurnDiffReviewViewController.warmUpListTypes()
+        MarkdownDocumentCollectionViewController.warmUpListTypes()
+        guard !store.isVerificationMode else { return }
         await InlineWebPreviewPrewarmer.prewarmIfNeeded(for: store.activeSteps) { store.isUiBusyForPreload }
         #endif
     }
@@ -3870,6 +3893,31 @@ public struct CascadeChatViewController: View {
                             namespace: longTextTransitionNamespace,
                             store: store,
                             onClose: { longTextPresentation = nil }
+                        )
+                    }
+                Color.clear
+                    .frame(width: 0, height: 0)
+                    .fullScreenCover(item: $mermaidFullScreenPresentation) { presentation in
+                        MermaidFullScreenModalView(
+                            source: presentation.source,
+                            metadata: MermaidDocumentBuilder.inspect(presentation.source),
+                            cachedDiagram: RenderedMermaidSVGCache.entry(
+                                for: presentation.source,
+                                isDarkMode: colorScheme == .dark
+                            ),
+                            showsSource: presentation.showsSource
+                        )
+                    }
+                Color.clear
+                    .frame(width: 0, height: 0)
+                    .fullScreenCover(item: $tableFullScreenPresentation) { presentation in
+                        MarkdownTableFullScreenView(
+                            table: MarkdownTableData(
+                                headers: presentation.headers,
+                                alignments: presentation.alignments,
+                                rows: presentation.rows
+                            ),
+                            title: presentation.title
                         )
                     }
                 #else
@@ -5704,6 +5752,9 @@ private struct CascadeComposerDockSection<Header: View>: View {
             }
         }
         .onChange(of: store.composerDraftText) { _, newValue in
+            // The store can be a step ahead of `newValue`: the last character, deleted right after the delayed write
+            // above, would come back.
+            guard newValue == store.composerDraftText else { return }
             if draftSyncTask == nil && draftState.draftText != newValue {
                 draftState.draftText = newValue
             }
