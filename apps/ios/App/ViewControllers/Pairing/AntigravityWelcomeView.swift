@@ -381,7 +381,7 @@ public struct AntigravityWelcomeView: View {
 
                 Text(
                     store.isConnectingToBackend
-                        ? CloudRelaySignInWords.connectingTo(store.activeHost.hostname, lang)
+                        ? CloudRelaySignInWords.connectingTo(store.connectingComputerName, lang)
                         : lang.t("Checking saved connection…", "正在检查已保存的连接…")
                 )
                 .pocketIonFont(.subhead, maxPointSize: 18)

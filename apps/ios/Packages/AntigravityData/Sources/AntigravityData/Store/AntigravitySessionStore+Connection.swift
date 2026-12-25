@@ -631,6 +631,7 @@ extension AntigravitySessionStore {
         if activeHost.instanceId == "unpaired" || activeHost.instanceId == placeholderHost.instanceId || !hasPairedBackend {
             activeHost = placeholderHost
         }
+        unansweredRelayLink = channel == .cloudRelay ? endpointURLString : nil
 
         let alreadyVerified = hasPairedBackend && !isOptimisticInitialPairing
         if !isRestoringSaved {
@@ -679,6 +680,7 @@ extension AntigravitySessionStore {
         isPresentingCloudReauthSheet = false
         shouldClearCookiesOnNextCloudReauth = false
         connectionErrorText = nil
+        unansweredRelayLink = trimmedTarget
         isConnectingToBackend = true
         connectionLifecyclePhase = .connecting
         connectionStatusText = "Connecting · \(displayHost)..."
@@ -722,6 +724,7 @@ extension AntigravitySessionStore {
         }
         updated.isOnline = selected.status.isReachable
         activeHost = updated
+        unansweredRelayLink = nil
         if let idx = hosts.firstIndex(where: {
             $0.instanceId == updated.instanceId
                 || RemoteHostInstance.isRawUuidPlaceholder($0.hostname)
@@ -1004,6 +1007,7 @@ extension AntigravitySessionStore {
         }
 
         if !isBackgroundRecovery {
+            unansweredRelayLink = nil
             isConnectingToBackend = true
             connectionErrorText = nil
             connectionStatusText = "Handshaking with \(url.host ?? endpointURLString)..."
@@ -1295,6 +1299,7 @@ extension AntigravitySessionStore {
             isSleepingBetweenStepPolls = false
             pendingStreamResyncCascadeId = nil
 
+            unansweredRelayLink = trimmedInput
             isConnectingToBackend = true
             connectionLifecyclePhase = .connecting
             connectionErrorText = nil
@@ -1337,6 +1342,7 @@ extension AntigravitySessionStore {
                 parsedTarget = resolvedTarget
                 canonicalURLString = resolvedTarget.canonicalRelayURLString
                 lastScannedRelayURL = canonicalURLString
+                if !isBackgroundRecovery { unansweredRelayLink = canonicalURLString }
             }
         }
 
