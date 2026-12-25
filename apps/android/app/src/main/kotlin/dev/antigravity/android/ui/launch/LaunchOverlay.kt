@@ -214,8 +214,11 @@ private fun DrawScope.drawLaunch(motion: LaunchMotion, paint: LaunchPaint) {
             alpha = LaunchPlan.disc(sinceGo),
         )
         picture.words?.let { place ->
-            translate(corner.x + place.left, corner.y + place.top) {
-                with(paint.words) { draw(place.size, alpha = LaunchPlan.words(sinceGo)) }
+            // A vector is drawn into a bitmap of the size it is asked for: in dp, enlarged, the words would be blurred.
+            scale(1f / dp, Offset.Zero) {
+                translate((corner.x + place.left) * dp, (corner.y + place.top) * dp) {
+                    with(paint.words) { draw(place.size * dp, alpha = LaunchPlan.words(sinceGo)) }
+                }
             }
         }
         scale(picture.unit * LaunchPlan.promptScale(ms, go), Offset.Zero) {

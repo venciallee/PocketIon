@@ -70,6 +70,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import kotlin.math.abs
 
 /** The launch picture over the real Home, frame by frame, with a store that holds a computer, its project and its lists. */
 @RunWith(RobolectricTestRunner::class)
@@ -435,6 +436,37 @@ class LaunchIntoHomeUiTest {
         nodes("launch-overlay").assertCountEquals(0)
         assertEquals("as large as it always is", 13f, computerMarkWidth())
         assertMarksAreAllThere()
+    }
+
+    // ---------------------------------------------------------------- the same picture as the system's
+
+    /** On a real screen a dp is more than a pixel: words that are drawn small and enlarged would blur when the system's go. */
+    @Test
+    @Config(qualifiers = "w412dp-h915dp-xxhdpi")
+    fun theWordsAreAsSharpAsTheOnesOfTheSystem() {
+        open()
+        frame()
+        val left = 106 * 3
+        val top = 790 * 3
+        val system = Bitmap.createBitmap(200 * 3, 80 * 3, Bitmap.Config.ARGB_8888)
+        composeRule.runOnUiThread {
+            val canvas = Canvas(system)
+            canvas.drawColor(composeRule.activity.getColor(R.color.launch_background))
+            requireNotNull(composeRule.activity.getDrawable(R.drawable.launch_wordmark)).apply {
+                setBounds(0, 0, system.width, system.height)
+                draw(canvas)
+            }
+        }
+        val ours = picture()
+        var inked = 0
+        var different = 0
+        for (y in 0 until system.height) for (x in 0 until system.width) {
+            val expected = system.getColor(x, y).luminance()
+            if (expected < 0.5f) inked++
+            if (abs(expected - ours.getColor(left + x, top + y).luminance()) > 0.2f) different++
+        }
+        assertTrue("there are words: $inked", inked > 1_000)
+        assertTrue("$different of $inked pixels are not the system's", different < inked / 50)
     }
 
     // ---------------------------------------------------------------- the overlay in the tree
