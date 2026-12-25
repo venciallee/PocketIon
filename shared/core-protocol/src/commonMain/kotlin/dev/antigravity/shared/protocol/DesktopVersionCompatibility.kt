@@ -1,11 +1,12 @@
 package dev.antigravity.shared.protocol
 
 /**
- * Declares the Desktop Antigravity version window verified against this PocketIon build.
+ * Declares the minimum Desktop Antigravity version floor required by this PocketIon build.
+ *
+ * Newer desktop releases are treated as compatible unless a real runtime protocol error occurs.
  */
 public data class DesktopCompatibilityRange(
     val minSupportedDesktopVersion: String = "2.34.0",
-    val maxVerifiedDesktopVersion: String = "2.42.0",
 ) {
     public companion object {
         public val CURRENT: DesktopCompatibilityRange = DesktopCompatibilityRange()
@@ -43,9 +44,9 @@ public sealed class DesktopCompatibilityAction {
     ) : DesktopCompatibilityAction()
 
     public data class RecommendMobileUpgrade(
-        val serverVersion: String,
-        val maxVerifiedVersion: String,
-        val triggerError: String?,
+        val serverVersion: String?,
+        val latestAppVersion: String?,
+        val triggerError: String,
     ) : DesktopCompatibilityAction()
 
     public data class VerifyBothSides(
@@ -108,10 +109,8 @@ public object DesktopVersionCompatibilityEvaluator {
     ): DesktopVersionSettingsStatus {
         val version = parseSemVer(serverVersion) ?: return DesktopVersionSettingsStatus.CHECK_VERSIONS
         val oldest = parseSemVer(range.minSupportedDesktopVersion)
-        val newest = parseSemVer(range.maxVerifiedDesktopVersion)
         return when {
             oldest != null && compareSemVer(version, oldest) < 0 -> DesktopVersionSettingsStatus.UPDATE_PC
-            newest != null && compareSemVer(version, newest) > 0 -> DesktopVersionSettingsStatus.UPDATE_APP
             else -> DesktopVersionSettingsStatus.COMPATIBLE
         }
     }
@@ -121,6 +120,8 @@ public object DesktopVersionCompatibilityEvaluator {
         isHostOffline: Boolean = false,
         missingCapabilities: List<String> = emptyList(),
         recentProtocolError: String? = null,
+        hasAppUpdateAvailable: Boolean = false,
+        latestAppVersion: String? = null,
         range: DesktopCompatibilityRange = DesktopCompatibilityRange.CURRENT,
     ): DesktopCompatibilityAssessment {
         val normalizedVersion = normalizeVersion(serverVersion)
@@ -135,9 +136,9 @@ public object DesktopVersionCompatibilityEvaluator {
         }
 
         val effectiveError = recentProtocolError?.trim()?.takeIf { it.isNotEmpty() }
+        val normalizedLatestApp = latestAppVersion?.trim()?.takeIf { it.isNotEmpty() }
         val parsedServer = parseSemVer(normalizedVersion)
         val minVer = parseSemVer(range.minSupportedDesktopVersion)
-        val maxVer = parseSemVer(range.maxVerifiedDesktopVersion)
 
         if (normalizedVersion != null && parsedServer != null) {
             if (minVer != null && compareSemVer(parsedServer, minVer) < 0) {
@@ -153,23 +154,21 @@ public object DesktopVersionCompatibilityEvaluator {
                     activeProtocolError = effectiveError,
                 )
             }
-            if (maxVer != null && compareSemVer(parsedServer, maxVer) > 0) {
-                return DesktopCompatibilityAssessment(
-                    action = DesktopCompatibilityAction.RecommendMobileUpgrade(
-                        serverVersion = normalizedVersion,
-                        maxVerifiedVersion = range.maxVerifiedDesktopVersion,
-                        triggerError = effectiveError,
-                    ),
-                    isBlocking = false,
-                    serverVersion = normalizedVersion,
-                    range = range,
-                    dismissKey = effectiveError?.let {
-                        "mobile-upgrade:$normalizedVersion:${range.maxVerifiedDesktopVersion}"
-                    },
-                    activeProtocolError = effectiveError,
-                )
-            }
             if (effectiveError != null) {
+                if (hasAppUpdateAvailable) {
+                    return DesktopCompatibilityAssessment(
+                        action = DesktopCompatibilityAction.RecommendMobileUpgrade(
+                            serverVersion = normalizedVersion,
+                            latestAppVersion = normalizedLatestApp,
+                            triggerError = effectiveError,
+                        ),
+                        isBlocking = false,
+                        serverVersion = normalizedVersion,
+                        range = range,
+                        dismissKey = "mobile-upgrade:$normalizedVersion:${normalizedLatestApp ?: "update"}",
+                        activeProtocolError = effectiveError,
+                    )
+                }
                 return DesktopCompatibilityAssessment(
                     action = DesktopCompatibilityAction.VerifyBothSides(
                         serverVersion = normalizedVersion,
@@ -203,6 +202,20 @@ public object DesktopVersionCompatibilityEvaluator {
         }
 
         if (effectiveError != null) {
+            if (hasAppUpdateAvailable) {
+                return DesktopCompatibilityAssessment(
+                    action = DesktopCompatibilityAction.RecommendMobileUpgrade(
+                        serverVersion = normalizedVersion,
+                        latestAppVersion = normalizedLatestApp,
+                        triggerError = effectiveError,
+                    ),
+                    isBlocking = false,
+                    serverVersion = normalizedVersion,
+                    range = range,
+                    dismissKey = "mobile-upgrade:unknown:${normalizedLatestApp ?: "update"}",
+                    activeProtocolError = effectiveError,
+                )
+            }
             return DesktopCompatibilityAssessment(
                 action = DesktopCompatibilityAction.VerifyBothSides(
                     serverVersion = normalizedVersion,
@@ -238,12 +251,10 @@ public object DesktopVersionCompatibilityEvaluator {
     public fun shouldPresent(
         assessment: DesktopCompatibilityAssessment,
         dismissedKeys: Set<String>,
-    ): Boolean = when (val action = assessment.action) {
+    ): Boolean = when (assessment.action) {
         is DesktopCompatibilityAction.Compatible -> false
-        is DesktopCompatibilityAction.RecommendMobileUpgrade -> {
-            if (action.triggerError == null) false
-            else assessment.dismissKey?.let { it !in dismissedKeys } ?: true
-        }
+        is DesktopCompatibilityAction.RecommendMobileUpgrade ->
+            assessment.dismissKey?.let { it !in dismissedKeys } ?: true
         is DesktopCompatibilityAction.RequireDesktopUpgrade -> {
             if (assessment.activeProtocolError != null) true
             else assessment.dismissKey?.let { it !in dismissedKeys } ?: true

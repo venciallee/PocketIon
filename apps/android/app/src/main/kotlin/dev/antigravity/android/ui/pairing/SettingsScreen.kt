@@ -614,6 +614,8 @@ fun SettingsAndCustomizationsScreen(
                         val versionAssessment = DesktopVersionCompatibilityEvaluator.evaluate(
                             serverVersion = activeHost?.version,
                             isHostOffline = !(activeHost?.isOnline ?: false) && !connectionState.isConnected,
+                            hasAppUpdateAvailable = latestAppUpdate?.isUpdateAvailable == true,
+                            latestAppVersion = latestAppUpdate?.latestVersion,
                         )
                         val versionStatusText = when (versionAssessment.settingsStatus) {
                             DesktopVersionSettingsStatus.COMPATIBLE -> tr("Compatible", "兼容")
@@ -1418,6 +1420,8 @@ fun SettingsAndCustomizationsScreen(
             val modalAssessment = DesktopVersionCompatibilityEvaluator.evaluate(
                 serverVersion = activeHost?.version,
                 isHostOffline = !(activeHost?.isOnline ?: false) && !connectionState.isConnected,
+                hasAppUpdateAvailable = latestAppUpdate?.isUpdateAvailable == true,
+                latestAppVersion = latestAppUpdate?.latestVersion,
             )
             DesktopCompatUpdateGuideSheet(
                 assessment = modalAssessment,
