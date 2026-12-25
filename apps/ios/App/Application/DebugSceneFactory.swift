@@ -226,6 +226,7 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
     case liveActivityLive = "UE13B_LIVE_ACTIVITY_LIVE"
     case widgets = "UE13D_WIDGETS"
     case richMediaStress = "UE07D_RICH_MEDIA_STRESS"
+    case markdownPreviewStress = "UE07I_MARKDOWN_PREVIEW_STRESS"
     case stepsRailRunning = "UE07E_STEPS_RAIL_RUNNING"
     case stepsRailDone = "UE07F_STEPS_RAIL_DONE"
     case stepsRailOpen = "UE07G_STEPS_RAIL_OPEN"
@@ -254,6 +255,8 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
             return .widgets
         case "ue07d", "rich-media-stress", "rich-media":
             return .richMediaStress
+        case "ue07i", "markdown-preview-stress", "markdown-preview":
+            return .markdownPreviewStress
         case "ue07e", "steps-rail-running":
             return .stepsRailRunning
         case "ue07f", "steps-rail-done":
