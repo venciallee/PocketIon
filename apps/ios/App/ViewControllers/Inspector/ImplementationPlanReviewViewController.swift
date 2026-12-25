@@ -127,87 +127,87 @@ public struct ImplementationPlanReviewViewController: View {
     @ViewBuilder
     private var mainContent: some View {
         if store.isVerificationMode {
-            ScrollView {
-                VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
-                    Text(lang.t("v2 · 3 min ago", "v2 · 3 分钟前"))
-                        .pocketIonFont(.footnote, maxPointSize: 16)
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-
-                    AntigravityMarkdownView(markdown: Self.verificationPlanMarkdown, variant: .assistant)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .padding(.horizontal, PocketIonSpacing.s20)
-                .padding(.top, 70)
-                .padding(.bottom, 140)
+            let meta = lang.t("v2 · 3 min ago", "v2 · 3 分钟前")
+            AntigravityMarkdownDocumentView(
+                markdown: Self.verificationPlanMarkdown,
+                variant: .assistant,
+                store: store,
+                horizontalPadding: PocketIonSpacing.s20,
+                topInset: 70,
+                bottomInset: 140,
+                headerFooterFingerprint: meta.hashValue
+            ) {
+                Text(meta)
+                    .pocketIonFont(.footnote, maxPointSize: 16)
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                    .padding(.bottom, PocketIonSpacing.s14)
             }
         } else if let livePlan = livePlanArtifact {
             let effectiveMarkdown = livePlan.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 ? (resolvedLiveContent ?? "")
                 : livePlan.content
+            let meta = "v\(max(1, livePlan.version)) · \(Self.relativeTimeString(from: livePlan.updatedAt, lang: lang))"
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
-                    Text("v\(max(1, livePlan.version)) · \(Self.relativeTimeString(from: livePlan.updatedAt, lang: lang))")
-                        .pocketIonFont(.footnote, maxPointSize: 16)
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
+            if effectiveMarkdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
+                        Text(meta)
+                            .pocketIonFont(.footnote, maxPointSize: 16)
+                            .foregroundStyle(AntigravityTheme.inkSecondary)
 
-                    if effectiveMarkdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && isLoadingLiveContent {
-                        PocketIonRingSpinner(isLoading: true, size: 16, respectsShowDelay: false)
-                            .padding(.vertical, PocketIonSpacing.s12)
-                            .accessibilityElement(children: .ignore)
-                            .accessibilityLabel(lang.t("Loading the plan", "正在加载计划"))
-                    } else if effectiveMarkdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        PocketIonStateCard(
-                            systemImage: "doc.text.fill",
-                            slot: .neutral,
-                            title: lang.t("Plan content unavailable", "暂无法加载计划内容"),
-                            message: PocketIonComputerWords.fill(
-                                lang.t("{name} didn’t send this plan’s text.", "{name} 没有返回这份计划的内容。"),
-                                store.conversationComputerName,
-                                lang
+                        if isLoadingLiveContent {
+                            PocketIonRingSpinner(isLoading: true, size: 16, respectsShowDelay: false)
+                                .padding(.vertical, PocketIonSpacing.s12)
+                                .accessibilityElement(children: .ignore)
+                                .accessibilityLabel(lang.t("Loading the plan", "正在加载计划"))
+                        } else {
+                            PocketIonStateCard(
+                                systemImage: "doc.text.fill",
+                                slot: .neutral,
+                                title: lang.t("Plan content unavailable", "暂无法加载计划内容"),
+                                message: PocketIonComputerWords.fill(
+                                    lang.t("{name} didn’t send this plan’s text.", "{name} 没有返回这份计划的内容。"),
+                                    store.conversationComputerName,
+                                    lang
+                                )
                             )
-                        )
-                        .padding(.top, PocketIonSpacing.s8)
-                    } else {
-                        AntigravityMarkdownView(markdown: effectiveMarkdown, variant: .assistant)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
+                            .padding(.top, PocketIonSpacing.s8)
+                        }
 
-                    if !store.planComments.isEmpty {
-                        PocketIonSectionEyebrow(
-                            lang.t("Comments · \(store.planComments.count)", "评论 · \(store.planComments.count)")
-                        )
-                        .padding(.top, PocketIonSpacing.s8)
-
-                        PocketIonGroupedCard(cornerRadius: PocketIonRadii.card) {
-                            ForEach(Array(store.planComments.enumerated()), id: \.element.id) { idx, comment in
-                                VStack(alignment: .leading, spacing: PocketIonSpacing.s4) {
-                                    HStack {
-                                        Text("\(comment.authorName) · \(comment.statusLabel)")
-                                            .pocketIonFont(.caption1, maxPointSize: 14)
-                                            .fontWeight(.semibold)
-                                            .foregroundStyle(PocketIonAccentSlot.amber.textColor)
-                                        Spacer()
-                                        Text(FilePatchDiff.cleanDisplayFilePath(comment.targetFilePath))
-                                            .pocketIonFont(.monoSmall, maxPointSize: 13)
-                                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                                    }
-                                    Text(comment.body)
-                                        .pocketIonFont(.subhead, maxPointSize: 16)
-                                        .foregroundStyle(AntigravityTheme.inkReading)
-                                }
-                                .padding(PocketIonSpacing.s12)
-
-                                if idx < store.planComments.count - 1 {
-                                    PocketIonInsetDivider(leadingInset: PocketIonSpacing.s12)
-                                }
-                            }
+                        if !store.planComments.isEmpty {
+                            planCommentsSection
                         }
                     }
+                    .padding(.horizontal, PocketIonSpacing.s20)
+                    .padding(.top, 70)
+                    .padding(.bottom, isAwaitingLiveReview ? 140 : PocketIonSpacing.s32)
                 }
-                .padding(.horizontal, PocketIonSpacing.s20)
-                .padding(.top, 70)
-                .padding(.bottom, isAwaitingLiveReview ? 140 : PocketIonSpacing.s32)
+            } else {
+                let hasComments = !store.planComments.isEmpty
+                let fingerprint = meta.hashValue ^ (store.planComments.count &* 31) ^ (store.planComments.last?.id.hashValue ?? 0)
+                AntigravityMarkdownDocumentView(
+                    markdown: effectiveMarkdown,
+                    variant: .assistant,
+                    store: store,
+                    horizontalPadding: PocketIonSpacing.s20,
+                    topInset: 70,
+                    bottomInset: isAwaitingLiveReview ? 140 : PocketIonSpacing.s32,
+                    showsHeader: true,
+                    showsFooter: hasComments,
+                    headerFooterFingerprint: fingerprint,
+                    header: {
+                        Text(meta)
+                            .pocketIonFont(.footnote, maxPointSize: 16)
+                            .foregroundStyle(AntigravityTheme.inkSecondary)
+                            .padding(.bottom, PocketIonSpacing.s14)
+                    },
+                    footer: {
+                        if hasComments {
+                            planCommentsSection
+                                .padding(.top, PocketIonSpacing.s14)
+                        }
+                    }
+                )
             }
         } else if store.isLoadingTurnDiffs {
             PocketIonRingSpinner(isLoading: true, size: 22, respectsShowDelay: false)
@@ -230,6 +230,40 @@ public struct ImplementationPlanReviewViewController: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .accessibilityIdentifier("plan-empty-state")
+        }
+    }
+
+    private var planCommentsSection: some View {
+        VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
+            PocketIonSectionEyebrow(
+                lang.t("Comments · \(store.planComments.count)", "评论 · \(store.planComments.count)")
+            )
+            .padding(.top, PocketIonSpacing.s8)
+
+            PocketIonGroupedCard(cornerRadius: PocketIonRadii.card) {
+                ForEach(Array(store.planComments.enumerated()), id: \.element.id) { idx, comment in
+                    VStack(alignment: .leading, spacing: PocketIonSpacing.s4) {
+                        HStack {
+                            Text("\(comment.authorName) · \(comment.statusLabel)")
+                                .pocketIonFont(.caption1, maxPointSize: 14)
+                                .fontWeight(.semibold)
+                                .foregroundStyle(PocketIonAccentSlot.amber.textColor)
+                            Spacer()
+                            Text(FilePatchDiff.cleanDisplayFilePath(comment.targetFilePath))
+                                .pocketIonFont(.monoSmall, maxPointSize: 13)
+                                .foregroundStyle(AntigravityTheme.inkSecondary)
+                        }
+                        Text(comment.body)
+                            .pocketIonFont(.subhead, maxPointSize: 16)
+                            .foregroundStyle(AntigravityTheme.inkReading)
+                    }
+                    .padding(PocketIonSpacing.s12)
+
+                    if idx < store.planComments.count - 1 {
+                        PocketIonInsetDivider(leadingInset: PocketIonSpacing.s12)
+                    }
+                }
+            }
         }
     }
 

@@ -116,11 +116,19 @@ struct WordStatesShowcase: View {
             .recommendDesktopUpgrade(serverVersion: "2.36.0", missingCapabilities: []),
             .recommendDesktopUpgrade(serverVersion: nil, missingCapabilities: [.gitVcs]),
             .requireDesktopUpgrade(serverVersion: "2.31.0", minRequiredVersion: "2.34.0"),
-            .recommendMobileUpgrade(serverVersion: "2.50.0", maxVerifiedVersion: "2.42.0", triggerError: nil),
+            .recommendMobileUpgrade(serverVersion: "2.50.0", latestAppVersion: "0.2.0", triggerError: "unknown field in response"),
             .verifyBothSides(serverVersion: nil, errorSummary: PocketIonComputerWords.didntAnswer(computer, lang))
         ]
-        return actions.map {
-            DesktopCompatibilityAssessment(action: $0, serverVersion: "2.36.0", range: .current, dismissKey: nil)
+        return actions.map { action in
+            var protocolError: String?
+            if case let .recommendMobileUpgrade(_, _, error) = action { protocolError = error }
+            return DesktopCompatibilityAssessment(
+                action: action,
+                serverVersion: "2.36.0",
+                range: .current,
+                dismissKey: nil,
+                activeProtocolError: protocolError
+            )
         }
     }
 

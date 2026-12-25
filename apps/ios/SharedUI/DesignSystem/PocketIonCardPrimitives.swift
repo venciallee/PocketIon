@@ -2,7 +2,7 @@ import SwiftUI
 
 // MARK: - 1. Grouped Content Card & Board 005 Inset Hairline Divider
 
-/// Solid content-layer grouped card container (`18pt` continuous corners, `#131416` dark / `#FFFFFF` light,
+/// Solid content-layer grouped card container (`PocketIonRadii.card`, continuous corners, `#131416` dark / `#FFFFFF` light,
 /// `1pt` hairline border, zero offscreen shadow — Board 002, Board 005 & `v2-ds-standard`).
 public struct PocketIonGroupedCard<Content: View>: View {
     public var cornerRadius: CGFloat
@@ -139,8 +139,8 @@ public enum PocketIonRowLeading {
 /// - Lead slot: `34pt` wide (always)
 /// - Lead → text gap: `12pt` (text starts at `x = 62pt`)
 /// - Text → trailing gap: `12pt`
-/// - Trailing inset: `16pt`, the same as the leading one (UE `v2-ds-pages`); Home and stream cards pass `14pt`
-/// - Height: `54pt` single-line / `60pt` with subtitle
+/// - Trailing inset: `16pt`, the same as the leading one (`v2-ds-standard`)
+/// - Least height: `listRowHeightSingle`, `listRowHeightSubtitle` with subtitle
 public struct PocketIonListRow<Trailing: View>: View {
     public var leading: PocketIonRowLeading?
     public var title: String
@@ -742,10 +742,10 @@ public struct PocketIonAttachmentChip: View {
 
 /// Reusable collapsible disclosure card matching Board 157 (`157_动效_展开_折叠`):
 /// - Header stays anchored; chevron rotates `180°` (`chevronRotate`: `200ms ease-in-out`).
-/// - Expand springs (`expandHeight`: `0.32 / 0.90`); collapse returns cleanly (`collapseHeight`: `0.24 / 1.0`).
+/// - Expand springs (`expandHeight`); collapse returns cleanly (`collapseHeight`).
 /// - Optional always-visible header strip (e.g., risk token pills `rm -rf`, `sudo` per Board 157)
 ///   and optional collapsed preview fade mask with `"Show all N lines"` pill.
-/// - Reduce Motion snaps height and cross-fades `120ms`.
+/// - Reduce Motion snaps height and takes the one fade.
 public struct PocketIonDisclosureCard<Header: View, ExpandedContent: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -859,7 +859,7 @@ public struct PocketIonCollapsedCodeFadePill: View {
 // MARK: - 6. Offline Banner & State Cards (Board 049 & Board 109)
 
 /// Floating Liquid Glass offline / reconnecting banner matching Board 049 (`049_iOS_主机离线`):
-/// `r=20pt`, leading `PocketIonRingSpinner`, `14pt` semibold title + `12pt` secondary subtitle,
+/// `PocketIonRadii.card`, leading `PocketIonRingSpinner`, `14pt` semibold title + `12pt` secondary subtitle,
 /// and compact secondary `Retry` pill.
 public struct PocketIonOfflineBanner: View {
     public var title: String
@@ -883,7 +883,7 @@ public struct PocketIonOfflineBanner: View {
     }
 
     public var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
         HStack(spacing: PocketIonSpacing.s10) {
             if isReconnecting {
                 AntigravityRunningArcIndicatorView(
@@ -929,7 +929,7 @@ public struct PocketIonOfflineBanner: View {
 }
 
 /// Centered error / empty state grouped card matching Board 109 (`109_iOS_Diff_加载_失败_空`):
-/// `18pt` solid card, `34×28pt` semantic badge, `subheadSemibold` title, `footnote` message, and optional CTA.
+/// Solid card, `34×28pt` semantic badge, `subheadSemibold` title, `footnote` message, and optional CTA.
 public struct PocketIonStateCard: View {
     public var systemImage: String
     public var slot: PocketIonAccentSlot

@@ -173,6 +173,7 @@ import dev.antigravity.android.core.ui.components.AntigravityPullToRefreshIndica
 import dev.antigravity.android.core.ui.components.PocketIonBrandMark
 import dev.antigravity.android.core.ui.components.PocketIonBrandMarkStatus
 import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
+import dev.antigravity.android.core.ui.components.PocketIonBrandTile
 import dev.antigravity.android.core.ui.components.PocketIonDoneCheckMorph
 import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
 import dev.antigravity.android.core.ui.components.PocketIonListRow
@@ -250,6 +251,7 @@ import dev.antigravity.shared.model.ProjectWorkspace
 import dev.antigravity.shared.model.RepoBranchesSnapshot
 import dev.antigravity.shared.model.SlashCommandExecutionKind
 import dev.antigravity.shared.model.SlashCommandItem
+import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UserGreetingFormatter
 import dev.antigravity.shared.model.localizedTitle
 import dev.antigravity.shared.protocol.ConnectionLifecyclePhase
@@ -1354,12 +1356,12 @@ fun AgentsHomeScreen(
                             enter = if (homeMotion == HomeMotion.NONE) {
                                 EnterTransition.None
                             } else {
-                                fadeIn(tween(HomeListTiming.CHANGE_IN_MS))
+                                fadeIn(tween(HomeListTiming.changeInMs(homeMotion)))
                             },
                             exit = if (homeMotion == HomeMotion.NONE) {
                                 ExitTransition.None
                             } else {
-                                fadeOut(tween(HomeListTiming.CHANGE_OUT_MS))
+                                fadeOut(tween(HomeListTiming.changeOutMs(homeMotion)))
                             },
                         ) {
                             approveButton(Modifier.testTag("btn-approve-all-home"))
@@ -1952,7 +1954,7 @@ fun AgentsHomeScreen(
                                                     .fillMaxWidth()
                                                     .padding(horizontal = 16.dp, vertical = 4.dp)
                                                     .testTag("home-demo-mode-banner"),
-                                                shape = RoundedCornerShape(14.dp),
+                                                shape = RoundedCornerShape(style.radii.card),
                                                 color = colors.surfaceCard,
                                                 border = BorderStroke(1.dp, colors.accentPeriwinkle.copy(alpha = 0.35f)),
                                             ) {
@@ -2004,7 +2006,7 @@ fun AgentsHomeScreen(
                                                     .fillMaxWidth()
                                                     .padding(horizontal = 16.dp, vertical = 6.dp)
                                                     .testTag("home-google-reauth-banner"),
-                                                shape = RoundedCornerShape(16.dp),
+                                                shape = RoundedCornerShape(style.radii.card),
                                                 color = colors.surfaceAmberTint,
                                                 border = BorderStroke(1.dp, colors.statusWaiting.copy(alpha = 0.35f)),
                                             ) {
@@ -2041,7 +2043,7 @@ fun AgentsHomeScreen(
                                                     .fillMaxWidth()
                                                     .padding(horizontal = 16.dp, vertical = 6.dp)
                                                     .testTag("home-cloud-sync-error-banner"),
-                                                shape = RoundedCornerShape(14.dp),
+                                                shape = RoundedCornerShape(style.radii.card),
                                                 color = colors.surfaceCard,
                                                 border = BorderStroke(1.dp, colors.statusError.copy(alpha = 0.35f)),
                                             ) {
@@ -3598,14 +3600,14 @@ private fun HomeWaitingMark(
     }
 }
 
-/** Marks and words change over in place: in 160 ms, out 120 ms. */
+/** Marks and words change over in place, out a little quicker than in. */
 private fun homeChangeOver(motion: HomeMotion): ContentTransform =
     if (motion == HomeMotion.NONE) {
         ContentTransform(EnterTransition.None, ExitTransition.None, sizeTransform = null)
     } else {
         ContentTransform(
-            targetContentEnter = fadeIn(tween(HomeListTiming.CHANGE_IN_MS)),
-            initialContentExit = fadeOut(tween(HomeListTiming.CHANGE_OUT_MS)),
+            targetContentEnter = fadeIn(tween(HomeListTiming.changeInMs(motion))),
+            initialContentExit = fadeOut(tween(HomeListTiming.changeOutMs(motion))),
             sizeTransform = null,
         )
     }
@@ -4515,19 +4517,7 @@ fun AgentsSidebarDrawerContent(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(spacing.s12),
         ) {
-            Surface(
-                modifier = Modifier.size(DrawerBrandTileSize),
-                shape = RoundedCornerShape(radii.chip),
-                color = if (colors.isDark) colors.canvasObsidian else colors.surfaceElevated,
-                border = BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    PocketIonBrandMark(
-                        size = spacing.s24,
-                        tint = colors.inkReading,
-                    )
-                }
-            }
+            PocketIonBrandTile(size = UeSpec.Tile.SIDEBAR.dp, cornerRadius = radii.chip)
             Text(
                 text = "PocketIon",
                 style = style.typography.titleLarge.copy(fontWeight = FontWeight.Medium),
@@ -5510,7 +5500,6 @@ private object SidebarDrawerProjectionCache {
     }
 }
 
-private val DrawerBrandTileSize = 30.dp
 private val DrawerSectionRowHeight = 40.dp
 private val DrawerFooterHeight = 64.dp
 

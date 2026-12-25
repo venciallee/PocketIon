@@ -123,20 +123,22 @@ public struct AutomationDetailView: View {
         Group {
             if let item = resolvedItem {
                 ScrollView(.vertical, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: PocketIonSpacing.s12) {
-                        Text(item.title)
-                            .pocketIonFont(.title1, maxPointSize: 34)
-                            .foregroundStyle(AntigravityTheme.inkReading)
-                            .accessibilityAddTraits(.isHeader)
-                            .accessibilityIdentifier("automation-detail-title")
+                    VStack(alignment: .leading, spacing: PocketIonSpacing.sectionGap) {
+                        VStack(alignment: .leading, spacing: PocketIonSpacing.s12) {
+                            Text(item.title)
+                                .pocketIonFont(.title1, maxPointSize: 34)
+                                .foregroundStyle(AntigravityTheme.inkReading)
+                                .accessibilityAddTraits(.isHeader)
+                                .accessibilityIdentifier("automation-detail-title")
 
-                        controlsRow(for: item)
-                        actionFeedback(for: item)
-                        metadataCard(for: item)
+                            controlsRow(for: item)
+                            actionFeedback(for: item)
+                            metadataCard(for: item)
 
-                        Text(displayNextRunCaption(for: item))
-                            .pocketIonFont(.footnote, maxPointSize: 16)
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
+                            Text(displayNextRunCaption(for: item))
+                                .pocketIonFont(.footnote, maxPointSize: 16)
+                                .foregroundStyle(AntigravityTheme.inkSecondary)
+                        }
 
                         instructionsSection(for: item)
                         recentRunsSection(for: item)
@@ -490,7 +492,7 @@ public struct AutomationDetailView: View {
                 .buttonStyle(.plain)
             }
 
-            PocketIonGroupedCard(cornerRadius: PocketIonRadii.card + 2) {
+            PocketIonGroupedCard {
                 Text(item.prompt)
                     .pocketIonFont(.subhead, maxPointSize: 19)
                     .foregroundStyle(AntigravityTheme.inkLabel)
@@ -762,7 +764,7 @@ public struct AutomationEditSheetView: View {
             title: lang.t("Edit Automation", "编辑自动化"),
             isPresentedAsNativeSheet: true,
             contentHorizontalPadding: PocketIonSpacing.s16,
-            contentSpacing: PocketIonSpacing.s20,
+            contentSpacing: PocketIonSpacing.sectionGap,
             isPage: true,
             leading: {
                 PocketIonSheetNestedPillButton(

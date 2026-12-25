@@ -19,7 +19,8 @@ class SmokeTests(unittest.TestCase):
     def test_window(self):
         for version, expected in [(None, "verify_both_sides"), ("unknown", "verify_both_sides"),
                                   ("2.33.99", "require_desktop_upgrade"), ("2.34.0", "compatible"),
-                                  ("v2.42.0", "compatible"), ("2.42.1", "recommend_mobile_upgrade")]:
+                                  ("v2.42.0", "compatible"), ("2.43.1", "compatible"),
+                                  ("99.0.0", "compatible")]:
             self.assertEqual(rpc["evaluate_version_compat"](version), expected)
 
     def setUp(self):
@@ -102,7 +103,7 @@ class WeeklyTests(unittest.TestCase):
                              "<p>Editor layout</p><h3>v2.40.1</h3><p>Old quota</p>")
         title, body = triage.issue(report)
         self.assertIn("v2.42.0", title)
-        for item in ("v2.41.0 → v2.42.0", "Gemini Helium", "settings groups", "Swift", "KMP", "review both"):
+        for item in ("v2.41.0 → v2.42.0", "Gemini Helium", "settings groups", "Swift", "KMP", "Desktop RPC smoke"):
             self.assertIn(item, body)
         self.assertNotIn("Old quota", body)
         self.assertNotIn("Editor layout", body)

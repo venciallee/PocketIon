@@ -465,7 +465,9 @@ extension AntigravitySessionStore {
                 isBrandNewSession: isBrandNewOptimisticSession,
                 deliveryState: .sending,
                 step: userStep,
-                expiresAt: now.addingTimeInterval(expiryInterval)
+                expiresAt: now.addingTimeInterval(expiryInterval),
+                baselineMinLoadedStepIndex: confirmedSteps.map(\.stepIndex).min(),
+                baselineFromConfirmedSteps: !confirmedSteps.isEmpty
             )
             if pendingOptimisticTurnsByCascadeId[activeCascadeId]?.contains(where: { $0.clientMessageId == clientMessageId }) == true {
                 messageDeliveryDiagnostics.recordAnomaly(

@@ -127,20 +127,24 @@ class WordStatesScreenshotTest(private val case: String) {
 
     @Test
     fun versionsAndAutomations() {
-        fun assessment(action: DesktopCompatibilityAction) = DesktopCompatibilityAssessment(action = action, serverVersion = "2.30.0")
+        fun assessment(action: DesktopCompatibilityAction) = DesktopCompatibilityAssessment(
+            action = action,
+            serverVersion = "2.30.0",
+            activeProtocolError = (action as? DesktopCompatibilityAction.RecommendMobileUpgrade)?.triggerError,
+        )
         show {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 listOf(
                     DesktopCompatibilityAction.RecommendDesktopUpgrade("2.30.0", emptyList()),
                     DesktopCompatibilityAction.RecommendDesktopUpgrade("2.30.0", listOf("Plugins", "Side questions")),
                     DesktopCompatibilityAction.RequireDesktopUpgrade("2.30.0", "2.33.0"),
-                    DesktopCompatibilityAction.RecommendMobileUpgrade("9.0.0", "2.42.0", null),
+                    DesktopCompatibilityAction.RecommendMobileUpgrade("9.0.0", "0.2.0", "unknown field in response"),
                     DesktopCompatibilityAction.VerifyBothSides(null, UeWords.didntAnswer(named, lang)),
                 ).forEach {
                     DesktopCompatBanner(assessment(it), named, lang, onOpenGuide = {}, onRetry = {}, onCopyDiagnostics = {}, onDismiss = {})
                 }
                 DesktopCompatBanner(
-                    assessment(DesktopCompatibilityAction.RecommendMobileUpgrade("9.0.0", "2.42.0", null)),
+                    assessment(DesktopCompatibilityAction.RecommendDesktopUpgrade("2.30.0", emptyList())),
                     "",
                     lang,
                     onOpenGuide = {},
@@ -182,8 +186,9 @@ class WordStatesScreenshotTest(private val case: String) {
         show {
             DesktopCompatUpdateGuideSheet(
                 assessment = DesktopCompatibilityAssessment(
-                    action = DesktopCompatibilityAction.RecommendMobileUpgrade("9.0.0", "2.42.0", null),
+                    action = DesktopCompatibilityAction.RecommendMobileUpgrade("9.0.0", "0.2.0", "unknown field in response"),
                     serverVersion = "9.0.0",
+                    activeProtocolError = "unknown field in response",
                 ),
                 hostName = "",
                 appVersion = "0.1.0",

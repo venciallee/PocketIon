@@ -1535,6 +1535,8 @@ public final class AntigravitySessionStore {
             isHostOffline: !hasHost || !isReachable,
             capabilityProfile: activeHostCapabilities,
             recentProtocolError: lastProtocolCompatibilityError,
+            hasAppUpdateAvailable: latestAppUpdateResult?.isUpdateAvailable == true,
+            latestAppVersion: latestAppUpdateResult?.latestVersion,
             range: .current
         )
     }
@@ -3240,7 +3242,9 @@ public final class AntigravitySessionStore {
                         isBrandNewSession: Self.isOptimisticLocalDraftId(cid),
                         deliveryState: failed.deliveryState,
                         step: protectedStep,
-                        expiresAt: now.addingTimeInterval(60)
+                        expiresAt: now.addingTimeInterval(60),
+                        baselineMinLoadedStepIndex: confirmed.map(\.stepIndex).min(),
+                        baselineFromConfirmedSteps: !confirmed.isEmpty
                     )
                 )
             }

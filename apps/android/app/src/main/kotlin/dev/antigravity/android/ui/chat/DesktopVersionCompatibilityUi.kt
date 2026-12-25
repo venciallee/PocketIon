@@ -102,9 +102,17 @@ fun DesktopCompatBanner(
             }
         }
         is DesktopCompatibilityAction.RecommendMobileUpgrade ->
-            tr("Request failed on Antigravity ${action.serverVersion}", "在 Antigravity ${action.serverVersion} 上请求失败")
+            if (action.serverVersion != null) {
+                tr("Request failed on Antigravity ${action.serverVersion}", "在 Antigravity ${action.serverVersion} 上请求失败")
+            } else {
+                tr("PocketIon update available", "PocketIon 有新版本可用")
+            }
         is DesktopCompatibilityAction.VerifyBothSides ->
-            tr("Couldn’t confirm the Antigravity version", "无法确认 Antigravity 版本")
+            if (action.serverVersion != null) {
+                tr("Protocol error on Antigravity ${action.serverVersion}", "与 Antigravity ${action.serverVersion} 通信异常")
+            } else {
+                tr("Couldn’t confirm the Antigravity version", "无法确认 Antigravity 版本")
+            }
         is DesktopCompatibilityAction.Compatible -> ""
     }
 
@@ -117,10 +125,7 @@ fun DesktopCompatBanner(
                     "更新后可使用新功能，当前对话和审批不受影响。",
                 )
             } else {
-                tr(
-                    "$names needs Antigravity ${assessment.range.maxVerifiedDesktopVersion} or later",
-                    "$names 需要 Antigravity ${assessment.range.maxVerifiedDesktopVersion} 或更高版本",
-                )
+                tr("$names needs a newer Antigravity", "$names 需要更新版本的 Antigravity")
             }
         }
         is DesktopCompatibilityAction.RequireDesktopUpgrade -> {
@@ -130,13 +135,7 @@ fun DesktopCompatBanner(
                     "对话仍可继续。更新到 ${action.minRequiredVersion} 或更高版本即可使用全部功能。",
                 )
         }
-        is DesktopCompatibilityAction.RecommendMobileUpgrade ->
-            action.triggerError ?: named(
-                tr(
-                    "Update PocketIon to match the newer Antigravity on {name}.",
-                    "请更新 PocketIon，以匹配 {name} 上较新的 Antigravity。",
-                ),
-            )
+        is DesktopCompatibilityAction.RecommendMobileUpgrade -> action.triggerError
         is DesktopCompatibilityAction.VerifyBothSides -> action.errorSummary
         is DesktopCompatibilityAction.Compatible -> null
     }
@@ -145,7 +144,7 @@ fun DesktopCompatBanner(
         modifier = modifier
             .fillMaxWidth()
             .testTag("banner-desktop-version-compat"),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(LocalPocketIonStyle.current.radii.card),
         color = colors.surfaceElevated,
         border = BorderStroke(1.dp, colors.cardBorder),
         shadowElevation = 4.dp,
@@ -313,7 +312,7 @@ fun DesktopCompatUpdateGuideSheet(
         sheetModifier = Modifier.testTag("sheet-desktop-version-compat"),
     ) {
         Surface(
-            shape = RoundedCornerShape(style.radii.lg16),
+            shape = RoundedCornerShape(style.radii.card),
             color = colors.surfaceElevated,
             border = BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
             modifier = Modifier.fillMaxWidth(),
@@ -332,8 +331,8 @@ fun DesktopCompatUpdateGuideSheet(
                 )
                 HorizontalDivider(color = colors.cardBorder)
                 VersionSummaryLine(
-                    label = tr("Tested with Antigravity", "已测试的 Antigravity 版本"),
-                    value = "${assessment.range.minSupportedDesktopVersion} – ${assessment.range.maxVerifiedDesktopVersion}",
+                    label = tr("Minimum Antigravity version", "Antigravity 最低版本"),
+                    value = "${assessment.range.minSupportedDesktopVersion}+",
                     valueColor = colors.inkReading,
                 )
             }
@@ -360,8 +359,8 @@ fun DesktopCompatUpdateGuideSheet(
                 Text(
                     text = ComputerWords.fill(
                         tr(
-                            "Antigravity on {name} is within the verified range. No update needed.",
-                            "{name} 上的 Antigravity 在已验证兼容范围内，无需更新。",
+                            "Antigravity on {name} meets the minimum version (${assessment.range.minSupportedDesktopVersion} or later). No update needed.",
+                            "{name} 上的 Antigravity 满足最低版本要求（${assessment.range.minSupportedDesktopVersion} 或更高版本），无需更新。",
                         ),
                         hostName,
                         lang,
@@ -372,46 +371,68 @@ fun DesktopCompatUpdateGuideSheet(
                 )
             }
             DesktopVersionSettingsStatus.UPDATE_APP -> {
+                val latestApp = (assessment.action as? DesktopCompatibilityAction.RecommendMobileUpgrade)?.latestAppVersion
                 Text(
-                    text = tr(
-                        "Update PocketIon from Google Play or GitHub Releases to match the newer Antigravity on your computer.",
-                        "请通过 Google Play 或 GitHub Releases 更新 PocketIon，以匹配电脑上较新的 Antigravity。",
-                    ),
+                    text = if (!latestApp.isNullOrBlank()) {
+                        tr(
+                            "PocketIon $latestApp is available. Update from Google Play or GitHub Releases to fix protocol compatibility.",
+                            "PocketIon $latestApp 已发布。请通过 Google Play 或 GitHub Releases 更新，以修复协议兼容问题。",
+                        )
+                    } else {
+                        tr(
+                            "Update PocketIon from Google Play or GitHub Releases to fix protocol compatibility.",
+                            "请通过 Google Play 或 GitHub Releases 更新 PocketIon，以修复协议兼容问题。",
+                        )
+                    },
                     style = style.typography.bodyMedium,
                     color = colors.inkSecondary,
                     modifier = Modifier.padding(horizontal = spacing.s4),
                 )
             }
-            DesktopVersionSettingsStatus.UPDATE_PC,
             DesktopVersionSettingsStatus.CHECK_VERSIONS,
+            DesktopVersionSettingsStatus.UPDATE_PC,
             -> {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(spacing.s10),
-                    modifier = Modifier.padding(horizontal = spacing.s4),
+                if (assessment.settingsStatus == DesktopVersionSettingsStatus.CHECK_VERSIONS &&
+                    !assessment.activeProtocolError.isNullOrBlank()
                 ) {
-                    steps.forEachIndexed { idx, step ->
-                        Row(verticalAlignment = Alignment.Top) {
-                            Box(
-                                modifier = Modifier
-                                    .size(22.dp)
-                                    .clip(CircleShape)
-                                    .background(colors.surfaceElevated),
-                                contentAlignment = Alignment.Center,
-                            ) {
+                    Text(
+                        text = tr(
+                            "You are on the latest PocketIon build. Try reconnecting, or copy diagnostics if this Antigravity version changed a protocol field.",
+                            "当前已是最新 PocketIon 版本。请尝试重连，若新版 Antigravity 调整了协议字段，可复制诊断信息反馈。",
+                        ),
+                        style = style.typography.bodyMedium,
+                        color = colors.inkSecondary,
+                        modifier = Modifier.padding(horizontal = spacing.s4),
+                    )
+                } else {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(spacing.s10),
+                        modifier = Modifier.padding(horizontal = spacing.s4),
+                    ) {
+                        steps.forEachIndexed { idx, step ->
+                            Row(verticalAlignment = Alignment.Top) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(22.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.surfaceElevated),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = "${idx + 1}",
+                                        color = colors.inkSecondary,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(spacing.s10))
                                 Text(
-                                    text = "${idx + 1}",
-                                    color = colors.inkSecondary,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
+                                    text = step,
+                                    style = style.typography.bodyMedium,
+                                    color = colors.inkReading,
+                                    modifier = Modifier.weight(1f),
                                 )
                             }
-                            Spacer(modifier = Modifier.width(spacing.s10))
-                            Text(
-                                text = step,
-                                style = style.typography.bodyMedium,
-                                color = colors.inkReading,
-                                modifier = Modifier.weight(1f),
-                            )
                         }
                     }
                 }

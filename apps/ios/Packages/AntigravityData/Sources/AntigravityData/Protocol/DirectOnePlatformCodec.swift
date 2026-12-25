@@ -221,6 +221,15 @@ public enum DirectOnePlatformCodec: Sendable {
         }
     }
 
+    private static let cortexTrajectorySourceSubagent = 16
+    private static let cortexTrajectoryTypeSideQuestion = 22
+    private static let cortexTrajectoryTypeCommitMessageGeneration = 23
+
+    private enum DecodedCloudConversationEntry {
+        case visible(CascadeSummary)
+        case activeHiddenChild(parentIds: [String])
+    }
+
     public static func encodeListConversationsRequest(
         pageSize: Int = 100,
         pageToken: String? = nil,
@@ -240,14 +249,23 @@ public enum DirectOnePlatformCodec: Sendable {
     ) -> DirectCloudConversationsPage {
         var r = Reader(data: data)
         var summaries: [CascadeSummary] = []
+        var activeSubagentParentIds: [String] = []
+        var seenActiveParentIds: Set<String> = []
         var nextPageToken = ""
         while r.hasRemaining {
             guard let (field, wire) = r.readTag() else { break }
             switch (field, wire) {
             case (1, 2):
                 if let sub = r.readLengthDelimited(),
-                   let summary = decodeConversationSummary(sub, cloudProjectsById: cloudProjectsById, now: now) {
-                    summaries.append(summary)
+                   let decoded = decodeConversationSummaryEntry(sub, cloudProjectsById: cloudProjectsById, now: now) {
+                    switch decoded {
+                    case .visible(let summary):
+                        summaries.append(summary)
+                    case .activeHiddenChild(let parentIds):
+                        for pid in parentIds where seenActiveParentIds.insert(pid).inserted {
+                            activeSubagentParentIds.append(pid)
+                        }
+                    }
                 }
             case (2, 2):
                 nextPageToken = r.readString() ?? ""
@@ -255,14 +273,37 @@ public enum DirectOnePlatformCodec: Sendable {
                 r.skipField(wireType: wire)
             }
         }
+        if !activeSubagentParentIds.isEmpty {
+            summaries = summaries.map { summary in
+                let hasActiveChild = activeSubagentParentIds.contains { parentKey in
+                    parentKey == summary.cascadeId
+                        || AntigravityCloudDetector.matchesCascadeIdentifier(parentKey, summary.cascadeId)
+                }
+                guard hasActiveChild, !summary.hasRunningSubagents else { return summary }
+                var updated = summary
+                let nextUnread = (summary.status == .waiting || summary.status == .blocked) ? summary.isUnread : false
+                updated.hasRunningSubagents = true
+                updated.isUnread = nextUnread
+                updated.hasAuthoritativeActivityState = true
+                updated.statusSubtitle = AntigravityRPCClient.buildLiveStatusSubtitle(
+                    status: summary.status,
+                    stepCount: summary.stepCount,
+                    isUnread: nextUnread,
+                    isBackgroundWorking: false,
+                    backgroundTaskCount: summary.backgroundTaskCount,
+                    hasRunningSubagents: true
+                )
+                return updated
+            }
+        }
         return DirectCloudConversationsPage(summaries: summaries, nextPageToken: nextPageToken)
     }
 
-    private static func decodeConversationSummary(
+    private static func decodeConversationSummaryEntry(
         _ data: Data,
         cloudProjectsById: [String: ProjectWorkspace],
         now: Date
-    ) -> CascadeSummary? {
+    ) -> DecodedCloudConversationEntry? {
         var r = Reader(data: data)
         var summaryText = ""
         var stepCount = 0
@@ -280,7 +321,21 @@ public enum DirectOnePlatformCodec: Sendable {
         var lastUserViewTime: Date? = nil
         var annotProjectId: String? = nil
         var metaProjectId: String? = nil
+        var parentConversationId: String? = nil
+        var rootConversationId: String? = nil
+        var toolSourceConversationId: String? = nil
+        var hasSubagentSpec = false
+        var hideFromConversationList = false
+        var isBattleModeFork = false
+        var rawHasActiveChildren = false
+        var trajectorySource = 0
+        var rawNotFullyIdle = false
+        var trajectoryType = 0
         var killed = false
+        var rawHasActivity = false
+        var rawBackgroundTaskCount = 0
+        var rawHasRunningSubagents = false
+        var hasExplicitActivityField = false
         var lastUserInputStepIndex = 0
 
         while r.hasRemaining {
@@ -357,11 +412,49 @@ public enum DirectOnePlatformCodec: Sendable {
                             if let ts = mr.readLengthDelimited(), created == nil {
                                 created = decodeTimestampDate(ts)
                             }
+                        case (5, 2):
+                            let p = (mr.readString() ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                            if !p.isEmpty { parentConversationId = p }
+                        case (6, 2):
+                            let root = (mr.readString() ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                            if !root.isEmpty { rootConversationId = root }
                         case (7, 2):
                             let uri = (mr.readString() ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                             if primaryWorkspaceUri.isEmpty && !uri.isEmpty && !AntigravityCloudDetector.isGenericContainerURI(uri) {
                                 primaryWorkspaceUri = uri
                             }
+                        case (8, 2):
+                            if mr.readLengthDelimited() != nil {
+                                hasSubagentSpec = true
+                            }
+                        case (12, 2):
+                            if let srcBytes = mr.readLengthDelimited() {
+                                var sr = Reader(data: srcBytes)
+                                while sr.hasRemaining {
+                                    guard let (sf, sw) = sr.readTag() else { break }
+                                    switch (sf, sw) {
+                                    case (1, 2):
+                                        if let toolBytes = sr.readLengthDelimited() {
+                                            var tr = Reader(data: toolBytes)
+                                            while tr.hasRemaining {
+                                                guard let (tf, tw) = tr.readTag() else { break }
+                                                if tf == 1 && tw == 2 {
+                                                    let cid = (tr.readString() ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                                                    if !cid.isEmpty { toolSourceConversationId = cid }
+                                                } else {
+                                                    tr.skipField(wireType: tw)
+                                                }
+                                            }
+                                        }
+                                    case (3, 0):
+                                        if (sr.readVarint() ?? 0) != 0 { hideFromConversationList = true }
+                                    default:
+                                        sr.skipField(wireType: sw)
+                                    }
+                                }
+                            }
+                        case (16, 0):
+                            if (mr.readVarint() ?? 0) != 0 { isBattleModeFork = true }
                         case (18, 2):
                             let p = (mr.readString() ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                             if !p.isEmpty { metaProjectId = p }
@@ -370,8 +463,27 @@ public enum DirectOnePlatformCodec: Sendable {
                         }
                     }
                 }
+            case (18, 0):
+                rawHasActiveChildren = (r.readVarint() ?? 0) != 0
+                hasExplicitActivityField = true
+            case (20, 0):
+                trajectorySource = Int(r.readVarint() ?? 0)
+            case (21, 0):
+                rawNotFullyIdle = (r.readVarint() ?? 0) != 0
+                hasExplicitActivityField = true
+            case (22, 0):
+                trajectoryType = Int(r.readVarint() ?? 0)
             case (23, 0):
                 killed = (r.readVarint() ?? 0) != 0
+            case (26, 0):
+                rawHasActivity = (r.readVarint() ?? 0) != 0
+                hasExplicitActivityField = true
+            case (29, 0):
+                rawBackgroundTaskCount = max(0, Int(r.readVarint() ?? 0))
+                hasExplicitActivityField = true
+            case (30, 0):
+                rawHasRunningSubagents = (r.readVarint() ?? 0) != 0
+                hasExplicitActivityField = true
             default:
                 r.skipField(wireType: wire)
             }
@@ -381,6 +493,52 @@ public enum DirectOnePlatformCodec: Sendable {
         if killed && rawRunStatus == 0 { return nil }
 
         let effectiveStepCount = max(stepCount, lastUserInputStepIndex > 0 ? lastUserInputStepIndex + 1 : 0)
+        let status: CortexStepStatus = {
+            if hasWaitingSteps { return .waiting }
+            switch rawRunStatus {
+            case 2, 4: return .inProgress
+            case 3: return .cancelled
+            case 1: return .done
+            default: return effectiveStepCount > 0 ? .done : .unspecified
+            }
+        }()
+        let notFullyIdle = !killed && rawNotFullyIdle
+        let hasActivity = !killed && rawHasActivity
+        let hasRunningSubagents = !killed && (rawHasRunningSubagents || rawHasActiveChildren)
+        let backgroundTaskCount = killed ? 0 : rawBackgroundTaskCount
+
+        // Align 1:1 with Antigravity Web Remote Control (`Un`): exclude subagent/child
+        // trajectories, battle-mode forks, hidden internal cascades, side questions, and
+        // commit-message generation cascades from user-facing Cloud conversation lists.
+        let isHiddenInternal = (parentConversationId != nil)
+            || hasSubagentSpec
+            || isBattleModeFork
+            || hideFromConversationList
+            || trajectorySource == cortexTrajectorySourceSubagent
+            || trajectoryType == cortexTrajectoryTypeSideQuestion
+            || trajectoryType == cortexTrajectoryTypeCommitMessageGeneration
+        if isHiddenInternal {
+            let childActivelyRunning = !killed
+                && status != .cancelled
+                && status != .error
+                && (status == .inProgress
+                    || status == .pending
+                    || notFullyIdle
+                    || hasRunningSubagents)
+            guard childActivelyRunning else { return nil }
+            var parentIds: [String] = []
+            if let parentConversationId {
+                parentIds.append(parentConversationId)
+            }
+            if let rootConversationId, rootConversationId != parentConversationId {
+                parentIds.append(rootConversationId)
+            }
+            if hideFromConversationList, let toolSourceConversationId, !parentIds.contains(toolSourceConversationId) {
+                parentIds.append(toolSourceConversationId)
+            }
+            return parentIds.isEmpty ? nil : .activeHiddenChild(parentIds: parentIds)
+        }
+
         let rawProjectId: String? = AntigravityCloudDetector.nonSentinelCloudProjectId(annotProjectId)
             ?? AntigravityCloudDetector.nonSentinelCloudProjectId(metaProjectId)
         let matchedProject = resolveCloudProject(
@@ -432,19 +590,18 @@ public enum DirectOnePlatformCodec: Sendable {
         let shortTail = String(trajectoryId.split(separator: "/").last.map(String.init)?.prefix(8) ?? trajectoryId.prefix(8))
         let displayTitle = chosenTitle ?? "Cloud Task \(shortTail)"
 
-        let status: CortexStepStatus = {
-            if hasWaitingSteps { return .waiting }
-            switch rawRunStatus {
-            case 2, 4: return .inProgress
-            case 3: return .cancelled
-            case 1: return .done
-            default: return effectiveStepCount > 0 ? .done : .unspecified
-            }
-        }()
-
         let updatedAt = lastModified ?? created ?? now
+        let isBackgroundWorking = (status == .done || status == .unspecified)
+            && !hasRunningSubagents
+            && (notFullyIdle || backgroundTaskCount > 0)
         let isUnread: Bool = {
-            if status == .inProgress || status == .pending { return false }
+            if status == .inProgress
+                || status == .pending
+                || notFullyIdle
+                || hasRunningSubagents
+                || backgroundTaskCount > 0 {
+                return false
+            }
             if markedAsUnread || status == .waiting { return true }
             if let lastUserViewTime { return updatedAt.timeIntervalSince(lastUserViewTime) > 0.5 }
             return false
@@ -453,32 +610,42 @@ public enum DirectOnePlatformCodec: Sendable {
         let statusSubtitle = AntigravityRPCClient.buildLiveStatusSubtitle(
             status: status,
             stepCount: effectiveStepCount,
-            isUnread: isUnread
+            isUnread: isUnread,
+            isBackgroundWorking: isBackgroundWorking,
+            backgroundTaskCount: backgroundTaskCount,
+            hasRunningSubagents: hasRunningSubagents
         )
 
-        return CascadeSummary(
-            cascadeId: trajectoryId,
-            title: displayTitle,
-            projectSlug: effectiveProjectSlug,
-            workspaceUri: isUnassigned ? "" : effectiveWorkspaceUri,
-            branchName: isUnassigned ? "" : (branchName ?? matchedProject?.activeBranch ?? ""),
-            status: status,
-            stepCount: effectiveStepCount,
-            currentStepIndex: max(1, effectiveStepCount),
-            totalSteps: max(1, effectiveStepCount),
-            updatedAt: updatedAt,
-            relativeTimeLabel: formatRelativeTimeLabel(from: updatedAt, now: now),
-            statusSubtitle: statusSubtitle,
-            isPinned: isPinned,
-            isArchived: isArchived,
-            isUnread: isUnread,
-            isCloud: true,
-            cloudProjectId: isUnassigned ? nil : (matchedProject?.cloudProjectId ?? matchedProject?.id ?? rawProjectId),
-            originInstanceUuid: nil,
-            originHostName: "Antigravity",
-            lastUserViewTime: lastUserViewTime,
-            hasResolvedTitle: hasResolvedTitle,
-            hasAuthoritativeAnnotations: true
+        return .visible(
+            CascadeSummary(
+                cascadeId: trajectoryId,
+                title: displayTitle,
+                projectSlug: effectiveProjectSlug,
+                workspaceUri: isUnassigned ? "" : effectiveWorkspaceUri,
+                branchName: isUnassigned ? "" : (branchName ?? matchedProject?.activeBranch ?? ""),
+                status: status,
+                stepCount: effectiveStepCount,
+                currentStepIndex: max(1, effectiveStepCount),
+                totalSteps: max(1, effectiveStepCount),
+                updatedAt: updatedAt,
+                relativeTimeLabel: formatRelativeTimeLabel(from: updatedAt, now: now),
+                statusSubtitle: statusSubtitle,
+                isPinned: isPinned,
+                isArchived: isArchived,
+                isUnread: isUnread,
+                isCloud: true,
+                cloudProjectId: isUnassigned ? nil : (matchedProject?.cloudProjectId ?? matchedProject?.id ?? rawProjectId),
+                originInstanceUuid: nil,
+                originHostName: "Antigravity",
+                lastUserViewTime: lastUserViewTime,
+                hasResolvedTitle: hasResolvedTitle,
+                notFullyIdle: notFullyIdle,
+                hasActivity: hasActivity,
+                hasRunningSubagents: hasRunningSubagents,
+                backgroundTaskCount: backgroundTaskCount,
+                hasAuthoritativeAnnotations: true,
+                hasAuthoritativeActivityState: hasExplicitActivityField
+            )
         )
     }
 

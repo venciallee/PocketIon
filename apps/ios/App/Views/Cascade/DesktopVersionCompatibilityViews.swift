@@ -93,10 +93,10 @@ struct DesktopCompatBannerView: View {
         .padding(.vertical, 11)
         .background(AntigravityTheme.surfaceCard)
         .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
+            RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
                 .stroke(AntigravityTheme.glassHairline, lineWidth: 1)
         )
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
         .shadow(color: Color.black.opacity(0.14), radius: 10, y: 4)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("banner-desktop-version-compat")
@@ -134,8 +134,14 @@ struct DesktopCompatBannerView: View {
                 "\(host) 为 \(ver)（建议更新到 \(minReq) 或更高版本）"
             )
         case .recommendMobileUpgrade(let ver, _, _):
-            return lang.t("Request failed on Antigravity \(ver)", "在 Antigravity \(ver) 上请求失败")
-        case .verifyBothSides(_, _):
+            if let ver {
+                return lang.t("Request failed on Antigravity \(ver)", "在 Antigravity \(ver) 上请求失败")
+            }
+            return lang.t("PocketIon update available", "PocketIon 有新版本可用")
+        case .verifyBothSides(let ver, _):
+            if let ver {
+                return lang.t("Protocol error on Antigravity \(ver)", "与 Antigravity \(ver) 通信异常")
+            }
             return lang.t("Couldn’t confirm the Antigravity version", "无法确认 Antigravity 版本")
         case .compatible:
             return ""
@@ -152,10 +158,7 @@ struct DesktopCompatBannerView: View {
                     "更新后可使用新功能，当前对话和审批不受影响。"
                 )
             }
-            return lang.t(
-                "\(names) needs Antigravity \(assessment.range.maxVerifiedDesktopVersion) or later",
-                "\(names) 需要 Antigravity \(assessment.range.maxVerifiedDesktopVersion) 或更高版本"
-            )
+            return lang.t("\(names) needs a newer Antigravity", "\(names) 需要更新版本的 Antigravity")
         case .requireDesktopUpgrade(_, let minReq):
             if let err = assessment.activeProtocolError {
                 return err
@@ -165,14 +168,7 @@ struct DesktopCompatBannerView: View {
                 "对话仍可继续。更新到 \(minReq) 或更高版本即可使用全部功能。"
             )
         case .recommendMobileUpgrade(_, _, let err):
-            return err ?? PocketIonComputerWords.fill(
-                lang.t(
-                    "Update PocketIon to match the newer Antigravity on {name}.",
-                    "请更新 PocketIon，以匹配 {name} 上较新的 Antigravity。"
-                ),
-                hostName,
-                lang
-            )
+            return err
         case .verifyBothSides(_, let err):
             return err
         case .compatible:
@@ -233,8 +229,8 @@ struct DesktopCompatUpdateGuideSheet: View {
                 )
                 PocketIonInsetDivider(leadingInset: PocketIonSpacing.s14)
                 versionRow(
-                    label: lang.t("Tested with Antigravity", "已测试的 Antigravity 版本"),
-                    value: "\(assessment.range.minSupportedDesktopVersion) – \(assessment.range.maxVerifiedDesktopVersion)",
+                    label: lang.t("Minimum Antigravity version", "Antigravity 最低版本"),
+                    value: "\(assessment.range.minSupportedDesktopVersion)+",
                     valueColor: AntigravityTheme.inkReading
                 )
             }
@@ -253,8 +249,8 @@ struct DesktopCompatUpdateGuideSheet: View {
             case .compatible:
                 Text(PocketIonComputerWords.fill(
                     lang.t(
-                        "Antigravity on {name} is within the verified range. No update needed.",
-                        "{name} 上的 Antigravity 在已验证兼容范围内，无需更新。"
+                        "Antigravity on {name} meets the minimum version (\(assessment.range.minSupportedDesktopVersion) or later). No update needed.",
+                        "{name} 上的 Antigravity 满足最低版本要求（\(assessment.range.minSupportedDesktopVersion) 或更高版本），无需更新。"
                     ),
                     hostName,
                     lang
@@ -265,9 +261,24 @@ struct DesktopCompatUpdateGuideSheet: View {
                 .padding(.horizontal, PocketIonSpacing.s4)
 
             case .updateApp:
+                Text(latestAvailableAppVersion.map {
+                    lang.t(
+                        "PocketIon \($0) is available. Update from TestFlight, the App Store, or GitHub Releases to fix protocol compatibility.",
+                        "PocketIon \($0) 已发布。请通过 TestFlight、App Store 或 GitHub Releases 更新，以修复协议兼容问题。"
+                    )
+                } ?? lang.t(
+                    "Update PocketIon from TestFlight, the App Store, or GitHub Releases to fix protocol compatibility.",
+                    "请通过 TestFlight、App Store 或 GitHub Releases 更新 PocketIon，以修复协议兼容问题。"
+                ))
+                .pocketIonFont(.footnote, maxPointSize: 16)
+                .foregroundStyle(AntigravityTheme.inkSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, PocketIonSpacing.s4)
+
+            case .checkVersions where assessment.activeProtocolError != nil:
                 Text(lang.t(
-                    "Update PocketIon from TestFlight, the App Store, or GitHub Releases to match the newer Antigravity on your computer.",
-                    "请通过 TestFlight、App Store 或 GitHub Releases 更新 PocketIon，以匹配电脑上较新的 Antigravity。"
+                    "You are on the latest PocketIon build. Try reconnecting, or copy diagnostics if this Antigravity version changed a protocol field.",
+                    "当前已是最新 PocketIon 版本。请尝试重连，若新版 Antigravity 调整了协议字段，可复制诊断信息反馈。"
                 ))
                 .pocketIonFont(.footnote, maxPointSize: 16)
                 .foregroundStyle(AntigravityTheme.inkSecondary)
@@ -329,6 +340,13 @@ struct DesktopCompatUpdateGuideSheet: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("sheet-desktop-version-compat")
+    }
+
+    private var latestAvailableAppVersion: String? {
+        if case let .recommendMobileUpgrade(_, latest, _) = assessment.action {
+            return latest
+        }
+        return nil
     }
 
     private var sheetTitle: String {

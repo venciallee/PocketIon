@@ -184,7 +184,7 @@ internal fun DiffLoadFailureView(
     ) {
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(style.radii.segmentedRow),
+            shape = RoundedCornerShape(style.radii.card),
             color = colors.surfaceElevated,
             border = BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
         ) {
@@ -297,7 +297,7 @@ internal fun DiffRefreshFailedBanner(
             .fillMaxWidth()
             .padding(start = spacing.s12, end = spacing.s12, bottom = spacing.s8)
             .testTag("diff-refresh-failed-banner"),
-        shape = RoundedCornerShape(style.radii.lg16),
+        shape = RoundedCornerShape(style.radii.card),
         color = containerBg,
         border = BorderStroke(style.metrics.dividerThickness, borderColor),
     ) {

@@ -526,7 +526,7 @@ public struct CreateProjectSheetView: View {
                     }
                 }
                 .padding(.horizontal, PocketIonSpacing.s16)
-                .frame(minHeight: 52)
+                .frame(minHeight: PocketIonSpacing.listRowHeightSingle)
             }
         }
     }
@@ -715,7 +715,7 @@ public struct CreateProjectSheetView: View {
         }
     }
 
-    // MARK: - 4. Stacked Name Solid Card (Board 024: r=18, 13pt label + 16pt field)
+    // MARK: - 4. Stacked Name Solid Card (Board 024: 13pt label + 16pt field)
 
     private var projectNameStackedCard: some View {
         PocketIonGroupedCard {

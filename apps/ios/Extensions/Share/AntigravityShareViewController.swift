@@ -150,10 +150,7 @@ public struct AntigravityShareSheetView: View {
                 ZStack {
                     RoundedRectangle(cornerRadius: PocketIonSpacing.s8, style: .continuous)
                         .fill(colorScheme == .dark ? PocketIonPalette.inkLight.swiftUIColor : PocketIonPalette.cardLight.swiftUIColor)
-                    AntigravityBrandMonochromeMark(
-                        tint: colorScheme == .dark ? PocketIonPalette.inkDark.swiftUIColor : PocketIonPalette.inkLight.swiftUIColor,
-                        size: 18
-                    )
+                    AntigravityBrandMark(size: 18)
                 }
                 .frame(width: 28, height: 28)
                 .overlay(
@@ -168,7 +165,7 @@ public struct AntigravityShareSheetView: View {
                 Spacer(minLength: 0)
             }
 
-            // Glass-nested target workspace/host selector (`54pt r=22` — Board 005 aligned)
+            // Glass-nested target workspace/host selector (one-line row in a sheet box — Board 005 aligned)
             destinationSelectorRow
 
             if isTargetPickerExpanded && availableTargets.count > 1 {
@@ -238,7 +235,7 @@ public struct AntigravityShareSheetView: View {
                 )
             }
 
-            // Glass-nested bounded scrollable preview box (`r=18pt`, `15pt` Body ink)
+            // Glass-nested bounded scrollable preview box (`PocketIonRadii.card`, `15pt` Body ink)
             ScrollView(.vertical, showsIndicators: true) {
                 Text(
                     sharedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty

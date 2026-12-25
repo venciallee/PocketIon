@@ -157,7 +157,7 @@ PocketIon, and the state of a conversation. Ring, prompt, one dot.
 
 - Always blue and gold. The dot says the state
 
-iPhone `AntigravityBrandMark` · Android `PocketIonBrandMark` · Watch WatchPocketIonMark
+iPhone `AntigravityBrandMark, on its tile AntigravityBrandVectorBadge` · Android `PocketIonBrandMark, on its tile PocketIonBrandTile` · Watch WatchPocketIonMark
 
 ## Sizes
 
@@ -198,6 +198,14 @@ iPhone `AntigravityBrandMark` · Android `PocketIonBrandMark` · Watch WatchPock
 | In a tinted badge | 15 | 20 | `Icon.badge` |
 | In a row | 18 | 20 | `Icon.row` |
 | In a bar, in the composer | 20 | 24 | `Icon.bar` |
+
+| Tile | iPhone | Android | Name |
+|---|---|---|---|
+| The mark on its tile: Home, one list or none | 52 | 52 | `Tile.home` |
+| Home, beside the counts | 40 | 40 | `Tile.homeSmall` |
+| The top of the sidebar | 30 | 30 | `Tile.sidebar` |
+| Welcome | 88 | 88 | `Tile.welcome` |
+| About | 72 | 72 | `Tile.about` |
 
 | Composer | iPhone | Android | Name |
 |---|---|---|---|
