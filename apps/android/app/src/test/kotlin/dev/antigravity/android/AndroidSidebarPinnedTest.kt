@@ -41,6 +41,7 @@ import dev.antigravity.android.ui.home.DrawerFold
 import dev.antigravity.android.ui.home.DrawerListMotion
 import dev.antigravity.android.ui.home.rememberDrawerListMotion
 import dev.antigravity.android.ui.home.sidebarDrawerWidth
+import dev.antigravity.android.ui.time.ProvidePageNow
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.EsddVerificationFixtures
 import dev.antigravity.shared.model.AgentsHostFilterScope
@@ -423,23 +424,31 @@ class AndroidSidebarPinnedTest {
     }
 
     private fun show(coordinator: AntigravityCoreCoordinator, language: AppLanguage = AppLanguage.ENGLISH, fontScale: Float = 1f) {
+        // As the app does: made-up data stands still at its own time.
+        val clock: () -> Long = if (coordinator.isVerificationMode) {
+            { EsddVerificationFixtures.BASE_NOW_EPOCH_MS }
+        } else {
+            System::currentTimeMillis
+        }
         composeRule.setContent {
             val density = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
-                AntigravityTheme(language = language) {
-                    Box(Modifier.width(drawerWidth).fillMaxHeight()) {
-                        AgentsSidebarDrawerContent(
-                            coordinator = coordinator,
-                            onNewConversation = {},
-                            onOpenAutomations = {},
-                            onOpenCustomizations = {},
-                            onOpenDisplayOptions = {},
-                            onOpenNewProject = {},
-                            onOpenConversation = {},
-                            onLongPressConversation = {},
-                            onOpenSettings = {},
-                            activeHighlightCascadeId = "",
-                        )
+                ProvidePageNow(clock = clock) {
+                    AntigravityTheme(language = language) {
+                        Box(Modifier.width(drawerWidth).fillMaxHeight()) {
+                            AgentsSidebarDrawerContent(
+                                coordinator = coordinator,
+                                onNewConversation = {},
+                                onOpenAutomations = {},
+                                onOpenCustomizations = {},
+                                onOpenDisplayOptions = {},
+                                onOpenNewProject = {},
+                                onOpenConversation = {},
+                                onLongPressConversation = {},
+                                onOpenSettings = {},
+                                activeHighlightCascadeId = "",
+                            )
+                        }
                     }
                 }
             }

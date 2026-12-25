@@ -3,7 +3,6 @@ package dev.antigravity.android.ui.pairing
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -127,11 +126,7 @@ internal fun PairingScannerPage(
     LaunchedEffect(Unit) {
         enter.animateTo(
             targetValue = 1f,
-            animationSpec = if (style.reducedMotion) {
-                tween(UeSpec.Motion.Base.FADE)
-            } else {
-                AntigravityMotion.Sheet.enterSpec(style.profile)
-            },
+            animationSpec = AntigravityMotion.Sheet.androidEnterTween(style.reducedMotion),
         )
     }
     BackHandler(onBack = actions.onClose)
@@ -463,7 +458,7 @@ private fun CardRow(
         modifier = modifier,
         subtitle = subtitle,
         subtitleMaxLines = LINES_OF_LARGE_TEXT,
-        titleMaxLines = LINES_OF_LARGE_TEXT,
+        titleLines = LINES_OF_LARGE_TEXT,
         showChevron = showChevron,
         onClick = onClick,
         leadingContent = { PocketIonLeadingIconBox(icon = icon, slot = PocketIonAccentSlot.NEUTRAL) },

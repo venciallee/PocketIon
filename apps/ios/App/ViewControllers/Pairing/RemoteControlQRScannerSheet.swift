@@ -272,7 +272,7 @@ public struct RemoteControlQRScannerSheet: View {
                 PocketIonListRow(
                     leading: .badge(systemName: "link", slot: .neutral),
                     title: lang.t("Paste link instead", "改为粘贴链接"),
-                    titleLineLimit: Self.linesOfLargeText,
+                    titleLines: Self.linesOfLargeText,
                     subtitle: RemoteControlPairingGuide.linkHint(lang),
                     subtitleLineLimit: textScale > 1 ? Self.linesOfLargeText : 1,
                     showsChevron: !isLinkExpanded
@@ -365,7 +365,7 @@ public struct RemoteControlQRScannerSheet: View {
                 PocketIonListRow(
                     leading: .badge(systemName: "camera", slot: .neutral),
                     title: RemoteControlPairingGuide.allowCamera(lang),
-                    titleLineLimit: Self.linesOfLargeText,
+                    titleLines: Self.linesOfLargeText,
                     showsChevron: true
                 )
             }

@@ -866,6 +866,9 @@ public final class AntigravitySessionStore {
     public var isLoadingTurnDiffs: Bool = false
     /// Why the last live turn-diff load failed (cleared on the next attempt); `activeTurnDiffs` may still hold a fallback.
     public var turnDiffLoadFailure: DiffLoadFailure? = nil
+    /// Why the last load of the artifacts failed. Stays until the next one has ended, so that a sheet can say so
+    /// while it tries again; `activeArtifacts` keeps what was there.
+    public var artifactsLoadFailure: SheetListFailure? = nil
     @ObservationIgnored internal var lastLiveTurnDiffFetchedCascadeId: String = ""
     @ObservationIgnored internal var lastLiveTurnDiffFetchedAt: TimeInterval = 0
     @ObservationIgnored internal var cachedSynthesizedDiffsKey: (cascadeId: String, stepCount: Int, mergeRev: Int64) = ("", -1, -1)
@@ -1708,6 +1711,11 @@ public final class AntigravitySessionStore {
 
     internal let projectionStore: LocalProjectionStore
     internal let secretStore: any SecretStore
+    /// Where the share sheet leaves pictures, files and text for the app.
+    @ObservationIgnored internal var shareBridge: SharedAppGroupBridge = .shared
+    /// Shared files that could not be added, until the new-conversation page has taken it to show it.
+    /// Not a toast: on a cold start that would be over before the page is on screen.
+    public var sharedFilesFailure: ActionFeedback? = nil
     internal let networkMonitor: any NetworkReachabilityMonitoring
     internal let powerStateProvider: any PowerStateProviding
     internal let preferencesStore: any KeyValuePreferencesStore
@@ -4081,8 +4089,7 @@ public final class AntigravitySessionStore {
                 stepCount: stepCount,
                 currentStepIndex: max(1, stepCount),
                 totalSteps: max(1, stepCount),
-                updatedAt: currentSteps.last(where: { $0.createdAt.timeIntervalSince1970 > 1.0 })?.createdAt ?? Date(),
-                relativeTimeLabel: "now",
+                updatedAt: currentSteps.last(where: { $0.createdAt.timeIntervalSince1970 > 1.0 })?.createdAt ?? Date(timeIntervalSince1970: 0),
                 statusSubtitle: AntigravityRPCClient.buildLiveStatusSubtitle(
                     status: reconciled.status,
                     stepCount: stepCount,
@@ -4382,6 +4389,7 @@ public final class AntigravitySessionStore {
                         let rawIncomingStatus = incoming.status
                         var merged = incoming
                         merged.cascadeId = preferredCid
+                        merged.keepTime(of: existing)
                         if existing.hasResolvedTitle && !merged.hasResolvedTitle {
                             merged.title = existing.title
                             merged.hasResolvedTitle = true
@@ -4448,7 +4456,7 @@ public final class AntigravitySessionStore {
                         merged.hasExplicitStatus = existing.hasExplicitStatus || incoming.hasExplicitStatus
 
                         let stepCountAdvanced = merged.stepCount > existing.stepCount
-                        let timestampAdvanced = incoming.updatedAt.timeIntervalSince(existing.updatedAt) > 0.5
+                        let timestampAdvanced = incoming.isLater(than: existing)
                         self.applyApprovalPreservingSummaryMerge(
                             existing: existing,
                             merged: &merged,
@@ -4508,7 +4516,7 @@ public final class AntigravitySessionStore {
                             merged.isUnread = false
                         } else if let localViewed = self.locallyViewedAtByCascadeId[preferredCid] ?? self.locallyViewedAtByCascadeId[matchedKey], merged.updatedAt <= localViewed {
                             merged.isUnread = false
-                        } else if let latestViewed, merged.updatedAt <= latestViewed {
+                        } else if let latestViewed, merged.hasKnownTime, merged.updatedAt <= latestViewed {
                             merged.isUnread = false
                         } else {
                             merged.isUnread = incoming.isUnread

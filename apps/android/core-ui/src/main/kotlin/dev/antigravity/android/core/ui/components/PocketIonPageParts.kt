@@ -194,3 +194,12 @@ fun Modifier.overhangEnd(amount: Dp): Modifier = layout { measurable, constraint
         placeable.placeRelative(0, 0)
     }
 }
+
+/** The same at the start: the element's empty start side runs over the edge, so what is drawn stands on it. */
+fun Modifier.overhangStart(amount: Dp): Modifier = layout { measurable, constraints ->
+    val placeable = measurable.measure(constraints)
+    val over = amount.roundToPx()
+    layout((placeable.width - over).coerceAtLeast(0), placeable.height) {
+        placeable.placeRelative(-over, 0)
+    }
+}

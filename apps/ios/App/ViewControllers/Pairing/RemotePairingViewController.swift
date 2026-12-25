@@ -2028,7 +2028,7 @@ public struct RemotePairingViewController: View {
     }
 
     private var rateFallbackSheet: some View {
-        PocketIonModalSheet(
+        PocketIonTitledSheet(
             title: lang.t("Rate PocketIon", "喜欢 PocketIon 吗？"),
             onClose: { activeModalSheet = nil }
         ) {

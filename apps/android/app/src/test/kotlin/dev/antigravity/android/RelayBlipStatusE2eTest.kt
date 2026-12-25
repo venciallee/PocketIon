@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.View
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasStateDescription
@@ -170,6 +171,10 @@ class RelayBlipStatusE2eTest {
     private fun shows(text: String) = composeRule.onAllNodesWithText(text, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
     private fun capsuleSays(state: String) =
         composeRule.onAllNodes(hasTestTag("host-switcher-pill") and hasStateDescription(state)).fetchSemanticsNodes().isNotEmpty()
+    /** The running clock of the row, or nothing when it has none. */
+    private fun runningTime(): String = composeRule.onAllNodesWithTag("row-time-$cid", useUnmergedTree = true).fetchSemanticsNodes()
+        .joinToString { node -> node.config[SemanticsProperties.Text].joinToString("") { it.text } }
+
     private fun has(tag: String) = composeRule.onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
 
     @Test
@@ -231,7 +236,7 @@ class RelayBlipStatusE2eTest {
         val row = "home-running-item-$cid"
         try {
             coordinator.conversationSyncStore.updateSummaries { rows ->
-                rows.map { it.copy(status = CortexStepStatus.IN_PROGRESS, statusSubtitle = "", relativeTimeLabel = "5m ago") }
+                rows.map { it.copy(status = CortexStepStatus.IN_PROGRESS, statusSubtitle = "", updatedAtEpochMs = System.currentTimeMillis() - 5 * 60_000L) }
             }
             coordinator.chatStore.applyLiveSteps(
                 cid,
@@ -250,18 +255,18 @@ class RelayBlipStatusE2eTest {
                     AgentsHomeScreen(coordinator = coordinator, onOpenSidebar = {}, onOpenConversation = {})
                 }
             }
-            advanceUntil { has(row) && shows("Working…") && shows("7m") }
+            advanceUntil { has(row) && shows("Working…") && runningTime().startsWith("7:") }
             assertTrue(isRingTurning(row))
 
             isTunnelUp = false
             coordinator.hostSyncHealthTracker.recordHostListOfflineHint(hostId)
             advanceUntil { shows("Updated 5m ago · Syncing") }
-            assertTrue(has(row) && !shows("Working…") && !shows("7m"))
+            assertTrue(has(row) && !shows("Working…") && runningTime().isEmpty())
             assertFalse(isRingTurning(row))
 
             coordinator.connectionStore.onNetworkStatusChanged(NetworkReachabilityStatus.Unsatisfied)
             advanceUntil { shows("Last synced while running") }
-            assertTrue(has(row) && !shows("Working…") && !shows("7m"))
+            assertTrue(has(row) && !shows("Working…") && runningTime().isEmpty())
             assertFalse(isRingTurning(row))
         } finally {
             runBlocking { coordinator.close() }

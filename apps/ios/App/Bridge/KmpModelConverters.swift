@@ -199,7 +199,6 @@ enum KmpModelConverters {
             currentStepIndex: Int(kmp.currentStepIndex),
             totalSteps: Int(kmp.totalSteps),
             updatedAt: updatedDate,
-            relativeTimeLabel: native(kmp.relativeTimeLabel),
             statusSubtitle: native(kmp.statusSubtitle),
             isPinned: kmp.isPinned,
             isArchived: kmp.isArchived,
@@ -1076,27 +1075,17 @@ enum KmpModelConverters {
         )
     }
 
+    /// nil for 0, which is how the shared code says that it doesn't know the time.
+    private static func date(fromEpochMs ms: Int64) -> Date? {
+        ms > 0 ? Date(timeIntervalSince1970: Double(ms) / 1000.0) : nil
+    }
+
     static func toSwiftAutomationRunRecord(_ run: AntigravityShared.AutomationRunRecord) -> AntigravityData.AutomationRunRecord {
         let status = AntigravityData.AutomationRunStatus(rawValue: run.status.displayTitle) ?? .succeeded
-        let rawTimestamp = run.timestampLabel.trimmingCharacters(in: .whitespacesAndNewlines)
-        let normalizedRelativeTime: String = {
-            let parts = rawTimestamp.components(separatedBy: " · ")
-            if parts.count >= 2 {
-                let prefix = parts[0].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                if prefix == run.status.displayTitle.lowercased()
-                    || prefix == "succeeded"
-                    || prefix == "needs review"
-                    || prefix == "failed"
-                    || prefix == "running" {
-                    return parts.dropFirst().joined(separator: " · ")
-                }
-            }
-            return rawTimestamp
-        }()
         return AntigravityData.AutomationRunRecord(
             id: run.id,
             status: status,
-            relativeTimeLabel: normalizedRelativeTime,
+            at: Self.date(fromEpochMs: run.atEpochMs),
             summaryText: run.summary,
             cascadeId: run.cascadeId
         )
@@ -1113,6 +1102,7 @@ enum KmpModelConverters {
             section: section,
             nextRunText: kmp.nextRunText,
             lastRunText: kmp.lastRunText,
+            lastRunAt: Self.date(fromEpochMs: kmp.lastRunAtEpochMs),
             needsReview: kmp.needsReview,
             isRunningNow: kmp.isRunningNow,
             descriptionText: kmp.descriptionText,
@@ -1256,15 +1246,12 @@ enum KmpModelConverters {
                 let mentions = p.mentions.isEmpty
                     ? AntigravityData.ConversationActivitySnapshot.extractMentions(from: p.body)
                     : p.mentions
-                let createdDate = p.createdAtEpochMs > 0
-                    ? Date(timeIntervalSince1970: Double(p.createdAtEpochMs) / 1000.0)
-                    : Date()
                 return AntigravityData.SwarmBoardPost(
                     id: p.id,
                     authorName: p.author,
                     mentions: mentions,
                     bodyMarkdown: p.body,
-                    createdAt: createdDate,
+                    createdAt: Self.date(fromEpochMs: p.createdAtEpochMs),
                     channel: p.channel.isEmpty ? "general" : p.channel,
                     timestampLabel: p.timestampLabel.isEmpty ? nil : p.timestampLabel
                 )

@@ -16,7 +16,7 @@ extension AntigravitySessionStore {
     public static func makeTablesVerificationStore(mode: TablesShowcaseMode) -> AntigravitySessionStore {
         let store = makeESDDVerificationStore()
         let cid = "table-\(mode.rawValue)"
-        let now = Date()
+        let now = madeUpNow
         let isChinese = Locale.preferredLanguages.first?.hasPrefix("zh") == true
         let turns = TablesShowcaseText.earlier(mode) + [TablesShowcaseText.turn(mode, isChinese: isChinese)]
 

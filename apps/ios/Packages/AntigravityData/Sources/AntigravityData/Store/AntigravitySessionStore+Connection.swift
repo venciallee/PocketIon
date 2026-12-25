@@ -2006,6 +2006,7 @@ extension AntigravitySessionStore {
             activeArtifacts = []
             activeTurnDiffs = []
             turnDiffLoadFailure = nil
+            artifactsLoadFailure = nil
             planChanges = []
             planComments = []
             composerAttachments = []
@@ -2034,6 +2035,7 @@ extension AntigravitySessionStore {
         preferencesStore.set(nil, forKey: Self.userDisplayNameDefaultsKey)
         clearAllPendingMarkReadsOnDisconnect()
         LiveQueueSnapshotStore.clear()
+        await shareBridge.clearShares()
         _ = await projectionStore.drainOutbox()
         await projectionStore.clearCachedProjections()
         await secretStore.clearCredentials()
@@ -4736,6 +4738,7 @@ extension AntigravitySessionStore {
                     : nil)
             if let existing = matchedExisting {
                 matchedExistingIds.insert(existing.cascadeId)
+                copy.keepTime(of: existing)
                 if remote.isCloud {
                     let canonicalId = AntigravityCloudDetector.preferCanonicalCascadeId(
                         existingId: existing.cascadeId,
@@ -4799,7 +4802,7 @@ extension AntigravitySessionStore {
                     merged: &copy,
                     incoming: remote,
                     stepCountAdvanced: remote.stepCount > existing.stepCount,
-                    timestampAdvanced: remote.updatedAt.timeIntervalSince(existing.updatedAt) > 0.5,
+                    timestampAdvanced: remote.isLater(than: existing),
                     fromAuthoritativeKmp: kmpEngine != nil
                 )
                 applyActivityStatePreservingMerge(
@@ -4833,7 +4836,7 @@ extension AntigravitySessionStore {
         }
         let incomingSummaryIds = Set(mergedIncomingSummaries.map(\.cascadeId))
         let oldestIncomingCloudDate = handshake.hasMoreCloudPages
-            ? mergedIncomingSummaries.filter(\.isCloud).map(\.updatedAt).min()
+            ? Self.oldestCloudDate(in: mergedIncomingSummaries)
             : nil
         let now = Date()
         let preservedOfflineSummaries = existingSummariesBeforeConnect.compactMap { existing -> CascadeSummary? in
@@ -4990,11 +4993,13 @@ extension AntigravitySessionStore {
         lastSwarmBoardError = nil
         activeTurnDiffs = []
         turnDiffLoadFailure = nil
+        artifactsLoadFailure = nil
         let shouldPreserveActiveComposer = isEditingPendingDraft || (wasAlreadyPaired && isViewingActiveChat)
         if !shouldPreserveActiveComposer {
             pendingDraftConversation = nil
             composerWorkflowCommand = nil
-            composerAttachments = []
+            // Pictures and files from the phone stay; mentions belong to the computer that was connected before.
+            composerAttachments = composerAttachments.filter { !($0.inlineBase64Data ?? "").isEmpty }
             if !wasAlreadyPaired {
                 hydratePersistedComposerDrafts()
             } else {

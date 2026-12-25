@@ -41,6 +41,9 @@ public enum PocketIonMotionSpec {
     public static let skeletonShimmerDuration: Double = 1.20
     public static let skeletonShimmerHighlightOpacity: Double = 0.06
     public static let skeletonReduceMotionTintOpacity: Double = 0.04
+    /// On a sheet's glass the bars are a wash of the ink: a solid grey is lighter than the glass in light mode.
+    public static let skeletonOnSheetLightOpacity: Double = 0.08
+    public static let skeletonOnSheetDarkOpacity: Double = 0.10
     public static let stepSegmentFillDuration: Double = 0.45
     public static let stepSegmentPulseDuration: Double = 1.60
     public static let stepSegmentPulseMinOpacity: Double = 0.60

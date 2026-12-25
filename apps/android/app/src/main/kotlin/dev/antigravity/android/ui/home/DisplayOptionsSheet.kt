@@ -57,7 +57,6 @@ fun DisplayOptionsOverlayScreen(
         showCloseButton = false,
         modifier = modifier.background(colors.canvasObsidian),
         sheetModifier = Modifier.testTag("display-options-sheet"),
-        scrimTestTag = "display-options-scrim",
         backdrop = {
             AgentsSidebarDrawerOverlay(
                 coordinator = coordinator,

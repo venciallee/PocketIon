@@ -253,7 +253,7 @@ class StepDisplayPathFormatterTest {
             ),
         )
         assertEquals("Thought for 12s", thoughtStep.stepSentence(workspacePath = workspace).text)
-        assertEquals("思考 12s", thoughtStep.stepSentence(workspacePath = workspace, isChinese = true).text)
+        assertEquals("思考 12 秒", thoughtStep.stepSentence(workspacePath = workspace, isChinese = true).text)
     }
 
     @Test
@@ -323,7 +323,7 @@ class StepDisplayPathFormatterTest {
             group.formatFoldTitle(isChinese = false),
         )
         assertEquals(
-            "工作了 1 小时 30 分 · 编辑 6 个文件，运行 12 条命令",
+            "工作了 1 小时 30 分钟 · 编辑 6 个文件，运行 12 条命令",
             group.formatFoldTitle(isChinese = true),
         )
         assertEquals(" · 1 failed", group.formatFoldFailedSuffix(isChinese = false))

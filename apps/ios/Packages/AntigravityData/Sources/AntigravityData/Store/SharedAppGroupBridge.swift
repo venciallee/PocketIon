@@ -35,26 +35,42 @@ public struct PendingLiveActivityAction: Codable, Sendable, Equatable, Identifia
     }
 }
 
-/// Payload persisted by `PocketIonShare` Extension and consumed by `AntigravityApp` via `pocketion://share/<id>`.
+/// What the share sheet (`PocketIonShare`) leaves for the app to put into the draft of a new conversation.
 public struct PendingSharePayload: Codable, Sendable, Equatable, Identifiable {
-    public var id: String
-    public var text: String
-    public var urlString: String?
-    public var fileName: String?
-    public var createdAt: Date
+    public let id: String
+    public let text: String
+    public let urlString: String?
+    /// Copies of the shared files, kept in `SharedFileInbox` until the app has read them.
+    public let files: [PendingSharedFile]
+    /// The project picked in the share sheet.
+    public let targetProjectId: String?
+    public let createdAt: Date
 
     public init(
         id: String = UUID().uuidString.lowercased(),
         text: String,
         urlString: String? = nil,
-        fileName: String? = nil,
+        files: [PendingSharedFile] = [],
+        targetProjectId: String? = nil,
         createdAt: Date = Date()
     ) {
         self.id = id
         self.text = text
         self.urlString = urlString
-        self.fileName = fileName
+        self.files = files
+        self.targetProjectId = targetProjectId
         self.createdAt = createdAt
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        text = try container.decode(String.self, forKey: .text)
+        urlString = try container.decodeIfPresent(String.self, forKey: .urlString)
+        // Payloads saved by an earlier version have no files.
+        files = try container.decodeIfPresent([PendingSharedFile].self, forKey: .files) ?? []
+        targetProjectId = try container.decodeIfPresent(String.self, forKey: .targetProjectId)
+        createdAt = try container.decode(Date.self, forKey: .createdAt)
     }
 }
 
@@ -62,11 +78,18 @@ public struct PendingSharePayload: Codable, Sendable, Equatable, Identifiable {
 /// Uses the App Group suite when provisioned and gracefully falls back to a local file store in tests/simulator.
 public actor SharedAppGroupBridge {
     public static let shared = SharedAppGroupBridge()
-    public static let appGroupSuiteName = "group.com.thousandtimes.pocketion.shared"
+    /// Follows the bundle prefix the app was built with, like the entitlement does.
+    public static let appGroupSuiteName: String = {
+        let configured = Bundle.main.object(forInfoDictionaryKey: "PocketIonAppGroup") as? String ?? ""
+        return configured.hasPrefix("group.") ? configured : "group.com.thousandtimes.pocketion.shared"
+    }()
 
     private static let actionsKey = "antigravity.pending_live_activity_actions.v1"
     private static let sharesKey = "antigravity.pending_share_payloads.v1"
 
+    public nonisolated let fileInbox: SharedFileInbox
+    /// `false` when this build lacks the App Group, so the share sheet and the app cannot see each other's files.
+    public nonisolated let isSharedWithApp: Bool
     private let storageDirectory: URL
     private let suiteName: String
     private let shouldReadAppGroupDefaults: Bool
@@ -77,18 +100,24 @@ public actor SharedAppGroupBridge {
         storageDirectory: URL? = nil
     ) {
         self.suiteName = suiteName
+        let folder: URL
         if let storageDirectory {
-            self.storageDirectory = storageDirectory
+            folder = storageDirectory
+            self.isSharedWithApp = true
             self.shouldReadAppGroupDefaults = (suiteName != Self.appGroupSuiteName)
         } else if let groupURL = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: suiteName) {
-            self.storageDirectory = groupURL.appendingPathComponent("SharedBridge", isDirectory: true)
+            folder = groupURL.appendingPathComponent("SharedBridge", isDirectory: true)
+            self.isSharedWithApp = true
             self.shouldReadAppGroupDefaults = true
         } else {
             let fallback = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
                 ?? URL(fileURLWithPath: NSTemporaryDirectory())
-            self.storageDirectory = fallback.appendingPathComponent("AntigravitySharedBridge", isDirectory: true)
+            folder = fallback.appendingPathComponent("AntigravitySharedBridge", isDirectory: true)
+            self.isSharedWithApp = false
             self.shouldReadAppGroupDefaults = false
         }
+        self.storageDirectory = folder
+        self.fileInbox = SharedFileInbox(directory: folder.appendingPathComponent("SharedFiles", isDirectory: true))
     }
 
     private func ensureStorageDirectory() {
@@ -116,14 +145,16 @@ public actor SharedAppGroupBridge {
         return []
     }
 
-    private func saveArray<T: Encodable>(_ items: [T], key: String) {
-        guard let data = try? JSONEncoder().encode(items) else { return }
+    @discardableResult
+    private func saveArray<T: Encodable>(_ items: [T], key: String) -> Bool {
+        guard let data = try? JSONEncoder().encode(items) else { return false }
         ensureStorageDirectory()
         let url = fileURL(for: key)
-        try? data.write(to: url, options: .atomic)
+        let isSaved = (try? data.write(to: url, options: .atomic)) != nil
         if shouldReadAppGroupDefaults, let defaults = UserDefaults(suiteName: suiteName) {
             defaults.set(data, forKey: key)
         }
+        return isSaved
     }
 
     public func enqueueLiveActivityAction(_ action: PendingLiveActivityAction) {
@@ -142,24 +173,28 @@ public actor SharedAppGroupBridge {
         return existing
     }
 
-    public func saveSharePayload(_ payload: PendingSharePayload) {
+    /// `false` when it could not be written, for example because the phone is full.
+    @discardableResult
+    public func saveSharePayload(_ payload: PendingSharePayload) -> Bool {
         var existing = loadArray(key: Self.sharesKey, as: [PendingSharePayload].self)
         existing.removeAll { $0.id == payload.id }
         existing.append(payload)
-        saveArray(existing, key: Self.sharesKey)
+        return saveArray(existing, key: Self.sharesKey)
     }
 
-    public func consumeSharePayload(id: String? = nil) -> PendingSharePayload? {
-        var existing = loadArray(key: Self.sharesKey, as: [PendingSharePayload].self)
-        guard !existing.isEmpty else { return nil }
-        let chosen: PendingSharePayload?
-        if let id, !id.isEmpty, let idx = existing.firstIndex(where: { $0.id == id }) {
-            chosen = existing.remove(at: idx)
-        } else {
-            chosen = existing.removeLast()
+    /// Everything shared since the last call, oldest first.
+    public func takeSharePayloads() -> [PendingSharePayload] {
+        let existing = loadArray(key: Self.sharesKey, as: [PendingSharePayload].self)
+        if !existing.isEmpty {
+            saveArray([PendingSharePayload](), key: Self.sharesKey)
         }
-        saveArray(existing, key: Self.sharesKey)
-        return chosen
+        return existing
+    }
+
+    /// Deletes everything shared and not yet in a draft, including the copied files.
+    public func clearShares() {
+        saveArray([PendingSharePayload](), key: Self.sharesKey)
+        fileInbox.removeAll()
     }
 }
 

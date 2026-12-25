@@ -35,16 +35,12 @@ import dev.antigravity.android.core.ui.components.StatusDot
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
-import dev.antigravity.shared.domain.EsddVerificationFixtures
-import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.SidebarPinnedRows
 import dev.antigravity.shared.model.SidebarQuickStatusFilter
 import dev.antigravity.shared.model.SidebarSignal
 import dev.antigravity.shared.model.SidebarTaskStatusCounts
 import dev.antigravity.shared.model.UeSpec
-import dev.antigravity.shared.model.UeTime
 import dev.antigravity.shared.model.UeWords
-import java.util.TimeZone
 
 /** Where a name starts, from the drawer's edge: where the words it belongs to start. */
 internal object DrawerNameStart {
@@ -93,26 +89,6 @@ internal fun DrawerTitleLine(
             signals()
         }
     }
-}
-
-/** The clock of the list, a new one each minute at most. Made-up data has its own, so that "1h" is the same on every picture. */
-@Composable
-internal fun rememberDrawerNow(isVerificationMode: Boolean): Long {
-    val now = if (isVerificationMode) EsddVerificationFixtures.BASE_NOW_EPOCH_MS else System.currentTimeMillis()
-    return remember(now / MINUTE_MS) { now }
-}
-
-private const val MINUTE_MS = 60_000L
-
-/** 5m, 3h, Yesterday, 4d, then the date. null when it isn't known. */
-internal fun drawerTimeLabel(
-    updatedAtEpochMs: Long,
-    nowMs: Long,
-    language: AppLanguage,
-    style: UeTime.Style = UeTime.Style.ROW,
-): String? {
-    if (updatedAtEpochMs <= 0L) return null
-    return UeTime.ago(updatedAtEpochMs, nowMs, TimeZone.getDefault().getOffset(nowMs) / 1_000, language, style)
 }
 
 /** What a line hides: amber needs you, coral failed, a still ring for running, green unread. */

@@ -31,6 +31,8 @@ public enum PocketIonSpec {
         public static let two: CGFloat = 60
         /// A conversation in the sidebar
         public static let conversation: CGFloat = 44
+        /// The dot in front of a row’s second line
+        public static let dot: CGFloat = 7
     }
 
     public enum NameStart {
@@ -132,6 +134,23 @@ public enum PocketIonSpec {
         public static let nameBelow: CGFloat = 2
     }
 
+    public enum Sheet {
+        /// The search field in its header
+        public static let field: CGFloat = 44
+        /// Header to what is under it
+        public static let underHeader: CGFloat = 16
+        /// Above what stays at the bottom
+        public static let pinnedTop: CGFloat = 8
+        /// Under what stays at the bottom
+        public static let pinnedBottom: CGFloat = 16
+        /// The list fades out above it over
+        public static let pinnedFade: CGFloat = 28
+        /// A grey section title while a list comes, its length
+        public static let greyTitle: CGFloat = 92
+        /// A list opens as high as its rows up to here, else half. Android: half, from Material
+        public static let fittedMax: CGFloat = 440
+    }
+
     /// The only distances there are.
     public static let steps: [CGFloat] = [2, 4, 6, 8, 12, 16, 20, 24, 32]
 
@@ -141,6 +160,8 @@ public enum PocketIonSpec {
         public static let pinned: Int = 5
         /// Text size in per cent from which a name in the sidebar has two lines, and its time or its number a line of its own. On iPhone the accessibility sizes
         public static let largeText: Int = 150
+        /// Grey rows while a list comes
+        public static let skeletonRows: Int = 5
     }
 
     /// 0xRRGGBB
@@ -532,6 +553,16 @@ public enum PocketIonWords {
     public static func signInNeeded(_ language: AppLanguage) -> String { language.t("Sign in needed", "需要重新登录") }
     /// What a tap on “9 more” does, read aloud. Not: Expand, Load more
     public static func showAll(_ language: AppLanguage) -> String { language.t("Show them all", "全部显示") }
+    /// The name of the computer in the cloud. Not: Antigravity, Remote
+    public static func cloud(_ language: AppLanguage) -> String { language.t("Cloud", "云端") }
+    /// Starts a sentence about a computer without a name. Not: The host
+    public static func theComputer(_ language: AppLanguage) -> String { language.t("The computer", "电脑") }
+    /// The computer is reached through Google, and the sign-in on this phone ran out. Not: Sign in again on the computer
+    public static func googleSignInExpired(_ language: AppLanguage) -> String { language.t("Your Google sign-in has expired. Sign in again, then retry.", "Google 登录已过期。请重新登录，然后重试。") }
+    /// Only read aloud, for a row that can’t be picked. Its second line says why. Not: Disabled
+    public static func notAvailable(_ language: AppLanguage) -> String { language.t("Not available", "不可用") }
+    /// Only read aloud, for the button that empties a search field. Not: Reset
+    public static func clearSearch(_ language: AppLanguage) -> String { language.t("Clear search", "清除搜索内容") }
     public static func needYou(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) needs you" : "\(count) need you", "\(count) 项等你处理") }
     public static func unread(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) unread", "\(count) 项未读") }
     public static func running(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) running", "\(count) 项运行中") }
@@ -545,6 +576,14 @@ public enum PocketIonWords {
     public static func couldnt(_ what: String, _ language: AppLanguage) -> String { language.t("Couldn’t \(what)", "无法\(what)") }
     /// The computer can’t be reached. what: its name. Not: Host offline
     public static func isOffline(_ what: String, _ language: AppLanguage) -> String { language.t("\(what) is offline", "\(what) 已离线") }
+    /// The second line when it is there but nothing came back. what: its name. Not: Host didn’t answer, Request timed out
+    public static func didntAnswer(_ what: String, _ language: AppLanguage) -> String { language.t("\(what) didn’t answer.", "\(what) 没有回应。") }
+    /// The second line when something came back that the app can’t use. what: its name. Not: HTTP 500, what the computer wrote
+    public static func answeredWithError(_ what: String, _ language: AppLanguage) -> String { language.t("\(what) answered with an error.", "\(what) 返回了错误。") }
+    /// The computer rejected this phone. what: its name. Not: Unauthorized, HTTP 401
+    public static func signInAgain(_ what: String, _ language: AppLanguage) -> String { language.t("Sign in again on \(what), then retry.", "请在 \(what) 上重新登录，然后重试。") }
+    /// Only read aloud, while grey bars show. what: artifacts · 产物. Not: Loading…
+    public static func loading(_ what: String, _ language: AppLanguage) -> String { language.t("Loading \(what)", "正在加载\(what)") }
     /// A search without results. Not: No results
     public static func noMatches(_ what: String, _ language: AppLanguage) -> String { language.t("No matches for “\(what)”", "没有找到“\(what)”") }
     /// 7, 99+
@@ -560,6 +599,26 @@ public enum PocketIonTime {
         case line
         /// For VoiceOver: 5 minutes ago
         case voice
+    }
+
+    /// Seconds. A page that shows times makes them again this often while it is on the screen.
+    public static let every: Double = 60
+    /// Seconds. Two clocks are never quite the same: up to this far ahead of the phone’s is now, more isn’t shown.
+    public static let ahead: Int = 60
+
+    /// `ago` for a time that may be missing. nil, so no text and no space for it, when there is none or it is in the future.
+    public static func agoOrNil(
+        _ then: Date?, now: Date = Date(), timeZone: TimeZone = .current, style: Style = .row, _ language: AppLanguage
+    ) -> String? {
+        guard let then, isKnown(then, now: now) else { return nil }
+        return ago(then, now: now, timeZone: timeZone, style: style, language)
+    }
+
+    /// False for a time that is missing (nil, 1970 or before) or in the future.
+    public static func isKnown(_ then: Date?, now: Date = Date()) -> Bool {
+        guard let then else { return false }
+        let at = then.timeIntervalSince1970.rounded(.down)
+        return at > 0 && at <= now.timeIntervalSince1970.rounded(.down) + Double(ahead)
     }
 
     public static func ago(
@@ -608,13 +667,24 @@ public enum PocketIonTime {
         return s >= 3_600 ? "\(s / 3_600):\(two(s / 60 % 60)):\(two(s % 60))" : "\(s / 60):\(two(s % 60))"
     }
 
-    /// How long it took: 42s, 6m, 1h 4m
-    public static func took(_ seconds: Int, _ language: AppLanguage) -> String {
+    /// How long it took: 42s, 6m, 1h 4m. `.voice` says it in full: 1 hour 4 minutes
+    public static func took(_ seconds: Int, style: Style = .row, _ language: AppLanguage) -> String {
+        func unit(_ n: Int, _ short: String, _ long: String, _ han: String) -> String {
+            language.t(style == .voice ? "\(n) \(long)\(n == 1 ? "" : "s")" : "\(n)\(short)", "\(n) \(han)")
+        }
         let s = max(0, seconds)
-        if s < 60 { return language.t("\(s)s", "\(s) 秒") }
-        if s < 3_600 { return language.t("\(s / 60)m", "\(s / 60) 分钟") }
+        if s < 60 { return unit(s, "s", "second", "秒") }
         let h = s / 3_600, m = s / 60 % 60
-        return m == 0 ? language.t("\(h)h", "\(h) 小时") : language.t("\(h)h \(m)m", "\(h) 小时 \(m) 分钟")
+        let minutes = unit(m, "m", "minute", "分钟")
+        if h == 0 { return minutes }
+        let hours = unit(h, "h", "hour", "小时")
+        return m == 0 ? hours : "\(hours) \(minutes)"
+    }
+
+    /// `took` for milliseconds: whole seconds, at least one. nil when nobody measured it.
+    public static func tookOrNil(milliseconds: Int?, style: Style = .row, _ language: AppLanguage) -> String? {
+        guard let milliseconds, milliseconds > 0 else { return nil }
+        return took(max(1, milliseconds / 1_000), style: style, language)
     }
 
     private static let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]

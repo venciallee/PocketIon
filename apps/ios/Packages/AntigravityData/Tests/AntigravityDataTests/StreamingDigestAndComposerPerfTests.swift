@@ -40,7 +40,6 @@ struct StreamingDigestAndComposerPerfTests {
                 status: .done,
                 stepCount: 2,
                 updatedAt: now,
-                relativeTimeLabel: "now",
                 statusSubtitle: "Done"
             )
         ]

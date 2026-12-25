@@ -954,12 +954,19 @@ data class SharedIncomingPayload(
     val text: String,
     val uris: List<String>,
     val mimeType: String?,
+    /** Files left out because they are not offered as `content://` or belong to this app. */
+    val refusedFileCount: Int = 0,
+    /** Files left out because one message takes [AndroidSharePayloadParser.MAX_FILES]. */
+    val extraFileCount: Int = 0,
 )
 
 /**
  * Safely extracts text, subject, MIME type, and attachment URIs from incoming Android Share intents.
  */
 object AndroidSharePayloadParser {
+    /** As many as the iPhone share sheet accepts: five pictures and five other files. */
+    const val MAX_FILES = 10
+
     fun parse(context: Context, intent: Intent?): SharedIncomingPayload? {
         if (intent == null) return null
         val action = intent.action
@@ -975,41 +982,39 @@ object AndroidSharePayloadParser {
             ?: intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
             ?: ""
 
-        val uris = LinkedHashSet<String>()
+        val uris = LinkedHashSet<Uri>()
 
         if (action == Intent.ACTION_SEND) {
             val streamUri = runCatching {
                 IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
             }.getOrNull()
             if (streamUri != null) {
-                uris.add(streamUri.toString())
+                uris.add(streamUri)
             }
         } else {
             val streamUris = runCatching {
                 IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
             }.getOrNull().orEmpty()
-            for (uri in streamUris) {
-                uris.add(uri.toString())
-            }
+            uris.addAll(streamUris.filterNotNull())
         }
 
         val clipData = intent.clipData
         if (clipData != null) {
             for (i in 0 until clipData.itemCount) {
                 val item = clipData.getItemAt(i)
-                item.uri?.let { uris.add(it.toString()) }
+                item.uri?.let { uris.add(it) }
                 if (text.isBlank()) {
-                    val coerced = runCatching { item.coerceToText(context)?.toString() }.getOrNull()
-                    if (!coerced.isNullOrBlank()) {
-                        text = coerced
-                    }
+                    // Only real words: `coerceToText` would turn a picture into its `content://` address.
+                    text = item.text?.toString().orEmpty()
                 }
             }
         }
 
+        val fromAnotherApp = uris.filter { isFromAnotherApp(context, it) }
+        val accepted = fromAnotherApp.take(MAX_FILES)
         val mimeType = intent.type
-            ?: uris.firstOrNull()?.let { uriStr ->
-                runCatching { context.contentResolver.getType(Uri.parse(uriStr)) }.getOrNull()
+            ?: accepted.firstOrNull()?.let { uri ->
+                runCatching { context.contentResolver.getType(uri) }.getOrNull()
             }
 
         val cleanedText = text.trim()
@@ -1020,9 +1025,22 @@ object AndroidSharePayloadParser {
         return SharedIncomingPayload(
             subject = subject,
             text = cleanedText,
-            uris = uris.toList(),
+            uris = accepted.map { it.toString() },
             mimeType = mimeType,
+            refusedFileCount = uris.size - fromAnotherApp.size,
+            extraFileCount = fromAnotherApp.size - accepted.size,
         )
+    }
+
+    /** Another app could name a file of this one and have it sent along, so only its own `content://` files count. */
+    private fun isFromAnotherApp(context: Context, uri: Uri): Boolean {
+        if (!uri.scheme.equals("content", ignoreCase = true)) return false
+        // A work profile address has a user number in front: `content://10@authority/…`.
+        val authority = uri.authority?.substringAfterLast('@')?.takeIf { it.isNotEmpty() } ?: return false
+        val ownPackage = context.packageName
+        if (authority == ownPackage || authority.startsWith("$ownPackage.")) return false
+        val provider = runCatching { context.packageManager.resolveContentProvider(authority, 0) }.getOrNull()
+        return provider?.packageName != ownPackage
     }
 }
 

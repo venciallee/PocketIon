@@ -8,10 +8,10 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
-import com.github.takahirom.roborazzi.captureRoboImage
+import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
+import com.github.takahirom.roborazzi.captureScreenRoboImage
 import dev.antigravity.android.ui.AndroidShowcaseScene
 import dev.antigravity.android.ui.AntigravityAppRoot
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
@@ -65,8 +65,12 @@ class AndroidUeScreenshotTest {
             assertTouchTargetAndNoOverflow(composeRule.onNodeWithTag(tag), tag)
         }
 
-        composeRule.onRoot().captureRoboImage("build/outputs/android_ue/$fileName.png")
+        capture(fileName)
     }
+
+    /** Sheets are windows of their own, so the whole screen is captured, not one Compose root. */
+    @OptIn(ExperimentalRoborazziApi::class)
+    private fun capture(fileName: String) = captureScreenRoboImage("build/outputs/android_ue/$fileName.png")
 
     private fun assertTouchTargetAndNoOverflow(node: SemanticsNodeInteraction, tag: String) {
         val bounds = node.getUnclippedBoundsInRoot()
@@ -344,7 +348,7 @@ class AndroidUeScreenshotTest {
         composeRule.waitForIdle()
         beforeCapture()
         composeRule.waitForIdle()
-        composeRule.onRoot().captureRoboImage("build/outputs/android_ue/$fileName.png")
+        capture(fileName)
     }
 
     @Test
