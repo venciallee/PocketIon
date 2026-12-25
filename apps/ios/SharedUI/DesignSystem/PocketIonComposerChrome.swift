@@ -107,22 +107,28 @@ public struct PocketIonComposerChromeContainer<Content: View, Leading: View, Mid
     private var row: some View {
         HStack(spacing: PocketIonMetrics.Composer.gap) {
             leading
-            // Always there: glass that comes in only now isn't faded.
-            ZStack(alignment: .leading) { middle }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .opacity(isExpanded ? 1 : 0)
-                .allowsHitTesting(isExpanded)
-                .accessibilityHidden(!isExpanded)
+            // Not only invisible while closed: glass that was laid out at opacity 0 is not drawn when it should show,
+            // and VoiceOver still finds the button in it.
+            ZStack(alignment: .leading) {
+                if isExpanded { middle.transition(middleTransition) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
             trailing
         }
         .frame(height: PocketIonMetrics.Composer.button)
         .padding([.horizontal, .bottom], PocketIonMetrics.Composer.inset)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(rowAccessibilityIdentifier)
-        // `middle` fades in where the text was, and is gone at once when the text comes back down to that place.
-        .animation(isExpanded ? AntigravityMotion.composerToolbarFade(reduceMotion: reduceMotion) : nil, value: isExpanded)
         // The row moves as one thing: a glyph that changes at the same moment doesn't take its own way.
         .geometryGroup()
+    }
+
+    /// `middle` fades in where the text was, and is gone at once when the text comes back down to that place.
+    private var middleTransition: AnyTransition {
+        .asymmetric(
+            insertion: .opacity.animation(AntigravityMotion.composerToolbarFade(reduceMotion: reduceMotion)),
+            removal: .identity
+        )
     }
 
     @ViewBuilder

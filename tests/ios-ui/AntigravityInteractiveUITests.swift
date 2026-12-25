@@ -5360,7 +5360,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
     }
 
     /// How light each pixel of that part of the screen is, 0 to 255.
-    private func greysOnScreen(in rect: CGRect, of app: XCUIApplication) throws -> [UInt8] {
+    func greysOnScreen(in rect: CGRect, of app: XCUIApplication) throws -> [UInt8] {
         let screen = try XCTUnwrap(XCUIScreen.main.screenshot().image.cgImage)
         let scale = CGFloat(screen.width) / app.frame.width
         let part = try XCTUnwrap(

@@ -27,7 +27,7 @@ extension AntigravityInteractiveUITests {
         input.tap()
         XCTAssertTrue(app.buttons[PocketIonAccessibilityID.Composer.model].firstMatch.waitForExistence(timeout: 4))
         assertComposerRow("focused", action: PocketIonAccessibilityID.Composer.mic, in: app)
-        assertModelStandsBesidePlus(in: app)
+        try assertModelStandsBesidePlus(in: app)
 
         app.buttons[PocketIonAccessibilityID.Composer.mic].firstMatch.tap()
         XCTAssertTrue(app.buttons[PocketIonAccessibilityID.Composer.voiceStop].firstMatch.waitForExistence(timeout: 4))
@@ -89,7 +89,7 @@ extension AntigravityInteractiveUITests {
         app.launch()
         XCTAssertTrue(app.buttons["composer-chip-ratelimit"].firstMatch.waitForExistence(timeout: 10))
         assertComposerRow("with a file", action: PocketIonAccessibilityID.Composer.send, in: app)
-        assertModelStandsBesidePlus(in: app)
+        try assertModelStandsBesidePlus(in: app)
 
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]
         app.launch()
@@ -102,10 +102,13 @@ extension AntigravityInteractiveUITests {
         XCTAssertGreaterThanOrEqual(model.frame.minY, input.frame.maxY - 1, "The model must stand under the text")
     }
 
-    private func assertModelStandsBesidePlus(in app: XCUIApplication, line: UInt = #line) {
+    private func assertModelStandsBesidePlus(in app: XCUIApplication, line: UInt = #line) throws {
         let box = app.descendants(matching: .any)[PocketIonAccessibilityID.Composer.box].firstMatch.frame
         let model = app.buttons[PocketIonAccessibilityID.Composer.model].firstMatch.frame
         XCTAssertEqual(model.minX - box.minX, 51, accuracy: 0.5, "The model's capsule must start at 51", line: line)
+        let greys = try greysOnScreen(in: model, of: app)
+        let contrast = Int(greys.max() ?? 0) - Int(greys.min() ?? 0)
+        XCTAssertGreaterThan(contrast, 100, "The model's name must be drawn, not only be there to touch", line: line)
     }
 
     private func assertComposerRow(
