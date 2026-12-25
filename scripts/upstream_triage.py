@@ -69,13 +69,14 @@ def issue(report):
         return None
     version = report["detected_app_version"]
     window = json.loads((Path(__file__).resolve().parents[1] / "specs/core-rpcs.json").read_text())
-    maximum = window["maxVerifiedDesktopVersion"]
-    newer = tuple(map(int, version.lstrip("v").split("."))) > tuple(map(int, maximum.split(".")))
+    floor = window["minSupportedDesktopVersion"]
+    last_smoke = window.get("lastSmokeTestedDesktopVersion", floor)
+    newer = tuple(map(int, version.lstrip("v").split("."))) > tuple(map(int, last_smoke.split(".")))
     review = newer or any(t.tier == "tier1" for t in rows.values())
     body = [f"Antigravity App {report['previous_app_version']} → {version}",
-            f"Compatibility through {maximum} — " + (
-                "review both bounds after Desktop RPC smoke. Do not raise the floor automatically."
-                if review else "no window adjustment indicated.")]
+            f"Desktop floor {floor} (last smoke tested on {last_smoke}) — " + (
+                "run Desktop RPC smoke on the new release. Do not raise the floor automatically."
+                if review else "no floor adjustment indicated.")]
     body += [
         "Tier 1 · Swift AntigravityData / HostCapabilityRegistry · KMP core-protocol, core-domain",
         "Tier 2 · Swift SharedUI, AntigravityData · KMP core-model, core-domain",

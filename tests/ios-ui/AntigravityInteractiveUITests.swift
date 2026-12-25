@@ -2437,9 +2437,9 @@ final class AntigravityInteractiveUITests: XCTestCase {
     }
 
     /// Domain: Host Reachability / Offline Recovery + Settings (`UE15`) Copyright & Language.
-    /// A computer that is newer than the app says so in Settings, also while it is offline, and the sheet behind
-    /// that row is as tall as its text.
-    func testNewerHostSaysUpdateAppOnlineAndOffline() throws {
+    /// A newer desktop release stays Compatible online and offline (no false "Update app" prompt), and the sheet
+    /// behind that row is as tall as its text.
+    func testNewerHostStaysCompatibleOnlineAndOffline() throws {
         let server = try EmbeddedDesktopMockServer()
         defer { server.stop() }
         server.desktopVersion = "v99.1.0-v2"
@@ -2458,20 +2458,20 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(settingsNav.waitForExistence(timeout: 5))
         settingsNav.tap()
 
-        let updateApp = app.buttons.matching(
+        let compatibleRow = app.buttons.matching(
             NSPredicate(
                 format: "identifier == %@ AND label CONTAINS %@ AND label CONTAINS %@",
-                "row-settings-versions", "Antigravity 99.1.0", "Update app"
+                "row-settings-versions", "Antigravity 99.1.0", "Compatible"
             )
         ).firstMatch
-        XCTAssertTrue(updateApp.waitForExistence(timeout: 10), "A newer computer needs a newer app")
+        XCTAssertTrue(compatibleRow.waitForExistence(timeout: 10), "A newer desktop release must stay Compatible without a false Update app warning")
 
         server.setSimulatedOffline(true)
         XCTAssertTrue(waitForTextContaining("MacBook-Pro-Live · Offline", in: app, timeout: 60))
-        XCTAssertTrue(updateApp.exists, "An offline computer must not turn into a compatible one")
+        XCTAssertTrue(compatibleRow.exists, "An offline newer computer must stay Compatible")
         attachScreenshot(named: "Settings_Offline_Newer_Host")
 
-        updateApp.tap()
+        compatibleRow.tap()
         let done = app.buttons["btn-compat-sheet-done"]
         XCTAssertTrue(done.waitForExistence(timeout: 5))
         attachScreenshot(named: "Version_Sheet")
