@@ -5142,8 +5142,6 @@ public struct AgentsSidebarDrawerPanelView: View {
         // Large text has a line of its own for it, so it needs no limit.
         return RowTime(id: row.id, at: row.updatedAt, language: lang, state: state.voice(lang), maxPointSize: nil)
     }
-        }
-    }
 
     /// Coalesces and defers drawer-open preloads & stale network refreshes past the slide-in spring
     /// so interactive swipe frames never compete with `scheduleConversationPreload()` or redundant

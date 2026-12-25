@@ -274,7 +274,7 @@ public struct RemoteControlQRScannerSheet: View {
                     title: lang.t("Paste link instead", "改为粘贴链接"),
                     titleLines: Self.linesOfLargeText,
                     subtitle: RemoteControlPairingGuide.linkHint(lang),
-                    subtitleLines: textScale > 1 ? Self.linesOfLargeText : 1,
+                    subtitleLineLimit: textScale > 1 ? Self.linesOfLargeText : 1,
                     showsChevron: !isLinkExpanded
                 )
             }
