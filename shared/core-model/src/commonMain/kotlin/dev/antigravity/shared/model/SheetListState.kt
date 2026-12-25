@@ -3,30 +3,41 @@ package dev.antigravity.shared.model
 /** Why a list didn't come. `null` in its place: it came, or the computer has no such list. */
 public data class SheetListFailure(
     public val kind: Kind,
-    /** What the computer said. Only [Kind.OTHER] shows it. */
+    /** What the computer said. For the log: nobody can do anything with "HTTP 500: internal". */
     public val detail: String = "",
+    /** For [Kind.SIGN_IN]: the computer itself turned this phone down; otherwise the Google sign-in has expired. */
+    public val isHostRefusal: Boolean = true,
 ) {
     public enum class Kind {
         /** Timed out, or the connection broke. */
         NO_ANSWER,
 
-        /** HTTP 401/403: the computer rejected this session. */
+        /** HTTP 401/403. [isHostRefusal] says whose sign-in it is. */
         SIGN_IN,
+
+        /** It answered with an error. */
         OTHER,
     }
 
     /** The sentence under the title. */
-    public fun message(computer: String, language: AppLanguage): String {
-        val name = computer.trim().ifEmpty { language.t("The computer", "电脑") }
-        return when (kind) {
-            Kind.SIGN_IN -> language.t("Sign in again on $name, then retry.", "请在 $name 上重新登录，然后重试。")
-            Kind.OTHER -> detail.trim().ifEmpty { UeWords.didntAnswer(name, language) }
-            Kind.NO_ANSWER -> UeWords.didntAnswer(name, language)
+    public fun message(computer: String, language: AppLanguage): String = when (kind) {
+        Kind.SIGN_IN -> when {
+            !isHostRefusal -> UeWords.googleSignInExpired(language)
+            // Not at the start of the sentence, so without its capital.
+            else -> UeWords.signInAgain(
+                computer.trim().ifEmpty { UeWords.theComputer(language).replaceFirstChar { it.lowercase() } },
+                language,
+            )
         }
+        Kind.OTHER -> UeWords.answeredWithError(sheetComputerName(computer, language), language)
+        Kind.NO_ANSWER -> UeWords.didntAnswer(sheetComputerName(computer, language), language)
     }
 
     public companion object
 }
+
+private fun sheetComputerName(computer: String, language: AppLanguage): String =
+    computer.trim().ifEmpty { UeWords.theComputer(language) }
 
 /**
  * What a sheet with a list shows, the same for every list (`v2-ds-sheets`). Swift has the same rules in `SheetListState.swift`.
@@ -63,8 +74,12 @@ public data class SheetListState(
          * @param hasRows there is something to show, stored or new.
          * @param isLoading a load someone waits for: the first one while the computer is there, or the one after Retry.
          *   Opening the sheet while it is offline isn't one.
+         * @param isOffline the computer can't be reached. A rejected sign-in makes it look like that too, and wins:
+         *   signing in again is what helps.
          * @param failure how the last load ended. Keep it until the next one has ended.
          * @param what for "Couldn't …": "load artifacts", "加载产物".
+         * @param computer its name; [UeWords.cloud] for a conversation in the cloud.
+         * @param isPhoneOffline the phone itself has no network, so signing in wouldn't work either.
          */
         public fun of(
             hasRows: Boolean,
@@ -74,14 +89,17 @@ public data class SheetListState(
             what: String,
             computer: String,
             language: AppLanguage,
+            isPhoneOffline: Boolean = false,
         ): SheetListState {
-            val name = computer.trim().ifEmpty { language.t("The computer", "电脑") }
+            val offlineNote = UeWords.isOffline(sheetComputerName(computer, language), language)
+            val asksForSignIn = failure?.kind == SheetListFailure.Kind.SIGN_IN && !isPhoneOffline
+            val saysOffline = (isOffline || isPhoneOffline) && !asksForSignIn
             if (!hasRows) {
                 return SheetListState(
                     when {
                         isLoading -> Body.Loading
-                        isOffline -> Body.Failed(UeWords.couldnt(what, language), UeWords.isOffline(name, language))
-                        failure != null -> Body.Failed(UeWords.couldnt(what, language), failure.message(name, language))
+                        saysOffline -> Body.Failed(UeWords.couldnt(what, language), offlineNote)
+                        failure != null -> Body.Failed(UeWords.couldnt(what, language), failure.message(computer, language))
                         else -> Body.Empty
                     },
                 )
@@ -90,9 +108,9 @@ public data class SheetListState(
                 Body.Content,
                 when {
                     failure != null && isLoading -> LastRow.Loading
-                    isOffline -> LastRow.Note(UeWords.isOffline(name, language))
+                    saysOffline -> LastRow.Note(offlineNote)
                     failure == null -> null
-                    failure.kind == SheetListFailure.Kind.SIGN_IN -> LastRow.Failed(failure.message(name, language))
+                    asksForSignIn -> LastRow.Failed(failure.message(computer, language))
                     else -> LastRow.Failed(UeWords.couldnt(what, language))
                 },
             )
