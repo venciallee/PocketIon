@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ClipboardManager
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
@@ -38,10 +39,12 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import androidx.compose.ui.unit.width
@@ -89,15 +92,16 @@ class ReplyTableUiTest {
         language: AppLanguage = AppLanguage.ENGLISH,
         phone: Dp = 412.dp,
         isDark: Boolean = true,
-        reducedMotion: Boolean = false,
+        direction: LayoutDirection = LayoutDirection.Ltr,
     ) {
         markdown = source
         composeRule.setContent {
-            AntigravityTheme(darkTheme = isDark, reducedMotionOverride = reducedMotion) {
+            AntigravityTheme(darkTheme = isDark, reducedMotionOverride = false) {
                 CompositionLocalProvider(
                     LocalAppLanguage provides language,
                     LocalClipboardManager provides copied,
                     LocalDensity provides Density(LocalDensity.current.density, textScale),
+                    LocalLayoutDirection provides direction,
                 ) {
                     Box(
                         modifier = Modifier
@@ -238,6 +242,61 @@ class ReplyTableUiTest {
     }
 
     @Test
+    fun aNameHoldsStillFromRightToLeftToo() {
+        show(GROUPED_AND_WIDE, direction = LayoutDirection.Rtl)
+        val before = bounds("markdown-table-name-0")
+        assertEquals("at the right margin", 412f - 16f, before.right.value, 0.5f)
+        repeat(5) { node("markdown-table-track").performTouchInput { swipeRight() } }
+        composeRule.waitForIdle()
+        node("markdown-table-cell-1-0").assertIsNotDisplayed()
+        node("markdown-table-cell-1-6").assertIsDisplayed()
+        node("markdown-table-name-0").assertIsDisplayed()
+        assertEquals(before.right.value, bounds("markdown-table-name-0").right.value, 0.5f)
+    }
+
+    @Test
+    fun aNumberInTheFirstColumnLeavesNoEmptySpaceAtTheLeft() {
+        show(
+            """
+            | # | Task | Before | Now | Goal | Change |
+            |---|---|---|---|---|---|
+            | 1 | Answer the first request after a cold start | 1.9 s | 0.9 s | 1.0 s | −53% |
+            | 2 | Refuse what is over the limit of a tenant | 4.8 ms | 3.1 ms | 3.0 ms | −35% |
+            """.trimIndent(),
+        )
+        assertTrue("it moves", exists("markdown-table-range"))
+        val number = bounds("markdown-table-cell-0-0")
+        assertTrue("${number.width} for one digit", number.width < 20.dp)
+    }
+
+    /** A line can break beside a word of code, but in it only if the word is wider than its column. */
+    @Test
+    fun codeInTheFirstColumnIsNotCutIfItFits() {
+        val words = listOf("verify_tenant_limits", "retry_lock", "swift-format", "docs/ue")
+        show(
+            """
+            | Command that was run | v0.3 | v0.4 | v0.5 | v0.6 | Goal |
+            |---|---|---|---|---|---|
+            | Runs `verify_tenant_limits` once | 412 ms | 388 ms | 301 ms | 244 ms | 250 ms |
+            | Waits for the `retry_lock` | 1.9 s | 1.7 s | 1.2 s | 0.9 s | 1.0 s |
+            | Runs `swift-format` over `docs/ue` | 1.9 s | 1.7 s | 1.2 s | 0.9 s | 1.0 s |
+            """.trimIndent(),
+        )
+        assertTrue("it moves", exists("markdown-table-range"))
+        for ((scale, whole) in listOf(1f to words, 2f to words - "verify_tenant_limits")) {
+            textScale = scale
+            composeRule.waitForIdle()
+            val cells = (0..2).map { layouts("markdown-table-cell-$it-0").single() }
+            for (word in whole) {
+                val cell = cells.first { word in it.layoutInput.text.text }
+                val start = cell.layoutInput.text.text.indexOf(word)
+                assertEquals("$word at $scale", cell.getLineForOffset(start), cell.getLineForOffset(start + word.length - 1))
+            }
+            assertEquals(emptyList<String>(), cutTexts())
+        }
+    }
+
+    @Test
     fun theLineOfARowIsAsWideAsTheTable() {
         show(GROUPED_AND_WIDE)
         val header = bounds("markdown-table-header")
@@ -301,15 +360,17 @@ class ReplyTableUiTest {
 
     @Test
     fun aTableThatIsBeingWrittenChangesItsShapeOnceAtMost() {
-        for (table in listOf(AREAS, GROUPED_AND_WIDE)) {
+        // The head of the wide table fits by itself, so it changes once more: nobody can know its first row.
+        for ((table, firstLines) in listOf(AREAS to 2, WIDEST_ROW_FIRST to 2, GROUPED_AND_WIDE to 3)) {
             val lines = table.lines()
-            if (markdown.isEmpty()) show(lines.take(3).joinToString("\n")) else markdown = lines.take(3).joinToString("\n")
             val shapes = ArrayList<Pair<Boolean, Boolean>>()
-            for (count in 3..lines.size) {
-                markdown = lines.take(count).joinToString("\n")
+            for (count in firstLines..lines.size) {
+                val written = lines.take(count).joinToString("\n")
+                if (markdown.isEmpty()) show(written, phone = 390.dp) else markdown = written
                 composeRule.waitForIdle()
                 val shape = exists("markdown-table-name-0") to exists("markdown-table-range")
                 if (shapes.lastOrNull() != shape) shapes += shape
+                assertEquals("$count lines", emptyList<String>(), cutTexts())
             }
             assertTrue(shapes.toString(), shapes.size <= 2)
             assertTrue("one name for several rows", shapes.last().first)
@@ -328,6 +389,22 @@ class ReplyTableUiTest {
     }
 
     @Test
+    fun largeTextWrapsAndIsNeverCutOnASmallPhone() {
+        textScale = 2f
+        show(AREAS, phone = 360.dp)
+        assertEquals(emptyList<String>(), cutTexts())
+        markdown = LONG_NAMES
+        composeRule.waitForIdle()
+        assertEquals(emptyList<String>(), cutTexts())
+        assertTrue("the count wraps", layouts("markdown-table-range").single().lineCount > 1)
+        val height = bounds("markdown-table-card").height
+        picture("TABLE_LARGE_TEXT_SMALL_PHONE")
+        swipeToTheEnd()
+        assertEquals("nothing moves when the count changes", height.value, bounds("markdown-table-card").height.value, 0.5f)
+        assertEquals(emptyList<String>(), cutTexts())
+    }
+
+    @Test
     fun theChipBehindCodeGrowsNoMoreThanItsText() {
         show("| Name | Lines |\n|---|---|\n| `code_lines` | 48,210 |")
         fun chip() = layouts("markdown-table-cell-0-0").single().placeholderRects.sumOf { it?.width?.toDouble() ?: 0.0 }
@@ -337,22 +414,24 @@ class ReplyTableUiTest {
         assertTrue("${chip()} at 200 %, $normal at 100 %", chip() <= normal * 2.05)
     }
 
+    /** Rows that come while it is open don't open it again, and a name that moves above its rows takes its column with it. */
     @Test
-    fun underReduceMotionTheWholeTableFadesIn() {
-        show(GROUPED_AND_WIDE, reducedMotion = true)
-        composeRule.mainClock.autoAdvance = false
+    fun theWholeTableStaysOpenWhileItIsWritten() {
+        val lines = GROUPED_AND_WIDE.lines()
+        show(lines.take(3).joinToString("\n"))
         node("markdown-table-expand").performClick()
+        composeRule.waitForIdle()
+        composeRule.mainClock.autoAdvance = false
+        markdown = lines.take(4).joinToString("\n")
         repeat(3) {
             composeRule.mainClock.advanceTimeByFrame()
             composeRule.waitForIdle()
         }
-        composeRule.mainClock.advanceTimeBy(100)
-        composeRule.waitForIdle()
-        composeRule.onNode(isDialog()).captureRoboImage("build/outputs/android_ue/TABLE_FULL_FADING.png")
-        composeRule.mainClock.advanceTimeBy(200)
+        assertEquals("still open", 255, middleAlpha(composeRule, "markdown-table-full-screen"))
         composeRule.mainClock.autoAdvance = true
         composeRule.waitForIdle()
-        node("markdown-table-full-screen").assertIsDisplayed()
+        composeRule.onNodeWithText("7 columns, 2 rows").assertIsDisplayed()
+        node("markdown-table-full-name-0").assertIsDisplayed()
     }
 
     // Pictures, to look at beside the boards.
@@ -420,6 +499,14 @@ class ReplyTableUiTest {
             | | 冷启动，第一个请求 | 1.9 s | 0.9 s | −53% |
             | 负载 | `2000/s` 时的 p99 | 4.8 ms | 3.1 ms | −35% |
             | | 被拒绝（`429`） | 212 | 18 | −92% |
+        """.trimIndent()
+
+        /** Its first row alone is too wide with the names beside it. */
+        val WIDEST_ROW_FIRST = """
+            | Area | Check | Before | Now | Change |
+            |---|---|---|---|---|
+            | Build | Cold start, first request | 1.9 s | 0.9 s | −53% |
+            | | Image size | 412 MB | 286 MB | −31% |
         """.trimIndent()
 
         val SIX = """

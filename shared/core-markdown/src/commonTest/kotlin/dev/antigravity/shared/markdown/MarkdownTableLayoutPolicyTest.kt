@@ -38,6 +38,22 @@ class MarkdownTableLayoutPolicyTest {
         assertEquals(Shape.SWIPE, policy.shape(natural(300, 60, 60, 60), available = 358.0))
     }
 
+    /** Its second row may take the first column away. Then it would begin to move with the first row and stop again. */
+    @Test
+    fun aTableWithOneRowIsAGridIfItIsOneWithoutItsNames() {
+        val one = natural(38, 188, 45, 38, 45)
+        assertEquals(Shape.SWIPE, policy.shape(one, available = 358.0))
+        assertEquals(Shape.GRID, policy.shape(one, available = 358.0, rows = 0))
+        assertEquals(Shape.GRID, policy.shape(one, available = 358.0, rows = 1))
+        assertEquals(Shape.SWIPE, policy.shape(one, available = 358.0, rows = 2))
+        assertEquals(listOf(38.0, 128.0, 45.0, 38.0, 45.0), policy.gridWidths(one, available = 358.0), "the widest wraps")
+        assertEquals(Shape.GRID, policy.shape(natural(75, 45, 290), available = 358.0, rows = 1))
+        // Too wide without its names as well, or the widest column would get less than a quarter.
+        assertEquals(Shape.SWIPE, policy.shape(natural(75, 60, 285, 45), available = 358.0, rows = 1))
+        assertEquals(Shape.SWIPE, policy.shape(natural(80, 80, 80, 80, 60), available = 358.0, rows = 1))
+        assertEquals(Shape.RECORDS, policy.shape(natural(300, 199), available = 358.0, rows = 1), "two columns have no names")
+    }
+
     @Test
     fun aGridIsAsWideAsTheReply() {
         assertEquals(listOf(110.0, 58.0, 58.0, 48.0), policy.gridWidths(natural(240, 58, 58, 48), available = 322.0))
@@ -77,9 +93,15 @@ class MarkdownTableLayoutPolicyTest {
         assertNull(policy.groupStartsInRows(listOf(first, listOf("Lo")), columns = 3))
         assertEquals(listOf(0), policy.groupStartsInRows(listOf(first, listOf("", "3")), columns = 3))
         assertNull(policy.groupStartsInRows(emptyList(), columns = 3))
+        assertEquals(1, policy.writtenRows(listOf(first, listOf("", " "))))
+        assertEquals(2, policy.writtenRows(listOf(first, listOf("", "3"))))
+        assertEquals(0, policy.writtenRows(emptyList()))
     }
 
-    /** Every state of the text while it is written, character by character, as the reply shows it. */
+    /**
+     * Every state of the text while it is written, character by character, as the reply shows it. Nobody can know what comes:
+     * a table whose head fits, whose first row moves and whose second takes the names out still changes twice.
+     */
     @Test
     fun aTableThatIsBeingWrittenChangesItsShapeOnceAtMost() {
         listOf(
@@ -90,6 +112,13 @@ class MarkdownTableLayoutPolicyTest {
             | | Cold build | 4m 10s | 2m 35s | −38% |
             | Load | p99 | 12 ms | 3.1 ms | −74% |
             | | Errors | 31 | 0 | −100% |
+            """,
+            // Its first row alone is too wide with the names beside it.
+            """
+            | Area | Check | Before | Now | Change |
+            |---|---|---|---|---|
+            | Build | Cold start, first request | 1.9 s | 0.9 s | −53% |
+            | | Image size | 412 MB | 286 MB | −31% |
             """,
             """
             | Check | Result | Detail | Time |
@@ -109,7 +138,7 @@ class MarkdownTableLayoutPolicyTest {
                 val widths = shown.map { column ->
                     (listOf(words(table.headers)) + rows).maxOf { it.getOrElse(column) { "" }.length * 7.5 }
                 }
-                val shape = isGrouped to policy.shape(widths, available = 358.0)
+                val shape = isGrouped to policy.shape(widths, available = 358.0, rows = policy.writtenRows(rows))
                 if (shapes.lastOrNull() != shape) shapes += shape
             }
             assertTrue(shapes.size in 1..2, shapes.joinToString())
@@ -158,6 +187,15 @@ class MarkdownTableLayoutPolicyTest {
             assertEquals(1..3, policy.visibleRange(0.0, layout.widths, viewport, air))
             assertEquals(5..8, policy.visibleRange(layout.contentWidth - viewport, layout.widths, viewport, air))
         }
+    }
+
+    @Test
+    fun aNumberInTheFirstColumnLeavesNoEmptySpaceAtTheLeft() {
+        val layout = policy.swipe(natural(20, 150, 40, 40, 40), viewport = 370.0, widensFirst = false)
+        assertEquals(20.0, layout.widths[0])
+        assertEquals(92.5, policy.swipe(natural(20, 150, 40, 40, 40), viewport = 370.0).widths[0])
+        val long = policy.swipe(natural(300, 150, 40, 40, 40), viewport = 370.0, widensFirst = false)
+        assertEquals(185.0, long.widths[0], "half of the width at most")
     }
 
     @Test

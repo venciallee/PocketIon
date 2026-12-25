@@ -39,6 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
@@ -60,6 +61,7 @@ import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CollectionInfo
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.collectionInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -109,10 +111,6 @@ private val INDICATOR = 3.dp
 private const val INDICATOR_SHOWN_MS = 1_000L
 private const val INDICATOR_FADE_MS = 300
 
-/** A column that swipes is about 110 wide, so no unbroken piece of code in it is wider. */
-private val CELL_WORD_ROOM = 96.dp
-private val RECORD_WORD_ROOM = 160.dp
-
 /** Only the cells that look widest are measured, so a long table costs as much as a short one. */
 private const val MEASURED_CELLS_PER_COLUMN = 6
 
@@ -133,6 +131,7 @@ internal class ReplyTable(val table: MarkdownBlock.Table) {
     val isGrouped: Boolean get() = nameRows != null
     val columnCount: Int = writtenColumns - firstColumn
     val rowCount: Int get() = table.rows.size
+    val writtenRows: Int = MarkdownTableLayoutPolicy.writtenRows(texts)
     val isNumeric: List<Boolean> = MarkdownTableLayoutPolicy.numericColumns(texts, writtenColumns).drop(firstColumn)
 
     /** What the Markdown says, or by what is in the column: numbers go right. */
@@ -256,7 +255,7 @@ internal class ReplyTableMeasure(resolver: FontFamily.Resolver, val density: Den
         if (cell.isEmpty()) return 0f
         val key = Key(cell, style.fontSize.value, style.fontWeight, density.density, density.fontScale)
         synchronized(cache) { cache[key] }?.let { return it }
-        val content = buildReplyText(cell, style, NO_COLORS, density, edges, NO_LINK, CELL_WORD_ROOM)
+        val content = buildReplyText(cell, style, NO_COLORS, density, edges, NO_LINK, wordRoom = Dp.Infinity, keepWhole = Dp.Infinity)
         val made = measureReplyTextWidthPx(measurer, content, style) / density.density
         synchronized(cache) { cache[key] = made }
         return made
@@ -317,7 +316,7 @@ fun PocketIonMarkdownTableCard(
             BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
                 val available = maxWidth.value.toDouble()
                 val naturals = remember(natural) { natural.map { it.toDouble() } }
-                when (remember(naturals, available) { MarkdownTableLayoutPolicy.shape(naturals, available) }) {
+                when (remember(naturals, available, model) { MarkdownTableLayoutPolicy.shape(naturals, available, model.writtenRows) }) {
                     MarkdownTableLayoutPolicy.Shape.GRID -> GridTable(model, naturals, available, onLinkClick)
                     MarkdownTableLayoutPolicy.Shape.RECORDS -> RecordsTable(model, naturals, available, onLinkClick)
                     MarkdownTableLayoutPolicy.Shape.SWIPE -> SwipeTable(model, naturals, available, onLinkClick) {
@@ -343,17 +342,19 @@ private fun Modifier.lineBelow(color: Color): Modifier = drawBehind {
     drawRect(color, Offset(0f, size.height - height), Size(size.width, height))
 }
 
+/** @param room how wide its text can be. Code that fits in it stays whole, on the next line if it has to. */
 @Composable
 private fun TableCell(
     inlines: List<MarkdownInline>,
     isHead: Boolean,
     align: TextAlign,
     color: Color,
+    room: Dp,
     onLinkClick: (String, String?) -> Unit,
     modifier: Modifier,
     style: TextStyle = LocalPocketIonStyle.current.reply.let { if (isHead) it.tableHead else it.cell },
-    wordRoom: Dp = CELL_WORD_ROOM,
 ) {
+    val wordRoom = room - CHIP_PADDING_X * 2
     ReplyText(
         content = rememberReplyText(
             inlines = inlines,
@@ -361,6 +362,7 @@ private fun TableCell(
             onLinkClick = onLinkClick,
             strong = if (isHead) color else LocalPocketIonStyle.current.colors.inkReading,
             wordRoom = wordRoom,
+            keepWhole = wordRoom,
         ),
         style = style,
         color = color,
@@ -374,6 +376,7 @@ private fun TableCell(
 private fun GroupName(
     model: ReplyTable,
     row: Int,
+    room: Dp,
     onLinkClick: (String, String?) -> Unit,
     modifier: Modifier = Modifier,
     style: TextStyle = LocalPocketIonStyle.current.reply.tableName,
@@ -386,6 +389,7 @@ private fun GroupName(
         isHead = false,
         align = TextAlign.Start,
         color = LocalPocketIonStyle.current.colors.inkReading,
+        room = room,
         onLinkClick = onLinkClick,
         modifier = modifier
             .testTag(tag)
@@ -395,7 +399,6 @@ private fun GroupName(
             }
             .padding(top = NAME_ABOVE, bottom = NAME_BELOW),
         style = style,
-        wordRoom = RECORD_WORD_ROOM,
     )
 }
 
@@ -449,12 +452,13 @@ private fun GridTable(
                     isHead = true,
                     align = model.aligns[column],
                     color = colors.inkSecondary,
+                    room = widths[column].dp,
                     onLinkClick = onLinkClick,
                     modifier = Modifier.width(widths[column].dp).testTag("markdown-table-header-cell-$column"),
                 )
             }
         }
-        TableRows(model, lastAir = 0.dp, name = { GroupName(model, it, onLinkClick) }) { row, modifier ->
+        TableRows(model, lastAir = 0.dp, name = { GroupName(model, it, available.dp, onLinkClick) }) { row, modifier ->
             Row(modifier = Modifier.fillMaxWidth().then(modifier), horizontalArrangement = Arrangement.spacedBy(COLUMN_GAP)) {
                 for (column in 0 until model.columnCount) {
                     TableCell(
@@ -462,6 +466,7 @@ private fun GridTable(
                         isHead = false,
                         align = model.aligns[column],
                         color = if (column == 0) colors.inkReading else colors.inkBody,
+                        room = widths[column].dp,
                         onLinkClick = onLinkClick,
                         modifier = Modifier.width(widths[column].dp).testTag("markdown-table-cell-$row-$column"),
                     )
@@ -484,6 +489,8 @@ private fun RecordsTable(
 ) {
     val colors = LocalPocketIonStyle.current.colors
     val records = remember(naturals, available) { MarkdownTableLayoutPolicy.records(naturals, available) }
+    val sideRoom = records.side?.let { naturals[it].dp } ?: 0.dp
+    val titleRoom = available.dp - if (records.side == null) 0.dp else sideRoom + COLUMN_GAP
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
@@ -498,6 +505,7 @@ private fun RecordsTable(
                 isHead = true,
                 align = TextAlign.Start,
                 color = colors.inkSecondary,
+                room = titleRoom,
                 onLinkClick = onLinkClick,
                 modifier = Modifier.weight(1f).testTag("markdown-table-header-cell-0"),
             )
@@ -507,12 +515,13 @@ private fun RecordsTable(
                     isHead = true,
                     align = TextAlign.End,
                     color = colors.inkSecondary,
+                    room = sideRoom,
                     onLinkClick = onLinkClick,
                     modifier = Modifier.testTag("markdown-table-header-cell-$side"),
                 )
             }
         }
-        TableRows(model, lastAir = 0.dp, name = { GroupName(model, it, onLinkClick) }) { row, modifier ->
+        TableRows(model, lastAir = 0.dp, name = { GroupName(model, it, available.dp, onLinkClick) }) { row, modifier ->
             Column(modifier = Modifier.fillMaxWidth().then(modifier), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(COLUMN_GAP)) {
                     TableCell(
@@ -520,9 +529,9 @@ private fun RecordsTable(
                         isHead = false,
                         align = TextAlign.Start,
                         color = colors.inkReading,
+                        room = titleRoom,
                         onLinkClick = onLinkClick,
                         modifier = Modifier.weight(1f).testTag("markdown-table-cell-$row-0"),
-                        wordRoom = RECORD_WORD_ROOM,
                     )
                     records.side?.let { side ->
                         TableCell(
@@ -530,6 +539,7 @@ private fun RecordsTable(
                             isHead = false,
                             align = TextAlign.End,
                             color = colors.inkBody,
+                            room = sideRoom,
                             onLinkClick = onLinkClick,
                             modifier = Modifier.testTag("markdown-table-cell-$row-$side"),
                         )
@@ -543,6 +553,7 @@ private fun RecordsTable(
                         isHead = false,
                         align = TextAlign.Start,
                         color = colors.inkSecondary,
+                        room = available.dp,
                         onLinkClick = onLinkClick,
                         modifier = Modifier.fillMaxWidth().testTag("markdown-table-cell-$row-$column"),
                     )
@@ -573,7 +584,9 @@ private fun SwipeTable(
     val clamped = remember(naturals, viewport) {
         naturals.map { min(it, viewport * MarkdownTableLayoutPolicy.LONGEST_CELL_SHARE) }
     }
-    val plan = remember(clamped, viewport) { MarkdownTableLayoutPolicy.swipe(clamped, viewport) }
+    val plan = remember(clamped, viewport, model) {
+        MarkdownTableLayoutPolicy.swipe(clamped, viewport, widensFirst = !model.isNumeric[0] && model.aligns[0] == TextAlign.Start)
+    }
     val leadingAir = remember(clamped, plan, model) {
         plan.widths.mapIndexed { column, width ->
             val gap = if (column == 0) 0.0 else MarkdownTableLayoutPolicy.COLUMN_GAP
@@ -606,6 +619,7 @@ private fun SwipeTable(
                         isHead = true,
                         align = model.aligns[column],
                         color = colors.inkSecondary,
+                        room = plan.cellWidth(column),
                         onLinkClick = onLinkClick,
                         modifier = Modifier.swipeCell(plan, column).testTag("markdown-table-header-cell-$column"),
                     )
@@ -623,6 +637,7 @@ private fun SwipeTable(
                             isHead = false,
                             align = model.aligns[column],
                             color = if (column == 0) colors.inkReading else colors.inkBody,
+                            room = plan.cellWidth(column),
                             onLinkClick = onLinkClick,
                             modifier = Modifier.swipeCell(plan, column).testTag("markdown-table-cell-$row-$column"),
                         )
@@ -643,6 +658,9 @@ private fun SwipeTable(
 private fun Modifier.swipeCell(plan: MarkdownTableLayoutPolicy.Swipe, column: Int): Modifier =
     width(plan.widths[column].dp).padding(start = if (column == 0) 0.dp else COLUMN_GAP)
 
+private fun MarkdownTableLayoutPolicy.Swipe.cellWidth(column: Int): Dp =
+    widths[column].dp - if (column == 0) 0.dp else COLUMN_GAP
+
 /** Top and bottom of a name in its table, in pixels. */
 private data class NameBand(val top: Float, val bottom: Float)
 
@@ -659,9 +677,12 @@ private fun StillName(
     DisposableEffect(bands, row) {
         onDispose { bands.remove(row) }
     }
+    // Right to left, a table scrolls the other way.
+    val direction = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1 else 1
     GroupName(
         model = model,
         row = row,
+        room = viewport.dp,
         onLinkClick = onLinkClick,
         modifier = Modifier
             .width(viewport.dp)
@@ -669,7 +690,7 @@ private fun StillName(
                 val top = place.positionInParent().y
                 bands[row] = NameBand(top, top + place.size.height)
             }
-            .graphicsLayer { translationX = scroll.value.toFloat() },
+            .graphicsLayer { translationX = scroll.value.toFloat() * direction },
     )
 }
 
@@ -685,28 +706,34 @@ private fun ColumnsInView(
     val style = LocalPocketIonStyle.current
     val density = LocalDensity.current.density
     val isChinese = LocalAppLanguage.current.isChinese
-    val caption by remember(scroll, plan, leadingAir, viewport, columnCount, density, isChinese) {
+    fun caption(range: IntRange) = MarkdownTableLayoutPolicy.caption(range, columnCount, isChinese)
+    val shown by remember(scroll, plan, leadingAir, viewport, columnCount, density, isChinese) {
         derivedStateOf {
-            MarkdownTableLayoutPolicy.caption(
-                range = MarkdownTableLayoutPolicy.visibleRange(
+            caption(
+                MarkdownTableLayoutPolicy.visibleRange(
                     // The columns are drawn on whole pixels, so the end of the scroll can be a little before the plan's end.
                     offset = if (scroll.canScrollForward) (scroll.value / density).toDouble() else plan.contentWidth,
                     widths = plan.widths,
                     viewport = viewport,
                     leadingAir = leadingAir,
                 ),
-                count = columnCount,
-                chinese = isChinese,
             )
         }
     }
-    Text(
-        text = caption,
-        style = style.reply.cell,
-        color = style.colors.inkMuted,
-        maxLines = 1,
-        modifier = Modifier.testTag("markdown-table-range"),
-    )
+    Box {
+        // The longest it gets keeps its room, so nothing moves when large text wraps one count and not the next.
+        Text(
+            text = caption(max(1, columnCount - 1)..columnCount),
+            style = style.reply.cell,
+            modifier = Modifier.alpha(0f).clearAndSetSemantics {},
+        )
+        Text(
+            text = shown,
+            style = style.reply.cell,
+            color = style.colors.inkMuted,
+            modifier = Modifier.testTag("markdown-table-range"),
+        )
+    }
 }
 
 /**
@@ -817,7 +844,8 @@ internal fun ReplyTableFullScreen(
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
         PocketIonFullScreenZoomContainer(
-            transitionKey = "$title|$columns|$rows",
+            // It opens once, also if rows are still being written meanwhile.
+            transitionKey = Unit,
             onDismiss = onDismiss,
         ) { dismissWithTransition ->
             PocketIonDocumentViewerFrame(
@@ -908,7 +936,16 @@ private fun WideTable(model: ReplyTable, viewport: Dp, onLinkClick: (String, Str
             top = 0.dp,
             bottom = 10.dp,
         ) { column, modifier ->
-            TableCell(model.head(column), true, model.aligns[column], colors.inkSecondary, onLinkClick, modifier, style = head)
+            TableCell(
+                inlines = model.head(column),
+                isHead = true,
+                align = model.aligns[column],
+                color = colors.inkSecondary,
+                room = wideCellWidth(widths, column),
+                onLinkClick = onLinkClick,
+                modifier = modifier,
+                style = head,
+            )
         }
         LazyColumn(
             modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -919,6 +956,7 @@ private fun WideTable(model: ReplyTable, viewport: Dp, onLinkClick: (String, Str
                     GroupName(
                         model = model,
                         row = row,
+                        room = viewport - WIDE_MARGIN - FADE_MORE,
                         onLinkClick = onLinkClick,
                         modifier = Modifier.padding(start = WIDE_MARGIN, end = FADE_MORE),
                         style = head,
@@ -938,6 +976,7 @@ private fun WideTable(model: ReplyTable, viewport: Dp, onLinkClick: (String, Str
                                 isHead = false,
                                 align = model.aligns[column],
                                 color = if (column == 0) colors.inkReading else colors.inkBody,
+                                room = wideCellWidth(widths, column),
                                 onLinkClick = onLinkClick,
                                 modifier = modifier,
                                 style = cell,
@@ -949,6 +988,8 @@ private fun WideTable(model: ReplyTable, viewport: Dp, onLinkClick: (String, Str
         }
     }
 }
+
+private fun wideCellWidth(widths: List<Float>, column: Int): Dp = widths[column].dp - if (column == 0) 0.dp else WIDE_AIR
 
 @Composable
 private fun WideRow(

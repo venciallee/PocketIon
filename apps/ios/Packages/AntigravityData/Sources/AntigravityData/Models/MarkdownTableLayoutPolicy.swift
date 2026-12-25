@@ -17,6 +17,8 @@ public enum MarkdownTableLayoutPolicy {
     public static let firstColumnShare: Double = 0.5
     /// In a grid, a first column that has to wrap keeps at least this share of the width.
     public static let wrappedFirstShare: Double = 0.4
+    /// The widest column of a table with one row keeps at least this share, if it wraps so that the table is a grid.
+    public static let wrappedWidestShare: Double = 0.25
     /// Short names get this much of a table that moves: then the columns beside them are narrow enough for four at its end.
     public static let shortFirstShare: Double = 0.25
     /// So many columns are in view beside the first one: two whole ones and most of a third.
@@ -45,26 +47,39 @@ public enum MarkdownTableLayoutPolicy {
         return count <= 3 ? .records : .swipe
     }
 
+    /// `shape` of a table with this many `rows` written. One row doesn't tell whether its name is for several rows, and then
+    /// its column goes. If that leaves a grid, the table is one already and its widest column wraps, or it would begin to
+    /// move with the first row and stop with the second.
+    public static func shape(naturalWidths: [Double], available: Double, rows: Int, gap: Double = columnGap) -> Shape {
+        let plain = shape(naturalWidths: naturalWidths, available: available, gap: gap)
+        guard plain != .grid, rows <= 1, naturalWidths.count >= 3, let widest = naturalWidths.max() else { return plain }
+        let left = available - gap * Double(naturalWidths.count - 1) - (naturalWidths.reduce(0, +) - widest)
+        let withoutNames = shape(naturalWidths: Array(naturalWidths.dropFirst()), available: available, gap: gap)
+        return withoutNames == .grid && left >= available * wrappedWidestShare ? .grid : plain
+    }
+
     // MARK: - Grid
 
     /// Widths of the columns of a grid, without the gaps between them. With those they are as wide as `available`: what is
-    /// left over goes to the columns by their size, as on the web, and a first column that is too wide gets what is left.
+    /// left over goes to the columns by their size, as on the web. If they are too wide, one wraps in what the others leave:
+    /// the first, or in a table with one row the widest.
     public static func gridWidths(naturalWidths: [Double], available: Double, gap: Double = columnGap) -> [Double] {
         let count = naturalWidths.count
         guard count > 1 else { return naturalWidths.map { _ in available } }
         let gaps = gap * Double(count - 1)
-        let others = naturalWidths.dropFirst()
-        let fitting = [min(naturalWidths[0], max(0, available - others.reduce(0, +) - gaps))] + others
-        let text = fitting.reduce(0, +)
+        let text = naturalWidths.reduce(0, +)
         guard text > 0 else { return naturalWidths.map { _ in max(0, available - gaps) / Double(count) } }
-        let free = max(0, available - gaps - text)
-        return fitting.map { $0 + free * $0 / text }
+        let free = available - gaps - text
+        if free >= 0 { return naturalWidths.map { $0 + free * $0 / text } }
+        let rest = text - naturalWidths[0] + gaps
+        let wrapsFirst = rest <= available * (1 - wrappedFirstShare)
+        let wraps = wrapsFirst ? 0 : naturalWidths.indices.reduce(0) { naturalWidths[$1] > naturalWidths[$0] ? $1 : $0 }
+        return naturalWidths.indices.map { $0 == wraps ? max(0, naturalWidths[$0] + free) : naturalWidths[$0] }
     }
 
     // MARK: - One name for several rows
 
-    /// The rows where a new name starts, or nil. Once there it stays while rows are added, so a table that is being
-    /// written changes its shape once at most.
+    /// The rows where a new name starts, or nil. Once there it stays while rows are added: the names go up once at most.
     public static func groupStarts(firstColumn: [String], columns: Int) -> [Int]? {
         guard columns >= 3, let first = firstColumn.first, !isBlank(first) else { return nil }
         var names = 0
@@ -76,11 +91,14 @@ public enum MarkdownTableLayoutPolicy {
         return isGrouped ? firstColumn.indices.filter { !isBlank(firstColumn[$0]) } : nil
     }
 
-    /// `groupStarts` for whole rows. A last row without a word in it is still being written, and says nothing yet.
+    /// `groupStarts` for whole rows.
     public static func groupStarts(rows: [[String]], columns: Int) -> [Int]? {
-        let isWriting = rows.last?.allSatisfy(isBlank) == true
-        let written = isWriting ? rows.dropLast() : rows[...]
-        return groupStarts(firstColumn: written.map { $0.first ?? "" }, columns: columns)
+        groupStarts(firstColumn: rows.prefix(writtenRows(rows)).map { $0.first ?? "" }, columns: columns)
+    }
+
+    /// How many rows say something. A last row without a word in it is still being written, and doesn't yet.
+    public static func writtenRows(_ rows: [[String]]) -> Int {
+        rows.last?.allSatisfy(isBlank) == true ? rows.count - 1 : rows.count
     }
 
     private static func isBlank(_ text: String) -> Bool {
@@ -131,9 +149,12 @@ public enum MarkdownTableLayoutPolicy {
         public var contentWidth: Double { widths.reduce(0, +) }
     }
 
-    public static func swipe(naturalWidths: [Double], viewport: Double) -> Swipe {
+    /// - Parameter widensFirst: whether short cells of the first column get `shortFirstShare`. Not if they are numbers or
+    ///   stand at the right of their column: that would be empty space at the left.
+    public static func swipe(naturalWidths: [Double], viewport: Double, widensFirst: Bool = true) -> Swipe {
         guard let title = naturalWidths.first, viewport > 0 else { return Swipe(widths: []) }
-        let first = min(max(title, viewport * shortFirstShare), viewport * firstColumnShare)
+        let least = widensFirst ? viewport * shortFirstShare : 0
+        let first = min(max(title, least), viewport * firstColumnShare)
         let room = viewport - first
         let others = naturalWidths.dropFirst()
 

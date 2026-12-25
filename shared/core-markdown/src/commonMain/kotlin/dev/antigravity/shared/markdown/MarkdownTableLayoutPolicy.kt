@@ -25,6 +25,9 @@ public object MarkdownTableLayoutPolicy {
     /** In a grid, a first column that has to wrap keeps at least this share of the width. */
     public const val WRAPPED_FIRST_SHARE: Double = 0.4
 
+    /** The widest column of a table with one row keeps at least this share, if it wraps so that the table is a grid. */
+    public const val WRAPPED_WIDEST_SHARE: Double = 0.25
+
     /** Short names get this much of a table that moves: then the columns beside them are narrow enough for four at its end. */
     public const val SHORT_FIRST_SHARE: Double = 0.25
 
@@ -55,30 +58,43 @@ public object MarkdownTableLayoutPolicy {
         }
     }
 
+    /**
+     * [shape] of a table with this many [rows] written. One row doesn't tell whether its name is for several rows, and then
+     * its column goes. If that leaves a grid, the table is one already and its widest column wraps, or it would begin to
+     * move with the first row and stop with the second.
+     */
+    public fun shape(naturalWidths: List<Double>, available: Double, rows: Int, gap: Double = COLUMN_GAP): Shape {
+        val plain = shape(naturalWidths, available, gap)
+        if (plain == Shape.GRID || rows > 1 || naturalWidths.size < 3) return plain
+        val widest = naturalWidths.max()
+        val left = available - gap * (naturalWidths.size - 1) - (naturalWidths.sum() - widest)
+        val isGridWithoutNames = shape(naturalWidths.drop(1), available, gap) == Shape.GRID
+        return if (isGridWithoutNames && left >= available * WRAPPED_WIDEST_SHARE) Shape.GRID else plain
+    }
+
     // MARK: - Grid
 
     /**
      * Widths of the columns of a grid, without the gaps between them. With those they are as wide as [available]: what is
-     * left over goes to the columns by their size, as on the web, and a first column that is too wide gets what is left.
+     * left over goes to the columns by their size, as on the web. If they are too wide, one wraps in what the others leave:
+     * the first, or in a table with one row the widest.
      */
     public fun gridWidths(naturalWidths: List<Double>, available: Double, gap: Double = COLUMN_GAP): List<Double> {
         val count = naturalWidths.size
         if (count <= 1) return List(count) { available }
         val gaps = gap * (count - 1)
-        val others = naturalWidths.drop(1)
-        val fitting = listOf(min(naturalWidths[0], max(0.0, available - others.sum() - gaps))) + others
-        val text = fitting.sum()
+        val text = naturalWidths.sum()
         if (text <= 0) return List(count) { max(0.0, available - gaps) / count }
-        val free = max(0.0, available - gaps - text)
-        return fitting.map { it + free * it / text }
+        val free = available - gaps - text
+        if (free >= 0) return naturalWidths.map { it + free * it / text }
+        val rest = text - naturalWidths[0] + gaps
+        val wraps = if (rest <= available * (1 - WRAPPED_FIRST_SHARE)) 0 else naturalWidths.indexOf(naturalWidths.max())
+        return naturalWidths.mapIndexed { column, width -> if (column == wraps) max(0.0, width + free) else width }
     }
 
     // MARK: - One name for several rows
 
-    /**
-     * The rows where a new name starts, or null. Once true it stays true while rows are added, so a table that is being
-     * written changes its shape once at most.
-     */
+    /** The rows where a new name starts, or null. Once there it stays while rows are added: the names go up once at most. */
     public fun groupStarts(firstColumn: List<String>, columns: Int): List<Int>? {
         if (columns < 3 || firstColumn.firstOrNull().isNullOrBlank()) return null
         var names = 0
@@ -90,12 +106,13 @@ public object MarkdownTableLayoutPolicy {
         return if (isGrouped) firstColumn.indices.filter { firstColumn[it].isNotBlank() } else null
     }
 
-    /** [groupStarts] for whole rows. A last row without a word in it is still being written, and says nothing yet. */
-    public fun groupStartsInRows(rows: List<List<String>>, columns: Int): List<Int>? {
-        val isWriting = rows.lastOrNull()?.all { it.isBlank() } == true
-        val written = if (isWriting) rows.dropLast(1) else rows
-        return groupStarts(written.map { it.firstOrNull().orEmpty() }, columns)
-    }
+    /** [groupStarts] for whole rows. */
+    public fun groupStartsInRows(rows: List<List<String>>, columns: Int): List<Int>? =
+        groupStarts(rows.take(writtenRows(rows)).map { it.firstOrNull().orEmpty() }, columns)
+
+    /** How many rows say something. A last row without a word in it is still being written, and doesn't yet. */
+    public fun writtenRows(rows: List<List<String>>): Int =
+        if (rows.lastOrNull()?.all { it.isBlank() } == true) rows.size - 1 else rows.size
 
     /** What VoiceOver and TalkBack say for a name above its rows, with the head its column had: "Area: Build". */
     public fun groupLabel(head: String, name: String, chinese: Boolean): String = when {
@@ -129,10 +146,15 @@ public object MarkdownTableLayoutPolicy {
         public val contentWidth: Double get() = widths.sum()
     }
 
-    public fun swipe(naturalWidths: List<Double>, viewport: Double): Swipe {
+    /**
+     * @param widensFirst whether short cells of the first column get [SHORT_FIRST_SHARE]. Not if they are numbers or stand at
+     *   the right of their column: that would be empty space at the left.
+     */
+    public fun swipe(naturalWidths: List<Double>, viewport: Double, widensFirst: Boolean = true): Swipe {
         val title = naturalWidths.firstOrNull()
         if (title == null || viewport <= 0) return Swipe(emptyList())
-        val first = title.coerceIn(viewport * SHORT_FIRST_SHARE, viewport * FIRST_COLUMN_SHARE)
+        val least = if (widensFirst) viewport * SHORT_FIRST_SHARE else 0.0
+        val first = min(max(title, least), viewport * FIRST_COLUMN_SHARE)
         val room = viewport - first
         val others = naturalWidths.drop(1)
         fun widths(base: Double): List<Double> = others.map { max(base, it + COLUMN_GAP) }

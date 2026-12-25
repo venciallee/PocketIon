@@ -40,11 +40,13 @@ internal struct MarkdownTableData: Equatable {
 internal struct MarkdownTableShown {
     let table: MarkdownTableData
     let texts: [[String]]
+    let writtenRows: Int
     private let nameHead: String
     private let names: [Int: [MarkdownInline]]?
 
     init(_ written: MarkdownTableData) {
         let texts = MarkdownTableMeasure.texts(of: written)
+        self.writtenRows = MarkdownTableLayoutPolicy.writtenRows(texts)
         guard let starts = MarkdownTableLayoutPolicy.groupStarts(rows: texts, columns: written.columnCount) else {
             self.table = written
             self.texts = texts
@@ -164,13 +166,21 @@ internal enum MarkdownTableLayoutCache {
         let longest: CGFloat = width * CGFloat(MarkdownTableLayoutPolicy.longestCellShare)
         let natural: [CGFloat] = measured.map { min($0, longest) }
         let available = Double(width)
-        let shape = MarkdownTableLayoutPolicy.shape(naturalWidths: measured.map { Double($0) }, available: available)
-        let swipe = shape == .swipe
-            ? MarkdownTableLayoutPolicy.swipe(naturalWidths: natural.map { Double($0) }, viewport: available)
-            : MarkdownTableLayoutPolicy.Swipe(widths: [])
+        let shape = MarkdownTableLayoutPolicy.shape(
+            naturalWidths: measured.map { Double($0) },
+            available: available,
+            rows: shown.writtenRows
+        )
         let alignments = (0..<count).map { column in
             MarkdownTableMeasure.alignment(of: table, column: column, isNumeric: numeric[column])
         }
+        let swipe = shape == .swipe
+            ? MarkdownTableLayoutPolicy.swipe(
+                naturalWidths: natural.map { Double($0) },
+                viewport: available,
+                widensFirst: !numeric[0] && alignments[0] == .leading
+            )
+            : MarkdownTableLayoutPolicy.Swipe(widths: [])
         let leadingAir: [Double] = swipe.widths.enumerated().map { column, columnWidth in
             let gap = column == 0 ? 0 : MarkdownTableLayoutPolicy.columnGap
             let free = columnWidth - Double(natural[column])
@@ -597,12 +607,17 @@ private struct MarkdownTableSwipeView: View {
             }
             .mask(alignment: .topLeading) { edges(window) }
             MarkdownFootLine(
-                text: MarkdownTableLayoutPolicy.caption(window.columns, count: layout.alignments.count, chinese: lang == .zhHans),
+                text: caption(window.columns),
+                longestText: caption(max(1, layout.alignments.count - 1)...layout.alignments.count),
                 accessibilityLabel: lang.t("Expand table", "展开表格"),
                 accessibilityIdentifier: "markdown-table-expand",
                 onExpand: onExpand
             )
         }
+    }
+
+    private func caption(_ columns: ClosedRange<Int>) -> String {
+        MarkdownTableLayoutPolicy.caption(columns, count: layout.alignments.count, chinese: lang == .zhHans)
     }
 
     nonisolated private static func window(
@@ -644,7 +659,8 @@ private struct MarkdownTableSwipeView: View {
                 .frame(width: 34)
             }
             ForEach(nameBands.keys.sorted(), id: \.self) { row in
-                if let band = nameBands[row] {
+                // A name reports its band when it changes, not when it comes back into view: the band of one that is gone stays.
+                if let band = nameBands[row], layout.shown.name(row) != nil {
                     Color.black
                         .frame(height: band.height)
                         .offset(y: band.top)
@@ -735,6 +751,8 @@ internal struct MarkdownTableFullScreenView: View {
         let width: CGFloat
         let isWide: Bool
         let textSize: DynamicTypeSize
+        /// It can still be written while it is open, and its second row can take the first column away.
+        let table: MarkdownTableData
     }
 
     private static let sideMargin: CGFloat = 16
@@ -750,7 +768,7 @@ internal struct MarkdownTableFullScreenView: View {
 
     private func makePlan() -> Plan {
         let style: MarkdownTextStyle = isWide ? .tableCell : .wideCell
-        let gap: CGFloat = isWide ? 16 : 13
+        let gap: CGFloat = isWide ? tableColumnGap : 13
         let metrics = style.metrics(at: textSize)
         let count = table.columnCount
         let numeric = MarkdownTableLayoutPolicy.numericColumns(rows: shown.texts, count: count)
@@ -788,7 +806,7 @@ internal struct MarkdownTableFullScreenView: View {
         PocketIonDocumentViewerFrame(
             title: title,
             subtitle: lang.t(
-                "\(table.columnCount) columns, \(table.rows.count) rows",
+                "\(table.columnCount) columns, \(table.rows.count) \(table.rows.count == 1 ? "row" : "rows")",
                 "\(table.columnCount) 列，\(table.rows.count) 行"
             ),
             titleTruncationMode: .middle,
@@ -810,8 +828,9 @@ internal struct MarkdownTableFullScreenView: View {
                 } action: { newWidth in
                     width = newWidth
                 }
-                // Measured once for each way the phone is held and each text size, never while scrolling.
-                .task(id: PlanKey(width: width, isWide: isWide, textSize: textSize)) {
+                // Measured once for each table, way the phone is held and text size, never while scrolling, and before the
+                // next frame: a plan and its table always have the same columns.
+                .onChange(of: PlanKey(width: width, isWide: isWide, textSize: textSize, table: table), initial: true) {
                     guard width > 1 else { return }
                     plan = makePlan()
                 }

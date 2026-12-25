@@ -16,7 +16,6 @@ internal struct RichMarkdownInlineBlockView: View, Equatable {
     let textAlignment: TextAlignment
     let expandsToProposedWidth: Bool
     let maxLayoutWidth: CGFloat?
-    let lineLimit: Int?
     let tabularDigits: Bool
 
     @Environment(\.colorScheme) private var colorScheme
@@ -31,7 +30,6 @@ internal struct RichMarkdownInlineBlockView: View, Equatable {
             && lhs.textAlignment == rhs.textAlignment
             && lhs.expandsToProposedWidth == rhs.expandsToProposedWidth
             && lhs.maxLayoutWidth == rhs.maxLayoutWidth
-            && lhs.lineLimit == rhs.lineLimit
             && lhs.tabularDigits == rhs.tabularDigits
             && lhs.inlines == rhs.inlines
     }
@@ -45,7 +43,6 @@ internal struct RichMarkdownInlineBlockView: View, Equatable {
         textAlignment: TextAlignment = .leading,
         expandsToProposedWidth: Bool = true,
         maxLayoutWidth: CGFloat? = nil,
-        lineLimit: Int? = nil,
         tabularDigits: Bool = false
     ) {
         self.inlines = inlines
@@ -56,7 +53,6 @@ internal struct RichMarkdownInlineBlockView: View, Equatable {
         self.textAlignment = textAlignment
         self.expandsToProposedWidth = expandsToProposedWidth
         self.maxLayoutWidth = maxLayoutWidth
-        self.lineLimit = lineLimit
         self.tabularDigits = tabularDigits
     }
 
@@ -107,7 +103,6 @@ internal struct RichMarkdownInlineBlockView: View, Equatable {
         }
         .multilineTextAlignment(textAlignment)
         .lineSpacing(metrics.lineSpacing)
-        .lineLimit(lineLimit)
         .fixedSize(horizontal: false, vertical: true)
         .frame(
             maxWidth: maxLayoutWidth ?? (expandsToProposedWidth ? .infinity : nil),

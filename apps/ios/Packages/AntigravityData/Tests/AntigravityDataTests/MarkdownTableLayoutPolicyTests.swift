@@ -25,6 +25,21 @@ final class MarkdownTableLayoutPolicyTests: XCTestCase {
         XCTAssertEqual(Policy.shape(naturalWidths: [300, 60, 60, 60], available: 358), .swipe)
     }
 
+    /// Its second row may take the first column away. Then it would begin to move with the first row and stop again.
+    func testATableWithOneRowIsAGridIfItIsOneWithoutItsNames() {
+        let one: [Double] = [38, 188, 45, 38, 45]
+        XCTAssertEqual(Policy.shape(naturalWidths: one, available: 358), .swipe)
+        XCTAssertEqual(Policy.shape(naturalWidths: one, available: 358, rows: 0), .grid)
+        XCTAssertEqual(Policy.shape(naturalWidths: one, available: 358, rows: 1), .grid)
+        XCTAssertEqual(Policy.shape(naturalWidths: one, available: 358, rows: 2), .swipe)
+        XCTAssertEqual(Policy.gridWidths(naturalWidths: one, available: 358), [38, 128, 45, 38, 45], "the widest wraps")
+        XCTAssertEqual(Policy.shape(naturalWidths: [75, 45, 290], available: 358, rows: 1), .grid)
+        // Too wide without its names as well, or the widest column would get less than a quarter.
+        XCTAssertEqual(Policy.shape(naturalWidths: [75, 60, 285, 45], available: 358, rows: 1), .swipe)
+        XCTAssertEqual(Policy.shape(naturalWidths: [80, 80, 80, 80, 60], available: 358, rows: 1), .swipe)
+        XCTAssertEqual(Policy.shape(naturalWidths: [300, 199], available: 358, rows: 1), .records, "two columns have no names")
+    }
+
     func testAGridIsAsWideAsTheReply() {
         XCTAssertEqual(Policy.gridWidths(naturalWidths: [240, 58, 58, 48], available: 322), [110, 58, 58, 48])
         XCTAssertEqual(Policy.gridWidths(naturalWidths: [240, 58, 58, 48], available: 370), [158, 58, 58, 48])
@@ -61,9 +76,13 @@ final class MarkdownTableLayoutPolicyTests: XCTestCase {
         XCTAssertNil(Policy.groupStarts(rows: [first, ["Lo"]], columns: 3))
         XCTAssertEqual(Policy.groupStarts(rows: [first, ["", "3"]], columns: 3), [0])
         XCTAssertNil(Policy.groupStarts(rows: [], columns: 3))
+        XCTAssertEqual(Policy.writtenRows([first, ["", " "]]), 1)
+        XCTAssertEqual(Policy.writtenRows([first, ["", "3"]]), 2)
+        XCTAssertEqual(Policy.writtenRows([]), 0)
     }
 
-    /// Every state of the text while it is written, character by character, as the reply shows it.
+    /// Every state of the text while it is written, character by character, as the reply shows it. Nobody can know what comes:
+    /// a table whose head fits, whose first row moves and whose second takes the names out still changes twice.
     func testATableThatIsBeingWrittenChangesItsShapeOnceAtMost() {
         struct State: Equatable {
             let isGrouped: Bool
@@ -77,6 +96,13 @@ final class MarkdownTableLayoutPolicyTests: XCTestCase {
             | | Cold build | 4m 10s | 2m 35s | −38% |
             | Load | p99 | 12 ms | 3.1 ms | −74% |
             | | Errors | 31 | 0 | −100% |
+            """,
+            // Its first row alone is too wide with the names beside it.
+            """
+            | Area | Check | Before | Now | Change |
+            |---|---|---|---|---|
+            | Build | Cold start, first request | 1.9 s | 0.9 s | −53% |
+            | | Image size | 412 MB | 286 MB | −31% |
             """,
             """
             | Check | Result | Detail | Time |
@@ -95,7 +121,8 @@ final class MarkdownTableLayoutPolicyTests: XCTestCase {
                     let widths = ((isGrouped ? 1 : 0)..<heads.count).map { column in
                         ([heads] + words).map { Double($0[column].count) * 7.5 }.max() ?? 0
                     }
-                    let state = State(isGrouped: isGrouped, shape: Policy.shape(naturalWidths: widths, available: 358))
+                    let shape = Policy.shape(naturalWidths: widths, available: 358, rows: Policy.writtenRows(words))
+                    let state = State(isGrouped: isGrouped, shape: shape)
                     if states.last != state { states.append(state) }
                 }
             }
@@ -143,6 +170,14 @@ final class MarkdownTableLayoutPolicyTests: XCTestCase {
             XCTAssertEqual(range(0), 1...3)
             XCTAssertEqual(range(layout.contentWidth - viewport), 5...8)
         }
+    }
+
+    func testANumberInTheFirstColumnLeavesNoEmptySpaceAtTheLeft() {
+        let natural: [Double] = [20, 150, 40, 40, 40]
+        XCTAssertEqual(Policy.swipe(naturalWidths: natural, viewport: 370, widensFirst: false).widths[0], 20)
+        XCTAssertEqual(Policy.swipe(naturalWidths: natural, viewport: 370).widths[0], 92.5)
+        let long = Policy.swipe(naturalWidths: [300, 150, 40, 40, 40], viewport: 370, widensFirst: false)
+        XCTAssertEqual(long.widths[0], 185, "half of the width at most")
     }
 
     func testALongCellMakesItsColumnWider() {

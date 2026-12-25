@@ -440,6 +440,18 @@ extension AntigravityInteractiveUITests {
         attachScreenshot(named: "Table_Names_End")
         XCTAssertTrue(name.isHittable)
         XCTAssertEqual(name.frame.minX, place.minX, accuracy: 1, "A name must hold still at the left edge")
+        let left = try XCTUnwrap(leftmostInk(of: name, in: app), "The name must be drawn")
+        XCTAssertLessThanOrEqual(left, 18, "The left edge of the table must not fade its names")
+
+        // Away and back: the conversation keeps the table's cell for another message meanwhile.
+        for _ in 0..<8 where name.exists && name.isHittable { app.swipeDown() }
+        try require(!(name.exists && name.isHittable), "The tables must be scrolled out of view")
+        for _ in 0..<8 where !(name.exists && name.isHittable) { app.swipeUp() }
+        try require(waitUntilResting(name), "The tables must be back in view")
+        swipeToTheEnd(ofTableAt: app.staticTexts["Tuesday"].firstMatch, in: app)
+        XCTAssertTrue(app.staticTexts["4–7 of 7 columns"].waitForExistence(timeout: 4))
+        attachScreenshot(named: "Table_Names_Back")
+        XCTAssertEqual(leftmostInk(of: name, in: app), left, "The left edge must not fade the names of a table that came back")
 
         app.buttons.matching(identifier: "markdown-table-expand").element(boundBy: 1).tap()
         let wide = app.descendants(matching: .any)["markdown-table-full-name-2"].firstMatch
@@ -449,6 +461,13 @@ extension AntigravityInteractiveUITests {
         attachScreenshot(named: "Table_Names_Full_Screen")
         app.buttons["markdown-table-close"].firstMatch.tap()
         XCTAssertTrue(waitForNonExistence(wide, timeout: 6))
+    }
+
+    /// The first point from the left where a letter of `element` is drawn nearly in full.
+    @MainActor
+    private func leftmostInk(of element: XCUIElement, in app: XCUIApplication) -> Int? {
+        let middle = Int(element.frame.midY)
+        return ScreenPixels(of: app)?.usedColumns(inRows: (middle - 6)...(middle + 6), contrast: 300)?.lowerBound
     }
 
     @MainActor

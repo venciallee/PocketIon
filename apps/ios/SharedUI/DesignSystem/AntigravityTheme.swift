@@ -156,7 +156,7 @@ public enum AntigravityTheme {
         dark: RGB(white: 1.0, alpha: 0.08),
         light: RGB(0x0C0D10, alpha: 0.08)
     )
-    /// The stronger 1 pt line in a reply: under a table's head, at the edge of its still column, a quote's bar.
+    /// The stronger 1 pt line in a reply: under a table's head, a quote's bar.
     public static let hairlineStrong = dynamicColor(
         dark: PocketIonPalette.hairlineStrongDark,
         light: PocketIonPalette.hairlineStrongLight

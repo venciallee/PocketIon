@@ -172,7 +172,7 @@ data class AntigravityExtendedColors(
     // -------------------------------------------------------------------------
     /** The one surface for code, files, plugins, sound, diagrams and loading. No border. */
     val surfaceReply: Color = if (isDark) Color(0xFF1B1C1E) else Color(0xFFECEEF1),
-    /** Line under a table head, the bar of a quote and the edge of a still column. [cardBorder] is the plain hairline. */
+    /** Line under a table head and the bar of a quote. [cardBorder] is the plain hairline. */
     val hairlineStrong: Color = if (isDark) Color.White.copy(alpha = 0.14f) else Color(0xFF0C0D10).copy(alpha = 0.16f),
     /** Code and keys in a sentence. */
     val surfaceInlineChip: Color = if (isDark) Color.White.copy(alpha = 0.11f) else Color(0xFF0C0D10).copy(alpha = 0.06f),

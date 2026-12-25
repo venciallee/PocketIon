@@ -33,7 +33,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -58,7 +57,7 @@ import kotlin.math.min
  *   character of the chip is a placeholder too.
  */
 
-private val CHIP_PADDING_X = 4.dp
+internal val CHIP_PADDING_X = 4.dp
 private val CHIP_PADDING_Y = 2.5.dp
 private val CHIP_RADIUS = 4.dp
 private val CHIP_AIR = 3.dp
@@ -225,12 +224,13 @@ internal fun rememberReplyText(
     onLinkClick: (String, String?) -> Unit,
     strong: Color = LocalPocketIonStyle.current.colors.inkReading,
     wordRoom: Dp = REPLY_WORD_ROOM,
+    keepWhole: Dp = KEEP_WHOLE,
 ): ReplyTextContent {
     val colors = LocalPocketIonStyle.current.colors
     val density = LocalDensity.current
     val glyphs = rememberReplyEdgeCharacters()
-    return remember(inlines, colors, strong, onLinkClick, style.fontSize, style.fontWeight, density, glyphs, wordRoom) {
-        buildReplyText(inlines, style, ReplyTextColors.of(colors, strong), density, glyphs, onLinkClick, wordRoom)
+    return remember(inlines, colors, strong, onLinkClick, style.fontSize, style.fontWeight, density, glyphs, wordRoom, keepWhole) {
+        buildReplyText(inlines, style, ReplyTextColors.of(colors, strong), density, glyphs, onLinkClick, wordRoom, keepWhole)
     }
 }
 
@@ -261,19 +261,15 @@ internal fun ReplyText(
     color: Color,
     modifier: Modifier = Modifier,
     textAlign: TextAlign? = null,
-    maxLines: Int = Int.MAX_VALUE,
     softWrap: Boolean = true,
 ) {
-    val overflow = if (maxLines == 1) TextOverflow.Ellipsis else TextOverflow.Clip
     if (content.isPlain) {
         Text(
             text = content.text,
             style = style,
             color = color,
             textAlign = textAlign,
-            maxLines = maxLines,
             softWrap = softWrap,
-            overflow = overflow,
             modifier = modifier,
         )
         return
@@ -286,9 +282,7 @@ internal fun ReplyText(
         style = style,
         color = color,
         textAlign = textAlign,
-        maxLines = maxLines,
         softWrap = softWrap,
-        overflow = overflow,
         inlineContent = content.inlineContent,
         onTextLayout = { layout = it },
         modifier = modifier.drawWithCache {
@@ -417,8 +411,9 @@ internal fun buildReplyText(
     glyphs: ReplyEdgeCharacters,
     onLinkClick: (String, String?) -> Unit,
     wordRoom: Dp = REPLY_WORD_ROOM,
+    keepWhole: Dp = KEEP_WHOLE,
 ): ReplyTextContent {
-    val builder = ReplyTextBuilder(style, colors, onLinkClick, wordRoom)
+    val builder = ReplyTextBuilder(style, colors, onLinkClick, wordRoom, keepWhole)
     builder.append(inlines, ReplyTextBuilder.Context())
     return builder.build(density, glyphs)
 }
@@ -428,6 +423,7 @@ private class ReplyTextBuilder(
     private val colors: ReplyTextColors,
     private val onLinkClick: (String, String?) -> Unit,
     private val wordRoom: Dp,
+    private val keepWhole: Dp,
 ) {
     data class Context(
         val weight: FontWeight? = null,
@@ -581,7 +577,7 @@ private class ReplyTextBuilder(
         val airBefore = if (before != null && needsAir(before)) air else 0f
 
         val em = with(density) { code.span.fontSize.toPx() }
-        val keepWhole = with(density) { minOf(wordRoom, KEEP_WHOLE).toPx() } / em
+        val keepWhole = with(density) { minOf(wordRoom, keepWhole).toPx() } / em
         val room = with(density) { wordRoom.toPx() } / em
         val firstEnd = leadEnd(code.start, code.end, keepWhole, room)
         val first = glyphs.layout(plain.substring(code.start, firstEnd), code.span)

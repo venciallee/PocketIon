@@ -6,7 +6,8 @@ public enum TablesShowcaseMode: String, Sendable {
     case groups
     /// Eight columns (`v2-ios-rich-table`, `v2-ios-table-full`).
     case wide
-    /// Names that wrap, and names of several rows over a table that moves ("tables" in `v2-ds-chat-render`).
+    /// Names that wrap, and names of several rows over a table that moves ("tables" in `v2-ds-chat-render`). What is above
+    /// is longer than the screen, so the tables can be scrolled away.
     case names
 }
 
@@ -17,26 +18,29 @@ extension AntigravitySessionStore {
         let cid = "table-\(mode.rawValue)"
         let now = Date()
         let isChinese = Locale.preferredLanguages.first?.hasPrefix("zh") == true
-        let (question, reply) = TablesShowcaseText.turn(mode, isChinese: isChinese)
+        let turns = TablesShowcaseText.earlier(mode) + [TablesShowcaseText.turn(mode, isChinese: isChinese)]
 
-        let steps = [
-            CascadeStep(
-                cascadeId: cid,
-                stepIndex: 0,
-                type: .userInput,
-                status: .done,
-                createdAt: now.addingTimeInterval(-60),
-                userInput: question
-            ),
-            CascadeStep(
-                cascadeId: cid,
-                stepIndex: 1,
-                type: .plannerResponse,
-                status: .done,
-                createdAt: now.addingTimeInterval(-40),
-                plannerResponse: PlannerResponsePayload(response: reply)
-            ),
-        ]
+        let steps = turns.enumerated().flatMap { index, turn in
+            let asked = now.addingTimeInterval(Double(index - turns.count) * 60)
+            return [
+                CascadeStep(
+                    cascadeId: cid,
+                    stepIndex: index * 2,
+                    type: .userInput,
+                    status: .done,
+                    createdAt: asked,
+                    userInput: turn.question
+                ),
+                CascadeStep(
+                    cascadeId: cid,
+                    stepIndex: index * 2 + 1,
+                    type: .plannerResponse,
+                    status: .done,
+                    createdAt: asked.addingTimeInterval(20),
+                    plannerResponse: PlannerResponsePayload(response: turn.reply)
+                ),
+            ]
+        }
         let summary = CascadeSummary(
             cascadeId: cid,
             title: "Load test",
@@ -64,7 +68,15 @@ extension AntigravitySessionStore {
 }
 
 private enum TablesShowcaseText {
-    static func turn(_ mode: TablesShowcaseMode, isChinese: Bool) -> (question: String, reply: String) {
+    typealias Turn = (question: String, reply: String)
+
+    static func earlier(_ mode: TablesShowcaseMode) -> [Turn] {
+        guard mode == .names else { return [] }
+        let steps = (1...40).map { "\($0). Request \($0) waits for its token and is counted" }
+        return [("What does the load test do?", steps.joined(separator: "\n"))]
+    }
+
+    static func turn(_ mode: TablesShowcaseMode, isChinese: Bool) -> Turn {
         switch mode {
         case .groups: return isChinese ? groupsChinese : groups
         case .wide: return isChinese ? wideChinese : wide
