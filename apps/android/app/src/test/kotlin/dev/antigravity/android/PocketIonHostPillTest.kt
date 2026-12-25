@@ -201,6 +201,22 @@ class PocketIonHostPillTest {
     }
 
     @Test
+    fun reducedMotionKeepsTheWidthUntilTheOldWordIsGone() {
+        setPill(HostShown.OFFLINE, reducedMotion = true)
+        val width = pillWidth()
+        show(HostShown.TRYING)
+        advance(UeSpec.Motion.Base.FADE / 2)
+        assertTrue("the word is still fading", has(Word))
+        assertEquals(width.value, pillWidth().value, 0.5f)
+        advance(UeSpec.Motion.Base.FADE)
+        assertTrue(!has(Word) && pillWidth() < width)
+
+        show(HostShown.OFFLINE)
+        advance(UeSpec.Motion.Base.FADE / 2)
+        assertEquals("a new word has its room at once", width.value, pillWidth().value, 0.5f)
+    }
+
+    @Test
     fun aLongNameGetsShorterAndTheWordNeverDoes() {
         setPill(HostShown.DELAYED, name = LongName)
         for (size in listOf(1f, 1.3f, 2f)) {

@@ -313,11 +313,15 @@ public struct PocketIonGlassHostPillLabel: View {
             #endif
 
             HStack(spacing: 0) {
-                Text(shown.reason == .noNetwork ? PocketIonWords.noNetwork(lang) : name)
-                    .pocketIonFont(.subheadSemibold, maxPointSize: Self.largestText)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .contentTransition(.identity)
+                ZStack(alignment: .leading) {
+                    // The start of the name keeps its room: a word that is too long for the rest gets smaller.
+                    nameText(shortestName).fixedSize().hidden()
+                    nameText(shownName)
+                        .truncationMode(.tail)
+                        .contentTransition(.identity)
+                }
+                // A name that gets its room back shows as much as there is, not over the word that is leaving.
+                .clipped()
                 HostPillWord(word: word, lang: lang)
                     .layoutPriority(1)
             }
@@ -335,12 +339,24 @@ public struct PocketIonGlassHostPillLabel: View {
         .frame(minHeight: PocketIonSpec.Computer.height)
         .antigravityLiquidGlass(in: Capsule(), isInteractive: isInteractive)
         .contentShape(Capsule())
-        .animation(
-            reduceMotion
-                ? nil
-                : .spring(response: PocketIonSpec.Motion.Spring.widthResponse, dampingFraction: PocketIonSpec.Motion.Spring.widthDamping),
-            value: word
-        )
+        .animation(widthChange(to: word), value: word)
+    }
+
+    private var shownName: String { shown.reason == .noNetwork ? PocketIonWords.noNetwork(lang) : name }
+    private var shortestName: String { shownName.count > 4 ? "\(shownName.prefix(3))…" : shownName }
+
+    private func nameText(_ text: String) -> some View {
+        Text(verbatim: text)
+            .pocketIonFont(.subheadSemibold, maxPointSize: Self.largestText)
+            .lineLimit(1)
+    }
+
+    private func widthChange(to word: String?) -> Animation? {
+        guard reduceMotion else {
+            return .spring(response: PocketIonSpec.Motion.Spring.widthResponse, dampingFraction: PocketIonSpec.Motion.Spring.widthDamping)
+        }
+        // Without a word the capsule gets narrower, but only when the old word is gone: it would lie on the arrow.
+        return word == nil ? .linear(duration: 0.01).delay(PocketIonSpec.Motion.Base.fade) : nil
     }
 
     /// The largest text that leaves room for a word, for the start of a name and for both buttons beside the capsule.

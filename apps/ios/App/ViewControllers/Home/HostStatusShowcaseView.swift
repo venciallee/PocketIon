@@ -33,6 +33,11 @@ struct HostStatusShowcaseView: View {
                 }
                 pill(.init(.delayed), name: "Studio MacBook Pro 16-inch")
                     .accessibilityIdentifier("showcase-host-status-long-name")
+                // Made-up data is always in one language, so the words are here in the other one too.
+                ForEach(Self.everyState.filter { $0.shown.hostPillWord(lang) != nil || $0.shown.reason != .none }, id: \.id) { state in
+                    pill(state.shown, name: "MacBook Pro", in: otherLanguage)
+                        .accessibilityIdentifier("showcase-host-status-\(state.id)-other-language")
+                }
             }
             .frame(width: Self.room)
             .frame(maxWidth: .infinity)
@@ -47,10 +52,12 @@ struct HostStatusShowcaseView: View {
         }
     }
 
-    private func pill(_ shown: HostStatusShown, name: String) -> some View {
-        PocketIonGlassHostPillLabel(name: name, shown: shown, isInteractive: false, lang: lang)
+    private var otherLanguage: AppLanguage { lang == .english ? .zhHans : .english }
+
+    private func pill(_ shown: HostStatusShown, name: String, in language: AppLanguage? = nil) -> some View {
+        PocketIonGlassHostPillLabel(name: name, shown: shown, isInteractive: false, lang: language ?? lang)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(name)
-            .accessibilityValue(shown.selectedHostStatusText(lang))
+            .accessibilityValue(shown.selectedHostStatusText(language ?? lang))
     }
 }

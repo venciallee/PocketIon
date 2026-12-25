@@ -142,7 +142,9 @@ private fun wordChange(rise: Int, moves: Boolean): ContentTransform {
     val word = UeSpec.Motion.Word
     if (!moves) {
         val fade = tween<Float>(UeSpec.Motion.Base.FADE)
-        return ContentTransform(fadeIn(fade), fadeOut(fade), sizeTransform = SizeTransform(clip = false) { _, _ -> snap() })
+        // A narrower capsule waits for the old word to be gone, or that word would lie on the arrow while it fades.
+        val width = SizeTransform(clip = false) { old, new -> snap(if (new.width < old.width) UeSpec.Motion.Base.FADE else 0) }
+        return ContentTransform(fadeIn(fade), fadeOut(fade), sizeTransform = width)
     }
     return ContentTransform(
         targetContentEnter = fadeIn(tween(word.ENTER, word.AFTER)) + slideInVertically(tween(word.ENTER, word.AFTER)) { rise },
