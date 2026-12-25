@@ -55,6 +55,8 @@ class LaunchStartTest {
     }
 
     private fun useCoordinator(value: AntigravityCoreCoordinator?) {
+        // The app of the test makes its own in the background: if that ended after ours is in, it would take ours out again.
+        if (value != null) AppGraph.coordinator(context)
         AppGraph::class.java.getDeclaredField("coordinatorInstance").apply { isAccessible = true }.set(AppGraph, value)
     }
 
