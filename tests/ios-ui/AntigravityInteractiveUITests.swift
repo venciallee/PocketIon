@@ -45,8 +45,10 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
     }
     private var streamsSummaryUpdates = false
     private var summaryPushes = 0
+    private var stepRequests = 0
     /// Keeps `JetboxSubscribeToSummaries` open and pushes every 400 ms: one conversation alternates
-    /// between running and idle, so Home refreshes. Without it the stream ends after one snapshot.
+    /// between running, one step further each time, and idle, so Home refreshes and the app reads the new steps.
+    /// Without it the stream ends after one snapshot.
     func startStreamingSummaryUpdates() {
         lock.lock()
         streamsSummaryUpdates = true
@@ -56,6 +58,12 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return summaryPushes
+    }
+    /// How often the app read the steps of a conversation.
+    func stepRequestCount() -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return stepRequests
     }
     private var searchWorkspaceFilesServerError = false
     private var searchWorkspaceFilesUnsupported = false
@@ -102,6 +110,7 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
         let method = path.split(separator: "/").last.map(String.init) ?? path
         let body = (try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any]) ?? [:]
         var fields: [String] = []
+        if method == "GetCascadeTrajectorySteps" { stepRequests += 1 }
         let interaction = body["interaction"] as? [String: Any]
         if let cid = (body["cascadeId"] as? String) ?? (interaction?["trajectoryId"] as? String) {
             fields.append("cid=\(cid)")
@@ -853,8 +862,20 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
             lock.lock()
             let stopped = isStopped
             summaryPushes += 1
+            let isRunning = summaryPushes % 2 == 1
             if var summary = summariesMap[cid] {
-                summary["status"] = summaryPushes % 2 == 1 ? "CASCADE_RUN_STATUS_RUNNING" : "CASCADE_RUN_STATUS_IDLE"
+                if isRunning {
+                    var steps = trajectoriesByCascadeId[cid] ?? []
+                    steps.append([
+                        "stepIndex": steps.count,
+                        "type": "CORTEX_STEP_TYPE_VIEW_FILE",
+                        "status": "CORTEX_STEP_STATUS_DONE",
+                        "viewFile": ["absolutePathUri": "file:///Users/dev/sample_app_ai/file\(steps.count).go", "startLine": 1, "endLine": 40]
+                    ])
+                    trajectoriesByCascadeId[cid] = steps
+                    summary["stepCount"] = steps.count
+                }
+                summary["status"] = isRunning ? "CASCADE_RUN_STATUS_RUNNING" : "CASCADE_RUN_STATUS_IDLE"
                 summary["lastModifiedTime"] = nextLiveModifiedTime()
                 summariesMap[cid] = summary
             }
@@ -5208,6 +5229,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "The computer must be online before the minute starts"
         )
         let pushesBefore = server.summaryPushCount()
+        let readsBefore = server.stepRequestCount()
         var changes: [String] = []
         let end = Date().addingTimeInterval(60)
         while Date() < end {
@@ -5217,6 +5239,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         }
         XCTAssertEqual(changes, ["MacBook-Pro-Live, Online"])
         XCTAssertGreaterThan(server.summaryPushCount(), pushesBefore + 10, "Without news from the computer this proves nothing")
+        XCTAssertGreaterThan(server.stepRequestCount(), readsBefore + 5, "Without checks behind the capsule this proves nothing")
     }
 
     /// After 10 s of failed checks the computer is Delayed, and its menu offers Retry.
