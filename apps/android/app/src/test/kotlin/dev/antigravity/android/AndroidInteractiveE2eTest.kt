@@ -6611,6 +6611,9 @@ class AndroidInteractiveE2eTest {
 
         // 3. Selected device (Mac mini) is offline -> Send is disabled and offline hint is visible.
         composeRule.onNodeWithText("Mac mini is offline", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-draft-recheck-host").assertIsDisplayed()
+        composeRule.onNodeWithText("New automation", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-chat-header-host-info").assertDoesNotExist()
         composeRule.onNodeWithTag("composer-btn-send").assertIsNotEnabled()
 
         // 4. Switch target device right inside the conversation page to online MacBook Pro -> Send immediately enables.
@@ -6619,7 +6622,8 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("draft-host-option-$onlineHostId").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("Create Automation with Prompt", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Say what should run, and when", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-draft-recheck-host").assertDoesNotExist()
         composeRule.onNodeWithTag("composer-btn-send").assertIsEnabled()
 
         // 5. Navigating back before sending discards draft cleanly with zero orphan summaries.

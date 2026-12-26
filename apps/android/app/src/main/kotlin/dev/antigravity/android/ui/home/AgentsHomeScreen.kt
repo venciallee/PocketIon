@@ -194,7 +194,9 @@ import dev.antigravity.android.ui.chat.ComposerActionSlot
 import dev.antigravity.android.ui.chat.ComposerActionState
 import dev.antigravity.android.ui.chat.ComposerLeadingSlot
 import dev.antigravity.android.ui.chat.ComposerModelLine
+import dev.antigravity.android.ui.chat.ComposerProjectMark
 import dev.antigravity.android.ui.chat.ComposerRowMiddle
+import dev.antigravity.android.ui.chat.ComposerTargetPill
 import dev.antigravity.android.ui.chat.ComposerVoiceTranscript
 import dev.antigravity.android.ui.hostStatusSlot
 import dev.antigravity.android.ui.connectionLostText
@@ -2097,49 +2099,15 @@ fun AgentsHomeScreen(
                                 val menuProjects = remember(projectMenuExpanded, allProjects.isEmpty()) { allProjects }
                                 val isNoProjectActive = isExplicitNoProjectSelected ||
                                     (selectedProject == null && !coordinator.isVerificationMode && !isShowingProjectLoadingPlaceholder)
-                                Surface(
+                                ComposerTargetPill(
+                                    title = selectedProjectName,
                                     onClick = { projectMenuExpanded = true },
-                                    shape = RoundedCornerShape(radii.chip),
-                                    color = Color.Transparent,
-                                    border = BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
                                     modifier = Modifier.testTag("home-project-picker"),
                                 ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .height(style.metrics.filterPillHeight)
-                                            .padding(start = spacing.s8, end = spacing.s12),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(spacing.s6),
-                                    ) {
-                                        Icon(
-                                            imageVector = when {
-                                                selectedProject == null -> Icons.Rounded.FolderOff
-                                                isSelectedProjectCloud -> SolidGlyphs.Cloud
-                                                else -> LineGlyphs.Folder
-                                            },
-                                            contentDescription = when {
-                                                selectedProject == null -> tr("No Project", "无项目")
-                                                isSelectedProjectCloud -> tr("Cloud project", "云端项目")
-                                                else -> tr("Local project", "本地项目")
-                                            },
-                                            tint = if (selectedProject != null && isSelectedProjectCloud) colors.slotIonBlue else colors.inkSecondary,
-                                            modifier = Modifier.size(style.iconSizes.row),
-                                        )
-                                        Text(
-                                            text = selectedProjectName,
-                                            style = style.typography.labelLarge,
-                                            color = colors.inkReading,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f, fill = false),
-                                        )
-                                        Icon(
-                                            imageVector = LineGlyphs.ChevronDown,
-                                            contentDescription = null,
-                                            tint = colors.inkSecondary,
-                                            modifier = Modifier.size(spacing.s16),
-                                        )
-                                    }
+                                    ComposerProjectMark(
+                                        hasProject = selectedProject != null,
+                                        isCloud = isSelectedProjectCloud,
+                                    )
                                 }
 
                                 DropdownMenu(
@@ -2395,41 +2363,17 @@ fun AgentsHomeScreen(
                                 } else {
                                     baseBranchLabel
                                 }
-                                Surface(
+                                ComposerTargetPill(
+                                    title = localizedBranchLabel,
                                     onClick = { isBranchSheetOpen = true },
-                                    shape = RoundedCornerShape(radii.chip),
-                                    color = Color.Transparent,
-                                    border = BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
                                     modifier = Modifier.testTag("home-branch-picker"),
                                 ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .height(style.metrics.filterPillHeight)
-                                            .padding(start = spacing.s8, end = spacing.s12),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(spacing.s6),
-                                    ) {
-                                        Icon(
-                                            imageVector = ChatGlyphs.Branch,
-                                            contentDescription = null,
-                                            tint = colors.inkSecondary,
-                                            modifier = Modifier.size(style.iconSizes.row),
-                                        )
-                                        Text(
-                                            text = localizedBranchLabel,
-                                            style = style.typography.labelLarge,
-                                            color = colors.inkReading,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f, fill = false),
-                                        )
-                                        Icon(
-                                            imageVector = LineGlyphs.ChevronDown,
-                                            contentDescription = null,
-                                            tint = colors.inkSecondary,
-                                            modifier = Modifier.size(spacing.s16),
-                                        )
-                                    }
+                                    Icon(
+                                        imageVector = ChatGlyphs.Branch,
+                                        contentDescription = null,
+                                        tint = colors.inkSecondary,
+                                        modifier = Modifier.size(style.iconSizes.row),
+                                    )
                                 }
                             }
                         }
@@ -6465,7 +6409,7 @@ internal fun allocateBalancedPillWidths(
 }
 
 @Composable
-private fun HomeSelectorPillRow(
+internal fun HomeSelectorPillRow(
     modifier: Modifier = Modifier,
     spacing: Dp = 8.dp,
     content: @Composable () -> Unit,
