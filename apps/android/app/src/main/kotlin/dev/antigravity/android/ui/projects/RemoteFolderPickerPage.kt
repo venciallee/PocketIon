@@ -103,6 +103,7 @@ internal fun RemoteFolderPickerPage(
         },
         skeleton = SheetSkeleton(showsSecondLine = false, what = language.t("folders", "文件夹")),
         lastRow = browser.note(language) ?: list.toLastRow(retry),
+        listKey = browser.path,
         tags = SheetTags(
             action = "btn-manual-path-toggle",
             empty = "folder-picker-empty-state",

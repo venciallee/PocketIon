@@ -217,9 +217,9 @@ class AndroidUeV5BehaviorTest {
             val row = bounds(tag)
             return Color(screen.getPixel((x.value * scale).toInt(), ((row.top + row.bottom).value / 2 * scale).toInt()))
         }
-        // Left of the rows is the sheet itself; 3 dp inside the page margin is a row's own fill.
-        assertEquals(Color(0xFF17181A), colorAt(PageMargin / 2, "input-new-automation-name"))
-        assertEquals(Color(0xFF17181A), colorAt(PageMargin + 3.dp, "picker-automation-repeat"))
+        // Left of the rows is the sheet itself, in the colour of every sheet; 3 dp inside the page margin is a row's own fill.
+        assertEquals(Color(0xFF141517), colorAt(PageMargin / 2, "input-new-automation-name"))
+        assertEquals(Color(0xFF141517), colorAt(PageMargin + 3.dp, "picker-automation-repeat"))
         assertEquals(Color(0xFF222326), colorAt(PageMargin + 3.dp, "picker-automation-model"))
         assertEquals(Color(0xFF222326), colorAt(PageMargin + 3.dp, "input-new-automation-name"))
     }

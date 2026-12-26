@@ -297,7 +297,7 @@ private fun CommandText(command: String, modifier: Modifier) {
             text = command,
             style = style.typography.mono,
             color = style.colors.inkReading,
-            modifier = modifier.fillMaxWidth().padding(style.spacing.s16),
+            modifier = Modifier.fillMaxWidth().padding(style.spacing.s16).then(modifier),
         )
     }
 }
@@ -313,9 +313,9 @@ private fun OutputLine(line: String, isFirst: Boolean, isLast: Boolean) {
             color = style.colors.inkSecondary,
             modifier = Modifier
                 .fillMaxWidth()
-                .testTag("command-detail-output")
                 .padding(horizontal = spacing.s16)
-                .padding(top = if (isFirst) spacing.s16 else spacing.s2, bottom = if (isLast) spacing.s16 else 0.dp),
+                .padding(top = if (isFirst) spacing.s16 else spacing.s2, bottom = if (isLast) spacing.s16 else 0.dp)
+                .testTag("command-detail-output"),
         )
     }
 }

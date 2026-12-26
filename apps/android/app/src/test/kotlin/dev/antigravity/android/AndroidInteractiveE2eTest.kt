@@ -27,6 +27,7 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyChild
 import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.hasTestTag
@@ -6814,12 +6815,15 @@ class AndroidInteractiveE2eTest {
         composeRule.waitForIdle()
 
         // 2. Starts at /Users/dev with non-hidden folders visible and hidden .config hidden by default
+        composeRule.onNode(hasTestTag("sheet-list") and hasAnyAncestor(hasTestTag("remote-folder-picker-dialog")))
+            .performScrollToNode(hasTestTag("folder-row-workspace"))
         composeRule.onNodeWithTag("folder-row-workspace").assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithTag("folder-row-.config").fetchSemanticsNodes().size)
 
-        // 3. Drill into /Users/dev/workspace
+        // 3. Drill into /Users/dev/workspace, whose rows start at the top, with the way back above them
         composeRule.onNodeWithTag("folder-row-workspace").performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("folder-picker-breadcrumbs").assertIsDisplayed()
         composeRule.onNodeWithTag("folder-row-ledger-svc").assertIsDisplayed()
 
         // 4. Create a new subfolder inside /Users/dev/workspace and enter it automatically

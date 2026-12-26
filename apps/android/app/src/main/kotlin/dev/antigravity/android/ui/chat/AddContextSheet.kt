@@ -124,7 +124,7 @@ fun AddContextSheetScreen(
     val scope = rememberCoroutineScope()
     val activeCascadeId by remember(coordinator) {
         coordinator.chatState.map { it.activeCascadeId }.distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = coordinator.chatState.value.activeCascadeId)
+    }.collectAsStateWithLifecycle(initialValue = remember(coordinator) { coordinator.chatState.value.activeCascadeId })
     val sync by coordinator.syncState.collectAsStateWithLifecycle()
     val conversation = remember(sync.summaries, activeCascadeId) { sync.summaries.firstOrNull { it.cascadeId == activeCascadeId } }
     val place = rememberAddContextPlace(coordinator, conversation, workspaceUriOverride, isCloudSessionOverride, instanceUuidOverride)
@@ -409,7 +409,7 @@ private fun rememberAddContextRows(
     val isBrowserAdded by remember(coordinator) {
         coordinator.chatState.map { it.composerWorkflowCommand?.trim() == BROWSER_COMMAND }.distinctUntilChanged()
     }.collectAsStateWithLifecycle(
-        initialValue = coordinator.chatState.value.composerWorkflowCommand?.trim() == BROWSER_COMMAND,
+        initialValue = remember(coordinator) { coordinator.chatState.value.composerWorkflowCommand?.trim() == BROWSER_COMMAND },
     )
     return buildList {
         if (coordinator.isVerificationMode || !place.isCloud) {

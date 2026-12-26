@@ -31,6 +31,7 @@ import dev.antigravity.shared.model.SwarmBoardPayload
 import dev.antigravity.shared.model.SwarmMemberItem
 import dev.antigravity.shared.platform.NetworkReachabilityStatus
 import io.ktor.http.HttpStatusCode
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -108,7 +109,7 @@ class ActivitySheetTest {
         open()
         composeRule.onNodeWithText("Background tasks").assertIsDisplayed()
         listOf("Needs you · 1", "Running · 1", "Finished · 2").forEach { composeRule.onNodeWithText(it).assertExists() }
-        node("activity-task-line-bg-deploy").assertTextEquals("Needs you")
+        node("activity-task-line-bg-deploy").assertTextEquals("Needs approval")
         node("activity-task-line-bg-race").assertTextEquals("go test -race ./...")
         node("activity-task-time-bg-race").assertTextEquals("2m 41s")
         node("activity-task-line-bg-bench").assertTextEquals("Failed")
@@ -222,13 +223,14 @@ class ActivitySheetTest {
     @Test
     fun `with a swarm there are two tabs, and its refresh is only at the swarm`() {
         failTheTasks()
-        seed(
-            board = SwarmBoardPayload(
-                swarmId = "cas-ledger-outbox",
-                title = "Ledger Swarm",
-                members = listOf(SwarmMemberItem(name = "Lead", role = "Architect", status = CortexStepStatus.DONE)),
-            ),
+        val board = SwarmBoardPayload(
+            swarmId = "cas-ledger-outbox",
+            title = "Ledger Swarm",
+            members = listOf(SwarmMemberItem(name = "Lead", role = "Architect", status = CortexStepStatus.DONE)),
         )
+        seed(board = board)
+        // The computer gave it just now, so opening the swarm doesn't ask for it again.
+        runBlocking { host.coordinator.orchestrationStore.refreshSwarmBoard("cas-ledger-outbox") { board } }
         open()
         composeRule.onNodeWithText("Activity").assertIsDisplayed()
         composeRule.onNodeWithTag("tab-activity-tasks").assertIsSelected()

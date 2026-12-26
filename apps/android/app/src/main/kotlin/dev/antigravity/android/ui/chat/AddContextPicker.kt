@@ -110,6 +110,7 @@ internal fun AddContextPickerPage(
         state = state,
         skeleton = SheetSkeleton(showsSecondLine = false),
         lastRow = list.toLastRow(browser::retry),
+        listKey = browser.path,
         tags = pickerTags(isUnsupported = browser.isUnsupported),
         pinned = {
             val count = browser.pickedCount(workspace.contextCandidates)

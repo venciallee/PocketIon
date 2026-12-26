@@ -141,7 +141,7 @@ private fun SwarmContext(text: String) {
     )
 }
 
-/** How an agent stands, in the words of the background tasks. */
+/** How an agent stands. */
 private fun swarmStatusWord(status: CortexStepStatus, language: AppLanguage): String = when (status) {
     CortexStepStatus.DONE -> language.t("Done", "已完成")
     CortexStepStatus.WAITING, CortexStepStatus.BLOCKED -> language.t("Needs you", "需要确认")

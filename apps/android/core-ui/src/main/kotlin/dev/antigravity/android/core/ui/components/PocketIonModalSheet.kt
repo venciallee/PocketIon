@@ -17,6 +17,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -221,6 +222,8 @@ fun PocketIonModalSheet(
 /**
  * What was opened inside a sheet: its own header with Back, and rows, states and pinned button like the sheet's. Only for
  * [PocketIonModalSheet]'s `page`. The system's Back does what the header's does.
+ *
+ * @param listKey what the rows are about. The rows of another one start at the top.
  */
 @Composable
 fun PocketIonSheetPage(
@@ -232,6 +235,7 @@ fun PocketIonSheetPage(
     lastRow: SheetLastRow? = null,
     tags: SheetTags = SheetTags(),
     pinned: (@Composable () -> Unit)? = null,
+    listKey: Any? = null,
     content: SheetListScope.() -> Unit,
 ) {
     // Here, inside the sheet's own window; outside it Back would never arrive.
@@ -241,7 +245,7 @@ fun PocketIonSheetPage(
         header = header,
         action = action,
         shown = rememberShownState(state),
-        listState = rememberLazyListState(),
+        listState = key(listKey) { rememberLazyListState() },
         skeleton = skeleton,
         lastRow = lastRow,
         tags = tags,
