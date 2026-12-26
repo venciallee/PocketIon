@@ -321,7 +321,17 @@ internal struct EmbedFullScreenModalView: View {
     }
 
     var body: some View {
-        if let resource, resource.isImage, let data = resource.binaryData {
+        if let designArtifact = DesignCanvasSessionController.detect(
+            path: src,
+            title: title,
+            contentHint: resource?.textContent
+        ) {
+            DesignCanvasModalView(
+                descriptor: designArtifact,
+                store: store,
+                initialResolved: resource
+            )
+        } else if let resource, resource.isImage, let data = resource.binaryData {
             FullScreenImagePreviewSheet(
                 items: [
                     ImagePreviewItem(
