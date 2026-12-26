@@ -130,13 +130,13 @@ private fun BranchShowcase(scene: AndroidShowcaseScene, onClose: () -> Unit) {
 }
 
 internal object PickSheetSamples {
-    const val COMPUTER = "MacBook Pro"
+    const val COMPUTER = "MacBook Pro" // Only a showcase link gets here. no-prod-mock-leak: allow
     const val LOCKED_MODEL = "marble-5-max"
 
     /** 60 letters: two lines beside its time. */
     const val LONG_BRANCH = "feat/transfers-idempotency-key-for-partial-refunds-in-ledger"
 
-    val project = local("ledger-svc")
+    val project = local("ledger-svc") // Only a showcase link gets here. no-prod-mock-leak: allow
 
     /** Eight on this computer, two of them with one name, and one in the cloud. */
     val projects = listOf(
