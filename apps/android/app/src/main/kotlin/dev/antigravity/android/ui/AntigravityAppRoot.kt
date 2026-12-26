@@ -93,6 +93,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.dismiss
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.platform.CloudRelayCookieBridge
@@ -2079,6 +2080,11 @@ private fun AntigravityAppShell(
                     coordinator.setActionFeedbackHeld(isUnderSheet)
                     onDispose { coordinator.setActionFeedbackHeld(false) }
                 }
+                ToastsWaitForScreenReader(coordinator)
+                ToastHaptics(
+                    toast = currentActionFeedback?.takeIf { !isUnderSheet },
+                    isComputerThere = connectionState.isConnected,
+                )
 
                 // Auto-dismissing floating notice toast positioned cleanly below top navigation bars
                 val visibleNotice = capabilityNotice?.takeIf {
@@ -2173,6 +2179,12 @@ private fun AntigravityAppShell(
                                     onDragCancel = { dragOffsetX = 0f },
                                 ) { _, dragAmount ->
                                     dragOffsetX += dragAmount
+                                }
+                            }
+                            .semantics {
+                                dismiss {
+                                    snackbarData.dismiss()
+                                    true
                                 }
                             }
                             .testTag("action-feedback-snackbar"),
