@@ -679,6 +679,8 @@ public object UeWords {
     public fun searchLooksAt(language: AppLanguage): String = language.t("Search looks at titles and project names.", "只搜索标题和项目名。")
     /** The field of Branch, while nobody has counted them. Not: Search */
     public fun searchBranchNames(language: AppLanguage): String = language.t("Search branches", "搜索分支")
+    /** The field of Project, while there is none. Not: Search 0 projects */
+    public fun searchProjectNames(language: AppLanguage): String = language.t("Search projects", "搜索项目")
     /** Under a branch that another worktree has checked out, before its path. Not: Checked out elsewhere, Unavailable */
     public fun inAnotherWorktree(language: AppLanguage): String = language.t("In another worktree", "在另一个 worktree 中")
     /** Under New worktree. Not: Creates an isolated workspace */

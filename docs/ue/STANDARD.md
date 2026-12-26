@@ -624,6 +624,7 @@ That is iPhone. Android has the ripple.
 | Search conversations & projects | 搜索对话与项目 | The field of Search | Search |
 | Search looks at titles and project names. | 只搜索标题和项目名。 | Under “No matches for …”, in Search | Try another word |
 | Search branches | 搜索分支 | The field of Branch, while nobody has counted them | Search |
+| Search projects | 搜索项目 | The field of Project, while there is none | Search 0 projects |
 | In another worktree | 在另一个 worktree 中 | Under a branch that another worktree has checked out, before its path | Checked out elsewhere, Unavailable |
 | Keeps your checkout untouched | 保持当前工作区不变 | Under New worktree | Creates an isolated workspace |
 | Applies from your next message, in this conversation. | 从这个对话的下一条消息开始生效。 | Under the models | Applies to this session · 本会话 |
