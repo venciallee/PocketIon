@@ -25,19 +25,15 @@ public struct SheetListFailure: Sendable, Equatable {
 
     /// The sentence under the title.
     public func message(computer: String, language: AppLanguage) -> String {
-        let name = SheetListState.name(of: computer, language)
         switch kind {
         case .signIn where !isHostRefusal:
             return PocketIonWords.googleSignInExpired(language)
         case .signIn:
-            // Not at the start of the sentence, so without its capital.
-            let nameless = PocketIonWords.theComputer(language)
-            let inside = name == nameless ? nameless.prefix(1).lowercased() + nameless.dropFirst() : name
-            return PocketIonWords.signInAgain(inside, language)
+            return PocketIonComputerWords.signInAgain(computer, language)
         case .other:
-            return PocketIonWords.answeredWithError(name, language)
+            return PocketIonComputerWords.answeredWithError(computer, language)
         case .noAnswer:
-            return PocketIonWords.didntAnswer(name, language)
+            return PocketIonComputerWords.didntAnswer(computer, language)
         }
     }
 
@@ -120,18 +116,18 @@ public struct SheetListState: Sendable, Equatable {
         language: AppLanguage,
         isPhoneOffline: Bool = false
     ) -> SheetListState {
-        let name = name(of: computer, language)
+        let offlineNote = PocketIonComputerWords.isOffline(computer, language)
         let asksForSignIn = failure?.kind == .signIn && !isPhoneOffline
         let saysOffline = (isOffline || isPhoneOffline) && !asksForSignIn
         guard hasRows else {
             let title = PocketIonWords.couldnt(what, language)
             if isLoading { return SheetListState(body: .loading) }
             if saysOffline {
-                return SheetListState(body: .failed(title: title, message: PocketIonWords.isOffline(name, language)))
+                return SheetListState(body: .failed(title: title, message: offlineNote))
             }
             if let failure {
                 return SheetListState(
-                    body: .failed(title: title, message: failure.message(computer: name, language: language))
+                    body: .failed(title: title, message: failure.message(computer: computer, language: language))
                 )
             }
             return SheetListState(body: .empty)
@@ -140,21 +136,16 @@ public struct SheetListState: Sendable, Equatable {
         let lastRow: LastRow? = if failure != nil && isLoading {
             .loading
         } else if saysOffline {
-            .note(PocketIonWords.isOffline(name, language))
+            .note(offlineNote)
         } else if let failure {
             .failed(
                 asksForSignIn
-                    ? failure.message(computer: name, language: language)
+                    ? failure.message(computer: computer, language: language)
                     : PocketIonWords.couldnt(what, language)
             )
         } else {
             nil
         }
         return SheetListState(body: .content, lastRow: lastRow)
-    }
-
-    static func name(of computer: String, _ language: AppLanguage) -> String {
-        let name = computer.trimmingCharacters(in: .whitespacesAndNewlines)
-        return name.isEmpty ? PocketIonWords.theComputer(language) : name
     }
 }

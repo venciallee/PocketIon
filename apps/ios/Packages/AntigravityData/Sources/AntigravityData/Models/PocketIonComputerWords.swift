@@ -1,6 +1,6 @@
 import Foundation
 
-/// What the app says about one computer: with its own name when it has one, else as "your computer".
+/// What the app says about one computer: with its own name when it has one, else as `PocketIonWords.theComputer`.
 ///
 /// Kotlin twin: `ComputerWords`.
 public enum PocketIonComputerWords: Sendable {
@@ -25,8 +25,8 @@ public enum PocketIonComputerWords: Sendable {
         return cloudNames.contains(name.lowercased()) ? PocketIonWords.cloud(language) : name
     }
 
-    /// Puts the computer into a sentence that says `{name}`. Without a name it says "your computer", with a capital
-    /// at the start. In Chinese the space beside `{name}` goes when both sides are Chinese.
+    /// Puts the computer into a sentence that says `{name}`. Without a name it says `PocketIonWords.theComputer`, with
+    /// its capital only at the start of a sentence. In Chinese the space beside `{name}` goes when both sides are Chinese.
     public static func fill(_ sentence: String, _ raw: String?, _ language: AppLanguage) -> String {
         let known = name(raw).map { label($0, language) }
         let parts = sentence.components(separatedBy: place)
@@ -62,9 +62,9 @@ public enum PocketIonComputerWords: Sendable {
     }
 
     private static func unnamed(after before: String, _ language: AppLanguage) -> String {
-        if language.isChinese { return "你的电脑" }
-        guard let last = before.last(where: { !$0.isWhitespace }) else { return "Your computer" }
-        return ".!?".contains(last) ? "Your computer" : "your computer"
+        let words = PocketIonWords.theComputer(language)
+        guard let last = before.last(where: { !$0.isWhitespace }), !".!?".contains(last) else { return words }
+        return words.prefix(1).lowercased() + words.dropFirst()
     }
 
     private static func trimmedEnd(_ text: String) -> String {

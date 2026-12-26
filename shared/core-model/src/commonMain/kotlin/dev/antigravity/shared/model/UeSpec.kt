@@ -665,8 +665,8 @@ public object UeWords {
     public fun cloud(language: AppLanguage): String = language.t("Cloud", "云端")
     /** Alone, in a list or as a title: a computer whose name isn’t known. Not: Desktop, This Mac/PC, Host */
     public fun thisComputer(language: AppLanguage): String = language.t("This computer", "这台电脑")
-    /** Starts a sentence about a computer without a name. Not: The host */
-    public fun theComputer(language: AppLanguage): String = language.t("The computer", "电脑")
+    /** In a sentence about a computer without a name. Inside the sentence without its capital. Not: The computer, The host */
+    public fun theComputer(language: AppLanguage): String = language.t("Your computer", "你的电脑")
     /** The choice that shows every computer. Not: All hosts */
     public fun allComputers(language: AppLanguage): String = language.t("All computers", "全部电脑")
     /** The computer is reached through Google, and the sign-in on this phone ran out. Not: Sign in again on the computer */
@@ -701,6 +701,16 @@ public object UeWords {
     public fun couldntRefresh(language: AppLanguage): String = language.t("Couldn’t refresh", "无法刷新")
     /** The bar over an automation that wasn’t sent yet. Not: New Automation, Create automation */
     public fun newAutomation(language: AppLanguage): String = language.t("New automation", "新建自动化")
+    /** The title over the form of an automation, and the button that opens it. Not: Edit Automation */
+    public fun editAutomation(language: AppLanguage): String = language.t("Edit automation", "编辑自动化")
+    /** Starts an automation without waiting for its time. Not: Run Now, Trigger */
+    public fun runNow(language: AppLanguage): String = language.t("Run now", "立即运行")
+    /** When an automation runs. Not: Timing, Cron · 定时计划 */
+    public fun schedule(language: AppLanguage): String = language.t("Schedule", "时间安排")
+    /** An automation that waits for something to happen instead of a time. Not: Always On, Event-driven · 持续运行 */
+    public fun alwaysOn(language: AppLanguage): String = language.t("Always on", "常驻运行")
+    /** The title over the permissions of a conversation in Cloud. Not: Remote Permissions */
+    public fun cloudPermissions(language: AppLanguage): String = language.t("Cloud permissions", "云端权限")
     /** The bar over a conversation that wasn’t sent yet. Not: New chat, New session */
     public fun newConversation(language: AppLanguage): String = language.t("New conversation", "新建对话")
     /** The middle of a new automation. Not: Create Automation with Prompt */

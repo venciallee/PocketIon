@@ -23,21 +23,14 @@ public data class SheetListFailure(
     public fun message(computer: String, language: AppLanguage): String = when (kind) {
         Kind.SIGN_IN -> when {
             !isHostRefusal -> UeWords.googleSignInExpired(language)
-            // Not at the start of the sentence, so without its capital.
-            else -> UeWords.signInAgain(
-                computer.trim().ifEmpty { UeWords.theComputer(language).replaceFirstChar { it.lowercase() } },
-                language,
-            )
+            else -> ComputerWords.signInAgain(computer, language)
         }
-        Kind.OTHER -> UeWords.answeredWithError(sheetComputerName(computer, language), language)
-        Kind.NO_ANSWER -> UeWords.didntAnswer(sheetComputerName(computer, language), language)
+        Kind.OTHER -> ComputerWords.answeredWithError(computer, language)
+        Kind.NO_ANSWER -> ComputerWords.didntAnswer(computer, language)
     }
 
     public companion object
 }
-
-private fun sheetComputerName(computer: String, language: AppLanguage): String =
-    computer.trim().ifEmpty { UeWords.theComputer(language) }
 
 /**
  * What a sheet with a list shows, the same for every list (`v2-ds-sheets`). Swift has the same rules in `SheetListState.swift`.
@@ -91,7 +84,7 @@ public data class SheetListState(
             language: AppLanguage,
             isPhoneOffline: Boolean = false,
         ): SheetListState {
-            val offlineNote = UeWords.isOffline(sheetComputerName(computer, language), language)
+            val offlineNote = ComputerWords.isOffline(computer, language)
             val asksForSignIn = failure?.kind == SheetListFailure.Kind.SIGN_IN && !isPhoneOffline
             val saysOffline = (isOffline || isPhoneOffline) && !asksForSignIn
             if (!hasRows) {

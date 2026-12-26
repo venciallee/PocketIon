@@ -124,20 +124,20 @@ final class SheetListStateTests: XCTestCase {
         let other = SheetListFailure(kind: .other, detail: "HTTP 500: internal")
         XCTAssertEqual(other.message(computer: "MacBook Pro", language: .english), "MacBook Pro answered with an error.")
         XCTAssertEqual(other.message(computer: "MacBook Pro", language: .zhHans), "MacBook Pro 返回了错误。")
-        XCTAssertEqual(other.message(computer: "", language: .english), "The computer answered with an error.")
+        XCTAssertEqual(other.message(computer: "", language: .english), "Your computer answered with an error.")
     }
 
     func testAComputerWithoutAName() {
-        XCTAssertEqual(noAnswer.message(computer: " ", language: .english), "The computer didn’t answer.")
-        XCTAssertEqual(signIn.message(computer: " ", language: .english), "Sign in again on the computer, then retry.")
-        XCTAssertEqual(signIn.message(computer: "", language: .zhHans), "请在 电脑 上重新登录，然后重试。")
+        XCTAssertEqual(noAnswer.message(computer: " ", language: .english), "Your computer didn’t answer.")
+        XCTAssertEqual(signIn.message(computer: " ", language: .english), "Sign in again on your computer, then retry.")
+        XCTAssertEqual(signIn.message(computer: "", language: .zhHans), "请在你的电脑上重新登录，然后重试。")
         XCTAssertEqual(
             state(hasRows: true, isOffline: true, computer: "").lastRow,
-            .note("The computer is offline")
+            .note("Your computer is offline")
         )
         XCTAssertEqual(
             state(failure: signIn, computer: ""),
-            failed("Couldn’t load artifacts", "Sign in again on the computer, then retry.")
+            failed("Couldn’t load artifacts", "Sign in again on your computer, then retry.")
         )
     }
 }

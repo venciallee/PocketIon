@@ -1,7 +1,7 @@
 package dev.antigravity.shared.model
 
 /**
- * What the app says about one computer: with its own name when it has one, else as "your computer".
+ * What the app says about one computer: with its own name when it has one, else as [UeWords.theComputer].
  *
  * Swift twin: `PocketIonComputerWords`.
  */
@@ -26,18 +26,15 @@ public object ComputerWords {
     }
 
     /**
-     * Puts the computer into a [sentence] that says `{name}`. Without a name it says "your computer", with a capital
-     * at the start. In Chinese the space beside `{name}` goes when both sides are Chinese.
+     * Puts the computer into a [sentence] that says `{name}`. Without a name it says [UeWords.theComputer], with its
+     * capital only at the start of a sentence. In Chinese the space beside `{name}` goes when both sides are Chinese.
      */
     public fun fill(sentence: String, raw: String?, language: AppLanguage): String {
         val known = name(raw)?.let { label(it, language) }
         val parts = sentence.split(PLACE)
         return parts.drop(1).fold(parts.first()) { before, after ->
-            val name = known ?: when {
-                language.isChinese -> "你的电脑"
-                before.isBlank() || before.trimEnd().last() in ".!?" -> "Your computer"
-                else -> "your computer"
-            }
+            val startsSentence = before.isBlank() || before.trimEnd().last() in ".!?"
+            val name = known ?: UeWords.theComputer(language).let { if (startsSentence) it else it.replaceFirstChar(Char::lowercase) }
             val left = if (language.isChinese && name.first().isHan() && before.trimEnd().lastOrNull()?.isHan() == true) before.trimEnd() else before
             val right = if (language.isChinese && name.last().isHan() && after.trimStart().firstOrNull()?.isHan() == true) after.trimStart() else after
             left + name + right
