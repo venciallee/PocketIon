@@ -886,7 +886,7 @@ public struct RemotePairingViewController: View {
                     if store.isRefreshingRelayHosts {
                         PocketIonRingSpinner(
                             isLoading: true,
-                            size: PocketIonMetrics.Progress.inlineRingSize - 2,
+                            size: PocketIonSpec.Ring.inline,
                             tint: AntigravityTheme.inkSecondary
                         )
                         Text(lang.t("Refreshing…", "刷新中…"))
@@ -1227,7 +1227,7 @@ public struct RemotePairingViewController: View {
                     if isDeletingThisHost || isRefreshingThisHost {
                         PocketIonRingSpinner(
                             isLoading: true,
-                            size: PocketIonMetrics.Progress.inlineRingSize,
+                            size: PocketIonSpec.Ring.inline,
                             tint: AntigravityTheme.brandRingStroke
                         )
                     } else if isSelected {
@@ -1303,7 +1303,7 @@ public struct RemotePairingViewController: View {
                 if store.isConnectingToBackend || store.isSwitchingHost {
                     PocketIonRingSpinner(
                         isLoading: true,
-                        size: PocketIonMetrics.Progress.inlineRingSize,
+                        size: PocketIonSpec.Ring.inline,
                         tint: slot.glyphColor
                     )
                 } else {

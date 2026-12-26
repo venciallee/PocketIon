@@ -102,6 +102,25 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
         lock.unlock()
     }
 
+    /// Requests that are answered with a status of their own, late if wanted. By the start of the method's name.
+    private var answers: [String: (status: Int, delay: TimeInterval)] = [:]
+    func setAnswer(to methods: String..., status: Int, after delay: TimeInterval = 0) {
+        lock.lock()
+        for method in methods { answers[method] = (status, delay) }
+        lock.unlock()
+    }
+
+    private func answerOfItsOwn(to method: String) -> (Int, String, Data)? {
+        lock.lock()
+        let answer = answers.first { method.hasPrefix($0.key) }?.value
+        lock.unlock()
+        guard let answer else { return nil }
+        if answer.delay > 0 { Thread.sleep(forTimeInterval: answer.delay) }
+        guard answer.status != 200 else { return nil }
+        let code = answer.status == 401 ? "unauthenticated" : answer.status == 403 ? "permission_denied" : "internal"
+        return (answer.status, "application/json", Data(#"{"code":"\#(code)","message":"\#(code)"}"#.utf8))
+    }
+
     func fileReadCount(uri: String) -> Int {
         lock.lock()
         defer { lock.unlock() }
@@ -1037,6 +1056,9 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
         lock.unlock()
         if isOffline {
             return (503, "application/json", Data("{\"error\":\"Antigravity Desktop is offline\"}".utf8))
+        }
+        if let answer = answerOfItsOwn(to: path.split(separator: "/").last.map(String.init) ?? path) {
+            return answer
         }
         if isRefusingMessages, path.hasSuffix("/SendUserCascadeMessage") {
             return (400, "application/json", Data("{\"error\":\"The message was refused\"}".utf8))

@@ -49,6 +49,18 @@ final class AutomationFailureReportingTests: XCTestCase {
         XCTAssertNil(store.automationsErrorText)
     }
 
+    /// A computer that recovers is only asked for what someone waits for: the pull and Retry, not the quiet read.
+    func testOnlyAReadSomeoneWaitsForAsksARecoveringHost() async {
+        let engine = AutomationEngineDouble(listOutcomes: [.success(AutomationListResult(items: []))])
+        let store = makeStore(engine)
+
+        await store.refreshAutomations(silent: true, isScreenVisible: true)
+        await store.refreshAutomations()
+        await store.refreshAutomationsFromPull()
+
+        XCTAssertEqual(engine.userWaits, [false, true, true])
+    }
+
     func testExpiredSignInIsSurfacedEvenOnASilentRefresh() async {
         let store = makeStore(
             AutomationEngineDouble(listOutcomes: [.failure(AntigravityRPCError.unauthorized("Unauthenticated"))]),
@@ -60,6 +72,32 @@ final class AutomationFailureReportingTests: XCTestCase {
         XCTAssertTrue(store.isAutomationsAuthExpired)
         XCTAssertFalse((store.automationsErrorText ?? "").isEmpty)
         XCTAssertEqual(store.automations.map(\.id), ["auto-a"])
+    }
+
+    /// A computer that answers other requests can still refuse this list, and connecting again changes nothing about it.
+    func testARefusedListStaysRefusedUntilItIsReadAgain() async {
+        let store = makeStore(AutomationEngineDouble(listOutcomes: [
+            .failure(AntigravityRPCError.unauthorized("Unauthenticated")),
+            .failure(AntigravityRPCError.httpError(statusCode: 500, body: "internal")),
+            .failure(AntigravityRPCError.httpError(statusCode: 403, body: "denied")),
+            .success(AutomationListResult(items: [])),
+        ]))
+
+        await store.refreshAutomations()
+        XCTAssertTrue(store.wereAutomationsRefused)
+        store.isAutomationsAuthExpired = false  // What a new connection does.
+        XCTAssertTrue(store.wereAutomationsRefused)
+
+        await store.refreshAutomations()
+        XCTAssertTrue(store.didLastAutomationsReadFail)
+        XCTAssertFalse(store.wereAutomationsRefused, "The last answer was an error and not a refusal")
+
+        await store.refreshAutomations()
+        XCTAssertTrue(store.wereAutomationsRefused)
+
+        await store.refreshAutomations()
+        XCTAssertFalse(store.didLastAutomationsReadFail)
+        XCTAssertFalse(store.wereAutomationsRefused)
     }
 
     /// The rows stay, and one toast says that they aren't new.
@@ -343,8 +381,11 @@ private final class AutomationEngineDouble: AntigravityKmpEnginePort, @unchecked
     private var listOutcomes: [Result<AutomationListResult, Error>]
     private let triggerError: Error?
     private var recordedTargets: [String?] = []
+    private var recordedWaits: [Bool] = []
     var beforeAnswer: (@Sendable () async -> Void)?
     var loadTargets: [String?] { lock.withLock { recordedTargets } }
+    /// Whether someone waited, for every time the list was asked for.
+    var userWaits: [Bool] { lock.withLock { recordedWaits } }
 
     init(listOutcomes: [Result<AutomationListResult, Error>], triggerError: Error? = nil) {
         self.listOutcomes = listOutcomes
@@ -354,9 +395,14 @@ private final class AutomationEngineDouble: AntigravityKmpEnginePort, @unchecked
     var supportsNativeAutomations: Bool { true }
 
     /// Answers in order, then keeps repeating the last answer.
-    func loadAutomations(includeAllOnlineLocalHosts: Bool, targetInstanceUuid: String?) async throws -> AutomationListResult? {
+    func loadAutomations(
+        includeAllOnlineLocalHosts: Bool,
+        targetInstanceUuid: String?,
+        isUserWaiting: Bool
+    ) async throws -> AutomationListResult? {
         let outcome = lock.withLock {
             recordedTargets.append(targetInstanceUuid)
+            recordedWaits.append(isUserWaiting)
             return listOutcomes.count > 1 ? listOutcomes.removeFirst() : listOutcomes[0]
         }
         await beforeAnswer?()

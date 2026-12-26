@@ -12,29 +12,28 @@ struct MissingConversationListNotice: View {
                 .fill(AntigravityTheme.statusError)
                 .frame(width: 7, height: 7)
                 .accessibilityHidden(true)
-            Text(lang.t("Couldn't load conversations", "会话列表加载失败"))
+            Text(PocketIonWords.couldnt(lang.t("load conversations", "加载对话"), lang))
                 .font(.footnote.weight(.medium))
                 .foregroundStyle(AntigravityTheme.textPrimary)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            if store.isReloadingSelectedConversationList {
-                ProgressView()
-                    .controlSize(.small)
+            let isWorking = store.isReloadingSelectedConversationList
+            Button {
+                Task { await store.reloadMissingConversationList() }
+            } label: {
+                // The word keeps its room under the ring, so the button keeps its size.
+                Text(PocketIonWords.retry(lang))
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(AntigravityTheme.accentPeriwinkle)
+                    .pocketIonRingInPlace(isLoading: isWorking, tint: AntigravityTheme.accentPeriwinkle)
                     .padding(.horizontal, PocketIonSpacing.s12)
-                    .accessibilityLabel(lang.t("Loading conversations", "正在加载会话"))
-            } else {
-                Button {
-                    Task { await store.reloadMissingConversationList() }
-                } label: {
-                    Text(lang.t("Retry", "重试"))
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                        .padding(.horizontal, PocketIonSpacing.s12)
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("btn-missing-conversation-list-retry")
+                    .frame(minHeight: PocketIonMetrics.minTouchTargetPt)
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .allowsHitTesting(!isWorking)
+            .accessibilityLabel(PocketIonWords.retry(lang))
+            .accessibilityValue(isWorking ? PocketIonWords.loading(lang.t("conversations", "对话"), lang) : "")
+            .accessibilityIdentifier("btn-missing-conversation-list-retry")
         }
         .padding(.leading, PocketIonSpacing.s14)
         .frame(minHeight: 44)

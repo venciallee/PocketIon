@@ -116,7 +116,7 @@ internal fun DrawerStatusSignals(
                     SidebarQuickStatusFilter.WAITING -> SignalDot(colors.slotAmber)
                     SidebarQuickStatusFilter.FAILED -> SignalDot(colors.slotCoral)
                     // Blue is for what opens something.
-                    SidebarQuickStatusFilter.RUNNING -> PocketIonBrandRingSpinner(size = UeSpec.Icon.INLINE.dp, animated = false)
+                    SidebarQuickStatusFilter.RUNNING -> PocketIonBrandRingSpinner(size = UeSpec.Ring.INLINE.dp, animated = false)
                     SidebarQuickStatusFilter.UNREAD_DONE -> SignalDot(colors.slotEmerald)
                 }
                 Text(

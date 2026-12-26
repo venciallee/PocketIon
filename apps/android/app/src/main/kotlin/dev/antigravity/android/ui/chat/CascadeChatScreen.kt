@@ -73,10 +73,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -145,7 +142,6 @@ import dev.antigravity.android.core.ui.components.AntigravityFloatingLoadingPill
 import dev.antigravity.android.core.ui.components.AntigravityPullToRefreshIndicator
 import dev.antigravity.android.core.ui.components.AntigravityScrollOcclusionMetrics
 import dev.antigravity.android.core.ui.components.AntigravityScrollToBottomOverlay
-import dev.antigravity.android.core.ui.components.AntigravitySurfaceCard
 import androidx.compose.runtime.CompositionLocalProvider
 import dev.antigravity.android.core.ui.components.AndroidInlineWebViewPool
 import dev.antigravity.android.core.ui.components.EmbedHost
@@ -168,6 +164,7 @@ import dev.antigravity.android.core.ui.components.spokenAs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.shared.model.NewPageMiddle
+import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.barTitle
 import dev.antigravity.shared.protocol.DesktopVersionCompatibilityEvaluator
 import dev.antigravity.android.BuildConfig
@@ -2097,11 +2094,7 @@ fun CascadeChatScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            CircularProgressIndicator(
-                                strokeWidth = 1.8.dp,
-                                color = colors.accentPeriwinkle,
-                                modifier = Modifier.size(14.dp),
-                            )
+                            PocketIonBrandRingSpinner(size = UeSpec.Ring.INLINE.dp)
                             Text(
                                 text = progressText,
                                 style = MaterialTheme.typography.bodySmall,
@@ -3390,7 +3383,13 @@ fun CascadeChatScreen(
             isAwaitingHistoricalPrefix = isAwaitingHistoricalPrefix,
             isSendingActiveMessage = activeCascadeId in chatState.inFlightSendCascadeIds,
         )
-        val isShowingHistoryLoadPill = floatingPillKind != AndroidChatFloatingPillKind.NONE
+        val chatLoadRetry = rememberChatLoadRetry(coordinator.chatState, activeCascadeId)
+        val chatLoadProblem = chatLoadRetry.retried ?: chatState.stepLoadErrorText
+            ?.takeIf { it.isNotBlank() }
+            ?.let { ChatLoadProblem(failure = chatState.stepLoadFailure, text = it) }
+        // While the card is tried again its button shows that, and nothing else does.
+        val isShowingHistoryLoadPill = floatingPillKind != AndroidChatFloatingPillKind.NONE &&
+            chatLoadRetry.retried == null
         val hasVisibleTimelineContent = displayItems.isNotEmpty()
         // Board 154 hysteresis: syncs shorter than `SHOW_DELAY_MS` remain silent when cached messages are already
         // visible; once shown, the pill dwells for `MIN_VISIBLE_MS` so it never flashes in and out.
@@ -3566,7 +3565,7 @@ fun CascadeChatScreen(
                 !isShowingHistoryLoadPill &&
                 !isOfflineReconnecting &&
                 activeFailedSend == null &&
-                chatState.stepLoadErrorText.isNullOrBlank() &&
+                chatLoadProblem == null &&
                 (activeSummary?.stepCount ?: 0) == 0 &&
                 (isBrandNewEmpty || !(connectionState.hasPairedBackend || connectionState.isConnected))
             val newPageMiddle = when {
@@ -3758,64 +3757,25 @@ fun CascadeChatScreen(
                         animated = !coordinator.isVerificationMode,
                     )
                 }
-            } else if (displayItems.isEmpty() && !chatState.stepLoadErrorText.isNullOrBlank() && !isShowingHistoryLoadPill) {
+            } else if (displayItems.isEmpty() && chatLoadProblem != null && !isShowingHistoryLoadPill) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .verticalScroll(rememberScrollState())
-                        .padding(20.dp)
+                        .padding(horizontal = style.spacing.screenHorizontal, vertical = style.spacing.s16)
                         .testTag("chat-step-load-error-card"),
                     contentAlignment = Alignment.TopCenter,
                 ) {
-                    AntigravitySurfaceCard(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 12.dp),
-                        contentPadding = PaddingValues(18.dp),
-                    ) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(8.dp)
-                                        .clip(CircleShape)
-                                        .background(colors.statusError),
-                                )
-                                Text(
-                                    text = tr("Could not load trajectory steps", "无法加载会话执行记录"),
-                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                    color = colors.inkReading,
-                                )
-                            }
-                            Text(
-                                text = chatState.stepLoadErrorText.orEmpty(),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.inkSecondary,
-                            )
-                            FilledTonalButton(
-                                onClick = {
-                                    coordinator.chatStore.clearStepLoadError()
-                                    onRetryLoadSteps()
-                                },
-                                colors = ButtonDefaults.filledTonalButtonColors(
-                                    containerColor = colors.accentPeriwinkle.copy(alpha = 0.16f),
-                                    contentColor = colors.accentPeriwinkle,
-                                ),
-                                modifier = Modifier.testTag("btn-chat-retry-steps"),
-                            ) {
-                                Text(
-                                    text = tr("Retry", "重试"),
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                )
-                            }
-                        }
-                    }
+                    ChatLoadFailedCard(
+                        problem = chatLoadProblem,
+                        computerName = effectiveHeaderHostLabel,
+                        isTryingAgain = chatLoadRetry.retried != null,
+                        onRetry = {
+                            chatLoadRetry.start(chatLoadProblem)
+                            coordinator.chatStore.clearStepLoadError()
+                            onRetryLoadSteps()
+                        },
+                    )
                 }
             } else if (!coordinator.isVerificationMode && displayItems.isEmpty()) {
                 if (isShowingHistoryLoadPill) {
@@ -3824,6 +3784,10 @@ fun CascadeChatScreen(
                     Box(modifier = Modifier.fillMaxSize())
                 } else {
                     val knownStepCount = activeSummary?.stepCount ?: 0
+                    val readStepsAgain: () -> Unit = {
+                        coordinator.chatStore.clearStepLoadError()
+                        onRetryLoadSteps()
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -3832,124 +3796,17 @@ fun CascadeChatScreen(
                         contentAlignment = Alignment.TopCenter,
                     ) {
                         if ((connectionState.hasPairedBackend || connectionState.isConnected) && !isBrandNewEmpty) {
-                            val rawStepCount = chatState.activeSteps.size
-                            AntigravitySurfaceCard(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 8.dp)
-                                    .testTag("chat-empty-history-card"),
-                                contentPadding = PaddingValues(18.dp),
-                            ) {
-                                Column(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    Text(
-                                        text = if (rawStepCount > 0) {
-                                            tr("No visible messages in this conversation", "该对话暂无可显示的消息")
-                                        } else {
-                                            tr("No conversation history loaded", "未加载到对话记录")
-                                        },
-                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                        color = colors.inkReading,
-                                    )
-                                    Text(
-                                        text = if (rawStepCount > 0) {
-                                            tr(
-                                                "$rawStepCount internal steps were synced from $effectiveHeaderHostLabel. Tap Reload to refresh.",
-                                                "已从 $effectiveHeaderHostLabel 同步 $rawStepCount 条内部步骤，可点击重新加载刷新。",
-                                            )
-                                        } else {
-                                            tr(
-                                                "$effectiveHeaderHostLabel returned no trajectory steps for this conversation yet. Tap Reload to try again.",
-                                                "$effectiveHeaderHostLabel 暂未返回此对话的执行轨迹，可点击重新加载重试。",
-                                            )
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = colors.inkSecondary,
-                                    )
-                                    FilledTonalButton(
-                                        onClick = {
-                                            coordinator.chatStore.clearStepLoadError()
-                                            onRetryLoadSteps()
-                                        },
-                                        colors = ButtonDefaults.filledTonalButtonColors(
-                                            containerColor = colors.accentPeriwinkle.copy(alpha = 0.16f),
-                                            contentColor = colors.accentPeriwinkle,
-                                        ),
-                                        modifier = Modifier.testTag("btn-chat-reload-empty"),
-                                    ) {
-                                        Text(
-                                            text = tr("Reload", "重新加载"),
-                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                        )
-                                    }
-                                }
-                            }
+                            ChatNothingToShowCard(
+                                hasSteps = chatState.activeSteps.isNotEmpty(),
+                                computerName = effectiveHeaderHostLabel,
+                                onRetry = readStepsAgain,
+                            )
                         } else if (knownStepCount > 0) {
-                            AntigravitySurfaceCard(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 12.dp)
-                                    .testTag("chat-unhydrated-history-card"),
-                                contentPadding = PaddingValues(18.dp),
-                            ) {
-                                Column(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Refresh,
-                                            contentDescription = null,
-                                            tint = colors.accentPeriwinkle,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                        Text(
-                                            text = tr("Conversation history not loaded", "未加载会话记录"),
-                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                            color = colors.inkReading,
-                                        )
-                                    }
-                                    Text(
-                                        text = tr(
-                                            "This conversation has $knownStepCount steps on $effectiveHeaderHostLabel. Tap below to sync them.",
-                                            "此会话在 $effectiveHeaderHostLabel 上包含 $knownStepCount 个步骤。点击下方重新同步。",
-                                        ),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = colors.inkSecondary,
-                                    )
-                                    FilledTonalButton(
-                                        onClick = {
-                                            coordinator.chatStore.clearStepLoadError()
-                                            onRetryLoadSteps()
-                                        },
-                                        colors = ButtonDefaults.filledTonalButtonColors(
-                                            containerColor = colors.accentPeriwinkle.copy(alpha = 0.16f),
-                                            contentColor = colors.accentPeriwinkle,
-                                        ),
-                                        modifier = Modifier.testTag("chat-btn-load-unhydrated-history"),
-                                    ) {
-                                        Row(
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Refresh,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(14.dp),
-                                            )
-                                            Text(
-                                                text = tr("Load History", "加载历史记录"),
-                                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                            )
-                                        }
-                                    }
-                                }
-                            }
+                            ChatHistoryNotLoadedCard(
+                                stepCount = knownStepCount,
+                                computerName = effectiveHeaderHostLabel,
+                                onLoad = readStepsAgain,
+                            )
                         }
                     }
                 }
@@ -6669,7 +6526,7 @@ fun CascadeChatScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        PocketIonBrandRingSpinner(size = 14.dp)
+                        PocketIonBrandRingSpinner(size = UeSpec.Ring.INLINE.dp)
                         Text(
                             text = tr("Checking affected files…", "正在检查受影响的文件…"),
                             style = style.typography.secondary,
@@ -7342,10 +7199,8 @@ internal fun OfflineReconnectingLiveLine(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             PocketIonBrandRingSpinner(
-                size = 13.dp,
-                strokeWidth = 1.8.dp,
+                size = UeSpec.Ring.INLINE.dp,
                 tint = colors.inkSecondary,
-                trackColor = colors.inkSecondary.copy(alpha = 0.16f),
                 animated = animated && !isNoInternet,
             )
             Text(

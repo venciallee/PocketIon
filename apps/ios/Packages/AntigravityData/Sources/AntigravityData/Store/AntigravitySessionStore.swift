@@ -267,6 +267,8 @@ public final class AntigravitySessionStore {
     public var loadingRepoBranchKeys: Set<String> = []
     public var refreshingRepoBranchKeys: Set<String> = []
     public var repoBranchErrorByKey: [String: String] = [:]
+    /// The keys of `repoBranchErrorByKey` whose computer answered with 401 or 403.
+    public internal(set) var repoBranchRefusedKeys: Set<String> = []
     public var homeBranchSelectionByProjectId: [String: HomeBranchSelection] = [:]
     @ObservationIgnored internal var pendingWorktreeBaseBranchByCascadeId: [String: String] = [:]
     @ObservationIgnored internal var inFlightRepoBranchTasks: [String: Task<RepoBranchesSnapshot?, Never>] = [:]
@@ -318,7 +320,12 @@ public final class AntigravitySessionStore {
     public internal(set) var unavailableAutomationHosts: [UnavailableAutomationHost] = []
     public internal(set) var isUnavailableAutomationsNoticeDismissed = false
     /// Stays set after the user dismisses the message, because the list is still not up to date.
-    internal var didLastAutomationsReadFail = false
+    public internal(set) var didLastAutomationsReadFail = false {
+        didSet { if !didLastAutomationsReadFail { wereAutomationsRefused = false } }
+    }
+    /// That read was answered with 401 or 403. Unlike `isAutomationsAuthExpired` it outlives a new connection, which
+    /// says nothing about this list. Kotlin has the same field.
+    public internal(set) var wereAutomationsRefused = false
     /// Changes with the set of hosts to read, so that an answer about the previous set is dropped.
     @ObservationIgnored internal var automationsReadGeneration = 0
     /// Hosts that failed to answer, as opposed to `offlineAutomationHostNames`.
@@ -874,6 +881,8 @@ public final class AntigravitySessionStore {
     /// Why the last load of the artifacts failed. Stays until the next one has ended, so that a sheet can say so
     /// while it tries again; `activeArtifacts` keeps what was there.
     public var artifactsLoadFailure: SheetListFailure? = nil
+    /// The computer has answered with the artifacts of this conversation, so that none of them means none.
+    public internal(set) var hasReadArtifacts: Bool = false
     @ObservationIgnored internal var lastLiveTurnDiffFetchedCascadeId: String = ""
     @ObservationIgnored internal var lastLiveTurnDiffFetchedAt: TimeInterval = 0
     @ObservationIgnored internal var cachedSynthesizedDiffsKey: (cascadeId: String, stepCount: Int, mergeRev: Int64) = ("", -1, -1)
@@ -938,6 +947,8 @@ public final class AntigravitySessionStore {
     @ObservationIgnored internal var startedPluginsPageReads = 0
     @ObservationIgnored internal var runningPluginsPageReads = 0
     public var customizationsErrorMessage: String? = nil
+    /// The last failed read of the plugins ended with 401 or 403.
+    public internal(set) var wereCustomizationsRefused = false
     public var customizationsHostName: String? = nil
     public var customizationsScopeKey: String? = nil
     public var customizationsPresentationScope: CustomizationsPresentationScope = .global
@@ -1362,7 +1373,12 @@ public final class AntigravitySessionStore {
     @ObservationIgnored public var isHistoryCircuitBreakerOpenForTesting: Bool? = nil
     /// Foreground lifecycle state used by the unified paging policy.
     @ObservationIgnored public var isAppInForegroundForPaging: Bool = true
-    public var stepLoadErrorText: String? = nil
+    public var stepLoadErrorText: String? = nil {
+        didSet { if stepLoadFailure != nil { stepLoadFailure = nil } }
+    }
+    /// Why the messages of the open conversation could not be read. Set after `stepLoadErrorText` and gone with it;
+    /// nil when that text is about something else, a failed send for example.
+    public internal(set) var stepLoadFailure: SheetListFailure? = nil
     public internal(set) var stepReadTimeoutSince: Date?
     public internal(set) var stepReadTimeoutCascadeId: String?
     public var lastFailedSendByCascadeId: [String: FailedSendSnapshot] = [:]

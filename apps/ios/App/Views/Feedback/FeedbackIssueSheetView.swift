@@ -563,8 +563,7 @@ public struct FeedbackIssueSheetView: View {
 
                     // Live polling countdown
                     HStack(spacing: PocketIonSpacing.s8) {
-                        ProgressView()
-                            .controlSize(.small)
+                        PocketIonRingSpinner(size: PocketIonSpec.Ring.inline)
                         Text(language.t(
                             "Waiting for approval · \(formatCountdown(remainingSeconds))",
                             "等待授权确认 · \(formatCountdown(remainingSeconds))"
@@ -588,7 +587,7 @@ public struct FeedbackIssueSheetView: View {
                     }
                 } else {
                     HStack(spacing: PocketIonSpacing.s10) {
-                        ProgressView()
+                        PocketIonRingSpinner()
                         Text(language.t("Requesting one-time code from GitHub…", "正在向 GitHub 获取一次性验证码…"))
                             .pocketIonFont(.footnote, maxPointSize: 15)
                             .foregroundStyle(AntigravityTheme.inkSecondary)

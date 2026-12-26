@@ -4,6 +4,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.withInfiniteAnimationFrameMillis
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -26,14 +28,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.LongState
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
@@ -46,99 +48,85 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
+import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
-import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
-import kotlinx.coroutines.delay
+import dev.antigravity.shared.model.UeSpec
+import dev.antigravity.shared.model.UeWords
 import kotlin.math.PI
 import kotlin.math.sin
 import kotlin.math.tan
 
+/** The line of a ring is never thinner than this, however small the ring is. */
+private val RING_MIN_STROKE: Dp = 1.4.dp
+
+/** The arc of a ring that stands still, and under Reduce Motion the one that goes round. */
+private const val RING_STILL_SWEEP: Float = 144f
+
+/** What is left of the ring under its arc, as a part of the arc's own colour (Board 154). */
+private const val RING_TRACK_SHARE: Float = 0.16f
+
 /**
- * Unified PocketIon v2 Brand Ring Spinner (Board 002 & Board 154):
- * - Rotating open ring (`1000ms` linear) with breathing arc length (`5/60 → 24/60 → 5/60` over `1400ms`)
- * - Built-in anti-flash guard when [respectShowDelay] is true: waits [AntigravityMotion.Loading.SHOW_DELAY_MS]
- *   before fading in (`150ms`), and holds visible for at least [AntigravityMotion.Loading.MIN_VISIBLE_MS]
- * - Under `LocalReducedMotion`, stops rotating and gently pulses opacity.
+ * The one ring of the app (Boards 002 and 154): something works, and nobody knows how long it takes.
+ *
+ * - It goes round once in [UeSpec.Motion.Ring.TURN], and its arc grows and shrinks while it does. Under Reduce
+ *   Motion it goes on turning, because that is what says that something works; only the arc keeps its length.
+ * - [size] is `UeSpec.Ring.INLINE` in a line of text, `ROW` in a button, in a row and at the end of a list, and
+ *   `ALONE` alone on a page or in a box. The line gets thicker with it.
+ * - The angle is read while drawing, so a ring never recomposes anything.
+ *
+ * @param label what TalkBack reads: `UeWords.loading(what, language)` for a ring that stands alone. null where the
+ *   words beside the ring say it already
+ * @param respectShowDelay waits 300 ms before it shows, and then stays for at least 500 ms
+ * @param animated false draws a ring that stands still, for pictures and for verification pages
  */
 @Composable
 fun PocketIonBrandRingSpinner(
     modifier: Modifier = Modifier,
     isLoading: Boolean = true,
-    size: Dp = LocalPocketIonStyle.current.metrics.progressRingInlineSize,
-    strokeWidth: Dp = LocalPocketIonStyle.current.metrics.progressRingStrokeWidth,
+    size: Dp = UeSpec.Ring.ROW.dp,
     tint: Color = LocalPocketIonStyle.current.colors.brandRingStroke,
-    trackColor: Color = LocalPocketIonStyle.current.colors.brandRingTrack,
+    trackColor: Color = tint.copy(alpha = tint.alpha * RING_TRACK_SHARE),
+    label: String? = null,
     respectShowDelay: Boolean = false,
     animated: Boolean = true,
 ) {
-    val style = LocalPocketIonStyle.current
-    val reducedMotion = style.reducedMotion
-
-    val isShown = rememberRingShown(isLoading, respectShowDelay)
-
-    val visibilityAlpha by animateFloatAsState(
+    val metrics = LocalPocketIonStyle.current.metrics
+    val isShown = if (respectShowDelay) rememberPocketIonLoadingState(isLoading).isShowing else isLoading
+    val visibility = animateFloatAsState(
         targetValue = if (isShown) 1f else 0f,
         animationSpec = tween(
-            durationMillis = if (reducedMotion) 0 else AntigravityMotion.Loading.SHOW_FADE_IN_MS,
+            durationMillis = AntigravityMotion.Loading.SHOW_FADE_IN_MS,
             easing = AntigravityMotion.EaseOutEasing,
         ),
-        label = "brandRingVisibilityAlpha",
+        label = "brandRingVisibility",
     )
+    val isGone by remember(visibility) { derivedStateOf { visibility.value <= 0.01f } }
+    if (!isShown && isGone) return
 
-    if (!isShown && visibilityAlpha <= 0.01f) return
-
-    val allowMotion = animated && !reducedMotion
-    val startAngle: Float
-    val sweepAngle: Float
-    val pulseAlpha: Float
-
-    if (allowMotion) {
-        val transition = rememberInfiniteTransition(label = "pocketIonBrandRing")
-        val angle by transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 360f,
-            animationSpec = AntigravityMotion.Loading.ringRotateSpec(),
-            label = "pocketIonBrandRingRotate",
-        )
-        val arcFraction by transition.animateFloat(
-            initialValue = AntigravityMotion.Loading.RING_ARC_MIN_FRACTION,
-            targetValue = AntigravityMotion.Loading.RING_ARC_MAX_FRACTION,
-            animationSpec = AntigravityMotion.Loading.ringArcBreatheSpec(),
-            label = "pocketIonBrandRingArc",
-        )
-        startAngle = angle - 90f
-        sweepAngle = (arcFraction * 360f).coerceIn(30f, 220f)
-        pulseAlpha = 1f
-    } else if (animated && reducedMotion) {
-        val transition = rememberInfiniteTransition(label = "pocketIonBrandRingReduced")
-        val pulse by transition.animateFloat(
-            initialValue = AntigravityMotion.Loading.SEGMENT_PULSE_MIN_ALPHA,
-            targetValue = AntigravityMotion.Loading.SEGMENT_PULSE_MAX_ALPHA,
-            animationSpec = AntigravityMotion.Loading.activeSegmentPulseSpec(),
-            label = "pocketIonBrandRingPulse",
-        )
-        startAngle = -90f
-        sweepAngle = 144f
-        pulseAlpha = pulse
-    } else {
-        startAngle = -90f
-        sweepAngle = 144f
-        pulseAlpha = 1f
-    }
+    val isReduced = LocalPocketIonStyle.current.reducedMotion
+    val turningMs = rememberTurningMs(isTurning = animated)
+    val strokeWidth = maxOf(
+        size * (metrics.progressRingStrokeWidth / metrics.progressRingInlineSize),
+        RING_MIN_STROKE,
+    )
 
     Canvas(
         modifier = modifier
+            .then(if (label != null) Modifier.semantics { contentDescription = label } else Modifier)
             .size(size)
-            .graphicsLayer { alpha = visibilityAlpha },
+            .graphicsLayer { alpha = visibility.value },
     ) {
+        val timeMs = turningMs.longValue
         val strokePx = strokeWidth.toPx()
         val inset = strokePx / 2f
         drawCircle(
@@ -147,9 +135,9 @@ fun PocketIonBrandRingSpinner(
             style = Stroke(width = strokePx),
         )
         drawArc(
-            color = tint.copy(alpha = tint.alpha * pulseAlpha),
-            startAngle = startAngle,
-            sweepAngle = sweepAngle,
+            color = tint,
+            startAngle = ringAngle(timeMs) - 90f,
+            sweepAngle = if (animated && !isReduced) ringSweep(timeMs) else RING_STILL_SWEEP,
             useCenter = false,
             topLeft = Offset(inset, inset),
             size = Size(this.size.width - strokePx, this.size.height - strokePx),
@@ -158,33 +146,35 @@ fun PocketIonBrandRingSpinner(
     }
 }
 
-/** Whether a ring shows: nothing in the first 300 ms, and once it is there it stays for at least 500 ms (Board 154). */
+/**
+ * The time of the frame, for as long as something turns.
+ *
+ * Not an `InfiniteTransition`: that one stops when animations are off in the system's settings, and this ring has to
+ * go on. Tests that let the clock run by itself stop it all the same, so they still come to rest.
+ */
 @Composable
-internal fun rememberRingShown(isLoading: Boolean, respectShowDelay: Boolean = true): Boolean {
-    var isShown by remember { mutableStateOf(isLoading && !respectShowDelay) }
-    var shownSinceMs by remember { mutableLongStateOf(0L) }
-
-    LaunchedEffect(isLoading, respectShowDelay) {
-        if (!respectShowDelay) {
-            isShown = isLoading
-            return@LaunchedEffect
-        }
-        if (isLoading) {
-            if (!isShown) {
-                delay(AntigravityMotion.Loading.SHOW_DELAY_MS.toLong())
-                shownSinceMs = System.currentTimeMillis()
-                isShown = true
-            }
-        } else if (isShown) {
-            val elapsed = System.currentTimeMillis() - shownSinceMs
-            val remaining = AntigravityMotion.Loading.MIN_VISIBLE_MS.toLong() - elapsed
-            if (remaining > 0L) {
-                delay(remaining)
-            }
-            isShown = false
+private fun rememberTurningMs(isTurning: Boolean): LongState {
+    val timeMs = remember { mutableLongStateOf(0L) }
+    LaunchedEffect(isTurning) {
+        while (isTurning) {
+            withInfiniteAnimationFrameMillis { timeMs.longValue = it }
         }
     }
-    return isShown
+    return timeMs
+}
+
+/** Where the arc starts, in degrees from the top. */
+private fun ringAngle(timeMs: Long): Float =
+    (timeMs % UeSpec.Motion.Ring.TURN) * 360f / UeSpec.Motion.Ring.TURN
+
+/** How long the arc is, in degrees: it grows for one breath and shrinks for the next. */
+private fun ringSweep(timeMs: Long): Float {
+    val breath = AntigravityMotion.Loading.RING_BREATHE_MS
+    val inTwo = (timeMs % (2L * breath)).toFloat() / breath
+    val share = AntigravityMotion.RingBreatheEasing.transform(if (inTwo <= 1f) inTwo else 2f - inTwo)
+    val shortest = AntigravityMotion.Loading.RING_ARC_MIN_FRACTION
+    val longest = AntigravityMotion.Loading.RING_ARC_MAX_FRACTION
+    return (shortest + (longest - shortest) * share) * 360f
 }
 
 /**
@@ -230,167 +220,217 @@ fun PocketIonDoneCheckMorph(
     }
 }
 
-/**
- * Board 154 Skeleton shimmer modifier: sweeps a `+6%` highlight band left → right at `24°` over
- * `1200ms` linear; falls back to a static `+4%` tint when `LocalReducedMotion` is enabled.
- */
-fun Modifier.pocketIonShimmer(
-    enabled: Boolean = true,
-): Modifier = composed {
-    if (!enabled) return@composed this
-    val style = LocalPocketIonStyle.current
-    val isDark = style.colors.isDark
-    val reducedMotion = style.reducedMotion
-    val highlightBase = if (isDark) Color.White else style.colors.inkReading
+private val SHIMMER_BAND_SLOPE: Float =
+    tan(AntigravityMotion.Loading.SHIMMER_BAND_ANGLE_DEGREES * PI / 180.0).toFloat()
 
-    if (reducedMotion) {
-        this.drawWithContent {
-            drawContent()
-            drawRect(color = highlightBase.copy(alpha = AntigravityMotion.Loading.SHIMMER_REDUCED_STATIC_ALPHA))
-        }
-    } else {
-        val transition = rememberInfiniteTransition(label = "pocketIonSkeletonShimmer")
-        val progress by transition.animateFloat(
-            initialValue = -0.5f,
-            targetValue = 1.5f,
-            animationSpec = AntigravityMotion.Loading.shimmerSpec(),
-            label = "pocketIonSkeletonShimmerProgress",
-        )
-        val tanAngle = remember { tan(AntigravityMotion.Loading.SHIMMER_BAND_ANGLE_DEGREES * PI / 180.0).toFloat() }
-        val peakAlpha = AntigravityMotion.Loading.SHIMMER_HIGHLIGHT_ALPHA
+/** How far the light over grey bars is. null: they stand still, as they do under Reduce Motion. */
+@Composable
+private fun rememberShimmer(enabled: Boolean): State<Float>? {
+    if (!enabled || LocalPocketIonStyle.current.reducedMotion) return null
+    return rememberInfiniteTransition(label = "pocketIonShimmer").animateFloat(
+        initialValue = -0.5f,
+        targetValue = 1.5f,
+        animationSpec = AntigravityMotion.Loading.shimmerSpec(),
+        label = "pocketIonShimmerProgress",
+    )
+}
 
-        this.drawWithContent {
-            drawContent()
-            val bandWidth = (size.width * 0.45f).coerceAtLeast(48f)
-            val centerX = progress * size.width
-            val yOffset = bandWidth * tanAngle
-            val brush = Brush.linearGradient(
+/** A band of light that goes over what is drawn, from left to right (Board 154). */
+private fun Modifier.shimmer(progress: State<Float>?, light: Color): Modifier {
+    if (progress == null) return this
+    return drawWithContent {
+        drawContent()
+        val bandWidth = (size.width * 0.45f).coerceAtLeast(48f)
+        val centerX = progress.value * size.width
+        drawRect(
+            brush = Brush.linearGradient(
                 colors = listOf(
                     Color.Transparent,
-                    highlightBase.copy(alpha = peakAlpha),
+                    light.copy(alpha = AntigravityMotion.Loading.SHIMMER_HIGHLIGHT_ALPHA),
                     Color.Transparent,
                 ),
                 start = Offset(centerX - bandWidth / 2f, 0f),
-                end = Offset(centerX + bandWidth / 2f, yOffset),
+                end = Offset(centerX + bandWidth / 2f, bandWidth * SHIMMER_BAND_SLOPE),
+            ),
+        )
+    }
+}
+
+/** One grey shape in the place of something that is still on its way (Boards 116 and 154). */
+@Composable
+fun PocketIonSkeletonBox(
+    modifier: Modifier = Modifier,
+    cornerRadius: Dp = LocalPocketIonStyle.current.radii.sm8,
+    animated: Boolean = true,
+) {
+    SkeletonShape(modifier = modifier, cornerRadius = cornerRadius, shimmer = rememberShimmer(animated))
+}
+
+@Composable
+private fun SkeletonShape(modifier: Modifier, cornerRadius: Dp, shimmer: State<Float>?) {
+    val colors = LocalPocketIonStyle.current.colors
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(cornerRadius))
+            .background(
+                colors.inkReading.copy(alpha = if (colors.isDark) UeSpec.Bars.DARK else UeSpec.Bars.LIGHT),
             )
-            drawRect(brush = brush)
+            .shimmer(progress = shimmer, light = if (colors.isDark) Color.White else colors.inkReading),
+    )
+}
+
+/** One grey bar in the place of a line of text: [height] high, [share] of the room wide, round at both ends. */
+@Composable
+fun PocketIonSkeletonBar(
+    share: Float,
+    modifier: Modifier = Modifier,
+    height: Dp = UeSpec.Bars.TITLE.dp,
+    animated: Boolean = true,
+) {
+    PocketIonSkeletonBox(
+        modifier = modifier.fillMaxWidth(share).height(height),
+        cornerRadius = height / 2,
+        animated = animated,
+    )
+}
+
+/**
+ * Grey bars in the place of a list that is still on its way (Boards 116 and 154). Each row is as high as the one it
+ * stands for, also with large text, and the rows sit where the real ones will: with [inBox] in the same segmented
+ * card, without it on the bare ground.
+ *
+ * TalkBack reads the block as one thing: "Loading artifacts".
+ *
+ * @param label what is loading, in the app's language: `tr("artifacts", "产物")`
+ * @param lines 1 or 2: how many lines a real row has
+ * @param hasLead a real row has an icon or a picture at its left
+ */
+@Composable
+fun PocketIonSkeletonListCard(
+    label: String,
+    lines: Int,
+    hasLead: Boolean,
+    modifier: Modifier = Modifier,
+    inBox: Boolean = true,
+    rowCount: Int = UeSpec.Limit.SKELETON_ROWS,
+    animated: Boolean = true,
+) {
+    val style = LocalPocketIonStyle.current
+    val spokenLabel = UeWords.loading(label, LocalAppLanguage.current)
+    val shimmer = rememberShimmer(animated)
+    val boxColor = if (LocalIsOnSheet.current) style.colors.surfacePopover else style.colors.surfaceElevated
+
+    PocketIonSegmentedGroup(
+        modifier = modifier
+            .testTag("loading-bars")
+            .clearAndSetSemantics { contentDescription = spokenLabel },
+    ) {
+        repeat(rowCount) { index ->
+            val inBoxModifier = if (inBox) {
+                Modifier
+                    .clip(pocketIonSegmentedShape(PocketIonSegmentedPosition.forIndex(index, rowCount)))
+                    .background(boxColor)
+            } else {
+                Modifier
+            }
+            SkeletonListRow(
+                index = index,
+                lines = lines,
+                hasLead = hasLead,
+                shimmer = shimmer,
+                modifier = inBoxModifier,
+            )
         }
     }
 }
 
 /**
- * Single shimmering skeleton placeholder block (Board 154 & Board 116).
+ * One grey row while a list loads, exactly as high as the [PocketIonListRow] that takes its place: 72, or 56 with one
+ * line, and higher with large text. It draws no box of its own and says nothing: whoever holds the rows does.
+ *
+ * @param index which row it is, so that not all bars are equally long.
  */
 @Composable
-fun PocketIonSkeletonBox(
+fun PocketIonSkeletonRow(
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = LocalPocketIonStyle.current.radii.sm8,
-    baseColor: Color = LocalPocketIonStyle.current.colors.surfaceWell,
+    showsIcon: Boolean = true,
+    showsSecondLine: Boolean = true,
+    index: Int = 0,
     animated: Boolean = true,
 ) {
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(cornerRadius))
-            .background(baseColor)
-            .pocketIonShimmer(enabled = animated),
+    SkeletonListRow(
+        index = index,
+        lines = if (showsSecondLine) 2 else 1,
+        hasLead = showsIcon,
+        shimmer = rememberShimmer(animated),
+        modifier = modifier,
     )
 }
 
-/**
- * Reusable shimmering list skeleton card (Board 116 LOADING card & Board 154 List skeleton).
- */
+/** As high as a real row: from the tokens, or from its text once that is larger than they allow for. */
 @Composable
-fun PocketIonSkeletonListCard(
-    modifier: Modifier = Modifier,
-    headerLabel: String? = null,
-    rowCount: Int = 3,
-    animated: Boolean = true,
+private fun skeletonRowHeight(lines: Int): Dp {
+    val style = LocalPocketIonStyle.current
+    val spacing = style.spacing
+    return with(LocalDensity.current) {
+        val title = style.typography.rowTitle.lineHeight.toDp()
+        if (lines > 1) {
+            val subtitle = style.typography.rowSubtitle.lineHeight.toDp()
+            maxOf(spacing.androidRowTwoLineHeight, title + subtitle + spacing.s12 * 2)
+        } else {
+            maxOf(spacing.androidRowSingleLineHeight, title + spacing.s8 * 2)
+        }
+    }
+}
+
+@Composable
+private fun SkeletonListRow(
+    index: Int,
+    lines: Int,
+    hasLead: Boolean,
+    shimmer: State<Float>?,
+    modifier: Modifier,
 ) {
     val style = LocalPocketIonStyle.current
-    val colors = style.colors
     val spacing = style.spacing
-
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(style.radii.card),
-        color = colors.surfaceElevated,
-        border = BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
+    val bars = UeSpec.Bars
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = skeletonRowHeight(lines))
+            .padding(start = spacing.androidRowLeadingInset, end = spacing.androidRowTrailingInset),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(spacing.androidRowLeadToTextGap),
     ) {
+        if (hasLead) {
+            SkeletonShape(
+                modifier = Modifier.size(spacing.androidRowLeadSlotWidth),
+                cornerRadius = style.radii.androidIconBox,
+                shimmer = shimmer,
+            )
+        }
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = spacing.s10),
-            verticalArrangement = Arrangement.spacedBy(spacing.s4),
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(bars.GAP.dp),
         ) {
-            if (!headerLabel.isNullOrBlank()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = spacing.s14, vertical = spacing.s4),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(spacing.s8),
-                ) {
-                    PocketIonBrandRingSpinner(
-                        size = style.iconSizes.inline,
-                        animated = animated,
-                    )
-                    Text(
-                        text = headerLabel,
-                        style = style.typography.secondary,
-                        color = colors.inkSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+            val titleShare = if (lines > 1) {
+                bars.titleWidths[index % bars.titleWidths.size]
+            } else {
+                bars.oneWidths[index % bars.oneWidths.size]
             }
-
-            for (index in 0 until rowCount.coerceAtLeast(1)) {
-                val primaryFraction = when (index % 3) {
-                    0 -> 0.70f
-                    1 -> 0.55f
-                    else -> 0.64f
-                }
-                val secondaryFraction = when (index % 3) {
-                    0 -> 0.45f
-                    1 -> 0.30f
-                    else -> 0.38f
-                }
-                Row(
+            SkeletonShape(
+                modifier = Modifier.fillMaxWidth(titleShare).height(bars.TITLE.dp),
+                cornerRadius = bars.TITLE.dp / 2,
+                shimmer = shimmer,
+            )
+            if (lines > 1) {
+                SkeletonShape(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(spacing.streamCardMinHeight)
-                        .padding(horizontal = spacing.s14),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(spacing.s12),
-                ) {
-                    PocketIonSkeletonBox(
-                        modifier = Modifier.size(
-                            width = style.metrics.iconBadgeWidth,
-                            height = style.metrics.iconBadgeHeight,
-                        ),
-                        cornerRadius = style.radii.iconCapsule,
-                        animated = animated,
-                    )
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(spacing.s6),
-                    ) {
-                        PocketIonSkeletonBox(
-                            modifier = Modifier
-                                .fillMaxWidth(primaryFraction)
-                                .height(spacing.s10),
-                            cornerRadius = style.radii.xs4,
-                            animated = animated,
-                        )
-                        PocketIonSkeletonBox(
-                            modifier = Modifier
-                                .fillMaxWidth(secondaryFraction)
-                                .height(spacing.s8),
-                            cornerRadius = style.radii.xs4,
-                            animated = animated,
-                        )
-                    }
-                }
+                        .fillMaxWidth(bars.lineWidths[index % bars.lineWidths.size])
+                        .height(bars.LINE.dp),
+                    cornerRadius = bars.LINE.dp / 2,
+                    shimmer = shimmer,
+                )
             }
         }
     }
@@ -616,7 +656,7 @@ fun PocketIonStatusBanner(
                 PocketIonBannerTone.SYNCING,
                 PocketIonBannerTone.OFFLINE -> {
                     PocketIonBrandRingSpinner(
-                        size = style.metrics.progressRingInlineSize,
+                        size = UeSpec.Ring.INLINE.dp,
                         animated = animated,
                     )
                 }
@@ -691,149 +731,6 @@ fun PocketIonStatusBanner(
                         size = PocketIonButtonSize.SMALL_40,
                     )
                 }
-            }
-        }
-    }
-}
-
-/**
- * Centered full-width Empty / Auth-Rejected (401/403) / Error State Card (Board 116):
- * - Solid elevated card (`radii.card` corners, `1dp` hairline rim)
- * - Centered `40×40dp r12` tinted [PocketIonLeadingIconBox], if there is an [icon]
- * - Centered semibold title + secondary description + optional monochrome primary CTA pill.
- *
- * [isPlain] is how a sheet shows it (`v2-ds-sheets`): the same words and button, straight on the sheet, without card and icon.
- */
-@Composable
-fun PocketIonStateCard(
-    title: String,
-    icon: ImageVector? = null,
-    modifier: Modifier = Modifier,
-    subtitle: String? = null,
-    iconSlot: PocketIonAccentSlot = PocketIonAccentSlot.NEUTRAL,
-    actionText: String? = null,
-    actionIcon: ImageVector? = null,
-    onActionClick: (() -> Unit)? = null,
-    isPlain: Boolean = false,
-    actionTestTag: String? = null,
-) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val spacing = style.spacing
-    val actionModifier = if (actionTestTag != null) Modifier.testTag(actionTestTag) else Modifier
-
-    if (isPlain) {
-        PlainStateMessage(title, modifier, subtitle, actionText, actionModifier, onActionClick)
-        return
-    }
-
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(style.radii.card),
-        color = colors.surfaceElevated,
-        border = BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = spacing.s16, vertical = spacing.s20),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(spacing.s8),
-        ) {
-            if (icon != null) {
-                PocketIonLeadingIconBox(
-                    icon = icon,
-                    slot = iconSlot,
-                )
-            }
-            Text(
-                text = title,
-                style = style.typography.bodyEmphasis,
-                color = colors.inkReading,
-                textAlign = TextAlign.Center,
-            )
-            if (!subtitle.isNullOrBlank()) {
-                Text(
-                    text = subtitle,
-                    style = style.typography.secondary,
-                    color = colors.inkSecondary,
-                    textAlign = TextAlign.Center,
-                )
-            }
-            if (!actionText.isNullOrBlank() && onActionClick != null) {
-                PocketIonPrimaryButton(
-                    text = actionText,
-                    onClick = onActionClick,
-                    size = PocketIonButtonSize.SMALL_40,
-                    leadingIcon = actionIcon,
-                    modifier = Modifier.padding(top = spacing.s4).then(actionModifier),
-                )
-            }
-        }
-    }
-}
-
-private const val BONE_DARK = 0.10f
-private const val BONE_LIGHT = 0.08f
-
-/** The grey of a bar that stands for text, seen on a row and on the sheet itself. */
-@Composable
-internal fun boneColor(): Color {
-    val colors = LocalPocketIonStyle.current.colors
-    return colors.inkReading.copy(alpha = if (colors.isDark) BONE_DARK else BONE_LIGHT)
-}
-
-private data class BoneRow(val title: Float, val second: Float)
-
-private val TwoLineBones = listOf(BoneRow(0.62f, 0.38f), BoneRow(0.48f, 0.52f), BoneRow(0.70f, 0.30f))
-private val OneLineBones = listOf(0.24f, 0.46f, 0.58f, 0.40f, 0.66f)
-
-/**
- * One grey row while a list loads, exactly as high as the [PocketIonListRow] that takes its place: 72, or 56 with one line.
- * It draws no box of its own.
- *
- * @param index which row it is, so that not all bars are equally long.
- */
-@Composable
-fun PocketIonSkeletonRow(
-    modifier: Modifier = Modifier,
-    showsIcon: Boolean = true,
-    showsSecondLine: Boolean = true,
-    index: Int = 0,
-) {
-    val style = LocalPocketIonStyle.current
-    val spacing = style.spacing
-    val bone = boneColor()
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(if (showsSecondLine) spacing.androidRowTwoLineHeight else spacing.androidRowSingleLineHeight)
-            .padding(horizontal = spacing.androidRowLeadingInset),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(spacing.androidRowLeadToTextGap),
-    ) {
-        if (showsIcon) {
-            PocketIonSkeletonBox(
-                modifier = Modifier.size(style.metrics.androidIconBoxSize),
-                cornerRadius = style.radii.androidIconBox,
-                baseColor = bone,
-            )
-        }
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(spacing.s10)) {
-            val widths = TwoLineBones[index % TwoLineBones.size]
-            PocketIonSkeletonBox(
-                modifier = Modifier
-                    .fillMaxWidth(if (showsSecondLine) widths.title else OneLineBones[index % OneLineBones.size])
-                    .height(spacing.s12),
-                cornerRadius = spacing.s12 / 2,
-                baseColor = bone,
-            )
-            if (showsSecondLine) {
-                PocketIonSkeletonBox(
-                    modifier = Modifier.fillMaxWidth(widths.second).height(spacing.s10),
-                    cornerRadius = spacing.s10 / 2,
-                    baseColor = bone,
-                )
             }
         }
     }

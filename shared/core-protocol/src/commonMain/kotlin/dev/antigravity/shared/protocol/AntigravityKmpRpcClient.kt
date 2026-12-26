@@ -22768,6 +22768,7 @@ public class AntigravityKmpRpcClient(
     private suspend fun fetchDesktopRemoteTriggers(
         projectNameById: Map<String, String>,
         cloudProjectsById: Map<String, ProjectWorkspace>,
+        isUserWaiting: Boolean,
     ): CloudTriggerRead {
         if (!canQueryDesktopForRemoteTriggers()) {
             return CloudTriggerRead.NotOffered
@@ -22789,6 +22790,8 @@ public class AntigravityKmpRpcClient(
                     },
                     allowCrossHostFailover = true,
                     perCallTimeoutMs = 8_000L,
+                    bypassMetadataShedding = isUserWaiting,
+                    requestPriority = if (isUserWaiting) SchedulerPriority.P2_ESSENTIAL_SYNC else null,
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -22835,13 +22838,14 @@ public class AntigravityKmpRpcClient(
         projectNameById: Map<String, String>,
         cloudProjectsById: Map<String, ProjectWorkspace>,
         canQueryDesktop: Boolean,
+        isUserWaiting: Boolean,
     ): CloudTriggerRead {
         val direct = fetchDirectCloudTriggers(projectNameById, cloudProjectsById)
         if (direct.items.isNotEmpty() || !canQueryDesktop) return direct
         val latestProjectNames = stateMutex.withLock {
             cachedCloudProjectsById.mapValues { it.value.name } + cachedLocalProjectNameById
         }
-        val desktop = fetchDesktopRemoteTriggers(latestProjectNames, cloudProjectsById)
+        val desktop = fetchDesktopRemoteTriggers(latestProjectNames, cloudProjectsById, isUserWaiting)
         // One complete answer is enough to know the list.
         return desktop.copy(
             isUnavailable = (direct.isUnavailable || desktop.isUnavailable) && !direct.isComplete && !desktop.isComplete,
@@ -23294,11 +23298,16 @@ public class AntigravityKmpRpcClient(
         targetInstanceUuid: String? = null,
     ): List<AutomationItem> = loadAutomations(includeAllOnlineLocalHosts, targetInstanceUuid).items
 
-    /** Like [listAutomations], but also names the hosts whose automations could not be read. */
+    /**
+     * Like [listAutomations], but also names the hosts whose automations could not be read.
+     *
+     * @param isUserWaiting asks also while a host recovers. A quiet read is left out then, and Retry would do nothing
+     */
     @Throws(Throwable::class)
     public suspend fun loadAutomations(
         includeAllOnlineLocalHosts: Boolean = false,
         targetInstanceUuid: String? = null,
+        isUserWaiting: Boolean = false,
     ): AutomationListResult {
         val (cloudProjectsSnapshot, cachedLocalNames) = stateMutex.withLock {
             cachedCloudProjectsById.toMap() to cachedLocalProjectNameById.toMap()
@@ -23370,6 +23379,7 @@ public class AntigravityKmpRpcClient(
                     instanceUuidOverride = targetUuid,
                     allowCrossHostFailover = false,
                     perCallTimeoutMs = 8_000L,
+                    bypassMetadataShedding = isUserWaiting,
                     // Every host's list goes ahead of the per-automation run history of the first host.
                     requestPriority = SchedulerPriority.P2_ESSENTIAL_SYNC,
                 )
@@ -23524,7 +23534,9 @@ public class AntigravityKmpRpcClient(
         val isMultiHostFanOut = localTargetUuids.size > 1
         val canQueryDesktopRemote = localTargetUuids.isNotEmpty() || canQueryDesktopForRemoteTriggers()
         val (cloudRead, localOutcomes) = coroutineScope {
-            val cloudDeferred = async { readCloudTriggers(projectNames, cloudProjectsSnapshot, canQueryDesktopRemote) }
+            val cloudDeferred = async {
+                readCloudTriggers(projectNames, cloudProjectsSnapshot, canQueryDesktopRemote, isUserWaiting)
+            }
             val hostPermits = Semaphore(MAX_CONCURRENT_AUTOMATION_HOSTS)
             val localDeferreds = localTargetUuids.map { targetUuid ->
                 async {

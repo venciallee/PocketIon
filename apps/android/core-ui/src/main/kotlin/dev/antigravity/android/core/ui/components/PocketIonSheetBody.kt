@@ -57,6 +57,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
+import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.core.ui.theme.wholeLines
 import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeWords
@@ -191,10 +192,9 @@ private fun SheetLastRowView(row: SheetLastRow, tags: SheetTags) {
             is SheetLastRow.Loading -> {
                 val spoken = UeWords.loading("", LocalAppLanguage.current).trim()
                 PocketIonBrandRingSpinner(
-                    size = style.spacing.s16,
-                    strokeWidth = style.spacing.s2,
+                    size = UeSpec.Ring.ROW.dp,
                     tint = style.colors.inkSecondary,
-                    modifier = Modifier.semantics { contentDescription = spoken },
+                    label = spoken,
                 )
             }
             is SheetLastRow.Note -> LastRowWords(row.text, TextAlign.Center)
@@ -251,7 +251,6 @@ private fun SheetSkeletonRows(skeleton: SheetSkeleton, what: String, tags: Sheet
                     PocketIonSkeletonBox(
                         modifier = Modifier.size(width = style.metrics.filterPillHeight * 2, height = style.metrics.filterPillHeight),
                         cornerRadius = style.radii.chip,
-                        baseColor = boneColor(),
                     )
                 }
             }
@@ -269,7 +268,6 @@ private fun SheetSkeletonRows(skeleton: SheetSkeleton, what: String, tags: Sheet
                 PocketIonSkeletonBox(
                     modifier = Modifier.size(width = PocketIonPopupSpec.greyTitle, height = spacing.s12),
                     cornerRadius = spacing.s10 / 2,
-                    baseColor = boneColor(),
                 )
             }
         }
@@ -314,7 +312,7 @@ private fun SheetMessage(
         PocketIonStateCard(
             title = title,
             subtitle = message,
-            isPlain = true,
+            place = PocketIonStateCardPlace.SHEET,
             actionText = if (onRetry != null) UeWords.retry(LocalAppLanguage.current) else null,
             onActionClick = onRetry,
             actionTestTag = tags.retry,
@@ -361,6 +359,7 @@ internal fun SheetPinned(place: SheetPlace, tag: String, content: @Composable ()
 private const val SKELETON_TABS = 3
 private val NoGap = 0.dp
 
+/** [PocketIonStateCard] in a sheet: straight on it, without card and icon. */
 @Composable
 internal fun PlainStateMessage(
     title: String,
@@ -369,6 +368,7 @@ internal fun PlainStateMessage(
     actionText: String?,
     actionModifier: Modifier,
     onAction: (() -> Unit)?,
+    isWorking: Boolean = false,
 ) {
     val style = LocalPocketIonStyle.current
     val spacing = style.spacing
@@ -376,26 +376,32 @@ internal fun PlainStateMessage(
         modifier = modifier.fillMaxWidth().padding(horizontal = spacing.s16),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(
-            text = title,
-            style = style.typography.titleMedium.wholeLines(),
-            color = style.colors.inkReading,
-            textAlign = TextAlign.Center,
-            // It takes the place of grey rows, which said nothing: read it out.
-            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-        )
-        if (!message.isNullOrBlank()) {
+        // It takes the place of grey rows, which said nothing: read it out, title and line as one.
+        Column(
+            modifier = Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
             Text(
-                text = message,
-                style = style.typography.bodyMedium.wholeLines(),
-                color = style.colors.inkSecondary,
+                text = title,
+                style = style.typography.titleMedium.wholeLines(),
+                color = style.colors.inkReading,
                 textAlign = TextAlign.Center,
             )
+            if (!message.isNullOrBlank()) {
+                Text(
+                    text = message,
+                    style = style.typography.bodyMedium.wholeLines(),
+                    color = style.colors.inkSecondary,
+                    textAlign = TextAlign.Center,
+                )
+            }
         }
         if (!actionText.isNullOrBlank() && onAction != null) {
             PocketIonInkButton(
                 text = actionText,
                 onClick = onAction,
+                isLoading = isWorking,
+                loadingDescription = tr("Retrying", "正在重试"),
                 modifier = Modifier.padding(top = spacing.s16).then(actionModifier),
             )
         }

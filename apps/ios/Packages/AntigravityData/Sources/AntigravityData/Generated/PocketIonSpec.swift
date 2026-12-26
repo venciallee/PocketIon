@@ -75,6 +75,17 @@ public enum PocketIonSpec {
         public static let row: CGFloat = 18
         /// In a bar, in the composer
         public static let bar: CGFloat = 20
+        /// The badge on a page with nothing to show, how high
+        public static let state: CGFloat = 28
+    }
+
+    public enum Ring {
+        /// In a line of text
+        public static let inline: CGFloat = 14
+        /// In a button, in a row, at the end of a list
+        public static let row: CGFloat = 16
+        /// Alone on a page or in a box
+        public static let alone: CGFloat = 22
     }
 
     public enum Tile {
@@ -240,12 +251,32 @@ public enum PocketIonSpec {
         public static let pinned: Int = 5
         /// Text size in per cent from which a name in the sidebar has two lines, its time or its number a line of its own, and the model a line of its own in the composer. On iPhone the accessibility sizes
         public static let largeText: Int = 150
-        /// Grey rows while a list comes
+        /// Grey rows while a list comes, each as high as the one it stands for
         public static let skeletonRows: Int = 5
         /// A long name on a chip is shortened in the middle and keeps at least this many characters
         public static let chipName: Int = 12
         /// Lines of chips above the text, and half of the next one, which shows that there are more. The rest scrolls
         public static let chipLines: Int = 3
+    }
+
+    /// Grey bars, where a list will be. Heights in points, widths and opacity as shares of 1
+    public enum Bars {
+        /// The bar for a title, how high
+        public static let title: CGFloat = 12
+        /// The bar for a second line, how high
+        public static let line: CGFloat = 10
+        /// Between the two
+        public static let gap: CGFloat = 8
+        /// Ink at, in light
+        public static let light: Double = 0.08
+        /// Ink at, in dark
+        public static let dark: Double = 0.1
+        /// Rows with one line: how wide, of the room for the text
+        public static let oneWidths: [CGFloat] = [0.24, 0.46, 0.58, 0.4, 0.66]
+        /// Rows with two lines: the title. Then from the first again
+        public static let titleWidths: [CGFloat] = [0.62, 0.48, 0.7]
+        /// and its second line
+        public static let lineWidths: [CGFloat] = [0.38, 0.52, 0.3]
     }
 
     /// 0xRRGGBB
@@ -397,6 +428,11 @@ public enum PocketIonSpec {
             public static let fade: Double = 0.2
             /// A toast and suggestions come up by
             public static let rise: CGFloat = 8
+        }
+
+        public enum Ring {
+            /// The ring of something that works goes round once, at an even pace
+            public static let turn: Double = 1
         }
 
         public enum Word {
@@ -696,10 +732,10 @@ public enum PocketIonWords {
     public static func googleSignInExpired(_ language: AppLanguage) -> String { language.t("Your Google sign-in has expired. Sign in again, then retry.", "Google 登录已过期。请重新登录，然后重试。") }
     /// Only read aloud, for a row that can’t be picked. Its second line says why. Not: Disabled
     public static func notAvailable(_ language: AppLanguage) -> String { language.t("Not available", "不可用") }
+    /// The way back to everything, after a search without results. Read aloud for the button that empties a search field. Not: Reset, Show all
+    public static func clearSearch(_ language: AppLanguage) -> String { language.t("Clear search", "清除搜索内容") }
     /// Puts a message back into the box. Not: Modify, Re-edit
     public static func edit(_ language: AppLanguage) -> String { language.t("Edit", "编辑") }
-    /// Only read aloud, for the button that empties a search field. Not: Reset
-    public static func clearSearch(_ language: AppLanguage) -> String { language.t("Clear search", "清除搜索内容") }
     /// On top of a conversation, the button that gets more. Not: Load earlier messages
     public static func earlierMessages(_ language: AppLanguage) -> String { language.t("Earlier messages", "更早消息") }
     /// On top of a conversation, while they come, for more than 2 s. Not: Loading earlier messages
@@ -749,6 +785,8 @@ public enum PocketIonWords {
     public static func conversationsUnread(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) unread", "\(count) 条未读") }
     /// Something failed. what: open the conversation · 打开对话. Not: Failed to, Unable to, Could not
     public static func couldnt(_ what: String, _ language: AppLanguage) -> String { language.t("Couldn’t \(what)", "无法\(what)") }
+    /// The computer answers with 401 or 403. what: its name. Not: The host rejected access
+    public static func refusedAccess(_ what: String, _ language: AppLanguage) -> String { language.t("\(what) refused access", "\(what) 拒绝了访问") }
     /// The computer can’t be reached. what: its name. Not: Host offline
     public static func isOffline(_ what: String, _ language: AppLanguage) -> String { language.t("\(what) is offline", "\(what) 已离线") }
     /// The second line when it is there but nothing came back. what: its name. Not: Host didn’t answer, Request timed out
@@ -757,7 +795,7 @@ public enum PocketIonWords {
     public static func answeredWithError(_ what: String, _ language: AppLanguage) -> String { language.t("\(what) answered with an error.", "\(what) 返回了错误。") }
     /// The computer rejected this phone. what: its name. Not: Unauthorized, HTTP 401
     public static func signInAgain(_ what: String, _ language: AppLanguage) -> String { language.t("Sign in again on \(what), then retry.", "请在 \(what) 上重新登录，然后重试。") }
-    /// Only read aloud, while grey bars show. what: artifacts · 产物. Not: Loading…
+    /// Only read aloud, for grey bars and for a ring that stands alone. what: artifacts · 产物. Not: Loading…
     public static func loading(_ what: String, _ language: AppLanguage) -> String { language.t("Loading \(what)", "正在加载\(what)") }
     /// A search without results. Not: No results
     public static func noMatches(_ what: String, _ language: AppLanguage) -> String { language.t("No matches for “\(what)”", "没有找到“\(what)”") }

@@ -117,9 +117,6 @@ public struct PocketIonModalSheet<Content: View, Pinned: View>: View {
                 if isGrey { greySince = greySince ?? .now }
             }
             .task(id: GreyRun(isLoading: state.isLoading, retries: retries)) { await letGreyRowsGo() }
-            .onChange(of: messageTitle) { _, title in
-                if let title { AccessibilityNotification.Announcement(title).post() }
-            }
             .accessibilityAction(.escape) { leave(by: header.wayOut) }
     }
 
@@ -143,10 +140,6 @@ public struct PocketIonModalSheet<Content: View, Pinned: View>: View {
     /// Grey rows that were seen stay for half a second, so they never flicker.
     private var isGrey: Bool {
         state.isLoading || greySince != nil
-    }
-
-    private var messageTitle: String? {
-        isGrey ? nil : state.message?.title
     }
 
     private func letGreyRowsGo() async {

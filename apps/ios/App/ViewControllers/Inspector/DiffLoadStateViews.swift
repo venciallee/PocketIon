@@ -75,70 +75,24 @@ private struct DiffRatioBarLayout: Layout {
     }
 }
 
-// MARK: - 1. Loading Card & Code Skeleton Rows (Board 109 & Board 154 — Zero GeometryReader)
+// MARK: - 1. Grey rows of code
 
-/// Board 109 **LOADING** card: solid card (`PocketIonRadii.card`) with brand open-ring spinner + `"Loading changed files…"`
-/// header and shimmering file-card placeholder rows (Board 154, zero `GeometryReader`).
-struct DiffLoadingCard: View {
-    let lang: AppLanguage
-    var rowCount: Int = 3
-
-    private static let titleWidths: [CGFloat] = [184, 148, 168]
-    private static let subtitleWidths: [CGFloat] = [118, 86, 102]
-
-    var body: some View {
-        PocketIonGroupedCard(cornerRadius: PocketIonRadii.card) {
-            HStack(spacing: PocketIonSpacing.s8) {
-                PocketIonRingSpinner(
-                    isLoading: true,
-                    size: 13,
-                    respectsShowDelay: false
-                )
-                Text(lang.t("Loading changed files…", "正在加载变更文件…"))
-                    .pocketIonFont(.footnote, maxPointSize: 16)
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-            }
-            .padding(.top, PocketIonSpacing.s10)
-            .padding(.horizontal, PocketIonSpacing.s14)
-            .padding(.bottom, PocketIonSpacing.s4)
-
-            ForEach(0..<max(1, rowCount), id: \.self) { idx in
-                PocketIonSkeletonRow(
-                    showsSubtitle: true,
-                    titleWidth: Self.titleWidths[idx % Self.titleWidths.count],
-                    subtitleWidth: Self.subtitleWidths[idx % Self.subtitleWidths.count]
-                )
-            }
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(lang.t("Loading changed files…", "正在加载变更文件…"))
-        .accessibilityIdentifier("diff-loading-skeleton")
-    }
-}
-
-/// Zero-`GeometryReader` shimmering code-row placeholders for inline file diff loading
-/// (`SingleFileDiffSheetView` & expanded per-file loading in `TurnDiffReviewViewController`).
+/// Grey bars where the lines of one file will be (`SingleFileDiffSheetView`, and an open file in
+/// `TurnDiffReviewViewController`). The whole list of files waits with `PocketIonSkeletonListCard`.
 struct DiffSkeletonRows: View {
-    var rowCount: Int = 12
-    var seed: Int = 0
-
-    private static let lineWidths: [CGFloat] = [210, 128, 250, 184, 268, 152, 232, 114, 258, 196, 166, 240]
+    @ScaledMetric(relativeTo: .footnote) private var textScale: CGFloat = 1
 
     var body: some View {
+        let height = PocketIonSpec.Bars.line * max(1, textScale)
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(0..<rowCount, id: \.self) { idx in
+            ForEach(0..<PocketIonSpec.Limit.skeletonRows, id: \.self) { index in
                 HStack(spacing: PocketIonSpacing.s12) {
-                    PocketIonSkeletonBar(width: 18, height: 9, cornerRadius: 4.5)
-                    PocketIonSkeletonBar(
-                        width: Self.lineWidths[(idx + seed) % Self.lineWidths.count],
-                        height: 9,
-                        cornerRadius: 4.5
-                    )
-                    Spacer(minLength: 0)
+                    PocketIonSkeletonBar(width: 18, height: height)
+                    WidthShareLayout(share: PocketIonSpec.Bars.oneWidths[index % PocketIonSpec.Bars.oneWidths.count]) {
+                        PocketIonSkeletonBar(height: height)
+                    }
                 }
-                .frame(height: 24)
+                .frame(minHeight: 24 * max(1, textScale))
                 .padding(.leading, PocketIonSpacing.s16)
                 .padding(.trailing, PocketIonSpacing.s14)
             }
@@ -147,24 +101,43 @@ struct DiffSkeletonRows: View {
     }
 }
 
+/// The lines of one open file are still being fetched: what is going on, over the grey bars.
+struct DiffLinesLoadingRows: View {
+    let lang: AppLanguage
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: PocketIonSpacing.s6) {
+                PocketIonRingSpinner(size: PocketIonSpec.Ring.inline)
+                Text(lang.t("Fetching line changes…", "正在获取逐行变更…"))
+                    .pocketIonFont(.caption1, maxPointSize: 15)
+                    .foregroundStyle(AntigravityTheme.inkMuted)
+            }
+            .padding(.horizontal, PocketIonSpacing.s16)
+            .padding(.top, PocketIonSpacing.s10)
+            .padding(.bottom, PocketIonSpacing.s4)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("diff-file-lines-loading")
+            DiffSkeletonRows()
+        }
+    }
+}
+
 // MARK: - 2. Syncing Card (Board 109 — SYNCING)
 
 /// Solid card shown while fresher changes sync behind visible content (`PocketIonRingSpinner`).
 struct DiffSyncStrip: View {
+    let computer: String
     let lang: AppLanguage
 
     var body: some View {
         PocketIonGroupedCard(cornerRadius: PocketIonRadii.card) {
             HStack(spacing: PocketIonSpacing.s10) {
-                PocketIonRingSpinner(
-                    isLoading: true,
-                    size: 14,
-                    respectsShowDelay: false
-                )
-                Text(lang.t("Syncing latest changes from host…", "正在从主机同步最新变更…"))
+                PocketIonRingSpinner(size: PocketIonSpec.Ring.inline)
+                Text(lang.t("Syncing changes from \(computer)", "正在从 \(computer) 同步变更"))
                     .pocketIonFont(.footnote, maxPointSize: 16)
                     .foregroundStyle(AntigravityTheme.inkReading)
-                    .lineLimit(1)
+                    .lineLimit(2)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, PocketIonSpacing.s14)
@@ -175,80 +148,38 @@ struct DiffSyncStrip: View {
     }
 }
 
-// MARK: - 3. Failure State Card (Board 109 — ERROR 401/403 & OTHER)
+// MARK: - 3. They could not be loaded
 
-/// Solid failure state card with Coral `34×28pt` capsule badge (`lock.fill` for 401/403)
-/// and monochrome `.prominent` Retry CTA with refresh glyph.
+/// Why the changes are not here. A host that can't do it at all gets no Retry: it would fail the same way again.
 struct DiffLoadFailureView: View {
     let failure: DiffLoadFailure
+    let computer: String
     let lang: AppLanguage
     var title: String? = nil
+    var place: PocketIonStateCardPlace = .page
+    var isWorking: Bool = false
     let onRetry: () -> Void
 
     var body: some View {
-        VStack(spacing: PocketIonSpacing.s10) {
-            PocketIonGroupedCard(cornerRadius: PocketIonRadii.card) {
-                VStack(spacing: PocketIonSpacing.s8) {
-                    AntigravityIconBadge(
-                        systemName: failure.kind == .auth ? "lock.fill" : "exclamationmark.triangle.fill",
-                        slot: .coral
-                    )
-
-                    Text(title ?? Self.defaultTitle(for: failure, lang: lang))
-                        .pocketIonFont(.calloutSemibold, maxPointSize: 20)
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .multilineTextAlignment(.center)
-
-                    Text(Self.message(for: failure, lang: lang))
-                        .pocketIonFont(.footnote, maxPointSize: 16)
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                        .multilineTextAlignment(.center)
-                        .lineLimit(4)
-
-                    if failure.kind == .auth, !failure.detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        Text(failure.detail)
-                            .pocketIonFont(.monoSmall, maxPointSize: 14)
-                            .foregroundStyle(AntigravityTheme.inkMuted)
-                            .multilineTextAlignment(.center)
-                            .lineLimit(2)
-                    }
-
-                    if failure.kind != .unsupported {
-                        PocketIonCapsuleButton(
-                            lang.t("Retry", "重试"),
-                            systemImage: "arrow.clockwise",
-                            role: .prominent,
-                            size: .regular,
-                            accessibilityIdentifier: "btn-diff-retry",
-                            action: onRetry
-                        )
-                        .padding(.top, PocketIonSpacing.s4)
-                    }
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 18)
-                .padding(.horizontal, PocketIonSpacing.s16)
-            }
-        }
-        .padding(.horizontal, PocketIonSpacing.s12)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .padding(.top, PocketIonSpacing.s16)
-        .accessibilityElement(children: .contain)
+        PocketIonStateCard(
+            systemImage: failure.kind == .auth ? "lock.fill" : "exclamationmark.triangle.fill",
+            slot: failure.kind == .unsupported ? .neutral : .coral,
+            title: failure.kind == .other ? (title ?? Self.title(failure, computer, lang)) : Self.title(failure, computer, lang),
+            message: failure.reason(computer, lang),
+            actionTitle: failure.kind == .unsupported ? nil : PocketIonWords.retry(lang),
+            place: place,
+            isWorking: isWorking,
+            actionIdentifier: "btn-diff-retry",
+            onAction: onRetry
+        )
         .accessibilityIdentifier("diff-load-failed")
     }
 
-    static func defaultTitle(for failure: DiffLoadFailure, lang: AppLanguage) -> String {
+    private static func title(_ failure: DiffLoadFailure, _ computer: String, _ lang: AppLanguage) -> String {
         switch failure.kind {
-        case .auth: return lang.t("The host rejected access", "主机拒绝了访问")
-        case .unsupported: return lang.t("This host can't load changes", "此主机不支持加载变更")
-        case .other: return lang.t("Couldn't load changes", "变更加载失败")
-        }
-    }
-
-    static func message(for failure: DiffLoadFailure, lang: AppLanguage) -> String {
-        switch failure.kind {
-        case .auth: return lang.t("Sign in again on the host, then retry.", "请在主机端重新登录后再重试。")
-        case .unsupported, .other: return failure.detail
+        case .auth: return PocketIonWords.refusedAccess(computer, lang)
+        case .unsupported: return lang.t("This computer can’t load changes", "这台电脑不支持加载变更")
+        case .other: return PocketIonWords.couldnt(lang.t("load changes", "加载变更"), lang)
         }
     }
 }
@@ -303,32 +234,7 @@ struct DiffRefreshFailedBanner: View {
                     .padding(.vertical, PocketIonSpacing.s12)
                 }
             } else {
-                PocketIonGroupedCard(cornerRadius: PocketIonRadii.card) {
-                    HStack(spacing: PocketIonSpacing.s10) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.system(size: PocketIonMetrics.IconSize.badge, weight: .semibold))
-                            .foregroundStyle(PocketIonAccentSlot.amber.textColor)
-                            .accessibilityHidden(true)
-
-                        Text(text)
-                            .pocketIonFont(.footnote, maxPointSize: 16)
-                            .foregroundStyle(PocketIonAccentSlot.amber.textColor)
-                            .lineLimit(3)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-
-                        PocketIonCapsuleButton(
-                            lang.t("Retry", "重试"),
-                            role: .secondary,
-                            size: .compact,
-                            accessibilityIdentifier: "btn-diff-banner-retry",
-                            action: onRetry
-                        )
-                    }
-                    .padding(.leading, PocketIonSpacing.s14)
-                    .padding(.trailing, PocketIonSpacing.s10)
-                    .padding(.vertical, PocketIonSpacing.s10)
-                    .background(PocketIonAccentSlot.amber.swatchColor.opacity(0.10))
-                }
+                LoadFailedLine(text: text, retryIdentifier: "btn-diff-banner-retry", onRetry: onRetry)
             }
         }
         .accessibilityElement(children: .contain)
@@ -336,32 +242,7 @@ struct DiffRefreshFailedBanner: View {
     }
 }
 
-// MARK: - 5. Empty State Card (Board 109 — EMPTY)
-
-/// Board 109 **EMPTY** state card (`34×28pt` neutral doc capsule badge inside a solid card).
-struct DiffEmptyStateCard: View {
-    let lang: AppLanguage
-
-    var body: some View {
-        VStack(spacing: 0) {
-            PocketIonStateCard(
-                systemImage: "doc.text.fill",
-                slot: .neutral,
-                title: lang.t("No changed files yet", "暂无变更文件"),
-                message: lang.t(
-                    "Edits show up here as the agent makes them.",
-                    "智能体修改文件后会显示在这里。"
-                )
-            )
-            .padding(.horizontal, PocketIonSpacing.s12)
-            .padding(.top, PocketIonSpacing.s16)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .accessibilityIdentifier("diff-empty-state")
-    }
-}
-
-// MARK: - 6. Hunk Gap & Hunk Header Rows (Board 107, 108 & 157)
+// MARK: - 5. Hunk Gap & Hunk Header Rows (Board 107, 108 & 157)
 
 /// Separator between hunks:
 /// - When `hiddenLineCount > 0`, renders Board 107's centered `⌄ N unchanged lines` row (expandable when `onExpand != nil`).
@@ -406,7 +287,7 @@ struct DiffHunkGapRow: View {
 
         let rowLabel = HStack(spacing: PocketIonSpacing.s6) {
             if isExpanding {
-                PocketIonRingSpinner(isLoading: true, size: 12, respectsShowDelay: false)
+                PocketIonRingSpinner(size: PocketIonSpec.Ring.inline)
             } else {
                 Image(systemName: "chevron.down")
                     .font(.system(size: 11, weight: .bold))
@@ -440,7 +321,7 @@ struct DiffHunkGapRow: View {
     }
 }
 
-// MARK: - 7. Unified Diff Code Line Row (Board 107 & Board 108)
+// MARK: - 6. Unified Diff Code Line Row (Board 107 & Board 108)
 
 /// Pixel-exact unified diff row (`minHeight: 24pt`, `2pt` leading emerald/coral bar,
 /// `36pt` right-aligned line number, `14pt` `+`/`−` sign, `13pt` monospaced code).

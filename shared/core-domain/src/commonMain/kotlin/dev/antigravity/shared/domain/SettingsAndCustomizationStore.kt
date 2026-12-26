@@ -78,6 +78,8 @@ public data class SettingsState(
     public val customizations: CustomizationsCatalog = CustomizationsCatalog.empty,
     public val customizationsLoadPhase: CustomizationsLoadPhase = CustomizationsLoadPhase.IDLE,
     public val customizationsErrorMessage: String? = null,
+    /** The computer refused (401/403) the last read that failed: signing in again helps, another try does not. */
+    public val wereCustomizationsRefused: Boolean = false,
     public val customizationsHostName: String? = null,
     public val customizationsScopeKey: String? = null,
     public val isRefreshingCustomizations: Boolean = false,
@@ -1124,6 +1126,8 @@ public class SettingsAndCustomizationStore(
                         CustomizationsLoadPhase.ERROR
                     },
                     customizationsErrorMessage = msg,
+                    wereCustomizationsRefused =
+                        DiffLoadFailure.from(e, unsupportedMessage = "").kind == DiffLoadFailure.Kind.AUTH,
                     customizationsHostName = effectiveHostName,
                     customizationsScopeKey = scopeKey,
                     isRefreshingCustomizations = false,

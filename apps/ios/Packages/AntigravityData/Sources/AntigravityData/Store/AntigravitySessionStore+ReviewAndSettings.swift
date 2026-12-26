@@ -1388,12 +1388,14 @@ extension AntigravitySessionStore {
         switch answer {
         case .success(let snapshots):
             artifactsLoadFailure = nil
+            hasReadArtifacts = true
             showArtifacts(remote: snapshots, steps: steps)
         case .failure(let error) where SheetListFailure.isCancellation(error):
             break
         case .failure(let error):
             let failure = SheetListFailure.from(error, channel: activeHost.channel)
             artifactsLoadFailure = failure
+            hasReadArtifacts = failure == nil
             // The sheet only says that the computer answered with an error. What it said is in the diagnostics.
             if let failure {
                 recordConnectionDiagnostic(code: "Artifacts.failed", detail: "kind=\(failure.kind) \(failure.detail)")
@@ -2064,6 +2066,7 @@ extension AntigravitySessionStore {
             guard mayShow() else { return }
             let isUnimplemented = ProtocolCompatibilityEngine.isMethodUnimplementedError(error)
             customizations = .empty
+            wereCustomizationsRefused = DiffLoadFailure.from(error, unsupportedMessage: "").kind == .auth
             customizationsLoadPhase = isUnimplemented ? .unsupported : .error
             customizationsErrorMessage = isUnimplemented
                 ? "Remote plugin inventory is not supported by \(targetHostName)."

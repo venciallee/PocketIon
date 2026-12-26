@@ -132,6 +132,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.antigravity.android.core.ui.components.PocketIonLabelOrRing
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.shared.model.MissingSkill
@@ -986,7 +987,7 @@ internal fun UserInputStepView(
                                     horizontalArrangement = Arrangement.spacedBy(7.dp),
                                 ) {
                                     if (retryingStatus?.isRetryingNow == true) {
-                                        PocketIonBrandRingSpinner(size = 11.dp)
+                                        PocketIonBrandRingSpinner(size = UeSpec.Ring.INLINE.dp)
                                     } else {
                                         Icon(
                                             imageVector = SolidGlyphs.Clock,
@@ -1233,7 +1234,7 @@ private val StepsRailDoneDotSize = 6.dp
 private val StepsRailStatusDotSize = 7.dp
 private val StepsRailFoldRingSize = 8.dp
 private val StepsRailSkipRingSize = 9.dp
-private val StepsRailSpinnerSize = 14.dp
+private val StepsRailSpinnerSize = UeSpec.Ring.INLINE.dp
 private val StepsRailSpinnerStroke = 1.8.dp
 private val StepsRailRingStroke = 1.5.dp
 private val StepsRailLiveMetaGap = 8.dp
@@ -1247,7 +1248,7 @@ private val StepsRailStandaloneTopSpacing = 10.dp
 private val StepsRailStandaloneBottomSpacing = 2.dp
 
 /** The live line and the background tasks: the ring, then the words. */
-private val StepsRailLineSpinnerSize = 13.dp
+private val StepsRailLineSpinnerSize = UeSpec.Ring.INLINE.dp
 private val StepsRailLineSpinnerGap = 8.dp
 
 /**
@@ -1413,10 +1414,7 @@ private fun StepsRailRowContainer(
                 PocketIonBrandRingSpinner(
                     modifier = if (spinnerTestTag != null) Modifier.testTag(spinnerTestTag) else Modifier,
                     size = StepsRailSpinnerSize,
-                    strokeWidth = StepsRailSpinnerStroke,
                     tint = secColor,
-                    trackColor = secColor.copy(alpha = 0.16f),
-                    animated = true,
                 )
             }
         }
@@ -1830,9 +1828,7 @@ private fun StepsRailLineSpinner(animated: Boolean) {
     val ink = LocalPocketIonStyle.current.colors.inkSecondary
     PocketIonBrandRingSpinner(
         size = StepsRailLineSpinnerSize,
-        strokeWidth = StepsRailSpinnerStroke,
         tint = ink,
-        trackColor = ink.copy(alpha = 0.16f),
         animated = animated,
     )
 }
@@ -3110,13 +3106,15 @@ private fun StepPlanList(
             ) {
                 val isCurrent = isRunning && stepItem.status == StepPlanStatus.IN_PROGRESS
                 if (isCurrent) {
-                    PocketIonBrandRingSpinner(
-                        size = StepPlanMarkSize,
-                        strokeWidth = 1.8.dp,
-                        tint = colors.inkReading,
-                        trackColor = colors.inkMuted.copy(alpha = 0.28f),
-                        animated = isAnimated,
-                    )
+                    // As wide as the other marks, so that the steps stay in one line.
+                    Box(modifier = Modifier.size(StepPlanMarkSize), contentAlignment = Alignment.Center) {
+                        PocketIonBrandRingSpinner(
+                            size = UeSpec.Ring.INLINE.dp,
+                            tint = colors.inkReading,
+                            trackColor = colors.inkMuted.copy(alpha = 0.28f),
+                            animated = isAnimated,
+                        )
+                    }
                 } else {
                     StepPlanMark(status = stepItem.status)
                 }
@@ -3643,7 +3641,7 @@ internal fun GenericFallbackInteractionCard(
 
             ChatApprovalActionRow(
                 denyText = tr("Deny", "拒绝"),
-                allowText = if (isSubmitting) tr("Allowing…", "允许中…") else tr("Allow", "允许"),
+                allowText = tr("Allow", "允许"),
                 onDeny = { onResolve(InteractionDecision.Reject) },
                 onAllow = { onResolve(InteractionDecision.AllowOnce) },
                 onAllowInConversation = if (supportsScopedAllow) {
@@ -3872,7 +3870,7 @@ private fun PlannerResponseStepView(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     if (isStreamingThought) {
-                        PocketIonBrandRingSpinner(size = 13.dp)
+                        PocketIonBrandRingSpinner(size = UeSpec.Ring.INLINE.dp)
                         Text(
                             text = if (thinkingElapsedSec != null) {
                                 UeTime.clock(thinkingElapsedSec.toLong()).let { tr("Thinking · $it…", "思考中 · $it…") }
@@ -4103,7 +4101,9 @@ private fun PlannerResponseStepView(
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     if (isForkingConversation) {
-                                        PocketIonBrandRingSpinner(size = 14.dp)
+                                        PocketIonBrandRingSpinner(
+                                            label = tr("Creating the forked conversation", "正在创建分叉对话"),
+                                        )
                                     } else {
                                         Icon(
                                             imageVector = ChatGlyphs.Branch,
@@ -5276,6 +5276,7 @@ private fun ChatApprovalActionRow(
     val allowContentColor = if (enabled) colors.monochromeCtaForeground else colors.inkMuted
     val hasScopedAllowMenu = onAllowInConversation != null || onAlwaysAllow != null
     val allowMoreOptionsLabel = tr("More allow options", "更多允许选项")
+    val allowingLabel = tr("Allowing", "正在允许")
     val allowAccessibilityDesc = if (hasScopedAllowMenu) {
         tr("$allowText. Long-press for more", "$allowText，长按查看更多选项")
     } else {
@@ -5351,28 +5352,14 @@ private fun ChatApprovalActionRow(
                                 null
                             },
                         )
-                        .then(
-                            if (allowAccessibilityDesc != null) {
-                                Modifier.semantics { contentDescription = allowAccessibilityDesc }
-                            } else {
-                                Modifier
-                            },
-                        )
+                        .semantics {
+                            allowAccessibilityDesc?.let { contentDescription = it }
+                            if (isAllowLoading) stateDescription = allowingLabel
+                        }
                         .then(if (allowTestTag != null) Modifier.testTag(allowTestTag) else Modifier),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                    ) {
-                        if (isAllowLoading) {
-                            PocketIonBrandRingSpinner(
-                                size = style.metrics.progressRingInlineSize,
-                                strokeWidth = style.metrics.progressRingStrokeWidth,
-                                tint = allowContentColor,
-                                trackColor = allowContentColor.copy(alpha = 0.22f),
-                            )
-                        }
+                    PocketIonLabelOrRing(isWorking = isAllowLoading, ringTint = allowContentColor) {
                         Text(
                             text = allowText,
                             style = style.typography.labelLarge.copy(

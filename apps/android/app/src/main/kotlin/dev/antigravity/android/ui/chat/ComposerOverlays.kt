@@ -73,6 +73,7 @@ import dev.antigravity.android.core.ui.components.AntigravityFileIconContainer
 import dev.antigravity.android.core.ui.components.AntigravityMaterialElevatedPopupSurface
 import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
 import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
+import dev.antigravity.android.core.ui.components.PocketIonSkeletonListCard
 import dev.antigravity.android.core.ui.components.TimedLine
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
@@ -90,6 +91,8 @@ import dev.antigravity.shared.model.ContextCandidateItem
 import dev.antigravity.shared.model.MentionBrowseCategory
 import dev.antigravity.shared.model.MentionContextEngine
 import dev.antigravity.shared.model.SlashCommandItem
+import dev.antigravity.shared.model.UeSpec
+import dev.antigravity.shared.model.UeWords
 
 /**
  * Resolves the 7-slot semantic accent for `/` commands and skills per Board 059:
@@ -361,7 +364,7 @@ internal const val KEYBOARD_REST_MS: Long = 120L
  * - Single muted hint line (`"Commands and skills"`), no section headers, no dividers, no close button
  * - `56dp` rows with `PocketIonLeadingIconBox`, `15.5sp` mono command, one muted line, and right-aligned kind
  *   (`Command`, `Skill`, or `PocketIon`); first row highlighted and selected on Return; swipe down to dismiss.
- * - While [isLoading] with no rows (a typed query that no loaded command matches yet) it shows one loading line.
+ * - While [isLoading] with no rows (a typed query that no loaded command matches yet) grey bars stand in their place.
  */
 @Composable
 fun SlashCommandAutocompletePopup(
@@ -476,8 +479,13 @@ fun SlashCommandAutocompletePopup(
                     modifier = Modifier.weight(1f),
                 )
                 if (isLoading) {
-                    Box(modifier = Modifier.testTag("composer-slash-loading")) {
-                        PocketIonBrandRingSpinner(size = 12.dp)
+                    // The grey bars say it already.
+                    if (orderedCommands.isNotEmpty()) {
+                        PocketIonBrandRingSpinner(
+                            size = UeSpec.Ring.INLINE.dp,
+                            label = UeWords.loading(tr("skills", "技能"), lang),
+                            modifier = Modifier.testTag("composer-slash-loading"),
+                        )
                     }
                 } else if (onRetry != null) {
                     Text(
@@ -494,14 +502,12 @@ fun SlashCommandAutocompletePopup(
             }
 
             if (orderedCommands.isEmpty()) {
-                Text(
-                    text = tr("Loading skills…", "正在加载技能…"),
-                    style = style.typography.secondary.copy(fontSize = 14.sp),
-                    color = colors.inkMuted,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 12.dp)
-                        .testTag("composer-slash-awaiting"),
+                PocketIonSkeletonListCard(
+                    label = tr("skills", "技能"),
+                    lines = 1,
+                    hasLead = false,
+                    inBox = false,
+                    modifier = Modifier.testTag("composer-slash-awaiting"),
                 )
             }
 
@@ -809,7 +815,11 @@ fun MentionAutocompletePopup(
                     modifier = Modifier.weight(1f),
                 )
                 if (isSearchingHostFiles) {
-                    PocketIonBrandRingSpinner(size = 12.dp)
+                    PocketIonBrandRingSpinner(
+                        size = UeSpec.Ring.INLINE.dp,
+                        // An empty list says it in words.
+                        label = UeWords.loading(tr("files", "文件"), lang).takeIf { orderedCandidates.isNotEmpty() },
+                    )
                 }
             }
 

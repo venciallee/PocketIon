@@ -245,7 +245,7 @@ fun PocketIonComposerActionButton(
             }
 
             PocketIonComposerActionMode.FINISHING_VOICE -> ActionCircle(colors.monochromeCtaBackground) {
-                PocketIonBrandRingSpinner(size = style.iconSizes.inline, tint = colors.monochromeCtaForeground)
+                PocketIonBrandRingSpinner(size = UeSpec.Ring.ROW.dp, tint = colors.monochromeCtaForeground)
             }
         }
     }

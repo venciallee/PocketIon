@@ -17,7 +17,10 @@ public struct ImplementationPlanReviewViewController: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var resolvedLiveContent: String? = nil
-    @State private var isLoadingLiveContent: Bool = false
+    /// The words of the plan come with a second read. Until that one has ended nobody can say that it failed.
+    @State private var hasTriedContent: Bool = false
+    /// The card whose Retry runs.
+    @State private var retriedContent: PageContent? = nil
 
     public init(
         store: AntigravitySessionStore,
@@ -109,18 +112,97 @@ public struct ImplementationPlanReviewViewController: View {
         .toolbar(.hidden, for: .navigationBar)
         #endif
         .pageNow()
-        .task(id: store.activeCascadeId) {
+        // Without a computer to ask the read ends at once and says nothing: it runs again when there is one.
+        .task(id: "\(store.activeCascadeId)#\(store.canAskConversationComputer)") {
             guard !store.isVerificationMode else { return }
             resolvedLiveContent = nil
-            await store.loadLiveArtifactsAndDiffs()
-            if let plan = livePlanArtifact,
-               plan.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                isLoadingLiveContent = true
-                defer { isLoadingLiveContent = false }
-                let resolved = await store.resolveEmbedResource(uri: plan.artifactPath)
-                resolvedLiveContent = resolved?.textContent
-            }
+            hasTriedContent = false
+            await loadPlan()
         }
+    }
+
+    private func loadPlan() async {
+        await store.loadLiveArtifactsAndDiffs()
+        if let plan = livePlanArtifact,
+           plan.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            resolvedLiveContent = await store.resolveEmbedResource(uri: plan.artifactPath)?.textContent
+        }
+        guard !Task.isCancelled else { return }
+        hasTriedContent = true
+    }
+
+    private func retryLoad() {
+        retriedContent = pageContent == .bars ? nil : pageContent
+        Task {
+            await store.reachConversationComputer()
+            await loadPlan()
+            retriedContent = nil
+        }
+    }
+
+    private var computer: String { store.conversationComputerName(lang) }
+
+    private var planMarkdown: String {
+        guard let plan = livePlanArtifact else { return "" }
+        let isEmpty = plan.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return isEmpty ? (resolvedLiveContent ?? "") : plan.content
+    }
+
+    private var pageContent: PageContent {
+        guard livePlanArtifact != nil else {
+            return store.artifactsPageContent(hasContent: false).orStays(retriedContent)
+        }
+        // The plan is known, so an answer without its words is a failure, never "no plan yet".
+        return PageContent.of(
+            hasContent: !planMarkdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            answered: false,
+            refused: store.artifactsLoadFailure?.isRefusal == true,
+            offline: store.isConversationComputerOffline,
+            failed: hasTriedContent
+        ).orStays(retriedContent)
+    }
+
+    /// The plan can't be read: why, or that there is none yet.
+    @ViewBuilder
+    private func stateCard(_ content: PageContent) -> some View {
+        switch content {
+        case .refused:
+            failedCard("lock.fill", PocketIonWords.refusedAccess(computer, lang), PocketIonWords.signInAgain(computer, lang))
+        case .offline:
+            failedCard("wifi.slash", PocketIonWords.isOffline(computer, lang), nil)
+        case .failed:
+            failedCard(
+                "exclamationmark.triangle.fill",
+                PocketIonWords.couldnt(lang.t("load the plan", "加载计划"), lang),
+                store.artifactsLoadFailure?.message(computer: computer, language: lang) ?? PocketIonWords.didntAnswer(computer, lang)
+            )
+        case .empty:
+            PocketIonStateCard(
+                systemImage: "doc.text.fill",
+                slot: .violet,
+                title: lang.t("No plan yet", "暂无计划"),
+                message: lang.t("When the agent writes one, it shows up here.", "Agent 写好计划后会显示在这里。"),
+                place: isEmbeddedInNavigationStack ? .sheet : .page
+            )
+            .accessibilityIdentifier("plan-empty-state")
+        case .content, .noMatches, .bars:
+            EmptyView()
+        }
+    }
+
+    private func failedCard(_ systemImage: String, _ title: String, _ message: String?) -> some View {
+        PocketIonStateCard(
+            systemImage: systemImage,
+            slot: .coral,
+            title: title,
+            message: message,
+            actionTitle: PocketIonWords.retry(lang),
+            place: isEmbeddedInNavigationStack ? .sheet : .page,
+            isWorking: retriedContent != nil,
+            actionIdentifier: "btn-plan-retry",
+            onAction: retryLoad
+        )
+        .accessibilityIdentifier("plan-load-failed")
     }
 
     // MARK: - Main Scrollable Content
@@ -154,95 +236,56 @@ public struct ImplementationPlanReviewViewController: View {
                         .padding(.bottom, PocketIonSpacing.s14)
                 }
             }
-        } else if let livePlan = livePlanArtifact {
-            let effectiveMarkdown = livePlan.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                ? (resolvedLiveContent ?? "")
-                : livePlan.content
-
-            if effectiveMarkdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
-                        versionLine(for: livePlan)
-
-                        if isLoadingLiveContent {
-                            HStack(spacing: PocketIonSpacing.s10) {
-                                PocketIonRingSpinner(isLoading: true, size: 16, respectsShowDelay: false)
-                                Text(lang.t("Loading plan content…", "正在加载计划内容…"))
-                                    .pocketIonFont(.footnote, maxPointSize: 16)
-                                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                            }
-                            .padding(.vertical, PocketIonSpacing.s12)
-                        } else {
-                            PocketIonStateCard(
-                                systemImage: "doc.text.fill",
-                                slot: .neutral,
-                                title: lang.t("Plan content unavailable", "暂无法加载计划内容"),
-                                message: lang.t(
-                                    "This host did not return markdown content for this implementation plan.",
-                                    "当前主机未返回此实施计划的文档内容。"
-                                )
-                            )
-                            .padding(.top, PocketIonSpacing.s8)
-                        }
-
-                        if !store.planComments.isEmpty {
-                            planCommentsSection
-                        }
-                    }
-                    .padding(.horizontal, PocketIonSpacing.s20)
-                    .padding(.top, 70)
-                    .padding(.bottom, isAwaitingLiveReview ? 140 : PocketIonSpacing.s32)
-                }
-            } else {
-                let hasComments = !store.planComments.isEmpty
-                let fingerprint = versionFingerprint(of: livePlan) ^ (store.planComments.count &* 31) ^ (store.planComments.last?.id.hashValue ?? 0)
-                AntigravityMarkdownDocumentView(
-                    markdown: effectiveMarkdown,
-                    variant: .assistant,
-                    store: store,
-                    horizontalPadding: PocketIonSpacing.s20,
-                    topInset: 70,
-                    bottomInset: isAwaitingLiveReview ? 140 : PocketIonSpacing.s32,
-                    showsHeader: true,
-                    showsFooter: hasComments,
-                    headerFooterFingerprint: fingerprint,
-                    header: {
-                        versionLine(for: livePlan)
-                            .padding(.bottom, PocketIonSpacing.s14)
-                    },
-                    footer: {
-                        if hasComments {
-                            planCommentsSection
-                                .padding(.top, PocketIonSpacing.s14)
-                        }
-                    }
+        } else {
+            let content = pageContent
+            PocketIonLoadingContent(
+                isLoading: content == .bars,
+                atOnce: isEmbeddedInNavigationStack,
+                says: PocketIonWords.connectingTo(computer, lang),
+                wayOut: (PocketIonWords.retry(lang), retryLoad)
+            ) {
+                PocketIonRingSpinner(
+                    size: PocketIonSpec.Ring.alone,
+                    label: PocketIonWords.loading(lang.t("the plan", "计划"), lang)
                 )
-            }
-        } else if store.isLoadingTurnDiffs {
-            VStack(spacing: PocketIonSpacing.s12) {
-                PocketIonRingSpinner(isLoading: true, size: 22, respectsShowDelay: false)
-                Text(lang.t("Loading implementation plan…", "正在加载实施计划…"))
-                    .pocketIonFont(.footnote, maxPointSize: 16)
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
+            } content: {
+                if content == .content, let livePlan = livePlanArtifact {
+                    planDocument(livePlan)
+                } else {
+                    stateCard(content)
+                        .padding(.horizontal, isEmbeddedInNavigationStack ? 0 : PocketIonSpacing.s16)
+                        .padding(.top, isEmbeddedInNavigationStack ? 0 : 76)
+                        .frame(maxHeight: .infinity, alignment: .top)
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
-            VStack(spacing: 0) {
-                PocketIonStateCard(
-                    systemImage: "doc.text.fill",
-                    slot: .violet,
-                    title: lang.t("No implementation plan yet", "当前对话暂无实施计划"),
-                    message: lang.t(
-                        "When the agent writes an implementation plan for this conversation, it will appear here.",
-                        "当智能体为此对话生成实施计划时，将显示在这里。"
-                    )
-                )
-                .padding(.horizontal, PocketIonSpacing.s16)
-                .padding(.top, 76)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .accessibilityIdentifier("plan-empty-state")
         }
+    }
+
+    private func planDocument(_ livePlan: ArtifactSnapshot) -> some View {
+        let hasComments = !store.planComments.isEmpty
+        let fingerprint = versionFingerprint(of: livePlan) ^ (store.planComments.count &* 31) ^ (store.planComments.last?.id.hashValue ?? 0)
+        return AntigravityMarkdownDocumentView(
+            markdown: planMarkdown,
+            variant: .assistant,
+            store: store,
+            horizontalPadding: PocketIonSpacing.s20,
+            topInset: 70,
+            bottomInset: isAwaitingLiveReview ? 140 : PocketIonSpacing.s32,
+            showsHeader: true,
+            showsFooter: hasComments,
+            headerFooterFingerprint: fingerprint,
+            header: {
+                versionLine(for: livePlan)
+                    .padding(.bottom, PocketIonSpacing.s14)
+            },
+            footer: {
+                if hasComments {
+                    planCommentsSection
+                        .padding(.top, PocketIonSpacing.s14)
+                }
+            }
+        )
     }
 
     private var planCommentsSection: some View {

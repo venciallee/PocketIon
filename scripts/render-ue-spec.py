@@ -158,6 +158,10 @@ def swift(d: dict) -> str:
     o += ["    /// The only distances there are.", f"    public static let steps: [CGFloat] = {d['steps']}", "", "    /// From here on a list or a row looks different", "    public enum Limit {"]
     for k, (use, n) in d["limit"].items():
         o += [f"        /// {use}", f"        public static let {k}: Int = {n}"]
+    o += ["    }", "", "    /// Grey bars, where a list will be. Heights in points, widths and opacity as shares of 1", "    public enum Bars {"]
+    for k, (use, v, unit) in d["bars"].items():
+        kind = "[CGFloat]" if isinstance(v, list) else "Int" if unit == "n" else "CGFloat" if unit == "pt" else "Double"
+        o += [f"        /// {use}", f"        public static let {k}: {kind} = {'[' + ', '.join(map(num, v)) + ']' if isinstance(v, list) else num(v)}"]
     o += ["    }", "", "    /// 0xRRGGBB", "    public enum Palette {"]
     for k, (use, light, dark) in d["color"].items():
         o += [f"        /// {use}", f"        public static let {k}Light: UInt32 = 0x{light[1:]}", f"        public static let {k}Dark: UInt32 = 0x{dark[1:]}"]
@@ -355,6 +359,10 @@ def kotlin(d: dict) -> str:
     o += ["    /** The only distances there are. */", f"    public val steps: List<Int> = listOf({', '.join(map(str, d['steps']))})", "", "    /** From here on a list or a row looks different */", "    public object Limit {"]
     for k, (use, n) in d["limit"].items():
         o += [f"        /** {use} */", f"        public const val {up(k)}: Int = {n}"]
+    o += ["    }", "", "    /** Grey bars, where a list will be. Heights in dp, widths and opacity as shares of 1 */", "    public object Bars {"]
+    for k, (use, v, unit) in d["bars"].items():
+        o += [f"        /** {use} */", f"        public val {k}: List<Float> = listOf({', '.join(num(x) + 'f' for x in v)})" if isinstance(v, list)
+              else f"        public const val {up(k)}: " + (f"Float = {num(v)}f" if unit == "x" else f"Int = {num(v)}")]
     o += ["    }", "", "    /** 0xAARRGGBB */", "    public object Palette {"]
     for k, (use, light, dark) in d["color"].items():
         o += [f"        /** {use} */", f"        public const val {up(k)}_LIGHT: Long = 0xFF{light[1:]}", f"        public const val {up(k)}_DARK: Long = 0xFF{dark[1:]}"]
@@ -613,7 +621,9 @@ def text(d: dict) -> str:
     o += ["## Sizes", ""]
     for group, items in d["size"].items():
         o += table([cap(group), "iPhone", "Android", "Name"], [[use, num(i), num(a), f"`{cap(group)}.{k}`"] for k, (use, i, a) in items.items()])
-    o += [f"Allowed distances: {', '.join(map(str, d['steps']))}.", ""] + [f"{use}: {n} (`Limit.{k}`)." for k, (use, n) in d["limit"].items()] + ["", "## Colours", ""]
+    o += [f"Allowed distances: {', '.join(map(str, d['steps']))}.", ""] + [f"{use}: {n} (`Limit.{k}`)." for k, (use, n) in d["limit"].items()] + [""]
+    share = lambda v, u: f"{num(v * 100)} %" if u == "x" else num(v)
+    o += table(["Grey bars", "", "Name"], [[use, ", ".join(share(x, u) for x in (v if isinstance(v, list) else [v])), f"`Bars.{k}`"] for k, (use, v, u) in d["bars"].items()]) + ["## Colours", ""]
     o += table(["Name", "For", "Light", "Dark"], [[k, u, a, b] for k, (u, a, b) in d["color"].items()] + [[k, u, " text ".join(dict.fromkeys(a)), " text ".join(dict.fromkeys(b))] for k, (u, a, b) in d["accent"].items()])
     o += ["Colour only with a reason from the last four. What is normal has none.", "", "## States of a conversation", "", "The first that is true. The same in lists, on the mark, in the island, on the Lock Screen, in widgets, on the Watch and in notifications.", ""]
     o += table(["State", "Colour", "Dot", "Word"], [[s["name"], s["accent"] or "none", "yes" if s["dot"] else "no", " · ".join(s["word"]) if s["word"] else ("the step it is at" if s["key"] == "running" else "none")] for s in d["states"]])

@@ -22,7 +22,7 @@ import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 /**
  * The ring on top of a list, while it gets something. It goes on turning when the phone removes animations: it says that
  * something works. That is why it counts frames itself; every other animation stands still then.
- * Swift twin: `AntigravityRunningArcIndicatorView(keepsTurning: true)`.
+ * Swift twin: `PocketIonRingSpinner(lineWidth:)`, which always goes on turning.
  */
 @Composable
 fun PocketIonListRing(

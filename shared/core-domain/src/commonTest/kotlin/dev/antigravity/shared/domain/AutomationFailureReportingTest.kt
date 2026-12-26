@@ -155,6 +155,7 @@ class AutomationFailureReportingTest {
             store.refreshAutomations(client = rejectingClient(), silent = true)
 
             assertTrue(!store.state.value.automationsLoadError.isNullOrBlank())
+            assertTrue(store.state.value.wereAutomationsRefused, "Signing in helps, reading again does not")
             assertEquals(setOf("auto-a"), store.automationIds())
             assertFalse(store.state.value.hasCompleteAutomationList)
         }

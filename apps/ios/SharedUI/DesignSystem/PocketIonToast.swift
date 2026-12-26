@@ -36,10 +36,7 @@ public struct PocketIonToast: View {
     public var body: some View {
         HStack(spacing: 8) {
             if feedback.tone == .progress {
-                ProgressView()
-                    .controlSize(.small)
-                    .tint(AntigravityTheme.inkReading)
-                    .frame(width: 15, height: 15)
+                PocketIonRingSpinner(tint: AntigravityTheme.inkReading)
             } else {
                 Image(systemName: feedback.sfSymbolName)
                     .font(.system(size: 15, weight: .semibold))

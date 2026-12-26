@@ -1,10 +1,8 @@
 package dev.antigravity.android.ui.home
 
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -15,12 +13,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
@@ -35,7 +31,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -43,10 +38,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -58,28 +55,43 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.core.ui.components.AntigravityMaterialSearchBarPill
 import dev.antigravity.android.core.ui.components.AntigravityMaterialSheetContainer
-import dev.antigravity.android.core.ui.components.AntigravityRunningArcIndicator
+import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
+import dev.antigravity.android.core.ui.components.PocketIonLabelOrRing
+import dev.antigravity.android.core.ui.components.PocketIonSkeletonListCard
+import dev.antigravity.android.core.ui.components.PocketIonStateCard
+import dev.antigravity.android.core.ui.components.PocketIonStateCardPlace
 import dev.antigravity.android.core.ui.components.PocketIonSwitch
+import dev.antigravity.android.core.ui.components.PocketIonWaitingRoom
+import dev.antigravity.android.core.ui.components.PocketIonWayOut
+import dev.antigravity.android.core.ui.components.rememberPocketIonLoadingState
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
+import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.android.ui.LoadFailedCard
+import dev.antigravity.android.ui.awaitedComputer
 import dev.antigravity.android.ui.chat.ChatGlyphs
+import dev.antigravity.android.ui.computerName
+import dev.antigravity.android.ui.isFailure
+import dev.antigravity.android.ui.rememberPageRetry
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
+import dev.antigravity.shared.domain.isProjectHostReachable
 import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.AntigravityCloudDetector
+import dev.antigravity.shared.model.PageContent
 import dev.antigravity.shared.model.ProjectRuntimeTarget
 import dev.antigravity.shared.model.ProjectWorkspace
 import dev.antigravity.shared.model.RepoBranchInfo
 import dev.antigravity.shared.model.RepoBranchesSnapshot
+import dev.antigravity.shared.model.UeWords
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.launch
 
 /**
  * Branch & Worktree picker sheet for the Home composer (`v2-ds-branch`, `v2-and-branch-picker`,
  * `v2-and-branch-more`, `v2-and-branch-search`).
  *
- * - Renders cached branches immediately on open (6 skeleton rows when nothing is cached yet).
+ * - Renders cached branches immediately on open (grey bars when nothing is cached yet).
  * - Refreshes the selected repository on demand via `GetRepoInfos` with periodic refresh while open.
  * - Filters client-side with match highlighting and reveals chunks of 50 rows lazily while scrolling.
  * - Pins the `New worktree` switch at the bottom so it combines cleanly with any branch.
@@ -99,7 +111,7 @@ fun HomeBranchPickerSheet(
     val spacing = style.spacing
     val workspaceState by coordinator.workspaceStore.state.collectAsStateWithLifecycle()
     val connectionState by coordinator.connectionState.collectAsStateWithLifecycle()
-    val scope = rememberCoroutineScope()
+    val lang = LocalAppLanguage.current
 
     val isCloudProject = project.runtime == ProjectRuntimeTarget.CLOUD ||
         AntigravityCloudDetector.isCloudWorkspaceUri(project.workspaceUri)
@@ -117,21 +129,30 @@ fun HomeBranchPickerSheet(
 
     val cachedSnapshot = workspaceState.repoBranchesByKey[cacheKey]
         ?: workspaceState.repoBranchesByKey[RepoBranchesSnapshot.cacheKey(project.workspaceUri, null)]
-    val isInitialLoading = !isCloudProject &&
-        cachedSnapshot == null &&
-        cacheKey in workspaceState.loadingRepoBranchKeys
     val isRefreshingInBackground = !isCloudProject &&
         cacheKey in workspaceState.refreshingRepoBranchKeys
     val branchLoadError = if (isCloudProject) null else workspaceState.repoBranchErrorByKey[cacheKey]
+    val computer = remember(connectionState, project, instanceUuid, lang) {
+        connectionState.awaitedComputer(
+            name = connectionState.computerName(instanceUuid, project.hostName, lang),
+            isOnline = connectionState.isProjectHostReachable(project),
+            isVerification = coordinator.isVerificationMode,
+        )
+    }
+    // Without a computer to ask, the branches the project came with are all there is.
+    val asksComputer = !isCloudProject && project.workspaceUri.isNotBlank() &&
+        !coordinator.isVerificationMode && !computer.isMissing
 
     var searchQuery by rememberSaveable(project.id) { mutableStateOf("") }
     var createNewWorktree by rememberSaveable(project.id) { mutableStateOf(initialCreateNewWorktree) }
     var visibleLimit by remember(project.id) { mutableIntStateOf(RepoBranchesSnapshot.CLIENT_PAGE_SIZE) }
     var isExpanded by remember(project.id) { mutableStateOf(false) }
 
-    val allOrderedBranches = remember(cachedSnapshot, project.activeBranch, project.worktrees) {
+    val allOrderedBranches = remember(cachedSnapshot, project.activeBranch, project.worktrees, asksComputer) {
         if (cachedSnapshot != null && cachedSnapshot.branches.isNotEmpty()) {
             cachedSnapshot.orderedBranches(defaultBranchHint = project.defaultBranchName)
+        } else if (asksComputer) {
+            emptyList()
         } else {
             val seen = linkedSetOf<String>()
             buildList {
@@ -173,6 +194,30 @@ fun HomeBranchPickerSheet(
     }
     val hasMoreChunks = visibleLimit < filteredBranches.size
     val totalCount = allOrderedBranches.size
+
+    val retry = rememberPageRetry(coordinator, cacheKey)
+    val hasAnswer = cachedSnapshot != null || !asksComputer
+    val pageContent = retry.shown(
+        now = PageContent.of(
+            hasContent = filteredBranches.isNotEmpty(),
+            answered = hasAnswer,
+            isSearching = trimmedQuery.isNotEmpty() && totalCount > 0,
+            refused = !isCloudProject && cacheKey in workspaceState.repoBranchRefusedKeys,
+            offline = !hasAnswer && computer.isOffline,
+            failed = branchLoadError != null,
+        ),
+        computer = computer,
+    )
+    val loading = rememberPocketIonLoadingState(isLoading = pageContent == PageContent.BARS, atOnce = true)
+    val loadAgain: () -> Unit = {
+        retry.run(computer) {
+            coordinator.refreshRepoBranches(
+                repoUri = project.workspaceUri,
+                instanceUuidOverride = instanceUuid,
+                forceRefresh = true,
+            )
+        }
+    }
 
     val listState = rememberLazyListState()
 
@@ -295,43 +340,37 @@ fun HomeBranchPickerSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f, fill = false)
+                .graphicsLayer { alpha = if (loading.isWaiting) 1f else loading.contentAlpha }
                 .testTag("branch-picker-list"),
             contentPadding = PaddingValues(bottom = spacing.s8),
         ) {
-            if (isInitialLoading) {
-                items(count = 6, key = { idx -> "skeleton-$idx" }) { idx ->
-                    BranchPickerSkeletonRow(index = idx)
-                }
-            } else if (filteredBranches.isEmpty()) {
-                item(key = "empty-state") {
-                    if (branchLoadError != null && trimmedQuery.isEmpty()) {
-                        BranchPickerRetryRow(
-                            onRetry = {
-                                scope.launch {
-                                    coordinator.refreshRepoBranches(
-                                        repoUri = project.workspaceUri,
-                                        instanceUuidOverride = instanceUuid,
-                                        forceRefresh = true,
-                                    )
-                                }
-                            },
-                        )
-                    } else {
-                        Text(
-                            text = if (trimmedQuery.isEmpty()) {
-                                tr("No branches found", "未找到分支")
-                            } else {
-                                tr("No branch matches \"$trimmedQuery\"", "未找到匹配「$trimmedQuery」的分支")
-                            },
-                            style = style.typography.bodyMedium,
-                            color = colors.inkSecondary,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = spacing.s20, vertical = spacing.s24)
-                                .testTag("branch-picker-empty-state"),
+            if (loading.isWaiting) {
+                item(key = "waiting") {
+                    PocketIonWaitingRoom(
+                        loading = loading,
+                        says = UeWords.connectingTo(computer.name, lang),
+                        wayOut = PocketIonWayOut(UeWords.retry(lang), loadAgain),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        PocketIonSkeletonListCard(
+                            label = tr("branches", "分支"),
+                            lines = 1,
+                            hasLead = false,
+                            inBox = false,
                         )
                     }
+                }
+            } else if (pageContent != PageContent.CONTENT) {
+                item(key = "empty-state") {
+                    BranchPickerNothing(
+                        content = pageContent,
+                        query = trimmedQuery,
+                        computerName = computer.name,
+                        defaultBranch = project.defaultBranchName.trim(),
+                        isTryingAgain = retry.isRunning,
+                        onRetry = loadAgain,
+                        onClearSearch = { searchQuery = "" },
+                    )
                 }
             } else {
                 items(
@@ -353,30 +392,20 @@ fun HomeBranchPickerSheet(
                 if (hasMoreChunks) {
                     item(key = "loading-more") {
                         BranchPickerInlineStatusRow(
-                            label = tr("Loading more...", "加载更多..."),
+                            label = null,
                             testTag = "branch-picker-loading-more",
                         )
                     }
                 } else if (isRefreshingInBackground && trimmedQuery.isNotEmpty()) {
                     item(key = "searching-all") {
                         BranchPickerInlineStatusRow(
-                            label = tr("Searching all $totalCount branches...", "正在搜索全部 $totalCount 个分支..."),
+                            label = tr("Searching all $totalCount branches…", "正在搜索全部 $totalCount 个分支…"),
                             testTag = "branch-picker-searching-all",
                         )
                     }
-                } else if (branchLoadError != null) {
+                } else if (branchLoadError != null || retry.isRunning) {
                     item(key = "retry-error") {
-                        BranchPickerRetryRow(
-                            onRetry = {
-                                scope.launch {
-                                    coordinator.refreshRepoBranches(
-                                        repoUri = project.workspaceUri,
-                                        instanceUuidOverride = instanceUuid,
-                                        forceRefresh = true,
-                                    )
-                                }
-                            },
-                        )
+                        BranchPickerListEnd(isTryingAgain = retry.isRunning, onRetry = loadAgain)
                     }
                 } else if (trimmedQuery.isEmpty() && totalCount > 0) {
                     item(key = "end-footer") {
@@ -579,13 +608,13 @@ private fun buildBranchDisplayText(
     }
 }
 
+/** @param label what is going on. null: only a ring, which says so to TalkBack */
 @Composable
 private fun BranchPickerInlineStatusRow(
-    label: String,
+    label: String?,
     testTag: String,
 ) {
     val style = LocalPocketIonStyle.current
-    val colors = style.colors
     val spacing = style.spacing
     Row(
         modifier = Modifier
@@ -593,24 +622,78 @@ private fun BranchPickerInlineStatusRow(
             .padding(horizontal = spacing.s16, vertical = spacing.s12)
             .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(spacing.s10),
+        horizontalArrangement = Arrangement.spacedBy(spacing.s10, if (label == null) Alignment.CenterHorizontally else Alignment.Start),
     ) {
-        AntigravityRunningArcIndicator(size = style.metrics.progressRingInlineSize)
-        Text(
-            text = label,
-            style = style.typography.bodyMedium,
-            color = colors.inkSecondary,
+        PocketIonBrandRingSpinner(
+            label = if (label == null) {
+                UeWords.loading(tr("more branches", "更多分支"), LocalAppLanguage.current)
+            } else {
+                null
+            },
         )
+        if (label != null) {
+            Text(
+                text = label,
+                style = style.typography.bodyMedium,
+                color = style.colors.inkSecondary,
+            )
+        }
     }
 }
 
+/** No branch to pick: why, and what to do about it. */
 @Composable
-private fun BranchPickerRetryRow(
+private fun BranchPickerNothing(
+    content: PageContent,
+    query: String,
+    computerName: String,
+    defaultBranch: String,
+    isTryingAgain: Boolean,
+    onRetry: () -> Unit,
+    onClearSearch: () -> Unit,
+) {
+    val lang = LocalAppLanguage.current
+    if (!content.isFailure) {
+        val isSearching = content == PageContent.NO_MATCHES
+        PocketIonStateCard(
+            title = if (isSearching) UeWords.noMatches(query, lang) else tr("No branches yet", "暂无分支"),
+            place = PocketIonStateCardPlace.SHEET,
+            actionText = UeWords.clearSearch(lang).takeIf { isSearching },
+            actionTestTag = "btn-state-clear-search",
+            onActionClick = onClearSearch,
+            modifier = Modifier.testTag("branch-picker-empty-state"),
+        )
+        return
+    }
+    val canStart = if (defaultBranch.isEmpty()) {
+        null
+    } else {
+        lang.t("You can start on $defaultBranch.", "可以先从 $defaultBranch 开始。")
+    }
+    LoadFailedCard(
+        content = content,
+        computerName = computerName,
+        what = tr("load branches", "加载分支"),
+        failedLine = listOfNotNull(UeWords.didntAnswer(computerName, lang), canStart).joinToString(lang.t(" ", "")),
+        offlineLine = canStart,
+        place = PocketIonStateCardPlace.SHEET,
+        isTryingAgain = isTryingAgain,
+        onRetry = onRetry,
+        retryTestTag = "branch-picker-retry-button",
+        modifier = Modifier.testTag("branch-picker-error-row"),
+    )
+}
+
+/** Under the branches that are there: they could not be brought up to date. */
+@Composable
+private fun BranchPickerListEnd(
+    isTryingAgain: Boolean,
     onRetry: () -> Unit,
 ) {
     val style = LocalPocketIonStyle.current
-    val colors = style.colors
     val spacing = style.spacing
+    val lang = LocalAppLanguage.current
+    val retrying = tr("Retrying", "正在重试")
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -620,56 +703,26 @@ private fun BranchPickerRetryRow(
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Text(
-            text = tr("Couldn't load branches", "分支加载失败"),
+            text = UeWords.couldnt(tr("load branches", "加载分支"), lang),
             style = style.typography.bodyMedium,
-            color = colors.inkSecondary,
+            color = style.colors.inkSecondary,
             modifier = Modifier.weight(1f),
         )
-        Text(
-            text = tr("Retry", "重试"),
-            style = style.typography.labelLarge,
-            color = colors.accentPeriwinkle,
+        PocketIonLabelOrRing(
+            isWorking = isTryingAgain,
+            ringTint = style.colors.accentPeriwinkle,
             modifier = Modifier
                 .clip(RoundedCornerShape(8.dp))
-                .clickable(onClick = onRetry)
+                .clickable(enabled = !isTryingAgain, role = Role.Button, onClick = onRetry)
+                .semantics { if (isTryingAgain) stateDescription = retrying }
                 .padding(horizontal = spacing.s10, vertical = spacing.s6)
                 .testTag("branch-picker-retry-button"),
-        )
-    }
-}
-
-@Composable
-private fun BranchPickerSkeletonRow(index: Int) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val spacing = style.spacing
-    val widthDp = when (index % 6) {
-        0 -> 88.dp
-        1 -> 176.dp
-        2 -> 148.dp
-        3 -> 196.dp
-        4 -> 132.dp
-        else -> 160.dp
-    }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = spacing.s16, vertical = spacing.s14),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(spacing.s12),
-    ) {
-        Box(
-            modifier = Modifier
-                .size(14.dp)
-                .clip(CircleShape)
-                .background(colors.surfaceWell),
-        )
-        Box(
-            modifier = Modifier
-                .width(widthDp)
-                .height(14.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .background(colors.surfaceWell),
-        )
+        ) {
+            Text(
+                text = UeWords.retry(lang),
+                style = style.typography.labelLarge,
+                color = style.colors.accentPeriwinkle,
+            )
+        }
     }
 }

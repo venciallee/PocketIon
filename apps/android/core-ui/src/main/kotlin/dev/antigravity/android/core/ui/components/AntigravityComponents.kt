@@ -64,7 +64,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -97,6 +96,7 @@ import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.sp
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
+import dev.antigravity.shared.model.UeSpec
 import kotlin.math.ceil
 import dev.antigravity.android.core.ui.icons.toMaterialIcon
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
@@ -1930,59 +1930,6 @@ private fun AnnotatedString.Builder.appendMarkdownInlines(
 }
 
 /**
- * Minimal open-arc rotating spinner matching Board 154 unified brand ring timing.
- */
-@Composable
-fun AntigravityThinSpinner(
-    modifier: Modifier = Modifier,
-    animated: Boolean = true,
-    size: Dp = LocalPocketIonStyle.current.metrics.progressRingInlineSize,
-    strokeWidth: Dp = LocalPocketIonStyle.current.metrics.progressRingStrokeWidth,
-    tint: Color = LocalAntigravityColors.current.brandRingStroke,
-) {
-    val reducedMotion = LocalPocketIonStyle.current.reducedMotion
-    val allowMotion = animated && !reducedMotion
-    val startAngle = if (allowMotion) {
-        val transition = rememberInfiniteTransition(label = "antigravity-thin-spinner")
-        val animatedAngle by transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 360f,
-            animationSpec = AntigravityMotion.Loading.ringRotateSpec(),
-            label = "antigravity-thin-spinner-angle",
-        )
-        animatedAngle - 90f
-    } else {
-        -90f
-    }
-    val effectiveAlpha = if (animated && reducedMotion) {
-        val transition = rememberInfiniteTransition(label = "antigravity-thin-spinner-pulse")
-        val value by transition.animateFloat(
-            initialValue = AntigravityMotion.Loading.SEGMENT_PULSE_MIN_ALPHA,
-            targetValue = AntigravityMotion.Loading.SEGMENT_PULSE_MAX_ALPHA,
-            animationSpec = AntigravityMotion.Loading.activeSegmentPulseSpec(),
-            label = "antigravity-thin-spinner-alpha",
-        )
-        value
-    } else {
-        1f
-    }
-
-    Canvas(modifier = modifier.size(size)) {
-        val strokePx = strokeWidth.toPx()
-        val inset = strokePx / 2f
-        drawArc(
-            color = tint.copy(alpha = tint.alpha * effectiveAlpha),
-            startAngle = startAngle,
-            sweepAngle = 245f,
-            useCenter = false,
-            topLeft = Offset(inset, inset),
-            size = Size(this.size.width - strokePx, this.size.height - strokePx),
-            style = Stroke(width = strokePx, cap = StrokeCap.Round),
-        )
-    }
-}
-
-/**
  * Floating top-center capsule pill overlaid over the chat viewport while loading historical or older messages.
  */
 @Composable
@@ -2013,156 +1960,13 @@ fun AntigravityFloatingLoadingPill(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(spacing.s8),
         ) {
-            AntigravityRunningArcIndicator(
-                animated = animated,
-                size = style.metrics.progressRingInlineSize,
-            )
+            PocketIonBrandRingSpinner(size = UeSpec.Ring.INLINE.dp, animated = animated)
             Text(
                 text = title,
                 style = style.typography.secondary.copy(fontWeight = FontWeight.Medium),
                 color = colors.inkBody,
                 maxLines = 1,
                 softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
-
-/**
- * Precision monochrome breathing brand ring indicator matching Board 002 & Board 154 (`1000ms`
- * linear rotation + `1400ms` ease-in-out arc length breathe `5/60 → 24/60 → 5/60`).
- * Under Reduce Motion, stops rotating and gently pulses opacity.
- */
-@Composable
-fun AntigravityRunningArcIndicator(
-    modifier: Modifier = Modifier,
-    animated: Boolean = true,
-    size: Dp = LocalPocketIonStyle.current.metrics.progressRingInlineSize,
-) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val reducedMotion = style.reducedMotion
-    val allowMotion = animated && !reducedMotion
-    val startAngle: Float
-    val sweepAngle: Float
-    val alphaFactor: Float
-    if (allowMotion) {
-        val transition = rememberInfiniteTransition(label = "antigravity-running-arc")
-        val animatedAngle by transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 360f,
-            animationSpec = AntigravityMotion.Loading.ringRotateSpec(),
-            label = "antigravity-running-arc-angle",
-        )
-        val arcFraction by transition.animateFloat(
-            initialValue = AntigravityMotion.Loading.RING_ARC_MIN_FRACTION,
-            targetValue = AntigravityMotion.Loading.RING_ARC_MAX_FRACTION,
-            animationSpec = AntigravityMotion.Loading.ringArcBreatheSpec(),
-            label = "antigravity-running-arc-sweep",
-        )
-        startAngle = animatedAngle - 90f
-        sweepAngle = (arcFraction * 360f).coerceIn(30f, 220f)
-        alphaFactor = 1f
-    } else if (animated && reducedMotion) {
-        val transition = rememberInfiniteTransition(label = "antigravity-running-arc-reduced")
-        val pulse by transition.animateFloat(
-            initialValue = AntigravityMotion.Loading.SEGMENT_PULSE_MIN_ALPHA,
-            targetValue = AntigravityMotion.Loading.SEGMENT_PULSE_MAX_ALPHA,
-            animationSpec = AntigravityMotion.Loading.activeSegmentPulseSpec(),
-            label = "antigravity-running-arc-pulse",
-        )
-        startAngle = -90f
-        sweepAngle = 144f
-        alphaFactor = pulse
-    } else {
-        startAngle = -90f
-        sweepAngle = 144f
-        alphaFactor = 1f
-    }
-
-    Canvas(modifier = modifier.size(size)) {
-        val strokePx = (size.value * (style.metrics.progressRingStrokeWidth.value / 15f))
-            .coerceAtLeast(1.4f).dp.toPx()
-        val inset = strokePx / 2f
-        drawCircle(
-            color = colors.brandRingTrack,
-            radius = (this.size.minDimension - strokePx) / 2f,
-            style = Stroke(width = strokePx),
-        )
-        drawArc(
-            color = colors.brandRingStroke.copy(alpha = alphaFactor),
-            startAngle = startAngle,
-            sweepAngle = sweepAngle,
-            useCenter = false,
-            topLeft = Offset(inset, inset),
-            size = Size(this.size.width - strokePx, this.size.height - strokePx),
-            style = Stroke(width = strokePx, cap = StrokeCap.Round),
-        )
-    }
-}
-
-/**
- * Minimal leading-aligned shimmering `Working…` indicator paired with the monochrome brand running ring,
- * shared by standalone chat progress rows and live evidence group headers.
- */
-@Composable
-fun AntigravityWorkingIndicator(
-    text: String = "Working…",
-    modifier: Modifier = Modifier,
-    animated: Boolean = true,
-    showsLeadingIndicator: Boolean = true,
-    fontSize: TextUnit = LocalPocketIonStyle.current.typography.secondary.fontSize,
-) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val reducedMotion = style.reducedMotion
-    val baseColor = colors.inkSecondary
-    val highlightColor = colors.inkReading
-
-    Row(
-        modifier = modifier,
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(style.spacing.s6),
-    ) {
-        if (showsLeadingIndicator) {
-            AntigravityRunningArcIndicator(
-                animated = animated,
-                size = style.metrics.progressRingInlineSize,
-            )
-        }
-        if (animated && !reducedMotion) {
-            val infiniteTransition = rememberInfiniteTransition(label = "workingShimmer")
-            val progress by infiniteTransition.animateFloat(
-                initialValue = -0.35f,
-                targetValue = 1.35f,
-                animationSpec = AntigravityMotion.Loading.shimmerSpec(),
-                label = "workingShimmerProgress",
-            )
-            val startX = (progress - 0.35f) * 240f
-            val endX = (progress + 0.35f) * 240f
-            val shimmerBrush = Brush.linearGradient(
-                colors = listOf(baseColor, highlightColor, baseColor),
-                start = Offset(startX, 0f),
-                end = Offset(endX, 0f),
-            )
-            Text(
-                text = text,
-                style = style.typography.secondary.copy(
-                    fontSize = fontSize,
-                    brush = shimmerBrush,
-                ),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        } else {
-            Text(
-                text = text,
-                style = style.typography.secondary.copy(
-                    fontSize = fontSize,
-                ),
-                color = baseColor,
-                maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }

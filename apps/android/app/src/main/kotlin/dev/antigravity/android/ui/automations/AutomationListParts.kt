@@ -75,6 +75,7 @@ import dev.antigravity.shared.model.AutomationListPresentation
 import dev.antigravity.shared.model.AutomationRunStatus
 import dev.antigravity.shared.model.AutomationSectionKind
 import dev.antigravity.shared.model.RemoteHostInstance
+import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeTime
 import dev.antigravity.shared.model.localizedTitle
 
@@ -417,7 +418,7 @@ private fun AutomationRowIcon(item: AutomationItem, animated: Boolean) {
             modifier = Modifier.size(LocalPocketIonStyle.current.metrics.androidIconBoxSize),
             contentAlignment = Alignment.Center,
         ) {
-            PocketIonBrandRingSpinner(size = LocalPocketIonStyle.current.iconSizes.toolbar, animated = animated)
+            PocketIonBrandRingSpinner(size = UeSpec.Ring.ROW.dp, animated = animated)
         }
         return
     }

@@ -23,6 +23,7 @@ public struct SlashCommandAutocompletePopupView: View {
     public var onDismiss: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
+    @ScaledMetric(relativeTo: .callout) private var textScale: CGFloat = 1
     @State private var measuredChromeHeight: CGFloat = 0
     @State private var measuredContentHeight: CGFloat = 0
     @State private var hasTriggeredOverscrollDismiss: Bool = false
@@ -77,6 +78,13 @@ public struct SlashCommandAutocompletePopupView: View {
         return min(desired, availableScroll)
     }
 
+    /// Five rows, or as many as fit above the keyboard.
+    private var skeletonHeight: CGFloat {
+        let chromeHeight = measuredChromeHeight > 1 ? measuredChromeHeight : estimatedChromeHeight
+        let rows = CGFloat(PocketIonSpec.Limit.skeletonRows) * PocketIonSpec.Row.one * max(1, textScale)
+        return min(rows, max(PocketIonSpec.Row.one, maxHeight - chromeHeight))
+    }
+
     private var highlightedRowFill: Color {
         colorScheme == .dark
             ? Color.white.opacity(0.08)
@@ -105,8 +113,14 @@ public struct SlashCommandAutocompletePopupView: View {
                     .truncationMode(.tail)
                 Spacer(minLength: PocketIonSpacing.s4)
                 if isLoading {
-                    PocketIonRingSpinner(size: 13)
+                    // The grey bars say it already.
+                    if !items.isEmpty {
+                        PocketIonRingSpinner(
+                            size: PocketIonSpec.Ring.inline,
+                            label: PocketIonWords.loading(language.t("skills", "技能"), language)
+                        )
                         .accessibilityIdentifier("composer-slash-loading")
+                    }
                 } else if let onRetry {
                     Button(action: onRetry) {
                         Text(language.t("Retry", "重试"))
@@ -130,16 +144,17 @@ public struct SlashCommandAutocompletePopupView: View {
             .accessibilityIdentifier("composer-slash-hint")
 
             if items.isEmpty {
-                Text(language.t("Loading skills…", "正在加载技能…"))
-                    .font(.system(size: 14, weight: .regular))
-                    .foregroundStyle(AntigravityTheme.inkMuted)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, PocketIonSpacing.s16)
-                    .padding(.top, PocketIonSpacing.s6)
-                    .padding(.bottom, PocketIonSpacing.s12)
-                    .contentShape(Rectangle())
-                    .gesture(swipeDownDismissGesture)
-                    .accessibilityIdentifier("composer-slash-awaiting")
+                PocketIonSkeletonListCard(
+                    label: language.t("skills", "技能"),
+                    lines: 1,
+                    hasLead: false,
+                    isInBox: false,
+                    identifier: "composer-slash-awaiting"
+                )
+                .frame(height: skeletonHeight, alignment: .top)
+                .clipped()
+                .contentShape(Rectangle())
+                .gesture(swipeDownDismissGesture)
             } else {
                 commandList(items, firstCommand: firstCommand)
             }

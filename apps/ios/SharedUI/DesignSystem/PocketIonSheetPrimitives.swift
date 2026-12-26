@@ -88,11 +88,7 @@ public struct PocketIonSheetNestedIconButton: View {
         Button(action: action) {
             Group {
                 if isLoading {
-                    AntigravityRunningArcIndicatorView(
-                        isAnimated: true,
-                        size: PocketIonMetrics.Progress.inlineRingSize,
-                        tint: iconTint
-                    )
+                    PocketIonRingSpinner(tint: iconTint)
                 } else {
                     Image(systemName: systemImage)
                         .font(.system(size: iconSize, weight: iconWeight))

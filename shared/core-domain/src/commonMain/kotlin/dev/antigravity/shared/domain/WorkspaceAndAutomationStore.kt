@@ -81,6 +81,8 @@ public data class WorkspaceAndAutomationState(
     public val unavailableAutomationHosts: List<UnavailableAutomationHost> = emptyList(),
     /** Why the last read of the whole list failed. */
     public val automationsLoadError: String? = null,
+    /** That read was answered with 401 or 403: signing in helps, reading again does not. */
+    public val wereAutomationsRefused: Boolean = false,
     /** Changes with the set of hosts to read, so that an answer about the previous set is dropped. */
     internal val automationsReadGeneration: Int = 0,
     public val cloudTriggerAuthState: CloudTriggerAuthState = CloudTriggerAuthState(),
@@ -99,6 +101,8 @@ public data class WorkspaceAndAutomationState(
     public val loadingRepoBranchKeys: Set<String> = emptySet(),
     public val refreshingRepoBranchKeys: Set<String> = emptySet(),
     public val repoBranchErrorByKey: Map<String, String> = emptyMap(),
+    /** The keys of [repoBranchErrorByKey] whose host answered with 401 or 403. */
+    public val repoBranchRefusedKeys: Set<String> = emptySet(),
     public val homeBranchSelectionByProjectId: Map<String, HomeBranchSelection> = emptyMap(),
 ) {
     /** Hosts that failed to answer, as opposed to [offlineAutomationHostNames]. */
@@ -516,6 +520,7 @@ public class WorkspaceAndAutomationStore(
                     client.loadAutomations(
                         includeAllOnlineLocalHosts = includeAllOnlineLocalHosts,
                         targetInstanceUuid = targetInstanceUuid,
+                        isUserWaiting = !silent,
                     )
                 }
                 val optionsDeferred = async {
@@ -542,6 +547,7 @@ public class WorkspaceAndAutomationStore(
                         hasLoadedAutomations = true,
                         unavailableAutomationHosts = result.unavailableHosts,
                         automationsLoadError = null,
+                        wereAutomationsRefused = false,
                         lastCapabilityError = null,
                         automationSetupIssue = prev.automationSetupIssue?.stillOpenIn(remote),
                     )
@@ -571,7 +577,8 @@ public class WorkspaceAndAutomationStore(
                 _state.value.let { it.automations.isNotEmpty() && it.automationsLoadError == null }
             if (isAboutCurrentHosts && (e is AntigravityRpcError.Unauthorized || (!silent && !isSaidBesideList))) {
                 val message = ProtocolCompatibilityEngine.formatUserFacingRpcError(e)
-                _state.update { it.copy(automationsLoadError = message) }
+                val isRefused = DiffLoadFailure.from(e, unsupportedMessage = "").kind == DiffLoadFailure.Kind.AUTH
+                _state.update { it.copy(automationsLoadError = message, wereAutomationsRefused = isRefused) }
                 recordCapabilityError(message)
             } else if (isAboutCurrentHosts) {
                 onFailureBesideList?.invoke()
@@ -603,6 +610,7 @@ public class WorkspaceAndAutomationStore(
                 hasLoadedAutomations = false,
                 unavailableAutomationHosts = emptyList(),
                 automationsLoadError = null,
+                wereAutomationsRefused = false,
                 automationSetupIssue = null,
             )
         }
@@ -1763,7 +1771,9 @@ public class WorkspaceAndAutomationStore(
                     // The host is back, but the list has still not been read.
                     hasLoadedAutomations = prev.hasLoadedAutomations && prev.automationsLoadError == null,
                     automationsLoadError = null,
+                    wereAutomationsRefused = false,
                     repoBranchErrorByKey = emptyMap(),
+                    repoBranchRefusedKeys = emptySet(),
                 )
             }
         }
@@ -1834,6 +1844,7 @@ public class WorkspaceAndAutomationStore(
             prev.copy(
                 repoBranchesByKey = prev.repoBranchesByKey + (key to snapshot),
                 repoBranchErrorByKey = prev.repoBranchErrorByKey - key,
+                repoBranchRefusedKeys = prev.repoBranchRefusedKeys - key,
             )
         }
     }
@@ -1863,6 +1874,7 @@ public class WorkspaceAndAutomationStore(
                     loadingRepoBranchKeys = emptySet(),
                     refreshingRepoBranchKeys = emptySet(),
                     repoBranchErrorByKey = emptyMap(),
+                    repoBranchRefusedKeys = emptySet(),
                     homeBranchSelectionByProjectId = emptyMap(),
                 )
             }
@@ -1932,6 +1944,7 @@ public class WorkspaceAndAutomationStore(
                 loadingRepoBranchKeys = if (hasCached) prev.loadingRepoBranchKeys else prev.loadingRepoBranchKeys + key,
                 refreshingRepoBranchKeys = if (hasCached) prev.refreshingRepoBranchKeys + key else prev.refreshingRepoBranchKeys,
                 repoBranchErrorByKey = prev.repoBranchErrorByKey - key,
+                repoBranchRefusedKeys = prev.repoBranchRefusedKeys - key,
             )
         }
 
@@ -1967,11 +1980,13 @@ public class WorkspaceAndAutomationStore(
                         loadingRepoBranchKeys = prev.loadingRepoBranchKeys - key,
                         refreshingRepoBranchKeys = prev.refreshingRepoBranchKeys - key,
                         repoBranchErrorByKey = prev.repoBranchErrorByKey - key,
+                        repoBranchRefusedKeys = prev.repoBranchRefusedKeys - key,
                     )
                 }
                 deferred.complete(normalizedSnapshot)
                 return normalizedSnapshot
             } else {
+                // The host answered: a folder without branches is not one that is still being read.
                 val fallbackSnapshot = RepoBranchesSnapshot(
                     repoUri = AntigravityCloudDetector.normalizeWorkspaceUri(trimmedUri, isCloud = false),
                     branches = cached?.branches.orEmpty(),
@@ -1979,14 +1994,16 @@ public class WorkspaceAndAutomationStore(
                 )
                 _state.update { prev ->
                     prev.copy(
-                        repoBranchesByKey = if (cached != null) prev.repoBranchesByKey + (key to fallbackSnapshot) else prev.repoBranchesByKey,
+                        repoBranchesByKey = prev.repoBranchesByKey + (key to fallbackSnapshot),
                         loadingRepoBranchKeys = prev.loadingRepoBranchKeys - key,
                         refreshingRepoBranchKeys = prev.refreshingRepoBranchKeys - key,
                         repoBranchErrorByKey = prev.repoBranchErrorByKey - key,
+                        repoBranchRefusedKeys = prev.repoBranchRefusedKeys - key,
                     )
                 }
-                deferred.complete(cached)
-                return cached
+                val answer = cached ?: fallbackSnapshot
+                deferred.complete(answer)
+                return answer
             }
         } catch (e: CancellationException) {
             _state.update { prev ->
@@ -2000,11 +2017,13 @@ public class WorkspaceAndAutomationStore(
         } catch (e: Throwable) {
             val message = ProtocolCompatibilityEngine.formatUserFacingRpcError(e)
                 .ifBlank { e.message ?: "Couldn't load branches" }
+            val isRefused = DiffLoadFailure.from(e, unsupportedMessage = "").kind == DiffLoadFailure.Kind.AUTH
             _state.update { prev ->
                 prev.copy(
                     loadingRepoBranchKeys = prev.loadingRepoBranchKeys - key,
                     refreshingRepoBranchKeys = prev.refreshingRepoBranchKeys - key,
                     repoBranchErrorByKey = prev.repoBranchErrorByKey + (key to message),
+                    repoBranchRefusedKeys = if (isRefused) prev.repoBranchRefusedKeys + key else prev.repoBranchRefusedKeys - key,
                 )
             }
             deferred.complete(cached)

@@ -128,6 +128,7 @@ public struct AddContextSheetView: View {
     @State private var liveSearchResult: WorkspaceFileSearchResult = .empty
     @State private var isSearchingWorkspace: Bool = false
     @State private var searchRetryNonce: Int = 0
+    @State private var isWorkspaceRingShowing: Bool = false
     @State private var consumedRetryNonce: Int = 0
     @State private var activeBrowseRootUri: String = ""
     @State private var currentBrowsePath: String = ""
@@ -926,6 +927,42 @@ public struct AddContextSheetView: View {
         .accessibilityIdentifier(testId)
     }
 
+    /// Nothing fits the search, or nothing is in the folder.
+    @ViewBuilder
+    private var nothingInWorkspaceCard: some View {
+        let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        Group {
+            if !query.isEmpty {
+                PocketIonStateCard(
+                    title: PocketIonWords.noMatches(query, lang),
+                    actionTitle: PocketIonWords.clearSearch(lang),
+                    place: .sheet,
+                    actionIdentifier: "btn-clear-search"
+                ) {
+                    searchQuery = ""
+                }
+            } else if liveWorkspaceDrilldown == .folder {
+                let folder = isUsingDirectoryBrowse ? currentBrowsedFolderCandidate() : nil
+                let isSelected = folder.map { liveSelectedIds.contains($0.id) } == true
+                PocketIonStateCard(
+                    title: lang.t("No subfolders here", "这里没有子文件夹"),
+                    actionTitle: folder == nil
+                        ? nil
+                        : (isSelected
+                            ? lang.t("Selected current folder", "已选择当前文件夹")
+                            : lang.t("Select this folder", "选择当前文件夹")),
+                    place: .sheet,
+                    actionIdentifier: "btn-ctx-select-current-folder"
+                ) {
+                    if let folder { toggleCandidateSelection(folder) }
+                }
+            } else {
+                PocketIonStateCard(title: lang.t("This folder is empty", "此文件夹为空"), place: .sheet)
+            }
+        }
+        .accessibilityIdentifier("ctx-workspace-empty-state")
+    }
+
     private func liveWorkspacePickerContent(for drilldown: LiveWorkspaceDrilldown) -> some View {
         let browsingDir = isSearchQueryEmpty && isUsingDirectoryBrowse
         let browseFolders: [WorkspaceFileSearchItem] = browsingDir
@@ -1068,67 +1105,8 @@ public struct AddContextSheetView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
-                    if isSearchingWorkspace && !hasItems {
-                        HStack(spacing: 10) {
-                            ProgressView()
-                                .controlSize(.small)
-                            Text(
-                                browsingDir
-                                    ? lang.t("Loading folder contents…", "正在加载目录内容…")
-                                    : (drilldown == .folder
-                                        ? lang.t("Searching workspace folders…", "正在搜索主机文件夹…")
-                                        : lang.t("Searching workspace files…", "正在搜索主机文件…"))
-                            )
-                            .font(.system(size: 13.5))
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .padding(.vertical, 32)
-                    } else if !hasItems {
-                        VStack(spacing: 10) {
-                            Image(systemName: drilldown == .folder ? "folder" : "doc.text.magnifyingglass")
-                                .font(.system(size: 24, weight: .regular))
-                                .foregroundStyle(AntigravityTheme.inkMuted)
-                            Text(
-                                browsingDir
-                                    ? (drilldown == .folder
-                                        ? lang.t("No subfolders in this directory", "此目录下没有子文件夹")
-                                        : lang.t("This folder is empty", "此文件夹为空"))
-                                    : (drilldown == .folder
-                                        ? lang.t("No matching folders found", "未找到匹配的文件夹")
-                                        : lang.t("No matching files found", "未找到匹配的文件"))
-                            )
-                            .font(.system(size: 14.5, weight: .medium))
-                            .foregroundStyle(AntigravityTheme.inkReading)
-                            if browsingDir && drilldown == .folder, let currentFolder = currentBrowsedFolderCandidate() {
-                                let isCurrentSelected = liveSelectedIds.contains(currentFolder.id)
-                                PocketIonCapsuleButton(
-                                    isCurrentSelected
-                                        ? lang.t("Selected current folder", "已选择当前文件夹")
-                                        : lang.t("Select this folder", "选择当前文件夹"),
-                                    systemImage: isCurrentSelected ? "checkmark" : "folder.badge.plus",
-                                    role: .secondary,
-                                    size: .compact,
-                                    accessibilityIdentifier: "btn-ctx-select-current-folder"
-                                ) {
-                                    toggleCandidateSelection(currentFolder)
-                                }
-                            } else if !browsingDir {
-                                Text(
-                                    lang.t(
-                                        "Try another keyword or make sure \(hostDisplayName) is connected.",
-                                        "请更换搜索关键词，或确认 \(hostDisplayName) 已在线连接。"
-                                    )
-                                )
-                                .font(.system(size: 12.5))
-                                .foregroundStyle(AntigravityTheme.inkSecondary)
-                                .multilineTextAlignment(.center)
-                            }
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.horizontal, 24)
-                        .padding(.vertical, 32)
-                        .accessibilityIdentifier("ctx-workspace-empty-state")
+                    if !hasItems {
+                        EmptyView()
                     } else if browsingDir {
                         let totalRows = browseFolders.count + browseFiles.count
                         PocketIonSheetNestedCard(cornerRadius: PocketIonRadii.groupInSheet) {
@@ -1169,6 +1147,32 @@ public struct AddContextSheetView: View {
                 .padding(.vertical, PocketIonSpacing.s12)
             }
             .antigravitySoftVerticalScrollEdges()
+            // Files that come while the ring has to stay wait with it.
+            .opacity(isWorkspaceRingShowing ? 0 : 1)
+            .overlay {
+                if !hasItems || isWorkspaceRingShowing {
+                    PocketIonLoadingContent(
+                        isLoading: isSearchingWorkspace && !hasItems,
+                        says: PocketIonWords.connectingTo(hostDisplayName, lang),
+                        isShowing: $isWorkspaceRingShowing
+                    ) {
+                        PocketIonRingSpinner(
+                            size: PocketIonSpec.Ring.alone,
+                            label: PocketIonWords.loading(
+                                browsingDir ? lang.t("the folder", "文件夹") : lang.t("files", "文件"),
+                                lang
+                            )
+                        )
+                    } content: {
+                        // The banner above says why nothing came, which is not the same as nothing there.
+                        if !hasItems,
+                           (liveSearchResult.errorMessage ?? "").isEmpty,
+                           (liveSearchResult.unsupportedMessage ?? "").isEmpty {
+                            nothingInWorkspaceCard
+                        }
+                    }
+                }
+            }
 
             PocketIonInsetDivider(leadingInset: 0)
 

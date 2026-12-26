@@ -74,6 +74,17 @@ public object UeSpec {
         public const val ROW: Int = 20
         /** In a bar, in the composer */
         public const val BAR: Int = 24
+        /** The badge on a page with nothing to show, how high */
+        public const val STATE: Int = 28
+    }
+
+    public object Ring {
+        /** In a line of text */
+        public const val INLINE: Int = 14
+        /** In a button, in a row, at the end of a list */
+        public const val ROW: Int = 16
+        /** Alone on a page or in a box */
+        public const val ALONE: Int = 22
     }
 
     public object Tile {
@@ -233,12 +244,32 @@ public object UeSpec {
         public const val PINNED: Int = 5
         /** Text size in per cent from which a name in the sidebar has two lines, its time or its number a line of its own, and the model a line of its own in the composer. On iPhone the accessibility sizes */
         public const val LARGE_TEXT: Int = 150
-        /** Grey rows while a list comes */
+        /** Grey rows while a list comes, each as high as the one it stands for */
         public const val SKELETON_ROWS: Int = 5
         /** A long name on a chip is shortened in the middle and keeps at least this many characters */
         public const val CHIP_NAME: Int = 12
         /** Lines of chips above the text, and half of the next one, which shows that there are more. The rest scrolls */
         public const val CHIP_LINES: Int = 3
+    }
+
+    /** Grey bars, where a list will be. Heights in dp, widths and opacity as shares of 1 */
+    public object Bars {
+        /** The bar for a title, how high */
+        public const val TITLE: Int = 12
+        /** The bar for a second line, how high */
+        public const val LINE: Int = 10
+        /** Between the two */
+        public const val GAP: Int = 8
+        /** Ink at, in light */
+        public const val LIGHT: Float = 0.08f
+        /** Ink at, in dark */
+        public const val DARK: Float = 0.1f
+        /** Rows with one line: how wide, of the room for the text */
+        public val oneWidths: List<Float> = listOf(0.24f, 0.46f, 0.58f, 0.4f, 0.66f)
+        /** Rows with two lines: the title. Then from the first again */
+        public val titleWidths: List<Float> = listOf(0.62f, 0.48f, 0.7f)
+        /** and its second line */
+        public val lineWidths: List<Float> = listOf(0.38f, 0.52f, 0.3f)
     }
 
     /** 0xAARRGGBB */
@@ -381,6 +412,11 @@ public object UeSpec {
             public const val FADE: Int = 200
             /** A toast and suggestions come up by */
             public const val RISE: Float = 8f
+        }
+
+        public object Ring {
+            /** The ring of something that works goes round once, at an even pace */
+            public const val TURN: Int = 1000
         }
 
         public object Word {
@@ -669,10 +705,10 @@ public object UeWords {
     public fun googleSignInExpired(language: AppLanguage): String = language.t("Your Google sign-in has expired. Sign in again, then retry.", "Google 登录已过期。请重新登录，然后重试。")
     /** Only read aloud, for a row that can’t be picked. Its second line says why. Not: Disabled */
     public fun notAvailable(language: AppLanguage): String = language.t("Not available", "不可用")
+    /** The way back to everything, after a search without results. Read aloud for the button that empties a search field. Not: Reset, Show all */
+    public fun clearSearch(language: AppLanguage): String = language.t("Clear search", "清除搜索内容")
     /** Puts a message back into the box. Not: Modify, Re-edit */
     public fun edit(language: AppLanguage): String = language.t("Edit", "编辑")
-    /** Only read aloud, for the button that empties a search field. Not: Reset */
-    public fun clearSearch(language: AppLanguage): String = language.t("Clear search", "清除搜索内容")
     /** On top of a conversation, the button that gets more. Not: Load earlier messages */
     public fun earlierMessages(language: AppLanguage): String = language.t("Earlier messages", "更早消息")
     /** On top of a conversation, while they come, for more than 2 s. Not: Loading earlier messages */
@@ -722,6 +758,8 @@ public object UeWords {
     public fun conversationsUnread(count: Int, language: AppLanguage): String = language.t("$count unread", "$count 条未读")
     /** Something failed. what: open the conversation · 打开对话. Not: Failed to, Unable to, Could not */
     public fun couldnt(what: String, language: AppLanguage): String = language.t("Couldn’t ${what}", "无法${what}")
+    /** The computer answers with 401 or 403. what: its name. Not: The host rejected access */
+    public fun refusedAccess(what: String, language: AppLanguage): String = language.t("${what} refused access", "${what} 拒绝了访问")
     /** The computer can’t be reached. what: its name. Not: Host offline */
     public fun isOffline(what: String, language: AppLanguage): String = language.t("${what} is offline", "${what} 已离线")
     /** The second line when it is there but nothing came back. what: its name. Not: Host didn’t answer, Request timed out */
@@ -730,7 +768,7 @@ public object UeWords {
     public fun answeredWithError(what: String, language: AppLanguage): String = language.t("${what} answered with an error.", "${what} 返回了错误。")
     /** The computer rejected this phone. what: its name. Not: Unauthorized, HTTP 401 */
     public fun signInAgain(what: String, language: AppLanguage): String = language.t("Sign in again on ${what}, then retry.", "请在 ${what} 上重新登录，然后重试。")
-    /** Only read aloud, while grey bars show. what: artifacts · 产物. Not: Loading… */
+    /** Only read aloud, for grey bars and for a ring that stands alone. what: artifacts · 产物. Not: Loading… */
     public fun loading(what: String, language: AppLanguage): String = language.t("Loading ${what}", "正在加载${what}")
     /** A search without results. Not: No results */
     public fun noMatches(what: String, language: AppLanguage): String = language.t("No matches for “${what}”", "没有找到“${what}”")

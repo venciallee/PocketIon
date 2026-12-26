@@ -2025,6 +2025,7 @@ extension AntigravitySessionStore {
             activeTurnDiffs = []
             turnDiffLoadFailure = nil
             artifactsLoadFailure = nil
+            hasReadArtifacts = false
             planChanges = []
             planComments = []
             composerAttachments = []
@@ -3569,6 +3570,7 @@ extension AntigravitySessionStore {
         if !repoBranchErrorByKey.isEmpty {
             repoBranchErrorByKey.removeAll()
         }
+        if !repoBranchRefusedKeys.isEmpty { repoBranchRefusedKeys.removeAll() }
         if lastFailedSendByCascadeId[activeCascadeId] == nil {
             stepLoadErrorText = nil
         }
@@ -4618,6 +4620,7 @@ extension AntigravitySessionStore {
             if !repoBranchErrorByKey.isEmpty {
                 repoBranchErrorByKey.removeAll()
             }
+            if !repoBranchRefusedKeys.isEmpty { repoBranchRefusedKeys.removeAll() }
         }
         let isUnverifiedResponsiveTimeout = !hostOnline && handshake.targetVerificationSource == "unverified"
         if hostOnline {
@@ -5012,6 +5015,7 @@ extension AntigravitySessionStore {
         activeTurnDiffs = []
         turnDiffLoadFailure = nil
         artifactsLoadFailure = nil
+        hasReadArtifacts = false
         let shouldPreserveActiveComposer = isEditingPendingDraft || (wasAlreadyPaired && isViewingActiveChat)
         if !shouldPreserveActiveComposer {
             pendingDraftConversation = nil

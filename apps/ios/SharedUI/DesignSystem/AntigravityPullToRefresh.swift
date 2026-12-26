@@ -138,12 +138,11 @@ public struct AntigravityPullToRefreshOrbView: View {
     }
 
     private var refreshingArc: some View {
-        AntigravityRunningArcIndicatorView(
+        PocketIonRingSpinner(
             isAnimated: isAnimated,
             size: PocketIonSpec.Top.arc,
             lineWidth: PocketIonSpec.Top.line,
-            tint: AntigravityTheme.inkReading,
-            keepsTurning: true
+            tint: AntigravityTheme.inkReading
         )
     }
 }

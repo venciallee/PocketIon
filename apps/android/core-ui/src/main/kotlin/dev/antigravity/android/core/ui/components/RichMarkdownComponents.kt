@@ -83,6 +83,8 @@ import dev.antigravity.shared.markdown.MarkdownInline
 import dev.antigravity.shared.markdown.MarkdownListMarker
 import dev.antigravity.shared.model.EmbedFileCategory
 import dev.antigravity.shared.model.ResolvedEmbedResource
+import dev.antigravity.shared.model.UeSpec
+import dev.antigravity.shared.model.UeWords
 import kotlin.math.ceil
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -382,7 +384,10 @@ fun PocketIonMarkdownDocumentLazyList(
             modifier = modifier.fillMaxSize(),
             contentAlignment = Alignment.Center,
         ) {
-            PocketIonBrandRingSpinner(size = 24.dp)
+            PocketIonBrandRingSpinner(
+                size = UeSpec.Ring.ALONE.dp,
+                label = UeWords.loading(tr("the document", "文档"), language),
+            )
         }
         return
     }
@@ -787,7 +792,7 @@ private fun TaskMark(marker: MarkdownListMarker.Task) {
             Icon(imageVector = ReplyGlyphs.Check, contentDescription = null, tint = colors.inkReading, modifier = Modifier.size(12.dp))
         } else if (marker.inProgress) {
             // Still: a reply keeps saying "in progress" long after the work ended, and nothing would ever stop the spin.
-            PocketIonBrandRingSpinner(size = 17.dp, strokeWidth = 1.9.dp, tint = colors.inkSecondary, animated = false)
+            PocketIonBrandRingSpinner(size = UeSpec.Ring.ROW.dp, tint = colors.inkSecondary, animated = false)
         }
     }
 }

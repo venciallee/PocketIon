@@ -4062,6 +4062,7 @@ extension AntigravitySessionStore {
             activeTurnDiffs = []
             turnDiffLoadFailure = nil
             artifactsLoadFailure = nil
+            hasReadArtifacts = false
             selectedDiffFileIndex = 0
             selectedDiffTurn = 0
             pendingSelectedDiffFilePath = nil

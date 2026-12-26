@@ -85,7 +85,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.BuildConfig
 import dev.antigravity.android.core.ui.components.AntigravityBackButton
-import dev.antigravity.android.core.ui.components.AntigravityThinSpinner
+import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
 import dev.antigravity.android.core.ui.components.PocketIonBrandTile
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
 import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
@@ -513,11 +513,7 @@ fun AboutPocketIonScreen(
                                                     verticalAlignment = Alignment.CenterVertically,
                                                     horizontalArrangement = Arrangement.spacedBy(spacing.s8),
                                                 ) {
-                                                    AntigravityThinSpinner(
-                                                        size = style.metrics.progressRingInlineSize,
-                                                        strokeWidth = style.metrics.progressRingStrokeWidth,
-                                                        tint = colors.slotIonBlue,
-                                                    )
+                                                    PocketIonBrandRingSpinner(size = UeSpec.Ring.INLINE.dp)
                                                     Text(
                                                         text = tr("Checking…", "检查中…"),
                                                         style = style.typography.secondary,

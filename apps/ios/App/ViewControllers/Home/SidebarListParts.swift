@@ -62,8 +62,7 @@ struct SidebarSignalsView: View {
                 .frame(width: PocketIonMetrics.GlassControl.statusDotDiameter, height: PocketIonMetrics.GlassControl.statusDotDiameter)
         } else {
             // Blue is for what opens something.
-            // ui-standard-allow: ios-part PocketIonRingSpinner always turns, a count stands still
-            AntigravityRunningArcIndicatorView(isAnimated: false, size: PocketIonSpec.Icon.inline)
+            PocketIonRingSpinner(isAnimated: false, size: PocketIonSpec.Icon.inline)
         }
     }
 
@@ -116,13 +115,6 @@ struct SidebarPinnedMoreRow: View {
         .accessibilityLabel(SidebarPinnedRows.moreVoice(hiddenCount: hiddenCount, counts: counts, language))
         .accessibilityHint(PocketIonWords.showAll(language))
         .accessibilityIdentifier("sidebar-pinned-more")
-    }
-}
-
-extension View {
-    /// The ring is drawn on the line of its box, half of the stroke outside. In the sidebar it ends where the rest does.
-    func sidebarRingEndsOnTheEdge(size: CGFloat) -> some View {
-        padding(.trailing, AntigravityRunningArcIndicatorView.lineWidth(size: size) / 2)
     }
 }
 

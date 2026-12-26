@@ -371,7 +371,7 @@ public struct AboutPocketIonView: View {
             HStack(spacing: PocketIonSpacing.s6) {
                 PocketIonRingSpinner(
                     isLoading: true,
-                    size: PocketIonMetrics.Progress.inlineRingSize - 2,
+                    size: PocketIonSpec.Ring.inline,
                     tint: AntigravityTheme.brandRingStroke
                 )
                 Text(lang.t("Checking…", "检查中…"))

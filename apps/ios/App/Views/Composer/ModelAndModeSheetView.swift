@@ -1157,16 +1157,10 @@ private struct ModelUsageInlineRefreshButton: View {
             }
         } label: {
             HStack(spacing: PocketIonSpacing.s6) {
-                if store.isRefreshingModels {
-                    AntigravityRunningArcIndicatorView(
-                        isAnimated: true,
-                        size: PocketIonMetrics.Progress.inlineRingSize,
-                        tint: AntigravityTheme.inkReading
-                    )
-                } else {
-                    Image(systemName: "arrow.counterclockwise")
-                        .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
-                }
+                // The glyph keeps its room under the ring, so the word beside it stays where it is.
+                Image(systemName: "arrow.counterclockwise")
+                    .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
+                    .pocketIonRingInPlace(isLoading: store.isRefreshingModels)
                 Text(lang.t("Refresh", "刷新"))
                     .pocketIonFont(.footnoteSemibold, maxPointSize: 16)
             }
@@ -1188,9 +1182,8 @@ private struct ModelPickerSyncStatusBanner: View {
             PocketIonSheetNestedCard(cornerRadius: PocketIonRadii.card) {
                 HStack(spacing: PocketIonSpacing.s10) {
                     if store.isRefreshingModels || store.isConnectingToBackend {
-                        AntigravityRunningArcIndicatorView(
-                            isAnimated: true,
-                            size: PocketIonMetrics.Progress.inlineRingSize,
+                        PocketIonRingSpinner(
+                            size: PocketIonSpec.Ring.inline,
                             tint: AntigravityTheme.inkReading
                         )
                         Text(lang.t("Syncing your account's model list...", "正在同步当前账号的模型列表…"))

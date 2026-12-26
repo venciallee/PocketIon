@@ -33,6 +33,7 @@ import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.ui.time.LocalPageNow
 import dev.antigravity.android.ui.time.RowTime
 import dev.antigravity.shared.model.ConversationRowActivity
+import dev.antigravity.shared.model.UeSpec
 
 /** A section title on the card's own edge, 8dp above it (the list adds its 2dp row gap). */
 @Composable
@@ -149,13 +150,13 @@ private fun SearchActivityMark(cascadeId: String, activity: ConversationRowActiv
             modifier = Modifier.size(style.iconSizes.row),
         )
         ConversationRowActivity.RETRYING_SEND -> PocketIonBrandRingSpinner(
-            size = style.metrics.progressRingInlineSize,
+            size = UeSpec.Ring.INLINE.dp,
             tint = colors.slotAmber,
             animated = animated,
             modifier = quiet,
         )
         ConversationRowActivity.RUNNING -> PocketIonBrandRingSpinner(
-            size = style.metrics.progressRingInlineSize,
+            size = UeSpec.Ring.INLINE.dp,
             animated = animated,
             modifier = quiet,
         )

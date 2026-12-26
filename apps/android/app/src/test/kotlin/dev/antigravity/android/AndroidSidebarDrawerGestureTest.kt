@@ -958,8 +958,11 @@ class AndroidSidebarDrawerGestureTest {
             }
         }
         composeRule.mainClock.advanceTimeByFrame()
+        // What comes at once shows no bars at all.
+        composeRule.onNodeWithTag("sidebar-loading-state").assertDoesNotExist()
+        composeRule.mainClock.advanceTimeBy(400)
 
-        // Empty + syncing: only the centered loading state is visible (no duplicate header `Syncing` spinner).
+        // Empty + syncing: only the grey bars are visible (no duplicate header `Syncing` spinner).
         composeRule.onNodeWithTag("sidebar-loading-state").assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithTag("sidebar-syncing-indicator").fetchSemanticsNodes().size)
 
@@ -996,8 +999,8 @@ class AndroidSidebarDrawerGestureTest {
             projects = listOf(sampleProject),
             summaries = listOf(sampleSummary),
         )
-        composeRule.mainClock.advanceTimeByFrame()
-        composeRule.mainClock.advanceTimeByFrame()
+        // Bars that have just come stay for half a second, or they would flicker.
+        composeRule.mainClock.advanceTimeBy(1_000)
 
         assertEquals(0, composeRule.onAllNodesWithTag("sidebar-loading-state").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("sidebar-syncing-indicator").fetchSemanticsNodes().size)

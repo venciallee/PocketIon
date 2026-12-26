@@ -110,8 +110,12 @@ public struct AntigravityMarkdownDocumentView<Header: View, Footer: View>: View 
             if let activePlan {
                 documentList(plan: activePlan)
             } else {
-                PocketIonRingSpinner(size: 18, tint: AntigravityTheme.inkSecondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                PocketIonRingSpinner(
+                    size: PocketIonSpec.Ring.alone,
+                    tint: AntigravityTheme.inkSecondary,
+                    label: PocketIonWords.loading(lang.t("the document", "文档"), lang)
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
 
             if let copiedRefLabel {

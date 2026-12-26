@@ -277,7 +277,7 @@ struct HomeApprovalMark: View {
                 .launchMark(color: color, order: launchOrder, kind: .icon)
                 .opacity(mark == nil ? 1 : 0)
             if mark == .busy {
-                AntigravityRunningArcIndicatorView(isAnimated: isAnimated, size: HomeListMetrics.markSlot)
+                PocketIonRingSpinner(isAnimated: isAnimated)
                     .accessibilityIdentifier(spinnerIdentifier)
                     .transition(.opacity)
             }
@@ -306,7 +306,7 @@ struct HomeHiddenApprovalsMark: View {
             HomeDotMark(color: PocketIonAccentSlot.amber.swatchColor)
                 .opacity(approvals.isEmpty ? 1 : 0)
             if isBusy {
-                AntigravityRunningArcIndicatorView(isAnimated: isAnimated, size: HomeListMetrics.markSlot)
+                PocketIonRingSpinner(isAnimated: isAnimated, size: PocketIonSpec.Ring.inline)
                     .transition(.opacity)
             }
             if isThrough {
@@ -506,7 +506,7 @@ struct HomeNeedsYouRow: View {
                 .padding(.leading, PocketIonSpacing.s8)
                 .accessibilityIdentifier("btn-check-approval-\(cascadeId)")
             case .checking:
-                AntigravityRunningArcIndicatorView(isAnimated: isAnimated, size: 16)
+                PocketIonRingSpinner(isAnimated: isAnimated, label: language.t("Checking status", "正在核对状态"))
                     .padding(.leading, HomeListMetrics.chevronGap)
                     .accessibilityIdentifier("home-check-approval-spinner-\(cascadeId)")
             case .retry:

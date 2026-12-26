@@ -44,7 +44,6 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Unarchive
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -60,6 +59,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.sp
+import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import androidx.compose.runtime.Composable
@@ -2201,11 +2201,7 @@ private fun AntigravityAppShell(
                         ) {
                             when (feedback?.tone) {
                                 ActionFeedbackTone.PROGRESS -> {
-                                    CircularProgressIndicator(
-                                        strokeWidth = 2.dp,
-                                        color = colors.inkReading,
-                                        modifier = Modifier.size(16.dp),
-                                    )
+                                    PocketIonBrandRingSpinner(tint = colors.inkReading)
                                 }
                                 ActionFeedbackTone.ERROR -> {
                                     Icon(

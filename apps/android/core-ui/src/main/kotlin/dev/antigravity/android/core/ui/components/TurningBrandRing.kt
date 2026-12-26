@@ -54,7 +54,6 @@ fun UsualRingUnderStillMark(modifier: Modifier = Modifier) {
         PocketIonBrandRingSpinner(
             modifier = modifier.testTag("ring-under-still-mark"),
             size = UeSpec.SignIn.RING.dp,
-            strokeWidth = style.metrics.progressRingStrokeWidth,
         )
     }
 }

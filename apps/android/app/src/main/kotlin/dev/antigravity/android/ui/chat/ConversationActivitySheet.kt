@@ -42,7 +42,6 @@ import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Terminal
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
@@ -79,12 +78,14 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.core.ui.components.AntigravityMaterialSheetContainer
 import dev.antigravity.android.core.ui.components.PocketIonBrandMark
 import dev.antigravity.android.core.ui.components.PocketIonBrandMarkStatus
+import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
 import dev.antigravity.android.core.ui.components.PocketIonDestructiveButton
 import dev.antigravity.android.core.ui.components.PocketIonFilterPill
 import dev.antigravity.android.core.ui.components.PocketIonGroupedCard
 import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
 import dev.antigravity.android.core.ui.components.PocketIonListRow
+import dev.antigravity.android.core.ui.components.PocketIonLoadingContent
 import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonRowRhythm
 import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
@@ -92,9 +93,12 @@ import dev.antigravity.android.core.ui.components.PocketIonSegmentedControl
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedGroup
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
 import dev.antigravity.android.core.ui.components.PocketIonSheetHeader
+import dev.antigravity.android.core.ui.components.PocketIonSkeletonListCard
 import dev.antigravity.android.core.ui.components.PocketIonStateCard
+import dev.antigravity.android.core.ui.components.PocketIonStateCardPlace
 import dev.antigravity.android.core.ui.components.PocketIonStatusPill
 import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
+import dev.antigravity.android.core.ui.components.PocketIonWayOut
 import dev.antigravity.android.core.ui.components.pocketIonSegmentedShape
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
@@ -104,6 +108,7 @@ import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.android.ui.rememberConversationComputer
 import dev.antigravity.android.ui.time.LocalPageNow
 import dev.antigravity.android.ui.time.PageSeconds
 import dev.antigravity.android.ui.time.RunningClock
@@ -121,6 +126,7 @@ import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.SwarmBoardPayload
 import dev.antigravity.shared.model.SwarmBoardPost
 import dev.antigravity.shared.model.SwarmMemberItem
+import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.protocol.CapabilitySupportState
 import dev.antigravity.shared.protocol.HostCapability
 import kotlinx.coroutines.delay
@@ -273,6 +279,7 @@ fun ConversationActivitySheet(
     val activeSummary = remember(syncState.summaries, activeCascadeId) {
         syncState.summaries.firstOrNull { it.cascadeId == activeCascadeId }
     }
+    val conversationComputer = rememberConversationComputer(coordinator, activeSummary)
     val runtimeBadgeLabel = remember(activeSummary, connectionState.activeHost, language) {
         when {
             activeSummary?.isCloud == true -> language.t("Cloud", "云端")
@@ -406,6 +413,7 @@ fun ConversationActivitySheet(
                         repoName = repoName,
                         activeGitBranch = activeGitBranch,
                         planArtifactTitle = planArtifactTitle,
+                        computerName = conversationComputer.name,
                         language = language,
                         onDismiss = onDismiss,
                         onRefreshSwarm = {
@@ -504,6 +512,54 @@ fun ConversationActivitySheet(
     }
 }
 
+/** Nothing to show in the sheet: no commands or no Swarm yet. */
+@Composable
+internal fun NothingInActivity(
+    isSwarm: Boolean,
+    isRefreshing: Boolean,
+    computerName: String,
+    onRefresh: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val language = LocalAppLanguage.current
+    // Refresh was tapped on the card: it stays, with a ring in its button.
+    var isAskedFromCard by remember { mutableStateOf(false) }
+    LaunchedEffect(isRefreshing) { if (!isRefreshing) isAskedFromCard = false }
+    PocketIonLoadingContent(
+        isLoading = isSwarm && isRefreshing && !isAskedFromCard,
+        atOnce = true,
+        says = UeWords.connectingTo(computerName, language),
+        wayOut = PocketIonWayOut(UeWords.retry(language), onRefresh),
+        placeholder = {
+            PocketIonSkeletonListCard(label = "Swarm", lines = 2, hasLead = true)
+        },
+        modifier = modifier,
+    ) {
+        if (isSwarm) {
+            PocketIonStateCard(
+                title = tr("No Swarm yet", "暂无 Swarm"),
+                subtitle = tr("Type /swarm to start one.", "输入 /swarm 即可开始。"),
+                place = PocketIonStateCardPlace.SHEET,
+                isWorking = isRefreshing,
+                actionText = tr("Refresh", "刷新"),
+                actionTestTag = "btn-swarm-empty-refresh",
+                onActionClick = {
+                    isAskedFromCard = true
+                    onRefresh()
+                },
+                modifier = Modifier.testTag("activity-empty-state"),
+            )
+        } else {
+            PocketIonStateCard(
+                title = tr("No background tasks yet", "暂无后台任务"),
+                subtitle = tr("Commands show up here while they run.", "命令运行时会显示在这里。"),
+                place = PocketIonStateCardPlace.SHEET,
+                modifier = Modifier.testTag("activity-empty-state"),
+            )
+        }
+    }
+}
+
 @Composable
 private fun ActivityRootContent(
     snapshot: ConversationActivitySnapshot,
@@ -516,6 +572,7 @@ private fun ActivityRootContent(
     repoName: String,
     activeGitBranch: String?,
     planArtifactTitle: String?,
+    computerName: String,
     language: AppLanguage,
     onDismiss: () -> Unit,
     onRefreshSwarm: () -> Unit,
@@ -555,16 +612,12 @@ private fun ActivityRootContent(
                                 .testTag("btn-swarm-refresh"),
                             contentAlignment = Alignment.Center,
                         ) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = colors.accentPeriwinkle,
-                            )
+                            PocketIonBrandRingSpinner(label = UeWords.loading("Swarm", language))
                         }
                     } else {
                         PocketIonTopBarIconButton(
                             icon = Icons.Rounded.Refresh,
-                            contentDescription = tr("Refresh Swarm", "刷新 Swarm"),
+                            contentDescription = tr("Refresh", "刷新"),
                             onClick = onRefreshSwarm,
                             modifier = Modifier.testTag("btn-swarm-refresh"),
                         )
@@ -595,64 +648,13 @@ private fun ActivityRootContent(
         }
 
         if (!snapshot.hasAnyActivity) {
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .testTag("activity-empty-state"),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (isSwarmFocused && isRefreshingSwarm) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(spacing.s10),
-                        modifier = Modifier.padding(spacing.s20),
-                    ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(28.dp),
-                            strokeWidth = 2.5.dp,
-                            color = colors.accentPeriwinkle,
-                        )
-                        Text(
-                            text = tr("Loading Swarm board…", "正在加载 Swarm 协作看板…"),
-                            style = style.typography.titleMedium,
-                            color = colors.inkReading,
-                        )
-                        Text(
-                            text = tr(
-                                "Fetching active members and recent board updates.",
-                                "正在拉取当前对话的协作团队成员与讨论板。",
-                            ),
-                            style = style.typography.secondary,
-                            color = colors.inkSecondary,
-                        )
-                    }
-                } else {
-                    PocketIonStateCard(
-                        title = if (isSwarmFocused) {
-                            tr("No active Swarm found", "暂未检测到活跃的 Swarm")
-                        } else {
-                            tr("No background tasks yet", "暂无后台任务")
-                        },
-                        subtitle = if (isSwarmFocused) {
-                            tr(
-                                "Start a /swarm session or tap Refresh to load the latest roster and board posts.",
-                                "发起 /swarm 协作或点击刷新以拉取最新的成员状态与共享讨论板。",
-                            )
-                        } else {
-                            tr(
-                                "Shell commands, subagents, workflows, and active Swarm workers in this conversation will appear here.",
-                                "当前对话运行的终端命令、子代理、工作流与多代理协作状态会显示在这里。",
-                            )
-                        },
-                        icon = if (isSwarmFocused) SolidGlyphs.Sparkle else Icons.Rounded.Terminal,
-                        iconSlot = PocketIonAccentSlot.ION_BLUE,
-                        actionText = if (isSwarmFocused) tr("Refresh Swarm", "刷新 Swarm") else null,
-                        actionIcon = if (isSwarmFocused) Icons.Rounded.Refresh else null,
-                        onActionClick = if (isSwarmFocused) onRefreshSwarm else null,
-                    )
-                }
-            }
+            NothingInActivity(
+                isSwarm = isSwarmFocused,
+                isRefreshing = isRefreshingSwarm,
+                computerName = computerName,
+                onRefresh = onRefreshSwarm,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+            )
         } else {
             val swarmBoardForStrings = snapshot.swarmBoard
             val swarmPlanSubtitle = if (swarmBoardForStrings != null) {

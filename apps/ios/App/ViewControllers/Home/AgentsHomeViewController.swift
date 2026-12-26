@@ -1385,10 +1385,7 @@ public struct AgentsHomeViewController: View {
                 subtitle: subtitle,
                 time: RowTime(id: summary.cascadeId, runningSince: start, language: lang, leading: PocketIonSpacing.s12)
             ) {
-                AntigravityRunningArcIndicatorView(
-                    isAnimated: isAnimated && rowState.isAnimated,
-                    size: HomeListMetrics.markSlot
-                )
+                PocketIonRingSpinner(isAnimated: isAnimated && rowState.isAnimated)
             }
         }
         .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.84))
@@ -1434,9 +1431,9 @@ public struct AgentsHomeViewController: View {
                 case .unread:
                     HomeDotMark(color: PocketIonAccentSlot.emerald.swatchColor, isOut: isRead, index: index)
                 case .running:
-                    AntigravityRunningArcIndicatorView(
+                    PocketIonRingSpinner(
                         isAnimated: isRingAnimated && !store.isVerificationMode,
-                        size: 14,
+                        size: PocketIonSpec.Ring.inline,
                         tint: AntigravityTheme.inkSecondary
                     )
                 }
@@ -1783,6 +1780,10 @@ private struct HomeComposerProjectSelectorBarView: View {
         return store.isRefreshingSelectedHost
     }
 
+    private var isProjectNameComing: Bool {
+        usesLiveStoreData && !store.isVerificationMode && isShowingProjectLoadingPlaceholder
+    }
+
     private var resolvedSelectedProjectTitle: String {
         if isExplicitNoProjectSelected {
             return lang.t("No Project", "无项目")
@@ -1792,9 +1793,6 @@ private struct HomeComposerProjectSelectorBarView: View {
         }
         if store.isVerificationMode {
             return "ledger-svc"
-        }
-        if usesLiveStoreData && isShowingProjectLoadingPlaceholder {
-            return lang.t("Loading...", "加载中...")
         }
         return lang.t("No Project", "无项目")
     }
@@ -1880,7 +1878,10 @@ private struct HomeComposerProjectSelectorBarView: View {
                 )
                 .equatable()
             } label: {
-                ComposerTargetPill(title: resolvedSelectedProjectTitle) {
+                ComposerTargetPill(
+                    title: isProjectNameComing ? nil : resolvedSelectedProjectTitle,
+                    loadingWhat: lang.t("project", "项目")
+                ) {
                     ComposerProjectMark(hasProject: selectedProject != nil, isCloud: isCloud)
                 }
             }
@@ -2376,6 +2377,7 @@ public struct AgentsSidebarDrawerPanelView: View {
 
     @State private var isSearchExpanded: Bool = false
     @State private var searchQuery: String = ""
+    @State private var areDrawerBarsShowing: Bool = false
     @State private var isPullRefreshing: Bool = false
     /// All pinned conversations instead of the first five. Not stored: closed again with the section and the sidebar.
     @State private var isPinnedOpen: Bool = false
@@ -2602,6 +2604,8 @@ public struct AgentsSidebarDrawerPanelView: View {
         var lastComputedSnapshotKey: Int?
         var lastStructuralScopeKey: Int?
         var lastRenderedSnapshot: DrawerSidebarSnapshot?
+        /// The headers that stand above the grey bars.
+        var entriesWithoutRows: [DrawerFlatEntry] = []
     }
 
     /// One row of the drawer's single flat `LazyVStack`. Nesting lazy stacks inside the outer one collapses
@@ -3772,6 +3776,15 @@ public struct AgentsSidebarDrawerPanelView: View {
                     ? !flatRows.isEmpty
                     : (!unpinnedProjects.isEmpty || !recentsRows.isEmpty))
 
+            // Rows that come while the grey bars have to stay wait with them.
+            let shownEntries: [DrawerFlatEntry] = {
+                guard hasAnyVisibleDrawerContent else {
+                    sideEffectState.entriesWithoutRows = flatLayout.entries
+                    return flatLayout.entries
+                }
+                return areDrawerBarsShowing ? sideEffectState.entriesWithoutRows : flatLayout.entries
+            }()
+
             if usesLiveData {
                 DrawerMissingConversationListNotice(store: store, lang: lang)
             }
@@ -3781,7 +3794,7 @@ public struct AgentsSidebarDrawerPanelView: View {
             ScrollViewReader { scrollProxy in
                 ScrollView(.vertical, showsIndicators: false) {
                     LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(flatLayout.entries) { entry in
+                        ForEach(shownEntries) { entry in
                             drawerFlatEntryView(
                                 entry,
                                 scrollResetKey: drawerScrollResetKey
@@ -3803,73 +3816,18 @@ public struct AgentsSidebarDrawerPanelView: View {
                         )
 
                     let trimmedDrawerSearchQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !hasAnyVisibleDrawerContent && !trimmedDrawerSearchQuery.isEmpty {
-                        VStack(spacing: 10) {
-                            Image(systemName: "magnifyingglass")
-                                .font(.system(size: 22, weight: .regular))
-                                .foregroundStyle(AntigravityTheme.textMuted)
-                            Text(
-                                lang.t(
-                                    "No results for \"\(trimmedDrawerSearchQuery)\"",
-                                    "未找到与“\(trimmedDrawerSearchQuery)”匹配的内容"
-                                )
-                            )
-                            .font(.system(size: 14, weight: .medium))
-                            .foregroundStyle(AntigravityTheme.textSecondary)
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal, 16)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 36)
-                        .accessibilityIdentifier("sidebar-empty-search-state")
-                    } else if !hasAnyVisibleDrawerContent && trimmedDrawerSearchQuery.isEmpty && (isPullRefreshing || store.isDrawerSyncing) {
-                        if !isPullRefreshing {
-                            VStack(spacing: 10) {
-                                ProgressView()
-                                    .tint(AntigravityTheme.accentPeriwinkle)
-                                Text(lang.t("Loading conversations...", "正在加载对话..."))
-                                    .font(.system(size: 13, weight: .medium))
-                                    .foregroundStyle(AntigravityTheme.textSecondary)
+                    if !hasAnyVisibleDrawerContent || areDrawerBarsShowing {
+                        DrawerWithoutRowsView(
+                            store: store,
+                            canWait: !hasAnyVisibleDrawerContent
+                                && trimmedDrawerSearchQuery.isEmpty
+                                && !isPullRefreshing,
+                            isShowing: $areDrawerBarsShowing
+                        ) {
+                            if !hasAnyVisibleDrawerContent {
+                                drawerStateCard(searchedFor: trimmedDrawerSearchQuery)
                             }
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 36)
-                            .accessibilityElement(children: .combine)
-                            .accessibilityIdentifier("sidebar-loading-state")
                         }
-                    } else if !hasAnyVisibleDrawerContent && trimmedDrawerSearchQuery.isEmpty && (store.displayOptions.archivedOnly || store.displayOptions.filterScopeLabel != "All conversations") {
-                        VStack(spacing: 10) {
-                            Image(systemName: store.displayOptions.archivedOnly ? "archivebox" : "line.3.horizontal.decrease.circle")
-                                .font(.system(size: 22, weight: .regular))
-                                .foregroundStyle(AntigravityTheme.textMuted)
-                            Text(
-                                store.displayOptions.archivedOnly
-                                    ? lang.t("No archived conversations", "暂无已归档对话")
-                                    : lang.t("No matching conversations", "暂无符合条件的对话")
-                            )
-                            .font(.system(size: 14, weight: .medium))
-                            .foregroundStyle(AntigravityTheme.textSecondary)
-                            Button {
-                                store.updateDisplayOptions {
-                                    $0.archivedOnly = false
-                                    $0.filterScopeLabel = "All conversations"
-                                }
-                            } label: {
-                                Text(lang.t("Show all conversations", "显示全部对话"))
-                                    .font(.system(size: 13.5, weight: .medium))
-                                    .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 7)
-                                    .background(
-                                        Capsule()
-                                            .fill(AntigravityTheme.accentPeriwinkle.opacity(0.14))
-                                    )
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("btn-sidebar-clear-filter")
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 36)
-                        .accessibilityIdentifier("sidebar-empty-filter-state")
                     }
                 }
                 .padding(.bottom, 16)
@@ -4448,6 +4406,42 @@ public struct AgentsSidebarDrawerPanelView: View {
     }
 
     @ViewBuilder
+    private func drawerStateCard(searchedFor query: String) -> some View {
+        let isArchive = store.displayOptions.archivedOnly
+        Group {
+            if !query.isEmpty {
+                PocketIonStateCard(
+                    systemImage: "magnifyingglass",
+                    title: PocketIonWords.noMatches(query, lang),
+                    message: lang.t("Search looks at titles and project names.", "只搜索标题和项目名。"),
+                    actionTitle: PocketIonWords.clearSearch(lang),
+                    actionIdentifier: "btn-clear-search"
+                ) {
+                    searchQuery = ""
+                }
+                .accessibilityIdentifier("sidebar-empty-search-state")
+            } else if !isPullRefreshing, isArchive || store.displayOptions.filterScopeLabel != "All conversations" {
+                PocketIonStateCard(
+                    systemImage: isArchive ? "archivebox" : "line.3.horizontal.decrease",
+                    title: isArchive
+                        ? lang.t("No archived conversations", "暂无已归档对话")
+                        : lang.t("No matching conversations", "暂无符合条件的对话"),
+                    actionTitle: lang.t("Show all conversations", "显示全部对话"),
+                    actionIdentifier: "btn-sidebar-clear-filter"
+                ) {
+                    store.updateDisplayOptions {
+                        $0.archivedOnly = false
+                        $0.filterScopeLabel = "All conversations"
+                    }
+                }
+                .accessibilityIdentifier("sidebar-empty-filter-state")
+            }
+        }
+        .padding(.horizontal, PocketIonSpacing.s16)
+        .padding(.vertical, PocketIonSpacing.s8)
+    }
+
+    @ViewBuilder
     private func drawerFlatEntryView(
         _ entry: DrawerFlatEntry,
         scrollResetKey: String
@@ -5013,14 +5007,12 @@ public struct AgentsSidebarDrawerPanelView: View {
             .accessibilityLabel(lang.t("Send failed", "发送失败"))
             .accessibilityIdentifier("drawer-failed-dot-\(row.id)")
         } else if row.isRetryingSend {
-            AntigravityRunningArcIndicatorView(
+            PocketIonRingSpinner(
                 isAnimated: isVisible && (!store.isVerificationMode || store.isLiveBackendConnected),
-                size: 14,
-                tint: PocketIonAccentSlot.amber.swatchColor
+                size: PocketIonSpec.Ring.inline,
+                tint: PocketIonAccentSlot.amber.swatchColor,
+                label: lang.t("Retrying send", "正在重试发送")
             )
-            .sidebarRingEndsOnTheEdge(size: 14)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(lang.t("Retrying send", "正在重试发送"))
             .accessibilityIdentifier("drawer-retrying-\(row.id)")
         } else if row.statusCategory == .waiting {
             stateDot(.needsYou, .amber)
@@ -5037,16 +5029,11 @@ public struct AgentsSidebarDrawerPanelView: View {
                 )
                 .accessibilityIdentifier("loading-background-task-\(row.id)")
         } else if row.statusCategory == .running {
-            AntigravityRunningArcIndicatorView(
+            PocketIonRingSpinner(
                 isAnimated: isVisible && (!store.isVerificationMode || store.isLiveBackendConnected),
-                size: 14
+                size: PocketIonSpec.Ring.inline,
+                label: lang.t("Running", "运行中")
             )
-            .sidebarRingEndsOnTheEdge(size: 14)
-            // The arc is drawn without an accessibility element of its own, so the identifier was
-            // dropped and VoiceOver never said the row is running. Make it one labeled element,
-            // like the failed and retrying indicators above.
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(lang.t("Running", "运行中"))
             .accessibilityIdentifier("loading-four-dots-\(row.id)")
         } else if row.statusCategory == .failed {
             stateDot(.failed, .coral)
@@ -5111,6 +5098,35 @@ public struct AgentsSidebarDrawerPanelView: View {
             withAnimation(AntigravityMotion.drawerClose()) {
                 store.isSidebarPresented = false
             }
+        }
+    }
+}
+
+/// The sidebar without a row: grey bars while a sync may still bring some, else why there are none.
+/// It reads `isDrawerSyncing` itself, so that a sync that starts or ends draws only this again and not the sidebar.
+private struct DrawerWithoutRowsView<StateCard: View>: View {
+    @Environment(\.appLanguage) private var lang
+
+    let store: AntigravitySessionStore
+    let canWait: Bool
+    @Binding var isShowing: Bool
+    @ViewBuilder let stateCard: () -> StateCard
+
+    var body: some View {
+        PocketIonLoadingContent(
+            isLoading: canWait && store.isDrawerSyncing,
+            wayOut: (PocketIonWords.retry(lang), { Task { await store.refreshFromDrawerPull() } }),
+            isShowing: $isShowing
+        ) {
+            PocketIonSkeletonListCard(
+                label: lang.t("conversations", "对话"),
+                lines: 2,
+                hasLead: false,
+                isInBox: false,
+                identifier: "sidebar-loading-state"
+            )
+        } content: {
+            stateCard()
         }
     }
 }
@@ -5359,23 +5375,21 @@ private struct GlobalConversationSearchSheet: View {
             }
 
             if results.isEmpty && projectResults.isEmpty {
-                VStack(spacing: PocketIonSpacing.s10) {
-                    Spacer(minLength: PocketIonSpacing.s28)
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 28, weight: .light))
-                        .foregroundStyle(AntigravityTheme.inkMuted)
-                    Text(
-                        trimmedQuery.isEmpty
-                            ? lang.t("No recent chats", "暂无最近对话")
-                            : lang.t("No results for \"\(trimmedQuery)\"", "未找到与“\(trimmedQuery)”匹配的内容")
-                    )
-                    .pocketIonFont(.subheadSemibold, maxPointSize: 18)
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .multilineTextAlignment(.center)
-                    Spacer()
+                Group {
+                    if trimmedQuery.isEmpty {
+                        PocketIonStateCard(title: lang.t("No recent chats", "暂无最近对话"), place: .sheet)
+                    } else {
+                        PocketIonStateCard(
+                            title: PocketIonWords.noMatches(trimmedQuery, lang),
+                            message: lang.t("Search looks at titles and project names.", "只搜索标题和项目名。"),
+                            actionTitle: PocketIonWords.clearSearch(lang),
+                            place: .sheet,
+                            actionIdentifier: "btn-clear-search"
+                        ) {
+                            query = ""
+                        }
+                    }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(.horizontal, PocketIonSpacing.s28)
                 .onAppear { listHeight = 0 }
             } else {
                 ScrollView(.vertical, showsIndicators: false) {
@@ -5549,13 +5563,13 @@ private struct GlobalConversationSearchSheet: View {
         case .newReply:
             PocketIonStatusDot(slot: .emerald, diameter: 9)
         case .retryingSend:
-            AntigravityRunningArcIndicatorView(
+            PocketIonRingSpinner(
                 isAnimated: isAnimated,
-                size: 14,
+                size: PocketIonSpec.Ring.inline,
                 tint: PocketIonAccentSlot.amber.swatchColor
             )
         case .running:
-            AntigravityRunningArcIndicatorView(isAnimated: isAnimated, size: 14)
+            PocketIonRingSpinner(isAnimated: isAnimated, size: PocketIonSpec.Ring.inline)
         case .backgroundTask:
             Image(systemName: "terminal")
                 .font(.system(size: 14, weight: .medium))

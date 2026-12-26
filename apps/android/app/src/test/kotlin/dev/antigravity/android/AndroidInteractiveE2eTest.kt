@@ -1852,11 +1852,14 @@ class AndroidInteractiveE2eTest {
             }
         }
 
-        composeRule.onNodeWithTag("chat-step-load-error-card").assertIsDisplayed()
-        composeRule.onNodeWithText("Could not load trajectory steps").assertIsDisplayed()
-        composeRule.onNodeWithTag("btn-chat-retry-steps").performClick()
+        composeRule.onNodeWithTag("chat-load-failed").assertIsDisplayed()
+        composeRule.onNodeWithText("Couldn’t load the conversation").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-chat-load-retry").performClick()
         assertEquals(1, retryTapped)
         assertEquals(null, coordinator.chatState.value.stepLoadErrorText)
+        // While it is tried again the card stays, and only its button shows that.
+        composeRule.onNodeWithTag("chat-load-failed").assertIsDisplayed()
+        composeRule.onNodeWithTag("chat-loading-steps").assertDoesNotExist()
     }
 
     @Test
@@ -5252,7 +5255,7 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("sheet-single-file-diff").assertIsDisplayed()
         composeRule.onNodeWithText("L1–120", substring = true, useUnmergedTree = true).assertDoesNotExist()
         composeRule.onNodeWithText("Line-by-line patch content", substring = true, useUnmergedTree = true).assertDoesNotExist()
-        composeRule.onNodeWithText("Preview unavailable for this file from this host.", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("This computer gave no preview for this file.", useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test
@@ -5317,7 +5320,8 @@ class AndroidInteractiveE2eTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("diff-load-failed").assertIsDisplayed()
-        composeRule.onNodeWithText("The host rejected access", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Your computer refused access", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Sign in again on Your computer, then retry.", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("btn-diff-retry").assertIsDisplayed()
         composeRule.onNodeWithTag("diff-empty-state").assertDoesNotExist()
     }
@@ -6439,14 +6443,17 @@ class AndroidInteractiveE2eTest {
         }
         composeRule.waitForIdle()
 
-        // 1. Open Automations from sidebar -> "Create with Prompt" is immediately available with zero blocking spinner
-        // and without a duplicate inline Create card stacked above the empty-state card.
+        // 1. Open Automations from the sidebar: the computer is offline, so nobody knows whether it has any. The page
+        // says so at once, and an automation can still be written.
         composeRule.onNodeWithTag("btn-sidebar").performClick()
         composeRule.onNodeWithTag("drawer-automations").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("input-automation-prompt").assertDoesNotExist()
-        composeRule.onNodeWithTag("btn-create-automation").assertDoesNotExist()
-        composeRule.onNodeWithTag("btn-empty-agent-automation").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("automations-hosts-offline").assertIsDisplayed()
+        composeRule.onNodeWithText("Mac mini is offline").assertIsDisplayed()
+        composeRule.onNodeWithTag("automations-empty-card").assertDoesNotExist()
+        composeRule.onNodeWithTag("btn-empty-agent-automation").assertDoesNotExist()
+        composeRule.onNodeWithTag("input-automation-prompt").performTextInput("Check the build every morning")
+        composeRule.onNodeWithTag("btn-create-automation").performClick()
         composeRule.waitForIdle()
 
         // 2. Jumps directly into unsent /automation draft conversation (no loading pill, removable chip, target host selector).
@@ -6471,7 +6478,7 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("draft-host-option-$onlineHostId").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("Say what should run, and when", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Check the build every morning", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("btn-draft-recheck-host").assertDoesNotExist()
         composeRule.onNodeWithTag("composer-btn-send").assertIsEnabled()
 
@@ -7348,9 +7355,10 @@ class AndroidInteractiveE2eTest {
             composeRule.waitUntil(timeoutMillis = 5_000L) {
                 getSidecarsCalls.get() >= 1 && !coordinator.workspaceStore.state.value.isLoadingAutomations
             }
-            composeRule.waitForIdle()
-
-            composeRule.onNodeWithTag("automations-empty-card").assertIsDisplayed()
+            // Bars that have come stay for half a second, so the card can be a moment behind the answer.
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                composeRule.onAllNodesWithTag("automations-empty-card").fetchSemanticsNodes().isNotEmpty()
+            }
             composeRule.onNodeWithText("Refresh Automations", substring = true).assertDoesNotExist()
 
             val callsBeforePull = getSidecarsCalls.get()
@@ -11618,6 +11626,17 @@ class AndroidInteractiveE2eTest {
             availableRepos = emptyList(),
             contextCandidates = emptyList(),
             selectedProjectId = mainProject.id,
+        )
+        // What the computer gave last time. Without it the sheet waits for the computer with grey bars.
+        coordinator.workspaceStore.seedRepoBranchesForFixture(
+            RepoBranchesSnapshot(
+                repoUri = mainProject.workspaceUri,
+                repoPath = "/Users/dev/code/demo-main",
+                repoName = "demo-main",
+                branches = listOf(RepoBranchInfo(name = "main", isCurrentBranch = true)),
+                fetchedAtEpochMs = System.currentTimeMillis(),
+            ),
+            instanceUuid = "uuid-dev-mac",
         )
         coordinator.conversationSyncStore.seedFixtureData(
             workspaces = emptyList(),

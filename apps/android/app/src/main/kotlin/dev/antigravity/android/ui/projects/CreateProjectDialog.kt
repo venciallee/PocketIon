@@ -22,7 +22,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
-import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -58,6 +57,7 @@ import dev.antigravity.android.core.ui.components.PocketIonSegmentedControl
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedGroup
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
 import dev.antigravity.android.core.ui.components.PocketIonStateCard
+import dev.antigravity.android.core.ui.components.PocketIonStateCardPlace
 import dev.antigravity.android.core.ui.components.PocketIonStatusPill
 import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
 import dev.antigravity.android.core.ui.components.StatusDot
@@ -280,13 +280,9 @@ fun CreateProjectScreen(
 
                     if (!targetResolution.hasAnyAvailableTarget) {
                         PocketIonStateCard(
-                            title = tr("No online devices or Cloud connection", "暂无在线设备或云端连接"),
-                            subtitle = tr(
-                                "Connect a desktop device or sign in to Antigravity Cloud before creating a project.",
-                                "请先连接一台在线桌面设备，或登录 Antigravity 云端后再创建项目。",
-                            ),
-                            icon = Icons.Rounded.WifiOff,
-                            iconSlot = PocketIonAccentSlot.CORAL,
+                            title = tr("No computer is online", "没有在线的电脑"),
+                            subtitle = tr("Turn one on, or sign in to the cloud.", "请打开一台电脑，或登录云端。"),
+                            place = PocketIonStateCardPlace.SHEET,
                             modifier = Modifier.testTag("banner-no-online-targets"),
                         )
                     } else if (targetResolution.onlineHosts.isEmpty()) {

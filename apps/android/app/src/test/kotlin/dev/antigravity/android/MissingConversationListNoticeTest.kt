@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTouchHeightIsEqualTo
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -63,7 +64,8 @@ class MissingConversationListNoticeTest {
         }
         composeRule.onNodeWithTag(RETRY).assertTouchHeightIsEqualTo(48.dp).performClick()
 
-        composeRule.onNodeWithTag(RETRY).assertDoesNotExist()
+        // The button keeps its place, and a second tap asks nobody.
+        composeRule.onNodeWithTag(RETRY).assertIsNotEnabled().performClick()
         composeRule.onNodeWithTag(NOTICE).assertIsDisplayed()
         assertEquals(1, retries)
     }

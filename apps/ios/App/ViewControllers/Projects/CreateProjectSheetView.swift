@@ -327,7 +327,12 @@ public struct CreateProjectSheetView: View {
             PocketIonSectionEyebrow(lang.t("Runs on", "运行环境"))
 
             if !resolution.hasAnyAvailableTarget {
-                offlineUnavailableCard
+                PocketIonStateCard(
+                    title: lang.t("No computer is online", "没有在线的电脑"),
+                    message: lang.t("Turn one on, or sign in to the cloud.", "请打开一台电脑，或登录云端。"),
+                    place: .sheet
+                )
+                .accessibilityIdentifier("banner-no-online-targets")
             } else if resolution.onlineHosts.isEmpty {
                 PocketIonSheetNestedCard {
                     PocketIonListRow(
@@ -412,20 +417,6 @@ public struct CreateProjectSheetView: View {
         .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityIdentifier(accessibilityId)
-    }
-
-    private var offlineUnavailableCard: some View {
-        PocketIonSheetNestedCard {
-            PocketIonListRow(
-                leading: .badge(systemName: "wifi.slash", slot: .coral),
-                title: lang.t("No online devices or Cloud", "暂无在线设备或云端连接"),
-                subtitle: lang.t(
-                    "Connect a desktop device or sign in to Cloud first.",
-                    "请先连接桌面设备或登录云端。"
-                )
-            )
-        }
-        .accessibilityIdentifier("banner-no-online-targets")
     }
 
     // MARK: - 3A. Desktop Source (Board 024 honest RPC set: Remote Folder Picker + optional Device Switcher + manual path)

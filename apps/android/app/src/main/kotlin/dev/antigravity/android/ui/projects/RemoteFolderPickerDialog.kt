@@ -24,7 +24,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CreateNewFolder
-import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -44,29 +43,37 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
-import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
 import dev.antigravity.android.core.ui.components.PocketIonConfirmDialog
 import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
 import dev.antigravity.android.core.ui.components.PocketIonListRow
+import dev.antigravity.android.core.ui.components.PocketIonLoadingContent
 import dev.antigravity.android.core.ui.components.PocketIonModalDialog
 import dev.antigravity.android.core.ui.components.PocketIonModalSheet
 import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonRowRhythm
-import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
+import dev.antigravity.android.core.ui.components.PocketIonSkeletonListCard
 import dev.antigravity.android.core.ui.components.PocketIonStateCard
+import dev.antigravity.android.core.ui.components.PocketIonStateCardPlace
 import dev.antigravity.android.core.ui.components.PocketIonSwitch
 import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
 import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
+import dev.antigravity.android.core.ui.components.PocketIonWayOut
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
+import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.android.ui.LoadFailedCard
+import dev.antigravity.android.ui.StateCardRoom
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
+import dev.antigravity.shared.domain.DiffLoadFailure
+import dev.antigravity.shared.model.PageContent
 import dev.antigravity.shared.model.RemoteDirectoryEntry
 import dev.antigravity.shared.model.RemoteFolderPathUtils
+import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.protocol.ProtocolCompatibilityEngine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -91,11 +98,14 @@ fun RemoteFolderPickerDialog(
     val spacing = style.spacing
     val radii = style.radii
     val scope = rememberCoroutineScope()
+    val language = LocalAppLanguage.current
 
     var currentPath by remember { mutableStateOf("") }
     var entries by remember { mutableStateOf<List<RemoteDirectoryEntry>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
+    /** Why the folder could not be read. It stays while the same folder is tried again. */
+    var loadFailure by remember { mutableStateOf<DiffLoadFailure?>(null) }
+    var hasReadAFolder by remember { mutableStateOf(false) }
     var isReadDirUnsupported by remember { mutableStateOf(false) }
     var showHiddenFolders by remember { mutableStateOf(false) }
 
@@ -109,21 +119,22 @@ fun RemoteFolderPickerDialog(
     var isCreatingFolder by remember { mutableStateOf(false) }
     var pendingMissingPathToCreate by remember { mutableStateOf<String?>(null) }
 
+    val resolvedHostLabel = targetHostName.ifBlank { tr("Desktop", "桌面设备") }
     val unsupportedBrowseCopy = tr(
-        "Folder browsing is not supported on this host version. Enter a folder path manually above.",
-        "当前桌面主机版本暂不支持目录浏览，请在上方手动输入目录路径。",
+        "$resolvedHostLabel can’t list its folders. Type the path instead.",
+        "$resolvedHostLabel 不支持浏览文件夹，请直接输入路径。",
     )
     val fileExistsPrefix = tr("A file already exists at ", "该路径已存在同名文件：")
 
     suspend fun loadDirectory(path: String) {
         val normalized = RemoteFolderPathUtils.normalizeDisplayPath(path)
+        if (normalized != currentPath) loadFailure = null
         currentPath = normalized
         manualPathInput = normalized
         isLoading = true
-        errorMessage = null
         inlineError = null
+        val rpcClient = if (coordinator.isVerificationMode) null else coordinator.connectionStore.activeClient()
         try {
-            val rpcClient = if (coordinator.isVerificationMode) null else coordinator.connectionStore.activeClient()
             val loaded = coordinator.workspaceStore.readRemoteDirectory(
                 client = rpcClient,
                 path = normalized,
@@ -131,6 +142,8 @@ fun RemoteFolderPickerDialog(
                 isVerificationMode = coordinator.isVerificationMode,
             )
             entries = loaded
+            loadFailure = null
+            hasReadAFolder = true
             isReadDirUnsupported = false
             isLoading = false
         } catch (e: CancellationException) {
@@ -138,13 +151,10 @@ fun RemoteFolderPickerDialog(
         } catch (e: Throwable) {
             entries = emptyList()
             isLoading = false
-            if (ProtocolCompatibilityEngine.isMethodUnimplementedError(e)) {
-                isReadDirUnsupported = true
-                isEditingPathManually = true
-                errorMessage = unsupportedBrowseCopy
-            } else {
-                errorMessage = ProtocolCompatibilityEngine.formatUserFacingRpcError(e)
-            }
+            coordinator.connectionStore.recordDiagnosticEvent("FolderPicker.readFailed", e.message.orEmpty())
+            val failure = DiffLoadFailure.from(e, unsupportedMessage = unsupportedBrowseCopy, channel = rpcClient?.channel)
+            isReadDirUnsupported = failure.kind == DiffLoadFailure.Kind.UNSUPPORTED
+            loadFailure = failure
         }
     }
 
@@ -283,9 +293,8 @@ fun RemoteFolderPickerDialog(
     }
 
 
-    val resolvedHostLabel = targetHostName.ifBlank { tr("Desktop", "桌面设备") }
     val manualTrimmed = manualPathInput.trim()
-    val canConfirmCurrent = currentPath.isNotEmpty() && !isLoading && errorMessage == null
+    val canConfirmCurrent = currentPath.isNotEmpty() && !isLoading && loadFailure == null
     val canConfirmManual = isEditingPathManually && manualTrimmed.isNotEmpty() && !isResolvingManualPath
     val confirmEnabled = canConfirmCurrent || canConfirmManual
     val footerPathDisplay = if (isEditingPathManually && manualTrimmed.isNotEmpty()) {
@@ -496,67 +505,32 @@ fun RemoteFolderPickerDialog(
                 .weight(1f)
                 .fillMaxWidth(),
         ) {
-            when {
-                isLoading -> {
-                    Column(
-                        modifier = Modifier.align(Alignment.Center),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(spacing.s12),
-                    ) {
-                        PocketIonBrandRingSpinner(
-                            size = style.metrics.progressRingHeroSize,
-                        )
-                        Text(
-                            text = tr("Loading folders…", "正在读取目录…"),
-                            style = style.typography.bodyMedium,
-                            color = colors.inkSecondary,
+            val readAgain: () -> Unit = { scope.launch { loadDirectory(currentPath.ifEmpty { "/" }) } }
+            PocketIonLoadingContent(
+                isLoading = isLoading && loadFailure == null,
+                atOnce = !hasReadAFolder,
+                says = UeWords.connectingTo(resolvedHostLabel, language),
+                wayOut = PocketIonWayOut(UeWords.retry(language), readAgain),
+                placeholder = {
+                    PocketIonSkeletonListCard(label = tr("folders", "文件夹"), lines = 1, hasLead = true)
+                },
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                val failure = loadFailure
+                if (failure != null) {
+                    StateCardRoom {
+                        FolderNotOpened(
+                            failure = failure,
+                            computerName = resolvedHostLabel,
+                            isTryingAgain = isLoading,
+                            onRetry = readAgain,
+                            onTypePath = {
+                                manualPathInput = currentPath
+                                isEditingPathManually = true
+                            }.takeUnless { isEditingPathManually },
                         )
                     }
-                }
-
-                errorMessage != null -> {
-                    Column(
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .fillMaxWidth()
-                            .testTag("folder-picker-error-state"),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(spacing.s12),
-                    ) {
-                        PocketIonStateCard(
-                            title = tr("Couldn't read directory", "无法读取目录"),
-                            subtitle = errorMessage.orEmpty(),
-                            icon = Icons.Rounded.ErrorOutline,
-                            iconSlot = if (isReadDirUnsupported) {
-                                PocketIonAccentSlot.NEUTRAL
-                            } else {
-                                PocketIonAccentSlot.CORAL
-                            },
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(spacing.s10)) {
-                            if (!isReadDirUnsupported) {
-                                PocketIonPrimaryButton(
-                                    text = tr("Retry", "重试"),
-                                    onClick = { scope.launch { loadDirectory(currentPath.ifEmpty { "/" }) } },
-                                    size = PocketIonButtonSize.SMALL_40,
-                                    modifier = Modifier.testTag("btn-retry-folder-picker"),
-                                )
-                            }
-                            if (!isEditingPathManually) {
-                                PocketIonSecondaryButton(
-                                    text = tr("Enter path manually", "手动输入路径"),
-                                    onClick = {
-                                        manualPathInput = currentPath
-                                        isEditingPathManually = true
-                                    },
-                                    size = PocketIonButtonSize.SMALL_40,
-                                )
-                            }
-                        }
-                    }
-                }
-
-                else -> {
+                } else {
                     val totalRows = (if (parentPath != null) 1 else 0) + visibleEntries.size
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
@@ -589,28 +563,18 @@ fun RemoteFolderPickerDialog(
 
                         if (visibleEntries.isEmpty()) {
                             item(key = "empty-folder") {
+                                // Nothing is visible, so with hidden folders here they are not shown.
+                                val hasHidden = hiddenCount > 0
                                 PocketIonStateCard(
-                                    title = tr("No subfolders in this directory", "此目录下没有子文件夹"),
-                                    subtitle = if (hiddenCount > 0 && !showHiddenFolders) {
-                                        tr(
-                                            "$hiddenCount hidden folder(s) available.",
-                                            "包含 $hiddenCount 个隐藏目录。",
-                                        )
-                                    } else {
-                                        null
-                                    },
-                                    icon = SolidGlyphs.Folder,
-                                    iconSlot = PocketIonAccentSlot.NEUTRAL,
-                                    actionText = if (hiddenCount > 0 && !showHiddenFolders) {
-                                        tr("Show hidden folders", "显示隐藏目录")
-                                    } else {
-                                        null
-                                    },
-                                    onActionClick = if (hiddenCount > 0 && !showHiddenFolders) {
-                                        { showHiddenFolders = true }
-                                    } else {
-                                        null
-                                    },
+                                    title = tr("No subfolders here", "这里没有子文件夹"),
+                                    subtitle = tr(
+                                        "$hiddenCount hidden in this folder",
+                                        "当前文件夹中有 $hiddenCount 个隐藏项",
+                                    ).takeIf { hasHidden },
+                                    place = PocketIonStateCardPlace.SHEET,
+                                    actionText = tr("Show hidden folders", "显示隐藏文件夹").takeIf { hasHidden },
+                                    actionTestTag = "btn-show-hidden-folders",
+                                    onActionClick = { showHiddenFolders = true },
                                     modifier = Modifier
                                         .padding(top = spacing.s12)
                                         .testTag("folder-picker-empty-state"),
@@ -746,5 +710,42 @@ fun RemoteFolderPickerDialog(
                 onDismiss = { pendingMissingPathToCreate = null },
             )
         }
+    }
+}
+
+/** Why the folder could not be opened. One button: try again, or type the path where the computer can't list folders. */
+@Composable
+internal fun FolderNotOpened(
+    failure: DiffLoadFailure,
+    computerName: String,
+    isTryingAgain: Boolean,
+    onRetry: () -> Unit,
+    onTypePath: (() -> Unit)?,
+) {
+    val what = tr("open this folder", "打开这个文件夹")
+    if (failure.kind == DiffLoadFailure.Kind.UNSUPPORTED) {
+        PocketIonStateCard(
+            title = UeWords.couldnt(what, LocalAppLanguage.current),
+            subtitle = failure.detail,
+            place = PocketIonStateCardPlace.SHEET,
+            actionText = tr("Enter path manually", "手动输入路径"),
+            actionTestTag = "btn-folder-picker-type-path",
+            onActionClick = onTypePath,
+            modifier = Modifier.testTag("folder-picker-error-state"),
+        )
+    } else {
+        LoadFailedCard(
+            content = if (failure.kind == DiffLoadFailure.Kind.AUTH) PageContent.REFUSED else PageContent.FAILED,
+            computerName = computerName,
+            what = what,
+            onRetry = onRetry,
+            place = PocketIonStateCardPlace.SHEET,
+            // Through the relay it is this phone's sign-in that has expired, not the computer's.
+            refusedLine = UeWords.googleSignInExpired(LocalAppLanguage.current)
+                .takeIf { failure.listFailure?.isHostRefusal == false },
+            isTryingAgain = isTryingAgain,
+            retryTestTag = "btn-retry-folder-picker",
+            modifier = Modifier.testTag("folder-picker-error-state"),
+        )
     }
 }

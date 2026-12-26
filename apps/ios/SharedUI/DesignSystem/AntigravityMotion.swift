@@ -34,16 +34,12 @@ public enum PocketIonMotionSpec {
     public static let loadingShowDelaySeconds: Double = PocketIonSpec.Wait.show
     public static let loadingFadeInDuration: Double = 0.15
     public static let loadingMinVisibleSeconds: Double = PocketIonSpec.Wait.hold
-    public static let ringRotateDuration: Double = 1.00
+    public static let ringRotateDuration: Double = PocketIonSpec.Motion.Ring.turn
     public static let ringArcBreatheDuration: Double = 1.40
     public static let ringArcMinFraction: Double = 5.0 / 60.0
     public static let ringArcMaxFraction: Double = 24.0 / 60.0
     public static let skeletonShimmerDuration: Double = 1.20
     public static let skeletonShimmerHighlightOpacity: Double = 0.06
-    public static let skeletonReduceMotionTintOpacity: Double = 0.04
-    /// On a sheet's glass the bars are a wash of the ink: a solid grey is lighter than the glass in light mode.
-    public static let skeletonOnSheetLightOpacity: Double = 0.08
-    public static let skeletonOnSheetDarkOpacity: Double = 0.10
     public static let stepSegmentFillDuration: Double = 0.45
     public static let stepSegmentPulseDuration: Double = 1.60
     public static let stepSegmentPulseMinOpacity: Double = 0.60
@@ -187,27 +183,13 @@ public enum AntigravityMotion {
 
     // MARK: - Motion 02: Loading & Progress (Board 154)
 
-    /// Brand open-ring continuous rotation (`1000ms linear ∞`; opacity pulse when Reduce Motion is on).
-    public static func ringRotate(reduceMotion: Bool = false) -> Animation {
-        if reduceMotion {
-            return .easeInOut(duration: PocketIonMotionSpec.stepSegmentPulseDuration)
-                .repeatForever(autoreverses: true)
-        }
-        return .linear(duration: PocketIonMotionSpec.ringRotateDuration)
+    /// One turn of the ring after the other, at an even pace.
+    public static func ringRotate() -> Animation {
+        .linear(duration: PocketIonMotionSpec.ringRotateDuration)
             .repeatForever(autoreverses: false)
     }
 
-    /// Brand open-ring breathing arc sweep (`1400ms ease-in-out ∞`, `5/60 ↔ 24/60`).
-    public static func ringArcBreathe(reduceMotion: Bool = false) -> Animation {
-        if reduceMotion {
-            return .easeInOut(duration: PocketIonMotionSpec.stepSegmentPulseDuration)
-                .repeatForever(autoreverses: true)
-        }
-        return .easeInOut(duration: PocketIonMotionSpec.ringArcBreatheDuration)
-            .repeatForever(autoreverses: true)
-    }
-
-    /// Skeleton list shimmer sweep (`1200ms linear ∞`). Callers should render static 4% tint when `reduceMotion == true`.
+    /// Skeleton list shimmer sweep (`1200ms linear ∞`).
     public static func skeletonShimmer(reduceMotion: Bool = false) -> Animation {
         reduceMotion
             ? .easeOut(duration: PocketIonMotionSpec.reduceMotionCrossfadeDuration)

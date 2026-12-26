@@ -29,8 +29,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -41,6 +41,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -48,9 +49,12 @@ import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.motion.antigravityTactilePress
+import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.shared.model.UeSpec
+import dev.antigravity.shared.model.UeWords
 
 /**
  * Standardized Android Material 3 Expressive button sizes (`v2-ds-standard`: S 40 / M 56 + 48dp regular).
@@ -84,6 +88,8 @@ fun PocketIonPrimaryButton(
     contentDescription: String? = null,
     /** The room beside the label when a board asks for more than [size] gives. */
     horizontalPadding: Dp? = null,
+    /** What TalkBack says after the name while [isLoading]. null: `UeWords.loading` with the name. */
+    loadingDescription: String? = null,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
@@ -100,6 +106,7 @@ fun PocketIonPrimaryButton(
         leadingIcon = leadingIcon,
         contentDescription = contentDescription,
         horizontalPadding = horizontalPadding,
+        loadingDescription = loadingDescription,
     )
 }
 
@@ -119,8 +126,8 @@ fun PocketIonSecondaryButton(
     containerColor: Color = LocalPocketIonStyle.current.colors.tonalButtonBackground,
     /** The room beside the label when a board asks for more than [size] gives. */
     horizontalPadding: Dp? = null,
-    /** While it loads the ring takes the place of the words, and the button keeps its size. */
-    ringInPlace: Boolean = false,
+    /** What TalkBack says after the name while [isLoading]. null: `UeWords.loading` with the name. */
+    loadingDescription: String? = null,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
@@ -137,7 +144,7 @@ fun PocketIonSecondaryButton(
         leadingIcon = leadingIcon,
         contentDescription = contentDescription,
         horizontalPadding = horizontalPadding,
-        ringInPlace = ringInPlace,
+        loadingDescription = loadingDescription,
     )
 }
 
@@ -216,6 +223,7 @@ fun PocketIonInkButton(
     size: PocketIonButtonSize = PocketIonButtonSize.REGULAR_48,
     enabled: Boolean = true,
     isLoading: Boolean = false,
+    loadingDescription: String? = null,
 ) {
     val style = LocalPocketIonStyle.current
     PocketIonSecondaryButton(
@@ -225,9 +233,9 @@ fun PocketIonInkButton(
         size = size,
         enabled = enabled,
         isLoading = isLoading,
-        ringInPlace = true,
         containerColor = style.colors.buttonOnSheet,
         horizontalPadding = if (size == PocketIonButtonSize.SMALL_40) style.spacing.s16 else style.spacing.s24,
+        loadingDescription = loadingDescription,
     )
 }
 
@@ -245,14 +253,13 @@ private fun PocketIonCapsuleButtonCore(
     leadingIcon: ImageVector?,
     contentDescription: String?,
     horizontalPadding: Dp? = null,
-    ringInPlace: Boolean = false,
+    loadingDescription: String? = null,
 ) {
     val style = LocalPocketIonStyle.current
     val metrics = style.metrics
     val spacing = style.spacing
     val radii = style.radii
     val interactionSource = remember { MutableInteractionSource() }
-    val isRingInPlace = rememberRingShown(isLoading && ringInPlace)
 
     val visualHeight = when (size) {
         PocketIonButtonSize.MEDIUM_56 -> metrics.buttonMediumHeight
@@ -280,6 +287,12 @@ private fun PocketIonCapsuleButtonCore(
         PocketIonButtonSize.SMALL_40 -> radii.buttonSmall
     }
 
+    val loadingState = if (isLoading) {
+        loadingDescription ?: UeWords.loading(contentDescription ?: text, LocalAppLanguage.current)
+    } else {
+        null
+    }
+
     Surface(
         onClick = onClick,
         enabled = enabled,
@@ -293,34 +306,29 @@ private fun PocketIonCapsuleButtonCore(
                 } else {
                     Modifier
                 },
-            ),
+            )
+            .then(if (loadingState != null) Modifier.semantics { stateDescription = loadingState } else Modifier),
         shape = RoundedCornerShape(cornerRadius),
         color = containerColor,
         contentColor = contentColor,
         border = if (borderColor.alpha > 0f) BorderStroke(metrics.dividerThickness, borderColor) else null,
     ) {
-        Row(
-            modifier = Modifier
-                .defaultMinSize(minHeight = visualHeight)
-                .padding(horizontal = sidePadding),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(spacing.s8, Alignment.CenterHorizontally),
-        ) {
-            if (isLoading && !ringInPlace) {
-                AntigravityThinSpinner(
-                    size = style.metrics.progressRingInlineSize,
-                    strokeWidth = style.metrics.progressRingStrokeWidth,
-                    tint = contentColor,
-                )
-            } else if (leadingIcon != null) {
-                Icon(
-                    imageVector = leadingIcon,
-                    contentDescription = null,
-                    tint = contentColor,
-                    modifier = Modifier.size(iconSize),
-                )
-            }
-            Box(contentAlignment = Alignment.Center) {
+        PocketIonLabelOrRing(isWorking = isLoading, ringTint = contentColor) {
+            Row(
+                modifier = Modifier
+                    .defaultMinSize(minHeight = visualHeight)
+                    .padding(horizontal = sidePadding),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(spacing.s8, Alignment.CenterHorizontally),
+            ) {
+                if (leadingIcon != null) {
+                    Icon(
+                        imageVector = leadingIcon,
+                        contentDescription = null,
+                        tint = contentColor,
+                        modifier = Modifier.size(iconSize),
+                    )
+                }
                 Text(
                     text = text,
                     style = textStyle,
@@ -328,9 +336,36 @@ private fun PocketIonCapsuleButtonCore(
                     maxLines = 1,
                     softWrap = false,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = if (isRingInPlace) Modifier.alpha(0f) else Modifier,
                 )
-                if (isRingInPlace) PocketIonBrandRingSpinner(tint = contentColor)
+            }
+        }
+    }
+}
+
+/**
+ * While a button works, the ring takes the place of its [label]. The label keeps its room but is not drawn, so the
+ * button keeps its width and its height, and TalkBack still reads its name. Nothing changes for the first 300 ms, and
+ * a ring that shows stays for 500 ms. With [animated] false, for pictures, it is there at once.
+ */
+@Composable
+fun PocketIonLabelOrRing(
+    isWorking: Boolean,
+    ringTint: Color,
+    modifier: Modifier = Modifier,
+    animated: Boolean = true,
+    label: @Composable () -> Unit,
+) {
+    val isRingShown = if (animated) rememberPocketIonLoadingState(isWorking).isShowing else isWorking
+    Box(modifier = modifier, propagateMinConstraints = true) {
+        Box(
+            modifier = Modifier.drawWithContent { if (!isRingShown) drawContent() },
+            propagateMinConstraints = true,
+        ) {
+            label()
+        }
+        if (isRingShown) {
+            Box(modifier = Modifier.matchParentSize(), contentAlignment = Alignment.Center) {
+                PocketIonBrandRingSpinner(size = UeSpec.Ring.ROW.dp, tint = ringTint, animated = animated)
             }
         }
     }

@@ -84,6 +84,10 @@ final class CircuitBreakerAndIosBudgetWiringTests: XCTestCase {
         func notifyExplicitUserReconnect(hostId: String?) {
             lock.withLock {
                 explicitReconnectHostIds.append(hostId)
+                // As the shared core does: the next request is let through to see whether the computer answers.
+                for (id, state) in circuitStateByHost where state == "circuit-open" && (hostId == nil || hostId == id) {
+                    circuitStateByHost[id] = "half-open"
+                }
             }
         }
 
@@ -500,6 +504,51 @@ final class CircuitBreakerAndIosBudgetWiringTests: XCTestCase {
         XCTAssertNil(store.connectionErrorText)
         XCTAssertNil(store.automationsErrorText)
         XCTAssertTrue(store.repoBranchErrorByKey.isEmpty)
+        XCTAssertFalse(store.adaptiveNetworkTracker.isTargetTemporarilyUnreachable(targetId: "demo-mac-a"))
+    }
+
+    @MainActor
+    func testBranchesRefusedThroughTheKmpEngineAreMarkedAsRefused() async {
+        let repo = "file:///Users/dev/workspace/sample-svc"
+        let key = RepoBranchesSnapshot.cacheKey(repoUri: repo, instanceUuid: nil)
+        for refusal in [
+            AntigravityRPCError.unauthorized("sign in again"),
+            AntigravityRPCError.httpError(statusCode: 401, body: ""),
+            AntigravityRPCError.httpError(statusCode: 403, body: "")
+        ] {
+            let engine = MockKmpTelemetryAndFallbackEngine()
+            engine.repoBranchesErrorToThrow = refusal
+            let store = makeTestStore(kmpEngine: engine)
+            await store.refreshRepoBranches(repoUri: repo, forceRefresh: true)
+            XCTAssertNotNil(store.repoBranchErrorByKey[key], "\(refusal)")
+            XCTAssertTrue(store.repoBranchRefusedKeys.contains(key), "\(refusal)")
+
+            engine.repoBranchesErrorToThrow = AntigravityRPCError.httpError(statusCode: 502, body: "")
+            await store.refreshRepoBranches(repoUri: repo, forceRefresh: true)
+            XCTAssertNotNil(store.repoBranchErrorByKey[key])
+            XCTAssertTrue(store.repoBranchRefusedKeys.isEmpty)
+        }
+    }
+
+    @MainActor
+    func testRetryAsksForTheBranchesOfAComputerThatWasNotAskedForAWhile() async {
+        let repo = "file:///Users/dev/workspace/sample-svc"
+        let engine = MockKmpTelemetryAndFallbackEngine()
+        engine.circuitStateByHost = ["demo-mac-a": "circuit-open", "demo-mac-b": "circuit-open"]
+        let store = makeOnlineStore(kmpEngine: engine)
+        store.adaptiveNetworkTracker.setTargetTemporarilyUnreachable(targetId: "demo-mac-a", unreachable: true)
+
+        await store.refreshRepoBranches(repoUri: repo, instanceUuidOverride: "demo-mac-a", forceRefresh: true)
+        XCTAssertEqual(engine.repoBranchesCalls, 0)
+
+        store.askAgainNow(instanceId: "demo-mac-a")
+        await store.refreshRepoBranches(repoUri: repo, instanceUuidOverride: "demo-mac-a", forceRefresh: true)
+        XCTAssertEqual(engine.repoBranchesCalls, 1)
+        XCTAssertEqual(engine.hostCircuitStateLabel(hostId: "demo-mac-b"), "circuit-open", "Nobody asked for that one")
+
+        store.adaptiveNetworkTracker.setTargetTemporarilyUnreachable(targetId: "demo-mac-a", unreachable: true)
+        store.askAgainNow()
+        XCTAssertEqual(engine.hostCircuitStateLabel(hostId: "demo-mac-b"), "half-open", "Without a name it is all of them")
         XCTAssertFalse(store.adaptiveNetworkTracker.isTargetTemporarilyUnreachable(targetId: "demo-mac-a"))
     }
 

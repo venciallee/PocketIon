@@ -5,6 +5,12 @@ import AntigravityData
 @preconcurrency import AntigravityShared
 #endif
 
+/// A failed read of branches as the shared store wrote it down: already worded, so it is passed on as it is.
+private struct RecordedBranchFailure: LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
+}
+
 /// Main-app bridge connecting `AntigravitySessionStore` to the Kotlin Multiplatform
 /// `AntigravityShared.xcframework` (`Ktor Darwin` + `SKIE` + `AntigravityCoreCoordinator`).
 ///
@@ -762,12 +768,14 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
 
     public func loadAutomations(
         includeAllOnlineLocalHosts: Bool,
-        targetInstanceUuid: String?
+        targetInstanceUuid: String?,
+        isUserWaiting: Bool
     ) async throws -> AntigravityData.AutomationListResult? {
         do {
             guard let kmpResult = try await coordinator.loadAutomations(
                 includeAllOnlineLocalHosts: includeAllOnlineLocalHosts,
-                targetInstanceUuid: targetInstanceUuid
+                targetInstanceUuid: targetInstanceUuid,
+                isUserWaiting: isUserWaiting
             ) else {
                 return nil
             }
@@ -1818,14 +1826,14 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
         forceRefresh: Bool
     ) async throws -> AntigravityData.RepoBranchesSnapshot? {
         do {
-            guard let snap = try await coordinator.refreshRepoBranches(
+            let snapshot = try await coordinator.refreshRepoBranches(
                 repoUri: repoUri,
                 instanceUuidOverride: instanceUuidOverride,
                 forceRefresh: forceRefresh,
                 freshTtlMs: Int64(AntigravityData.RepoBranchesSnapshot.defaultCacheFreshTTL * 1000)
-            ) else {
-                return nil
-            }
+            )
+            try throwRecordedBranchFailure(repoUri: repoUri, instanceUuid: instanceUuidOverride)
+            guard let snap = snapshot else { return nil }
             let branches = snap.branches.map { b in
                 AntigravityData.RepoBranchInfo(
                     name: b.name,
@@ -1848,6 +1856,17 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
         } catch {
             throw KmpModelConverters.mapKmpError(error)
         }
+    }
+
+    /// The shared store keeps a failed read in its state and returns the branches it had, or nothing.
+    private func throwRecordedBranchFailure(repoUri: String, instanceUuid: String?) throws {
+        let state = coordinator.workspaceStore.state.value
+        let key = AntigravityShared.RepoBranchesSnapshot.companion.cacheKey(repoUri: repoUri, instanceUuid: instanceUuid)
+        guard let message = state.repoBranchErrorByKey[key] else { return }
+        if state.repoBranchRefusedKeys.contains(key) {
+            throw AntigravityData.AntigravityRPCError.unauthorized(message)
+        }
+        throw RecordedBranchFailure(message: message)
     }
 
     public func createWorktree(
