@@ -1,3 +1,4 @@
+import AntigravityData
 import SwiftUI
 
 /// Groups sibling Liquid Glass controls inside iOS 26 `GlassEffectContainer` so optical lensing
@@ -36,17 +37,21 @@ public struct AntigravityLiquidGlassSheetPresentationModifier: ViewModifier {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     public var detents: Set<PresentationDetent>
+    /// Where the sheet stands, for a sheet that moves itself (`PocketIonModalSheet`).
+    public var selection: Binding<PresentationDetent>?
     public var dragIndicator: Visibility
     public var disableDuoVerticalBar: Bool
     public var duoPlacement: AntigravityDuoSheetPlacement
 
     public init(
         detents: Set<PresentationDetent> = [.medium, .large],
+        selection: Binding<PresentationDetent>? = nil,
         dragIndicator: Visibility = .visible,
         disableDuoVerticalBar: Bool = true,
         duoPlacement: AntigravityDuoSheetPlacement = .automatic
     ) {
         self.detents = detents
+        self.selection = selection
         self.dragIndicator = dragIndicator
         self.disableDuoVerticalBar = disableDuoVerticalBar
         self.duoPlacement = duoPlacement
@@ -54,7 +59,7 @@ public struct AntigravityLiquidGlassSheetPresentationModifier: ViewModifier {
 
     public func body(content: Content) -> some View {
         let base = content
-            .presentationDetents(detents)
+            .modifier(SheetDetents(detents: detents, selection: selection))
             .presentationDragIndicator(dragIndicator)
             .antigravityDuoSheetBehavior(
                 disableVerticalBar: disableDuoVerticalBar,
@@ -96,6 +101,19 @@ public struct AntigravityLiquidGlassSheetPresentationModifier: ViewModifier {
                 }
         }
         #endif
+    }
+}
+
+private struct SheetDetents: ViewModifier {
+    let detents: Set<PresentationDetent>
+    let selection: Binding<PresentationDetent>?
+
+    func body(content: Content) -> some View {
+        if let selection {
+            content.presentationDetents(detents, selection: selection)
+        } else {
+            content.presentationDetents(detents)
+        }
     }
 }
 
@@ -220,61 +238,50 @@ public struct AntigravityGlassIconButton: View {
 
 // MARK: - Board 002 Floating Glass Top-Bar Pills (Host Selector & Diff Counter)
 
-/// Reusable `40pt` floating Liquid Glass host-selector pill (`● MacBook Pro ⌄`) matching Board 002.
-/// Zero internal `.id(...)` and no structural view-type swaps when toggling `isLoading`.
+/// `● MacBook Pro · Syncing ⌄` on Liquid Glass: which computer, and how it is. Name and word are two texts: the
+/// name never fades, and it is the one that gets shorter.
 /// When pairing with a fixed-width center-slot `Menu` anchor, render this view outside the `Menu`
 /// `label:` (e.g., in `.background(alignment: .center)` with `isInteractive: false` and
 /// `.allowsHitTesting(false)`) so iOS 26+ never stretches the Liquid Glass capsule to fill the anchor.
 public struct PocketIonGlassHostPillLabel: View {
-    public var hostName: String
-    public var statusSlot: PocketIonAccentSlot
+    public var name: String
+    public var shown: HostStatusShown
+    public var isCloud: Bool
     public var showsChevron: Bool
-    public var height: CGFloat
-    public var isLoading: Bool
     public var isInteractive: Bool
+    public var lang: AppLanguage
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(
-        hostName: String,
-        statusSlot: PocketIonAccentSlot = .emerald,
+        name: String,
+        shown: HostStatusShown,
+        isCloud: Bool = false,
         showsChevron: Bool = true,
-        height: CGFloat = PocketIonMetrics.GlassControl.hostPillHeight,
-        isLoading: Bool = false,
-        isInteractive: Bool = true
+        isInteractive: Bool = true,
+        lang: AppLanguage
     ) {
-        self.hostName = hostName
-        self.statusSlot = statusSlot
+        self.name = name
+        self.shown = shown
+        self.isCloud = isCloud
         self.showsChevron = showsChevron
-        self.height = height
-        self.isLoading = isLoading
         self.isInteractive = isInteractive
+        self.lang = lang
     }
 
     public var body: some View {
-        HStack(spacing: isLoading ? PocketIonSpacing.s8 : PocketIonMetrics.GlassControl.pillContentGap) {
-            Group {
-                if isLoading {
-                    PocketIonRingSpinner(
-                        isLoading: true,
-                        size: PocketIonMetrics.Progress.inlineRingSize - 2
-                    )
-                } else {
-                    Circle()
-                        .fill(statusSlot.swatchColor)
-                        .frame(
-                            width: PocketIonMetrics.GlassControl.statusDotDiameter,
-                            height: PocketIonMetrics.GlassControl.statusDotDiameter
-                        )
-                }
-            }
-            .fixedSize()
-            .accessibilityHidden(true)
+        let word = shown.hostPillWord(lang)
+        HStack(spacing: PocketIonSpec.Distance.inline) {
+            #if canImport(UIKit) && os(iOS)
+            PocketIonHostMark(shown: shown, slot: shown.hostStatusSlot(cloud: isCloud))
+            #endif
 
-            Text(hostName)
-                .pocketIonFont(.chrome, maxPointSize: 17)
-                .foregroundStyle(AntigravityTheme.inkReading)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .layoutPriority(-1)
+            HostNameAndWord {
+                nameText(shownName, leastScale: 1)
+                nameText(shortestName, leastScale: HostNameAndWord.smallestShare)
+                HostPillWord(word: word, lang: lang)
+                line(shownName).hidden()
+            }
+            .foregroundStyle(AntigravityTheme.inkReading)
 
             if showsChevron {
                 Image(systemName: "chevron.down")
@@ -284,11 +291,128 @@ public struct PocketIonGlassHostPillLabel: View {
                     .accessibilityHidden(true)
             }
         }
-        .padding(.horizontal, PocketIonMetrics.GlassControl.pillHorizontalPadding)
-        .frame(height: height)
+        .padding(.horizontal, PocketIonSpec.Distance.inset)
+        .frame(minHeight: PocketIonSpec.Computer.height)
         .antigravityLiquidGlass(in: Capsule(), isInteractive: isInteractive)
-        .frame(minHeight: PocketIonMetrics.minTouchTargetPt)
         .contentShape(Capsule())
+        .animation(widthChange(to: word), value: word)
+        // "No Network" takes the place of the name, and the capsule follows its width as well.
+        .animation(reduceMotion ? nil : Self.widthSpring, value: shownName)
+    }
+
+    private var shownName: String { shown.reason == .noNetwork ? PocketIonWords.noNetwork(lang) : name }
+    private var shortestName: String { shownName.count > 4 ? "\(shownName.prefix(3))…" : shownName }
+
+    private func line(_ text: String) -> some View {
+        Text(verbatim: text)
+            .pocketIonFont(.subheadSemibold, maxPointSize: Self.largestText)
+            .lineLimit(1)
+            .truncationMode(.tail)
+    }
+
+    private func nameText(_ text: String, leastScale: CGFloat) -> some View {
+        line(text)
+            .minimumScaleFactor(leastScale)
+            .contentTransition(.identity)
+            // A name that gets its room back shows as much as there is, not over the word that is leaving.
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            .clipped()
+    }
+
+    private static let widthSpring = Animation.spring(
+        response: PocketIonSpec.Motion.Spring.widthResponse, dampingFraction: PocketIonSpec.Motion.Spring.widthDamping
+    )
+
+    private func widthChange(to word: String?) -> Animation? {
+        guard reduceMotion else { return Self.widthSpring }
+        // Without a word the capsule gets narrower, but only when the old word is gone: it would lie on the arrow.
+        return word == nil ? .linear(duration: 0.01).delay(PocketIonSpec.Motion.Base.fade) : nil
+    }
+
+    /// The largest text that leaves room for a word, for the start of a name and for both buttons beside the capsule.
+    fileprivate static let largestText: CGFloat = 24
+}
+
+/// The name, its start, the word, and the name once more only to measure it. The word gets its room first and the name
+/// what is left, but no more than a cut name needs, or there would be a hole before the word. If not even the start of
+/// the name has room beside the word, the start takes the place of the name and both get smaller by the same share.
+private struct HostNameAndWord: Layout {
+    /// Only the longest words at the largest text sizes need this.
+    static let smallestShare: CGFloat = 0.5
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        CGSize(
+            width: widths(in: proposal.width ?? .infinity, subviews).reduce(0, +),
+            height: subviews.map { $0.sizeThatFits(.unspecified).height }.max() ?? 0
+        )
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        // The same room as while measuring: a cut name could lose one more letter in the room it asked for.
+        for (part, width) in zip(subviews, widths(in: proposal.width ?? .infinity, subviews)) {
+            part.place(
+                at: CGPoint(x: x, y: bounds.midY), anchor: .leading, proposal: ProposedViewSize(width: width, height: bounds.height)
+            )
+            x += width
+        }
+    }
+
+    private func widths(in room: CGFloat, _ subviews: Subviews) -> [CGFloat] {
+        let whole = subviews.map { $0.sizeThatFits(.unspecified).width }
+        guard whole.count == 4 else { return whole }
+        let (name, start, word) = (whole[0], whole[1], whole[2])
+        if name + word <= room { return [name, 0, word, 0] }
+        if start + word <= room {
+            let cutName = subviews[3].sizeThatFits(ProposedViewSize(width: room - word, height: nil)).width
+            return [min(cutName, room - word), 0, word, 0]
+        }
+        let share = max(Self.smallestShare, room / (start + word))
+        return [0, start * share, word * share, 0]
+    }
+}
+
+/// The room of a word, and above and below it as much as the word moves.
+private struct HostWordSlot: Shape {
+    func path(in rect: CGRect) -> Path { Path(rect.insetBy(dx: 0, dy: -PocketIonSpec.Motion.Word.rise)) }
+}
+
+/// The old word goes up and fades, the new one comes from below.
+private struct HostPillWord: View {
+    let word: String?
+    let lang: AppLanguage
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// The capsule goes to and from these by itself, so it is as wide for one as for the other.
+    private var steadyWords: [String] { [PocketIonWords.syncing(lang), PocketIonWords.delayed(lang)] }
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            if let word {
+                if steadyWords.contains(word) {
+                    ForEach(steadyWords, id: \.self) { text($0).hidden() }
+                }
+                text(word).id(word).transition(change)
+            }
+        }
+        // While the width follows, the arrow is where the room ends and never on the word.
+        .clipShape(HostWordSlot())
+    }
+
+    private func text(_ word: String) -> some View {
+        Text(verbatim: " · \(word)")
+            .pocketIonFont(.subheadSemibold, maxPointSize: PocketIonGlassHostPillLabel.largestText)
+            .lineLimit(1)
+            .minimumScaleFactor(HostNameAndWord.smallestShare)
+    }
+
+    private var change: AnyTransition {
+        typealias Word = PocketIonSpec.Motion.Word
+        guard !reduceMotion else { return .opacity.animation(.linear(duration: PocketIonSpec.Motion.Base.fade)) }
+        return .asymmetric(
+            insertion: .offset(y: Word.rise).combined(with: .opacity).animation(.easeOut(duration: Word.enter).delay(Word.after)),
+            removal: .offset(y: -Word.rise).combined(with: .opacity).animation(.easeOut(duration: Word.leave))
+        )
     }
 }
 
@@ -492,7 +616,8 @@ public extension View {
         modifier(AntigravityLiquidGlassSheetSurfaceModifier(isPresentedAsNativeSheet: isNativeSheet))
     }
 
-    /// Grouped section surface harmonized for Liquid Glass sheets.
+    /// Grouped section surface harmonized for Liquid Glass sheets. Goes away with its last callers, the two boxes in
+    /// `AddContextSheetView` (UE PR 22): a box in a sheet is a `PocketIonSheetSection`.
     func antigravityGlassSheetCard(cornerRadius: CGFloat = 20) -> some View {
         modifier(AntigravityGlassSheetCardModifier(cornerRadius: cornerRadius))
     }

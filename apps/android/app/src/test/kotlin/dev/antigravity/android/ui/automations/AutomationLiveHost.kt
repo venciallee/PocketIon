@@ -36,14 +36,20 @@ internal fun AntigravityCoreCoordinator.showAutomations(automations: List<Automa
     )
 
 /** A stand-in computer behind the relay. It answers everything until [failsWith] is set, except [refusedActions]. */
-internal class AutomationLiveHost {
+internal class AutomationLiveHost(name: String = "demo-mac-studio") {
     @Volatile var failsWith: HttpStatusCode? = null
 
     /** The `ManageSidecar` actions it refuses. */
     @Volatile var refusedActions: Set<String> = emptySet()
 
+    /** The methods it has an error for, whatever [failsWith] says. */
+    val failingMethods = java.util.concurrent.ConcurrentHashMap<String, HttpStatusCode>()
+
     /** What it answers when the app reads its automations. */
     @Volatile var sidecars: String = "{}"
+
+    /** What it answers to any other method. */
+    val answers = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     /** Holds every answer back until it is completed. */
     @Volatile var gate: CompletableDeferred<Unit>? = null
@@ -54,7 +60,7 @@ internal class AutomationLiveHost {
         val path = request.url.encodedPath
         when {
             path.endsWith("/ListInstances") -> respond(
-                """[[["$HOST_UUID",["demo-mac-studio","2.38.0",true],1,[1740000000,0]]],5]""",
+                """[[["$HOST_UUID",["$name","2.38.0",true],1,[1740000000,0]]],5]""",
                 HttpStatusCode.OK,
                 headers,
             )
@@ -66,11 +72,11 @@ internal class AutomationLiveHost {
                 val sent = BASE64_PART.findAll(body).joinToString(" ") { part ->
                     runCatching { String(Base64.getDecoder().decode(part.groupValues[1])) }.getOrDefault("")
                 }
-                val failure = failsWith ?: HttpStatusCode.InternalServerError.takeIf { refusedActions.any(sent::contains) }
+                val failure = failingMethods[method] ?: failsWith ?: HttpStatusCode.InternalServerError.takeIf { refusedActions.any(sent::contains) }
                 if (failure != null) {
                     respond("refused", failure, headers)
                 } else {
-                    val answer = if (method == "GetSidecars") sidecars else "{}"
+                    val answer = if (method == "GetSidecars") sidecars else answers[method] ?: "{}"
                     val encoded = Base64.getEncoder().encodeToString(answer.toByteArray())
                     respond("""["$encoded",[["content-type","application/json"]]]""", HttpStatusCode.OK, headers)
                 }

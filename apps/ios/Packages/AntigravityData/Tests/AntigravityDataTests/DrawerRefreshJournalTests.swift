@@ -104,8 +104,7 @@ final class DrawerRefreshJournalTests: XCTestCase {
                         projectSlug: "demo",
                         workspaceUri: "file:///Users/dev/demo",
                         status: .inProgress,
-                        stepCount: 2,
-                        relativeTimeLabel: "just now"
+                        stepCount: 2
                     )
                 ]
             )

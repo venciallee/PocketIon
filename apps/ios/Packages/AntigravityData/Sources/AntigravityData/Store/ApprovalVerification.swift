@@ -195,6 +195,7 @@ extension AntigravitySessionStore {
         }
     }
     static func isUncertainApproval(_ error: Error) -> Bool {
+        if OutboxWaitPolicy.isNotSent(error) { return false }
         if ProtocolCompatibilityEngine.isInstanceNotRegisteredError(error) { return true }
         switch error {
         case AntigravityRPCError.httpError(let code, _): return [408, 502, 503, 504].contains(code)
@@ -219,20 +220,22 @@ extension AntigravitySessionStore {
         syncHealthRevision &+= 1
         recordConnectionDiagnostic(code: "approval-unknown", detail: "host=\(DrawerRefreshJournal.tag(check.owner ?? "")) step=\(step.stepIndex)")
         approvalCheckProgressByCascadeId.removeValue(forKey: cid)
-        // Bounded backoff so weak networks settle automatically without a retry storm.
-        scheduleApprovalCheck(cid, check, after: [1.5, 4.5])
+        scheduleApprovalCheck(cid, check, after: Self.approvalCheckDelays)
     }
 
     /// Asks the hosts again what became of the decisions they did not acknowledge. `nil` asks every host.
     func recheckPendingApprovals(on hostIds: Set<String>? = nil) {
         for (cid, check) in pendingApprovalChecks where hostIds?.contains(approvalCheckHostId(check)) ?? true {
-            scheduleApprovalCheck(cid, check, after: [0, 1.5, 4.5])
+            scheduleApprovalCheck(cid, check, after: [0] + Self.approvalCheckDelays)
         }
     }
 
     private func approvalCheckHostId(_ check: PendingApprovalCheck) -> String {
         check.owner ?? (check.cloud ? "cloud" : activeHost.instanceId)
     }
+
+    /// A few bounded reads, further and further apart, so a weak network settles by itself without a retry storm.
+    private static let approvalCheckDelays: [Double] = [1.5, 4.5, 10, 20]
 
     private func scheduleApprovalCheck(_ cid: String, _ check: PendingApprovalCheck, after delays: [Double]) {
         let round = UUID()

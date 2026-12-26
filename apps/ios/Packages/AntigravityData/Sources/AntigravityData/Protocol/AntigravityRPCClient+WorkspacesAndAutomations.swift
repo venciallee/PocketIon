@@ -1136,20 +1136,19 @@ extension AntigravityRPCClient {
         }()
 
         let hasRuntimeError = (statusNorm == "ERRORED" || statusNorm == "BACKOFF") || (lastError != nil)
-        let lastRunText: String = {
+        let startMs = parseInt64Millis(obj["startTimeMs"] ?? obj["start_time_ms"]) ?? 0
+        let (lastRunText, lastRunAt): (String, Date?) = {
             if let lastError, !lastError.isEmpty {
-                return "Error · \(String(lastError.prefix(28)))"
+                return ("Error · \(String(lastError.prefix(28)))", nil)
             }
             if statusNorm == "ERRORED" || statusNorm == "BACKOFF" {
-                return "Failed · Needs review"
+                return (AutomationRunStatus.failed.rawValue, nil)
             }
             if section == .paused {
-                return "Paused"
+                return ("Paused", nil)
             }
-            if let startMs = parseInt64Millis(obj["startTimeMs"] ?? obj["start_time_ms"]), startMs > 0 {
-                return isSchedule ? "Scheduled · Ready" : "Running · \(AutomationScheduleCodec.relativeTimeLabel(from: startMs, now: now))"
-            }
-            return isSchedule ? "Scheduled · Ready" : "Active"
+            if isSchedule { return ("Scheduled · Ready", nil) }
+            return startMs > 0 ? ("Running", Self.date(fromMillis: startMs)) : ("Active", nil)
         }()
 
         return AutomationItem(
@@ -1160,6 +1159,7 @@ extension AntigravityRPCClient {
             section: section,
             nextRunText: nextRunText,
             lastRunText: lastRunText,
+            lastRunAt: lastRunAt,
             needsReview: hasRuntimeError,
             isRunningNow: false,
             descriptionText: descriptionText,
@@ -1200,25 +1200,27 @@ extension AntigravityRPCClient {
         )
     }
 
+    /// `nil` for 0: the host sent no time.
+    private static func date(fromMillis ms: Int64) -> Date? {
+        ms > 0 ? Date(timeIntervalSince1970: TimeInterval(ms) / 1_000) : nil
+    }
+
     public static func buildRecentRunRecords(
         sidecarId: String,
         events: [SidecarRunEvent],
         lastError: String? = nil,
         lastRunCascadeId: String? = nil,
-        now: Date = Date(),
         maxCount: Int = 10
     ) -> [AutomationRunRecord] {
         let sorted = events.sorted { $0.timestampMs > $1.timestampMs }
         if !sorted.isEmpty {
             return sorted.prefix(maxCount).enumerated().map { idx, event in
-                let rel = event.timestampMs > 0
-                    ? AutomationScheduleCodec.relativeTimeLabel(from: event.timestampMs, now: now)
-                    : "recently"
+                let at = Self.date(fromMillis: event.timestampMs)
                 if let err = event.error, !err.isEmpty {
                     return AutomationRunRecord(
                         id: "\(sidecarId)-ev-\(idx)-\(event.timestampMs)",
                         status: .failed,
-                        relativeTimeLabel: rel,
+                        at: at,
                         summaryText: err,
                         cascadeId: event.conversationId
                     )
@@ -1227,7 +1229,7 @@ extension AntigravityRPCClient {
                 return AutomationRunRecord(
                     id: "\(sidecarId)-ev-\(idx)-\(event.timestampMs)",
                     status: .succeeded,
-                    relativeTimeLabel: rel,
+                    at: at,
                     summaryText: summary,
                     cascadeId: event.conversationId
                 )
@@ -1238,7 +1240,6 @@ extension AntigravityRPCClient {
                 AutomationRunRecord(
                     id: "\(sidecarId)-last-error",
                     status: .failed,
-                    relativeTimeLabel: "recently",
                     summaryText: err,
                     cascadeId: lastRunCascadeId
                 )
@@ -1858,30 +1859,28 @@ extension AntigravityRPCClient {
                     return map
                 }
 
-                let now = Date()
                 for idx in hostItems.indices {
                     let events = eventsById[hostItems[idx].id] ?? []
                     if let latest = events.first {
                         if let cid = latest.conversationId, !cid.isEmpty {
                             hostItems[idx].lastRunCascadeId = cid
                         }
-                        let rel = latest.timestampMs > 0
-                            ? AutomationScheduleCodec.relativeTimeLabel(from: latest.timestampMs, now: now)
-                            : "recently"
+                        let at = Self.date(fromMillis: latest.timestampMs)
                         if let err = latest.error, !err.isEmpty {
                             hostItems[idx].lastError = err
                             hostItems[idx].needsReview = true
-                            hostItems[idx].lastRunText = "Failed · \(rel)"
+                            hostItems[idx].lastRunText = "Failed"
+                            hostItems[idx].lastRunAt = at
                         } else if hostItems[idx].lastError == nil {
-                            hostItems[idx].lastRunText = "Succeeded · \(rel)"
+                            hostItems[idx].lastRunText = "Succeeded"
+                            hostItems[idx].lastRunAt = at
                         }
                     }
                     hostItems[idx].recentRuns = Self.buildRecentRunRecords(
                         sidecarId: hostItems[idx].id,
                         events: events,
                         lastError: hostItems[idx].lastError,
-                        lastRunCascadeId: hostItems[idx].lastRunCascadeId,
-                        now: now
+                        lastRunCascadeId: hostItems[idx].lastRunCascadeId
                     )
                 }
             }
@@ -2230,7 +2229,8 @@ extension AntigravityRPCClient {
                         scheduleSummary: "\(slugLabel) · \(humanSched) · Flash",
                         section: enableImmediately ? .scheduled : .paused,
                         nextRunText: enableImmediately ? AutomationScheduleCodec.nextFireDescription(from: cronExpression) : "Paused",
-                        lastRunText: enableImmediately ? "Created just now" : "Paused · New",
+                        lastRunText: enableImmediately ? "Created" : "Paused · New",
+                        lastRunAt: enableImmediately ? Date() : nil,
                         descriptionText: description,
                         prompt: prompt,
                         cronExpression: cronExpression,
@@ -2282,7 +2282,8 @@ extension AntigravityRPCClient {
                     scheduleSummary: "\(slugLabel) · \(humanSched) · Flash",
                     section: enableImmediately ? .scheduled : .paused,
                     nextRunText: enableImmediately ? AutomationScheduleCodec.nextFireDescription(from: cronExpression) : "Paused",
-                    lastRunText: enableImmediately ? "Created just now" : "Paused · New",
+                    lastRunText: enableImmediately ? "Created" : "Paused · New",
+                    lastRunAt: enableImmediately ? Date() : nil,
                     descriptionText: description,
                     prompt: prompt,
                     cronExpression: cronExpression,
@@ -2369,7 +2370,8 @@ extension AntigravityRPCClient {
                 scheduleSummary: "\(shownProject) · \(humanSched) · \(modelBadge)",
                 section: isEnabled ? .scheduled : .paused,
                 nextRunText: isEnabled ? AutomationScheduleCodec.nextFireDescription(from: cronExpression) : "Paused",
-                lastRunText: isEnabled ? "Created just now" : "Paused · New",
+                lastRunText: isEnabled ? "Created" : "Paused · New",
+                lastRunAt: isEnabled ? Date() : nil,
                 needsReview: false,
                 isRunningNow: false,
                 descriptionText: description,
@@ -2407,7 +2409,8 @@ extension AntigravityRPCClient {
                     scheduleSummary: "\(projectSlug) · \(AutomationScheduleCodec.humanReadableSchedule(from: cronExpression)) · Flash",
                     section: .scheduled,
                     nextRunText: AutomationScheduleCodec.nextFireDescription(from: cronExpression),
-                    lastRunText: "Created just now",
+                    lastRunText: "Created",
+                    lastRunAt: Date(),
                     prompt: prompt,
                     cronExpression: cronExpression
                 )

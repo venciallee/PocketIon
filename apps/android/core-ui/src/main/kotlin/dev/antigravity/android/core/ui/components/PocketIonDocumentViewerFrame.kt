@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
+import dev.antigravity.android.core.ui.motion.withUnscaledMotion
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.model.TopBarPolicy
@@ -71,21 +72,22 @@ fun PocketIonFullScreenZoomContainer(
         AntigravityMotion.Sheet.ANDROID_ENTER_MS
     }
 
-    LaunchedEffect(transitionKey) {
-        progress.animateTo(
-            targetValue = 1f,
-            animationSpec = tween(durationMillis = durationMs, easing = FastOutSlowInEasing),
-        )
+    suspend fun animateTo(target: Float) {
+        val spec = tween<Float>(durationMillis = durationMs, easing = FastOutSlowInEasing)
+        if (style.reducedMotion) {
+            withUnscaledMotion { progress.animateTo(target, spec) }
+        } else {
+            progress.animateTo(target, spec)
+        }
     }
+
+    LaunchedEffect(transitionKey) { animateTo(1f) }
 
     fun dismissWithTransition() {
         if (isClosing) return
         isClosing = true
         scope.launch {
-            progress.animateTo(
-                targetValue = 0f,
-                animationSpec = tween(durationMillis = durationMs, easing = FastOutSlowInEasing),
-            )
+            animateTo(0f)
             onDismiss()
         }
     }

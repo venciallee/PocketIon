@@ -380,8 +380,7 @@ final class AntigravityProtocolTests: XCTestCase {
         XCTAssertNil(
             AntigravityRPCClient.decodeTrajectorySummaryEntry(
                 cascadeId: "empty-0-step-tab",
-                value: blankPlaceholder,
-                now: refNow
+                value: blankPlaceholder
             )
         )
 
@@ -401,15 +400,14 @@ final class AntigravityProtocolTests: XCTestCase {
         let decodedUnread = try XCTUnwrap(
             AntigravityRPCClient.decodeTrajectorySummaryEntry(
                 cascadeId: "cid-sample-code-review",
-                value: unreadDoneEntry,
-                now: refNow
+                value: unreadDoneEntry
             )
         )
         XCTAssertEqual(decodedUnread.title, "Sample Tag Code Review")
         XCTAssertEqual(decodedUnread.projectSlug, "sample_app_ai")
         XCTAssertEqual(decodedUnread.status, .done)
         XCTAssertTrue(decodedUnread.isUnread)
-        XCTAssertEqual(decodedUnread.relativeTimeLabel, "12m")
+        XCTAssertEqual(PocketIonTime.ago(decodedUnread.updatedAt, now: refNow, .english), "12m")
         XCTAssertEqual(decodedUnread.statusSubtitle, "Done · New reply · 18 steps")
 
         // 4. Viewed idle session (`CASCADE_RUN_STATUS_IDLE`, `lastModifiedTime <= lastUserViewTime`) -> Unread = false
@@ -428,13 +426,12 @@ final class AntigravityProtocolTests: XCTestCase {
         let decodedIdle = try XCTUnwrap(
             AntigravityRPCClient.decodeTrajectorySummaryEntry(
                 cascadeId: "cid-sample-tracking",
-                value: viewedIdleEntry,
-                now: refNow
+                value: viewedIdleEntry
             )
         )
         XCTAssertEqual(decodedIdle.status, .unspecified)
         XCTAssertFalse(decodedIdle.isUnread)
-        XCTAssertEqual(decodedIdle.relativeTimeLabel, "2h")
+        XCTAssertEqual(PocketIonTime.ago(decodedIdle.updatedAt, now: refNow, .english), "2h")
         XCTAssertEqual(decodedIdle.statusSubtitle, "Idle · 11 steps")
 
         // 5. Synthetic probe session (`iOS Connect-RPC Handshake`) -> filtered out (`nil`)
@@ -449,8 +446,7 @@ final class AntigravityProtocolTests: XCTestCase {
         XCTAssertNil(
             AntigravityRPCClient.decodeTrajectorySummaryEntry(
                 cascadeId: "cid-probe-handshake",
-                value: syntheticProbeEntry,
-                now: refNow
+                value: syntheticProbeEntry
             )
         )
 
@@ -467,8 +463,7 @@ final class AntigravityProtocolTests: XCTestCase {
         let decodedCloudRunning = try XCTUnwrap(
             AntigravityRPCClient.decodeTrajectorySummaryEntry(
                 cascadeId: "cid-arch-research",
-                value: cloudRunningEntry,
-                now: refNow
+                value: cloudRunningEntry
             )
         )
         XCTAssertEqual(decodedCloudRunning.projectSlug, "venciallee/iOSAntigravity")
@@ -561,10 +556,6 @@ final class AntigravityProtocolTests: XCTestCase {
 
     @MainActor
     func testCloudVMWorkspaceDetectionAndProjectReconciliation() throws {
-        let refNow = try XCTUnwrap(
-            AntigravityRPCClient.parseProtoTimestamp(.string("2026-11-11T09:00:00Z"))
-        )
-
         // 1. Jetski Cloud VM trajectory includes container home `/home/antigravity` + repo `/home/antigravity/venciallee/iOSAntigravity`
         let jetskiCloudEntry: JSONValue = .object([
             "summary": .string("Fix offline host badge and Cloud workspace detection"),
@@ -582,8 +573,7 @@ final class AntigravityProtocolTests: XCTestCase {
         let cloudSummary = try XCTUnwrap(
             AntigravityRPCClient.decodeTrajectorySummaryEntry(
                 cascadeId: "v1/default/jetski_remote_agents_3p/02268caa-6eb1-426b-a5c3-8629460e0111",
-                value: jetskiCloudEntry,
-                now: refNow
+                value: jetskiCloudEntry
             )
         )
         XCTAssertTrue(cloudSummary.isCloud)
@@ -613,8 +603,7 @@ final class AntigravityProtocolTests: XCTestCase {
         let localSummary = try XCTUnwrap(
             AntigravityRPCClient.decodeTrajectorySummaryEntry(
                 cascadeId: "cid-local-sample",
-                value: localMacEntry,
-                now: refNow
+                value: localMacEntry
             )
         )
         XCTAssertFalse(localSummary.isCloud)
@@ -1375,8 +1364,7 @@ final class AntigravityProtocolTests: XCTestCase {
         let localNoProj = try XCTUnwrap(
             AntigravityRPCClient.decodeTrajectorySummaryEntry(
                 cascadeId: "cid-local-no-proj",
-                value: localUnassignedJSON,
-                now: refNow
+                value: localUnassignedJSON
             )
         )
         XCTAssertFalse(localNoProj.isCloud)
@@ -1398,8 +1386,7 @@ final class AntigravityProtocolTests: XCTestCase {
         let scratchNoProj = try XCTUnwrap(
             AntigravityRPCClient.decodeTrajectorySummaryEntry(
                 cascadeId: "cid-scratch-playground",
-                value: scratchPlaygroundJSON,
-                now: refNow
+                value: scratchPlaygroundJSON
             )
         )
         XCTAssertFalse(scratchNoProj.isCloud)
@@ -1423,7 +1410,6 @@ final class AntigravityProtocolTests: XCTestCase {
             AntigravityRPCClient.decodeTrajectorySummaryEntry(
                 cascadeId: "v1/default/jetski_remote_agents_3p/outside-1",
                 value: outsideOfProjectJSON,
-                now: refNow,
                 forceCloud: true
             )
         )
@@ -1578,8 +1564,7 @@ final class AntigravityProtocolTests: XCTestCase {
         let metaCloudNoProj = try XCTUnwrap(
             AntigravityRPCClient.decodeTrajectorySummaryEntry(
                 cascadeId: "99887766-5544-3322-1100-aabbccddeeff",
-                value: metaContainerCloudJSON,
-                now: refNow
+                value: metaContainerCloudJSON
             )
         )
         XCTAssertTrue(metaCloudNoProj.isCloud)
@@ -2082,8 +2067,7 @@ final class AntigravityProtocolTests: XCTestCase {
 
         let emptyRuns = AntigravityRPCClient.buildRecentRunRecords(
             sidecarId: "review-bug-01aaa3",
-            events: [],
-            now: fixedNow
+            events: []
         )
         XCTAssertTrue(emptyRuns.isEmpty)
 
@@ -2095,8 +2079,7 @@ final class AntigravityProtocolTests: XCTestCase {
         )
         let builtRuns = AntigravityRPCClient.buildRecentRunRecords(
             sidecarId: "review-bug-01aaa3",
-            events: [failedEvent, decodedEvent],
-            now: fixedNow
+            events: [failedEvent, decodedEvent]
         )
         XCTAssertEqual(builtRuns.count, 2)
         XCTAssertEqual(builtRuns[0].status, .succeeded)
@@ -2104,6 +2087,9 @@ final class AntigravityProtocolTests: XCTestCase {
         XCTAssertEqual(builtRuns[0].summaryText, "Run dependency audit")
         XCTAssertEqual(builtRuns[1].status, .failed)
         XCTAssertEqual(builtRuns[1].summaryText, "Host unreachable")
+        XCTAssertEqual(builtRuns.map(\.at), [
+            Date(timeIntervalSince1970: 1_763_625_600), Date(timeIntervalSince1970: 1_763_620_000)
+        ])
 
         let manageBody = AntigravityRPCClient.buildManageSidecarConfigBody(
             sidecarId: "nightly-audit-a1",
@@ -2130,12 +2116,12 @@ final class AntigravityProtocolTests: XCTestCase {
             projectSlug: "ledger-svc",
             workspaceUri: "file:///Users/dev/ledger-svc",
             status: .inProgress,
-            stepCount: 3,
-            relativeTimeLabel: "1m ago"
+            stepCount: 3
         )
         let reconciled = AntigravitySessionStore.reconcileAutomations([linkedAuto], with: [runningSummary])
         XCTAssertTrue(reconciled[0].isRunningNow)
-        XCTAssertEqual(reconciled[0].lastRunText, "Running · 1m ago")
+        XCTAssertEqual(reconciled[0].lastRunText, "Running")
+        XCTAssertEqual(reconciled[0].lastRunAt, runningSummary.updatedAt)
 
         let store = AntigravitySessionStore.makeESDDVerificationStore()
         let createdOk = await store.createAutomation(
@@ -2932,8 +2918,7 @@ final class AntigravityProtocolTests: XCTestCase {
         let dshUnread = try XCTUnwrap(
             AntigravityRPCClient.decodeTrajectorySummaryEntry(
                 cascadeId: "cid-demo-go",
-                value: dshUnreadJSON,
-                now: refNow
+                value: dshUnreadJSON
             )
         )
         XCTAssertEqual(dshUnread.status, .unspecified)
@@ -3125,7 +3110,7 @@ final class AntigravityProtocolTests: XCTestCase {
             XCTAssertEqual(groupId, "cid-demo-group-81")
             XCTAssertEqual(steps.count, 2)
             XCTAssertEqual(meta.cachedWorkedDurationSeconds, 61)
-            XCTAssertEqual(steps.formatWorkedDuration(metadata: meta), "1m 1s")
+            XCTAssertEqual(PocketIonTime.took(steps.resolveWorkedDurationSeconds(metadata: meta), .english), "1m")
         } else {
             XCTFail("Completed runCommands must be grouped into evidenceGroup")
         }
@@ -7275,7 +7260,6 @@ final class AntigravityProtocolTests: XCTestCase {
             currentStepIndex: 3,
             totalSteps: 3,
             updatedAt: Date().addingTimeInterval(-300),
-            relativeTimeLabel: "5m",
             statusSubtitle: "Idle · 3 steps",
             isPinned: false,
             isArchived: false,
@@ -7865,7 +7849,6 @@ final class AntigravityProtocolTests: XCTestCase {
                 currentStepIndex: 4,
                 totalSteps: 5,
                 updatedAt: Date(),
-                relativeTimeLabel: "now",
                 statusSubtitle: "Approval needed"
             )
         ]
@@ -11098,9 +11081,9 @@ final class AskQuestionAndStaleWaitingTests: XCTestCase {
         XCTAssertEqual(tail.totalLines, 20)
         XCTAssertEqual(tail.hiddenAboveCount, 13)
         XCTAssertEqual(tail.tailLines, (14...20).map { "line-\($0)" })
-        XCTAssertEqual(RunCommandPayload.formatDuration(ms: 2_400), "2.4s")
-        XCTAssertEqual(RunCommandPayload.formatDuration(ms: 450), "450ms")
-        XCTAssertNil(RunCommandPayload.formatDuration(ms: nil))
+        XCTAssertEqual(PocketIonTime.tookOrNil(milliseconds: 2_400, .english), "2s")
+        XCTAssertEqual(PocketIonTime.tookOrNil(milliseconds: 450, .english), "1s")
+        XCTAssertNil(PocketIonTime.tookOrNil(milliseconds: nil, .english))
 
         // Both outcomes start folded. Selecting one does not change the other.
         let store = AntigravitySessionStore.makeESDDVerificationStore()

@@ -91,10 +91,14 @@ fun AutomationNewScreen(
     var name by rememberSaveable { mutableStateOf("") }
     var prompt by rememberSaveable { mutableStateOf("") }
     var projectSlug by rememberSaveable { mutableStateOf(AutomationProjectSlug.NONE) }
-    var schedule by rememberSaveable { mutableStateOf(AutomationSchedule(AutomationCadence.DAILY)) }
+    val firstSchedule = remember { AutomationSchedule(AutomationCadence.DAILY) }
+    var schedule by rememberSaveable { mutableStateOf(firstSchedule) }
     var pickedModel by rememberSaveable { mutableStateOf<AutomationModelChoice?>(null) }
     var isSubmitting by remember { mutableStateOf(false) }
     var submitError by remember { mutableStateOf<AutomationSaveError?>(null) }
+
+    val isDirty = prompt.isNotBlank() || name.isNotBlank() || projectSlug != AutomationProjectSlug.NONE ||
+        schedule != firstSchedule || pickedModel != null
 
     val runsIn = newAutomationScope(connectionState)
     val isCloud = runsIn == AgentsHostFilterScope.AntigravityCloud
@@ -131,7 +135,7 @@ fun AutomationNewScreen(
             submitTestTag = "btn-submit-new-automation",
             canSubmit = prompt.isNotBlank(),
             isSubmitting = isSubmitting,
-            animated = !coordinator.isVerificationMode,
+            isDirty = isDirty,
             onSubmit = ::submit,
             onDismiss = onDismiss,
         ) {
@@ -204,10 +208,14 @@ fun AutomationEditScreen(
     var prompt by rememberSaveable(automationId) { mutableStateOf(original?.prompt.orEmpty()) }
     var projectSlug by rememberSaveable(automationId) { mutableStateOf(original?.projectSlug.orEmpty()) }
     var schedule by rememberSaveable(automationId) { mutableStateOf(originalSchedule) }
-    var pickedModel by rememberSaveable(automationId) { mutableStateOf(models.savedWith(original)) }
+    val originalModel by rememberSaveable(automationId) { mutableStateOf(models.savedWith(original)) }
+    var pickedModel by rememberSaveable(automationId) { mutableStateOf(originalModel) }
     var isSubmitting by remember { mutableStateOf(false) }
     var submitError by remember { mutableStateOf<AutomationSaveError?>(null) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+
+    val isDirty = prompt != original?.prompt.orEmpty() || name != original?.title.orEmpty() ||
+        projectSlug != original?.projectSlug.orEmpty() || schedule != originalSchedule || pickedModel != originalModel
 
     val runsIn = automationScope(original, connectionState)
     val projects = remember(workspaceState.projects, connectionState, runsIn) {
@@ -237,9 +245,31 @@ fun AutomationEditScreen(
             submitTestTag = "btn-save-automation",
             canSubmit = original != null && !isStartedByEvents && prompt.isNotBlank(),
             isSubmitting = isSubmitting,
-            animated = !coordinator.isVerificationMode,
+            isDirty = isDirty,
             onSubmit = ::submit,
             onDismiss = onDismiss,
+            dialog = {
+                if (showDeleteConfirm) {
+                    DeleteAutomationConfirmDialog(
+                        title = name.ifBlank { original?.title.orEmpty() },
+                        animated = !coordinator.isVerificationMode,
+                        onDismiss = { showDeleteConfirm = false },
+                        onConfirm = {
+                            showDeleteConfirm = false
+                            saveScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                try {
+                                    coordinator.deleteAutomation(automationId = automationId)
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Throwable) {
+                                    // Rollback & error surfaced via coordinator.workspaceStore
+                                }
+                            }
+                            onDeleted()
+                        },
+                    )
+                }
+            },
         ) {
             submitError?.let { error ->
                 val needsSignIn = error.needsSignIn || connectionState.requiresCloudSignIn
@@ -287,27 +317,6 @@ fun AutomationEditScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("btn-delete-automation"),
-            )
-        }
-
-        if (showDeleteConfirm) {
-            DeleteAutomationConfirmDialog(
-                title = name.ifBlank { original?.title.orEmpty() },
-                animated = !coordinator.isVerificationMode,
-                onDismiss = { showDeleteConfirm = false },
-                onConfirm = {
-                    showDeleteConfirm = false
-                    saveScope.launch(start = CoroutineStart.UNDISPATCHED) {
-                        try {
-                            coordinator.deleteAutomation(automationId = automationId)
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (_: Throwable) {
-                            // Rollback & error surfaced via coordinator.workspaceStore
-                        }
-                    }
-                    onDeleted()
-                },
             )
         }
     }

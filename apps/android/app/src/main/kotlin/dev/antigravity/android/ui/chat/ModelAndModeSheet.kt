@@ -143,10 +143,6 @@ fun ModelAndModeSheetScreen(
     var showUsagePage by remember(initialShowUsagePage) { mutableStateOf(initialShowUsagePage) }
     var selectedLockedModelForNotice by remember { mutableStateOf<CascadeModelConfig?>(null) }
 
-    BackHandler(enabled = showUsagePage) {
-        showUsagePage = false
-    }
-
     val scopedCascadeId = conversationCascadeId?.trim()?.takeIf { it.isNotEmpty() }
     val selectedModelId = settingsState.effectiveModelIdFor(scopedCascadeId)
     val selectedEffort = settingsState.effectiveEffortFor(scopedCascadeId)
@@ -258,9 +254,7 @@ fun ModelAndModeSheetScreen(
                 .fillMaxSize()
                 .background(if (showHomeBackdrop) colors.canvasObsidian else Color.Transparent),
             sheetModifier = Modifier.testTag("model-picker-sheet"),
-            enableBackHandler = !showUsagePage,
             containerColor = colors.surfaceSheetContainer,
-            shadowElevation = 0.dp,
             backdrop = if (showHomeBackdrop) {
                 {
                     AgentsHomeScreen(
@@ -278,6 +272,9 @@ fun ModelAndModeSheetScreen(
                 null
             },
         ) {
+            // Inside the sheet, which is a window of its own.
+            BackHandler(enabled = showUsagePage) { showUsagePage = false }
+
             val bodyScrollState = rememberScrollState()
             LaunchedEffect(showUsagePage) {
                 bodyScrollState.scrollTo(0)
@@ -706,64 +703,65 @@ fun ModelAndModeSheetScreen(
                     }
                 }
             }
-        }
 
-        val activeLockedModel = selectedLockedModelForNotice
-        if (activeLockedModel != null) {
-            PocketIonModalDialog(
-                title = activeLockedModel.canonicalDisplayName,
-                onDismiss = { selectedLockedModelForNotice = null },
-                dialogTestTag = "third-party-subscription-dialog",
-                icon = Icons.Rounded.Lock,
-                iconSlot = PocketIonAccentSlot.NEUTRAL,
-                actions = {
-                    PocketIonTextActionButton(
-                        text = tr("Close", "关闭"),
-                        onClick = { selectedLockedModelForNotice = null },
-                        tint = colors.inkSecondary,
-                    )
-                    PocketIonTextActionButton(
-                        text = tr("Refresh models", "刷新模型"),
-                        onClick = {
-                            selectedLockedModelForNotice = null
-                            coroutineScope.launch {
-                                try {
-                                    coordinator.refreshModelCatalog(forceRefresh = true)
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (_: Throwable) {
+            // Over the sheet, so composed in it.
+            val activeLockedModel = selectedLockedModelForNotice
+            if (activeLockedModel != null) {
+                PocketIonModalDialog(
+                    title = activeLockedModel.canonicalDisplayName,
+                    onDismiss = { selectedLockedModelForNotice = null },
+                    dialogTestTag = "third-party-subscription-dialog",
+                    icon = Icons.Rounded.Lock,
+                    iconSlot = PocketIonAccentSlot.NEUTRAL,
+                    actions = {
+                        PocketIonTextActionButton(
+                            text = tr("Close", "关闭"),
+                            onClick = { selectedLockedModelForNotice = null },
+                            tint = colors.inkSecondary,
+                        )
+                        PocketIonTextActionButton(
+                            text = tr("Refresh models", "刷新模型"),
+                            onClick = {
+                                selectedLockedModelForNotice = null
+                                coroutineScope.launch {
+                                    try {
+                                        coordinator.refreshModelCatalog(forceRefresh = true)
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (_: Throwable) {
+                                    }
                                 }
-                            }
-                        },
-                        tint = colors.slotIonBlueText,
-                        modifier = Modifier.testTag("btn-sheet-refresh-models"),
-                    )
-                },
-            ) {
-                Text(
-                    text = activeLockedModel.resolvedDisabledBadge(lang),
-                    style = style.typography.eyebrow,
-                    color = colors.inkSecondary,
-                )
-                Text(
-                    text = OfficialGoogleSubscriptionLinks.thirdPartyPurchaseNotice(lang),
-                    style = style.typography.bodyMedium,
-                    color = colors.inkBody,
-                )
-                PocketIonPrimaryButton(
-                    text = tr("Get Google App on Google Play", "前往下载 Google"),
-                    onClick = {
-                        openPlayStoreApp(
-                            context = context,
-                            packageName = OfficialGoogleSubscriptionLinks.ANDROID_GOOGLE_APP_PACKAGE,
-                            fallbackUrl = OfficialGoogleSubscriptionLinks.ANDROID_GOOGLE_APP_PLAY_STORE_URL,
+                            },
+                            tint = colors.slotIonBlueText,
+                            modifier = Modifier.testTag("btn-sheet-refresh-models"),
                         )
                     },
-                    size = PocketIonButtonSize.REGULAR_48,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("btn-sheet-google-app"),
-                )
+                ) {
+                    Text(
+                        text = activeLockedModel.resolvedDisabledBadge(lang),
+                        style = style.typography.eyebrow,
+                        color = colors.inkSecondary,
+                    )
+                    Text(
+                        text = OfficialGoogleSubscriptionLinks.thirdPartyPurchaseNotice(lang),
+                        style = style.typography.bodyMedium,
+                        color = colors.inkBody,
+                    )
+                    PocketIonPrimaryButton(
+                        text = tr("Get Google App on Google Play", "前往下载 Google"),
+                        onClick = {
+                            openPlayStoreApp(
+                                context = context,
+                                packageName = OfficialGoogleSubscriptionLinks.ANDROID_GOOGLE_APP_PACKAGE,
+                                fallbackUrl = OfficialGoogleSubscriptionLinks.ANDROID_GOOGLE_APP_PLAY_STORE_URL,
+                            )
+                        },
+                        size = PocketIonButtonSize.REGULAR_48,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("btn-sheet-google-app"),
+                    )
+                }
             }
         }
     }

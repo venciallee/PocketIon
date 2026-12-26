@@ -132,6 +132,8 @@ fun PocketIonTopAppBar(
     onNavigateBack: (() -> Unit)? = null,
     navigationIcon: (@Composable () -> Unit)? = null,
     subtitle: String? = null,
+    /** In the place of [subtitle] when the second line is more than words. */
+    subtitleContent: (@Composable () -> Unit)? = null,
     titleTag: String = PAGE_BAR_TITLE_TAG,
     titleContent: (@Composable () -> Unit)? = null,
     titleStaysInBar: Boolean = false,
@@ -139,14 +141,14 @@ fun PocketIonTopAppBar(
 ) {
     val isUnderBar = !titleStaysInBar &&
         TopBarPolicy.titlePlace(LocalDensity.current.fontScale) == TopBarPolicy.TitlePlace.UNDER_BAR
-    val hasTitle = titleContent != null || title.isNotBlank() || !subtitle.isNullOrBlank()
+    val hasTitle = titleContent != null || title.isNotBlank() || !subtitle.isNullOrBlank() || subtitleContent != null
     val hasNavigation = navigationIcon != null || onNavigateBack != null
     val titleBlock: @Composable (Modifier) -> Unit = { blockModifier ->
         Box(modifier = blockModifier.barPart(TITLE_ORDER)) {
             if (titleContent != null) {
                 titleContent()
             } else {
-                TitleAndSubtitle(title = title, subtitle = subtitle, titleTag = titleTag, isUnderBar = isUnderBar)
+                TitleAndSubtitle(title, subtitle, subtitleContent, titleTag = titleTag, isUnderBar = isUnderBar)
             }
         }
     }
@@ -202,7 +204,13 @@ fun PocketIonTopAppBar(
 }
 
 @Composable
-private fun TitleAndSubtitle(title: String, subtitle: String?, titleTag: String, isUnderBar: Boolean) {
+private fun TitleAndSubtitle(
+    title: String,
+    subtitle: String?,
+    subtitleContent: (@Composable () -> Unit)?,
+    titleTag: String,
+    isUnderBar: Boolean,
+) {
     val style = LocalPocketIonStyle.current
     val titleStyle = style.typography.titleLarge.copy(lineHeight = TITLE_LINE).wholeLines()
     Column(verticalArrangement = Arrangement.spacedBy(UeSpec.Distance.LINES.dp)) {
@@ -219,7 +227,9 @@ private fun TitleAndSubtitle(title: String, subtitle: String?, titleTag: String,
                     .testTag(titleTag),
             )
         }
-        if (!subtitle.isNullOrBlank()) {
+        if (subtitleContent != null) {
+            subtitleContent()
+        } else if (!subtitle.isNullOrBlank()) {
             Text(
                 text = subtitle,
                 style = style.typography.bodyMedium.wholeLines(),

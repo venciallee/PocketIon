@@ -226,7 +226,7 @@ final class AutomationFailureReportingTests: XCTestCase {
         var finished = cloudItem
         finished.recentRuns = [
             AutomationRunRecord(
-                id: "run-1", status: .succeeded, relativeTimeLabel: "just now", summaryText: "Done", cascadeId: "chat-1"
+                id: "run-1", status: .succeeded, summaryText: "Done", cascadeId: "chat-1"
             )
         ]
         let engine = AutomationEngineDouble(listOutcomes: [.success(AutomationListResult(items: [finished]))])
@@ -292,7 +292,7 @@ final class AutomationFailureReportingTests: XCTestCase {
             scheduleSummary: "Daily 19:00",
             section: .scheduled,
             nextRunText: "Today, 19:00",
-            lastRunText: "Succeeded · 1h ago",
+            lastRunText: "Succeeded",
             originInstanceUuid: host
         )
     }

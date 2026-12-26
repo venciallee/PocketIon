@@ -4166,7 +4166,6 @@ final class AntigravityCompatibilityTests: XCTestCase {
             currentStepIndex: 525,
             totalSteps: 525,
             updatedAt: Date(),
-            relativeTimeLabel: "now",
             statusSubtitle: "Running...",
             isPinned: false,
             isArchived: false,
@@ -6610,7 +6609,6 @@ final class AntigravityCompatibilityTests: XCTestCase {
             currentStepIndex: 2,
             totalSteps: 2,
             updatedAt: Date(),
-            relativeTimeLabel: "2m",
             statusSubtitle: "Idle · 2 steps",
             isCloud: true,
             originHostName: "Antigravity"
@@ -8263,9 +8261,9 @@ final class AntigravityCompatibilityTests: XCTestCase {
         // 1. activeTurnStartedAt reflects host trailing group startedAt (11m 29s ago), never Date()
         let startedAt = try XCTUnwrap(store.activeTurnStartedAt)
         XCTAssertEqual(startedAt.timeIntervalSince1970, hostStart.timeIntervalSince1970, accuracy: 0.5)
-        XCTAssertEqual(CascadeEvidenceGroupMetadata.formatClockElapsedSeconds(689), "11:29")
-        XCTAssertEqual(CascadeEvidenceGroupMetadata.formatClockElapsedSeconds(1), "0:01")
-        XCTAssertEqual(CascadeEvidenceGroupMetadata.formatClockElapsedSeconds(3665), "1:01:05")
+        XCTAssertEqual(PocketIonTime.clock(689), "11:29")
+        XCTAssertEqual(PocketIonTime.clock(1), "0:01")
+        XCTAssertEqual(PocketIonTime.clock(3665), "1:01:05")
 
         // 2. activeTurnLatestFocus returns host latestFocus only (and nil when absent)
         XCTAssertEqual(store.activeTurnLatestFocus, "Searching host folders")

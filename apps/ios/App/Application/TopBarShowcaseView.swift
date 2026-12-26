@@ -44,7 +44,7 @@ struct TopBarShowcaseView: View {
                 }
                 sample(6) {
                     PocketIonPageBar(titleStaysInBar: true, keepsButtonsBesideSystemBar: true, backdropFadeHeight: 0) {
-                        PocketIonGlassHostPillLabel(hostName: "Demo-Mac", isInteractive: false)
+                        PocketIonGlassHostPillLabel(name: "Demo-Mac", shown: .init(.online), isInteractive: false, lang: lang)
                             .frame(maxWidth: .infinity)
                     } leading: {
                         button("sidebar.left", lang.t("Open sidebar", "打开侧边栏"))

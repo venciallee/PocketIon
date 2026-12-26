@@ -646,8 +646,7 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
         public func applyingUserAction(
             _ action: UserActionKind,
             isChinese: Bool,
-            rpcSucceeded: Bool,
-            now: Date = Date()
+            rpcSucceeded: Bool
         ) -> ContentState {
             var next = self
             let currentWaiting = effectiveWaitingCount
@@ -668,7 +667,6 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
                 next.isJustAllowed = rpcSucceeded
                 next.isJustRead = false
                 next.statusRaw = "CORTEX_STEP_STATUS_IN_PROGRESS"
-                next.startedAt = next.startedAt ?? now
                 let label = rpcSucceeded
                     ? action.confirmationLabel(isChinese: isChinese)
                     : (isChinese ? "已排队确认 · 打开 App 同步" : "Approval queued · Open app to sync")
@@ -727,12 +725,9 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
             return next
         }
 
-        public var formattedElapsed: String {
-            Self.clockLabel(seconds: elapsedSeconds)
-        }
-
-        private static func clockLabel(seconds: Int) -> String {
-            String(format: "%d:%02d", max(0, seconds) / 60, max(0, seconds) % 60)
+        /// nil when nobody knows when the run began. The card then shows no clock.
+        public var formattedElapsed: String? {
+            elapsedSeconds > 0 ? PocketIonTime.clock(elapsedSeconds) : nil
         }
 
         /// Sets the clocks that count up by themselves to the time they show at `now`. A paused card draws
@@ -744,7 +739,7 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
             copy.topAgents = copy.topAgents?.map { item in
                 guard item.phase == .running, let startedAt = item.startedAt else { return item }
                 var row = item
-                row.trailingLabel = Self.clockLabel(seconds: seconds(since: startedAt))
+                row.trailingLabel = PocketIonTime.clock(seconds(since: startedAt))
                 return row
             }
             return copy

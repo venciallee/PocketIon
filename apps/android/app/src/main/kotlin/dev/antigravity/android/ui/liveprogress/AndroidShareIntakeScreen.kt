@@ -1,9 +1,9 @@
 package dev.antigravity.android.ui.liveprogress
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -48,6 +48,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -65,8 +66,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.antigravity.android.core.platform.AndroidSharePayloadParser
 import dev.antigravity.android.core.platform.SharedIncomingPayload
-import dev.antigravity.android.core.ui.components.PocketIonAttachmentChip
 import dev.antigravity.android.core.ui.components.PocketIonOutlinedChip
 import dev.antigravity.android.core.ui.components.PocketIonTopAppBar
 import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
@@ -76,14 +77,20 @@ import dev.antigravity.android.core.ui.motion.antigravityTactilePress
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.android.ui.chat.ComposerAttachmentsStrip
+import dev.antigravity.android.ui.chat.loadMediaAttachments
+import dev.antigravity.android.ui.chat.rebalanceInlineImageChipsIfNeeded
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.DeviceSwitchEntryPoint
 import dev.antigravity.shared.domain.defaultProject
+import dev.antigravity.shared.model.ActionFeedback
 import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.AntigravityCloudDetector
+import dev.antigravity.shared.model.ComposerAttachmentChip
 import dev.antigravity.shared.model.ProjectRuntimeTarget
 import dev.antigravity.shared.model.ProjectWorkspace
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 
@@ -124,6 +131,7 @@ fun AndroidShareIntakeScreen(
     onOpenDrawer: () -> Unit = onDismiss,
     onOpenSearch: () -> Unit = onDismiss,
     onOpenAddContext: () -> Unit = {},
+    sendScope: CoroutineScope? = null,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
@@ -139,7 +147,10 @@ fun AndroidShareIntakeScreen(
 
     val hasSubject = !payload.subject.isNullOrBlank()
     var draftText by remember(payload) { mutableStateOf(formatSharedPayloadForDraft(payload)) }
-    var attachedUris by remember(payload) { mutableStateOf(payload.uris) }
+    // The shared files only: what is attached to the draft of another conversation stays there.
+    var attachments by remember(payload) { mutableStateOf(emptyList<ComposerAttachmentChip>()) }
+    var isLoadingFiles by remember(payload) { mutableStateOf(payload.uris.isNotEmpty()) }
+    var failedNames by remember(payload) { mutableStateOf(emptyList<String>()) }
     var hostMenuExpanded by remember { mutableStateOf(false) }
     var projectMenuExpanded by remember { mutableStateOf(false) }
     var branchMenuExpanded by remember { mutableStateOf(false) }
@@ -193,6 +204,21 @@ fun AndroidShareIntakeScreen(
         runCatching { focusRequester.requestFocus() }
     }
 
+    val context = LocalContext.current
+    LaunchedEffect(payload) {
+        if (payload.uris.isEmpty()) return@LaunchedEffect
+        val loaded = loadMediaAttachments(
+            context = context,
+            uris = payload.uris.map(Uri::parse),
+            existing = emptyList(),
+            preferImageKind = payload.mimeType?.startsWith("image/") == true,
+        )
+        attachments = rebalanceInlineImageChipsIfNeeded(loaded.chips)
+        failedNames = loaded.failedNames
+        isLoadingFiles = false
+    }
+    val failedFileCount = failedNames.size + payload.refusedFileCount
+
     BackHandler(enabled = !isSending) {
         onDismiss()
     }
@@ -211,22 +237,15 @@ fun AndroidShareIntakeScreen(
         )
     }
 
-    val canSend = !isSending && (draftText.isNotBlank() || attachedUris.isNotEmpty())
+    val canSend = !isSending && !isLoadingFiles && (draftText.isNotBlank() || attachments.isNotEmpty())
 
     fun submitSharedConversation() {
         if (!canSend) return
         isSending = true
-        val finalPrompt = buildString {
-            val prose = draftText.trim()
-            if (prose.isNotEmpty()) append(prose)
-            if (attachedUris.isNotEmpty()) {
-                if (isNotEmpty()) append("\n")
-                append(attachedUris.joinToString("\n"))
-            }
-        }.trim()
+        val filesToSend = attachments
         val titleCandidate = payload.subject?.trim()?.takeIf { it.isNotEmpty() }
             ?: draftText.lineSequence().firstOrNull { it.isNotBlank() }?.trim()?.take(60)
-            ?: "Shared conversation"
+            ?: filesToSend.first().label
         val isCloudProject = selectedProject?.runtime == ProjectRuntimeTarget.CLOUD ||
             hostScope is AgentsHostFilterScope.AntigravityCloud
         val targetOriginUuid = if (isCloudProject) {
@@ -256,13 +275,14 @@ fun AndroidShareIntakeScreen(
         )
         coordinator.chatStore.setHomeDraftInputText("")
         onOpenConversation(draftId)
-        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+        // This page closes now, so the send must not end with it.
+        (sendScope ?: scope).launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 coordinator.sendMessage(
                     cascadeId = draftId,
-                    message = finalPrompt,
+                    message = draftText.trim(),
                     workspaceUri = selectedProject?.workspaceUri.orEmpty(),
-                    attachments = workspaceState.attachedComposerChips,
+                    attachments = filesToSend,
                     modelId = settingsState.selectedModelId,
                     effort = settingsState.selectedEffort,
                     mode = settingsState.selectedMode,
@@ -580,24 +600,21 @@ fun AndroidShareIntakeScreen(
                         ),
                     verticalArrangement = Arrangement.spacedBy(spacing.s4),
                 ) {
-                    if (attachedUris.isNotEmpty()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState())
-                                .padding(horizontal = spacing.s10, vertical = spacing.s2),
-                            horizontalArrangement = Arrangement.spacedBy(spacing.s6),
-                        ) {
-                            attachedUris.forEach { uri ->
-                                val label = uri.substringAfterLast('/').ifBlank { uri }
-                                PocketIonAttachmentChip(
-                                    label = label,
-                                    filePath = label,
-                                    onRemove = { attachedUris = attachedUris.filterNot { it == uri } },
-                                    useCapsuleShape = true,
-                                )
-                            }
+                    ComposerAttachmentsStrip(
+                        chips = attachments,
+                        onRemoveChip = { id -> attachments = attachments.filterNot { it.id == id } },
+                        isImporting = isLoadingFiles,
+                        modifier = Modifier.padding(horizontal = spacing.s10, vertical = spacing.s2),
+                    )
+                    if (failedFileCount > 0) {
+                        val failure = remember(failedNames, failedFileCount) {
+                            ActionFeedback.failedAttachments(id = "", names = failedNames, count = failedFileCount)
                         }
+                        ShareProblem(tr(failure.textEn, failure.textZh), Modifier.testTag("share-files-failed"))
+                    }
+                    if (payload.extraFileCount > 0) {
+                        val limit = AndroidSharePayloadParser.MAX_FILES
+                        ShareProblem(tr("Only the first $limit files were added", "只添加了前 $limit 个文件"))
                     }
 
                     BasicTextField(
@@ -678,6 +695,17 @@ fun AndroidShareIntakeScreen(
             }
         }
     }
+}
+
+@Composable
+private fun ShareProblem(text: String, modifier: Modifier = Modifier) {
+    val style = LocalPocketIonStyle.current
+    Text(
+        text = text,
+        style = style.typography.bodySmall,
+        color = style.colors.statusError,
+        modifier = modifier.padding(horizontal = style.spacing.s12, vertical = style.spacing.s2),
+    )
 }
 
 /**

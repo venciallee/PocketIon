@@ -353,82 +353,83 @@ fun ConversationContextSheetScreen(
                     }
                 }
             }
-        }
 
-        if (showRenameDialog) {
-            val trimmedDraft = renameDraft.trim()
-            PocketIonModalDialog(
-                title = tr("Rename conversation", "重命名会话"),
-                onDismiss = { showRenameDialog = false },
-                dialogTestTag = "rename-conversation-dialog",
-                actions = {
-                    PocketIonTextActionButton(
-                        text = tr("Cancel", "取消"),
-                        onClick = { showRenameDialog = false },
-                        modifier = Modifier.testTag("rename-dialog-cancel"),
-                    )
-                    PocketIonPrimaryButton(
-                        text = tr("Save", "保存"),
-                        enabled = trimmedDraft.isNotEmpty(),
-                        onClick = {
-                            coordinator.renameConversation(targetCascadeId, trimmedDraft)
-                            showRenameDialog = false
-                            onDismiss()
-                        },
-                        size = PocketIonButtonSize.SMALL_40,
-                        modifier = Modifier.testTag("rename-dialog-save"),
-                    )
-                },
-                body = {
-                    OutlinedTextField(
-                        value = renameDraft,
-                        onValueChange = { renameDraft = it },
-                        singleLine = true,
-                        placeholder = {
-                            Text(
-                                text = tr("Conversation name", "会话名称"),
-                                style = style.typography.bodyLarge,
-                                color = colors.inkMuted,
-                            )
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("rename-dialog-input"),
-                        shape = RoundedCornerShape(style.radii.md12),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = colors.surfaceSheetContainer,
-                            unfocusedContainerColor = colors.surfaceSheetContainer,
-                            focusedBorderColor = colors.slotIonBlue,
-                            unfocusedBorderColor = colors.cardBorder,
-                            focusedTextColor = colors.inkReading,
-                            unfocusedTextColor = colors.inkReading,
-                            cursorColor = colors.slotIonBlue,
-                        ),
-                    )
-                },
-            )
-        }
+            // Over the sheet, so composed in it.
+            if (showRenameDialog) {
+                val trimmedDraft = renameDraft.trim()
+                PocketIonModalDialog(
+                    title = tr("Rename conversation", "重命名会话"),
+                    onDismiss = { showRenameDialog = false },
+                    dialogTestTag = "rename-conversation-dialog",
+                    actions = {
+                        PocketIonTextActionButton(
+                            text = tr("Cancel", "取消"),
+                            onClick = { showRenameDialog = false },
+                            modifier = Modifier.testTag("rename-dialog-cancel"),
+                        )
+                        PocketIonPrimaryButton(
+                            text = tr("Save", "保存"),
+                            enabled = trimmedDraft.isNotEmpty(),
+                            onClick = {
+                                coordinator.renameConversation(targetCascadeId, trimmedDraft)
+                                showRenameDialog = false
+                                onDismiss()
+                            },
+                            size = PocketIonButtonSize.SMALL_40,
+                            modifier = Modifier.testTag("rename-dialog-save"),
+                        )
+                    },
+                    body = {
+                        OutlinedTextField(
+                            value = renameDraft,
+                            onValueChange = { renameDraft = it },
+                            singleLine = true,
+                            placeholder = {
+                                Text(
+                                    text = tr("Conversation name", "会话名称"),
+                                    style = style.typography.bodyLarge,
+                                    color = colors.inkMuted,
+                                )
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("rename-dialog-input"),
+                            shape = RoundedCornerShape(style.radii.md12),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = colors.surfaceSheetContainer,
+                                unfocusedContainerColor = colors.surfaceSheetContainer,
+                                focusedBorderColor = colors.slotIonBlue,
+                                unfocusedBorderColor = colors.cardBorder,
+                                focusedTextColor = colors.inkReading,
+                                unfocusedTextColor = colors.inkReading,
+                                cursorColor = colors.slotIonBlue,
+                            ),
+                        )
+                    },
+                )
+            }
 
-        if (showDeleteConfirmDialog) {
-            PocketIonConfirmDialog(
-                title = tr("Delete conversation?", "删除此会话？"),
-                message = tr(
-                    "\"$title\" will be permanently deleted.",
-                    "“$title”将被永久删除，无法恢复。",
-                ),
-                confirmText = tr("Delete", "删除"),
-                onConfirm = {
-                    showDeleteConfirmDialog = false
-                    coordinator.deleteConversation(targetCascadeId)
-                    onDismiss()
-                },
-                onDismiss = { showDeleteConfirmDialog = false },
-                icon = Icons.Rounded.DeleteOutline,
-                isDestructive = true,
-                dialogTestTag = "delete-conversation-dialog",
-                cancelTestTag = "delete-dialog-cancel",
-                confirmTestTag = "delete-dialog-confirm",
-            )
+            if (showDeleteConfirmDialog) {
+                PocketIonConfirmDialog(
+                    title = tr("Delete conversation?", "删除此会话？"),
+                    message = tr(
+                        "\"$title\" will be permanently deleted.",
+                        "“$title”将被永久删除，无法恢复。",
+                    ),
+                    confirmText = tr("Delete", "删除"),
+                    onConfirm = {
+                        showDeleteConfirmDialog = false
+                        coordinator.deleteConversation(targetCascadeId)
+                        onDismiss()
+                    },
+                    onDismiss = { showDeleteConfirmDialog = false },
+                    icon = Icons.Rounded.DeleteOutline,
+                    isDestructive = true,
+                    dialogTestTag = "delete-conversation-dialog",
+                    cancelTestTag = "delete-dialog-cancel",
+                    confirmTestTag = "delete-dialog-confirm",
+                )
+            }
         }
     }
 }

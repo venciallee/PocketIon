@@ -27,18 +27,9 @@ extension AntigravitySessionStore {
     func connectionLostText(for summary: CascadeSummary, _ lang: AppLanguage) -> String? {
         let state = displaySyncState(for: summary)
         guard state.isConnectionLost else { return nil }
-        if !isDeviceNetworkReachable { return lang.t("No Network", "无网络") }
-        if isSignInNeeded(hostId: summary.originInstanceUuid) { return lang.t("Sign in needed", "需要重新登录") }
-        return state == .reconnecting ? state.hostStatusText(lang) : lang.t("Host offline", "主机离线")
-    }
-
-    /// The state of the selected device in the header. An expired sign-in reads the same there and on the cards.
-    func selectedHostStatusText(_ lang: AppLanguage) -> String {
-        let state = displaySyncState(for: selectedHostScope)
-        var hostId: String?
-        if case .localHost(let id, _) = selectedHostScope { hostId = id }
-        guard state == .unavailable, isSignInNeeded(hostId: hostId) else { return state.hostStatusText(lang) }
-        return lang.t("Sign in needed", "需要重新登录")
+        if !isDeviceNetworkReachable { return PocketIonWords.noNetwork(lang) }
+        if isSignInNeeded(hostId: summary.originInstanceUuid) { return PocketIonWords.signInNeeded(lang) }
+        return state == .reconnecting ? PocketIonWords.reconnecting(lang) : lang.t("Host offline", "主机离线")
     }
 
     /// The sign-in belongs to the relay: a computer on the local network is reached without it.

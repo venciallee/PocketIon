@@ -448,7 +448,7 @@ public struct AntigravityRootContainerView: View {
         Group {
             if isExpandedWorkbench {
                 NavigationSplitView(columnVisibility: $splitColumnVisibility) {
-                    sidebarPanelView(isDocked: true)
+                    sidebarPanelView(isDocked: true, isVisible: splitColumnVisibility != .detailOnly)
                         .navigationSplitViewColumnWidth(min: 220, ideal: 248, max: 276)
                         .toolbar(.hidden, for: .navigationBar)
                 } detail: {
@@ -622,8 +622,7 @@ public struct AntigravityRootContainerView: View {
                 .sheet(item: $store.presentedSheet) { modal in
                     switch modal {
                     case .conversationOverview:
-                        ConversationOverviewSheetView(store: store, isPresentedAsNativeSheet: true)
-                            .antigravityLiquidGlassSheet(detents: [.fraction(0.76), .large], dragIndicator: .visible)
+                        ConversationOverviewSheetView(store: store)
                     case .sideQuestion:
                         SideQuestionSheetView(store: store)
                     case .swarmBoard(let stepIndex):
@@ -782,6 +781,7 @@ public struct AntigravityRootContainerView: View {
                     CloudRelaySignInSheet(
                         targetRelayURLString: targetURL.isEmpty ? SAPISIDHashGenerator.defaultOrigin : targetURL,
                         clearExistingSession: store.shouldClearCookiesOnNextCloudReauth,
+                        hostDisplayName: store.signInComputerName(relayURL: targetURL),
                         onAuthenticated: { cookieHeader, finalURL, detectedAuthUser, detectedRelayApiKey in
                             let effectiveURL = RemoteHostInstance.resolveEffectiveRelayTarget(
                                 scannedInput: targetURL,
@@ -1577,19 +1577,61 @@ public struct AntigravityRootContainerView: View {
     @ViewBuilder
     private func isolatedShowcaseSceneView(for showcaseCase: ShowcaseSceneCase) -> some View {
         switch showcaseCase {
-        case .welcome:
+        case .welcome, .welcomeConnecting:
             AntigravityWelcomeView(store: store)
+        case .signInOpening:
+            SignInShowcaseScene(stage: .opening)
+        case .signInSlow:
+            SignInShowcaseScene(stage: .stillOpening)
+        case .signInPage:
+            SignInShowcaseScene(stage: .page)
+        case .signInReturning:
+            SignInShowcaseScene(stage: .returning)
+        case .signInDone:
+            SignInShowcaseScene(stage: .signedIn)
+        case .signInContinue:
+            SignInShowcaseScene(stage: .signedInContinue)
+        case .signInError:
+            SignInShowcaseScene(stage: .unreachable)
         case .connectHost:
             AntigravityWelcomeView(store: store, initialShowConnectSheet: true)
+        case .pairQR, .pairQRForeign, .pairQROffline, .pairQRBackOnline, .pairQRNoCamera,
+             .pairQRNoCameraOffline, .linkExpired:
+            PairingShowcaseScene(store: store, showcaseCase: showcaseCase)
         case .globalSearch:
             AgentsHomeViewController(store: store, initialShowGlobalSearch: true)
-        case .conversationOverview:
-            ConversationOverviewSheetView(store: store)
+        case .hostStatus:
+            HostStatusShowcaseView(lang: store.appearancePreferences.language)
+        case .sidebarPinned, .sidebarOffline, .sidebarFolded:
+            AgentsSidebarDrawerView(store: store, showWelcomeBackdrop: true)
+        case .conversationOverview, .artifactsEmpty, .artifactsFailed:
+            SheetShowcaseScene(store: store) { ConversationOverviewSheetView(store: store) }
+        case .artifactsLoading:
+            SheetShowcaseScene(store: store) { ConversationOverviewSheetView(store: store, showcase: .loading) }
+        case .artifactsOffline:
+            SheetShowcaseScene(store: store) { ConversationOverviewSheetView(store: store, showcase: .offline) }
+        case .sheetSearch:
+            SheetShowcaseScene(store: store) { SheetShowcaseSearch() }
+        case .sheetForm:
+            SheetShowcaseScene(store: store) { SheetShowcaseForm(name: "") }
+        case .sheetFormTyped:
+            SheetShowcaseScene(store: store) { SheetShowcaseForm(name: "feat/rate-limit") }
+        case .sheetFormPages:
+            SheetShowcaseScene(store: store) { SheetShowcaseFormPages() }
+        case .sheetFew:
+            SheetShowcaseScene(store: store) { SheetShowcaseFew(loads: false) }
+        case .sheetFewLoads:
+            SheetShowcaseScene(store: store) { SheetShowcaseFew(loads: true) }
+        case .sheetShort:
+            SheetShowcaseScene(store: store) { SheetShowcaseShort(hasPinned: false) }
+        case .sheetShortPinned:
+            SheetShowcaseScene(store: store) { SheetShowcaseShort(hasPinned: true) }
         case .modelUsage:
             ModelAndModeSheetView(store: store, initialShowUsagePage: true)
         case .liveActivityLive:
             LiveActivityShowcaseScene(store: store)
-        case .richMediaStress, .markdownPreviewStress, .stepsRailRunning, .stepsRailDone, .stepsRailOpen, .stepsRailWaiting:
+        case .richMediaStress, .markdownPreviewStress, .stepsRailRunning, .stepsRailDone, .stepsRailOpen, .stepsRailWaiting,
+             .tableGroups, .tableWide, .tableNames:
             CascadeChatViewController(store: store)
         case .topBar:
             TopBarShowcaseView(store: store)
