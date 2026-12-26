@@ -26,7 +26,13 @@ struct IslandNoticeShowcaseView: View {
                 row("connected", size)
                 row("offline", size, isOffline: true)
             }
-            Button("Something new") { notice += 1 }
+            Button("Something new") {
+                // A UI test goes on after a tap only when nothing moves any more. This way it sees all of the round.
+                Task {
+                    try? await Task.sleep(for: .seconds(1.5))
+                    notice += 1
+                }
+            }
                 .accessibilityIdentifier("btn-island-notice")
                 .accessibilityValue("\(notice)")
             if playsLive {
@@ -128,31 +134,31 @@ private enum IslandNoticeStory {
             )
             report("notice \(queue.noticeCount)")
         }
-        try? await Task.sleep(for: .seconds(3))
+        try? await Task.sleep(for: .seconds(2))
         await activity.end(nil, dismissalPolicy: .immediate)
     }
 
     private static func scenes(from start: Date) -> [Scene] {
-        let steps = (2...11).map { Scene(items: [limiter(.running, step: $0)], seconds: $0 == 2 ? 2 : 0.4) }
-        let reply = limiter(.unread, step: 12, at: start.addingTimeInterval(10))
-        let second = limiter(.unread, step: 12, at: start.addingTimeInterval(20))
+        let steps = (2...9).map { Scene(items: [limiter(.running, step: $0)], seconds: $0 == 2 ? 2 : 0.4) }
+        let reply = limiter(.unread, step: 9, at: start.addingTimeInterval(10))
+        let second = limiter(.unread, step: 9, at: start.addingTimeInterval(20))
         return steps + [
-            Scene(items: [limiter(.running, step: 11)], seconds: 1, isStale: true),
-            Scene(items: [reply], seconds: 2.5),                                              // 1: a reply
-            Scene(items: [second], seconds: 2),                                               // 2: another one
-            Scene(items: [settings(.running), second], seconds: 2),
+            Scene(items: [reply], seconds: 2),                                                // 1: a reply
+            Scene(items: [second], seconds: 3),                                               // 2: another one
+            Scene(items: [settings(.running), second], seconds: 2.5),
             Scene(items: [settings(.running)], seconds: 1),                                   // Marked as read
             Scene(items: [settings(.needsYou, request: 4)], seconds: 2, alerts: true),        // 3: a request
             Scene(items: [settings(.needsYou, request: 6)], seconds: 4),                      // 4: another one
-            Scene(items: [settings(.running)], seconds: 2),                                   // Allowed
+            Scene(items: [settings(.running)], seconds: 2.5),                                 // Allowed
             Scene(items: [settings(.failed, at: start.addingTimeInterval(30))], seconds: 2),  // 5: a failure
+            Scene(items: [settings(.running)], seconds: 2.5, isStale: true),                  // The computer went offline
         ]
     }
 
     private static func limiter(_ group: LiveQueueGroup, step: Int, at date: Date = Date()) -> LiveQueueItem {
         LiveQueueItem(
             cascadeId: "cas-rate-limiter", title: "Add rate limiter", group: group, updatedAt: date,
-            hostName: "MacBook Pro", workspaceName: "ledger-svc", currentStepIndex: step, totalSteps: 12
+            hostName: "MacBook Pro", workspaceName: "ledger-svc", currentStepIndex: step, totalSteps: 9
         )
     }
 
