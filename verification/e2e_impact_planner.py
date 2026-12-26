@@ -134,6 +134,13 @@ ALL_XCUITESTS: list[str] = [
     "testRowThatCannotBePickedDoesNotTakeTheTap",
     "testSmallControlsInArtifactsAreBigEnoughToTouch",
     "testArtifactsSayWhyTheyDidNotLoad",
+    "testSheetsWithRowsNeverShowGreyBars",
+    "testFinishedTasksCloseAndOpen",
+    "testBackgroundTasksOfAComputerThatIsOffline",
+    "testLongBranchIsThereInFullAndCopiesExactly",
+    "testWhereItRunsWithoutTheComputer",
+    "testArtifactTabsHaveNoNumbersWithTheLargestText",
+    "testAddContextGoesDeeperInTheSameSheet",
     # AntigravityTopOfListUITests.swift, an extension of the same class
     "testEarlierMessagesTakeTheSameRoomInEveryState",
     "testEarlierMessagesSayWhatTheyDoAndWhatCanBeDoneIsAButton",
