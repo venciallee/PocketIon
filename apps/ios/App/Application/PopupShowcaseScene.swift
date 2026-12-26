@@ -99,7 +99,11 @@ struct PopupShowcaseScene: View {
     private var fullScreen: some View {
         switch popup {
         case .table:
-            MarkdownTableFullScreenView(table: Self.table, title: lang.t("Response times", "响应时间"))
+            MarkdownTableFullScreenView(
+                written: Self.table,
+                shown: MarkdownTableShown(Self.table),
+                title: lang.t("Response times", "响应时间")
+            )
         case .picture:
             FullScreenImagePreviewSheet(items: Self.pictures, store: store)
         case .diagram:
