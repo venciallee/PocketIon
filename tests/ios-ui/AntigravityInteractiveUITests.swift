@@ -3943,6 +3943,11 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(compactRow.waitForExistence(timeout: 4), "Active Chat must expose /compact in floating slash popup")
         compactRow.tap()
         XCTAssertTrue(waitForNonExistence(slashPopup, timeout: 4))
+        // A picked command is a chip: clearing the text leaves it, its ✕ takes it away.
+        let removeCompact = app.buttons["Remove /compact"].firstMatch
+        XCTAssertTrue(removeCompact.waitForExistence(timeout: 4), "/compact must become a chip")
+        removeCompact.tap()
+        XCTAssertTrue(waitForNonExistence(removeCompact, timeout: 4))
 
         // Attachment-only send (empty text + `@README.md` chip)
         clearComposerText(chatInput)

@@ -4716,7 +4716,7 @@ class AndroidInteractiveE2eTest {
 
         // 3. UE v3 Simple: user bubble names the attachment without permanent footer action buttons (long-press instead);
         //    latest completed assistant reply displays Copy + Thumbs Up/Down footer
-        composeRule.onNodeWithText("photo-1.jpg", substring = true, useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("photo-1.jpg", substring = true, useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("btn-user-copy-0").assertDoesNotExist()
         composeRule.onNodeWithTag("btn-user-revert-0").assertDoesNotExist()
         composeRule.onNodeWithTag("btn-assistant-copy-1").assertIsDisplayed()
@@ -10323,14 +10323,15 @@ class AndroidInteractiveE2eTest {
             composeRule.onNodeWithTag("composer-slash-item-plan").assertIsDisplayed().performClick()
             composeRule.waitForIdle()
 
-            // 6. Tap Browser -> activates removable /browser workflow pill
+            // 6. Tap Browser -> its chip stands beside the one of the picked /plan, each can be removed
             composeRule.onNodeWithTag("btn-add-context").performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("ctx-menu-browser").performClick()
             composeRule.waitForIdle()
-            composeRule.onNodeWithTag("composer-workflow-chip").assertIsDisplayed()
+            composeRule.onNodeWithContentDescription("Remove /browser").assertIsDisplayed()
+            composeRule.onNodeWithContentDescription("Remove /plan").assertIsDisplayed()
 
-            // 7. Send -> verifies real SendUserCascadeMessage payload carries /browser + file + folder + conversation mention
+            // 7. Send -> verifies real SendUserCascadeMessage payload carries both commands + file + folder + conversation mention
             composeRule.onNodeWithTag("home-composer-input").performTextReplacement("Inspect staging")
             composeRule.onNodeWithTag("btn-home-send").performClick()
             composeRule.waitUntil(timeoutMillis = 8_000L) { sentPayloads.isNotEmpty() }
@@ -10338,7 +10339,7 @@ class AndroidInteractiveE2eTest {
                 coordinator.chatState.value.activeCascadeId == "cas-e2e-live-1"
             }
             val sentJson = sentPayloads.first()
-            assertTrue("Expected /browser prefix in payload: $sentJson", sentJson.contains("/browser Inspect staging"))
+            assertTrue("Expected both commands in payload: $sentJson", sentJson.contains("/browser /plan Inspect staging"))
             assertTrue("Expected @file URI in payload: $sentJson", sentJson.contains("internal/middleware/ratelimit.go"))
             assertTrue("Expected @folder URI in payload: $sentJson", sentJson.contains("internal/middleware/"))
             assertTrue("Expected typed conversation mention in payload: $sentJson", sentJson.contains("\"conversation\":{") && sentJson.contains("cas-existing-auth"))
