@@ -6,7 +6,9 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
@@ -131,12 +133,14 @@ class SuggestionPanelUiTest {
     }
 
     @Test
-    fun `a tapped row is put into the text and closes it`() {
+    fun `a tapped command becomes a chip in the box and closes it`() {
         open(EsddVerifySceneCase.CHAT_AND_COMPOSER)
         type(CHAT_INPUT, "/pl")
         composeRule.onNodeWithTag("composer-slash-item-plan").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag(CHAT_INPUT).assertTextContains("/plan ")
+        composeRule.onNodeWithContentDescription("/plan, command").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Remove /plan").assertIsDisplayed()
+        composeRule.onNodeWithTag(CHAT_INPUT).assert(hasText("/pl", substring = true).not())
         composeRule.onNodeWithTag(SLASH).assertDoesNotExist()
     }
 

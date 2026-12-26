@@ -68,8 +68,8 @@ class AlertWordsUiTest(private val language: AppLanguage) {
     }
 
     private fun assertAsks(words: AlertWords, dialogTag: String, confirmTag: String? = null, cancelTag: String? = null) {
-        composeRule.onNode(isDialog()).assertExists()
-        composeRule.onNodeWithTag(dialogTag).assertIsDisplayed()
+        // In a window of its own. A sheet behind it is one too, so there can be two.
+        composeRule.onNode(hasTestTag(dialogTag) and hasAnyAncestor(isDialog())).assertIsDisplayed()
         listOf(words.title, words.message, words.action, UeWords.cancel(language)).forEach { text ->
             composeRule.onNode(hasText(text) and hasAnyAncestor(hasTestTag(dialogTag))).assertIsDisplayed()
         }
