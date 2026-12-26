@@ -353,7 +353,7 @@ extension AntigravityInteractiveUITests {
         XCTAssertTrue(more.waitForExistence(timeout: 20), "The link must open the picture")
         settle()
         more.tap()
-        let copy = app.buttons["Copy Path"].firstMatch
+        let copy = app.buttons["Copy path"].firstMatch
         XCTAssertTrue(copy.waitForExistence(timeout: 5))
         settle()
         copy.tap()
