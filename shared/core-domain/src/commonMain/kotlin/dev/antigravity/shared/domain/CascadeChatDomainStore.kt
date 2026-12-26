@@ -180,7 +180,15 @@ public data class FailedSendRequest(
 
     public val isDeliveryOutcomeUnknown: Boolean
         get() = deliveryState == SendDeliveryState.UNKNOWN_PENDING_RECONCILIATION
+
+    /** What was typed. Nobody typed the sentence that a message made only of files carries. */
+    internal val composerText: String
+        get() = if (message == filesOnlyPrompt(attachments)) "" else message
 }
+
+/** What the agent is told when files are sent without a word. */
+internal fun filesOnlyPrompt(attachments: List<ComposerAttachmentChip>): String =
+    "Inspect attached context: ${attachments.joinToString(", ") { it.label }}"
 
 public data class OutboxRetryStatus(
     public val cascadeId: String,
@@ -305,6 +313,7 @@ public data class CascadeChatState(
     public val draftsByCascadeId: Map<String, String> = emptyMap(),
     public val pendingDraftConversation: PendingDraftConversation? = null,
     public val composerWorkflowCommand: String? = null,
+    public val pickedCommandsByDraft: Map<String, Set<String>> = emptyMap(),
     public val lastFailedSendByCascadeId: Map<String, FailedSendRequest> = emptyMap(),
     public val retryingOutboxByCascadeId: Map<String, OutboxRetryStatus> = emptyMap(),
     public val lastMigratedCascadeIds: Map<String, String> = emptyMap(),
@@ -430,6 +439,16 @@ public data class CascadeChatState(
         return if (key.isEmpty()) "" else draftsByCascadeId[key].orEmpty()
     }
 
+    /** The commands that were picked from a list for the draft of [cascadeId], blank for Home: chips in front of its text. */
+    public fun pickedCommands(cascadeId: String): Set<String> =
+        pickedCommandsByDraft[AntigravityCloudDetector.bareCascadeIdentifier(cascadeId)].orEmpty()
+
+    internal fun withPickedCommands(cascadeId: String, commands: Set<String>): CascadeChatState {
+        val key = AntigravityCloudDetector.bareCascadeIdentifier(cascadeId)
+        val others = pickedCommandsByDraft - key
+        return copy(pickedCommandsByDraft = if (commands.isEmpty()) others else others + (key to commands))
+    }
+
     public companion object {
         public fun approvalStateKey(cascadeId: String, step: CascadeStep): String =
             "$cascadeId|${step.waitingInteractionKey}"
@@ -467,7 +486,11 @@ public data class SendMessageOutcome(
      * tell ([deliveryOutcomeUnknown]). So there is no new answer to wait for.
      */
     public val endedByDeliveryCheck: Boolean = false,
-)
+) {
+    /** It did not arrive and will not go out by itself. */
+    internal val wasRefused: Boolean
+        get() = errorMessage != null && !dispatchedLive && !queuedInOutbox && !deliveryOutcomeUnknown
+}
 
 public data class OutboxReplayResult(
     public val replayedCount: Int,
@@ -1972,31 +1995,47 @@ public class CascadeChatDomainStore(
         }
     }
 
-    public fun setDraftInputText(text: String) {
+    public fun setDraftInputText(text: String): Unit = writeDraft(cascadeId = null, text = text)
+
+    /** Whether the text field on screen is the one of [cascadeId]. */
+    internal fun isDraftOpen(cascadeId: String): Boolean = openDraftKey(_state.value) == canonicalDraftKey(cascadeId)
+
+    /** What is typed in [cascadeId], also when another conversation is open. */
+    internal fun draftText(cascadeId: String): String {
+        val current = _state.value
+        val key = canonicalDraftKey(cascadeId)
+        return if (openDraftKey(current) == key) current.draftInputText else current.draftsByCascadeId[key].orEmpty()
+    }
+
+    internal fun setDraftText(cascadeId: String, text: String): Unit = writeDraft(cascadeId, text)
+
+    private fun openDraftKey(state: CascadeChatState): String =
+        if (state.pendingDraftConversation == null) canonicalDraftKey(state.activeCascadeId) else ""
+
+    /** Without a [cascadeId] the text belongs to whatever is open. */
+    private fun writeDraft(cascadeId: String?, text: String) {
         var nextHome = ""
         var nextDrafts: Map<String, String> = emptyMap()
         var shouldPersist = false
         var isCleared = false
         _state.update { prev ->
-            val activeKey = if (prev.pendingDraftConversation == null) {
-                canonicalDraftKey(prev.activeCascadeId)
-            } else {
-                ""
-            }
-            val updatedDrafts = if (activeKey.isNotEmpty()) {
-                updateConversationDraftMap(prev.draftsByCascadeId, activeKey, text)
+            val openKey = openDraftKey(prev)
+            val key = cascadeId?.let(::canonicalDraftKey) ?: openKey
+            val updatedDrafts = if (key.isNotEmpty()) {
+                updateConversationDraftMap(prev.draftsByCascadeId, key, text)
             } else {
                 prev.draftsByCascadeId
             }
-            shouldPersist = activeKey.isNotEmpty() && updatedDrafts != prev.draftsByCascadeId
+            val updatedInput = if (key == openKey) text else prev.draftInputText
+            shouldPersist = key.isNotEmpty() && updatedDrafts != prev.draftsByCascadeId
             isCleared = normalizePersistedDraft(text) == null
             nextHome = prev.homeDraftInputText
             nextDrafts = updatedDrafts
-            if (prev.draftInputText == text && updatedDrafts == prev.draftsByCascadeId) {
+            if (prev.draftInputText == updatedInput && updatedDrafts == prev.draftsByCascadeId) {
                 prev
             } else {
                 prev.copy(
-                    draftInputText = text,
+                    draftInputText = updatedInput,
                     draftsByCascadeId = updatedDrafts,
                 )
             }
@@ -2083,6 +2122,12 @@ public class CascadeChatDomainStore(
         persistDrafts(homeDraft = homeDraft, conversationDrafts = conversationDrafts)
     }
 
+    /** The [commands] at the start of the draft of [cascadeId], blank for Home, are chips. None when it is typed by hand. */
+    public fun setPickedCommands(cascadeId: String, commands: Collection<String>) {
+        val picked = commands.mapTo(mutableSetOf()) { it.lowercase() }
+        _state.update { if (it.pickedCommands(cascadeId) == picked) it else it.withPickedCommands(cascadeId, picked) }
+    }
+
     public fun setComposerWorkflowCommand(command: String?) {
         val normalized = command?.trim()?.takeIf { it.isNotEmpty() }
         _state.update { it.copy(composerWorkflowCommand = normalized) }
@@ -2124,7 +2169,7 @@ public class CascadeChatDomainStore(
                 prev.copy(
                     pendingDraftConversation = null,
                     composerWorkflowCommand = null,
-                    draftInputText = "",
+                    draftInputText = if (prev.pendingDraftConversation == null) prev.draftInputText else "",
                     isLoadingSteps = false,
                     isSyncingLatestSteps = false,
                     stepLoadErrorText = null,
@@ -4910,6 +4955,7 @@ public class CascadeChatDomainStore(
         resolveClient: (suspend () -> AntigravityKmpRpcClient?)? = null,
         isDeviceNetworkReachableProvider: (() -> Boolean)? = null,
         onBeforeNetworkDispatch: (suspend () -> Unit)? = null,
+        findMissingSkill: (suspend () -> String?)? = null,
         retryOf: FailedSendRequest? = null,
     ): SendMessageOutcome {
         val trimmed = message.trim()
@@ -4921,7 +4967,7 @@ public class CascadeChatDomainStore(
         val effectiveMessage = when {
             assembledPrompt.hasPastedTexts -> assembledPrompt.fullPromptText
             trimmed.isNotEmpty() -> trimmed
-            else -> "Inspect attached context: ${attachments.joinToString(", ") { it.label }}"
+            else -> filesOnlyPrompt(attachments)
         }
         val wireMessageText = if (assembledPrompt.hasPastedTexts) assembledPrompt.typedText else effectiveMessage
         val optimisticUserInputItems = if (assembledPrompt.hasPastedTexts) assembledPrompt.orderedTextItems else emptyList()
@@ -5330,6 +5376,7 @@ public class CascadeChatDomainStore(
             var didAllocateServerCascade = false
             var directCloudAtomicSent = false
             try {
+            findMissingSkill?.invoke()?.let { throw MissingSkillException(it) }
             if (targetCascadeId.isEmpty() || effectiveIsOptimisticDraft) {
                 val draftKey = targetCascadeId.takeIf { it.isNotEmpty() && (isOptimisticLocalDraftId(it) || effectiveIsOptimisticDraft) }
                 var ownedStartDeferred: CompletableDeferred<String?>? = null
@@ -5668,7 +5715,8 @@ public class CascadeChatDomainStore(
                 return@coroutineScope SendMessageOutcome(targetCascadeId, dispatchedLive = true, queuedInOutbox = false)
             }
             val isInstanceUnregistered = ProtocolCompatibilityEngine.isInstanceNotRegisteredError(e)
-            val isConfirmedLocalPreExecutionOffline = isInstanceUnregistered || isRefusedBeforeSending(e)
+            val isConfirmedLocalPreExecutionOffline = isInstanceUnregistered || isRefusedBeforeSending(e) ||
+                e is MissingSkillException
             // P0-D: If the phone transitioned offline AFTER the request was already dispatched online
             // (`attemptingOnlineNow == true`), current offline status CANNOT prove the remote host
             // did not receive/execute the write. Treat post-dispatch network loss as Unknown rather
@@ -5825,6 +5873,7 @@ public class CascadeChatDomainStore(
         isDeviceNetworkReachable: Boolean = true,
         isVerificationMode: Boolean = this.isVerificationMode,
         onInFlightSendReadyForStream: ((String) -> Unit)? = null,
+        findMissingSkill: (suspend (FailedSendRequest) -> String?)? = null,
     ): SendMessageOutcome? {
         val targetCascadeId = cascadeId.ifBlank { _state.value.activeCascadeId }
         val failed = _state.value.lastFailedSendByCascadeId[targetCascadeId] ?: return null
@@ -5846,6 +5895,7 @@ public class CascadeChatDomainStore(
                 isDeviceNetworkReachable = isDeviceNetworkReachable,
                 isVerificationMode = isVerificationMode,
                 onInFlightSendReadyForStream = onInFlightSendReadyForStream,
+                findMissingSkill = findMissingSkill,
             )
         } finally {
             retriesInProgress.update { it - targetCascadeId }
@@ -5859,6 +5909,7 @@ public class CascadeChatDomainStore(
         isDeviceNetworkReachable: Boolean,
         isVerificationMode: Boolean,
         onInFlightSendReadyForStream: ((String) -> Unit)?,
+        findMissingSkill: (suspend (FailedSendRequest) -> String?)?,
     ): SendMessageOutcome {
         // Reconcile ambiguous UNKNOWN sends before re-dispatching so we never duplicate an instruction
         // that Desktop already received and executed before the response dropped.
@@ -5912,8 +5963,10 @@ public class CascadeChatDomainStore(
             isModelAlias = failed.isModelAlias,
             knownStepCount = failed.knownStepCount,
             deliveryStrategy = failed.deliveryStrategy,
+            preserveDraftInput = true,
             onInFlightSendReadyForStream = onInFlightSendReadyForStream,
             clientMessageId = failed.clientMessageId,
+            findMissingSkill = findMissingSkill?.let { find -> { find(failed) } },
             retryOf = if (isKnownAbsent) failed.copy(deliveryStateCode = SendDeliveryState.FAILED.wireValue) else failed,
         )
     }
@@ -6479,6 +6532,7 @@ public class CascadeChatDomainStore(
         onEntryReplayed: ((cascadeId: String, isCloud: Boolean) -> Unit)? = null,
         onEntryFailedPermanently: (suspend (FailedSendRequest) -> Unit)? = null,
         knownSlashCommands: List<SlashCommandItem> = emptyList(),
+        findMissingSkill: (suspend (DurableOutboxEntry) -> String?)? = null,
     ): Int {
         val pending = projectionStorage.loadPendingOutbox()
         if (pending.isEmpty()) {
@@ -6782,6 +6836,7 @@ public class CascadeChatDomainStore(
             try {
                 val activeClient = requireNotNull(client) { "A reachable target needs a client" }
                 if (needsStartCascade) {
+                    findMissingSkill?.invoke(entry)?.let { throw MissingSkillException(it) }
                     try {
                         didCallStartCascade = true
                         val atomicCreatedId = if (entry.isCloud) {
@@ -6958,6 +7013,7 @@ public class CascadeChatDomainStore(
                         )
                     }
                     if (!alreadyCommittedOnServer) {
+                        if (!needsStartCascade) findMissingSkill?.invoke(entry)?.let { throw MissingSkillException(it) }
                         // Recorded before sending: if the app is killed now, the next start checks before it resends.
                         persistedEntry = persistedEntry.copy(
                             wasDispatchedOnline = true,
@@ -7720,7 +7776,7 @@ public class CascadeChatDomainStore(
         e: Throwable,
         isDeviceNetworkReachable: Boolean,
     ): Boolean {
-        if (!isDeviceNetworkReachable) return false
+        if (!isDeviceNetworkReachable || e is MissingSkillException) return false
         if (e is AntigravityRpcError.HttpError && e.isNotSent) return false
         if (isAmbiguousMidFlightTunnelDrop(e)) return true
         if (ProtocolCompatibilityEngine.isInstanceNotRegisteredError(e)) return false
@@ -7756,6 +7812,7 @@ public class CascadeChatDomainStore(
         e: Throwable,
         isDeviceNetworkReachable: Boolean,
     ): Boolean {
+        if (e is MissingSkillException) return false
         if (!isDeviceNetworkReachable) return true
         if (isAmbiguousMidFlightTunnelDrop(e)) return false
         return when (e) {

@@ -302,24 +302,19 @@ struct PocketIonSheetInkButton: View {
 
     let title: String
     let size: Size
-    var identifier: String?
-    /// The words keep their room under the ring, so the button keeps its size.
+    /// It works on it: the ring takes the place of the words, and the button keeps its size.
     var isLoading = false
+    var identifier: String?
     let action: () -> Void
 
     var body: some View {
-        Button {
-            if !isLoading { action() }
-        } label: {
+        Button(action: action) {
             Text(title)
                 .pocketIonFont(size.style)
                 .fontWeight(size == .row ? .medium : nil)
                 .foregroundStyle(AntigravityTheme.inkReading)
+                .pocketIonRingInPlace(isLoading: isLoading)
                 .multilineTextAlignment(.center)
-                .opacity(isLoading ? 0 : 1)
-                .overlay {
-                    if isLoading { PocketIonRingSpinner(tint: AntigravityTheme.inkReading) }
-                }
                 .padding(.horizontal, size.sides)
                 .frame(maxWidth: size == .full ? .infinity : nil, minHeight: size.height)
                 .background(AntigravityTheme.inkReading.opacity(colorScheme == .dark ? 0.12 : 0.08), in: shape)
@@ -327,6 +322,7 @@ struct PocketIonSheetInkButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(AntigravityTactileButtonStyle())
+        .disabled(isLoading)
         // VoiceOver leaves out words that are transparent.
         .accessibilityLabel(title)
         .accessibilityValue(isLoading ? PocketIonWords.loading(title, lang) : "")

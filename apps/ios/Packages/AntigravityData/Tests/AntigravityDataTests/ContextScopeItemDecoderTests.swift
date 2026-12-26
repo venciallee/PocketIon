@@ -68,7 +68,7 @@ final class ContextScopeItemDecoderTests: XCTestCase {
             (24, protoString(field: 1, value: "act-1") + protoString(field: 2, value: "feat/inline-tags")),
             (25, protoString(field: 1, value: "pid-1") + protoString(field: 2, value: "zsh-main")),
             (26, protoString(field: 1, value: "git-mcp") + protoString(field: 2, value: "review-prompt") + protoString(field: 3, value: "Long desc")),
-            (27, protoBytes(field: 1, bytes: protoString(field: 1, value: "go-testing") + protoString(field: 2, value: "LONG_MODEL_FACING_TEXT") + protoVarint(field: 3, value: 2))),
+            (27, protoBytes(field: 1, bytes: protoString(field: 1, value: "go-testing") + protoString(field: 2, value: "LONG_MODEL_FACING_TEXT") + protoVarint(field: 3, value: 2) + protoString(field: 6, value: "Go Tests"))),
             (28, protoString(field: 1, value: "Provider") + protoString(field: 3, value: "Active Selection")),
             (29, protoString(field: 1, value: linkUrl) + protoString(field: 3, value: "Long description")),
             (30, protoString(field: 1, value: "swarm") + protoString(field: 2, value: "Swarm Plugin") + protoString(field: 4, value: "logo-url")),
@@ -124,7 +124,7 @@ final class ContextScopeItemDecoderTests: XCTestCase {
               {"item": {"textBlock": {"label": "code_block", "fileUri": "file:///Users/dev/Foo.swift"}}},
               {"item": {"textBlock": {"label": "MCP App: Linear"}}},
               {"item": {"textBlock": {"fileUri": "file:///Users/dev/Bar.swift", "startLine": 3, "endLine": 9}}},
-              {"item": {"slashCommand": {"info": {"name": "plan", "source": "WORKFLOW"}}}},
+              {"item": {"slashCommand": {"info": {"name": "browser", "displayName": "Browser Subagent", "source": "WORKFLOW"}}}},
               {"item": {"slashCommand": {"info": {"name": "go-testing", "source": "SKILL"}}}}
             ]
           }
@@ -145,7 +145,7 @@ final class ContextScopeItemDecoderTests: XCTestCase {
         XCTAssertEqual(items[5].scopeKind, .fileLineRange)
         XCTAssertEqual(items[5].label, "Bar.swift #L3-9")
         XCTAssertEqual(items[6].scopeKind, .slashCommand)
-        XCTAssertEqual(items[6].label, "/plan")
+        XCTAssertEqual(items[6].label, "/browser", "The name that was sent, not the title")
         XCTAssertEqual(items[7].scopeKind, .skill)
         XCTAssertEqual(items[7].label, "go-testing")
     }

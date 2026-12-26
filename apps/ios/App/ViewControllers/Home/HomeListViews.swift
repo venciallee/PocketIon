@@ -266,6 +266,7 @@ struct HomeApprovalMark: View {
     let approval: HomeApprovalRow?
     let isAnimated: Bool
     let spinnerIdentifier: String
+    let launchOrder: Int?
 
     var body: some View {
         let mark = approval?.mark
@@ -273,6 +274,7 @@ struct HomeApprovalMark: View {
             Image(systemName: symbolName)
                 .font(.system(size: symbolName == "terminal.fill" ? 12.5 : 14, weight: .semibold))
                 .foregroundStyle(color)
+                .launchMark(color: color, order: launchOrder, kind: .icon)
                 .opacity(mark == nil ? 1 : 0)
             if mark == .busy {
                 PocketIonRingSpinner(isAnimated: isAnimated)
@@ -447,6 +449,8 @@ struct HomeNeedsYouRow: View {
     let language: AppLanguage
     let cascadeId: String
     let openIdentifier: String
+    /// Its place among the marks an ion of the launch lands on. Nil in a sheet.
+    let launchOrder: Int?
     let onOpen: () -> Void
     let onCheck: () -> Void
     let onRetry: () -> Void
@@ -463,7 +467,8 @@ struct HomeNeedsYouRow: View {
                         color: color,
                         approval: approval,
                         isAnimated: isAnimated,
-                        spinnerIdentifier: "home-needs-you-spinner-\(cascadeId)"
+                        spinnerIdentifier: "home-needs-you-spinner-\(cascadeId)",
+                        launchOrder: launchOrder
                     )
                 } subtitle: {
                     HomeApprovalSubtitle(

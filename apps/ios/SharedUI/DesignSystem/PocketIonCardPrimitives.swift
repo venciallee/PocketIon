@@ -629,10 +629,7 @@ public struct PocketIonCapsuleButton: View {
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
             }
             // The words keep their room under the ring, so the button keeps its size.
-            .opacity(isLoading ? 0 : 1)
-            .overlay {
-                if isLoading { PocketIonRingSpinner(tint: foregroundColor) }
-            }
+            .pocketIonRingInPlace(isLoading: isLoading, tint: foregroundColor)
             .padding(.horizontal, horizontalPadding ?? size.horizontalPadding)
             .frame(maxWidth: isFullWidth ? .infinity : nil)
             .frame(minHeight: size.height)
@@ -866,74 +863,29 @@ public struct PocketIonFilterPill: View {
     }
 }
 
-/// Glass-on-glass attachment chip (`30pt` high, `r=15pt`) for the floating composer and share sheet (Board 002 & `v2-ds-standard`).
+/// The quiet chip of a file in the share sheet, the same as in the composer: no border, only its icon has a colour.
 public struct PocketIonAttachmentChip: View {
     public var label: String
-    public var filePath: String?
-    public var systemImage: String?
-    public var isMonospaced: Bool
-    public var removeAccessibilityLabel: String?
-    public var onRemove: (() -> Void)?
+    public var filePath: String
 
-    public init(
-        label: String,
-        filePath: String? = nil,
-        systemImage: String? = nil,
-        isMonospaced: Bool = true,
-        removeAccessibilityLabel: String? = nil,
-        onRemove: (() -> Void)? = nil
-    ) {
+    public init(label: String, filePath: String) {
         self.label = label
         self.filePath = filePath
-        self.systemImage = systemImage
-        self.isMonospaced = isMonospaced
-        self.removeAccessibilityLabel = removeAccessibilityLabel
-        self.onRemove = onRemove
     }
 
     public var body: some View {
         HStack(spacing: PocketIonMetrics.AttachmentChip.contentGap) {
-            if let filePath {
-                AntigravityFileIconView(
-                    path: filePath,
-                    size: PocketIonMetrics.FileIcon.compactGlyphPt
-                )
-            } else if let systemImage {
-                Image(systemName: systemImage)
-                    .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .accessibilityHidden(true)
-            }
-
+            AntigravityFileIconView(path: filePath, size: PocketIonMetrics.AttachmentChip.glyph)
             Text(label)
-                .pocketIonFont(isMonospaced ? .monoSmall : .footnoteSemibold, maxPointSize: 15)
-                .fontWeight(.semibold)
+                .pocketIonFont(.subhead)
+                .fontWeight(.medium)
                 .foregroundStyle(AntigravityTheme.inkReading)
                 .lineLimit(1)
-
-            if let onRemove {
-                Button {
-                    AntigravityHaptics.softImpact()
-                    onRemove()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: PocketIonMetrics.AttachmentChip.removeGlyphSize, weight: .bold))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                        .frame(
-                            width: PocketIonMetrics.AttachmentChip.removeButtonSize,
-                            height: PocketIonMetrics.AttachmentChip.removeButtonSize
-                        )
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(removeAccessibilityLabel ?? "Remove \(label)")
-            }
+                .truncationMode(.middle)
         }
-        .padding(.leading, PocketIonMetrics.AttachmentChip.leadingPadding)
-        .padding(.trailing, onRemove != nil ? PocketIonMetrics.AttachmentChip.trailingPadding : PocketIonMetrics.AttachmentChip.leadingPadding)
-        .frame(height: PocketIonMetrics.AttachmentChip.height)
+        .padding(.horizontal, PocketIonMetrics.AttachmentChip.sidePadding)
+        .frame(minHeight: PocketIonMetrics.AttachmentChip.height)
         .pocketIonGlassNestedSurface(.composerNestedChip, in: Capsule())
-        .fixedSize(horizontal: true, vertical: false)
     }
 }
 
@@ -1241,8 +1193,8 @@ public struct PocketIonStateCard: View {
             PocketIonSheetInkButton(
                 title: title,
                 size: .bar,
-                identifier: actionIdentifier,
                 isLoading: isWorking,
+                identifier: actionIdentifier,
                 action: action
             )
         }

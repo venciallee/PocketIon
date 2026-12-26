@@ -322,7 +322,7 @@ fun PocketIonFloatingMenuRow(
                 imageVector = leadingIcon,
                 contentDescription = null,
                 tint = fgColor,
-                modifier = Modifier.size(style.iconSizes.composer),
+                modifier = Modifier.size(style.iconSizes.mark),
             )
         }
         Column(

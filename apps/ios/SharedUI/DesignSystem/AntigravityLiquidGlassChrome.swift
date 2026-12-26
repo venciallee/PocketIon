@@ -322,7 +322,14 @@ public struct PocketIonGlassHostPillLabel: View {
         let word = shown.hostPillWord(lang)
         HStack(spacing: PocketIonSpec.Distance.inline) {
             #if canImport(UIKit) && os(iOS)
-            PocketIonHostMark(shown: shown, slot: shown.hostStatusSlot(cloud: isCloud))
+            let slot = shown.hostStatusSlot(cloud: isCloud)
+            let isRing = shown.state == .trying
+            PocketIonHostMark(shown: shown, slot: slot)
+                .launchMark(
+                    color: isRing ? nil : slot.swatchColor,
+                    order: 0,
+                    kind: isRing ? .icon : .dot
+                )
             #endif
 
             HostNameAndWord {

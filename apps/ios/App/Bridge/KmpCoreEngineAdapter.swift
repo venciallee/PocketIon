@@ -585,7 +585,7 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
                 isOptimisticDraft: isOptimisticDraft,
                 localProjectId: localProjectId,
                 deliveryStrategy: kmpDelivery,
-                preserveDraftInput: false,
+                preserveDraftInput: true,
                 clientMessageId: clientMessageId,
                 selectedBranchName: selectedBranchName,
                 createNewWorktree: createNewWorktree

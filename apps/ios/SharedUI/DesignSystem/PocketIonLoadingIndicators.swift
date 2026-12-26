@@ -18,6 +18,8 @@ public struct PocketIonRingSpinner: View {
     /// false: the same ring, standing still, for something that waits its turn.
     public var isAnimated: Bool
     public var size: CGFloat
+    /// nil: it goes with the size.
+    public var lineWidth: CGFloat?
     public var tint: Color?
     public var completedTint: Color
     public var respectsShowDelay: Bool
@@ -33,6 +35,7 @@ public struct PocketIonRingSpinner: View {
         isCompleted: Bool = false,
         isAnimated: Bool = true,
         size: CGFloat = PocketIonSpec.Ring.row,
+        lineWidth: CGFloat? = nil,
         tint: Color? = nil,
         completedTint: Color = PocketIonAccentSlot.emerald.swatchColor,
         respectsShowDelay: Bool = false,
@@ -42,6 +45,7 @@ public struct PocketIonRingSpinner: View {
         self.isCompleted = isCompleted
         self.isAnimated = isAnimated
         self.size = size
+        self.lineWidth = lineWidth
         self.tint = tint
         self.completedTint = completedTint
         self.respectsShowDelay = respectsShowDelay
@@ -56,7 +60,7 @@ public struct PocketIonRingSpinner: View {
                 checkMark
                     .transition(.opacity)
             } else if isVisible {
-                PocketIonRingDrawing(isAnimated: isAnimated && isLoading, size: size, tint: tint)
+                PocketIonRingDrawing(isAnimated: isAnimated && isLoading, size: size, lineWidth: lineWidth, tint: tint)
                     .transition(.opacity)
             }
         }
@@ -147,6 +151,7 @@ internal struct PocketIonRingDrawing: View {
 
     var isAnimated: Bool
     var size: CGFloat
+    var lineWidth: CGFloat?
     var tint: Color?
 
     /// How much of the circle the arc covers when its length stands still.
@@ -155,7 +160,7 @@ internal struct PocketIonRingDrawing: View {
     var body: some View {
         let stroke = tint ?? AntigravityTheme.brandRingStroke
         let track = tint.map { $0.opacity(0.16) } ?? AntigravityTheme.brandRingTrack
-        let lineWidth = PocketIonRingSpinner.lineWidth(size: size)
+        let lineWidth = self.lineWidth ?? PocketIonRingSpinner.lineWidth(size: size)
 
         if isAnimated {
             CoreAnimationRotatingArcView(
@@ -194,6 +199,46 @@ public struct UsualRingUnderStillMark: View {
         if reduceMotion {
             PocketIonRingSpinner(size: PocketIonSpec.SignIn.ring)
         }
+    }
+}
+
+/// The ring takes the place of a button's words, and the button keeps its size. Nothing changes for the first 300 ms,
+/// and a ring that shows stays for 500 ms.
+struct PocketIonRingInPlace: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let isLoading: Bool
+    let tint: Color
+    @State private var shownAt: Date?
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(shownAt == nil ? 1 : 0)
+            .overlay {
+                if shownAt != nil {
+                    PocketIonRingSpinner(tint: tint)
+                }
+            }
+            .task(id: isLoading) { await follow() }
+    }
+
+    private func follow() async {
+        if isLoading, shownAt == nil {
+            try? await Task.sleep(for: .seconds(PocketIonMotionSpec.loadingShowDelaySeconds))
+            guard !Task.isCancelled else { return }
+            withAnimation(AntigravityMotion.loadingFadeIn(reduceMotion: reduceMotion)) { shownAt = Date() }
+        } else if !isLoading, let shownAt {
+            let left = PocketIonMotionSpec.loadingMinVisibleSeconds - Date().timeIntervalSince(shownAt)
+            if left > 0 { try? await Task.sleep(for: .seconds(left)) }
+            guard !Task.isCancelled else { return }
+            withAnimation(AntigravityMotion.loadingFadeIn(reduceMotion: reduceMotion)) { self.shownAt = nil }
+        }
+    }
+}
+
+extension View {
+    func pocketIonRingInPlace(isLoading: Bool, tint: Color = AntigravityTheme.inkReading) -> some View {
+        modifier(PocketIonRingInPlace(isLoading: isLoading, tint: tint))
     }
 }
 

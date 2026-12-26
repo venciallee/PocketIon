@@ -30,6 +30,7 @@ import dev.antigravity.android.core.ui.components.PocketIonBrandTile
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.motion.withUnscaledMotion
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
+import dev.antigravity.android.ui.launch.LocalLaunchMotion
 import dev.antigravity.shared.model.UeSpec
 import kotlin.math.ln
 import kotlin.math.max
@@ -314,10 +315,15 @@ private operator fun <T> List<T>.component7(): T = get(6)
 /** Compose cuts the first and the last line to the letters; the boards have whole lines. */
 private val WholeLines = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None)
 
-/** The mark on its tile, drawn once in its large size and scaled down. */
+/** The mark on its tile, drawn once in its large size and scaled down. After the launch its ring turns into its place. */
 @Composable
 private fun HomeGreetingIcon() {
-    PocketIonBrandTile(size = HomeGreetingMetrics.LargeIcon, cornerRadius = HomeGreetingMetrics.LargeIconRadius)
+    val launch = LocalLaunchMotion.current
+    PocketIonBrandTile(
+        size = HomeGreetingMetrics.LargeIcon,
+        cornerRadius = HomeGreetingMetrics.LargeIconRadius,
+        ringRotation = { launch?.badgeTurn ?: 0f },
+    )
 }
 
 @Composable

@@ -20,6 +20,7 @@ public enum PocketIonAccessibilityID {
 
     /// Unified two-state composer (`ChatComposerView`, Home and Chat).
     public enum Composer {
+        public static let box = "composer-box"
         public static let addContext = "composer-btn-add-context"
         public static let textInput = "composer-text-input"
         public static let mic = "composer-btn-mic"

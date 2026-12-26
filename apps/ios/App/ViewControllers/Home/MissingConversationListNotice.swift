@@ -24,10 +24,7 @@ struct MissingConversationListNotice: View {
                 Text(PocketIonWords.retry(lang))
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                    .opacity(isWorking ? 0 : 1)
-                    .overlay {
-                        if isWorking { PocketIonRingSpinner(tint: AntigravityTheme.accentPeriwinkle) }
-                    }
+                    .pocketIonRingInPlace(isLoading: isWorking, tint: AntigravityTheme.accentPeriwinkle)
                     .padding(.horizontal, PocketIonSpacing.s12)
                     .frame(minHeight: PocketIonMetrics.minTouchTargetPt)
                     .contentShape(Rectangle())

@@ -1416,14 +1416,9 @@ public struct AddContextSheetView: View {
                 .accessibilityIdentifier("add-context-popover")
 
                 if showHomeBackdrop {
-                    dockedBackdropComposerBar(
-                        highlightPermissions: false,
-                        highlightAdd: true,
-                        draftText: nil,
-                        language: lang
-                    )
-                    .padding(.horizontal, 14)
-                    .padding(.bottom, 10)
+                    dockedBackdropComposerBar(language: lang)
+                        .padding(.horizontal, 14)
+                        .padding(.bottom, 10)
                 }
             }
         }

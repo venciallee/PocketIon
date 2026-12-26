@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import sys
 from datetime import datetime, timezone
@@ -24,6 +25,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SPEC = ROOT / "specs/ue/ue-spec.json"
+ICON_SPEC = ROOT / "assets/brand/icon-spec.json"
 SWIFT = "apps/ios/Packages/AntigravityData/Sources/AntigravityData/Generated/PocketIonSpec.swift"
 SWIFT_TEST = "apps/ios/Packages/AntigravityData/Tests/AntigravityDataTests/PocketIonSpecTests.swift"
 KOTLIN = "shared/core-model/src/commonMain/kotlin/dev/antigravity/shared/model/UeSpec.kt"
@@ -175,6 +177,9 @@ def swift(d: dict) -> str:
     o += ["    }", "", "    /// What a finger on it does", "    public enum Press {"]
     for k, (use, scale, opacity) in d["press"].items():
         o += [f"        /// {use}", f"        public static let {k}Scale: CGFloat = {num(scale)}", f"        public static let {k}Opacity: Double = {num(opacity)}"]
+    o += ["    }", "", "    /// The brand mark: a ring with a gap at the top right, >_ in it, and in the gap a dot for what needs a look", "    public enum Mark {"]
+    for k, (use, value) in d["mark"].items():
+        o += [f"        /// {use}", f"        public static let {k}: CGFloat = {num(value)}"]
     o += ["    }", ""] + swift_motion(d["motion"]) + ["}", ""]
 
     states = d["states"]
@@ -217,7 +222,7 @@ def swift_motion(m: dict) -> list[str]:
     for group, items in m["value"].items():
         o += ["        }", "", f"        public enum {cap(group)} {{"]
         for k, (use, v, unit) in items.items():
-            value = f"Int = {v}" if unit == "n" else f"CGFloat = {num(v)}" if unit in ("pt", "x") else f"Double = {num(v / 1000 if unit == 'ms' else v)}"
+            value = f"Int = {v}" if unit == "n" else f"CGFloat = {num(v)}" if unit in ("pt", "px", "x") else f"Double = {num(v / 1000 if unit == 'ms' else v)}"
             o += [f"            /// {use}", f"            public static let {k}: {value}"]
     return o + ["        }", "    }"]
 
@@ -370,6 +375,9 @@ def kotlin(d: dict) -> str:
         o += [f"        /** {use}. {what} */", f"        public const val {up(k)}: Long = {ms}L"]
     o += ["    }", "", "    /** Milliseconds a toast stays */", "    public object Toast {"]
     o += [f"        public const val {up(k)}: Long = {v}L" for k, v in d["toast"].items()]
+    o += ["    }", "", "    /** The brand mark: a ring with a gap at the top right, >_ in it, and in the gap a dot for what needs a look */", "    public object Mark {"]
+    for k, (use, value) in d["mark"].items():
+        o += [f"        /** {use} */", f"        public const val {up(k)}: Float = {num(value)}f"]
     o += ["    }", ""] + kotlin_motion(d["motion"]) + ["}", ""]
 
     states = d["states"]
@@ -620,6 +628,8 @@ def text(d: dict) -> str:
     o += ["Colour only with a reason from the last four. What is normal has none.", "", "## States of a conversation", "", "The first that is true. The same in lists, on the mark, in the island, on the Lock Screen, in widgets, on the Watch and in notifications.", ""]
     o += table(["State", "Colour", "Dot", "Word"], [[s["name"], s["accent"] or "none", "yes" if s["dot"] else "no", " · ".join(s["word"]) if s["word"] else ("the step it is at" if s["key"] == "running" else "none")] for s in d["states"]])
     o += ["Not connected takes the place of Needs you and Running only, and makes the whole mark grey. The dot goes out when you open the conversation or mark it as read. Finished is not a state: it is unread, then read.", ""]
+    o += ["The mark is always the blue and gold ring with `>_`, only the dot says the state. A ring without `>_` is progress. One colour only where the system gives it, and in grey when it is not connected.", ""]
+    o += table(["The mark", "", "Name"], [[use, num(v), f"`Mark.{k}`"] for k, (use, v) in d["mark"].items()])
 
     o += ["## From a tap to its result", ""] + table(["After", "", "What happens"], [[f"{ms} ms", a, b] for ms, _, a, b in d["wait"].values()])
     o += table(d["result"]["columns"], d["result"]["rows"]) + [f"A toast stays {num(d['toast']['plain'] / 1000)} s, with a button {num(d['toast']['withAction'] / 1000)} s.", "", "### Ask first, or undo", ""]
@@ -631,7 +641,7 @@ def text(d: dict) -> str:
     o += ["## Motion", ""] + table(["", ""], m["rules"])
     o += table(["Spring", "Response", "Damping", "Android", "Name"], [[u, f"{num(a)} s", num(b), t or "the same", f"`Motion.Spring.{k}`"] for k, (u, a, b, t) in m["spring"].items()])
     o += table(["Curve", "x1, y1, x2, y2", "Name"], [[u, ", ".join(map(num, c)), f"`Motion.Curve.{k}`"] for k, (u, *c) in m["curve"].items()])
-    unit = lambda v, u: f"{num(v * 100)} %" if u == "x" and v < 1 else f"{num(v)} ×" if u == "x" else f"{num(v)}{' ms' if u == 'ms' else '°' if u == 'deg' else ''}"
+    unit = lambda v, u: f"{num(v * 100)} %" if u == "x" and v < 1 else f"{num(v)} ×" if u == "x" else f"{num(v)}{' ' + u if u in ('ms', 'px') else '°' if u == 'deg' else ''}"
     for group, items in m["value"].items():
         o += table([cap(group), "", "Name"], [[u, unit(v, n), f"`Motion.{cap(group)}.{k}`"] for k, (u, v, n) in items.items()])
 
@@ -643,6 +653,18 @@ def text(d: dict) -> str:
 
 
 # ------------------------------------------------------------------ run
+def mark_errors(d: dict) -> list[str]:
+    """The app icons are drawn from icon-spec.json, so the mark in the app has to be that one."""
+    icon = json.loads(ICON_SPEC.read_text(encoding="utf-8"))["mark"]
+    x1, y1, radius, x2, y2 = map(float, re.fullmatch(r"M([\d.]+) ([\d.]+)A([\d.]+) [\d.]+ 0 1 1 ([\d.]+) ([\d.]+)", icon["ringPath"]).groups())
+    middle = icon["viewBox"] / 2
+    start, end = (math.degrees(math.atan2(y - middle, x - middle)) for x, y in ((x1, y1), (x2, y2)))
+    dot = icon["statusDot"]
+    drawn = {"grid": icon["viewBox"], "line": icon["strokeWidthDefault"], "watchLine": icon["strokeWidthWatch"], "radius": radius,
+             "start": round(start), "sweep": round((end - start) % 360), "dot": dot["r"] * 2, "dotX": dot["cx"], "dotY": dot["cy"]}
+    return [f"mark.{k} is {num(v)}, icon-spec.json draws {num(drawn[k])}" for k, (_, v) in d["mark"].items() if num(v) != num(drawn[k])]
+
+
 def outputs(d: dict) -> dict[str, str]:
     return {SWIFT: swift(d), SWIFT_TEST: swift_test(d), KOTLIN: kotlin(d), KOTLIN_TEST: kotlin_test(d), TEXT: text(d)}
 
@@ -651,8 +673,12 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--check", action="store_true")
     args = ap.parse_args()
+    d = json.loads(SPEC.read_text(encoding="utf-8"))
+    if wrong := mark_errors(d):
+        print("✗ The mark is not the one of assets/brand/icon-spec.json\n  " + "\n  ".join(wrong))
+        return 1
     stale = []
-    for name, body in outputs(json.loads(SPEC.read_text(encoding="utf-8"))).items():
+    for name, body in outputs(d).items():
         path = ROOT / name
         if path.exists() and path.read_text(encoding="utf-8") == body:
             continue

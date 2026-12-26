@@ -3,9 +3,7 @@ package dev.antigravity.android.core.ui.components
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
@@ -37,8 +35,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.theme.AndroidDesignLanguage
+import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
-import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.shared.model.UeSpec
+import dev.antigravity.shared.model.UeWords
 
 /**
  * Pure geometry and motion helpers for [AntigravityPullToRefreshIndicator],
@@ -89,7 +89,7 @@ object AntigravityPullToRefreshMetrics {
  *   crisp hairline border, standard spring settling, and smooth brand ring.
  * - **Android 10–11 (API 29–30 · Material 2 Fallback)**: Elevated circular container with crisp
  *   border, zero blur, and non-oscillating motion.
- * - **Reduce Motion**: Stops rotation and pulses opacity cleanly without bounce.
+ * - **Reduce Motion**: no bounce and no change of shape. The ring goes on turning, it says that something works.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -116,7 +116,6 @@ fun AntigravityPullToRefreshIndicator(
 
     val isExpressive = profile.designLanguage == AndroidDesignLanguage.ANDROID_16_EXPRESSIVE
     val isThresholdReached = isRefreshing || rawFraction >= 1f
-    val allowMotion = animated && !reducedMotion
 
     var hasFiredThresholdHaptic by remember { mutableStateOf(false) }
     LaunchedEffect(rawFraction >= 1f, isRefreshing, rawFraction <= 0.05f) {
@@ -128,11 +127,7 @@ fun AntigravityPullToRefreshIndicator(
         }
     }
 
-    val containerSize = when (profile.designLanguage) {
-        AndroidDesignLanguage.ANDROID_16_EXPRESSIVE -> metrics.glassCircleButtonSize
-        AndroidDesignLanguage.ANDROID_12_MATERIAL_YOU -> metrics.androidIconBoxSize + spacing.s2
-        AndroidDesignLanguage.ANDROID_10_LEGACY_FALLBACK -> metrics.androidIconBoxSize
-    }
+    val containerSize = UeSpec.Top.REFRESH.dp
 
     val targetScale = if (reducedMotion) {
         1f
@@ -201,11 +196,8 @@ fun AntigravityPullToRefreshIndicator(
     val effectiveFraction = if (isRefreshing) 1f else rawFraction.coerceIn(0f, 1.25f)
     val translationYPx = (effectiveFraction * thresholdPx - sizePx * 0.5f).coerceAtLeast(topMarginPx * effectiveFraction)
 
-    val description = if (isRefreshing) {
-        tr("Refreshing", "正在刷新")
-    } else {
-        tr("Pull to refresh", "下拉刷新")
-    }
+    val language = LocalAppLanguage.current
+    val description = if (isRefreshing) UeWords.refreshing(language) else UeWords.pullToRefresh(language)
 
     Surface(
         modifier = modifier
@@ -228,8 +220,7 @@ fun AntigravityPullToRefreshIndicator(
                 ExpressiveRefreshingArc(
                     arcColor = colors.brandRingStroke,
                     trackColor = colors.brandRingTrack,
-                    animated = allowMotion,
-                    reducedMotion = reducedMotion,
+                    animated = animated,
                 )
             } else {
                 val sweep = AntigravityPullToRefreshMetrics.pullArcSweepDegrees(rawFraction)
@@ -258,59 +249,20 @@ private fun ExpressiveRefreshingArc(
     arcColor: Color,
     trackColor: Color,
     animated: Boolean,
-    reducedMotion: Boolean,
 ) {
     val style = LocalPocketIonStyle.current
     val ringSize = style.iconSizes.toolbar
     val ringStroke = style.iconSizes.strokeWidth
 
     if (animated) {
-        val transition = rememberInfiniteTransition(label = "antigravityPullRefreshSpin")
-        val rotation by transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 360f,
-            animationSpec = AntigravityMotion.Loading.ringRotateSpec(),
-            label = "pullRefreshRotation",
-        )
-        val arcFraction by transition.animateFloat(
-            initialValue = AntigravityMotion.Loading.RING_ARC_MIN_FRACTION,
-            targetValue = AntigravityMotion.Loading.RING_ARC_MAX_FRACTION,
-            animationSpec = AntigravityMotion.Loading.ringArcBreatheSpec(),
-            label = "pullRefreshSweepBreath",
-        )
-
+        PocketIonListRing(size = ringSize, tint = arcColor, trackColor = trackColor, strokeWidth = ringStroke)
+    } else {
         Canvas(modifier = Modifier.size(ringSize)) {
             val strokeWidth = ringStroke.toPx()
             val stroke = Stroke(width = strokeWidth, cap = StrokeCap.Round)
-            val sweep = (arcFraction * 360f).coerceIn(30f, 240f)
             drawCircle(color = trackColor, style = stroke)
             drawArc(
                 color = arcColor,
-                startAngle = rotation - 90f,
-                sweepAngle = sweep,
-                useCenter = false,
-                style = stroke,
-            )
-        }
-    } else {
-        val pulseAlpha = if (reducedMotion) {
-            val transition = rememberInfiniteTransition(label = "antigravityPullRefreshPulse")
-            val value by transition.animateFloat(
-                initialValue = AntigravityMotion.Loading.SEGMENT_PULSE_MIN_ALPHA,
-                targetValue = AntigravityMotion.Loading.SEGMENT_PULSE_MAX_ALPHA,
-                animationSpec = AntigravityMotion.Loading.activeSegmentPulseSpec(),
-                label = "pullRefreshPulseAlpha",
-            )
-            value
-        } else {
-            1f
-        }
-        Canvas(modifier = Modifier.size(ringSize)) {
-            val strokeWidth = ringStroke.toPx()
-            val stroke = Stroke(width = strokeWidth, cap = StrokeCap.Round)
-            drawCircle(color = trackColor, style = stroke)
-            drawArc(
-                color = arcColor.copy(alpha = pulseAlpha),
                 startAngle = -90f,
                 sweepAngle = 210f,
                 useCenter = false,

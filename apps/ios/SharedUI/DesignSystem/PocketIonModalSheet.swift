@@ -36,6 +36,7 @@ public struct PocketIonModalSheet<Content: View, Pinned: View>: View {
     private let skeleton: PocketIonSheetSkeleton
     private let lastRow: PocketIonSheetLastRow?
     private let identifiers: PocketIonSheetIdentifiers
+    private let onRefresh: (@MainActor () async -> Void)?
     private let onClose: (() -> Void)?
     private let content: Content
     private let pinned: Pinned
@@ -46,6 +47,9 @@ public struct PocketIonModalSheet<Content: View, Pinned: View>: View {
     @State private var greySince: Date?
     @State private var retries = 0
 
+    /// `onRefresh` is for a list from the computer: it can be pulled. The ring goes when it returns; how it ended is said by
+    /// `lastRow`.
+    ///
     /// `onClose` is for a caller that keeps "open" somewhere else than in the binding of `.sheet`: it runs when Close or
     /// Cancel is tapped, on top of closing.
     public init(
@@ -57,6 +61,7 @@ public struct PocketIonModalSheet<Content: View, Pinned: View>: View {
         skeleton: PocketIonSheetSkeleton = .init(),
         lastRow: PocketIonSheetLastRow? = nil,
         identifiers: PocketIonSheetIdentifiers = .init(),
+        onRefresh: (@MainActor () async -> Void)? = nil,
         onClose: (() -> Void)? = nil,
         @ViewBuilder content: () -> Content,
         @ViewBuilder pinned: () -> Pinned
@@ -69,6 +74,7 @@ public struct PocketIonModalSheet<Content: View, Pinned: View>: View {
         self.skeleton = skeleton
         self.lastRow = lastRow
         self.identifiers = identifiers
+        self.onRefresh = onRefresh
         self.onClose = onClose
         self.content = content()
         self.pinned = pinned()
@@ -225,7 +231,9 @@ public struct PocketIonModalSheet<Content: View, Pinned: View>: View {
                             .transition(.opacity)
                     }
                 }
+                .antigravityPullToRefreshStyle(isEnabled: onRefresh != nil)
             }
+            .antigravityRefreshable(isEnabled: onRefresh != nil) { await onRefresh?() }
             .onScrollPhaseChange { _, phase in
                 if phase == .interacting, kind == .list { height.openFully() }
             }
@@ -270,6 +278,7 @@ public extension PocketIonModalSheet where Pinned == EmptyView {
         skeleton: PocketIonSheetSkeleton = .init(),
         lastRow: PocketIonSheetLastRow? = nil,
         identifiers: PocketIonSheetIdentifiers = .init(),
+        onRefresh: (@MainActor () async -> Void)? = nil,
         onClose: (() -> Void)? = nil,
         @ViewBuilder content: () -> Content
     ) {
@@ -282,6 +291,7 @@ public extension PocketIonModalSheet where Pinned == EmptyView {
             skeleton: skeleton,
             lastRow: lastRow,
             identifiers: identifiers,
+            onRefresh: onRefresh,
             onClose: onClose,
             content: content,
             pinned: { EmptyView() }
