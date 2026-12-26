@@ -59,6 +59,14 @@ class PullToRefreshResultTest {
                 else -> respond(content = "{}")
             }
         }
+
+        /** The start of a session, and a reconnect, go on in the background. Until then a count says nothing. */
+        suspend fun untilNobodyAsks() = withTimeout(5_000L) {
+            do {
+                val before = calls
+                delay(300L)
+            } while (calls != before)
+        }
     }
 
     private suspend fun coordinatorFor(computer: Computer): AntigravityCoreCoordinator {
@@ -94,6 +102,7 @@ class PullToRefreshResultTest {
         )
         coordinator.actionFeedbackAutoDismissEnabled = false
         coordinator.restoreSavedSession(startSummaryStream = false)
+        computer.untilNobodyAsks()
         return coordinator
     }
 
@@ -158,6 +167,7 @@ class PullToRefreshResultTest {
                 coordinator.connectionStore.onNetworkStatusChanged(NetworkReachabilityStatus.Unsatisfied)
                 val callsBefore = computer.calls
                 coordinator.refreshFromPull(list)
+                computer.untilNobodyAsks()
                 assertEquals(callsBefore, computer.calls, "$list")
                 assertNull(coordinator.currentActionFeedback.value, "$list")
             }

@@ -32,6 +32,7 @@ import io.ktor.http.headersOf
 import io.ktor.util.encodeBase64
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -100,6 +101,16 @@ class PullToRefreshUiTest {
         }
     }
 
+    /** The start of a session goes on in the background. Until then a count says nothing. */
+    private fun untilNobodyAsks() = runBlocking {
+        withTimeout(WAIT_MS) {
+            do {
+                val before = calls.get()
+                delay(300)
+            } while (calls.get() != before)
+        }
+    }
+
     private fun isRingThere() = listOf("Refreshing", "Pull to refresh").any {
         composeRule.onAllNodesWithContentDescription(it, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
     }
@@ -118,9 +129,11 @@ class PullToRefreshUiTest {
     fun aPullWithoutANetworkLetsTheRingGoAtOnce() = withComputer({ Home(it) }) { coordinator ->
         coordinator.connectionStore.onNetworkStatusChanged(NetworkReachabilityStatus.Unsatisfied)
         composeRule.waitForIdle()
+        untilNobodyAsks()
         val callsBefore = calls.get()
         pull(HOME)
         composeRule.waitUntil(1_000L) { !isRingThere() }
+        untilNobodyAsks()
         assertNull(coordinator.currentActionFeedback.value)
         assertEquals(callsBefore, calls.get())
     }
@@ -130,7 +143,7 @@ class PullToRefreshUiTest {
         composeRule.onNodeWithTag(ARTIFACTS).assertIsDisplayed()
         // The sheet asks by itself when it opens.
         composeRule.waitUntil(WAIT_MS) { calls.get() > 0 }
-        runBlocking { delay(300) }
+        untilNobodyAsks()
         val callsBefore = calls.get()
         isFailing.set(true)
         pull(ARTIFACTS)
