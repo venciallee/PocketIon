@@ -24,15 +24,16 @@ struct ComposerTargetPill<Mark: View>: View {
         .padding(.horizontal, PocketIonSpacing.s10)
         .frame(height: PocketIonMetrics.FilterPill.height)
         .antigravityFlatLiquidGlass(in: Capsule(), isInteractive: true)
-        .composerTargetTouch()
+        .frame(height: PocketIonMetrics.minTouchTargetPt)
+        .contentShape(Rectangle())
     }
 }
 
-private extension View {
-    /// Something to touch as high as the platform asks for, without a higher frame that would move the row.
-    func composerTargetTouch() -> some View {
-        let more = (PocketIonMetrics.minTouchTargetPt - PocketIonMetrics.FilterPill.height) / 2
-        return padding(.vertical, more).contentShape(Rectangle()).padding(.vertical, -more)
+extension View {
+    /// For the row of `ComposerTargetPill`s: it is as high as they look, not as high as they can be touched.
+    /// Outside of the menus, because a menu takes no touch beside the frame of its label.
+    func composerTargetRow() -> some View {
+        padding(.vertical, (PocketIonMetrics.FilterPill.height - PocketIonMetrics.minTouchTargetPt) / 2)
     }
 }
 

@@ -5460,6 +5460,7 @@ private struct CascadeDraftTargetSelectorBarView: View {
                 .accessibilityIdentifier("draft-host-selector")
             }
         }
+        .composerTargetRow()
         .onDisappear {
             deferredSelectionTask?.cancel()
             deferredSelectionTask = nil

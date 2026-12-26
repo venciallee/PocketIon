@@ -424,9 +424,11 @@ class NewConversationPageTest {
         fun send() {
             middle = null
             showChange()
-            node("page").assertDoesNotExist()
+            // As TalkBack reads it. The unmerged tree also lists what was cleared.
+            composeRule.onNodeWithTag("page").assertDoesNotExist()
         }
         send()
+        node("page").assertDoesNotExist()
         node("page-leaving").assertDoesNotExist()
 
         isReduced = true
@@ -438,6 +440,7 @@ class NewConversationPageTest {
         node("page-leaving").assertExists()
         composeRule.mainClock.advanceTimeBy(UeSpec.Motion.Base.FADE.toLong())
         showChange()
+        node("page").assertDoesNotExist()
         node("page-leaving").assertDoesNotExist()
     }
 

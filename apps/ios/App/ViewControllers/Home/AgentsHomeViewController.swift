@@ -1877,6 +1877,7 @@ private struct HomeComposerProjectSelectorBarView: View {
                 .accessibilityIdentifier("home-branch-selector")
             }
         }
+        .composerTargetRow()
         .onDisappear {
             deferredProjectSelectTask?.cancel()
             deferredProjectSelectTask = nil
