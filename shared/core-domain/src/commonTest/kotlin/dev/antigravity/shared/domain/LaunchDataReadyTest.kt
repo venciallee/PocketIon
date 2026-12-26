@@ -182,9 +182,9 @@ class LaunchDataReadyTest {
             override suspend fun loadAllHostShards(): List<HostProjectionShard> = throw IllegalStateException("Disk is full")
         }
         withCoordinator({ InMemorySecretStore() }, { broken }) { coordinator ->
-            runCatching { coordinator.hydrateOfflineCache() }
-            runCatching { coordinator.restoreSavedSession() }
-            coordinator.endLaunchDataWait()
+            assertFailsWith<IllegalStateException> { coordinator.hydrateOfflineCache() }
+            assertFalse(coordinator.isLaunchDataReady.value, "The computers are not read yet")
+            assertFailsWith<IllegalStateException> { coordinator.restoreSavedSession() }
             assertTrue(coordinator.isLaunchDataReady.value)
         }
     }

@@ -3118,10 +3118,15 @@ public class AntigravityCoreCoordinator(
                 existing to false
             } else {
                 val created = scope.async(workDispatcher) {
-                    restoreSavedSessionInternal(
-                        startSummaryStream = startSummaryStream,
-                        isBackgroundRecovery = isBackgroundRecovery,
-                    )
+                    try {
+                        restoreSavedSessionInternal(
+                            startSummaryStream = startSummaryStream,
+                            isBackgroundRecovery = isBackgroundRecovery,
+                        )
+                    } finally {
+                        // Without credentials, or when something can't be read, there is nothing more to wait for.
+                        onLaunchDataRead(LaunchData.STORED_COMPUTERS)
+                    }
                 }
                 inFlightRestoreDeferred = created
                 created to true
@@ -3179,9 +3184,6 @@ public class AntigravityCoreCoordinator(
                 startForegroundConnectivityLoopIfNeeded()
             }
             throw e
-        } finally {
-            // Without credentials, or when they can't be read, there is nothing more to wait for.
-            onLaunchDataRead(LaunchData.STORED_COMPUTERS)
         }
         onHandshakeSucceeded(handshake, startSummaryStream)
         return handshake
