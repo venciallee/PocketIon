@@ -10,6 +10,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -17,6 +18,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -37,6 +39,7 @@ import dev.antigravity.android.ui.review.couldntBecause
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.ConnectionState
 import dev.antigravity.shared.domain.DiffLoadFailure
+import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.CortexStepStatus
@@ -353,20 +356,27 @@ class ComputerWordsUiTest {
         assertNotCut("对话概览 · 后台任务 需要更新版本的 Antigravity")
     }
 
-    private fun showCloudPermissions(language: AppLanguage) {
+    /** Turbo is what Cloud starts with, and then a warning stands where the note is. */
+    private fun showCloudPermissions(language: AppLanguage, preset: AgentPermissionPreset) {
         val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator().also { opened = it }
+        coordinator.settingsStore.selectPermissionPreset(preset, isRemote = true)
         show(language, fontScale = 2f) {
             PermissionsPresetOverlayScreen(coordinator, onDismiss = {}, isRemote = true, showHomeBackdrop = false)
         }
         assertNowhere("Remote permissions")
     }
 
+    private fun assertNoteNotCut(text: String) {
+        composeRule.onNodeWithTag("sheet-list").performScrollToNode(hasTestTag("preset-settings-footer"))
+        assertNotCut(text)
+    }
+
     @Test
     fun `the permissions of Cloud are readable in full with the largest text`() {
-        showCloudPermissions(AppLanguage.ENGLISH)
+        showCloudPermissions(AppLanguage.ENGLISH, AgentPermissionPreset.REQUEST_REVIEW)
         assertShown("Cloud permissions")
         assertNotCut("Every command requires approval.")
-        assertNotCut(
+        assertNoteNotCut(
             "Default for new Cloud conversations. Syncs with Settings › Permissions. " +
                 "Auto is local-only: Cloud offers Request Review or Turbo.",
         )
@@ -374,10 +384,16 @@ class ComputerWordsUiTest {
 
     @Test
     fun `the permissions of Cloud have the names of the list in Chinese too`() {
-        showCloudPermissions(AppLanguage.ZH_HANS)
+        showCloudPermissions(AppLanguage.ZH_HANS, AgentPermissionPreset.REQUEST_REVIEW)
         assertShown("云端权限")
         assertNotCut("每条命令都需要你的确认。")
-        assertNotCut("新云端对话的默认值，与「设置 › 权限」同步。「自动」只在你自己的电脑上可用：云端提供「请求审核」或「极速」。")
+        assertNoteNotCut("新云端对话的默认值，与「设置 › 权限」同步。「自动」只在你自己的电脑上可用：云端提供「请求审核」或「极速」。")
+    }
+
+    @Test
+    fun `what Turbo skips in Cloud is readable in full with the largest text`() {
+        showCloudPermissions(AppLanguage.ENGLISH, AgentPermissionPreset.TURBO)
+        assertNoteNotCut("Turbo skips command confirmations for new Cloud conversations.")
     }
 
     @Test
