@@ -252,6 +252,16 @@ enum class AndroidShowcaseScene(val rawValue: String) {
     STEPS_RAIL_DONE("UE07F_STEPS_RAIL_DONE"),
     STEPS_RAIL_OPEN("UE07G_STEPS_RAIL_OPEN"),
     STEPS_RAIL_WAITING("UE07H_STEPS_RAIL_WAITING"),
+    PICK_HOME("UE21_HOME"),
+    PICK_SEARCH_NO_MATCHES("UE21_SEARCH_EMPTY"),
+    PICK_SEARCH_NOTHING("UE21_SEARCH_NOTHING"),
+    PICK_BRANCH("UE21_BRANCH"),
+    PICK_BRANCH_LOADING("UE21_BRANCH_LOADING"),
+    PICK_BRANCH_FAILED("UE21_BRANCH_ERROR"),
+    PICK_BRANCH_OFFLINE("UE21_BRANCH_OFFLINE"),
+    PICK_PROJECT("UE21_PROJECT"),
+    PICK_MODEL("UE21_MODEL"),
+    PICK_MODEL_LOCKED("UE21_MODEL_LOCKED"),
 }
 
 /**
@@ -329,6 +339,7 @@ private fun AntigravityAppShell(
                         else -> EsddVerifySceneCase.AGENTS_HOME
                     }
                     EsddVerificationFixtures.configureCoordinatorForVerifyScene(coordinator, baseScene)
+                    if (initialShowcaseScene.isPickSheet) initialShowcaseScene.setUpPickSheet(coordinator)
                 }
             }
         }
@@ -1394,6 +1405,7 @@ private fun AntigravityAppShell(
                             searchOpenTriggerNonce = homeSearchOpenTriggerNonce,
                             sendScope = scope,
                         )
+                        if (initialShowcaseScene?.isPickSheet == true) PickSheetShowcase(initialShowcaseScene, coordinator)
                     }
 
                     is AppRoute.DisplayOptions -> {
@@ -2378,7 +2390,17 @@ private fun routeForVerifyScene(scene: EsddVerifySceneCase): AppRoute = when (sc
 private fun routeForShowcaseScene(scene: AndroidShowcaseScene): AppRoute = when (scene) {
     AndroidShowcaseScene.WELCOME,
     AndroidShowcaseScene.CONNECT_HOST -> AppRoute.Pairing
-    AndroidShowcaseScene.GLOBAL_SEARCH -> AppRoute.NewConversationHome
+    AndroidShowcaseScene.GLOBAL_SEARCH,
+    AndroidShowcaseScene.PICK_HOME,
+    AndroidShowcaseScene.PICK_SEARCH_NO_MATCHES,
+    AndroidShowcaseScene.PICK_SEARCH_NOTHING,
+    AndroidShowcaseScene.PICK_BRANCH,
+    AndroidShowcaseScene.PICK_BRANCH_LOADING,
+    AndroidShowcaseScene.PICK_BRANCH_FAILED,
+    AndroidShowcaseScene.PICK_BRANCH_OFFLINE,
+    AndroidShowcaseScene.PICK_PROJECT,
+    AndroidShowcaseScene.PICK_MODEL,
+    AndroidShowcaseScene.PICK_MODEL_LOCKED -> AppRoute.NewConversationHome
     AndroidShowcaseScene.CONVERSATION_OVERVIEW,
     AndroidShowcaseScene.LIVE_UPDATE_NOTIFICATION -> AppRoute.CascadeChat("cas-rate-limiter")
     AndroidShowcaseScene.MODEL_USAGE -> AppRoute.ModelAndMode

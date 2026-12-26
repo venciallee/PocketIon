@@ -367,8 +367,8 @@ private fun FolderList(picker: FolderPicker) {
                     title = tr("No subfolders in this directory", "此目录下没有子文件夹"),
                     subtitle = if (picker.hiddenCount > 0 && !picker.showsHidden) {
                         tr(
-                            "$picker.hiddenCount hidden folder(s) available.",
-                            "包含 $picker.hiddenCount 个隐藏目录。",
+                            "${picker.hiddenCount} hidden folder(s) available.",
+                            "包含 ${picker.hiddenCount} 个隐藏目录。",
                         )
                     } else {
                         null

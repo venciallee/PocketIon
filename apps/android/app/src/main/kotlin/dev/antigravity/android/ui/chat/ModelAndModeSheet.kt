@@ -42,6 +42,7 @@ fun ModelAndModeSheetScreen(
     initialShowUsagePage: Boolean = false,
     conversationCascadeId: String? = null,
     modifier: Modifier = Modifier,
+    initialLockedModelId: String? = null,
 ) {
     val lang = LocalAppLanguage.current
     val scope = rememberCoroutineScope()
@@ -55,7 +56,8 @@ fun ModelAndModeSheetScreen(
     if (choices.isChosenAmongMore) showsMoreModels = true
     val select = rememberModelSelect(coordinator, cascadeId, choices)
     var page by remember(initialShowUsagePage) {
-        mutableStateOf<ModelPage?>(if (initialShowUsagePage) ModelPage.Usage else null)
+        val locked = choices.locked.firstOrNull { it.modelId == initialLockedModelId }
+        mutableStateOf<ModelPage?>(if (initialShowUsagePage) ModelPage.Usage else locked?.let { ModelPage.Locked(it) })
     }
 
     val hasComputer = connection.hasPairedBackend || connection.isConnected
