@@ -82,29 +82,7 @@ fun PocketIonBrandRingSpinner(
     val style = LocalPocketIonStyle.current
     val reducedMotion = style.reducedMotion
 
-    var isShown by remember { mutableStateOf(isLoading && !respectShowDelay) }
-    var shownSinceMs by remember { mutableLongStateOf(0L) }
-
-    LaunchedEffect(isLoading, respectShowDelay) {
-        if (!respectShowDelay) {
-            isShown = isLoading
-            return@LaunchedEffect
-        }
-        if (isLoading) {
-            if (!isShown) {
-                delay(AntigravityMotion.Loading.SHOW_DELAY_MS.toLong())
-                shownSinceMs = System.currentTimeMillis()
-                isShown = true
-            }
-        } else if (isShown) {
-            val elapsed = System.currentTimeMillis() - shownSinceMs
-            val remaining = AntigravityMotion.Loading.MIN_VISIBLE_MS.toLong() - elapsed
-            if (remaining > 0L) {
-                delay(remaining)
-            }
-            isShown = false
-        }
-    }
+    val isShown = rememberRingShown(isLoading, respectShowDelay)
 
     val visibilityAlpha by animateFloatAsState(
         targetValue = if (isShown) 1f else 0f,
@@ -178,6 +156,35 @@ fun PocketIonBrandRingSpinner(
             style = Stroke(width = strokePx, cap = StrokeCap.Round),
         )
     }
+}
+
+/** Whether a ring shows: nothing in the first 300 ms, and once it is there it stays for at least 500 ms (Board 154). */
+@Composable
+private fun rememberRingShown(isLoading: Boolean, respectShowDelay: Boolean = true): Boolean {
+    var isShown by remember { mutableStateOf(isLoading && !respectShowDelay) }
+    var shownSinceMs by remember { mutableLongStateOf(0L) }
+
+    LaunchedEffect(isLoading, respectShowDelay) {
+        if (!respectShowDelay) {
+            isShown = isLoading
+            return@LaunchedEffect
+        }
+        if (isLoading) {
+            if (!isShown) {
+                delay(AntigravityMotion.Loading.SHOW_DELAY_MS.toLong())
+                shownSinceMs = System.currentTimeMillis()
+                isShown = true
+            }
+        } else if (isShown) {
+            val elapsed = System.currentTimeMillis() - shownSinceMs
+            val remaining = AntigravityMotion.Loading.MIN_VISIBLE_MS.toLong() - elapsed
+            if (remaining > 0L) {
+                delay(remaining)
+            }
+            isShown = false
+        }
+    }
+    return isShown
 }
 
 /**

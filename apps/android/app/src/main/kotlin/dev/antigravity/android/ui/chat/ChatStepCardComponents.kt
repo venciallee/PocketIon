@@ -133,6 +133,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
+import dev.antigravity.shared.model.MissingSkill
+import dev.antigravity.shared.model.PromptCapsule
+import dev.antigravity.shared.model.PromptCapsuleKind
+import dev.antigravity.shared.model.UeSpec
+import dev.antigravity.shared.model.UeWords
 import kotlin.math.roundToInt
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -256,6 +261,7 @@ internal fun CascadeStepItemView(
     failedSend: FailedSendRequest? = null,
     retryingStatus: OutboxRetryStatus? = null,
     onRetryFailedSend: () -> Unit = {},
+    onEditFailedSend: () -> Unit = {},
     onDismissFailedSend: () -> Unit = {},
     isSupersededWaiting: Boolean = false,
     onOpenCommandDetail: ((ApprovalCommandDetailPreview) -> Unit)? = null,
@@ -648,6 +654,7 @@ internal fun CascadeStepItemView(
                 failedSend = failedSend,
                 retryingStatus = retryingStatus,
                 onRetryFailedSend = onRetryFailedSend,
+                onEditFailedSend = onEditFailedSend,
                 onDismissFailedSend = onDismissFailedSend,
             )
         }
@@ -670,6 +677,7 @@ internal fun UserInputStepView(
     failedSend: FailedSendRequest? = null,
     retryingStatus: OutboxRetryStatus? = null,
     onRetryFailedSend: () -> Unit = {},
+    onEditFailedSend: () -> Unit = {},
     onDismissFailedSend: () -> Unit = {},
 ) {
     val style = LocalPocketIonStyle.current
@@ -730,23 +738,25 @@ internal fun UserInputStepView(
         )
     }
     val remainingPromptText = longTextSplit.bubblePromptText
-    val parsedPrompt = remember(longTextSplit, remainingMentions) {
+    val knownCommands = LocalKnownCommands.current
+    val parsedPrompt = remember(longTextSplit, remainingMentions, knownCommands) {
         UserPromptCapsuleParser.parse(
             promptText = remainingPromptText,
             attachedMentions = remainingMentions,
             userInputItems = longTextSplit.bubbleUserInputItems,
+            known = knownCommands,
         )
     }
     val copyableText = remember(text, longTextSplit, parsedPrompt) {
         if (longTextSplit.cards.isEmpty()) {
-            if (parsedPrompt.hasInlineCapsules) parsedPrompt.accessibilityText else text
+            if (parsedPrompt.hasInlineCapsules) parsedPrompt.copyText else text
         } else if (!text.isNullOrBlank() && !parsedPrompt.hasInlineCapsules) {
             text
         } else {
             buildList {
                 longTextSplit.cards.forEach { add(it.text) }
                 val trailing = if (parsedPrompt.hasInlineCapsules) {
-                    parsedPrompt.accessibilityText
+                    parsedPrompt.copyText
                 } else {
                     remainingPromptText
                 }
@@ -755,6 +765,7 @@ internal fun UserInputStepView(
         }
     }
     val isFailed = failedSend != null
+    val missingSkill = MissingSkill.nameIn(failedSend?.errorMessage)
     val isQueued = step.isQueuedInOutbox && !isFailed
     val bubbleAlpha = if (isFailed || isQueued) 0.72f else 1f
     val bubbleBorder = if (isFailed) {
@@ -781,12 +792,16 @@ internal fun UserInputStepView(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             if (isFailed) {
-                val retryDesc = tr("Retry sending message", "重试发送消息")
+                val retryDesc = if (missingSkill != null) {
+                    UeWords.edit(LocalAppLanguage.current)
+                } else {
+                    tr("Retry sending message", "重试发送消息")
+                }
                 Box(
                     modifier = Modifier
                         .size(40.dp)
                         .clip(CircleShape)
-                        .clickable(onClick = onRetryFailedSend)
+                        .clickable(onClick = if (missingSkill != null) onEditFailedSend else onRetryFailedSend)
                         .semantics { contentDescription = retryDesc }
                         .testTag("btn-user-failed-exclamation"),
                     contentAlignment = Alignment.Center,
@@ -839,43 +854,6 @@ internal fun UserInputStepView(
                                     cornerRadius = 14.dp,
                                     onClick = { previewMediaStartIndex = idx },
                                 )
-                            }
-                        }
-                    }
-                }
-
-                // Non-image attachment chips positioned cleanly above bubble (Board 090)
-                if (nonImageMedia.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        nonImageMedia.forEach { media ->
-                            val targetUri = media.uri ?: return@forEach
-                            Surface(
-                                shape = CircleShape,
-                                color = colors.surfaceElevated,
-                                border = BorderStroke(1.dp, colors.cardBorder),
-                                shadowElevation = 0.dp,
-                                modifier = Modifier.clickable { previewArtifactUri = targetUri },
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    AntigravityFileIcon(
-                                        path = targetUri,
-                                        size = 14.dp,
-                                        container = AntigravityFileIconContainer.BARE,
-                                    )
-                                    Text(
-                                        text = media.label,
-                                        style = style.typography.bodySmall,
-                                        color = colors.inkReading,
-                                        maxLines = 1,
-                                    )
-                                }
                             }
                         }
                     }
@@ -951,6 +929,23 @@ internal fun UserInputStepView(
                                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                                         verticalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
+                                        nonImageMedia.forEach { media ->
+                                            val targetUri = media.uri ?: return@forEach
+                                            val file = PromptCapsule(
+                                                kind = PromptCapsuleKind.FILE,
+                                                label = media.label,
+                                                targetUri = targetUri,
+                                            )
+                                            PromptCapsuleWords(
+                                                capsules = listOf(file),
+                                                textColor = effectiveTextColor,
+                                                modifier = Modifier
+                                                    .clickable(role = Role.Button) { previewArtifactUri = targetUri }
+                                                    // Room for the finger inside the bubble, which cuts off what is outside.
+                                                    .padding(vertical = style.spacing.s2)
+                                                    .testTag("step-user-file-${media.label}"),
+                                            )
+                                        }
                                         if (parsedPrompt.hasInlineCapsules) {
                                             UserPromptInlineText(
                                                 parsed = parsedPrompt,
@@ -965,16 +960,10 @@ internal fun UserInputStepView(
                                         }
 
                             if (parsedPrompt.remainingChips.isNotEmpty()) {
-                                Row(
-                                    modifier = Modifier
-                                        .alpha(bubbleAlpha)
-                                        .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    parsedPrompt.remainingChips.forEach { chip ->
-                                        PromptCapsuleChip(capsule = chip)
-                                    }
-                                }
+                                PromptCapsuleWords(
+                                    capsules = parsedPrompt.remainingChips,
+                                    textColor = effectiveTextColor,
+                                )
                             }
 
                             if (isQueued) {
@@ -993,7 +982,7 @@ internal fun UserInputStepView(
                                         )
                                     }
                                     isBackendOnline -> tr("Queued · Retrying…", "已排队 · 正在重发…")
-                                    else -> tr("Queued offline · will sync automatically", "已离线排队 · 连网后自动同步")
+                                    else -> tr("Queued · Waiting for connection", "已排队 · 等待重连")
                                 }
                                 Row(
                                     modifier = Modifier.testTag("step-user-queued-badge"),
@@ -1151,10 +1140,12 @@ internal fun UserInputStepView(
             } else {
                 ""
             }
-            val summaryText = if (trimmedReason.isEmpty()) {
-                tr("Send failed$retrySuffix", "发送失败$retrySuffix")
+            val summaryText = if (missingSkill != null) {
+                UeWords.couldntFind(missingSkill, LocalAppLanguage.current)
+            } else if (trimmedReason.isEmpty()) {
+                tr("Couldn’t send$retrySuffix", "发送失败$retrySuffix")
             } else {
-                tr("Send failed · $trimmedReason$retrySuffix", "发送失败 · $trimmedReason$retrySuffix")
+                tr("Couldn’t send · $trimmedReason$retrySuffix", "发送失败 · $trimmedReason$retrySuffix")
             }
             Column(
                 modifier = Modifier
@@ -1184,13 +1175,13 @@ internal fun UserInputStepView(
                         modifier = Modifier.testTag("btn-user-failed-dismiss"),
                     )
                     Surface(
-                        onClick = onRetryFailedSend,
+                        onClick = if (missingSkill != null) onEditFailedSend else onRetryFailedSend,
                         shape = CircleShape,
                         color = colors.statusError,
                         shadowElevation = 0.dp,
                         modifier = Modifier
                             .defaultMinSize(minHeight = 32.dp)
-                            .testTag("btn-user-failed-retry"),
+                            .testTag(if (missingSkill != null) "btn-user-failed-edit" else "btn-user-failed-retry"),
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -1198,13 +1189,17 @@ internal fun UserInputStepView(
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Refresh,
+                                imageVector = if (missingSkill != null) LineGlyphs.Edit else Icons.Rounded.Refresh,
                                 contentDescription = null,
                                 tint = colors.canvasObsidian,
                                 modifier = Modifier.size(13.dp),
                             )
                             Text(
-                                text = tr("Retry", "重试发送"),
+                                text = if (missingSkill != null) {
+                                    UeWords.edit(LocalAppLanguage.current)
+                                } else {
+                                    tr("Retry", "重试发送")
+                                },
                                 style = style.typography.labelMedium,
                                 color = colors.canvasObsidian,
                             )

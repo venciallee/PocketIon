@@ -936,7 +936,7 @@ private fun SelectedModelEffortCard(
 
                 PocketIonDoneCheckMorph(
                     completed = true,
-                    size = style.iconSizes.composer,
+                    size = style.iconSizes.mark,
                     tint = colors.inkReading,
                 )
             }

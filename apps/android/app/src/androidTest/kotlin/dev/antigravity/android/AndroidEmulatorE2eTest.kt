@@ -14,9 +14,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -24,7 +24,9 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.unit.dp
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ActivityScenario
@@ -33,6 +35,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.WORKING_RING_TEST_TAG
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
+import dev.antigravity.shared.model.UeSpec
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -58,6 +61,29 @@ class AndroidEmulatorE2eTest {
             MainActivity::class.java,
         )
         return ActivityScenario.launch(intent)
+    }
+
+    /** The process of the tests runs already, so it is told that it has just started for this page. */
+    @Test
+    fun emulatorStartFromTheIconOpensThePageUnderTheLaunchPictureAndOnlyOnce() {
+        val fromIcon = Intent(ApplicationProvider.getApplicationContext(), MainActivity::class.java)
+            .setAction(Intent.ACTION_MAIN)
+            .addCategory(Intent.CATEGORY_LAUNCHER)
+        fun isShown(tag: String): Boolean =
+            composeRule.onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+
+        AppGraph.launchGate.processStarted(isForPage = true)
+        composeRule.mainClock.autoAdvance = false
+        ActivityScenario.launch<MainActivity>(fromIcon).use {
+            assertTrue("The first picture is the launch picture", isShown("launch-overlay"))
+            composeRule.mainClock.autoAdvance = true
+            composeRule.waitUntil(20_000) { !isShown("launch-overlay") }
+            assertTrue("Home or Welcome is there", isShown("btn-sidebar") || isShown("welcome-pairing-screen"))
+        }
+        composeRule.mainClock.autoAdvance = false
+        ActivityScenario.launch<MainActivity>(fromIcon).use {
+            assertTrue("Coming back shows the page at once", !isShown("launch-overlay"))
+        }
     }
 
     @Test
@@ -91,6 +117,18 @@ class AndroidEmulatorE2eTest {
         }
     }
 
+    /** Above the oldest message there is one place, never lower than 44, whatever it says. */
+    @Test
+    fun emulatorTheTopOfAChatKeepsItsPlace() {
+        launchVerifyScene("UE07_CHAT_AND_COMPOSER").use {
+            composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag("chat-history-top-status-slot"))
+            composeRule.onNodeWithTag("chat-history-top-status-slot")
+                .assertIsDisplayed()
+                .assertHeightIsAtLeast(UeSpec.Top.PLACE.dp)
+            composeRule.onNodeWithTag("chat-history-top-loading", useUnmergedTree = true).assertDoesNotExist()
+        }
+    }
+
     @Test
     fun emulatorComposerSlashAndMentionFloatingPopups() {
         // 1. Home composer: `/` Actions + Skills and `@` Browse Rules -> chip attach & removal on real runtime
@@ -106,7 +144,7 @@ class AndroidEmulatorE2eTest {
             composeRule.waitUntil(timeoutMillis = 5_000L) {
                 composeRule.onAllNodesWithTag("composer-slash-popup").fetchSemanticsNodes().isEmpty()
             }
-            composeRule.onNodeWithTag("home-composer-input").assertTextContains("/plan ")
+            composeRule.onNodeWithTag("composer-workflow-chip").assertIsDisplayed()
 
             composeRule.onNodeWithTag("home-composer-input").performTextReplacement("/go")
             composeRule.waitUntil(timeoutMillis = 5_000L) {
@@ -116,7 +154,7 @@ class AndroidEmulatorE2eTest {
             composeRule.waitUntil(timeoutMillis = 5_000L) {
                 composeRule.onAllNodesWithTag("composer-slash-popup").fetchSemanticsNodes().isEmpty()
             }
-            composeRule.onNodeWithTag("home-composer-input").assertTextContains("/go-testing ")
+            assertEquals(2, composeRule.onAllNodesWithTag("composer-workflow-chip").fetchSemanticsNodes().size)
 
             composeRule.onNodeWithTag("home-composer-input").performTextReplacement("@")
             composeRule.waitUntil(timeoutMillis = 5_000L) {
@@ -132,11 +170,11 @@ class AndroidEmulatorE2eTest {
             composeRule.onNodeWithTag("composer-mention-popup").assertIsDisplayed()
             composeRule.onNodeWithTag("mention-row-rule:AGENTS.md").performClick()
             composeRule.waitUntil(timeoutMillis = 5_000L) {
-                composeRule.onAllNodesWithContentDescription("Remove @rule:AGENTS.md").fetchSemanticsNodes().isNotEmpty()
+                composeRule.onAllNodesWithContentDescription("Remove AGENTS.md").fetchSemanticsNodes().isNotEmpty()
             }
-            composeRule.onNodeWithContentDescription("Remove @rule:AGENTS.md").performClick()
+            composeRule.onNodeWithContentDescription("Remove AGENTS.md").performClick()
             composeRule.waitUntil(timeoutMillis = 5_000L) {
-                composeRule.onAllNodesWithContentDescription("Remove @rule:AGENTS.md").fetchSemanticsNodes().isEmpty()
+                composeRule.onAllNodesWithContentDescription("Remove AGENTS.md").fetchSemanticsNodes().isEmpty()
             }
         }
 
@@ -161,11 +199,11 @@ class AndroidEmulatorE2eTest {
             composeRule.onNodeWithTag("composer-mention-popup").assertIsDisplayed()
             composeRule.onNodeWithTag("mention-row-rule:AGENTS.md").performClick()
             composeRule.waitUntil(timeoutMillis = 5_000L) {
-                composeRule.onAllNodesWithContentDescription("Remove @rule:AGENTS.md").fetchSemanticsNodes().isNotEmpty()
+                composeRule.onAllNodesWithContentDescription("Remove AGENTS.md").fetchSemanticsNodes().isNotEmpty()
             }
-            composeRule.onNodeWithContentDescription("Remove @rule:AGENTS.md").performClick()
+            composeRule.onNodeWithContentDescription("Remove AGENTS.md").performClick()
             composeRule.waitUntil(timeoutMillis = 5_000L) {
-                composeRule.onAllNodesWithContentDescription("Remove @rule:AGENTS.md").fetchSemanticsNodes().isEmpty()
+                composeRule.onAllNodesWithContentDescription("Remove AGENTS.md").fetchSemanticsNodes().isEmpty()
             }
         }
     }

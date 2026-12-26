@@ -230,7 +230,7 @@ fun AntigravityScrollToBottomButton(
     modifier: Modifier = Modifier,
     contentDescription: String = tr("Scroll to bottom", "滚动到底部"),
     icon: ImageVector = Icons.Rounded.ArrowDownward,
-    diameter: Dp = LocalPocketIonStyle.current.metrics.composerActionSlotSize,
+    diameter: Dp = LocalPocketIonStyle.current.metrics.composerCircle,
     unreadCount: Int = 0,
     unreadBadgeLabel: String? = null,
     animated: Boolean = true,

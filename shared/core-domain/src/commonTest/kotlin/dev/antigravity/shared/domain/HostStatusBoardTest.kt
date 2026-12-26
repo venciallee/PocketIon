@@ -12,6 +12,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /** Swift twin: `HostStatusBoardTests.swift`. */
 class HostStatusBoardTest {
@@ -212,6 +213,37 @@ class HostStatusBoardTest {
             shown,
         )
         assertNull(board.wakeAtMs)
+    }
+
+    @Test
+    fun aLossIsTooShortToShowWhileSomethingElseIsShown() {
+        val online = HostStatusShown(HostShown.ONLINE)
+        for (fact in listOf(HostFact.OFFLINE, HostFact.TRYING)) assertTrue(online.isLossTooShortToShow(HostStatusInput(fact)), "$fact")
+        assertFalse(online.isLossTooShortToShow(HostStatusInput(HostFact.LATE)))
+        for (state in listOf(HostShown.OFFLINE, HostShown.TRYING)) {
+            assertFalse(HostStatusShown(state).isLossTooShortToShow(HostStatusInput(HostFact.OFFLINE)), "$state")
+        }
+    }
+
+    /** The words, the pill and Send are about the same computer: they never contradict each other. */
+    @Test
+    fun aPageThatWasNotSentSaysOfflineOnlyWhileSendIsOff() {
+        val online = HostStatusShown(HostShown.ONLINE)
+        val trying = HostStatusShown(HostShown.TRYING, HostStatusReason.RECONNECTING)
+        val signedOut = HostStatusShown(HostShown.OFFLINE, HostStatusReason.SIGN_IN)
+        val offline = HostStatusShown(HostShown.OFFLINE)
+        val noNetwork = HostStatusShown(HostShown.OFFLINE, HostStatusReason.NO_NETWORK)
+
+        fun HostStatusShown.page(isSendBlocked: Boolean, isTooShort: Boolean = false, hasInternet: Boolean = true) =
+            forUnsentPage(isSendBlocked = isSendBlocked, isTooShortToShow = isTooShort, hasInternet = hasInternet)
+        assertEquals(online, online.page(isSendBlocked = false))
+        assertEquals(trying, trying.page(isSendBlocked = false))
+        assertEquals(online, noNetwork.page(isSendBlocked = false), "it is back, and still shown as gone")
+        assertEquals(online, online.page(isSendBlocked = true, isTooShort = true, hasInternet = false), "over in a moment")
+        assertEquals(offline, online.page(isSendBlocked = true))
+        assertEquals(offline, trying.page(isSendBlocked = true))
+        assertEquals(signedOut, signedOut.page(isSendBlocked = true))
+        assertEquals(noNetwork, signedOut.page(isSendBlocked = true, hasInternet = false))
     }
 
     @Test

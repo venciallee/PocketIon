@@ -25,7 +25,7 @@ public val ConnectionState.connectingComputerName: String?
         return CloudRelaySignInWords.computerName(target.hostname) ?: nameOf(target.instanceId)
     }
 
-private fun ConnectionState.nameOf(id: String): String? = listOf(
+internal fun ConnectionState.nameOf(id: String): String? = listOf(
     activeHost?.takeIf { it.instanceId == id }?.hostname,
     availableRelayInstances.firstOrNull { it.uuid == id }?.name,
     knownHosts.firstOrNull { it.instanceId == id }?.hostname,

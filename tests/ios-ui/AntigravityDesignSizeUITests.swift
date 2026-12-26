@@ -54,10 +54,19 @@ extension AntigravityInteractiveUITests {
     }
 
     /// name → points, from one group of `size` in the data: `[what it is, iPhone, Android]`.
-    private func iPhoneSizes(_ group: String) throws -> [String: CGFloat] {
-        let file = try XCTUnwrap(Bundle(for: AntigravityInteractiveUITests.self).url(forResource: "ue-spec", withExtension: "json"))
-        let data = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
-        let sizes = try XCTUnwrap((data["size"] as? [String: Any])?[group] as? [String: [Any]])
+    func iPhoneSizes(_ group: String) throws -> [String: CGFloat] {
+        let sizes = try XCTUnwrap((try designData()["size"] as? [String: Any])?[group] as? [String: [Any]])
         return sizes.compactMapValues { ($0[1] as? NSNumber).map { CGFloat(truncating: $0) } }
+    }
+
+    /// One number from `limit` in the data: `[what it is, the number]`.
+    func designLimit(_ name: String) throws -> Int {
+        let limit = try XCTUnwrap((try designData()["limit"] as? [String: [Any]])?[name])
+        return try XCTUnwrap(limit[1] as? Int)
+    }
+
+    private func designData() throws -> [String: Any] {
+        let file = try XCTUnwrap(Bundle(for: AntigravityInteractiveUITests.self).url(forResource: "ue-spec", withExtension: "json"))
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
     }
 }

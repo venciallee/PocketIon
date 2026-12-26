@@ -47,6 +47,7 @@ public struct AgentsHomeViewController: View {
     public typealias HostFilterTarget = AgentsHostFilterScope
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(LaunchMotion.self) private var launch: LaunchMotion?
     private let initialShowGlobalSearch: Bool
     @State private var homeListOrder: [String] = []
     @State private var listContentHeight: CGFloat = 0
@@ -457,6 +458,7 @@ public struct AgentsHomeViewController: View {
             }
             .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
             .clipped()
+            .coordinateSpace(.named(LaunchSpace.viewport))
             .onGeometryChange(for: CGFloat.self) { proxy in
                 proxy.size.height
             } action: { newHeight in
@@ -547,7 +549,7 @@ public struct AgentsHomeViewController: View {
                 }
             }
         }
-        .task { await presentation.becomeSettled() }
+        .task { await presentation.becomeSettled(after: launch) }
         .onChange(of: lists.liveUnread.isEmpty) { _, isEmpty in
             // Undo, or a new reply while the dots go out.
             if !isEmpty { presentation.endReadEarly() }
@@ -910,7 +912,8 @@ public struct AgentsHomeViewController: View {
                     lists.unread,
                     liveCount: lists.liveUnread.count,
                     isRead: lists.isUnreadRead,
-                    rowLimit: lists.budget.unreadLimit
+                    rowLimit: lists.budget.unreadLimit,
+                    rowsAbove: min(lists.waiting.count, lists.budget.needsYouLimit)
                 )
                 .transition(transition)
             }
@@ -943,7 +946,11 @@ public struct AgentsHomeViewController: View {
     }
 
     private var homeListTransition: AnyTransition {
-        HomeListMotion.transition(reduceMotion: reduceMotion, isStill: store.isVerificationMode)
+        HomeListMotion.transition(
+            reduceMotion: reduceMotion,
+            isStill: store.isVerificationMode,
+            isSettled: presentation.isSettled
+        )
     }
 
     private var isHomeRingAnimated: Bool {
@@ -1005,7 +1012,12 @@ public struct AgentsHomeViewController: View {
 
             PocketIonGroupedCard {
                 ForEach(Array(visibleItems.enumerated()), id: \.element.id) { index, summary in
-                    homeNeedsYouRow(summary, isFirst: index == 0, isAnimated: isHomeRingAnimated)
+                    homeNeedsYouRow(
+                        summary,
+                        isFirst: index == 0,
+                        isAnimated: isHomeRingAnimated,
+                        launchOrder: index + 1
+                    )
                         .transition(homeListTransition)
                     if index < visibleItems.count - 1 || overflowCount > 0 {
                         homeRowDivider.transition(homeListTransition)
@@ -1029,7 +1041,13 @@ public struct AgentsHomeViewController: View {
         }
     }
 
-    private func homeNeedsYouRow(_ summary: CascadeSummary, isFirst: Bool, isAnimated: Bool) -> some View {
+    /// `launchOrder`: the row's place among the marks an ion of the launch lands on. Nil in a sheet.
+    private func homeNeedsYouRow(
+        _ summary: CascadeSummary,
+        isFirst: Bool,
+        isAnimated: Bool,
+        launchOrder: Int? = nil
+    ) -> some View {
         let cid = summary.cascadeId
         let approval = presentation.approvals[cid]
         let failureReason = approval == nil ? presentation.failureReasons[cid] : nil
@@ -1058,6 +1076,7 @@ public struct AgentsHomeViewController: View {
             language: lang,
             cascadeId: cid,
             openIdentifier: isFirst ? "banner-needs-approval" : "home-needs-you-\(cid)",
+            launchOrder: launchOrder,
             onOpen: { triggerOpenConversation(cid) },
             onCheck: { Task { await store.requestApprovalCheck(cid) } },
             onRetry: { triggerRetrySingleApproval(summary) }
@@ -1173,7 +1192,8 @@ public struct AgentsHomeViewController: View {
         _ summaries: [CascadeSummary],
         liveCount: Int,
         isRead: Bool,
-        rowLimit: Int
+        rowLimit: Int,
+        rowsAbove: Int
     ) -> some View {
         let visibleUnread = Array(summaries.prefix(rowLimit))
         let overflowCount = summaries.count - visibleUnread.count
@@ -1204,7 +1224,13 @@ public struct AgentsHomeViewController: View {
 
             PocketIonGroupedCard {
                 ForEach(Array(visibleUnread.enumerated()), id: \.element.id) { index, summary in
-                    homeUnreadRow(summary, inSheet: false, isRead: isRead, index: index)
+                    homeUnreadRow(
+                        summary,
+                        inSheet: false,
+                        isRead: isRead,
+                        index: index,
+                        launchOrder: rowsAbove + index + 1
+                    )
                         .transition(homeListTransition)
                     if index < visibleUnread.count - 1 || overflowCount > 0 {
                         homeRowDivider.transition(homeListTransition)
@@ -1241,9 +1267,11 @@ public struct AgentsHomeViewController: View {
         _ summary: CascadeSummary,
         inSheet: Bool,
         isRead: Bool = false,
-        index: Int = 0
+        index: Int = 0,
+        launchOrder: Int? = nil
     ) -> some View {
         let isError = summary.status == .error
+        let dotColor = (isError ? PocketIonAccentSlot.coral : .emerald).swatchColor
         let envLabel = homePlaceLabel(for: summary)
         let previewText: String = {
             if let preview = summary.lastMessagePreview?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -1269,11 +1297,8 @@ public struct AgentsHomeViewController: View {
                 subtitleColor: isError ? PocketIonAccentSlot.coral.textColor : AntigravityTheme.inkSecondary,
                 time: RowTime(id: summary.cascadeId, at: summary.updatedAt, language: lang, leading: PocketIonSpacing.s12)
             ) {
-                HomeDotMark(
-                    color: (isError ? PocketIonAccentSlot.coral : .emerald).swatchColor,
-                    isOut: isRead,
-                    index: index
-                )
+                HomeDotMark(color: dotColor, isOut: isRead, index: index)
+                    .launchMark(color: dotColor, order: launchOrder, kind: .dot)
             }
         }
         .buttonStyle(.pocketIonRow)
@@ -1855,33 +1880,9 @@ private struct HomeComposerProjectSelectorBarView: View {
                 )
                 .equatable()
             } label: {
-                HStack(spacing: PocketIonSpacing.s6) {
-                    Image(
-                        systemName: selectedProject == nil
-                            ? "folder.badge.minus"
-                            : (isCloud ? "cloud" : "folder")
-                    )
-                    .font(.system(size: PocketIonMetrics.IconSize.inline - 2, weight: .semibold))
-                    .foregroundStyle(
-                        (selectedProject != nil && isCloud)
-                            ? PocketIonAccentSlot.ionBlue.textColor
-                            : AntigravityTheme.inkSecondary
-                    )
-                    .fixedSize()
-                    Text(resolvedSelectedProjectTitle)
-                        .pocketIonFont(.footnoteSemibold, maxPointSize: 15)
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                        .fixedSize()
+                ComposerTargetPill(title: resolvedSelectedProjectTitle) {
+                    ComposerProjectMark(hasProject: selectedProject != nil, isCloud: isCloud)
                 }
-                .padding(.horizontal, PocketIonSpacing.s10)
-                .frame(height: PocketIonMetrics.FilterPill.height)
-                .antigravityFlatLiquidGlass(in: Capsule(), isInteractive: true)
-                .contentShape(Capsule())
             }
             .accessibilityValue(isCloud ? "cloud" : "local")
             .accessibilityIdentifier("home-project-selector")
@@ -1892,28 +1893,16 @@ private struct HomeComposerProjectSelectorBarView: View {
                     AntigravityHaptics.selection()
                     onOpenBranchPicker()
                 } label: {
-                    HStack(spacing: PocketIonSpacing.s6) {
+                    ComposerTargetPill(title: chipTitle) {
                         PocketIonGlyphView(.branch, side: 15)
                             .foregroundStyle(AntigravityTheme.inkSecondary)
-                        Text(chipTitle)
-                            .pocketIonFont(.footnoteSemibold, maxPointSize: 15)
-                            .foregroundStyle(AntigravityTheme.inkReading)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .fixedSize()
                     }
-                    .padding(.horizontal, PocketIonSpacing.s10)
-                    .frame(height: PocketIonMetrics.FilterPill.height)
-                    .antigravityFlatLiquidGlass(in: Capsule(), isInteractive: true)
-                    .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("home-branch-selector")
             }
         }
+        .composerTargetRow()
         .onDisappear {
             deferredProjectSelectTask?.cancel()
             deferredProjectSelectTask = nil
@@ -1923,7 +1912,7 @@ private struct HomeComposerProjectSelectorBarView: View {
 
 /// Lays out 1 or 2 horizontal selector capsules (workspace + branch) using
 /// `BalancedPillWidthAllocation` so a long branch name never collapses the workspace pill.
-private struct HomeSelectorPillRowLayout: Layout {
+struct HomeSelectorPillRowLayout: Layout {
     var spacing: CGFloat = PocketIonSpacing.s8
 
     func sizeThatFits(
@@ -5889,7 +5878,7 @@ private struct HomeAutocompleteOverlay: View {
             _ = store.executeImmediateSlashClientAction(cmd)
             return
         }
-        let updated = SlashCommandItem.applySelection(cmd, toDraft: draftState.draftText)
+        let updated = store.pickCommand(cmd, forDraft: draftState.draftText, onHome: true)
         draftState.draftText = updated
         if store.homeDraftText != updated {
             store.homeDraftText = updated
@@ -6120,14 +6109,10 @@ private struct HomeComposerDockSection: View {
                     store.homeDraftText = ""
                 }
                 let attachments = store.composerAttachments
-                let workflowPrefix = store.composerWorkflowCommand?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                let trimmedPrompt = promptText.trimmingCharacters(in: .whitespacesAndNewlines)
-                let combinedPrompt: String = {
-                    if workflowPrefix.isEmpty { return trimmedPrompt }
-                    if trimmedPrompt.isEmpty { return workflowPrefix }
-                    if trimmedPrompt.lowercased().hasPrefix(workflowPrefix.lowercased()) { return trimmedPrompt }
-                    return "\(workflowPrefix) \(trimmedPrompt)"
-                }()
+                let combinedPrompt = PromptCapsule.messageOf(
+                    store.composerWorkflowCommand,
+                    text: promptText.trimmingCharacters(in: .whitespacesAndNewlines)
+                )
                 store.composerWorkflowCommand = nil
                 let cleanTitle = String(combinedPrompt.prefix(48))
                 let fallbackTitle = attachments.first?.label ?? language.t("New Conversation", "新建对话")
