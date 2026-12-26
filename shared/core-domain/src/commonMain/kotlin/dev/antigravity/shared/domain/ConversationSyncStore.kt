@@ -463,63 +463,232 @@ public class ConversationSyncStore(
 
     /**
      * Non-destructively merges enriched local project metadata (from background `ListProjects`/`ReadProject`)
-     * into existing workspaces and projects for [hostKey] without touching summaries or clearing refresh state.
+     * into existing workspaces, projects, and summaries for [hostKey], re-reconciling renamed local projects
+     * by `localProjectId` and persisting the refreshed host shard asynchronously without clearing refresh state.
      */
     public fun applyBackgroundEnrichedWorkspaces(
         hostKey: String,
         host: RemoteHostInstance,
         enrichedWorkspaces: List<WorkspaceInfo>,
+        enrichedSummaries: List<CascadeSummary> = emptyList(),
     ) {
-        if (enrichedWorkspaces.isEmpty()) return
-        val byUri = enrichedWorkspaces.associateBy { it.workspaceUri.trimEnd('/') }
+        if (enrichedWorkspaces.isEmpty() && enrichedSummaries.isEmpty()) return
+
+        fun normalizeUri(uri: String): String = uri.trim().trimEnd('/').lowercase()
+        fun hostMatches(aOrigin: String?, bOrigin: String?): Boolean {
+            val a = aOrigin?.trim().orEmpty()
+            val b = bOrigin?.trim().orEmpty()
+            return a.isEmpty() || b.isEmpty() || a == b
+        }
+        fun workspaceHostKey(ws: WorkspaceInfo): String = HostProjectionKey.compute(
+            isCloud = ws.isCloud,
+            instanceId = ws.originInstanceUuid,
+            hostname = ws.originHostName,
+            fallbackHostId = host.instanceId,
+            fallbackHostName = host.hostname,
+        )
+
+        val localEnrichedWorkspaces = enrichedWorkspaces.filter { !it.isCloud }
+        val byUri = linkedMapOf<String, WorkspaceInfo>()
+        val byLocalId = linkedMapOf<String, WorkspaceInfo>()
+        for (ws in localEnrichedWorkspaces) {
+            val normUri = normalizeUri(ws.workspaceUri)
+            if (normUri.isNotEmpty()) byUri[normUri] = ws
+            val lid = ws.localProjectId?.trim()?.lowercase().orEmpty()
+            if (lid.isNotEmpty()) byLocalId[lid] = ws
+        }
+        val enrichedSummaryById = enrichedSummaries
+            .filter { !it.isCloud && it.cascadeId.isNotBlank() }
+            .associateBy { it.cascadeId }
+
+        var committedChange = false
+        var committedSummariesChanged = false
         _state.update { prev ->
-            var changed = false
-            val nextWorkspaces = prev.workspaces.map { ws ->
-                val enriched = byUri[ws.workspaceUri.trimEnd('/')]
-                if (enriched != null &&
-                    (ws.originInstanceUuid == enriched.originInstanceUuid || ws.originInstanceUuid == null) &&
-                    (ws.displayName != enriched.displayName ||
-                        ws.activeBranch != enriched.activeBranch ||
-                        ws.localProjectId != enriched.localProjectId)
-                ) {
-                    changed = true
+            // 1. Update existing workspaces by stable localProjectId first, then by normalized URI.
+            val updatedWorkspaces = mutableListOf<WorkspaceInfo>()
+            val seenLocalIdKeys = hashSetOf<String>()
+            val seenUriKeys = hashSetOf<String>()
+
+            fun addDedupedWorkspace(candidate: WorkspaceInfo) {
+                val wk = workspaceHostKey(candidate)
+                val lid = candidate.localProjectId?.trim()?.lowercase().orEmpty()
+                val normUri = normalizeUri(candidate.workspaceUri)
+                if (!candidate.isCloud && lid.isNotEmpty() && !seenLocalIdKeys.add("$wk|$lid")) {
+                    return
+                }
+                if (normUri.isNotEmpty() && !seenUriKeys.add("$wk|$normUri")) {
+                    return
+                }
+                updatedWorkspaces.add(candidate)
+            }
+
+            // Place authoritative enriched workspaces for this host first so renamed projects
+            // always take precedence over any stale pre-rename workspace URI carrying the same localProjectId.
+            for (ws in localEnrichedWorkspaces) {
+                val existing = prev.workspaces.firstOrNull { prevWs ->
+                    !prevWs.isCloud &&
+                        hostMatches(prevWs.originInstanceUuid, ws.originInstanceUuid) &&
+                        (
+                            (!ws.localProjectId.isNullOrBlank() && prevWs.localProjectId.equals(ws.localProjectId, ignoreCase = true)) ||
+                                normalizeUri(prevWs.workspaceUri) == normalizeUri(ws.workspaceUri)
+                            )
+                }
+                val merged = if (existing != null) {
                     ws.copy(
-                        displayName = enriched.displayName.ifBlank { ws.displayName },
-                        activeBranch = enriched.activeBranch.ifBlank { ws.activeBranch },
-                        localProjectId = enriched.localProjectId ?: ws.localProjectId,
+                        displayName = ws.displayName.ifBlank { existing.displayName },
+                        activeBranch = ws.activeBranch.ifBlank { existing.activeBranch },
+                        worktrees = if (ws.worktrees.any { it.isNotBlank() }) ws.worktrees else existing.worktrees,
+                        indexedFiles = if (ws.indexedFiles.isNotEmpty()) ws.indexedFiles else existing.indexedFiles,
+                        localProjectId = ws.localProjectId ?: existing.localProjectId,
                     )
                 } else {
                     ws
                 }
+                addDedupedWorkspace(merged)
             }
-            val nextProjects = prev.projects.map { proj ->
-                val enriched = byUri[proj.workspaceUri.trimEnd('/')]
-                if (enriched != null &&
-                    proj.runtime != ProjectRuntimeTarget.CLOUD &&
-                    (proj.originInstanceUuid == enriched.originInstanceUuid || proj.originInstanceUuid == null) &&
-                    (proj.name != enriched.displayName ||
-                        proj.activeBranch != enriched.activeBranch ||
-                        proj.localProjectId != enriched.localProjectId)
-                ) {
-                    changed = true
-                    proj.copy(
-                        name = enriched.displayName.ifBlank { proj.name },
-                        activeBranch = enriched.activeBranch.ifBlank { proj.activeBranch },
-                        localProjectId = enriched.localProjectId ?: proj.localProjectId,
+
+            for (ws in prev.workspaces) {
+                if (ws.isCloud) {
+                    addDedupedWorkspace(ws)
+                    continue
+                }
+                val matchedByLocalId = ws.localProjectId?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+                    ?.let { byLocalId[it] }
+                    ?.takeIf { hostMatches(ws.originInstanceUuid, it.originInstanceUuid) }
+                val matchedByUri = byUri[normalizeUri(ws.workspaceUri)]
+                    ?.takeIf { hostMatches(ws.originInstanceUuid, it.originInstanceUuid) }
+                val enriched = matchedByLocalId ?: matchedByUri
+                if (enriched != null) {
+                    addDedupedWorkspace(
+                        ws.copy(
+                            workspaceUri = enriched.workspaceUri.ifBlank { ws.workspaceUri },
+                            displayName = enriched.displayName.ifBlank { ws.displayName },
+                            activeBranch = enriched.activeBranch.ifBlank { ws.activeBranch },
+                            worktrees = if (enriched.worktrees.any { it.isNotBlank() }) enriched.worktrees else ws.worktrees,
+                            localProjectId = enriched.localProjectId ?: ws.localProjectId,
+                        )
                     )
                 } else {
-                    proj
+                    addDedupedWorkspace(ws)
                 }
             }
-            if (!changed) {
+
+            // Preserve any cached 0-conversation projects from prev.projects (e.g. cold cache hydration)
+            // that are not already represented or superseded by a renamed localProjectId.
+            for (existingProj in prev.projects) {
+                if (existingProj.runtime == ProjectRuntimeTarget.CLOUD ||
+                    existingProj.isNoProject ||
+                    existingProj.workspaceUri.isBlank()
+                ) {
+                    continue
+                }
+                val lid = existingProj.localProjectId?.trim()?.lowercase().orEmpty()
+                if (lid.isNotEmpty()) {
+                    val superseded = byLocalId[lid]?.takeIf { hostMatches(existingProj.originInstanceUuid, it.originInstanceUuid) }
+                    if (superseded != null) continue
+                }
+                addDedupedWorkspace(
+                    WorkspaceInfo(
+                        workspaceUri = existingProj.workspaceUri,
+                        displayName = existingProj.name,
+                        activeBranch = existingProj.activeBranch,
+                        worktrees = existingProj.worktrees,
+                        isCloud = false,
+                        localProjectId = existingProj.localProjectId,
+                        originInstanceUuid = existingProj.originInstanceUuid,
+                        originHostName = existingProj.hostName,
+                    )
+                )
+            }
+
+            // 2. Non-destructively patch summary project assignment from enrichedSummaries (only project fields).
+            val patchedSummaries = if (enrichedSummaryById.isEmpty()) {
+                prev.summaries
+            } else {
+                prev.summaries.map { s ->
+                    if (s.isCloud) return@map s
+                    val enriched = enrichedSummaryById[s.cascadeId] ?: return@map s
+                    val nextSlug = enriched.projectSlug.ifBlank { s.projectSlug }
+                    val nextUri = enriched.workspaceUri.ifBlank { s.workspaceUri }
+                    val nextBranch = s.branchName.ifBlank { enriched.branchName }
+                    val nextLocalId = enriched.localProjectId ?: s.localProjectId
+                    if (nextSlug == s.projectSlug &&
+                        nextUri == s.workspaceUri &&
+                        nextBranch == s.branchName &&
+                        nextLocalId == s.localProjectId
+                    ) {
+                        s
+                    } else {
+                        s.copy(
+                            projectSlug = nextSlug,
+                            workspaceUri = nextUri,
+                            branchName = nextBranch,
+                            localProjectId = nextLocalId,
+                        )
+                    }
+                }
+            }
+
+            // 3. Re-reconcile projects and summaries so historical chats with the same localProjectId
+            //    merge under the renamed project and duplicate pre-rename project groups disappear.
+            val existingCloudProjects = prev.projects.filter { it.runtime == ProjectRuntimeTarget.CLOUD && !it.isNoProject }
+            val (reconciledProjects, normalizedSummaries) = reconcileProjects(
+                workspaces = updatedWorkspaces,
+                summaries = patchedSummaries,
+                cloudProjects = existingCloudProjects,
+                defaultHostName = host.hostname,
+                defaultInstanceUuid = host.instanceId,
+            )
+
+            val workspacesChanged = updatedWorkspaces != prev.workspaces
+            val projectsChanged = reconciledProjects != prev.projects
+            val summariesChanged = normalizedSummaries != prev.summaries
+            if (!workspacesChanged && !projectsChanged && !summariesChanged) {
+                committedChange = false
+                committedSummariesChanged = false
                 prev
             } else {
+                committedChange = true
+                committedSummariesChanged = summariesChanged
                 val nextWorkspaceRev = (prev.workspaceRevisionByHostKey[hostKey] ?: 0L) + 1L
+                val nextSummaryRevs = if (summariesChanged) {
+                    prev.summaryRevisionByHostKey + (hostKey to ((prev.summaryRevisionByHostKey[hostKey] ?: 0L) + 1L))
+                } else {
+                    prev.summaryRevisionByHostKey
+                }
                 prev.copy(
-                    workspaces = nextWorkspaces,
-                    projects = nextProjects,
+                    workspaces = updatedWorkspaces,
+                    projects = reconciledProjects,
+                    summaries = normalizedSummaries,
                     workspaceRevisionByHostKey = prev.workspaceRevisionByHostKey + (hostKey to nextWorkspaceRev),
+                    summaryRevisionByHostKey = nextSummaryRevs,
                 )
+            }
+        }
+
+        if (committedChange && (committedSummariesChanged || localEnrichedWorkspaces.isNotEmpty())) {
+            val capturedEpoch = clearEpoch.value
+            val stampedRev = persistRevisionByHostKey.updateAndGet { prev ->
+                prev + (hostKey to ((prev[hostKey] ?: 0L) + 1L))
+            }[hostKey] ?: 0L
+            scope.launch {
+                try {
+                    persistShardsMutex.withLock {
+                        if (clearEpoch.value != capturedEpoch) return@withLock
+                        if ((persistRevisionByHostKey.value[hostKey] ?: 0L) != stampedRev) return@withLock
+                        val latestSnap = _state.value
+                        persistShards(
+                            host = host,
+                            summaries = latestSnap.summaries,
+                            projects = latestSnap.projects,
+                            refreshedHostKeys = setOf(hostKey),
+                        )
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    // Best-effort async projection persistence; in-memory state remains authoritative.
+                }
             }
         }
     }
@@ -568,6 +737,7 @@ public class ConversationSyncStore(
         includeJetboxSnapshot: Boolean = true,
         awaitLocalProjectIndex: Boolean = true,
         persistShardsAsync: Boolean = false,
+        forceLocalProjectIndexRefresh: Boolean = false,
     ): FederatedWorkspaceSyncResult {
         val scopeKey = DeviceSwitchTelemetryRecorder.scopeHostKey(hostScope)
         val started = refreshTracker.updateAndGet { cur ->
@@ -596,6 +766,7 @@ public class ConversationSyncStore(
                 includeCloud = includeCloud,
                 includeJetboxSnapshot = includeJetboxSnapshot,
                 awaitLocalProjectIndex = awaitLocalProjectIndex,
+                forceLocalProjectIndexRefresh = forceLocalProjectIndexRefresh,
             )
 
             val authoritativeUuids = result.effectiveAuthoritativeSummaryInstanceUuids()

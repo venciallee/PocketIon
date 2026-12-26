@@ -10,8 +10,11 @@ import dev.antigravity.android.ui.home.homeDotScale
 import dev.antigravity.android.ui.home.homeFoldOrder
 import dev.antigravity.android.ui.home.homeMarkOfAll
 import dev.antigravity.android.ui.home.homeWaitingRows
+import dev.antigravity.android.ui.home.mergeAuthoritativeProjects
 import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.CortexStepStatus
+import dev.antigravity.shared.model.ProjectRuntimeTarget
+import dev.antigravity.shared.model.ProjectWorkspace
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -241,5 +244,49 @@ class HomeListsAndGreetingUnitTest {
         assertEquals(0f, HomeGreetingPath.headlineAlpha(0.3f), 0.0001f)
         assertEquals(0f, HomeGreetingPath.countsAlpha(0.72f), 0.0001f)
         assertEquals(1f, HomeGreetingPath.countsAlpha(1f), 0f)
+    }
+
+    @Test
+    fun mergeAuthoritativeProjectsPrefersRenamedSyncedProjectOverStaleWorkspaceEntry() {
+        val stableLocalId = "proj-rename-android-1"
+        val syncedRenamed = ProjectWorkspace(
+            id = "NewApp",
+            name = "NewApp",
+            pathDisplay = "/Users/dev/workspace/NewApp",
+            workspaceUri = "file:///Users/dev/workspace/NewApp",
+            runtime = ProjectRuntimeTarget.MAC_BOOK_PRO,
+            hostName = "DemoMac",
+            activeBranch = "main",
+            localProjectId = stableLocalId,
+            originInstanceUuid = "host-1",
+        )
+        val staleWorkspaceEntry = ProjectWorkspace(
+            id = "OldApp",
+            name = "OldApp",
+            pathDisplay = "/Users/dev/workspace/OldApp",
+            workspaceUri = "file:///Users/dev/workspace/OldApp",
+            runtime = ProjectRuntimeTarget.MAC_BOOK_PRO,
+            hostName = "DemoMac",
+            activeBranch = "main",
+            localProjectId = stableLocalId,
+            originInstanceUuid = "host-1",
+        )
+        val newlyCreatedLocal = ProjectWorkspace(
+            id = "FreshRepo",
+            name = "FreshRepo",
+            pathDisplay = "/Users/dev/workspace/FreshRepo",
+            workspaceUri = "file:///Users/dev/workspace/FreshRepo",
+            runtime = ProjectRuntimeTarget.MAC_BOOK_PRO,
+            hostName = "DemoMac",
+            activeBranch = "main",
+            localProjectId = "proj-fresh-2",
+            originInstanceUuid = "host-1",
+        )
+
+        val merged = mergeAuthoritativeProjects(
+            syncedProjects = listOf(syncedRenamed),
+            workspaceProjects = listOf(staleWorkspaceEntry, newlyCreatedLocal),
+        )
+        assertEquals(listOf("NewApp", "FreshRepo"), merged.map { it.name })
     }
 }
