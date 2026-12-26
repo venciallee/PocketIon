@@ -174,7 +174,7 @@ struct ConversationSheetShowcase: View {
                 )
             case .commandOutput:
                 CommandOutputFullScreenSheetView(
-                    commandLine: Self.command, output: Self.output, exitCode: 0, durationMs: 4_200,
+                    sentence: Self.sentence, commandLine: Self.command, output: Self.output, exitCode: 0, durationMs: 4_200,
                     hostLabel: "MacBook Pro", lang: store.appearancePreferences.language,
                     onDismiss: { store.presentedSheet = nil }
                 )
@@ -186,6 +186,7 @@ struct ConversationSheetShowcase: View {
         }
     }
 
+    private static let sentence = "Ran the tests for the limiter"
     private static let command = "go test ./internal/limit/..."
     private static let output = "ok   ledger-svc/internal/limit   1.204s\nok   ledger-svc/internal/limit/store   0.418s"
 
@@ -200,7 +201,7 @@ struct ConversationSheetShowcase: View {
         case .feedback: .feedbackIssue(initialTitle: nil)
         case .commandOutput:
             .commandOutput(
-                commandLine: Self.command, output: Self.output, exitCode: 0, durationMs: 4_200,
+                sentence: Self.sentence, commandLine: Self.command, output: Self.output, exitCode: 0, durationMs: 4_200,
                 hostLabel: "MacBook Pro", isRunning: false
             )
         case .fileChanges: .fileDiffPreview(filePath: changedFile, stepIndex: nil)

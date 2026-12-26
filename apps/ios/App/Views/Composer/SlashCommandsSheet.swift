@@ -129,7 +129,7 @@ struct SlashCommandsSheet: View {
             Item(command: "/plan", summary: lang.t("Explore first, then draft a reviewable plan", "先探索代码库，再起草可审查的方案")),
             Item(command: "/goal", summary: lang.t("Keep working until the goal is verified", "持续执行直至目标验证通过")),
             Item(command: "/schedule", summary: lang.t("Wake this conversation later", "稍后自动唤醒此对话")),
-            Item(command: "/automation", summary: lang.t("Set up a recurring automation", "配置定时循环自动化任务"))
+            Item(command: "/automation", summary: lang.t("Set up a recurring automation", "配置定时循环自动化"))
         ]
         if store.includeSideQuestionInSlashMenu {
             items.append(Item(command: "/btw", summary: lang.t("Side question in a read-only fork", "在只读分支中提出临时旁路问题")))

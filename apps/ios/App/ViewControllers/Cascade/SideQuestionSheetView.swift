@@ -75,11 +75,11 @@ public struct SideQuestionSheetView: View {
     }
 
     private var unsupported: String {
-        PocketIonComputerWords.fill(
-            lang.t("Side questions aren’t available on {name} yet.", "{name} 暂不支持旁路提问。"),
-            store.openConversationComputerName(lang),
-            lang
-        )
+        named(lang.t("Side questions aren’t available on {name} yet.", "{name} 暂不支持旁路提问。"))
+    }
+
+    private func named(_ sentence: String) -> String {
+        PocketIonComputerWords.fill(sentence, store.openConversationComputerName(lang), lang)
     }
 
     private var state: PocketIonSheetState {
@@ -148,7 +148,7 @@ public struct SideQuestionSheetView: View {
     private var bottomInputCapsule: some View {
         let hasText = !trimmedDraft.isEmpty
         let placeholder = isLiveDesktopUnsupported
-            ? lang.t("Unavailable on this computer", "这台电脑暂不支持")
+            ? named(lang.t("Not available on {name} yet", "{name} 暂不支持"))
             : lang.t("Ask without stopping the agent", "不打断 Agent 直接提问")
         return HStack(spacing: PocketIonSpacing.s4) {
             TextField(

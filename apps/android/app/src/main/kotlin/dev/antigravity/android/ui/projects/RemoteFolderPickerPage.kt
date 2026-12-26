@@ -59,6 +59,7 @@ import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.ComputerWords
 import dev.antigravity.shared.model.RemoteFolderPathUtils
 import dev.antigravity.shared.model.SheetListState
+import dev.antigravity.shared.model.UeWords
 import kotlinx.coroutines.launch
 
 /** A folder on the computer (`v2-and-folder-picker`), a page of New project. */
@@ -164,12 +165,7 @@ private fun RemoteFolderBrowser.typingAction(language: AppLanguage): SheetAction
 }
 
 private fun RemoteFolderBrowser.note(language: AppLanguage): SheetLastRow? = when {
-    isUnsupported -> SheetLastRow.Note(
-        language.t(
-            "This computer can’t show its folders yet. Enter a folder path above.",
-            "这台电脑暂不支持浏览文件夹，请在上方输入路径。",
-        ),
-    )
+    isUnsupported -> SheetLastRow.Note(UeWords.cantBrowseFolders(language))
     hasRead && !isLoading && failure == null && folders.isEmpty() ->
         SheetLastRow.Note(language.t("No folders here", "这里没有文件夹"))
     else -> null

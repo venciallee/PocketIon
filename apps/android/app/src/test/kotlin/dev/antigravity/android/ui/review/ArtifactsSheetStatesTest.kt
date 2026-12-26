@@ -5,13 +5,16 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -325,9 +328,13 @@ class ArtifactsSheetStatesTest {
         composeRule.onNode(hasText("TransferLedger.kt", substring = true)).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("sheet-single-file-diff").assertIsDisplayed()
-        assertEquals("the list is still there", false, exists("sheet-list"))
+        // The file has rows of its own, and they are the only ones.
+        val lists = composeRule.onAllNodesWithTag("sheet-list", useUnmergedTree = true)
+        lists.assertCountEquals(1)
+        lists[0].assert(hasAnyAncestor(hasTestTag("sheet-single-file-diff")))
         Espresso.pressBack()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sheet-single-file-diff").assertDoesNotExist()
         composeRule.onNodeWithTag("sheet-list").assertIsDisplayed()
         assertEquals(false, exists("btn-close-overview"))
     }

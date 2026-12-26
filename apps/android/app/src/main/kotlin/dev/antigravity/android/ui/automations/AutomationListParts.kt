@@ -190,7 +190,7 @@ internal fun AutomationFilterStrip(
             present.forEach { kind ->
                 val (label, tag) = when (kind) {
                     AutomationSectionKind.SCHEDULED -> tr("Scheduled", "定时") to "filter-auto-scheduled"
-                    AutomationSectionKind.ALWAYS_ON -> tr("Always on", "持续运行") to "filter-auto-always-on"
+                    AutomationSectionKind.ALWAYS_ON -> UeWords.alwaysOn(LocalAppLanguage.current) to "filter-auto-always-on"
                     AutomationSectionKind.PAUSED -> tr("Paused", "已暂停") to "filter-auto-paused"
                 }
                 AutomationFilterChip(label, selected == kind, tag) { onSelect(kind) }

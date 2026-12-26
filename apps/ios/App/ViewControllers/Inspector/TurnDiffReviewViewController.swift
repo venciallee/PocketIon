@@ -14,7 +14,7 @@ import UIKit
 ///   with MIT Material Icon Theme file capsules (`34×28pt`), stable `⋯` menu (`Open file`, `Copy path`, and
 ///   live `.gitVcs`-only `Revert file`), and `#0B0C0E`/`#F6F7F9` unified diff wells with `2pt` leading stripes
 /// - In-place `"N unchanged lines"` expansion when full file text can be fetched via `resolveEmbedResource`
-/// - Board 110 floating Liquid Glass confirmation dialog wired to verified `store.discardDiffFile(at:)`
+/// - The system’s alert (`AlertWords.revertFile`) before the verified `store.discardDiffFile(at:)`
 ///   (`LanguageServerService/GitDiscard` / Companion Bridge `GitDiscardFile`, gated on `.gitVcs`, hidden on Cloud Direct).
 public struct TurnDiffReviewViewController: View {
     private enum DiffRowKind {

@@ -407,7 +407,7 @@ class ActionFeedbackCoordinatorTest {
             computer.refuses = HttpStatusCode.InternalServerError
             val client = coordinator.connectionStore.activeClient()
             suspend fun failToStage() {
-                coordinator.reviewStore.stageFile(client = client, cascadeId = "cas-notice", filePath = "a.go")
+                coordinator.reviewStore.stageFile(client = client, cascadeId = "cas-notice", filePath = "api/a.go")
                 assertEquals(ActionFeedbackKind.NOTICE, coordinator.currentActionFeedback.value?.kind)
                 assertTrue(coordinator.reviewStore.state.value.lastCapabilityError != null)
             }
@@ -415,6 +415,7 @@ class ActionFeedbackCoordinatorTest {
             failToStage()
             val toast = coordinator.currentActionFeedback.value
             assertEquals(ActionFeedback.AUTO_DISMISS_NOTICE_MS, toast?.autoDismissMs)
+            assertTrue(toast?.textEn.orEmpty().startsWith("Couldn’t stage a.go"), "It names the file: ${toast?.textEn}")
             coordinator.dismissActionFeedback(id = toast?.id)
             assertNull(coordinator.reviewStore.state.value.lastCapabilityError)
 

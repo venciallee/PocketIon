@@ -159,6 +159,7 @@ ALL_XCUITESTS: list[str] = [
     "testAFullScreenTextClosesByASwipeOnlyFromItsTop",
     "testATableOpenedFromTheChatClosesByASwipeOnlyFromItsTop",
     "testCopyingAPictureSaysSoOverThePicture",
+    "testAPictureOpenedFromALinkShowsTheToastOverIt",
     # PickSheetUITests.swift, an extension of the same class
     "testPickSheetsStopAndStartOnTheSameLines",
     "testOnlyBranchShowsGreyRowsAndOnlyWithNothingStored",
@@ -174,7 +175,6 @@ ALL_XCUITESTS: list[str] = [
     "testNewProjectAndItsFolderOpenInsideTheProjectSheet",
     "testModelIsChosenWithOneTapAndGoesOnInsideItsSheet",
     "testARefreshOfTheModelsThatFailsSaysWhy",
-    "testAPictureOpenedFromALinkShowsTheToastOverIt",
     # AntigravityTopOfListUITests.swift, an extension of the same class
     "testEarlierMessagesTakeTheSameRoomInEveryState",
     "testEarlierMessagesSayWhatTheyDoAndWhatCanBeDoneIsAButton",

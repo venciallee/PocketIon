@@ -625,6 +625,7 @@ public struct AntigravityRootContainerView: View {
                     case .fileDiffPreview(let filePath, let stepIndex):
                         SingleFileDiffSheetView(store: store, filePath: filePath, stepIndex: stepIndex)
                     case .commandOutput(
+                        let sentence,
                         let commandLine,
                         let output,
                         let exitCode,
@@ -633,6 +634,7 @@ public struct AntigravityRootContainerView: View {
                         let isRunning
                     ):
                         CommandOutputFullScreenSheetView(
+                            sentence: sentence,
                             commandLine: commandLine,
                             output: output,
                             exitCode: exitCode,

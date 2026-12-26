@@ -376,6 +376,50 @@ final class AntigravityCompatibilityTests: XCTestCase {
         XCTAssertFalse(latestReply.contains("Read-only side analysis"))
     }
 
+    /// Android twin: `aFileThatIsNotRevertedSaysWhyOnceAndRetries`.
+    @MainActor
+    func testAFileThatIsNotRevertedComesBackSaysWhyAndRetryRevertsIt() async throws {
+        let requests = CompatRequestCounter()
+        let session = makeMockSession { req in
+            requests.record(path: req.url!.path)
+            let isFirstTry = req.url!.path.hasSuffix("/GitDiscard") && requests.count(forSuffix: "/GitDiscard") == 1
+            let status = isFirstTry ? 400 : 200
+            let resp = HTTPURLResponse(url: req.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: nil)!
+            return (resp, Data("{}".utf8))
+        }
+        let host = RemoteHostInstance(
+            instanceId: "studio-uuid",
+            hostname: "Studio Mac",
+            channel: .directHost,
+            endpointURL: URL(string: "http://127.0.0.1:18790")!,
+            isOnline: true
+        )
+        let store = AntigravitySessionStore.makeESDDVerificationStore()
+        store.isVerificationMode = false
+        store.actionFeedbackAutoDismissEnabled = false
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = true
+        store.activeHost = host
+        store.rpcClient = AntigravityRPCClient(host: host, csrfToken: "test-csrf", urlSession: session)
+        store.activeTurnDiffs = [
+            FilePatchDiff(turnNumber: 1, filePath: "internal/limiter.go", additions: 3, deletions: 1, isStaged: false, lines: [])
+        ]
+
+        store.discardDiffFile(at: 0)
+        try await waitUntil("a toast says that it failed") { store.currentActionFeedback != nil }
+        let toast = try XCTUnwrap(store.currentActionFeedback)
+        XCTAssertTrue(toast.textEn.hasPrefix("Couldn’t revert limiter.go \u{00B7} "), toast.textEn)
+        XCTAssertTrue(toast.textEn.hasSuffix(" answered with an error."), toast.textEn)
+        XCTAssertTrue(toast.textZh.hasPrefix("无法还原 limiter.go \u{00B7} "), toast.textZh)
+        XCTAssertEqual(toast.action?.labelEn, "Retry")
+        XCTAssertEqual(store.activeTurnDiffs.map(\.filePath), ["internal/limiter.go"], "The file is still changed")
+
+        store.invokeCurrentActionFeedbackAction()
+        try await waitUntil("Retry has asked again") { requests.count(forSuffix: "/GitDiscard") == 2 }
+        XCTAssertTrue(store.activeTurnDiffs.isEmpty)
+        XCTAssertNil(store.currentActionFeedback)
+    }
+
     // MARK: - 5. Direction 2: Forward Compatibility (Newer PC -> Older Mobile)
 
     func testUnknownFutureJSONAndProtobufStepsStayVisibleWithFallbackSummary() throws {

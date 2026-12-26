@@ -26,10 +26,12 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
-import dev.antigravity.android.core.ui.components.AntigravityMaterialSheetContainer
 import dev.antigravity.android.core.ui.components.LocalPocketIonToast
 import dev.antigravity.android.core.ui.components.PocketIonModalDialog
+import dev.antigravity.android.core.ui.components.PocketIonModalSheet
 import dev.antigravity.android.core.ui.components.PocketIonToast
+import dev.antigravity.android.core.ui.components.SheetHeader
+import dev.antigravity.android.core.ui.components.SheetKind
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.AppLanguage
@@ -75,7 +77,15 @@ class AppToastUiTest {
                 AppToastTestHost(coordinator) {
                     toast = LocalPocketIonToast.current
                     Box(Modifier.fillMaxSize())
-                    if (isSheetOpen) AntigravityMaterialSheetContainer(onDismiss = { isSheetOpen = false }) { Text("Sheet") }
+                    if (isSheetOpen) {
+                        PocketIonModalSheet(
+                            kind = SheetKind.Short,
+                            header = SheetHeader.Title("Sheet"),
+                            onDismiss = { isSheetOpen = false },
+                        ) {
+                            section { item { Text("Row") } }
+                        }
+                    }
                     if (isAlertOpen) PocketIonModalDialog(title = "Alert", onDismiss = {}, actions = {}) { Text("Body") }
                 }
             }
