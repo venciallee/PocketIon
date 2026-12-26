@@ -257,8 +257,9 @@ extension AntigravityInteractiveUITests {
         expand.tap()
         let close = app.buttons["markdown-table-close"].firstMatch
         XCTAssertTrue(close.waitForExistence(timeout: 8))
-        let head = app.descendants(matching: .any)["markdown-table-full-name-0"].firstMatch
-        XCTAssertTrue(head.waitForExistence(timeout: 4), "The table must be drawn")
+        let row = app.descendants(matching: .any)["markdown-table-full-row-0"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 4), "The table must be drawn")
+        XCTAssertGreaterThan(row.frame.minY, close.frame.maxY, "Its rows stand under the bar")
         settle()
 
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
