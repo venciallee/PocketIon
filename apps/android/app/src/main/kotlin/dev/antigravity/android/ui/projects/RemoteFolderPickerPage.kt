@@ -150,12 +150,12 @@ private fun RemoteFolderBrowser.typingAction(language: AppLanguage): SheetAction
     isTyping -> SheetAction(
         text = language.t("Cancel manual path", "关闭手动输入"),
         icon = LineGlyphs.Close,
-        onClick = ::stopTyping,
+        onClick = this::stopTyping,
     )
     else -> SheetAction(
         text = language.t("Enter path manually", "手动输入路径"),
         icon = LineGlyphs.Edit,
-        onClick = ::startTyping,
+        onClick = this::startTyping,
     )
 }
 
