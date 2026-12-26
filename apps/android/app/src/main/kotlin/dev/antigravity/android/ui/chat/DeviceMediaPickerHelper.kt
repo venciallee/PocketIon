@@ -15,20 +15,21 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -38,11 +39,9 @@ import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,7 +51,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -70,9 +68,13 @@ import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.theme.LocalAntigravityColors
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
+import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.CascadeModelConfig
 import dev.antigravity.shared.model.ComposerAttachmentChip
+import dev.antigravity.shared.model.PromptCapsule
+import dev.antigravity.shared.model.UeSpec
+import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.model.UserPromptCapsuleParser
 import dev.antigravity.shared.model.InlineMediaBudget
 import dev.antigravity.shared.model.ThinkingEffortLevel
@@ -576,24 +578,39 @@ private fun makeUniqueLabel(preferred: String, ext: String, existing: Set<String
     }
 }
 
+/** One thing above the text: the command for the whole message, or something that was added to it. */
+private class ComposerAddition(val capsule: PromptCapsule, val chip: ComposerAttachmentChip?) {
+    val key: String get() = chip?.id ?: COMMAND_KEY
+
+    companion object {
+        const val COMMAND_KEY = "command"
+    }
+}
+
 /**
- * Shared horizontal attachments strip for both Home and Chat composers on Android:
- * renders crisp 56dp rounded image thumbnails with a remove `×` badge for picked photos
- * alongside standard text pills for `@file` mentions and device documents.
+ * What is added to the message, above its text on Home, in a conversation and when sharing: the command as
+ * [workflowCommand], 56dp image thumbnails, cards of pasted text and quiet chips for the rest. What has no room goes on
+ * to the next line. [modifier] is only used while there is something to show.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ComposerAttachmentsStrip(
     chips: List<ComposerAttachmentChip>,
     onRemoveChip: (String) -> Unit,
+    workflowCommand: String? = null,
+    onRemoveWorkflowCommand: () -> Unit = {},
     isImporting: Boolean = false,
     onOpenPastedText: ((ComposerAttachmentChip) -> Unit)? = null,
     longTextLimit: Int = LongTextDeviceThreshold.rememberLimit(),
     modifier: Modifier = Modifier,
 ) {
-    if (chips.isEmpty() && !isImporting) return
+    val additions = remember(chips, workflowCommand) {
+        val command = PromptCapsule.ofCommand(workflowCommand)?.let { ComposerAddition(it, chip = null) }
+        listOfNotNull(command) + chips.map { ComposerAddition(UserPromptCapsuleParser.fromComposerChip(it), it) }
+    }
     val colors = LocalAntigravityColors.current
-    val style = dev.antigravity.android.core.ui.theme.LocalPocketIonStyle.current
-    val lang = dev.antigravity.android.core.ui.theme.LocalAppLanguage.current
+    val style = LocalPocketIonStyle.current
+    val lang = LocalAppLanguage.current
     val imageChips = remember(chips) {
         chips.filter {
             it.kind == ComposerAttachmentChip.Kind.IMAGE_SCREENSHOT && !it.inlinePayload.isNullOrBlank()
@@ -612,260 +629,244 @@ fun ComposerAttachmentsStrip(
         }
     }
 
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        chips.forEach { chip ->
-            if (chip.kind == ComposerAttachmentChip.Kind.PASTED_TEXT) {
-                val pastedText = remember(chip.id, chip.inlinePayload) {
-                    chip.decodedPastedText().orEmpty()
+    val flow: @Composable (@Composable () -> Unit) -> Unit = { content ->
+        FlowRow(
+            modifier = modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(UeSpec.Distance.INLINE.dp),
+            verticalArrangement = Arrangement.spacedBy(UeSpec.Distance.INLINE.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            content()
+            if (isImporting) ImportingPhotoChip()
+        }
+    }
+    ComingAndGoing(
+        items = additions,
+        keyOf = ComposerAddition::key,
+        whenEmpty = { if (isImporting) flow {} },
+        container = flow,
+    ) { addition ->
+        val chip = addition.chip
+        if (chip == null) {
+            PromptCapsuleChip(
+                capsule = addition.capsule,
+                onRemove = onRemoveWorkflowCommand,
+                modifier = Modifier.testTag("composer-workflow-chip"),
+            )
+        } else if (chip.kind == ComposerAttachmentChip.Kind.PASTED_TEXT) {
+            val pastedText = remember(chip.id, chip.inlinePayload) {
+                chip.decodedPastedText().orEmpty()
+            }
+            val cardSize = remember(pastedText, longTextLimit) {
+                dev.antigravity.shared.model.LongText.size(pastedText, lineThreshold = longTextLimit)
+            }
+            val subtitleText = remember(cardSize, lang.isChinese) {
+                cardSize.subtitle(isChinese = lang.isChinese)
+            }
+            Box(
+                modifier = Modifier
+                    .padding(top = 4.dp, end = 4.dp)
+                    .testTag("composer-pasted-text-chip-${chip.id}"),
+            ) {
+                Surface(
+                    onClick = { onOpenPastedText?.invoke(chip) },
+                    modifier = Modifier
+                        .width(204.dp)
+                        .height(56.dp)
+                        .testTag("composer-pasted-text-card-${chip.id}"),
+                    shape = RoundedCornerShape(12.dp),
+                    color = colors.surfaceElevated,
+                    border = BorderStroke(1.dp, colors.cardBorder),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(colors.inkReading.copy(alpha = 0.08f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Description,
+                                contentDescription = null,
+                                tint = colors.inkReading,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(1.dp),
+                        ) {
+                            Text(
+                                text = chip.label,
+                                fontSize = 14.5.sp,
+                                lineHeight = 18.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.inkReading,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = subtitleText,
+                                fontSize = 12.5.sp,
+                                lineHeight = 16.sp,
+                                fontWeight = FontWeight.Normal,
+                                color = colors.inkSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                 }
-                val cardSize = remember(pastedText, longTextLimit) {
-                    dev.antigravity.shared.model.LongText.size(pastedText, lineThreshold = longTextLimit)
+
+                Surface(
+                    onClick = { onRemoveChip(chip.id) },
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .offset(x = 5.dp, y = (-5).dp)
+                        .size(20.dp)
+                        .testTag("composer-pasted-text-remove-${chip.id}"),
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.76f),
+                    border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.25f)),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = UeWords.removeWhat(chip.label, lang),
+                            tint = Color.White,
+                            modifier = Modifier.size(12.dp),
+                        )
+                    }
                 }
-                val subtitleText = remember(cardSize, lang.isChinese) {
-                    cardSize.subtitle(isChinese = lang.isChinese)
-                }
-                val entryProgress = remember(chip.id) {
-                    androidx.compose.animation.core.Animatable(0f)
-                }
-                LaunchedEffect(chip.id, style.reducedMotion) {
-                    if (style.reducedMotion) {
-                        entryProgress.animateTo(
-                            1f,
-                            animationSpec = androidx.compose.animation.core.tween(durationMillis = 200),
+            }
+        } else if (chip.kind == ComposerAttachmentChip.Kind.IMAGE_SCREENSHOT && !chip.inlinePayload.isNullOrBlank()) {
+            val bitmap = remember(chip.id, chip.inlinePayload) {
+                runCatching {
+                    val bytes = Base64.decode(chip.inlinePayload, Base64.DEFAULT)
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                    val maxSide = InlineMediaBudget.aspectAwareFillMaxPixelSide(
+                        sourceWidthPx = bounds.outWidth,
+                        sourceHeightPx = bounds.outHeight,
+                        targetWidthPx = 168,
+                        targetHeightPx = 168,
+                        maxCeilingPx = 640,
+                    )
+                    var sampleSize = 1
+                    val largest = max(bounds.outWidth, bounds.outHeight)
+                    if (largest > maxSide && maxSide > 0) {
+                        while (largest / (sampleSize * 2) >= maxSide) {
+                            sampleSize *= 2
+                        }
+                    }
+                    val thumbOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+                    (BitmapFactory.decodeByteArray(bytes, 0, bytes.size, thumbOpts)
+                        ?: BitmapFactory.decodeByteArray(bytes, 0, bytes.size))?.asImageBitmap()?.also { bmp ->
+                        dev.antigravity.android.core.ui.components.AntigravityAndroidImageCache.cacheThumbnailIdentity(
+                            bitmap = bmp,
+                            itemId = chip.id,
+                            rawUri = null,
+                        )
+                    }
+                }.getOrNull()
+            }
+            val imageIdx = imageChips.indexOfFirst { it.id == chip.id }.coerceAtLeast(0)
+            Box(
+                modifier = Modifier
+                    .padding(top = 4.dp, end = 4.dp)
+                    .testTag("composer-image-chip-${chip.id}"),
+            ) {
+                Surface(
+                    onClick = { previewStartIndex = imageIdx },
+                    modifier = Modifier
+                        .size(56.dp)
+                        .testTag("composer-image-preview-${chip.id}"),
+                    shape = RoundedCornerShape(12.dp),
+                    color = colors.surfaceElevated,
+                    border = BorderStroke(1.dp, colors.cardBorder),
+                ) {
+                    if (bitmap != null) {
+                        Image(
+                            bitmap = bitmap,
+                            contentDescription = "Preview ${chip.label}",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
                         )
                     } else {
-                        entryProgress.animateTo(
-                            1f,
-                            animationSpec = androidx.compose.animation.core.tween(
-                                durationMillis = 350,
-                                easing = androidx.compose.animation.core.FastOutSlowInEasing,
-                            ),
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Image,
+                                contentDescription = chip.label,
+                                tint = colors.accentPeriwinkle,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                    }
+                }
+
+                Surface(
+                    onClick = { onRemoveChip(chip.id) },
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .offset(x = 5.dp, y = (-5).dp)
+                        .size(20.dp)
+                        .testTag("composer-image-remove-${chip.id}"),
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.76f),
+                    border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.25f)),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = UeWords.removeWhat(chip.label, lang),
+                            tint = Color.White,
+                            modifier = Modifier.size(12.dp),
                         )
                     }
                 }
-                val p = entryProgress.value
-                val scale = if (style.reducedMotion) 1f else (0.92f + 0.08f * p)
-                Box(
-                    modifier = Modifier
-                        .padding(top = 4.dp, end = 4.dp)
-                        .graphicsLayer {
-                            alpha = p
-                            scaleX = scale
-                            scaleY = scale
-                        }
-                        .testTag("composer-pasted-text-chip-${chip.id}"),
-                ) {
-                    Surface(
-                        onClick = { onOpenPastedText?.invoke(chip) },
-                        modifier = Modifier
-                            .width(204.dp)
-                            .height(56.dp)
-                            .testTag("composer-pasted-text-card-${chip.id}"),
-                        shape = RoundedCornerShape(12.dp),
-                        color = colors.surfaceElevated,
-                        border = BorderStroke(1.dp, colors.cardBorder),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(RoundedCornerShape(9.dp))
-                                    .background(colors.inkReading.copy(alpha = 0.08f)),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Description,
-                                    contentDescription = null,
-                                    tint = colors.inkReading,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(1.dp),
-                            ) {
-                                Text(
-                                    text = chip.label,
-                                    fontSize = 14.5.sp,
-                                    lineHeight = 18.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = colors.inkReading,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = subtitleText,
-                                    fontSize = 12.5.sp,
-                                    lineHeight = 16.sp,
-                                    fontWeight = FontWeight.Normal,
-                                    color = colors.inkSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                    }
-
-                    Surface(
-                        onClick = { onRemoveChip(chip.id) },
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .offset(x = 5.dp, y = (-5).dp)
-                            .size(20.dp)
-                            .testTag("composer-pasted-text-remove-${chip.id}"),
-                        shape = CircleShape,
-                        color = Color.Black.copy(alpha = 0.76f),
-                        border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.25f)),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "Remove ${chip.label}",
-                                tint = Color.White,
-                                modifier = Modifier.size(12.dp),
-                            )
-                        }
-                    }
-                }
-            } else if (chip.kind == ComposerAttachmentChip.Kind.IMAGE_SCREENSHOT && !chip.inlinePayload.isNullOrBlank()) {
-                val bitmap = remember(chip.id, chip.inlinePayload) {
-                    runCatching {
-                        val bytes = Base64.decode(chip.inlinePayload, Base64.DEFAULT)
-                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-                        val maxSide = InlineMediaBudget.aspectAwareFillMaxPixelSide(
-                            sourceWidthPx = bounds.outWidth,
-                            sourceHeightPx = bounds.outHeight,
-                            targetWidthPx = 168,
-                            targetHeightPx = 168,
-                            maxCeilingPx = 640,
-                        )
-                        var sampleSize = 1
-                        val largest = max(bounds.outWidth, bounds.outHeight)
-                        if (largest > maxSide && maxSide > 0) {
-                            while (largest / (sampleSize * 2) >= maxSide) {
-                                sampleSize *= 2
-                            }
-                        }
-                        val thumbOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-                        (BitmapFactory.decodeByteArray(bytes, 0, bytes.size, thumbOpts)
-                            ?: BitmapFactory.decodeByteArray(bytes, 0, bytes.size))?.asImageBitmap()?.also { bmp ->
-                            dev.antigravity.android.core.ui.components.AntigravityAndroidImageCache.cacheThumbnailIdentity(
-                                bitmap = bmp,
-                                itemId = chip.id,
-                                rawUri = null,
-                            )
-                        }
-                    }.getOrNull()
-                }
-                val imageIdx = imageChips.indexOfFirst { it.id == chip.id }.coerceAtLeast(0)
-                Box(
-                    modifier = Modifier
-                        .padding(top = 4.dp, end = 4.dp)
-                        .testTag("composer-image-chip-${chip.id}"),
-                ) {
-                    Surface(
-                        onClick = { previewStartIndex = imageIdx },
-                        modifier = Modifier
-                            .size(56.dp)
-                            .testTag("composer-image-preview-${chip.id}"),
-                        shape = RoundedCornerShape(12.dp),
-                        color = colors.surfaceElevated,
-                        border = BorderStroke(1.dp, colors.cardBorder),
-                    ) {
-                        if (bitmap != null) {
-                            Image(
-                                bitmap = bitmap,
-                                contentDescription = "Preview ${chip.label}",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        } else {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Image,
-                                    contentDescription = chip.label,
-                                    tint = colors.accentPeriwinkle,
-                                    modifier = Modifier.size(22.dp),
-                                )
-                            }
-                        }
-                    }
-
-                    Surface(
-                        onClick = { onRemoveChip(chip.id) },
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .offset(x = 5.dp, y = (-5).dp)
-                            .size(20.dp)
-                            .testTag("composer-image-remove-${chip.id}"),
-                        shape = CircleShape,
-                        color = Color.Black.copy(alpha = 0.76f),
-                        border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.25f)),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "Remove ${chip.label}",
-                                tint = Color.White,
-                                modifier = Modifier.size(12.dp),
-                            )
-                        }
-                    }
-                }
+            }
+        } else {
+            val chipTag = if (chip.label.contains("ratelimit", ignoreCase = true)) {
+                "composer-chip-ratelimit"
             } else {
-                val chipTag = if (chip.label.contains("ratelimit", ignoreCase = true)) {
-                    "composer-chip-ratelimit"
-                } else {
-                    "composer-chip-${chip.id}"
-                }
-                val parsedCapsule = remember(chip.id, chip.kind, chip.label) {
-                    UserPromptCapsuleParser.fromComposerChip(chip)
-                }
-                PromptCapsuleChip(
-                    capsule = parsedCapsule,
-                    isBinaryAttachment = !chip.inlinePayload.isNullOrBlank(),
-                    onRemove = { onRemoveChip(chip.id) },
-                    removeContentDescription = "Remove ${chip.label}",
-                    modifier = Modifier.testTag(chipTag),
-                )
+                "composer-chip-${chip.id}"
             }
+            PromptCapsuleChip(
+                capsule = addition.capsule,
+                onRemove = { onRemoveChip(chip.id) },
+                modifier = Modifier.testTag(chipTag),
+            )
         }
+    }
+}
 
-        if (isImporting) {
-            Surface(
-                shape = RoundedCornerShape(100.dp),
-                color = colors.surfaceElevated,
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(12.dp),
-                        strokeWidth = 1.8.dp,
-                        color = colors.accentPeriwinkle,
-                    )
-                    Text(
-                        text = "Adding photo…",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.inkSecondary,
-                    )
-                }
-            }
-        }
+@Composable
+private fun ImportingPhotoChip() {
+    val style = LocalPocketIonStyle.current
+    Row(
+        modifier = Modifier
+            .heightIn(min = UeSpec.Button.CHIP.dp)
+            .background(style.glass.nestedChipFill, RoundedCornerShape(style.radii.chip))
+            .padding(horizontal = UeSpec.Chip.BEFORE.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(UeSpec.Chip.BETWEEN.dp),
+    ) {
+        CircularProgressIndicator(
+            modifier = Modifier.size(UeSpec.Chip.GLYPH.dp),
+            strokeWidth = 2.dp,
+            color = style.colors.inkSecondary,
+        )
+        Text(
+            text = tr("Adding photo…", "正在添加图片…"),
+            style = style.typography.labelLarge,
+            color = style.colors.inkReading,
+        )
     }
 }

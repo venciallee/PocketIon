@@ -73,7 +73,6 @@ import androidx.compose.material.icons.rounded.Difference
 import androidx.compose.material.icons.rounded.ForkLeft
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PriorityHigh
-import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.rounded.WifiOff
@@ -146,7 +145,6 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material.icons.rounded.Close
 import dev.antigravity.android.core.platform.AndroidPowerStateProvider
 import dev.antigravity.android.core.ui.components.AntigravityBackButton
 import dev.antigravity.android.core.ui.components.AntigravityFileIcon
@@ -223,7 +221,6 @@ import dev.antigravity.shared.model.RepoBranchesSnapshot
 import dev.antigravity.shared.model.RequestedInteraction
 import dev.antigravity.shared.model.RevertCodeActionType
 import dev.antigravity.shared.model.RevertPreviewResult
-import dev.antigravity.shared.model.PromptCapsuleKind
 import dev.antigravity.shared.model.SlashCommandExecutionKind
 import dev.antigravity.shared.model.StepInterval
 import dev.antigravity.shared.model.SlashCommandItem
@@ -5931,6 +5928,22 @@ fun CascadeChatScreen(
                                             }
                                         }
                                     },
+                                    onEditFailedSend = {
+                                        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                            try {
+                                                val edited = coordinator.editFailedSend(activeCascadeId)
+                                                if (edited?.isConversationGone == true) {
+                                                    onBack()
+                                                } else if (edited != null) {
+                                                    localDraftText = edited.text
+                                                }
+                                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                                throw e
+                                            } catch (_: Throwable) {
+                                                // The message stays where it is, with the same buttons.
+                                            }
+                                        }
+                                    },
                                     onDismissFailedSend = {
                                         scope.launch(start = CoroutineStart.UNDISPATCHED) {
                                             try {
@@ -7323,12 +7336,8 @@ private fun ChatComposerCard(
         isEditingQueuedMessage = isEditingQueuedMessage,
     )
 
-    val chatSlashVisual = remember(colors.slotIonBlue) {
-        SlashCommandHighlightVisualTransformation(
-            accentColor = colors.slotIonBlue,
-            chipBgColor = colors.slotIonBlue.copy(alpha = 0.14f),
-            highlightMentions = true,
-        )
+    val chatSlashVisual = remember(colors.slotIonBlueText) {
+        SlashCommandHighlightVisualTransformation(accentColor = colors.slotIonBlueText)
     }
 
     val hideKeyboard: () -> Unit = {
@@ -7425,66 +7434,17 @@ private fun ChatComposerCard(
             V3EditingQueuedMessageBar(onCancel = onCancelQueuedEdit)
         }
 
-        // Attached File / Folder / Media Chips Row (Board 057: 32dp r8 MIT-icon mono chips)
-        if (chips.isNotEmpty() && !isVoiceActive) {
+        if (!isVoiceActive) {
             ComposerAttachmentsStrip(
                 chips = chips,
                 onRemoveChip = onRemoveChip,
+                workflowCommand = workflowCommand,
+                onRemoveWorkflowCommand = onRemoveWorkflowCommand,
                 onOpenPastedText = onOpenPastedText,
-                modifier = Modifier.padding(horizontal = style.metrics.composerTextInset).padding(top = 10.dp),
-            )
-        }
-
-        // Active Workflow Command Chip (e.g. `/automation` or `/browser`)
-        val cleanWorkflow = workflowCommand?.trim().orEmpty()
-        if (cleanWorkflow.isNotEmpty() && !isVoiceActive) {
-            val workflowName = cleanWorkflow.removePrefix("/")
-            val workflowDisplay = "/$workflowName"
-            val slashPalette = resolvePromptCapsuleColors(PromptCapsuleKind.SLASH_COMMAND, colors)
-            Row(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = style.metrics.composerTextInset).padding(top = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Surface(
-                    onClick = onRemoveWorkflowCommand,
-                    shape = RoundedCornerShape(style.radii.chip),
-                    color = slashPalette.fill,
-                    border = BorderStroke(0.9.dp, slashPalette.border),
-                    modifier = Modifier
-                        .height(32.dp)
-                        .testTag("composer-workflow-chip"),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        Icon(
-                            imageVector = when (workflowName.lowercase()) {
-                                "automation" -> SolidGlyphs.Clock
-                                "browser" -> Icons.Rounded.Public
-                                else -> SolidGlyphs.Sparkle
-                            },
-                            contentDescription = null,
-                            tint = slashPalette.iconTint,
-                            modifier = Modifier.size(14.dp),
-                        )
-                        Text(
-                            text = workflowDisplay,
-                            style = style.typography.mono.copy(fontWeight = FontWeight.SemiBold),
-                            color = slashPalette.foreground,
-                        )
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = tr("Remove workflow", "移除工作流"),
-                            tint = slashPalette.foreground.copy(alpha = 0.78f),
-                            modifier = Modifier.size(14.dp),
-                        )
-                    }
-                }
-            }
+                    .padding(horizontal = style.metrics.composerTextInset)
+                    .padding(top = style.spacing.s14),
+            )
         }
 
         if (!voiceErrorMessage.isNullOrBlank()) {
@@ -7505,7 +7465,10 @@ private fun ChatComposerCard(
                 ComposerVoiceTranscript(voiceController, draftText)
             }
         } else {
-            PocketIonComposerTextLine(isExpanded = isComposerExpanded) {
+            PocketIonComposerTextLine(
+                isExpanded = isComposerExpanded,
+                isUnderChips = chips.isNotEmpty() || !workflowCommand.isNullOrBlank(),
+            ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()

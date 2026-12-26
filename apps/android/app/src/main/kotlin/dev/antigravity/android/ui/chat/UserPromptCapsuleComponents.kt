@@ -1,18 +1,16 @@
 package dev.antigravity.android.ui.chat
 
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
@@ -20,58 +18,60 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.AlternateEmail
-import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.Code
-import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.FormatQuote
 import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Link
-import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.antigravity.android.core.ui.components.AntigravityFileIcon
 import dev.antigravity.android.core.ui.components.AntigravityFileIconContainer
+import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
+import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.theme.AntigravityExtendedColors
 import dev.antigravity.android.core.ui.theme.LocalAntigravityColors
+import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.shared.model.ComposerAttachmentChip
 import dev.antigravity.shared.model.ParsedUserPrompt
 import dev.antigravity.shared.model.PromptCapsule
+import dev.antigravity.shared.model.PromptCapsuleGlyph
 import dev.antigravity.shared.model.PromptCapsuleKind
+import dev.antigravity.shared.model.UeSpec
+import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.model.UserPromptCapsuleParser
 import dev.antigravity.shared.model.UserPromptInlineSegment
 
@@ -85,339 +85,269 @@ internal val UserPromptBubbleShape: RoundedCornerShape = RoundedCornerShape(
     bottomEnd = 4.dp,
 )
 
-internal data class PromptCapsuleVisualColors(
-    val fill: Color,
-    val border: Color,
-    val foreground: Color,
-    val iconTint: Color,
-    val drawPillChrome: Boolean = true,
-)
-
-internal fun resolvePromptCapsuleColors(
-    kind: PromptCapsuleKind,
+/** The one colour of a chip, in its glyph. [ink] is the colour of the text it stands with. */
+internal fun promptCapsuleGlyphColor(
+    glyph: PromptCapsuleGlyph,
     colors: AntigravityExtendedColors,
-    isInlineUserTag: Boolean = false,
-): PromptCapsuleVisualColors {
-    return if (kind.isSlashStyle) {
-        PromptCapsuleVisualColors(
-            fill = colors.slotIonBlue.copy(alpha = if (colors.isDark) 0.16f else 0.11f),
-            border = colors.slotIonBlue.copy(alpha = if (colors.isDark) 0.34f else 0.25f),
-            foreground = colors.slotIonBlueText,
-            iconTint = colors.slotIonBlue,
-            drawPillChrome = true,
-        )
-    } else if (isInlineUserTag) {
-        val isNav = kind.isNavigable
-        PromptCapsuleVisualColors(
-            fill = Color.Transparent,
-            border = Color.Transparent,
-            foreground = if (isNav) colors.accentPeriwinkle else colors.inkReading,
-            iconTint = if (isNav) colors.accentPeriwinkle else colors.inkSecondary,
-            drawPillChrome = false,
-        )
-    } else {
-        val iconTint = if (kind.isNavigable) colors.accentPeriwinkle else colors.inkSecondary
-        PromptCapsuleVisualColors(
-            fill = if (colors.isDark) colors.tonalButtonBackground else colors.surfaceWell,
-            border = colors.cardBorder,
-            foreground = colors.inkReading,
-            iconTint = iconTint,
-            drawPillChrome = true,
-        )
+    ink: Color = colors.inkReading,
+): Color = when (glyph) {
+    PromptCapsuleGlyph.AUTOMATION -> colors.slotViolet
+    PromptCapsuleGlyph.SKILL, PromptCapsuleGlyph.PLUGIN -> colors.slotCyan
+    PromptCapsuleGlyph.BROWSER -> colors.slotEmerald
+    PromptCapsuleGlyph.COMMAND -> ink
+    PromptCapsuleGlyph.FILE, PromptCapsuleGlyph.OTHER -> colors.inkSecondary
+}
+
+private fun promptCapsuleIcon(capsule: PromptCapsule): ImageVector = when (capsule.glyph) {
+    PromptCapsuleGlyph.AUTOMATION -> SolidGlyphs.Clock
+    PromptCapsuleGlyph.SKILL -> SolidGlyphs.Sparkle
+    PromptCapsuleGlyph.PLUGIN -> SolidGlyphs.Puzzle
+    PromptCapsuleGlyph.BROWSER -> SolidGlyphs.Globe
+    PromptCapsuleGlyph.COMMAND -> LineGlyphs.Terminal
+    PromptCapsuleGlyph.FILE, PromptCapsuleGlyph.OTHER -> when (capsule.kind) {
+        PromptCapsuleKind.CONVERSATION -> Icons.Rounded.ChatBubbleOutline
+        PromptCapsuleKind.REPOSITORY -> Icons.Rounded.AccountTree
+        PromptCapsuleKind.CODE -> Icons.Rounded.Code
+        PromptCapsuleKind.QUOTE -> Icons.Rounded.FormatQuote
+        PromptCapsuleKind.RULE -> Icons.Rounded.Gavel
+        PromptCapsuleKind.MCP -> Icons.Rounded.Build
+        PromptCapsuleKind.TERMINAL, PromptCapsuleKind.CONSOLE -> LineGlyphs.Terminal
+        PromptCapsuleKind.GOOGLE_DRIVE -> Icons.Rounded.CloudQueue
+        PromptCapsuleKind.LINK -> Icons.Rounded.Link
+        PromptCapsuleKind.KNOWLEDGE -> Icons.AutoMirrored.Rounded.MenuBook
+        PromptCapsuleKind.ACTIVITY -> Icons.Rounded.History
+        PromptCapsuleKind.DYNAMIC_CONTEXT -> Icons.Rounded.Tune
+        else -> Icons.Rounded.AlternateEmail
     }
 }
 
-internal fun promptCapsuleIcon(kind: PromptCapsuleKind): ImageVector? = when (kind) {
-    PromptCapsuleKind.SLASH_COMMAND -> null
-    PromptCapsuleKind.SKILL -> SolidGlyphs.Sparkle
-    PromptCapsuleKind.CONVERSATION -> Icons.Rounded.ChatBubbleOutline
-    PromptCapsuleKind.FILE -> Icons.Rounded.Description
-    PromptCapsuleKind.FOLDER -> SolidGlyphs.Folder
-    PromptCapsuleKind.REPOSITORY -> Icons.Rounded.AccountTree
-    PromptCapsuleKind.CODE -> Icons.Rounded.Code
-    PromptCapsuleKind.QUOTE -> Icons.Rounded.FormatQuote
-    PromptCapsuleKind.RULE -> Icons.Rounded.Gavel
-    PromptCapsuleKind.PLUGIN -> SolidGlyphs.Puzzle
-    PromptCapsuleKind.MCP -> Icons.Rounded.Build
-    PromptCapsuleKind.TERMINAL -> Icons.Rounded.Terminal
-    PromptCapsuleKind.CONSOLE -> Icons.Rounded.Terminal
-    PromptCapsuleKind.BROWSER -> Icons.Rounded.Language
-    PromptCapsuleKind.GOOGLE_DRIVE -> Icons.Rounded.CloudQueue
-    PromptCapsuleKind.LINK -> Icons.Rounded.Link
-    PromptCapsuleKind.KNOWLEDGE -> Icons.AutoMirrored.Rounded.MenuBook
-    PromptCapsuleKind.ACTIVITY -> Icons.Rounded.History
-    PromptCapsuleKind.DYNAMIC_CONTEXT -> Icons.Rounded.Tune
-    PromptCapsuleKind.MENTION -> Icons.Rounded.AlternateEmail
+@Composable
+private fun PromptCapsuleGlyphIcon(capsule: PromptCapsule, size: Dp, ink: Color) {
+    if (capsule.glyph == PromptCapsuleGlyph.FILE) {
+        AntigravityFileIcon(
+            path = capsule.label,
+            modifier = Modifier.alpha(ink.alpha),
+            isDirectory = capsule.kind == PromptCapsuleKind.FOLDER,
+            size = size,
+            container = AntigravityFileIconContainer.BARE,
+        )
+        return
+    }
+    val tint = promptCapsuleGlyphColor(capsule.glyph, LocalAntigravityColors.current, ink)
+    Icon(
+        imageVector = promptCapsuleIcon(capsule),
+        contentDescription = null,
+        tint = tint.copy(alpha = tint.alpha * if (tint == ink) 1f else ink.alpha),
+        modifier = Modifier.size(size),
+    )
 }
 
 /**
- * Reusable capsule pill used for remaining (non-inline) bubble context chips and composer chips.
+ * What is added to a message: a quiet chip without a border, only its glyph has a colour. With [onRemove] it has a ✕,
+ * and nothing but the ✕ takes it away.
  */
 @Composable
 internal fun PromptCapsuleChip(
     capsule: PromptCapsule,
     modifier: Modifier = Modifier,
-    isBinaryAttachment: Boolean = false,
     onRemove: (() -> Unit)? = null,
-    removeContentDescription: String? = null,
 ) {
     val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val isComposerChip = onRemove != null
-    val palette = resolvePromptCapsuleColors(
-        kind = capsule.kind,
-        colors = colors,
-        isInlineUserTag = !isComposerChip && !isBinaryAttachment,
-    )
-    val isFileOrFolder = !isBinaryAttachment &&
-        (capsule.kind == PromptCapsuleKind.FILE || capsule.kind == PromptCapsuleKind.FOLDER)
-    val leadingIcon = if (isBinaryAttachment) Icons.Rounded.AttachFile else promptCapsuleIcon(capsule.kind)
-    val iconTint = if (isBinaryAttachment) colors.slotIonBlue else palette.iconTint
-    val isMonoLabel = isFileOrFolder || capsule.kind.isSlashStyle
-
-    // Board 057: Composer attachment chips are 32dp r8 tonal chips with MIT file icon + 13sp mono + 16dp ×
-    val chipShape = if (isComposerChip) RoundedCornerShape(style.radii.chip) else CircleShape
-    val chipBorder = if (!palette.drawPillChrome || (isComposerChip && !capsule.kind.isSlashStyle)) {
-        null
-    } else {
-        BorderStroke(0.9.dp, palette.border)
-    }
-
-    Surface(
-        shape = chipShape,
-        color = palette.fill,
-        border = chipBorder,
-        modifier = if (isComposerChip) modifier.height(32.dp) else modifier,
-    ) {
-        Row(
-            modifier = Modifier.padding(
-                start = if (isFileOrFolder || leadingIcon != null) 8.dp else 10.dp,
-                end = if (isComposerChip) 8.dp else 10.dp,
-                top = if (isComposerChip) 0.dp else 4.dp,
-                bottom = if (isComposerChip) 0.dp else 4.dp,
+    val spokenName = capsule.spokenName(LocalAppLanguage.current)
+    // Not clipped, so that the ✕ can be touched outside the chip as well.
+    Row(
+        modifier = modifier
+            .heightIn(min = UeSpec.Button.CHIP.dp)
+            .background(style.glass.nestedChipFill, RoundedCornerShape(style.radii.chip))
+            .padding(
+                start = UeSpec.Chip.BEFORE.dp,
+                end = (if (onRemove == null) UeSpec.Chip.BEFORE else UeSpec.Chip.BETWEEN).dp,
             ),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(if (isComposerChip) 6.dp else 5.dp),
-        ) {
-            if (isFileOrFolder) {
-                AntigravityFileIcon(
-                    path = capsule.label,
-                    isDirectory = capsule.kind == PromptCapsuleKind.FOLDER,
-                    size = if (isComposerChip) 14.dp else 13.dp,
-                    container = AntigravityFileIconContainer.BARE,
-                )
-            } else if (leadingIcon != null) {
-                Icon(
-                    imageVector = leadingIcon,
-                    contentDescription = null,
-                    tint = iconTint,
-                    modifier = Modifier.size(if (isComposerChip) 14.dp else 12.5.dp),
-                )
-            }
-            Text(
-                text = capsule.label,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontFamily = if (isMonoLabel) FontFamily.Monospace else FontFamily.Default,
-                    fontSize = if (isComposerChip) 13.sp else 12.sp,
-                    fontWeight = if (capsule.kind.isSlashStyle) FontWeight.SemiBold else FontWeight.Medium,
-                ),
-                color = palette.foreground,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(UeSpec.Chip.BETWEEN.dp),
+    ) {
+        PromptCapsuleGlyphIcon(capsule, size = UeSpec.Chip.GLYPH.dp, ink = style.colors.inkReading)
+        Text(
+            text = capsule.label,
+            style = style.typography.labelLarge,
+            color = style.colors.inkReading,
+            maxLines = 1,
+            overflow = TextOverflow.MiddleEllipsis,
+            modifier = Modifier
+                .weight(1f, fill = false)
+                .semantics { contentDescription = spokenName },
+        )
+        if (onRemove != null) RemoveChipButton(capsule.label, onRemove)
+    }
+}
+
+@Composable
+private fun RemoveChipButton(name: String, onRemove: () -> Unit) {
+    val removeLabel = UeWords.removeWhat(name, LocalAppLanguage.current)
+    Box(
+        modifier = Modifier
+            .size(UeSpec.Chip.REMOVE_ROOM.dp)
+            .clickable(
+                interactionSource = null,
+                indication = ripple(bounded = false),
+                role = Role.Button,
+                onClick = onRemove,
             )
-            if (onRemove != null) {
-                Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = removeContentDescription ?: "Remove ${capsule.label}",
-                    tint = if (capsule.kind.isSlashStyle) {
-                        palette.foreground.copy(alpha = 0.78f)
-                    } else {
-                        colors.inkSecondary
-                    },
-                    modifier = Modifier
-                        .size(16.dp)
-                        .clip(CircleShape)
-                        .clickable(onClick = onRemove),
-                )
+            .semantics { contentDescription = removeLabel },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = LineGlyphs.Close,
+            contentDescription = null,
+            tint = LocalAntigravityColors.current.inkMuted,
+            modifier = Modifier.size(UeSpec.Chip.REMOVE.dp),
+        )
+    }
+}
+
+/**
+ * Shows [items] and lets them come and go: a fade that also grows a little, only the fade with Reduce Motion. What is
+ * there from the start just stands there. Once the last one has gone only [whenEmpty] is left.
+ */
+@Composable
+internal fun <T> ComingAndGoing(
+    items: List<T>,
+    keyOf: (T) -> String,
+    container: @Composable (content: @Composable () -> Unit) -> Unit,
+    whenEmpty: @Composable () -> Unit = {},
+    item: @Composable (T) -> Unit,
+) {
+    val style = LocalPocketIonStyle.current
+    val onScreen = remember { ItemsOnScreen<T>() }.also { it.update(items, keyOf) }.items
+    if (onScreen.isEmpty()) {
+        whenEmpty()
+        return
+    }
+    container {
+        onScreen.forEach { shown ->
+            key(shown.key) {
+                AnimatedVisibility(
+                    visibleState = shown.visibility,
+                    enter = AntigravityMotion.Sheet.popoverEnter(style.profile, style.reducedMotion),
+                    exit = AntigravityMotion.Sheet.popoverExit(style.reducedMotion),
+                    label = "added-chip",
+                ) {
+                    item(shown.item)
+                }
             }
         }
     }
 }
 
+private class ItemOnScreen<T>(val item: T, val key: String, val visibility: MutableTransitionState<Boolean>)
+
+/** Keeps an item that was taken away until it has faded out. */
+private class ItemsOnScreen<T> {
+    private var isFirst = true
+    var items: List<ItemOnScreen<T>> = emptyList()
+        private set
+
+    fun update(wanted: List<T>, key: (T) -> String) {
+        val before = items.associateBy { it.key }
+        val wantedKeys = wanted.map(key)
+        val next = wanted.zip(wantedKeys) { item, itemKey ->
+            ItemOnScreen(item, itemKey, before[itemKey]?.visibility ?: MutableTransitionState(isFirst))
+        }.toMutableList()
+        items.forEachIndexed { place, leaving ->
+            if (leaving.key !in wantedKeys && leaving.visibility.currentState) {
+                next.add(place.coerceAtMost(next.size), leaving)
+            }
+        }
+        items = next
+        items.forEach { it.visibility.targetState = it.key in wantedKeys }
+        isFirst = false
+    }
+}
+
+private fun glyphId(index: Int): String = "prompt-capsule-$index"
+
+/** Keeps a glyph and its name on the same line. */
+private const val WORD_JOINER = "\u2060"
+
 /**
- * Renders a user prompt containing inline `/` slash command and `@` mention capsules natively
- * inside wrapping multi-line Compose [Text] via [InlineTextContent] with exact measured pill widths.
+ * A sent message. What was added to it is part of the sentence: its glyph and its name in medium, no box, so a line with
+ * a command is as high as the others.
  */
 @Composable
 internal fun UserPromptInlineText(
     parsed: ParsedUserPrompt,
     modifier: Modifier = Modifier,
     textColor: Color = Color.Unspecified,
+    spokenText: String = parsed.accessibilityText,
 ) {
-    val colors = LocalAntigravityColors.current
-    val resolvedTextColor = if (textColor == Color.Unspecified) colors.inkReading else textColor
-    val density = LocalDensity.current
-    val textMeasurer = rememberTextMeasurer()
-
-    val bodyStyle = MaterialTheme.typography.bodyLarge.copy(
-        fontSize = 16.sp,
-        lineHeight = 24.sp,
-        lineHeightStyle = ChatWholeLines,
-    )
-    val slashTextStyle = MaterialTheme.typography.labelMedium.copy(
-        fontSize = 12.5.sp,
-        fontWeight = FontWeight.SemiBold,
-        lineHeight = 16.sp,
-    )
-    val mentionTextStyle = MaterialTheme.typography.bodyMedium.copy(
-        fontSize = 15.sp,
-        fontWeight = FontWeight.Medium,
-        lineHeight = 20.sp,
-    )
-
-    val (annotated, inlineContent) = remember(parsed, colors.isDark, density.density, density.fontScale) {
-        val contentMap = LinkedHashMap<String, InlineTextContent>()
-        val built = buildAnnotatedString {
-            var capsuleIndex = 0
-            for (seg in parsed.segments) {
-                when (seg) {
-                    is UserPromptInlineSegment.Text -> append(seg.value)
+    val style = LocalPocketIonStyle.current
+    val ink = if (textColor == Color.Unspecified) style.colors.inkReading else textColor
+    val capsules = remember(parsed) {
+        parsed.segments.filterIsInstance<UserPromptInlineSegment.Capsule>().map { it.capsule }
+    }
+    val annotated = remember(parsed) {
+        buildAnnotatedString {
+            var index = 0
+            for (segment in parsed.segments) {
+                when (segment) {
+                    is UserPromptInlineSegment.Text -> append(segment.value)
                     is UserPromptInlineSegment.Capsule -> {
-                        val capsule = seg.capsule
-                        val id = "prompt-capsule-$capsuleIndex"
-                        capsuleIndex += 1
-                        val altText = if (capsule.kind == PromptCapsuleKind.SLASH_COMMAND) {
-                            capsule.label
-                        } else {
-                            "@${capsule.label}"
-                        }
-                        appendInlineContent(id = id, alternateText = altText)
-
-                        val drawChrome = capsule.kind.isSlashStyle
-                        val icon = promptCapsuleIcon(capsule.kind)
-                        val pillStyle: TextStyle = if (drawChrome) slashTextStyle else mentionTextStyle
-                        val measured = textMeasurer.measure(
-                            text = capsule.label,
-                            style = pillStyle,
-                            maxLines = 1,
-                        )
-                        val maxPillWidthPx = with(density) { 248.dp.toPx() }
-                        val outerHorizontalPx = with(density) { (if (drawChrome) 4.dp else 2.dp).toPx() }
-                        val outerVerticalPx = with(density) { (if (drawChrome) 3.dp else 1.dp).toPx() }
-                        val iconExtraPx = with(density) {
-                            if (icon != null) (if (drawChrome) (12.dp + 4.dp) else (13.5.dp + 3.5.dp)).toPx() else 0f
-                        }
-                        val horizontalPaddingPx = with(density) {
-                            if (drawChrome) {
-                                (if (icon != null) 7.dp else 8.5.dp).toPx() + 8.5.dp.toPx()
-                            } else {
-                                3.dp.toPx()
-                            }
-                        }
-                        val rawWidthPx = measured.size.width + iconExtraPx + horizontalPaddingPx + outerHorizontalPx + with(density) { 3.dp.toPx() }
-                        val clampedWidthPx = rawWidthPx.coerceAtMost(maxPillWidthPx)
-                        val pillHeightPx = if (drawChrome) {
-                            maxOf(
-                                measured.size.height + with(density) { 5.5.dp.toPx() },
-                                with(density) { 21.5.dp.toPx() },
-                            ) + outerVerticalPx
-                        } else {
-                            maxOf(
-                                measured.size.height + with(density) { 2.dp.toPx() },
-                                with(density) { 20.dp.toPx() },
-                            ) + outerVerticalPx
-                        }
-
-                        val widthSp = with(density) { clampedWidthPx.toSp() }
-                        val heightSp = with(density) { pillHeightPx.toSp() }
-
-                        contentMap[id] = InlineTextContent(
-                            placeholder = Placeholder(
-                                width = widthSp,
-                                height = heightSp,
-                                placeholderVerticalAlign = PlaceholderVerticalAlign.TextCenter,
-                            ),
-                        ) {
-                            val liveColors = LocalAntigravityColors.current
-                            val palette = resolvePromptCapsuleColors(
-                                kind = capsule.kind,
-                                colors = liveColors,
-                                isInlineUserTag = true,
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(
-                                        horizontal = if (palette.drawPillChrome) 2.dp else 1.dp,
-                                        vertical = if (palette.drawPillChrome) 1.5.dp else 0.5.dp,
-                                    ),
-                            ) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = palette.fill,
-                                    border = if (palette.drawPillChrome) BorderStroke(0.85.dp, palette.border) else null,
-                                    modifier = Modifier.fillMaxSize(),
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .padding(
-                                                start = if (palette.drawPillChrome) (if (icon != null) 6.5.dp else 8.dp) else 1.dp,
-                                                end = if (palette.drawPillChrome) 8.dp else 2.dp,
-                                            ),
-                                        contentAlignment = Alignment.CenterStart,
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(if (palette.drawPillChrome) 4.dp else 3.5.dp),
-                                        ) {
-                                            if (icon != null) {
-                                                Icon(
-                                                    imageVector = icon,
-                                                    contentDescription = null,
-                                                    tint = palette.iconTint,
-                                                    modifier = Modifier.size(if (palette.drawPillChrome) 12.dp else 13.5.dp),
-                                                )
-                                            }
-                                            Text(
-                                                text = capsule.label,
-                                                style = pillStyle,
-                                                color = palette.foreground,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        appendInlineContent(id = glyphId(index))
+                        append(WORD_JOINER)
+                        withStyle(SpanStyle(fontWeight = FontWeight.Medium)) { append(segment.capsule.label) }
+                        index += 1
                     }
                 }
             }
         }
-        built to contentMap
     }
-
+    val glyphPlace = Placeholder(
+        width = (UeSpec.Chip.IN_MESSAGE + UeSpec.Chip.IN_MESSAGE_GAP).sp,
+        height = UeSpec.Chip.IN_MESSAGE.sp,
+        placeholderVerticalAlign = PlaceholderVerticalAlign.TextCenter,
+    )
+    val glyphSize = with(LocalDensity.current) { UeSpec.Chip.IN_MESSAGE.sp.toDp() }
     Text(
         text = annotated,
-        inlineContent = inlineContent,
-        style = bodyStyle,
-        color = resolvedTextColor,
-        modifier = modifier.semantics {
-            contentDescription = parsed.accessibilityText
+        inlineContent = capsules.withIndex().associate { (index, capsule) ->
+            glyphId(index) to InlineTextContent(glyphPlace) { PromptCapsuleGlyphIcon(capsule, glyphSize, ink) }
         },
+        style = style.typography.bodyLarge.copy(lineHeightStyle = ChatWholeLines),
+        color = ink,
+        modifier = modifier.semantics { contentDescription = spokenText },
     )
 }
 
-private fun ComposerAttachmentChip.isBinaryAttachmentKind(): Boolean =
-    kind == ComposerAttachmentChip.Kind.IMAGE_SCREENSHOT ||
-        kind == ComposerAttachmentChip.Kind.PDF_DOCUMENT ||
-        kind == ComposerAttachmentChip.Kind.AUDIO_CLIP ||
-        kind == ComposerAttachmentChip.Kind.VIDEO_CLIP
+/** What was added to a message without being in its text: on lines of its own under it, written the same way. */
+@Composable
+internal fun PromptCapsuleWords(
+    capsules: List<PromptCapsule>,
+    modifier: Modifier = Modifier,
+    textColor: Color = Color.Unspecified,
+) {
+    val language = LocalAppLanguage.current
+    val parsed = remember(capsules) {
+        ParsedUserPrompt(
+            segments = capsules.flatMapIndexed { index, capsule ->
+                val gap = if (index == 0) emptyList() else listOf(UserPromptInlineSegment.Text(WORDS_GAP))
+                gap + UserPromptInlineSegment.Capsule(capsule)
+            },
+            remainingChips = emptyList(),
+        )
+    }
+    UserPromptInlineText(
+        parsed = parsed,
+        modifier = modifier,
+        textColor = textColor,
+        spokenText = capsules.joinToString("\n") { it.spokenName(language) },
+    )
+}
+
+private const val WORDS_GAP = "   "
 
 /**
- * Renders user prompt text (with inline `/` slash and `@` mention capsules when present) plus any
- * attached [ComposerAttachmentChip] pills inside a user message bubble (sent or inline queued).
+ * Renders user prompt text (with inline `/` slash and `@` mention capsules when present) plus the names of any
+ * attached [ComposerAttachmentChip] inside a user message bubble (sent or inline queued).
  */
 @Composable
 internal fun UserPromptBubbleTextContent(
@@ -464,108 +394,23 @@ internal fun UserPromptBubbleTextContent(
         }
 
         if (attachments.isNotEmpty()) {
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                attachments.forEach { chip ->
-                    val capsule = remember(chip.id, chip.kind, chip.label) {
-                        UserPromptCapsuleParser.fromComposerChip(chip)
-                    }
-                    PromptCapsuleChip(
-                        capsule = capsule,
-                        isBinaryAttachment = chip.isBinaryAttachmentKind(),
-                    )
-                }
-            }
+            PromptCapsuleWords(
+                capsules = remember(attachments) { attachments.map(UserPromptCapsuleParser::fromComposerChip) },
+                textColor = resolvedTextColor,
+            )
         }
     }
 }
 
-/**
- * Lightweight 1:1 [VisualTransformation] that accent-styles leading `/command` tokens (Board 059)
- * and inline `@mention` tokens (Board 058) in the composer `BasicTextField` without modifying
- * character indices or interfering with CJK IME input.
- */
-internal class SlashCommandHighlightVisualTransformation(
-    private val accentColor: Color,
-    private val chipBgColor: Color,
-    private val highlightMentions: Boolean = true,
-) : VisualTransformation {
-    override fun filter(text: androidx.compose.ui.text.AnnotatedString): TransformedText {
-        val raw = text.text
-        val slashRanges = UserPromptCapsuleParser.leadingSlashCommandRanges(raw)
-        val bareLeadingSlash = slashRanges.isEmpty() && raw.startsWith("/")
-        val mentionRanges = if (highlightMentions && raw.contains('@')) {
-            findInlineMentionRanges(raw)
-        } else {
-            emptyList()
-        }
-        if (slashRanges.isEmpty() && !bareLeadingSlash && mentionRanges.isEmpty()) {
-            return TransformedText(text, OffsetMapping.Identity)
-        }
+/** The `/command` and the `@name` that are being typed are blue. The text itself stays as it is. */
+internal data class SlashCommandHighlightVisualTransformation(private val accentColor: Color) : VisualTransformation {
+    override fun filter(text: AnnotatedString): TransformedText {
+        val ranges = UserPromptCapsuleParser.typedTokenRanges(text.text)
+        if (ranges.isEmpty()) return TransformedText(text, OffsetMapping.Identity)
         val styled = buildAnnotatedString {
-            append(raw)
-            if (bareLeadingSlash) {
-                addStyle(
-                    style = SpanStyle(
-                        color = accentColor,
-                        fontWeight = FontWeight.SemiBold,
-                    ),
-                    start = 0,
-                    end = 1,
-                )
-            }
-            for (range in slashRanges) {
-                addStyle(
-                    style = SpanStyle(
-                        color = accentColor,
-                        fontWeight = FontWeight.SemiBold,
-                        background = chipBgColor,
-                    ),
-                    start = range.first,
-                    end = range.last + 1,
-                )
-            }
-            for (range in mentionRanges) {
-                addStyle(
-                    style = SpanStyle(
-                        color = accentColor,
-                        fontWeight = FontWeight.Medium,
-                        background = accentColor.copy(alpha = 0.14f),
-                    ),
-                    start = range.first,
-                    end = range.last + 1,
-                )
-            }
+            append(text.text)
+            ranges.forEach { addStyle(SpanStyle(color = accentColor), start = it.first, end = it.last + 1) }
         }
         return TransformedText(styled, OffsetMapping.Identity)
-    }
-
-    override fun equals(other: Any?): Boolean {
-        if (this === other) return true
-        if (other !is SlashCommandHighlightVisualTransformation) return false
-        return accentColor == other.accentColor &&
-            chipBgColor == other.chipBgColor &&
-            highlightMentions == other.highlightMentions
-    }
-
-    override fun hashCode(): Int {
-        var result = accentColor.hashCode()
-        result = 31 * result + chipBgColor.hashCode()
-        result = 31 * result + highlightMentions.hashCode()
-        return result
-    }
-
-    companion object {
-        private val INLINE_MENTION_REGEX = Regex("(?<=^|\\s)@[A-Za-z0-9_./:-]*")
-
-        private fun findInlineMentionRanges(raw: String): List<IntRange> {
-            val matches = ArrayList<IntRange>()
-            for (match in INLINE_MENTION_REGEX.findAll(raw)) {
-                matches.add(match.range)
-            }
-            return matches
-        }
     }
 }

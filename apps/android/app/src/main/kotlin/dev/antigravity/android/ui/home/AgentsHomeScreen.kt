@@ -206,11 +206,8 @@ import dev.antigravity.android.core.ui.theme.antigravityColors
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.ui.chat.ComposerAttachmentsStrip
 import dev.antigravity.android.ui.chat.SlashCommandHighlightVisualTransformation
-import dev.antigravity.android.ui.chat.resolvePromptCapsuleColors
 import dev.antigravity.shared.model.ComposerAttachmentChip
-import dev.antigravity.shared.model.PromptCapsuleKind
 import dev.antigravity.shared.model.RemoteConnectionChannel
-import androidx.compose.material.icons.rounded.Public
 import dev.antigravity.android.ui.chat.AddContextSheetScreen
 import dev.antigravity.android.ui.chat.MentionAutocompletePopup
 import dev.antigravity.android.ui.chat.SlashCommandAutocompletePopup
@@ -2493,12 +2490,8 @@ fun AgentsHomeScreen(
                             "Ask anything, @ files, / actions",
                             "输入任何问题，@ 引用文件，/ 快捷操作",
                         )
-                        val homeInputSlashPalette = resolvePromptCapsuleColors(PromptCapsuleKind.SLASH_COMMAND, colors)
-                        val homeSlashVisual = remember(homeInputSlashPalette) {
-                            SlashCommandHighlightVisualTransformation(
-                                accentColor = homeInputSlashPalette.foreground,
-                                chipBgColor = homeInputSlashPalette.fill,
-                            )
+                        val homeSlashVisual = remember(colors.slotIonBlueText) {
+                            SlashCommandHighlightVisualTransformation(accentColor = colors.slotIonBlueText)
                         }
                         val triggerHomeAddContext: () -> Unit = {
                             keyboardController?.hide()
@@ -2593,65 +2586,17 @@ fun AgentsHomeScreen(
                                 )
                             },
                         ) {
-                            if (workspaceState.attachedComposerChips.isNotEmpty() && !isHomeVoiceActive) {
+                            if (!isHomeVoiceActive) {
                                 ComposerAttachmentsStrip(
                                     chips = workspaceState.attachedComposerChips,
                                     onRemoveChip = { coordinator.workspaceStore.removeComposerChip(it) },
+                                    workflowCommand = composerWorkflowCommand,
+                                    onRemoveWorkflowCommand = { coordinator.chatStore.setComposerWorkflowCommand(null) },
                                     onOpenPastedText = { activeHomePastedTextChip = it },
-                                    modifier = Modifier.padding(horizontal = style.metrics.composerTextInset).padding(top = 10.dp),
-                                )
-                            }
-
-                            val cleanHomeWorkflow = composerWorkflowCommand?.trim().orEmpty()
-                            if (cleanHomeWorkflow.isNotEmpty() && !isHomeVoiceActive) {
-                                val workflowName = cleanHomeWorkflow.removePrefix("/")
-                                val workflowDisplay = "/$workflowName"
-                                val homeSlashPalette = resolvePromptCapsuleColors(PromptCapsuleKind.SLASH_COMMAND, colors)
-                                Row(
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = style.metrics.composerTextInset).padding(top = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Surface(
-                                        onClick = { coordinator.chatStore.setComposerWorkflowCommand(null) },
-                                        shape = CircleShape,
-                                        color = homeSlashPalette.fill,
-                                        border = BorderStroke(0.9.dp, homeSlashPalette.border),
-                                        modifier = Modifier.testTag("composer-workflow-chip"),
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                        ) {
-                                            Icon(
-                                                imageVector = when (workflowName.lowercase()) {
-                                                    "automation" -> SolidGlyphs.Clock
-                                                    "browser" -> Icons.Rounded.Public
-                                                    else -> SolidGlyphs.Sparkle
-                                                },
-                                                contentDescription = null,
-                                                tint = homeSlashPalette.iconTint,
-                                                modifier = Modifier.size(13.dp),
-                                            )
-                                            Text(
-                                                text = workflowDisplay,
-                                                style = MaterialTheme.typography.labelMedium.copy(
-                                                    fontSize = 13.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                ),
-                                                color = homeSlashPalette.foreground,
-                                            )
-                                            Icon(
-                                                imageVector = Icons.Rounded.Close,
-                                                contentDescription = tr("Remove workflow", "移除工作流"),
-                                                tint = homeSlashPalette.foreground.copy(alpha = 0.75f),
-                                                modifier = Modifier.size(12.dp),
-                                            )
-                                        }
-                                    }
-                                }
+                                        .padding(horizontal = style.metrics.composerTextInset)
+                                        .padding(top = style.spacing.s14),
+                                )
                             }
 
                             voiceController.errorMessage?.let { voiceErr ->
@@ -2672,7 +2617,11 @@ fun AgentsHomeScreen(
                                     ComposerVoiceTranscript(voiceController, draftText)
                                 }
                             } else {
-                                PocketIonComposerTextLine(isExpanded = isHomeComposerExpanded) {
+                                PocketIonComposerTextLine(
+                                    isExpanded = isHomeComposerExpanded,
+                                    isUnderChips = workspaceState.attachedComposerChips.isNotEmpty() ||
+                                        !composerWorkflowCommand.isNullOrBlank(),
+                                ) {
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth()

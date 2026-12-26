@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
+import dev.antigravity.shared.model.UeSpec
 
 /** What the one button of the composer does right now. */
 enum class PocketIonComposerActionMode { MIC, SEND, STOP, CONFIRM_EDIT, STOP_VOICE, FINISHING_VOICE }
@@ -130,23 +131,25 @@ fun PocketIonComposerChrome(
     }
 }
 
-/** The text: between the two buttons with one line, 16 from the sides above them with two. */
+/** The text: between the two buttons with one line, 16 from the sides above them with two, 8 under the chips. */
 @Composable
 fun PocketIonComposerTextLine(
     isExpanded: Boolean,
     modifier: Modifier = Modifier,
+    isUnderChips: Boolean = false,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val style = LocalPocketIonStyle.current
     val metrics = style.metrics
     val besideButton = metrics.composerInset + metrics.composerButton + metrics.composerGap
+    val top = if (isUnderChips) UeSpec.Distance.INLINE.dp else style.spacing.s14
     Box(
         modifier = modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = if (isExpanded) 0.dp else metrics.composerHeight)
             .padding(horizontal = if (isExpanded) metrics.composerTextInset else besideButton)
             .padding(
-                top = if (isExpanded) style.spacing.s14 else 0.dp,
+                top = if (isExpanded) top else 0.dp,
                 bottom = if (isExpanded) style.spacing.s4 else 0.dp,
             ),
         contentAlignment = if (isExpanded) Alignment.TopStart else Alignment.CenterStart,
