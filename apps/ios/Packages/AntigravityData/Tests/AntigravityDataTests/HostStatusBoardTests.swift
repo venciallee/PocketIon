@@ -337,6 +337,27 @@ final class HostStatusBoardTests: XCTestCase {
         XCTAssertEqual(store.shownHostStatus(for: scopeA), HostStatusShown(.offline, .noNetwork))
     }
 
+    /// The words, the pill and Send are about the same computer: they never contradict each other.
+    func testAPageThatWasNotSentSaysOfflineOnlyWhileSendIsOff() {
+        func page(_ shown: HostStatusShown, blocked: Bool, tooShort: Bool = false, internet: Bool = true) -> HostStatusShown {
+            shown.forUnsentPage(isSendBlocked: blocked, isTooShortToShow: tooShort, hasInternet: internet)
+        }
+        let online = HostStatusShown(.online)
+        let trying = HostStatusShown(.trying, .reconnecting)
+        let signedOut = HostStatusShown(.offline, .signIn)
+        let offline = HostStatusShown(.offline)
+        let noNetwork = HostStatusShown(.offline, .noNetwork)
+
+        XCTAssertEqual(page(online, blocked: false), online)
+        XCTAssertEqual(page(trying, blocked: false), trying)
+        XCTAssertEqual(page(noNetwork, blocked: false), online, "it is back, and still shown as gone")
+        XCTAssertEqual(page(online, blocked: true, tooShort: true, internet: false), online, "over in a moment")
+        XCTAssertEqual(page(online, blocked: true), offline)
+        XCTAssertEqual(page(trying, blocked: true), offline)
+        XCTAssertEqual(page(signedOut, blocked: true), signedOut)
+        XCTAssertEqual(page(signedOut, blocked: true, internet: false), noNetwork)
+    }
+
     func testTheSameFactAgainAsksNothing() {
         let clock = ManualClock()
         let presenter = clock.presenter()

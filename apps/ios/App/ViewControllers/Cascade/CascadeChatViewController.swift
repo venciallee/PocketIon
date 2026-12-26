@@ -218,15 +218,35 @@ public struct CascadeChatViewController: View {
         store.isOpenConversationHostOnline
     }
 
-    private var isPendingDraftSendBlocked: Bool {
-        guard activePendingDraft != nil else { return false }
+    /// The page as long as nothing was sent from it: the draft, or a new conversation that only this phone knows.
+    private var unsentPage: PendingDraftConversation? {
+        store.openUnsentConversation
+    }
+
+    private var isUnsentPageSendBlocked: Bool {
+        guard unsentPage != nil else { return false }
         guard store.hasPairedBackend || store.isLiveBackendConnected else { return false }
         return !store.isDeviceNetworkReachable || !isActiveSessionHostOnline
     }
 
+    /// What the unsent page says of its computer, in the middle and in the pill.
+    private var unsentPageHostStatus: HostStatusShown {
+        let id = unsentPage?.originInstanceUuid ?? store.activeHost.instanceId
+        let scope: AgentsHostFilterScope = isActiveSessionCloud ? .antigravityCloud : .localHost(id: id, name: unsentPageHostName)
+        return store.shownHostStatus(for: scope).forUnsentPage(
+            isSendBlocked: isUnsentPageSendBlocked,
+            isTooShortToShow: store.isHostLossTooShortToShow(for: scope),
+            hasInternet: store.isDeviceNetworkReachable
+        )
+    }
+
+    private var unsentPageHostName: String {
+        isActiveSessionCloud ? PocketIonWords.cloud(lang) : activeHostDisplayName
+    }
+
     /// The middle goes with the first message. Under Reduce Motion it fades out.
     private var newPageLeaves: AnyTransition {
-        guard reduceMotion, activePendingDraft != nil || store.isBrandNewEmptyCascade(store.activeCascadeId) else {
+        guard reduceMotion, unsentPage != nil || store.isBrandNewEmptyCascade(store.activeCascadeId) else {
             return .identity
         }
         return .asymmetric(
@@ -1389,7 +1409,7 @@ public struct CascadeChatViewController: View {
         )
         let queuedInlineSlots = isStaticESDDFixtureView ? [] : mappedQueuedInlineSlots()
         let showsOfflineLine = (isHeaderOffline || (reconnectingReadSince != nil && reconnectingReadSince == activeReadTimeout && store.activeFailedSend == nil))
-            && activePendingDraft == nil && !isStaticESDDFixtureView
+            && unsentPage == nil && !isStaticESDDFixtureView
         let endsWithMessages = subagentWaitings.isEmpty
             && trailingLiveEntry == nil
             && queuedInlineSlots.isEmpty
@@ -2678,7 +2698,7 @@ public struct CascadeChatViewController: View {
             store: store,
             draftState: draftState,
             isActiveSessionCloud: isActiveSessionCloud,
-            isNewConversation: activePendingDraft != nil,
+            isNewConversation: unsentPage != nil,
             workspaceUri: activeChatMentionWorkspaceUri,
             instanceUuidOverride: activeChatMentionInstanceUuidOverride,
             hostDisplayName: activeHostDisplayName,
@@ -3323,18 +3343,18 @@ public struct CascadeChatViewController: View {
                                 draftState: draftState,
                                 isActiveSessionCloud: isActiveSessionCloud,
                                 isHostOffline: isHeaderOffline,
-                                isSendBlocked: isPendingDraftSendBlocked,
+                                isSendBlocked: isUnsentPageSendBlocked,
                                 isWaitingForApproval: bottomDockedApproval != nil,
                                 isWaitingForQuestion: bottomDockedQuestionStep != nil,
                                 persistsDraftToStore: !isStaticESDDFixtureView
                             ) {
-                                if let draft = activePendingDraft {
+                                if let draft = unsentPage {
                                     CascadeDraftTargetSelectorBarView(
                                         store: store,
                                         draft: draft,
                                         activeProjectWorkspaceName: activeProjectWorkspace?.name,
-                                        activeHostDisplayName: activeHostDisplayName,
-                                        isPendingDraftSendBlocked: isPendingDraftSendBlocked
+                                        hostName: unsentPageHostName,
+                                        hostStatus: unsentPageHostStatus
                                     )
                                     .padding(.horizontal, PocketIonSpacing.pageMargin)
                                     .padding(.vertical, PocketIonSpec.NewPage.pills)
@@ -3348,7 +3368,7 @@ public struct CascadeChatViewController: View {
                         store: store,
                         draftState: draftState,
                         isActiveSessionCloud: isActiveSessionCloud,
-                        isNewConversation: activePendingDraft != nil,
+                        isNewConversation: unsentPage != nil,
                         workspaceUri: activeChatMentionWorkspaceUri,
                         instanceUuidOverride: activeChatMentionInstanceUuidOverride,
                         hostDisplayName: activeHostDisplayName,
@@ -3566,7 +3586,7 @@ public struct CascadeChatViewController: View {
         if !store.isCascadeStreaming && isActiveSessionHostOnline {
             store.flushNextQueuedMessageIfIdle()
         }
-        if activePendingDraft != nil,
+        if unsentPage != nil,
            !store.isVerificationMode,
            store.hasPairedBackend,
            store.isDeviceNetworkReachable,
@@ -3861,13 +3881,14 @@ public struct CascadeChatViewController: View {
     /// `middleHeight` is the room between the bar and the composer. What is taller scrolls.
     @ViewBuilder
     private func emptyOrLoadingSessionCard(isFloatingPillActive: Bool, middleHeight: CGFloat) -> some View {
-        if let draft = activePendingDraft {
+        if let draft = unsentPage {
+            let status = unsentPageHostStatus
             NewConversationPage(
                 middle: .of(
                     draft,
-                    isSendBlocked: isPendingDraftSendBlocked,
-                    hasInternet: store.isDeviceNetworkReachable,
-                    computerName: isActiveSessionCloud ? PocketIonWords.cloud(lang) : activeHostDisplayName,
+                    isComputerOffline: status.state == .offline,
+                    hasInternet: status.reason != .noNetwork,
+                    computerName: unsentPageHostName,
                     computers: store.pairedLocalHosts.count
                 ),
                 lang: lang,
@@ -3875,7 +3896,7 @@ public struct CascadeChatViewController: View {
                 onRetry: triggerRetryOrReconnect
             )
             .frame(minHeight: max(0, middleHeight))
-            .accessibilityIdentifier("chat-pending-draft-card")
+            .accessibilityIdentifier(activePendingDraft == nil ? "chat-empty-ready-card" : "chat-pending-draft-card")
         } else if isFloatingPillActive {
             // The floating top loading pill owns the loading indicator; never render an inline duplicate.
             EmptyView()
@@ -3972,22 +3993,18 @@ public struct CascadeChatViewController: View {
             let isNoInternet = store.hasPairedBackend && !store.isDeviceNetworkReachable
             let isOfflinePaired = (!isActiveSessionCloud && store.hasPairedBackend && !isActiveSessionHostOnline)
             let isHeaderOffline = store.hasPairedBackend && (!store.isDeviceNetworkReachable || !isActiveSessionHostOnline)
-            let isBrandNewEmpty = activePendingDraft != nil || store.isBrandNewEmptyCascade(store.activeCascadeId)
+            let isBrandNewEmpty = store.isBrandNewEmptyCascade(store.activeCascadeId)
             if isHeaderOffline || isNoInternet || isOfflinePaired {
-                if activePendingDraft == nil {
-                    ChatOfflineReconnectingLiveLine(
-                        isNoInternet: isNoInternet,
-                        hostDisplayName: activeHostDisplayName,
-                        lastUpdatedAt: resolvedOfflineLastUpdatedAt,
-                        pendingOutboxCount: store.pendingOutboxCount,
-                        isUncachedEmpty: !isBrandNewEmpty && store.activeSteps.isEmpty,
-                        shouldAnimateLive: shouldAnimateLive,
-                        lang: lang
-                    )
-                    .padding(.top, PocketIonSpacing.s12)
-                } else {
-                    EmptyView()
-                }
+                ChatOfflineReconnectingLiveLine(
+                    isNoInternet: isNoInternet,
+                    hostDisplayName: activeHostDisplayName,
+                    lastUpdatedAt: resolvedOfflineLastUpdatedAt,
+                    pendingOutboxCount: store.pendingOutboxCount,
+                    isUncachedEmpty: !isBrandNewEmpty && store.activeSteps.isEmpty,
+                    shouldAnimateLive: shouldAnimateLive,
+                    lang: lang
+                )
+                .padding(.top, PocketIonSpacing.s12)
             } else if (store.hasPairedBackend || store.isLiveBackendConnected), let err = store.stepLoadErrorText {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 8) {
@@ -4142,7 +4159,7 @@ public struct CascadeChatViewController: View {
     }
 
     private func triggerRetryOrReconnect() {
-        if activePendingDraft != nil {
+        if unsentPage != nil {
             guard !isCheckingDraftComputer else { return }
             isCheckingDraftComputer = true
             Task {
@@ -4297,7 +4314,7 @@ public struct CascadeChatViewController: View {
     }
 
     private var conversationTitle: String {
-        activePendingDraft?.barTitle(lang)
+        unsentPage?.barTitle(lang)
             ?? store.activeSummary.map { store.displayTitle(for: $0) }
             ?? (store.isVerificationMode ? "Add rate limiter to /transfers" : lang.t("Conversation", "对话"))
     }
@@ -4381,7 +4398,7 @@ public struct CascadeChatViewController: View {
                     .accessibilityIdentifier("chat-nav-title")
 
                 // Nothing under the name until it was sent: the pills above the composer say where it goes.
-                if activePendingDraft == nil {
+                if unsentPage == nil {
                     // Clean tappable subtitle (`[dot if offline] repo · ⎇ branch ⌄`) anchoring Board 037 popover
                     Button {
                         AntigravityHaptics.selection()
@@ -5110,8 +5127,8 @@ private struct CascadeDraftTargetSelectorBarView: View {
     @Bindable var store: AntigravitySessionStore
     let draft: PendingDraftConversation
     let activeProjectWorkspaceName: String?
-    let activeHostDisplayName: String
-    let isPendingDraftSendBlocked: Bool
+    let hostName: String
+    let hostStatus: HostStatusShown
 
     @State private var deferredSelectionTask: Task<Void, Never>?
 
@@ -5127,7 +5144,8 @@ private struct CascadeDraftTargetSelectorBarView: View {
             name: draftHostName
         )
         return store.projects.filter { proj in
-            guard proj.runtime != .cloud && !proj.isNoProject else { return false }
+            guard !proj.isNoProject else { return false }
+            if proj.runtime == .cloud { return draft.isCloud }
             if store.pairedLocalHosts.count > 1 {
                 return store.projectMatchesHostScope(proj, scope: activeHostScope)
             }
@@ -5187,24 +5205,22 @@ private struct CascadeDraftTargetSelectorBarView: View {
                 }
             } label: {
                 ComposerTargetPill(title: currentLabel) {
-                    ComposerProjectMark(hasProject: !isNoProj)
+                    ComposerProjectMark(hasProject: !isNoProj, isCloud: draft.isCloud)
                 }
             }
-            .accessibilityLabel(lang.t("Project, \(currentLabel)", "项目，\(currentLabel)"))
-            .accessibilityHint(lang.t("Picks another project", "换一个项目"))
+            .accessibilityLabel(PocketIonWords.targetProject(currentLabel, lang))
+            .accessibilityHint(PocketIonWords.pickAnotherProject(lang))
             .accessibilityIdentifier("draft-project-selector")
 
             // With one computer there is nothing to pick.
             let localHosts = store.pairedLocalHosts
             if localHosts.count > 1 {
                 let selectedHostId = draft.originInstanceUuid ?? store.activeHost.instanceId
-                let shownHost = store.shownHostStatus(for: .localHost(id: selectedHostId, name: activeHostDisplayName))
-                let status = isPendingDraftSendBlocked ? HostStatusShown(.offline) : shownHost
                 Menu {
                     Section(lang.t("Target Device", "目标设备")) {
                         ForEach(localHosts, id: \.instanceId) { host in
-                            let isSelected = (host.instanceId == selectedHostId)
-                                || (draft.originInstanceUuid == nil && host.hostname == activeHostDisplayName)
+                            let isSelected = !draft.isCloud && (host.instanceId == selectedHostId
+                                || (draft.originInstanceUuid == nil && host.hostname == hostName))
                             let status = store.shownHostStatus(for: .localHost(id: host.instanceId, name: host.hostname))
                             let hostOnline = status.state != .offline
                             Button {
@@ -5223,18 +5239,19 @@ private struct CascadeDraftTargetSelectorBarView: View {
                         }
                     }
                 } label: {
-                    ComposerTargetPill(title: activeHostDisplayName) {
+                    ComposerTargetPill(title: hostName) {
                         Circle()
-                            .fill(status.hostStatusSlot().swatchColor)
+                            .fill(hostStatus.hostStatusSlot(cloud: draft.isCloud).swatchColor)
                             .frame(width: PocketIonSpec.Computer.dot, height: PocketIonSpec.Computer.dot)
                     }
                 }
-                .accessibilityLabel(lang.t("Computer, \(activeHostDisplayName)", "电脑，\(activeHostDisplayName)"))
-                .accessibilityValue(status.hostStatusText(lang))
-                .accessibilityHint(lang.t("Picks another computer", "换一台电脑"))
+                .accessibilityLabel(PocketIonWords.targetComputer(hostName, lang))
+                .accessibilityValue(hostStatus.hostStatusText(lang))
+                .accessibilityHint(PocketIonWords.pickAnotherComputer(lang))
                 .accessibilityIdentifier("draft-host-selector")
             }
         }
+        .composerTargetRow()
         .onDisappear {
             deferredSelectionTask?.cancel()
             deferredSelectionTask = nil

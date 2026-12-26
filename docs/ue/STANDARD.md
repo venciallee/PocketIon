@@ -630,6 +630,8 @@ That is iPhone. Android has the ripple.
 | Refreshing | 正在刷新 | Only read aloud, for the ring of a list that was pulled | Loading |
 | Pull to refresh | 下拉刷新 | Only read aloud, for the ring of a list while the finger pulls it | Release to refresh |
 | Couldn’t refresh | 无法刷新 | A list that was pulled got nothing. With Retry | Refresh failed |
+| Pick another project | 换一个项目 | Only read aloud, for what a tap on the project above the composer does | Select project |
+| Pick another computer | 换一台电脑 | Only read aloud, for what a tap on the computer above the composer does | Target Device, Switch host |
 | Couldn’t {what} | 无法{what} | Something failed. what: open the conversation · 打开对话 | Failed to, Unable to, Could not |
 | {what} is offline | {what} 已离线 | The computer can’t be reached. what: its name | Host offline |
 | {what} didn’t answer. | {what} 没有回应。 | The second line when it is there but nothing came back. what: its name | Host didn’t answer, Request timed out |
@@ -645,6 +647,8 @@ That is iPhone. Android has the ripple.
 | {what}, file | {what}，文件 | A chip, only read aloud. what: its name | Document |
 | {what}, folder | {what}，文件夹 | A chip, only read aloud. what: its name | Directory |
 | Connecting to {what} | 正在连接 {what} | Under grey bars or a ring, after 2 s. what: the computer’s name | Loading, Please wait |
+| Project, {what} | 项目，{what} | Only read aloud, for the project above the composer. what: its name, or No Project · 无项目 | The name alone |
+| Computer, {what} | 电脑，{what} | Only read aloud, for the computer above the composer. what: its name | The name alone |
 
 ## Time and numbers
 

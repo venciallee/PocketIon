@@ -691,6 +691,10 @@ public object UeWords {
     public fun pullToRefresh(language: AppLanguage): String = language.t("Pull to refresh", "下拉刷新")
     /** A list that was pulled got nothing. With Retry. Not: Refresh failed */
     public fun couldntRefresh(language: AppLanguage): String = language.t("Couldn’t refresh", "无法刷新")
+    /** Only read aloud, for what a tap on the project above the composer does. Not: Select project */
+    public fun pickAnotherProject(language: AppLanguage): String = language.t("Pick another project", "换一个项目")
+    /** Only read aloud, for what a tap on the computer above the composer does. Not: Target Device, Switch host */
+    public fun pickAnotherComputer(language: AppLanguage): String = language.t("Pick another computer", "换一台电脑")
     public fun needYou(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count needs you" else "$count need you", "$count 项等你处理")
     public fun unread(count: Int, language: AppLanguage): String = language.t("$count unread", "$count 项未读")
     public fun running(count: Int, language: AppLanguage): String = language.t("$count running", "$count 项运行中")
@@ -730,6 +734,10 @@ public object UeWords {
     public fun folder(what: String, language: AppLanguage): String = language.t("${what}, folder", "${what}，文件夹")
     /** Under grey bars or a ring, after 2 s. what: the computer’s name. Not: Loading, Please wait */
     public fun connectingTo(what: String, language: AppLanguage): String = language.t("Connecting to ${what}", "正在连接 ${what}")
+    /** Only read aloud, for the project above the composer. what: its name, or No Project · 无项目. Not: The name alone */
+    public fun targetProject(what: String, language: AppLanguage): String = language.t("Project, ${what}", "项目，${what}")
+    /** Only read aloud, for the computer above the composer. what: its name. Not: The name alone */
+    public fun targetComputer(what: String, language: AppLanguage): String = language.t("Computer, ${what}", "电脑，${what}")
     /** 7, 99+ */
     public fun short(count: Int): String = if (count > 99) "99+" else "$count"
 }

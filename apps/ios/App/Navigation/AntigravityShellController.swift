@@ -1653,7 +1653,8 @@ public struct AntigravityRootContainerView: View {
             SwarmBoardSheetView(store: store, stepIndex: 0)
         case .richMediaStress, .markdownPreviewStress, .stepsRailRunning, .stepsRailDone, .stepsRailOpen, .stepsRailWaiting,
              .tableGroups, .tableWide, .tableNames,
-             .newAutomation, .newAutomationOffline, .newAutomationNoInternet, .newConversation:
+             .newAutomation, .newAutomationOffline, .newAutomationNoInternet,
+             .newConversation, .newConversationOffline, .newConversationOneComputer:
             CascadeChatViewController(store: store)
         case .topOfList:
             EarlierMessagesShowcase(language: store.appearancePreferences.language)

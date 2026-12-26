@@ -718,6 +718,10 @@ public enum PocketIonWords {
     public static func pullToRefresh(_ language: AppLanguage) -> String { language.t("Pull to refresh", "下拉刷新") }
     /// A list that was pulled got nothing. With Retry. Not: Refresh failed
     public static func couldntRefresh(_ language: AppLanguage) -> String { language.t("Couldn’t refresh", "无法刷新") }
+    /// Only read aloud, for what a tap on the project above the composer does. Not: Select project
+    public static func pickAnotherProject(_ language: AppLanguage) -> String { language.t("Pick another project", "换一个项目") }
+    /// Only read aloud, for what a tap on the computer above the composer does. Not: Target Device, Switch host
+    public static func pickAnotherComputer(_ language: AppLanguage) -> String { language.t("Pick another computer", "换一台电脑") }
     public static func needYou(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) needs you" : "\(count) need you", "\(count) 项等你处理") }
     public static func unread(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) unread", "\(count) 项未读") }
     public static func running(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) running", "\(count) 项运行中") }
@@ -757,6 +761,10 @@ public enum PocketIonWords {
     public static func folder(_ what: String, _ language: AppLanguage) -> String { language.t("\(what), folder", "\(what)，文件夹") }
     /// Under grey bars or a ring, after 2 s. what: the computer’s name. Not: Loading, Please wait
     public static func connectingTo(_ what: String, _ language: AppLanguage) -> String { language.t("Connecting to \(what)", "正在连接 \(what)") }
+    /// Only read aloud, for the project above the composer. what: its name, or No Project · 无项目. Not: The name alone
+    public static func targetProject(_ what: String, _ language: AppLanguage) -> String { language.t("Project, \(what)", "项目，\(what)") }
+    /// Only read aloud, for the computer above the composer. what: its name. Not: The name alone
+    public static func targetComputer(_ what: String, _ language: AppLanguage) -> String { language.t("Computer, \(what)", "电脑，\(what)") }
     /// 7, 99+
     public static func short(_ count: Int) -> String { count > 99 ? "99+" : "\(count)" }
 }

@@ -14,10 +14,10 @@ class NewPageMiddleTest {
 
     private fun middle(
         draft: PendingDraftConversation = automation,
-        isSendBlocked: Boolean = false,
+        isComputerOffline: Boolean = false,
         hasInternet: Boolean = true,
         computers: Int = 2,
-    ) = NewPageMiddle.of(draft, isSendBlocked, hasInternet, "MacBook Pro", computers)
+    ) = NewPageMiddle.of(draft, isComputerOffline, hasInternet, "MacBook Pro", computers)
 
     @Test
     fun theAutomationPageSaysWhatToDo() {
@@ -40,21 +40,21 @@ class NewPageMiddleTest {
 
     @Test
     fun anOfflineComputerOffersAnotherOnlyWhenThereIsOne() {
-        val two = middle(isSendBlocked = true)
+        val two = middle(isComputerOffline = true)
         assertEquals("MacBook Pro is offline", two.title(en))
         assertEquals("MacBook Pro 已离线", two.title(zh))
         assertEquals("Your text is kept. Send it when the computer is back, or pick another one below.", two.line(en))
         assertEquals("文字会保留。等电脑恢复后发送，或在下方换一台。", two.line(zh))
         assertTrue(two.canRetry)
 
-        val one = middle(isSendBlocked = true, computers = 1)
+        val one = middle(isComputerOffline = true, computers = 1)
         assertEquals("Your text is kept. Send it when the computer is back.", one.line(en))
         assertEquals("文字会保留。等电脑恢复后发送。", one.line(zh))
     }
 
     @Test
     fun withoutInternetTheComputerIsNotToBlame() {
-        val shown = middle(isSendBlocked = true, hasInternet = false)
+        val shown = middle(isComputerOffline = true, hasInternet = false)
         assertEquals("No internet connection", shown.title(en))
         assertEquals("无网络连接", shown.title(zh))
         assertEquals("Your text is kept. Send it when you are back online.", shown.line(en))
@@ -69,5 +69,13 @@ class NewPageMiddleTest {
         assertEquals("New conversation", conversation.barTitle(en))
         assertEquals("新建对话", conversation.barTitle(zh))
         assertEquals("Release notes", conversation.copy(title = "Release notes").barTitle(zh))
+    }
+
+    @Test
+    fun onlyWhatIsStoredUntilItHasANameIsTranslated() {
+        assertEquals("新建对话", shownTitle("New Conversation", zh))
+        assertEquals("New automation", shownTitle("New Automation", en))
+        assertEquals("New Automation for releases", shownTitle("New Automation for releases", zh))
+        assertEquals("", shownTitle("", zh))
     }
 }
