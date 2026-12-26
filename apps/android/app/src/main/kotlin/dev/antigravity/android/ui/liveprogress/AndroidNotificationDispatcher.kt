@@ -43,7 +43,7 @@ object AndroidNotificationDispatcher {
                     coordinator.notificationEvents.collect { event ->
                         if (coordinator.isVerificationMode) return@collect
                         postStatusAlert(appContext, event)
-                        runCatching { AntigravityAgentsGlanceWidget.updateAllWidgets(appContext) }
+                        AntigravityAgentsGlanceWidget.updateAllWidgets(appContext)
                     }
                 } catch (ce: CancellationException) {
                     throw ce
