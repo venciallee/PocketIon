@@ -5724,6 +5724,54 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
     }
 
+    /// Every other test starts the app without its launch motion. Here the second start is the one people have: with a
+    /// computer and stored data, and none of the flags of a test. The ring opens Home, nothing stays over it, and every
+    /// mark an ion turned into is back in its row.
+    func testLaunchOpensIntoHomeAndLeavesNothingOverIt() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+        server.seedExtraUnreadCompletedSessions(count: 2)
+
+        let first = launchLiveApp(serverPort: server.port)
+        XCTAssertTrue(
+            first.descendants(matching: .any)["home-unread-count"].firstMatch.waitForExistence(timeout: 12),
+            "The first start must store Home's lists"
+        )
+        let project = first.descendants(matching: .any)["home-project-selector"].firstMatch.label
+        // The lists are written a moment after they came.
+        RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+        first.terminate()
+
+        let app = XCUIApplication()
+        app.launchEnvironment = ["NO_PROXY": "127.0.0.1,localhost,::1", "no_proxy": "127.0.0.1,localhost,::1"]
+        app.launch()
+        // XCTest finds everything that has an identifier, also what VoiceOver doesn't: that needs something to say.
+        let overlay = app.descendants(matching: .any)["launch-overlay"].firstMatch
+        if let picture = try? overlay.snapshot() {
+            XCTAssertEqual(picture.label, "", "VoiceOver must never meet the launch picture")
+            XCTAssertTrue(picture.children.isEmpty, "VoiceOver must never meet a part of the launch picture")
+        }
+        XCTAssertTrue(overlay.waitForNonExistence(timeout: 5), "The launch picture must leave the tree when it is over")
+        let unread = app.descendants(matching: .any)["home-unread-count"].firstMatch
+        XCTAssertTrue(unread.waitForExistence(timeout: 5), "Home must come with the lists the phone has stored")
+        XCTAssertEqual(
+            app.descendants(matching: .any)["home-project-selector"].firstMatch.label, project,
+            "Home must come with its project, not with No Project"
+        )
+
+        let sidebar = app.buttons[PocketIonAccessibilityID.Home.sidebarButton]
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 5) { sidebar.exists && sidebar.isHittable },
+            "Nothing may stay over Home after the launch"
+        )
+        attachScreenshot(named: "Launch_Home_At_Rest")
+        app.buttons["btn-global-search"].tap()
+        XCTAssertTrue(
+            app.descendants(matching: .any)["global-search-input"].firstMatch.waitForExistence(timeout: 5),
+            "Home must take the finger after the launch"
+        )
+    }
+
     /// Verifies that Agents Home displays the Unread section (`Unread N` + `Mark all read`),
     /// opens the overflow sheet without duplicating `Mark all read`, collapses the section when
     /// Home's `Mark all read` is tapped with an Undo toast, and restores it when `Undo` is tapped.

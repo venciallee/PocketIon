@@ -444,6 +444,8 @@ public enum PocketIonSpec {
             public static let latest: Double = 0.8
             /// One more round while it waits
             public static let round: Double = 0.9
+            /// iPhone: the ring starts to move, while the system’s own picture fades out over it
+            public static let ringAfter: Double = 0.08
             /// The first round ends this much after go
             public static let turnAfter: Double = 0.06
             /// The mark is pressed
@@ -468,6 +470,12 @@ public enum PocketIonSpec {
             public static let colourTo: Double = 0.32
             /// The prompt gets small and fades, from go
             public static let promptOut: Double = 0.12
+            /// to
+            public static let promptScale: CGFloat = 0.4
+            /// Android: the disc behind the mark gets small and fades, from go
+            public static let discOut: Double = 0.17
+            /// to
+            public static let discScale: CGFloat = 0.55
             /// The words fade, from go
             public static let wordsOut: Double = 0.14
             /// Home starts to grow, from go

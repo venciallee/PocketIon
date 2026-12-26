@@ -181,6 +181,7 @@ import dev.antigravity.android.core.ui.components.TimedLine
 import dev.antigravity.android.core.ui.components.antigravityDismissKeyboardOnTap
 import dev.antigravity.android.core.ui.components.ComposedOnItsOwn
 import dev.antigravity.android.core.ui.components.KeyboardFriendlyBox
+import dev.antigravity.android.core.ui.components.PocketIonHostMark
 import dev.antigravity.android.core.ui.components.PocketIonHostPill
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
@@ -202,6 +203,9 @@ import dev.antigravity.android.ui.hostStatusSlot
 import dev.antigravity.android.ui.connectionLostText
 import dev.antigravity.android.ui.hostStatusText
 import dev.antigravity.android.ui.text
+import dev.antigravity.android.ui.launch.LocalLaunchMotion
+import dev.antigravity.android.ui.launch.isFirstTryOpen
+import dev.antigravity.android.ui.launch.launchMark
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.antigravityColors
@@ -216,6 +220,7 @@ import dev.antigravity.android.ui.chat.SlashCommandAutocompletePopup
 import dev.antigravity.shared.model.HomeListActionLabel
 import dev.antigravity.shared.model.ConversationRowActivity
 import dev.antigravity.shared.model.HomeSectionRowBudget
+import dev.antigravity.shared.model.LaunchMarkKind
 import dev.antigravity.android.ui.chat.formatComposerModelPillParts
 import dev.antigravity.android.ui.chat.isComposerExpandedState
 import dev.antigravity.android.ui.chat.rememberVoiceDictationController
@@ -387,6 +392,8 @@ fun AgentsHomeScreen(
     val approvals = remember(hostScope) { HomeApprovals() }
     val readWave = remember(hostScope) { HomeReadWave() }
     val failedApprovalReasons = remember(hostScope) { mutableStateMapOf<String, String>() }
+    val launchMotion = LocalLaunchMotion.current
+    val isStoreRead by coordinator.isLaunchDataReady.collectAsStateWithLifecycle()
     val homeMotion = when {
         coordinator.isVerificationMode -> HomeMotion.NONE
         style.reducedMotion -> HomeMotion.FADE
@@ -1120,6 +1127,7 @@ fun AgentsHomeScreen(
                 null
             },
             cascadeIdForTags = summary.cascadeId,
+            launchOrder = if (inSheet) null else idx + 1,
             onClick = {
                 view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                 openHomeRow(summary.cascadeId, inSheet)
@@ -1179,7 +1187,9 @@ fun AgentsHomeScreen(
         )
     }
 
-    val renderUnread: @Composable (CascadeSummary, PocketIonSegmentedPosition, Modifier, Boolean) -> Unit = { summary, pos, dotModifier, inSheet ->
+    val renderUnread: @Composable (CascadeSummary, PocketIonSegmentedPosition, Modifier, Int?) -> Unit = { summary, pos, dotModifier, launchOrder ->
+        // A row on Home has its place among the marks of the launch, one in a sheet has none.
+        val inSheet = launchOrder == null
         val isError = summary.status == CortexStepStatus.ERROR
         val runtimePrefix = if (summary.isCloud) {
             tr("Cloud", "云端")
@@ -1207,6 +1217,7 @@ fun AgentsHomeScreen(
             subtitle = unreadSubtitle,
             isError = isError,
             segmentPosition = pos,
+            launchOrder = launchOrder,
             dotModifier = dotModifier,
             onClick = {
                 view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
@@ -1362,8 +1373,12 @@ fun AgentsHomeScreen(
                 when (entry) {
                     is HomeListEntry.Row -> when (section.list) {
                         HomeList.WAITING -> renderWaiting(entry.summary, pos, index, false)
-                        HomeList.UNREAD ->
-                            renderUnread(entry.summary, pos, section.wave.dotModifier(index, homeMotion), false)
+                        HomeList.UNREAD -> renderUnread(
+                            entry.summary,
+                            pos,
+                            section.wave.dotModifier(index, homeMotion),
+                            section.launchOrder + index,
+                        )
                         HomeList.RUNNING -> renderRunning(entry.summary, pos, false)
                     }
                     is HomeListEntry.More -> renderMore(section, entry, pos, index)
@@ -1475,14 +1490,23 @@ fun AgentsHomeScreen(
                                 .testTag("host-switcher-pill"),
                             contentAlignment = Alignment.Center,
                         ) {
+                            val hostSlot = shownStatus.hostStatusSlot(
+                                cloud = hostScope == AgentsHostFilterScope.AntigravityCloud ||
+                                    (hostScope == AgentsHostFilterScope.AllHosts && showsCloudOnly),
+                            )
+                            // The ion doesn't go through the colours of a computer that nobody has asked yet.
+                            val isRingAtLaunch = shownStatus.hostPillMark == PocketIonHostMark.RING ||
+                                connectionState.isFirstTryOpen(isStoreRead)
                             PocketIonHostPill(
                                 name = if (shownStatus.reason == HostStatusReason.NO_NETWORK) UeWords.noNetwork(lang) else hostName,
                                 spokenName = hostName,
                                 word = shownStatus.hostPillWord(lang),
                                 mark = shownStatus.hostPillMark,
-                                slot = shownStatus.hostStatusSlot(
-                                    cloud = hostScope == AgentsHostFilterScope.AntigravityCloud ||
-                                        (hostScope == AgentsHostFilterScope.AllHosts && showsCloudOnly),
+                                slot = hostSlot,
+                                markModifier = Modifier.launchMark(
+                                    color = if (isRingAtLaunch) colors.brandRingStroke else hostSlot.fillColor(colors),
+                                    order = 0,
+                                    kind = if (isRingAtLaunch) LaunchMarkKind.ICON else LaunchMarkKind.DOT,
                                 ),
                                 steadyWords = steadyHostPillWords(lang),
                                 switchLabel = if (showHostChevron) tr("Switch host", "切换主机") else null,
@@ -1813,6 +1837,7 @@ fun AgentsHomeScreen(
                                         entries = unreadEntries,
                                         count = unreadCount,
                                         wave = readWave.takeIf { it.isRunning },
+                                        launchOrder = 1 + waitingEntries.count { it is HomeListEntry.Row },
                                     ),
                                 )
                             }
@@ -1821,10 +1846,11 @@ fun AgentsHomeScreen(
                             }
                         }
                         val isGreetingSmall = showNeedsApprovalBanner && homeSections.size >= 2
-                        // The first picture is already the right one: nothing moves until Home has its first data,
-                        // and nothing moves between two computers.
-                        val homeSettleKey = hostScope to
-                            (syncState.summaries.isNotEmpty() || syncState.lastSyncedAtEpochMs > 0L)
+                        // The first picture is already the right one: nothing moves until Home has its first data or the
+                        // launch picture has opened on a Home without it, and nothing moves between two computers.
+                        val isHomeSettled = syncState.summaries.isNotEmpty() || syncState.lastSyncedAtEpochMs > 0L ||
+                            launchMotion?.hasGone == true
+                        val homeSettleKey = hostScope to isHomeSettled
                         val homeScrollState = rememberScrollState()
 
                         // Material 3 / M3 Expressive native pull-to-refresh wrapping the scrollable Home canvas
@@ -2939,7 +2965,7 @@ fun AgentsHomeScreen(
             ) { summary, position, index ->
                 when (section) {
                     HomeList.WAITING -> renderWaiting(summary, position, index, true)
-                    HomeList.UNREAD -> renderUnread(summary, position, Modifier, true)
+                    HomeList.UNREAD -> renderUnread(summary, position, Modifier, null)
                     HomeList.RUNNING -> renderRunning(summary, position, true)
                 }
             }
@@ -3221,6 +3247,7 @@ private fun HomeNeedsYouSegmentedRow(
     onCheckClick: (() -> Unit)? = null,
     onRetryClick: (() -> Unit)? = null,
     cascadeIdForTags: String? = null,
+    launchOrder: Int? = null,
     modifier: Modifier = Modifier,
 ) {
     val style = LocalPocketIonStyle.current
@@ -3248,6 +3275,11 @@ private fun HomeNeedsYouSegmentedRow(
                     icon = waitingIcon,
                     slot = if (isCoral) PocketIonAccentSlot.CORAL else PocketIonAccentSlot.AMBER,
                     iconSize = style.iconSizes.toolbar,
+                    modifier = Modifier.launchMark(
+                        color = if (isCoral) colors.slotCoral else colors.slotAmber,
+                        order = launchOrder,
+                        kind = LaunchMarkKind.ICON,
+                    ),
                 )
             }
         } else {
@@ -3363,6 +3395,7 @@ private fun HomeUnreadSegmentedRow(
     isError: Boolean,
     segmentPosition: PocketIonSegmentedPosition,
     onClick: () -> Unit,
+    launchOrder: Int? = null,
     dotModifier: Modifier = Modifier,
     modifier: Modifier = Modifier,
 ) {
@@ -3380,11 +3413,12 @@ private fun HomeUnreadSegmentedRow(
         modifier = modifier,
     ) {
         PocketIonLeadingIconBox(slot = PocketIonAccentSlot.NEUTRAL) {
+            val dotColor = if (isError) colors.slotCoral else colors.slotEmerald
             StatusDot(
-                color = if (isError) colors.slotCoral else colors.slotEmerald,
+                color = dotColor,
                 size = HomeUnreadDotSize,
                 glow = false,
-                modifier = dotModifier,
+                modifier = Modifier.launchMark(dotColor, launchOrder, LaunchMarkKind.DOT).then(dotModifier),
             )
         }
 
@@ -3440,6 +3474,8 @@ private data class HomeListSection(
     val hasAction: Boolean = false,
     /** Set while the dots go out after Mark all read. */
     val wave: HomeReadWave? = null,
+    /** The number of its first row among the marks of the launch: 0 is the computer's, then all rows from the top. */
+    val launchOrder: Int = 1,
 )
 
 /** "2 need you · 6 unread · 9 running" */

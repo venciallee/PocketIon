@@ -428,6 +428,8 @@ public object UeSpec {
             public const val LATEST: Int = 800
             /** One more round while it waits */
             public const val ROUND: Int = 900
+            /** iPhone: the ring starts to move, while the system’s own picture fades out over it */
+            public const val RING_AFTER: Int = 80
             /** The first round ends this much after go */
             public const val TURN_AFTER: Int = 60
             /** The mark is pressed */
@@ -452,6 +454,12 @@ public object UeSpec {
             public const val COLOUR_TO: Int = 320
             /** The prompt gets small and fades, from go */
             public const val PROMPT_OUT: Int = 120
+            /** to */
+            public const val PROMPT_SCALE: Float = 0.4f
+            /** Android: the disc behind the mark gets small and fades, from go */
+            public const val DISC_OUT: Int = 170
+            /** to */
+            public const val DISC_SCALE: Float = 0.55f
             /** The words fade, from go */
             public const val WORDS_OUT: Int = 140
             /** Home starts to grow, from go */

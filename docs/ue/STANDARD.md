@@ -495,6 +495,7 @@ That is iPhone. Android has the ripple.
 | The ring comes off, if the stored data is there | 300 ms | `Motion.Launch.go` |
 | It comes off in any case | 800 ms | `Motion.Launch.latest` |
 | One more round while it waits | 900 ms | `Motion.Launch.round` |
+| iPhone: the ring starts to move, while the system’s own picture fades out over it | 80 ms | `Motion.Launch.ringAfter` |
 | The first round ends this much after go | 60 ms | `Motion.Launch.turnAfter` |
 | The mark is pressed | 240 ms | `Motion.Launch.press` |
 | to | 90 % | `Motion.Launch.pressScale` |
@@ -507,6 +508,9 @@ That is iPhone. Android has the ripple.
 | The launch colour inside the ring starts to fade, from go | 160 ms | `Motion.Launch.colourFrom` |
 | and is gone | 320 ms | `Motion.Launch.colourTo` |
 | The prompt gets small and fades, from go | 120 ms | `Motion.Launch.promptOut` |
+| to | 40 % | `Motion.Launch.promptScale` |
+| Android: the disc behind the mark gets small and fades, from go | 170 ms | `Motion.Launch.discOut` |
+| to | 55 % | `Motion.Launch.discScale` |
 | The words fade, from go | 140 ms | `Motion.Launch.wordsOut` |
 | Home starts to grow, from go | 100 ms | `Motion.Launch.homeAfter` |
 | from | 90 % | `Motion.Launch.homeScale` |
