@@ -59,14 +59,14 @@ struct HomeProjectChoice {
     func hostName(_ language: AppLanguage) -> String {
         switch host {
         case .antigravityCloud:
-            return "Antigravity Cloud"
+            return PocketIonWords.cloud(language)
         case .localHost(let id, let name):
             return store.resolvedHostName(forInstanceUuid: id, fallback: name)
         case .allHosts:
             guard store.hasPairedBackend else {
                 return store.isVerificationMode ? store.activeHost.hostname : language.t("Computer", "电脑")
             }
-            if store.isCloudOnlyConnected { return "Antigravity Cloud" }
+            if store.isCloudOnlyConnected { return PocketIonWords.cloud(language) }
             return store.pairedLocalHosts.count > 1 ? language.t("All computers", "全部电脑") : store.activeHost.hostname
         }
     }

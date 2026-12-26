@@ -324,6 +324,12 @@ public enum PocketIonSpec {
         public static let wayOut: Double = 10
         /// A ring that shows stays this long. So it never flickers.
         public static let hold: Double = 0.5
+        /// A sheet has come up. Only now is what it shows asked for again, so that nothing in it changes on the way.
+        public static let settle: Double = 0.45
+        /// The last key, when the phone has what is searched. The list changes.
+        public static let typingHere: Double = 0.12
+        /// The last key, when the computer has to be asked. It is asked.
+        public static let typing: Double = 0.25
     }
 
     /// Milliseconds a toast stays
@@ -716,6 +722,24 @@ public enum PocketIonWords {
     public static func reconnect(_ language: AppLanguage) -> String { language.t("Reconnect", "重新连接") }
     /// An artifact that waits for you to read it, in amber. Not: Draft ready, Review needed
     public static func needsReview(_ language: AppLanguage) -> String { language.t("Needs review", "待审查") }
+    /// The field of Search. Not: Search
+    public static func searchEverything(_ language: AppLanguage) -> String { language.t("Search conversations & projects", "搜索对话与项目") }
+    /// Under “No matches for …”, in Search. Not: Try another word
+    public static func searchLooksAt(_ language: AppLanguage) -> String { language.t("Search looks at titles and project names.", "只搜索标题和项目名。") }
+    /// The field of Branch, while nobody has counted them. Not: Search
+    public static func searchBranchNames(_ language: AppLanguage) -> String { language.t("Search branches", "搜索分支") }
+    /// The field of Project, while there is none. Not: Search 0 projects
+    public static func searchProjectNames(_ language: AppLanguage) -> String { language.t("Search projects", "搜索项目") }
+    /// Under a branch that another worktree has checked out, before its path. Not: Checked out elsewhere, Unavailable
+    public static func inAnotherWorktree(_ language: AppLanguage) -> String { language.t("In another worktree", "在另一个 worktree 中") }
+    /// Under New worktree. Not: Creates an isolated workspace
+    public static func keepsCheckout(_ language: AppLanguage) -> String { language.t("Keeps your checkout untouched", "保持当前工作区不变") }
+    /// Under the models. Not: Applies to this session · 本会话
+    public static func modelFromNextMessage(_ language: AppLanguage) -> String { language.t("Applies from your next message, in this conversation.", "从这个对话的下一条消息开始生效。") }
+    /// Over the models, while no computer has sent its own list. Not: Default catalog
+    public static func defaultModels(_ language: AppLanguage) -> String { language.t("Showing the default list · Connect a computer and tap Refresh to see your models", "当前为默认列表 · 连接电脑后点击刷新以同步账号模型") }
+    /// The second button of a model that isn’t in your plan. Not: Refresh
+    public static func alreadySubscribed(_ language: AppLanguage) -> String { language.t("Already subscribed? Refresh models", "已购买？刷新模型列表") }
     /// The phone itself has no network. In place of the name. Not: No internet, Offline
     public static func noNetwork(_ language: AppLanguage) -> String { language.t("No Network", "无网络") }
     /// The computer is there, but the sign-in for it has ended. Not: Session expired, Unauthorized
@@ -838,7 +862,7 @@ public enum PocketIonWords {
     public static func file(_ what: String, _ language: AppLanguage) -> String { language.t("\(what), file", "\(what)，文件") }
     /// A chip, only read aloud. what: its name. Not: Directory
     public static func folder(_ what: String, _ language: AppLanguage) -> String { language.t("\(what), folder", "\(what)，文件夹") }
-    /// Only read aloud, for the project above the composer. what: its name, or No Project · 无项目. Not: The name alone
+    /// Only read aloud, for the project above the composer. what: its name, or No project · 无项目. Not: The name alone
     public static func targetProject(_ what: String, _ language: AppLanguage) -> String { language.t("Project, \(what)", "项目，\(what)") }
     /// Only read aloud, for the computer above the composer. what: its name. Not: The name alone
     public static func targetComputer(_ what: String, _ language: AppLanguage) -> String { language.t("Computer, \(what)", "电脑，\(what)") }

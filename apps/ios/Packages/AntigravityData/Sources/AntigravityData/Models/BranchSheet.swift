@@ -57,41 +57,65 @@ public struct BranchSheet: Sendable, Equatable {
         let all = stored.isEmpty ? [RepoBranchInfo(name: project.defaultBranchName, isCurrentBranch: true)] : stored
         let hasRows = !stored.isEmpty || needsNoComputer
             || (firstLoadEnded && !isRetrying && !isOffline && failure == nil)
-        let base = SheetListState.of(
-            hasRows: hasRows,
-            isLoading: isRetrying || (!firstLoadEnded && !isOffline),
-            isOffline: isOffline && !needsNoComputer,
-            failure: needsNoComputer ? nil : failure,
-            what: language.t("load branches", "加载分支"),
-            computer: computer,
-            language: language,
-            isPhoneOffline: isPhoneOffline && !needsNoComputer
-        )
-        let total = hasRows ? all.count : nil
-        if case .failed(let title, let why) = base.body {
-            let message = sentence(why, language) + language.t(" ", "")
-                + PocketIonWords.startOn(project.defaultBranchName, language)
-            return BranchSheet(rows: [], total: total, list: SheetListState(body: .failed(title: title, message: message)))
+        func state(hasRows: Bool) -> SheetListState {
+            SheetListState.of(
+                hasRows: hasRows,
+                isLoading: isRetrying || (!firstLoadEnded && !isOffline),
+                isOffline: isOffline && !needsNoComputer,
+                failure: needsNoComputer ? nil : failure,
+                what: language.t("load branches", "加载分支"),
+                computer: computer,
+                language: language,
+                isPhoneOffline: isPhoneOffline && !needsNoComputer
+            )
         }
+        let base = state(hasRows: hasRows)
+        let total = hasRows ? all.count : nil
+        if let failed = failed(base.body, total, project, language) { return failed }
         guard base.body == .content else { return BranchSheet(rows: [], total: total, list: base) }
 
         let rows = matching(all, query)
-        if rows.isEmpty, !isAskingForQuery {
-            return BranchSheet(rows: rows, total: total, list: SheetListState(body: .empty))
-        }
         let isSearching = !trimmed(query).isEmpty
-        let lastRow: SheetListState.LastRow? = if rows.count > shown || (isSearching && isAskingForQuery) {
+        if rows.isEmpty, !isRetrying, !(isSearching && isAskingForQuery) {
+            // Only what the phone has was searched. The computer may know one that fits, so "no matches" would be a guess.
+            let unanswered = base.lastRow == nil ? nil : failed(state(hasRows: false).body, total, project, language)
+            return unanswered ?? BranchSheet(rows: rows, total: total, list: SheetListState(body: .empty))
+        }
+        let lastRow: SheetListState.LastRow? = if rows.isEmpty || (isSearching && isAskingForQuery) {
             .loading
         } else if case .failed = base.lastRow, failure?.kind != .signIn {
+            // Before the ring of the next page: that one comes from the phone, whatever this row says.
             .failed(PocketIonWords.couldnt(language.t("load more", "加载更多"), language))
         } else if let last = base.lastRow {
             last
+        } else if rows.count > shown {
+            .loading
         } else if isSearching || needsNoComputer || all.count < 2 {
             nil
         } else {
             .note(PocketIonWords.allBranches(all.count, language))
         }
         return BranchSheet(rows: rows, total: total, list: SheetListState(body: .content, lastRow: lastRow))
+    }
+
+    private static func failed(
+        _ body: SheetListState.Body, _ total: Int?, _ project: ProjectWorkspace, _ language: AppLanguage
+    ) -> BranchSheet? {
+        guard case .failed(let title, let why) = body else { return nil }
+        let message = sentence(why, language) + language.t(" ", "")
+            + PocketIonWords.startOn(project.defaultBranchName, language)
+        return BranchSheet(rows: [], total: total, list: SheetListState(body: .failed(title: title, message: message)))
+    }
+
+    /// Whether what was typed is worth a question. The computer sends its whole list, so one that has just come already
+    /// has the answer. After a load that failed there is Retry.
+    public static func asksForQuery(
+        fitsSomething: Bool, fetchedAt: Date?, hasFailed: Bool, now: Date = Date()
+    ) -> Bool {
+        guard !hasFailed else { return false }
+        guard let fetchedAt, fetchedAt.timeIntervalSince1970 > 0 else { return true }
+        let fresh = fitsSomething ? RepoBranchesSnapshot.defaultCacheFreshTTL : RepoBranchesSnapshot.noMatchFreshTTL
+        return now.timeIntervalSince(fetchedAt) >= fresh
     }
 
     /// How many rows to show once row `lastVisible` (from 0) is on screen: one page more, ten rows before the end.

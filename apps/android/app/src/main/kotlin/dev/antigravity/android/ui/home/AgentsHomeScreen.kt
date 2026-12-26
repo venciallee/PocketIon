@@ -407,7 +407,6 @@ fun AgentsHomeScreen(
         style.reducedMotion -> HomeMotion.FADE
         else -> HomeMotion.FULL
     }
-    var searchQuery by rememberSaveable { mutableStateOf("") }
     var overrideDraftText by rememberSaveable(composerDraftOverride) {
         mutableStateOf(composerDraftOverride ?: "")
     }
@@ -2896,8 +2895,6 @@ fun AgentsHomeScreen(
         if (isSearchOpen) {
             GlobalSearchSheet(
                 coordinator = coordinator,
-                query = searchQuery,
-                onQueryChange = { searchQuery = it },
                 summaries = scopedSummaries,
                 projects = allProjects,
                 onSelectConversation = { cascadeId ->

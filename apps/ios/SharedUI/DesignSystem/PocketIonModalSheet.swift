@@ -254,9 +254,7 @@ public struct PocketIonModalSheet<Content: View, Pinned: View>: View {
             VStack(alignment: .leading, spacing: PocketIonPopupSpec.section) {
                 content
             }
-            if let lastRow {
-                PocketIonSheetLastRowView(row: lastRow, identifiers: identifiers)
-            }
+            PocketIonSheetLastRowView(row: lastRow, identifiers: identifiers)
         }
     }
 

@@ -37,6 +37,13 @@ public struct SheetListFailure: Sendable, Equatable {
         }
     }
 
+    /// The reason in a line that has said what went wrong. That the computer is offline says more than that it didn't
+    /// answer.
+    public func why(computer: String, isOffline: Bool, language: AppLanguage) -> String {
+        guard isOffline, kind != .signIn else { return message(computer: computer, language: language) }
+        return PocketIonWords.isOffline(SheetListState.name(of: computer, language), language)
+    }
+
     /// `nil` for a computer that is too old to have this list. A cancelled request is no failure either: leave what is
     /// shown as it is and don't ask here (`isCancellation`).
     ///

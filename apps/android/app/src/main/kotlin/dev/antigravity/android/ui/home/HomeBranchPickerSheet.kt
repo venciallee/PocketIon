@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -18,6 +19,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.core.ui.components.PocketIonModalSheet
 import dev.antigravity.android.core.ui.components.SheetAction
+import dev.antigravity.android.core.ui.components.SheetFailedLine
 import dev.antigravity.android.core.ui.components.SheetHeader
 import dev.antigravity.android.core.ui.components.SheetKind
 import dev.antigravity.android.core.ui.components.SheetSkeleton
@@ -84,8 +86,9 @@ fun HomeBranchPickerSheet(
 
     var typed by rememberSaveable(project.id) { mutableStateOf("") }
     var createNewWorktree by rememberSaveable(project.id) { mutableStateOf(initialCreateNewWorktree) }
+    var isSwitchTheChoice by rememberSaveable(project.id) { mutableStateOf(false) }
     val query = typed.trim()
-    val pages = remember(project.id, query) { BranchPages() }
+    val pages = rememberSaveable(project.id, query, saver = BranchPages.Saver) { BranchPages() }
     val sheet = remember(
         project, snapshot, needsNoComputer, query, pages.shown, load.firstLoadEnded, load.isRetrying,
         load.isAskingFor(query), isOffline, failure, computer, lang, connection.isDeviceNetworkReachable,
@@ -106,7 +109,14 @@ fun HomeBranchPickerSheet(
             isPhoneOffline = !connection.isDeviceNetworkReachable,
         )
     }
-    BranchLoadEffects(load, query, isOffline, hasRows = sheet.total != null, fitsSomething = sheet.rows.isNotEmpty())
+    BranchLoadEffects(
+        load = load,
+        query = query,
+        isOffline = isOffline,
+        hasFailed = failure != null,
+        hasRows = sheet.total != null,
+        fitsSomething = sheet.rows.isNotEmpty(),
+    )
 
     BranchPickerSheet(
         project = project,
@@ -121,8 +131,10 @@ fun HomeBranchPickerSheet(
         } else {
             { isOn ->
                 createNewWorktree = isOn
-                // Without a list there is no branch to tap, so the switch is the choice. The one it starts on is known.
-                if (sheet.total == null) coordinator.setHomeBranchSelection(project.id, initialSelectedBranch, isOn)
+                // Without a list there is no branch to tap, so the switch is the choice, and stays it when the list comes.
+                // The branch it starts on is known.
+                if (sheet.total == null) isSwitchTheChoice = true
+                if (isSwitchTheChoice) coordinator.setHomeBranchSelection(project.id, initialSelectedBranch, isOn)
             }
         },
         onSelect = { onSelect(it, createNewWorktree) },
@@ -132,6 +144,10 @@ fun HomeBranchPickerSheet(
         fetchedAtEpochMs = snapshot?.fetchedAtEpochMs ?: 0L,
         // Nobody to ask: the last row says so and has a Retry.
         onRefresh = if (needsNoComputer || isOffline) null else load::pull,
+        notRefreshed = failure?.takeIf { load.hasPullFailed }?.let {
+            "${UeWords.couldntRefresh(lang)} · ${it.why(computer, isOffline, lang)}"
+        },
+        isRetrying = load.isRetrying,
     )
 }
 
@@ -153,11 +169,16 @@ internal fun BranchPickerSheet(
     modifier: Modifier = Modifier,
     fetchedAtEpochMs: Long = 0L,
     onRefresh: (suspend () -> Unit)? = null,
+    /** The list was pulled and nothing came: says so over the rows, instead of in the last one. */
+    notRefreshed: String? = null,
+    isRetrying: Boolean = false,
 ) {
     val lang = LocalAppLanguage.current
     val query = typed.trim()
     val listState = rememberLazyListState()
     BranchPagesEffect(pages, listState, total = sheet.rows.size)
+    // A list stays at the row it stood at, so a line that comes over the first one would be out of sight.
+    LaunchedEffect(notRefreshed != null) { if (notRefreshed != null) listState.scrollToItem(0) }
     val shownRows = remember(sheet.rows, pages.shown) { sheet.rows.take(pages.shown) }
 
     PocketIonModalSheet(
@@ -165,7 +186,7 @@ internal fun BranchPickerSheet(
         header = SheetHeader.Search(
             query = typed,
             onQueryChange = onType,
-            placeholder = sheet.total?.let { UeWords.searchBranches(it, lang) } ?: tr("Search branches", "搜索分支"),
+            placeholder = sheet.total?.let { UeWords.searchBranches(it, lang) } ?: UeWords.searchBranchNames(lang),
         ),
         onDismiss = onDismiss,
         modifier = modifier.testTag("home-branch-picker-sheet"),
@@ -181,12 +202,23 @@ internal fun BranchPickerSheet(
             showsSecondLine = false,
             what = tr("branches", "分支"),
         ),
-        lastRow = sheet.list.toLastRow(onRetry),
+        lastRow = if (notRefreshed == null) sheet.list.toLastRow(onRetry) else null,
         tags = BranchPickerTags,
         onRefresh = onRefresh,
         pinned = onNewWorktree?.let { onChange -> { NewWorktreeSwitch(isOn = createNewWorktree, onChange = onChange) } },
         listState = listState,
     ) {
+        if (notRefreshed != null) {
+            item(key = "not-refreshed") {
+                SheetFailedLine(
+                    text = notRefreshed,
+                    onRetry = onRetry,
+                    retryTag = "branch-picker-refresh-retry",
+                    modifier = Modifier.testTag("branch-picker-refresh-failed"),
+                    isRetrying = isRetrying,
+                )
+            }
+        }
         section(title = project.name, key = "branches") {
             items(shownRows, key = { it.name }) { branch ->
                 val page = LocalPageNow.current
@@ -222,12 +254,17 @@ private val BranchPickerTags = SheetTags(
 
 /** How many branches the list shows. A new query gets a new one, so it starts with the first page again. */
 @Stable
-internal class BranchPages {
-    var shown by mutableIntStateOf(RepoBranchesSnapshot.CLIENT_PAGE_SIZE)
+internal class BranchPages(shown: Int = RepoBranchesSnapshot.CLIENT_PAGE_SIZE) {
+    var shown by mutableIntStateOf(shown)
         private set
 
     fun reached(lastVisible: Int, total: Int) {
         shown = BranchSheet.nextShown(shown, total, lastVisible)
+    }
+
+    companion object {
+        /** Turning the phone keeps the place in a long list. */
+        val Saver: Saver<BranchPages, Int> = Saver(save = { it.shown }, restore = { BranchPages(it) })
     }
 }
 

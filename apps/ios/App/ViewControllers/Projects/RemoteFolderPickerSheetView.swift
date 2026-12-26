@@ -436,6 +436,8 @@ struct RemoteFolderPickerPage: View {
             } catch {
                 startPath = "/"
             }
+            // A path was typed in the meantime.
+            guard wantedPath.isEmpty else { return }
         }
         await loadDirectory(path: startPath)
     }
@@ -450,7 +452,8 @@ struct RemoteFolderPickerPage: View {
         let grey = Task {
             do {
                 try await Task.sleep(for: .seconds(PocketIonSpec.Wait.show))
-                showsGrey = true
+                // The folder that was opened after it may be there already.
+                if wantedPath == normalized { showsGrey = true }
             } catch {
                 return // The answer was quicker.
             }
@@ -466,6 +469,7 @@ struct RemoteFolderPickerPage: View {
 
         do {
             let loaded = try await store.readRemoteDirectory(path: normalized, targetHostId: targetHostId)
+            // Another folder was opened before this one answered.
             guard wantedPath == normalized else { return }
             entries = loaded
             currentPath = normalized

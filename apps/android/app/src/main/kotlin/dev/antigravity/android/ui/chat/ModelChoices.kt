@@ -24,7 +24,7 @@ internal data class ModelChoices(
         models.takeUnless { isOrchestratorOn }?.firstOrNull { it.containsModelId(selectedModelId) }
 
     val chosen: CascadeModelConfig? get() = chosenOf(primary) ?: chosenOf(more)
-    val isChosenAmongMore: Boolean get() = more.any { it.containsModelId(selectedModelId) }
+    val chosenAmongMoreId: String? get() = more.firstOrNull { it.containsModelId(selectedModelId) }?.modelId
     val otherPrimary: List<CascadeModelConfig> get() = primary.filterNot { it.modelId == chosenOf(primary)?.modelId }
     val otherMore: List<CascadeModelConfig> get() = more.filterNot { it.modelId == chosenOf(more)?.modelId }
 

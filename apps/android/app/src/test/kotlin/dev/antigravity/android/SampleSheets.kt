@@ -37,11 +37,8 @@ internal fun SampleSearchSheet(onDismiss: () -> Unit, typed: String = "", hasMan
     val coordinator = remember {
         AntigravityCoreCoordinator.createEsddVerificationCoordinator().also { AndroidShowcaseScene.PICK_HOME.setUpPickSheet(it) }
     }
-    var query by remember { mutableStateOf(typed) }
     GlobalSearchSheet(
         coordinator = coordinator,
-        query = query,
-        onQueryChange = { query = it },
         summaries = remember {
             val few = coordinator.syncState.value.summaries
             if (hasMany) few + few.map { it.copy(cascadeId = "${it.cascadeId}-again") } else few
@@ -50,6 +47,7 @@ internal fun SampleSearchSheet(onDismiss: () -> Unit, typed: String = "", hasMan
         onSelectConversation = {},
         onSelectProject = {},
         onDismiss = onDismiss,
+        initialQuery = typed,
     )
 }
 

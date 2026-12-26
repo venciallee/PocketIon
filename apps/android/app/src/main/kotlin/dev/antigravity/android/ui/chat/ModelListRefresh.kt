@@ -75,7 +75,7 @@ internal fun modelListNote(
 ): ModelListNote? {
     val isOwnList = settings.hasLiveModelCatalog
     if (!isOwnList && (settings.isRefreshingModels || connection.isConnecting)) {
-        return ModelListNote(language.t("Syncing your account's model list…", "正在同步当前账号的模型列表…"), isBusy = true)
+        return ModelListNote(language.t("Syncing your account’s model list…", "正在同步当前账号的模型列表…"), isBusy = true)
     }
     if (failure != null) {
         val computer = DeviceGroupingHelper.cleanDeviceLabel(connection.activeHost?.hostname, fallback = "")
@@ -88,13 +88,7 @@ internal fun modelListNote(
         }
         return ModelListNote("${UeWords.couldnt(language.t("refresh models", "刷新模型"), language)} · $why")
     }
-    if (isOwnList) return null
-    return ModelListNote(
-        language.t(
-            "Showing default catalog · Tap Refresh to sync account models",
-            "当前为默认列表 · 点击刷新以同步账号模型",
-        ),
-    )
+    return if (isOwnList) null else ModelListNote(UeWords.defaultModels(language))
 }
 
 @Composable

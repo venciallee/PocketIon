@@ -69,8 +69,8 @@ internal fun HomeProjectPickerSheet(
     modifier: Modifier = Modifier,
 ) {
     val lang = LocalAppLanguage.current
-    // Rows are fixed while the sheet is open: a project that syncs in would move the row under a pressed finger. An empty
-    // sheet still fills in.
+    // Rows are fixed while the sheet is open: a project that syncs in would move the row under a pressed finger, also at the
+    // end of the list, because the sheet grows upwards. An empty sheet still fills in.
     val fixedProjects = remember(projects.isEmpty()) { projects }
     var query by rememberSaveable { mutableStateOf("") }
     val sheet = remember(fixedProjects, query) { ProjectSheet.of(fixedProjects, query) }
@@ -79,7 +79,11 @@ internal fun HomeProjectPickerSheet(
 
     PocketIonModalSheet(
         kind = SheetKind.List,
-        header = SheetHeader.Search(query, { query = it }, UeWords.searchProjects(sheet.total, lang)),
+        header = SheetHeader.Search(
+            query = query,
+            onQueryChange = { query = it },
+            placeholder = if (sheet.total == 0) UeWords.searchProjectNames(lang) else UeWords.searchProjects(sheet.total, lang),
+        ),
         onDismiss = onDismiss,
         modifier = modifier.testTag("home-project-sheet"),
         state = if (sheet.hasMatches || sheet.showsNoProject) {
@@ -182,7 +186,7 @@ private fun NoRepositoriesRow(noRepositories: NoRepositories) {
         )
         if (!noRepositories.isSyncing) {
             PocketIonInkButton(
-                text = tr("Sync Repositories", "同步仓库"),
+                text = tr("Sync repositories", "同步仓库"),
                 onClick = noRepositories.onSync,
                 size = PocketIonButtonSize.SMALL_40,
                 modifier = Modifier.testTag("btn-sync-repositories"),

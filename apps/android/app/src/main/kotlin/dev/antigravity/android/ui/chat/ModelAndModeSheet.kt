@@ -8,6 +8,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -28,6 +29,8 @@ import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.CascadeModelConfig
 import dev.antigravity.shared.model.OfficialGoogleSubscriptionLinks
 import dev.antigravity.shared.model.ThinkingEffortLevel
+import dev.antigravity.shared.model.UeSpec
+import dev.antigravity.shared.model.UeWords
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -52,12 +55,21 @@ fun ModelAndModeSheetScreen(
 
     val cascadeId = conversationCascadeId?.trim()?.takeIf { it.isNotEmpty() }
     val choices = remember(settings, cascadeId) { ModelChoices.of(settings, cascadeId) }
-    var showsMoreModels by remember { mutableStateOf(choices.isChosenAmongMore) }
-    if (choices.isChosenAmongMore) showsMoreModels = true
+    val chosenAmongMoreId = choices.chosenAmongMoreId
+    var showsMoreModels by rememberSaveable { mutableStateOf(chosenAmongMoreId != null) }
+    // The group opens for the model that is chosen in it, once: "Fewer models" closes it all the same.
+    var openedFor by rememberSaveable { mutableStateOf(chosenAmongMoreId) }
+    LaunchedEffect(chosenAmongMoreId) {
+        if (chosenAmongMoreId != null && chosenAmongMoreId != openedFor) showsMoreModels = true
+        openedFor = chosenAmongMoreId
+    }
     val select = rememberModelSelect(coordinator, cascadeId, choices)
-    var page by remember(initialShowUsagePage) {
-        val locked = choices.locked.firstOrNull { it.modelId == initialLockedModelId }
-        mutableStateOf<ModelPage?>(if (initialShowUsagePage) ModelPage.Usage else locked?.let { ModelPage.Locked(it) })
+    var showsUsage by rememberSaveable(initialShowUsagePage) { mutableStateOf(initialShowUsagePage) }
+    var explainedModelId by rememberSaveable { mutableStateOf(initialLockedModelId) }
+    val page: ModelPage? = if (showsUsage) {
+        ModelPage.Usage
+    } else {
+        choices.locked.firstOrNull { it.modelId == explainedModelId }?.let { ModelPage.Locked(it) }
     }
 
     val hasComputer = connection.hasPairedBackend || connection.isConnected
@@ -66,7 +78,7 @@ fun ModelAndModeSheetScreen(
     LaunchedEffect(hasComputer, connection.isConnected, connection.isCloudOnline, connection.activeHost?.instanceId) {
         if (!hasComputer) return@LaunchedEffect
         // With a list to show, the new one waits until the sheet stands still.
-        if (settings.hasLiveModelCatalog) delay(SHEET_SETTLES_MS)
+        if (settings.hasLiveModelCatalog) delay(UeSpec.Wait.SETTLE)
         refresh.run()
     }
     val note = if (hasComputer) modelListNote(connection, health, settings, refresh.failure, lang) else null
@@ -94,15 +106,15 @@ fun ModelAndModeSheetScreen(
                         settings = settings,
                         note = note.takeIf { refresh.failure != null },
                         onRefresh = refreshNow.takeIf { hasComputer },
-                        onBack = { page = null },
+                        onBack = { showsUsage = false },
                     )
                     is ModelPage.Locked -> LockedModelPage(
                         model = open.model,
                         onRefresh = {
-                            page = null
+                            explainedModelId = null
                             refreshNow()
                         },
-                        onBack = { page = null },
+                        onBack = { explainedModelId = null },
                     )
                 }
             }
@@ -114,14 +126,14 @@ fun ModelAndModeSheetScreen(
             showsMoreModels = showsMoreModels,
             onMoreModels = { showsMoreModels = !showsMoreModels },
             select = select,
-            onExplain = { page = ModelPage.Locked(it) },
+            onExplain = { explainedModelId = it.modelId },
             lockedTitle = OfficialGoogleSubscriptionLinks.paidModelsSectionHeader(language = lang),
         )
         item(key = "quota") {
             QuotaTiles(
                 quota = settings.quota,
                 onOpen = {
-                    page = ModelPage.Usage
+                    showsUsage = true
                     if (hasComputer) scope.launch { refresh.run() }
                 },
             )
@@ -129,7 +141,7 @@ fun ModelAndModeSheetScreen(
         item(key = "from-when") {
             val style = LocalPocketIonStyle.current
             Text(
-                text = tr("Applies from your next message, in this conversation.", "将从本会话的下一条消息开始生效。"),
+                text = UeWords.modelFromNextMessage(lang),
                 style = style.typography.bodyMedium,
                 color = style.colors.inkSecondary,
                 modifier = Modifier.padding(horizontal = style.spacing.s4),
@@ -137,8 +149,6 @@ fun ModelAndModeSheetScreen(
         }
     }
 }
-
-private const val SHEET_SETTLES_MS = 450L
 
 /** What was opened from the list, in the same sheet. */
 private sealed interface ModelPage {

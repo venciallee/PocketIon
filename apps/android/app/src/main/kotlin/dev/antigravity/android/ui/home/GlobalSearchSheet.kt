@@ -6,8 +6,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -20,12 +23,12 @@ import dev.antigravity.android.core.ui.components.SheetKind
 import dev.antigravity.android.core.ui.components.SheetTags
 import dev.antigravity.android.core.ui.components.visibleSheetRows
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
-import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.ConversationRowActivity
 import dev.antigravity.shared.model.ProjectWorkspace
+import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeWords
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -33,31 +36,25 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 
-/** After the last key, before the list changes. */
-private const val SEARCH_SETTLES_MS = 120L
-
-/** Up to here the latest conversations are picked without leaving the main thread. */
-private const val FEW_CONVERSATIONS = 40
-
 private const val CONVERSATIONS = "conversations"
 
 /**
  * Finds a conversation or a project by its name (`v2-and-sheet-search`). Everything is on the phone, so there is nothing
- * to wait for and nothing that a missing computer changes.
+ * to wait for and nothing that a missing computer changes. It opens empty every time.
  */
 @Composable
 internal fun GlobalSearchSheet(
     coordinator: AntigravityCoreCoordinator,
-    query: String,
-    onQueryChange: (String) -> Unit,
     summaries: List<CascadeSummary>,
     projects: List<ProjectWorkspace>,
     onSelectConversation: (String) -> Unit,
     onSelectProject: (String) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    initialQuery: String = "",
 ) {
     val lang = LocalAppLanguage.current
+    var query by rememberSaveable { mutableStateOf(initialQuery) }
     val activityOf = rememberActivities(coordinator)
     val results by rememberSearchResults(coordinator, summaries, projects, query.trim())
     val isSearching = results.query.isNotEmpty()
@@ -66,15 +63,15 @@ internal fun GlobalSearchSheet(
 
     PocketIonModalSheet(
         kind = SheetKind.List,
-        header = SheetHeader.Search(query, onQueryChange, tr("Search conversations & projects", "搜索对话与项目")),
+        header = SheetHeader.Search(query, { query = it }, UeWords.searchEverything(lang)),
         onDismiss = onDismiss,
         modifier = modifier.testTag("global-search-sheet"),
         state = when {
             !results.isEmpty -> SheetContentState.Content
             isSearching -> SheetContentState.Empty(
                 title = UeWords.noMatches(results.query, lang),
-                message = tr("Search looks at titles and project names.", "只搜索标题和项目名。"),
-                action = SheetAction(UeWords.clearSearch(lang)) { onQueryChange("") },
+                message = UeWords.searchLooksAt(lang),
+                action = SheetAction(UeWords.clearSearch(lang)) { query = "" },
             )
             else -> SheetContentState.Empty(UeWords.noConversations(lang))
         },
@@ -99,7 +96,7 @@ internal fun GlobalSearchSheet(
                     title = coordinator.displayTitleForSummary(summary),
                     project = results.projectNamesById[summary.cascadeId] ?: AntigravityCloudDetector.displayProjectLabel(
                         rawSlug = summary.projectSlug,
-                        fallback = tr(AntigravityCloudDetector.NO_PROJECT_DISPLAY_NAME, "最近"),
+                        fallback = UeWords.noProject(lang),
                     ),
                     updatedAtMs = summary.updatedAtEpochMs,
                     activity = activityOf(summary),
@@ -117,18 +114,23 @@ private fun rememberSearchResults(
     summaries: List<CascadeSummary>,
     projects: List<ProjectWorkspace>,
     query: String,
-): State<GlobalSearchResults> = produceState(
-    initialValue = remember { searchEverything(coordinator, summaries, projects, query) },
-    key1 = summaries,
-    key2 = projects,
-    key3 = query to coordinator.isVerificationMode,
-) {
-    if (coordinator.isVerificationMode || (query.isEmpty() && summaries.size <= FEW_CONVERSATIONS)) {
-        value = searchEverything(coordinator, summaries, projects, query)
-        return@produceState
+): State<GlobalSearchResults> {
+    // Only the latest rows are found fast enough for the main thread, whatever was typed before the phone was turned.
+    fun findsAtOnce(text: String) = text.isEmpty() || coordinator.isVerificationMode
+    val firstQuery = remember { query }
+    return produceState(
+        initialValue = remember { searchEverything(coordinator, summaries, projects, query.takeIf(::findsAtOnce).orEmpty()) },
+        key1 = summaries,
+        key2 = projects,
+        key3 = query to coordinator.isVerificationMode,
+    ) {
+        if (findsAtOnce(query)) {
+            value = searchEverything(coordinator, summaries, projects, query)
+            return@produceState
+        }
+        if (query != firstQuery) delay(UeSpec.Wait.TYPING_HERE)
+        value = withContext(Dispatchers.Default) { searchEverything(coordinator, summaries, projects, query) }
     }
-    if (query.isNotEmpty()) delay(SEARCH_SETTLES_MS)
-    value = withContext(Dispatchers.Default) { searchEverything(coordinator, summaries, projects, query) }
 }
 
 /** What is going on in a conversation, with the messages of this phone that couldn't be sent. */

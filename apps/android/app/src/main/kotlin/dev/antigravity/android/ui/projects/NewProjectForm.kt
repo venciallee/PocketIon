@@ -6,6 +6,9 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.mapSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
@@ -19,10 +22,14 @@ import dev.antigravity.shared.model.RemoteFolderPathUtils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.Json
 
 private const val NAME_OF_LAST_RESORT = "new-project"
 
-/** What is typed and picked in New project, and what follows from it. */
+/**
+ * What is typed and picked in New project, and what follows from it. The folder list in its place and turning the phone
+ * leave it as it is.
+ */
 @Stable
 internal class NewProjectForm(private val isDemo: Boolean, startName: String, targets: NewProjectTargetResolution) {
     var targets by mutableStateOf(targets)
@@ -154,6 +161,41 @@ internal class NewProjectForm(private val isDemo: Boolean, startName: String, ta
             localFolderPath = if (isCloud) "" else folder.trim(),
         )
     }
+
+    private fun toSaved(): Map<String, Any?> = mapOf(
+        "place" to wantedPlace.name,
+        "host" to hostId,
+        "name" to name,
+        "filledInName" to filledInName,
+        "folder" to folder,
+        "source" to source.name,
+        "repoQuery" to repoQuery,
+        "repo" to repo?.let { Json.encodeToString(GitHubRepoItem.serializer(), it) },
+        "driveLink" to driveLink,
+        "wantsFolders" to wantsFolders,
+    )
+
+    private fun takeSaved(saved: Map<String, Any?>) {
+        fun text(key: String) = saved[key] as? String ?: ""
+        wantedPlace = ProjectRuntimeTarget.valueOf(text("place"))
+        hostId = saved["host"] as? String
+        name = text("name")
+        filledInName = text("filledInName")
+        folder = text("folder")
+        source = ProjectSourceKind.valueOf(text("source"))
+        repoQuery = text("repoQuery")
+        repo = (saved["repo"] as? String)?.let { Json.decodeFromString(GitHubRepoItem.serializer(), it) }
+        driveLink = text("driveLink")
+        wantsFolders = saved["wantsFolders"] == true
+    }
+
+    companion object {
+        /** [create] makes an untouched form; what was typed goes back into it. */
+        fun saver(create: () -> NewProjectForm): Saver<NewProjectForm, Any> = mapSaver(
+            save = { form -> form.toSaved() },
+            restore = { saved -> create().also { it.takeSaved(saved) } },
+        )
+    }
 }
 
 /**
@@ -177,7 +219,8 @@ internal fun rememberNewProjectForm(coordinator: AntigravityCoreCoordinator): Ne
     val connection by coordinator.connectionState.collectAsStateWithLifecycle()
     val isDemo = coordinator.isVerificationMode
     val targets = remember(connection, isDemo) { connection.resolveNewProjectTargets(isVerificationMode = isDemo) }
-    val form = remember(coordinator) { NewProjectForm(isDemo, startName = if (isDemo) "ledger-svc" else "", targets = targets) }
+    val create = { NewProjectForm(isDemo, startName = if (isDemo) "ledger-svc" else "", targets = targets) }
+    val form = rememberSaveable(coordinator, saver = NewProjectForm.saver(create), init = create)
     LaunchedEffect(form, targets) { form.update(targets) }
     return form
 }

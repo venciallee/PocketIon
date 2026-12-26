@@ -127,6 +127,16 @@ final class SheetListStateTests: XCTestCase {
         XCTAssertEqual(other.message(computer: "", language: .english), "Your computer answered with an error.")
     }
 
+    func testWhyInOneLine() {
+        func why(_ failure: SheetListFailure, isOffline: Bool, _ language: AppLanguage = .english) -> String {
+            failure.why(computer: "MacBook Pro", isOffline: isOffline, language: language)
+        }
+        XCTAssertEqual(why(noAnswer, isOffline: false), "MacBook Pro didn’t answer.")
+        XCTAssertEqual(why(noAnswer, isOffline: true), "MacBook Pro is offline")
+        XCTAssertEqual(why(noAnswer, isOffline: true, .zhHans), "MacBook Pro 已离线")
+        XCTAssertEqual(why(signIn, isOffline: true), "Sign in again on MacBook Pro, then retry.", "Only this can be done")
+    }
+
     func testAComputerWithoutAName() {
         XCTAssertEqual(noAnswer.message(computer: " ", language: .english), "Your computer didn’t answer.")
         XCTAssertEqual(signIn.message(computer: " ", language: .english), "Sign in again on your computer, then retry.")

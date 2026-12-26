@@ -1,7 +1,7 @@
 import XCTest
 @testable import AntigravityData
 
-/// The same cases as `ProjectSheetTest.kt`.
+/// The same cases as `ProjectSheetTest.kt`, and what only the iPhone does.
 final class ProjectSheetTests: XCTestCase {
     private static func project(
         _ id: String,
@@ -40,6 +40,14 @@ final class ProjectSheetTests: XCTestCase {
             query: ""
         )
         XCTAssertEqual(sheet.local.map(\.path), ["MacBook Pro · ~/code/api", "build-box · ~/code/api"])
+    }
+
+    func testWhatSyncsInComesAfterTheRowsThatAreThere() {
+        let shown = [projects[1], projects[2]]
+        XCTAssertEqual(ProjectSheet.adding(projects, to: shown).map(\.id), ["2", "3", "1", "4", "no-project"])
+        XCTAssertEqual(ProjectSheet.adding([projects[0]], to: shown).map(\.id), ["2", "3", "1"], "And none leaves")
+        XCTAssertEqual(ProjectSheet.adding(projects, to: []), projects)
+        XCTAssertEqual(ProjectSheet.adding(Array(shown.reversed()), to: shown), shown)
     }
 
     func testAQueryNarrowsWithoutMoving() {

@@ -1,8 +1,19 @@
 import AntigravityData
 import SwiftUI
 
+/// A model the account can't use, as a page to open.
+struct LockedModel: Hashable {
+    let model: CascadeModelConfig
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(model.modelId)
+    }
+}
+
 /// Models the account can't use. A tap says why, inside the same sheet.
 struct LockedModelsSection: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
     let models: [CascadeModelConfig]
     let language: AppLanguage
     let onOpen: (CascadeModelConfig) -> Void
@@ -18,46 +29,44 @@ struct LockedModelsSection: View {
     }
 
     private func row(_ model: CascadeModelConfig) -> some View {
-        HStack(spacing: PocketIonSpec.Distance.iconGap) {
-            Image(systemName: "lock.fill")
-                .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
-                .foregroundStyle(AntigravityTheme.inkMuted)
-                .accessibilityHidden(true)
-            Text(model.canonicalDisplayName)
-                .pocketIonFont(.callout)
-                .foregroundStyle(AntigravityTheme.inkSecondary)
-                .lineLimit(2)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Text(model.resolvedDisabledBadge(language: language))
-                .pocketIonFont(.footnote)
-                .foregroundStyle(AntigravityTheme.inkSecondary)
-                .lineLimit(1)
-                .fixedSize()
-            Button {
-                open(model)
-            } label: {
+        let badge = model.resolvedDisabledBadge(language: language)
+        return Button {
+            onOpen(model)
+        } label: {
+            HStack(spacing: PocketIonSpec.Distance.iconGap) {
+                Image(systemName: "lock.fill")
+                    .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
+                    .foregroundStyle(AntigravityTheme.inkMuted)
+                PocketIonRowValueLayout {
+                    name(model)
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
+                    Text(badge)
+                        .pocketIonFont(.footnote)
+                        .foregroundStyle(AntigravityTheme.inkSecondary)
+                    // Only measured: whether the whole name fits beside the badge.
+                    name(model).hidden()
+                }
                 Image(systemName: "info.circle")
                     .font(.system(size: PocketIonMetrics.IconSize.row))
                     .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .frame(width: PocketIonMetrics.minTouchTargetPt, height: PocketIonMetrics.minTouchTargetPt)
-                    .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            // The glyph lines up with the ends of the other rows, the finger still gets 44.
-            .padding(.trailing, -PocketIonSpacing.s12)
-            .padding(.vertical, -PocketIonSpacing.s10)
-            .accessibilityLabel(language.t("Why unavailable", "查看不可用说明"))
-            .accessibilityIdentifier("btn-disabled-model-info-\(model.modelId)")
+            .pocketIonSheetRow(lines: 1, hasIcon: false)
         }
-        .pocketIonSheetRow(lines: 1, hasIcon: false)
-        .onTapGesture { open(model) }
+        .buttonStyle(.pocketIonRow)
+        .accessibilityLabel(model.canonicalDisplayName)
+        .accessibilityValue(badge)
+        .accessibilityHint(language.t("Why unavailable", "查看不可用说明"))
+        .accessibilityIdentifier("btn-disabled-model-info-\(model.modelId)")
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("model-row-disabled-\(model.modelId)")
     }
 
-    private func open(_ model: CascadeModelConfig) {
-        AntigravityHaptics.selection()
-        onOpen(model)
+    private func name(_ model: CascadeModelConfig) -> some View {
+        Text(model.canonicalDisplayName)
+            .pocketIonFont(.callout)
+            .foregroundStyle(AntigravityTheme.inkSecondary)
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -101,7 +110,7 @@ struct LockedModelPage: View {
                     if let url = OfficialGoogleSubscriptionLinks.iosGoogleAppStoreURL { openURL(url) }
                 }
                 PocketIonCapsuleButton(
-                    language.t("Already subscribed? Refresh models", "已购买？刷新模型列表"),
+                    PocketIonWords.alreadySubscribed(language),
                     role: .secondary,
                     size: .regular,
                     isFullWidth: true,

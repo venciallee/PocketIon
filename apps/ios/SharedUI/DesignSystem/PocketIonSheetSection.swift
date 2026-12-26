@@ -170,16 +170,11 @@ extension EnvironmentValues {
 
 public extension View {
     /// For a row in a `PocketIonSheetSection` that isn't a `PocketIonListRow`: its margins, its least height, and the
-    /// line above it. `minHeight` is for a board that draws another height.
-    func pocketIonSheetRow(
-        lines: Int = 2,
-        hasIcon: Bool = true,
-        hasLine: Bool = true,
-        minHeight: CGFloat? = nil
-    ) -> some View {
+    /// line above it.
+    func pocketIonSheetRow(lines: Int = 2, hasIcon: Bool = true, hasLine: Bool = true) -> some View {
         padding(.horizontal, PocketIonSpec.Distance.inset)
             .padding(.vertical, PocketIonSpacing.s10)
-            .frame(maxWidth: .infinity, minHeight: minHeight ?? (lines > 1 ? PocketIonSpec.Row.two : PocketIonSpec.Row.one))
+            .frame(maxWidth: .infinity, minHeight: lines > 1 ? PocketIonSpec.Row.two : PocketIonSpec.Row.one)
             .contentShape(Rectangle())
             .pocketIonSheetRowLine(hasIcon: hasIcon, isHidden: !hasLine)
     }
@@ -328,15 +323,62 @@ struct PocketIonSheetMessage: View {
 
 // MARK: - Under the last box
 
+/// The ring comes after 300 ms and stays for 500, so a quick answer shows none. Until it comes, the row says what it said.
 struct PocketIonSheetLastRowView: View {
     @Environment(\.appLanguage) private var lang
 
-    let row: PocketIonSheetLastRow
+    let row: PocketIonSheetLastRow?
     let identifiers: PocketIonSheetIdentifiers
+
+    @State private var before: PocketIonSheetLastRow?
+    @State private var ringSince: Date?
+
+    private struct Said: Equatable {
+        let text: String?
+        let isLoading: Bool
+    }
 
     private static var ring: CGFloat { 16 }
 
+    private var isLoading: Bool { row?.isLoading == true }
+
+    private var drawn: PocketIonSheetLastRow? {
+        if ringSince != nil { return .loading }
+        return isLoading ? before : row
+    }
+
     var body: some View {
+        VStack(spacing: 0) {
+            if let drawn { content(drawn) }
+        }
+        .onChange(of: Said(text: row?.text, isLoading: isLoading), initial: true) {
+            if !isLoading { before = row }
+        }
+        .task(id: isLoading) { await followRing() }
+    }
+
+    private func followRing() async {
+        if isLoading, ringSince == nil {
+            let isRetry = if case .failed = before { true } else { false }
+            // After Retry the ring is the answer to the tap.
+            if !isRetry {
+                do { try await Task.sleep(for: .seconds(PocketIonSpec.Wait.show)) } catch { return }
+            }
+            turnRing(on: true)
+        } else if !isLoading, let ringSince {
+            let left = PocketIonSpec.Wait.hold - Date.now.timeIntervalSince(ringSince)
+            if left > 0 {
+                do { try await Task.sleep(for: .seconds(left)) } catch { return }
+            }
+            turnRing(on: false)
+        }
+    }
+
+    private func turnRing(on isOn: Bool) {
+        withAnimation(.easeOut(duration: PocketIonPopupSpec.contentFade)) { ringSince = isOn ? .now : nil }
+    }
+
+    private func content(_ row: PocketIonSheetLastRow) -> some View {
         Group {
             switch row {
             case .loading:
@@ -349,20 +391,13 @@ struct PocketIonSheetLastRowView: View {
                 .accessibilityElement()
                 .accessibilityLabel(PocketIonWords.loading("", lang).trimmingCharacters(in: .whitespaces))
             case .note(let text):
-                words(text)
+                Text(text)
+                    .pocketIonFont(.footnote)
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity)
             case .failed(let text, let retry):
-                HStack(spacing: PocketIonSpec.Distance.iconGap) {
-                    words(text)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    PocketIonSheetInkButton(
-                        title: PocketIonWords.retry(lang),
-                        size: .row,
-                        identifier: identifiers.lastRowRetry,
-                        action: retry
-                    )
-                }
+                PocketIonSheetFailedLine(text, identifier: identifiers.lastRowRetry, retry: retry)
             }
         }
         .padding(.horizontal, PocketIonSpec.Distance.inset)
@@ -370,11 +405,38 @@ struct PocketIonSheetLastRowView: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(identifiers.lastRow)
     }
+}
 
-    private func words(_ text: String) -> some View {
-        Text(text)
-            .pocketIonFont(.footnote)
-            .foregroundStyle(AntigravityTheme.inkSecondary)
+/// What went wrong while the rows stay, and Retry at the right.
+struct PocketIonSheetFailedLine: View {
+    @Environment(\.appLanguage) private var lang
+
+    private let text: String
+    private let isRetrying: Bool
+    private let identifier: String
+    private let retry: () -> Void
+
+    init(_ text: String, isRetrying: Bool = false, identifier: String, retry: @escaping () -> Void) {
+        self.text = text
+        self.isRetrying = isRetrying
+        self.identifier = identifier
+        self.retry = retry
+    }
+
+    var body: some View {
+        HStack(spacing: PocketIonSpec.Distance.iconGap) {
+            Text(text)
+                .pocketIonFont(.footnote)
+                .foregroundStyle(AntigravityTheme.inkSecondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            PocketIonSheetInkButton(
+                title: PocketIonWords.retry(lang),
+                size: .row,
+                isLoading: isRetrying,
+                identifier: identifier,
+                action: retry
+            )
+        }
     }
 }
 

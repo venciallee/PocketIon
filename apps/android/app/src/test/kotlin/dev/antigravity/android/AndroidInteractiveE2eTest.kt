@@ -6562,7 +6562,7 @@ class AndroidInteractiveE2eTest {
         val createdSummary = coordinator.syncState.value.summaries.first { it.cascadeId == createdId }
         assertEquals("inst-online-a", createdSummary.originInstanceUuid)
         assertEquals("online-mac", createdSummary.originHostName)
-        composeRule.onNodeWithTag("draft-project-selector").assertContentDescriptionContains("Project, No Project")
+        composeRule.onNodeWithTag("draft-project-selector").assertContentDescriptionContains("Project, No project")
         composeRule.onNodeWithTag("draft-host-selector").assertContentDescriptionContains("Computer, online-mac")
 
         kotlinx.coroutines.runBlocking { coordinator.close() }

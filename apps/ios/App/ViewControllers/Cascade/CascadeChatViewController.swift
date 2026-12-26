@@ -5137,7 +5137,7 @@ private struct CascadeDraftTargetSelectorBarView: View {
 
     var body: some View {
         let isNoProj = AntigravityCloudDetector.isNoProjectSlug(draft.projectSlug)
-        let localizedNoProject = lang.t("No Project", "无项目")
+        let localizedNoProject = PocketIonWords.noProject(lang)
         let currentLabel = isNoProj
             ? localizedNoProject
             : (activeProjectWorkspaceName ?? AntigravityCloudDetector.stripProjectScopePrefix(draft.projectSlug))

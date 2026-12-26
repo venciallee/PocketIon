@@ -2615,6 +2615,21 @@ final class KmpEnginePortTests: XCTestCase {
             store.availableModels.map(\.displayName),
             ["Gemini 4 Hydrogen", "Gemini 4 Carbon", "Gemini 4 Neon"]
         )
+        XCTAssertNil(store.modelCatalogFailure, "A computer too old to have a list didn't fail")
+
+        // A refresh that failed says why, over the models that were there
+        for kind in [SheetListFailure.Kind.noAnswer, .signIn] {
+            await engine.setReturnOfflineFallback(true, failure: SheetListFailure(kind: kind))
+            await store.refreshModelCatalog(forceRefresh: true)
+            XCTAssertEqual(store.modelCatalogFailure?.kind, kind)
+            XCTAssertEqual(store.availableModels.count, 3)
+        }
+        await engine.setReturnOfflineFallback(false)
+        await store.refreshModelCatalog(forceRefresh: true)
+        XCTAssertNil(store.modelCatalogFailure, "The next one that works clears it")
+        await engine.setReturnOfflineFallback(true, failure: SheetListFailure(kind: .noAnswer))
+        await store.refreshModelCatalog(forceRefresh: true)
+        XCTAssertNotNil(store.modelCatalogFailure)
 
         // Cold-start store immediately hydrates persisted Starter catalog
         let coldStore = AntigravitySessionStore.makeLiveStore(
@@ -2631,6 +2646,7 @@ final class KmpEnginePortTests: XCTestCase {
         // Sign-out resets catalog & clears persisted cache
         await store.disconnectBackendAndClearKeychain()
         XCTAssertFalse(store.hasLiveModelCatalog)
+        XCTAssertNil(store.modelCatalogFailure)
         let cachedAfterSignOut = await projection.loadModelCatalog()
         XCTAssertNil(cachedAfterSignOut)
     }
@@ -5517,9 +5533,11 @@ private actor ModelCatalogKmpEngineDouble: AntigravityKmpEnginePort {
     nonisolated var lastHandshakeDiagnostic: String { "engine=ModelCatalogKmpEngineDouble" }
     var fetchModelCatalogCalls: Int = 0
     var returnOfflineFallback: Bool = false
+    private var failure: SheetListFailure?
 
-    func setReturnOfflineFallback(_ value: Bool) {
+    func setReturnOfflineFallback(_ value: Bool, failure: SheetListFailure? = nil) {
         returnOfflineFallback = value
+        self.failure = failure
     }
 
     func fetchModelCatalog(forceRefresh: Bool) async -> AntigravityRPCClient.LiveModelCatalogResult? {
@@ -5527,7 +5545,8 @@ private actor ModelCatalogKmpEngineDouble: AntigravityKmpEnginePort {
         if returnOfflineFallback {
             return AntigravityRPCClient.LiveModelCatalogResult(
                 models: CascadeModelConfig.liveDefaultCatalog,
-                isFromLiveServer: false
+                isFromLiveServer: false,
+                failure: failure
             )
         }
         return AntigravityRPCClient.LiveModelCatalogResult(

@@ -18,24 +18,24 @@ struct ModelQuotaSection: View {
     var body: some View {
         let quota = store.usageQuota
         let layout = dynamicTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(spacing: PocketIonSpacing.s10))
-            : AnyLayout(HStackLayout(spacing: PocketIonSpacing.s10))
+            ? AnyLayout(VStackLayout(spacing: PocketIonSpacing.s12))
+            : AnyLayout(HStackLayout(spacing: PocketIonSpacing.s12))
 
         PocketIonSheetBoxes(lang.t("Quota", "额度")) {
             layout {
                 ModelQuotaTile(
                     title: lang.t("5h limit", "5 小时额度"),
                     percent: isPartnerPool ? quota.partnerFiveHourPercent : quota.geminiFiveHourPercent,
-                    onOpen: open
+                    onOpen: onOpenUsage
                 )
                 ModelQuotaTile(
                     title: lang.t("Weekly", "每周额度"),
                     percent: isPartnerPool ? quota.partnerWeeklyPercent : quota.geminiWeeklyPercent,
-                    onOpen: open
+                    onOpen: onOpenUsage
                 )
             }
         } trailing: {
-            Button(action: open) {
+            Button(action: onOpenUsage) {
                 HStack(spacing: PocketIonSpacing.s2) {
                     Text(lang.t("View usage", "查看用量"))
                         .pocketIonFont(.footnoteSemibold)
@@ -55,11 +55,6 @@ struct ModelQuotaSection: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("model-usage-quota-card")
-    }
-
-    private func open() {
-        AntigravityHaptics.selection()
-        onOpenUsage()
     }
 }
 
@@ -83,7 +78,7 @@ private struct ModelQuotaTile: View {
     var body: some View {
         Button(action: onOpen) {
             PocketIonGroupedCard(cornerRadius: PocketIonRadii.groupInSheet) {
-                VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
+                VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
                     HStack(spacing: PocketIonSpacing.s4) {
                         Text(title)
                             .pocketIonFont(.subhead)
@@ -108,7 +103,7 @@ private struct ModelQuotaTile: View {
                         .clipShape(Capsule())
                         .frame(height: Self.bar)
                 }
-                .padding(.horizontal, PocketIonSpacing.s14)
+                .padding(.horizontal, PocketIonSpec.Distance.inset)
                 .padding(.vertical, PocketIonSpacing.s12)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -135,6 +130,9 @@ struct ModelUsagePage: View {
             lastRow: .note(lang.t("Plan: \(plan)", "套餐：\(plan)")),
             identifiers: .init(back: "btn-usage-back")
         ) {
+            if isLivePairedMode {
+                ModelListNote(store: store)
+            }
             pool(
                 lang.t("Gemini Models", "Gemini 模型"),
                 identifier: "usage-gemini",
@@ -198,8 +196,7 @@ private struct ModelUsageRefreshRow: View {
     var body: some View {
         PocketIonSheetSection {
             Button {
-                AntigravityHaptics.selection()
-                Task { await store.refreshModelCatalog(forceRefresh: true) }
+                Task { await ModelListNote.refresh(store) }
             } label: {
                 HStack(spacing: PocketIonSpec.Distance.iconGap) {
                     Text(lang.t("Refresh", "刷新"))

@@ -4529,6 +4529,13 @@ public class AntigravityCoreCoordinator(
     @Throws(Throwable::class)
     public suspend fun reconnectNow(): Boolean = reconnectNowInternal(userInitiated = true)
 
+    /**
+     * What Retry in a sheet does while the computer is offline: [reconnectNow] for somebody who may go before it has ended.
+     * The sheet can be closed, or load anew as soon as the computer is back, and the reconnect still runs to its end.
+     */
+    @Throws(Throwable::class)
+    public suspend fun retryConnection(): Boolean = reconnectInBackground(alsoWithoutNetwork = true).await()
+
     internal suspend fun reconnectNowInternal(userInitiated: Boolean): Boolean = withContext(workDispatcher) {
         if (isVerificationMode) return@withContext true
         val conn = connectionStore.state.value
@@ -4832,12 +4839,12 @@ public class AntigravityCoreCoordinator(
 
     /**
      * The ring is gone at once, so the next pull can come at once: it joins the reconnect that is still running.
-     * Without a network a pull asks nobody. Only who taps Retry may know better than the system ([reconnectNow]).
+     * Without a network a pull asks nobody. Only who taps Retry may know better than the system ([retryConnection]).
      */
-    private fun reconnectInBackground(): Deferred<Boolean> =
+    private fun reconnectInBackground(alsoWithoutNetwork: Boolean = false): Deferred<Boolean> =
         pulledReconnect?.takeIf { it.isActive } ?: scope.async {
             try {
-                connectionStore.state.value.isDeviceNetworkReachable && reconnectNow()
+                (alsoWithoutNetwork || connectionStore.state.value.isDeviceNetworkReachable) && reconnectNow()
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Throwable) {

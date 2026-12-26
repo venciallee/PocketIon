@@ -6,6 +6,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.platform.LocalDensity
@@ -53,13 +54,17 @@ import dev.antigravity.android.ui.home.BranchPages
 import dev.antigravity.android.ui.home.BranchPickerSheet
 import dev.antigravity.android.ui.home.GlobalSearchSheet
 import dev.antigravity.android.ui.home.HomeBranchPickerSheet
+import dev.antigravity.android.ui.home.HomeProjectPickerSheet
+import dev.antigravity.android.ui.home.ProjectChoice
 import dev.antigravity.android.ui.setUpPickSheet
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.BranchSheet
 import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.CortexStepStatus
+import dev.antigravity.shared.model.ProjectWorkspace
 import dev.antigravity.shared.model.RepoBranchesSnapshot
+import dev.antigravity.shared.platform.NetworkReachabilityStatus
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
@@ -330,15 +335,12 @@ class PickSheetsTest {
         val coordinator = AntigravityCoreCoordinator(autoPreloadConversations = false, enableForegroundHeartbeatLoop = false)
         coordinator.isVerificationMode = false
         val conversations = (1..5).map(::conversation)
-        var query by mutableStateOf("")
         try {
             composeRule.mainClock.autoAdvance = false
             composeRule.setContent {
                 AntigravityTheme(darkTheme = true) {
                     GlobalSearchSheet(
                         coordinator = coordinator,
-                        query = query,
-                        onQueryChange = { query = it },
                         summaries = conversations,
                         projects = PickSheetSamples.projects,
                         onSelectConversation = {},
@@ -384,6 +386,23 @@ class PickSheetsTest {
         assertEquals(0, count("btn-clear-search"))
     }
 
+    @Test
+    fun `a conversation without a project says No project, like everywhere else`() {
+        val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
+        show {
+            GlobalSearchSheet(
+                coordinator = coordinator,
+                summaries = listOf(conversation(1).copy(projectSlug = "Recents", workspaceUri = "")),
+                projects = PickSheetSamples.projects,
+                onSelectConversation = {},
+                onSelectProject = {},
+                onDismiss = {},
+            )
+        }
+        composeRule.onNodeWithTag("search-result-cas-1").assertTextContains("No project", substring = true)
+        composeRule.onNodeWithText("Recents", substring = true).assertDoesNotExist()
+    }
+
     // endregion
 
     // region Project
@@ -405,6 +424,31 @@ class PickSheetsTest {
         composeRule.onNodeWithTag("home-project-option-payments-gateway").assertTextContains("~/code/payments-gateway")
         composeRule.onNodeWithTag("home-project-option-archive-payments-gateway").assertTextContains("~/archive/payments-gateway")
         composeRule.onNodeWithText("~/code/ledger-svc").assertDoesNotExist()
+    }
+
+    @Test
+    fun `without projects nobody counts them, and the first ones still come in`() {
+        val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
+        var projects by mutableStateOf(emptyList<ProjectWorkspace>())
+        show {
+            HomeProjectPickerSheet(
+                coordinator = coordinator,
+                projects = projects,
+                choice = ProjectChoice.Unknown,
+                noRepositories = null,
+                createScope = rememberCoroutineScope(),
+                onSelectNoProject = {},
+                onSelectProject = {},
+                onDismiss = {},
+            )
+        }
+        waitForContent()
+        composeRule.onNodeWithText("Search projects", useUnmergedTree = true).assertExists()
+
+        composeRule.runOnIdle { projects = PickSheetSamples.projects.take(2) }
+        waitForContent()
+        composeRule.onNodeWithTag("home-project-option-web-console").assertIsDisplayed()
+        composeRule.onNodeWithText("Search 2 projects", useUnmergedTree = true).assertExists()
     }
 
     @Test
@@ -438,6 +482,11 @@ class PickSheetsTest {
         if (branches != null) coordinator.workspaceStore.seedRepoBranchesForFixture(branches, AutomationLiveHost.HOST_UUID)
     }
 
+    private fun AutomationLiveHost.answerWithBranches() {
+        answers["GetRepoInfos"] = """{"repos":[{"repoUri":"${liveProject.workspaceUri}","branches":[""" +
+            """{"name":"main","isCurrentBranch":true},{"name":"feat/webhook-signatures"}]}]}"""
+    }
+
     private fun showLiveBranches(host: AutomationLiveHost) = show {
         HomeBranchPickerSheet(
             coordinator = host.coordinator,
@@ -455,8 +504,7 @@ class PickSheetsTest {
         val answer = CompletableDeferred<Unit>()
         try {
             host.seed(branches = null)
-            host.answers["GetRepoInfos"] = """{"repos":[{"repoUri":"${liveProject.workspaceUri}","branches":[""" +
-                """{"name":"main","isCurrentBranch":true},{"name":"feat/webhook-signatures"}]}]}"""
+            host.answerWithBranches()
             host.gate = answer
             showLiveBranches(host)
             assertEquals(1, count("branch-picker-skeleton"))
@@ -498,7 +546,7 @@ class PickSheetsTest {
     fun `pulling Branch asks the computer again, and the rows stay when it doesn't answer`() {
         val host = AutomationLiveHost(name = "MacBook Pro")
         try {
-            host.seed(PickSheetSamples.branches())
+            host.seed(PickSheetSamples.branches(count = 3))
             host.failingMethods["GetRepoInfos"] = HttpStatusCode.GatewayTimeout
             showLiveBranches(host)
             waitForContent()
@@ -511,7 +559,76 @@ class PickSheetsTest {
             waitForContent()
             composeRule.onNodeWithTag("home-branch-option-main").assertIsDisplayed()
             assertEquals(0, count("branch-picker-error-row"))
+            // At the top, where the list was pulled, and only there.
+            composeRule.onNodeWithTag("branch-picker-refresh-failed").assertIsDisplayed()
+            composeRule.onNodeWithText("Couldn’t refresh · MacBook Pro", substring = true).assertIsDisplayed()
+            assertEquals(0, count("branch-picker-last-row"))
+
+            host.failingMethods.remove("GetRepoInfos")
+            host.answerWithBranches()
+            composeRule.onNodeWithTag("branch-picker-refresh-retry").performClick()
+            composeRule.waitUntil("the line stays", 20_000) { count("branch-picker-refresh-failed") == 0 }
+            composeRule.onNodeWithTag("home-branch-option-feat/webhook-signatures").assertIsDisplayed()
         } finally {
+            host.close()
+        }
+    }
+
+    @Test
+    fun `Retry without a network finds the computer once, also when the phone gets one in the middle of it`() {
+        val host = AutomationLiveHost(name = "MacBook Pro")
+        val answer = CompletableDeferred<Unit>()
+        try {
+            host.seed(branches = null)
+            host.answerWithBranches()
+            host.failsWith = HttpStatusCode.GatewayTimeout
+            host.coordinator.connectionStore.onNetworkStatusChanged(NetworkReachabilityStatus.Unsatisfied)
+            showLiveBranches(host)
+            waitFor("branch-picker-error-row")
+            waitForContent()
+
+            host.failsWith = null
+            host.gate = answer
+            host.calls.clear()
+            composeRule.onNodeWithTag("branch-picker-retry-button").performClick()
+            composeRule.waitUntil("nobody looks for the computer", 10_000) { host.calls.isNotEmpty() }
+            host.coordinator.connectionStore.onNetworkStatusChanged(
+                NetworkReachabilityStatus.Satisfied(interfaceFingerprint = "wifi", isExpensive = false, isConstrained = false),
+            )
+            waitForContent()
+            assertEquals("asked for branches before the computer was found", 0, host.calls.count { it == "GetRepoInfos" })
+
+            answer.complete(Unit)
+            waitFor("home-branch-option-feat/webhook-signatures")
+        } finally {
+            answer.complete(Unit)
+            host.close()
+        }
+    }
+
+    @Test
+    fun `New worktree that was turned on while the branches loaded can be turned off when they are there`() {
+        val host = AutomationLiveHost(name = "MacBook Pro")
+        val answer = CompletableDeferred<Unit>()
+        fun isStoredOn() =
+            host.coordinator.workspaceStore.state.value.homeBranchSelectionByProjectId[liveProject.id]?.createNewWorktree
+        try {
+            host.seed(branches = null)
+            host.answerWithBranches()
+            host.gate = answer
+            showLiveBranches(host)
+            composeRule.onNodeWithTag("home-branch-new-worktree-toggle").performClick()
+            composeRule.waitForIdle()
+            assertEquals(true, isStoredOn())
+
+            answer.complete(Unit)
+            waitFor("home-branch-option-feat/webhook-signatures")
+            waitForContent()
+            composeRule.onNodeWithTag("home-branch-new-worktree-toggle").performClick()
+            composeRule.waitForIdle()
+            assertEquals(false, isStoredOn())
+        } finally {
+            answer.complete(Unit)
             host.close()
         }
     }

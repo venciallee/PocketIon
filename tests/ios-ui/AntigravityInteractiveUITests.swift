@@ -14,6 +14,7 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
     private var isStopped = false
     private var simulatedOffline = false
     private var isConversationListFailing = false
+    private var isModelListFailing = false
     private var isRefusingMessages = false
     private var trajectoriesByCascadeId: [String: [[String: Any]]] = [:]
     private var summariesMap: [String: [String: Any]] = [:]
@@ -250,6 +251,23 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
     func setConversationListFailing(_ isFailing: Bool) {
         lock.lock()
         isConversationListFailing = isFailing
+        lock.unlock()
+    }
+
+    /// The branches of every repository. nil: it answers like a folder without one.
+    private var branchNames: [String]?
+    private var areBranchesFailing = false
+    func setBranches(_ names: [String], areFailing: Bool = false) {
+        lock.lock()
+        branchNames = names
+        areBranchesFailing = areFailing
+        lock.unlock()
+    }
+
+    /// Everything else goes on working, also who is signed in.
+    func setModelListFailing(_ isFailing: Bool) {
+        lock.lock()
+        isModelListFailing = isFailing
         lock.unlock()
     }
 
@@ -1033,6 +1051,9 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
         lock.lock()
         let isOffline = simulatedOffline
         let isListFailing = isConversationListFailing
+        let areModelsFailing = isModelListFailing
+        let areBranchesFailing = areBranchesFailing
+        let branchNames = branchNames
         let isRefusingMessages = isRefusingMessages
         lock.unlock()
         if isOffline {
@@ -1043,6 +1064,13 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
         }
         if isListFailing, path.hasSuffix("/GetAllCascadeTrajectories") || path.hasSuffix("/JetboxSubscribeToSummaries") {
             return (500, "application/json", Data("{\"error\":\"The conversation list is not available\"}".utf8))
+        }
+        let modelMethods = ["/GetCascadeModelConfigData", "/GetCascadeModelConfigs", "/GetAvailableModels"]
+        if areModelsFailing, modelMethods.contains(where: path.hasSuffix) {
+            return (500, "application/json", Data("{\"error\":\"The models are not available\"}".utf8))
+        }
+        if areBranchesFailing, path.hasSuffix("/GetRepoInfos") {
+            return (500, "application/json", Data("{\"error\":\"The branches are not available\"}".utf8))
         }
         if path.hasPrefix("/$rpc/") {
             return routeRelayRequest(path: path, bodyData: bodyData)
@@ -1136,6 +1164,13 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
                         "gitBranch": "main"
                     ]
                 ]
+            ]
+        } else if let branchNames, path.hasSuffix("/GetRepoInfos") {
+            let uris = (jsonBody["repoUris"] as? [String]) ?? ["file:///Users/dev/sample_app_ai"]
+            responseDict = [
+                "repos": uris.map { uri in
+                    ["repoUri": uri, "branches": branchNames.map { ["name": $0, "isCurrentBranch": $0 == "main"] }]
+                }
             ]
         } else if path.hasSuffix("/GetUserStatus") {
             responseDict = [
@@ -1462,7 +1497,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         }
     }
 
-    private func focusComposerInput(_ input: XCUIElement, in app: XCUIApplication) {
+    func focusComposerInput(_ input: XCUIElement, in app: XCUIApplication) {
         for _ in 0..<3 {
             input.tap()
             if waitUntilCondition(timeout: 1.5, predicate: {
@@ -4779,16 +4814,12 @@ final class AntigravityInteractiveUITests: XCTestCase {
     ) {
         let sheet = app.descendants(matching: .any)["home-project-sheet"].firstMatch
         let option = homeProjectOption(name, in: app)
-        for _ in 0..<3 where !option.exists {
-            if sheet.exists {
-                // The rows stay as they were when the sheet opened: a computer that answered later is in the next one.
-                swipeDown(sheet, in: app)
-                _ = waitForNonExistence(sheet, timeout: 4)
-            }
-            projectSelector.tap()
-            _ = option.waitForExistence(timeout: 5)
-        }
-        XCTAssertTrue(option.exists, "Project \(name) must be in Home's Project sheet", file: file, line: line)
+        projectSelector.tap()
+        XCTAssertTrue(
+            option.waitForExistence(timeout: 15),
+            "Project \(name) must be in Home's Project sheet, also when the computer answers after it opened",
+            file: file, line: line
+        )
         waitUntilStill(sheet)
         option.tap()
         XCTAssertTrue(waitForNonExistence(sheet, timeout: 4), "One tap picks \(name)", file: file, line: line)

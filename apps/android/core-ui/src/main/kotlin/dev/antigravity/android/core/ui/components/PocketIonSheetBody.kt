@@ -213,16 +213,34 @@ private fun SheetLastRowView(row: SheetLastRow, tags: SheetTags) {
             is SheetLastRow.Note -> LastRowWords(row.text, TextAlign.Center)
             is SheetLastRow.Failed -> {
                 LastRowWords(row.text, TextAlign.Start, Modifier.weight(1f))
-                PocketIonInkButton(
-                    text = UeWords.retry(LocalAppLanguage.current),
-                    onClick = row.onRetry,
-                    size = PocketIonButtonSize.SMALL_40,
-                    modifier = Modifier.testTag(tags.lastRowRetry),
-                )
+                RetryInRow(row.onRetry, tags.lastRowRetry)
             }
         }
     }
 }
+
+/** What went wrong while the rows stay, and Retry at the right. For the top of a list whose last row is far away. */
+@Composable
+fun SheetFailedLine(text: String, onRetry: () -> Unit, retryTag: String, modifier: Modifier = Modifier, isRetrying: Boolean = false) {
+    val spacing = LocalPocketIonStyle.current.spacing
+    Row(
+        modifier = modifier.fillMaxWidth().heightIn(min = spacing.streamCardMinHeight).padding(horizontal = spacing.s16),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(spacing.s12),
+    ) {
+        LastRowWords(text, TextAlign.Start, Modifier.weight(1f))
+        RetryInRow(onRetry, retryTag, isRetrying)
+    }
+}
+
+@Composable
+private fun RetryInRow(onRetry: () -> Unit, tag: String, isRetrying: Boolean = false) = PocketIonInkButton(
+    text = UeWords.retry(LocalAppLanguage.current),
+    onClick = onRetry,
+    size = PocketIonButtonSize.SMALL_40,
+    isLoading = isRetrying,
+    modifier = Modifier.testTag(tag),
+)
 
 @Composable
 private fun LastRowWords(text: String, align: TextAlign, modifier: Modifier = Modifier) {

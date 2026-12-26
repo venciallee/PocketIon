@@ -901,12 +901,13 @@ public data class RepoBranchInfo(
         }
 }
 
-private val homePath = Regex("""^/(?:Users|home)/[^/]+(/.*)$""")
+private val homePath = Regex("""^/(?:Users|home)/[^/]+(/.*)?$""")
 
 /** `file:///Users/alex/code/ledger-svc` → `~/code/ledger-svc` */
 internal fun homeRelativePath(raw: String): String {
-    val path = raw.removePrefix("file://")
-    return homePath.matchEntire(path)?.let { "~${it.groupValues[1]}" } ?: path
+    // Only an address is encoded. A path may have a % of its own.
+    val path = if (raw.startsWith("file://")) percentDecodeUtf8(raw.removePrefix("file://")) else raw
+    return homePath.matchEntire(path)?.let { "~${it.groupValues[1].trimEnd('/')}" } ?: path
 }
 
 @Serializable
@@ -958,6 +959,9 @@ public data class RepoBranchesSnapshot(
 
     public companion object {
         public const val DEFAULT_CACHE_FRESH_TTL_MS: Long = 30_000L
+
+        /** For a search that finds nothing in the list: the branch may be this new. */
+        public const val NO_MATCH_FRESH_TTL_MS: Long = 5_000L
         public const val DEFAULT_PERIODIC_REFRESH_INTERVAL_MS: Long = 90_000L
         public const val DEFAULT_SHEET_REFRESH_INTERVAL_MS: Long = 45_000L
         public const val CLIENT_PAGE_SIZE: Int = 50

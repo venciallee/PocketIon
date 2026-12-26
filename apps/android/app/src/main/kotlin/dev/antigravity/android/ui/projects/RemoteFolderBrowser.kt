@@ -91,8 +91,9 @@ internal class RemoteFolderBrowser(
     }
 
     suspend fun start(initialPath: String) {
-        val typed = initialPath.trim()
-        load(typed.ifEmpty { homeFolder() })
+        val first = initialPath.trim().ifEmpty { homeFolder() }
+        // Somebody may have typed a path in the meantime.
+        if (wantedPath.isEmpty()) load(first)
     }
 
     suspend fun retry() = if (wantedPath.isEmpty()) start("") else load(wantedPath)
@@ -113,7 +114,7 @@ internal class RemoteFolderBrowser(
         failure = null
         problem = null
         try {
-            val loaded = showingSlowness {
+            val loaded = showingSlowness(wanted) {
                 coordinator.workspaceStore.readRemoteDirectory(client(), wanted, hostId, coordinator.isVerificationMode)
             }
             if (wantedPath == wanted) show(wanted, loaded)
@@ -130,10 +131,11 @@ internal class RemoteFolderBrowser(
         }
     }
 
-    private suspend fun <T> showingSlowness(ask: suspend () -> T): T = coroutineScope {
+    private suspend fun <T> showingSlowness(wanted: String, ask: suspend () -> T): T = coroutineScope {
         val slow = launch {
             delay(UeSpec.Wait.SHOW)
-            isSlow = true
+            // The folder that was opened after it may be there already.
+            if (wantedPath == wanted) isSlow = true
         }
         try {
             ask()
