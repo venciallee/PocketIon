@@ -827,6 +827,7 @@ internal struct MarkdownTableFullScreenView: View {
                 "\(table.columnCount) columns, \(table.rows.count) \(table.rows.count == 1 ? "row" : "rows")",
                 "\(table.columnCount) 列，\(table.rows.count) 行"
             ),
+            standsBelowBar: true,
             closeIdentifier: "markdown-table-close",
             shareIdentifier: "markdown-table-share",
             onShare: { sharedText = written.plainText },
@@ -848,20 +849,14 @@ internal struct MarkdownTableFullScreenView: View {
                     guard width > 1 else { return }
                     plan = makePlan()
                 }
-                .padding(.top, ProcessInfo.processInfo.arguments.contains("--nopad") ? 0 : 12)
+                .padding(.top, 12)
             }
         )
         .sharesText($sharedText)
-        .overlay(alignment: .bottom) { // TEMPDEBUG
-            if ProcessInfo.processInfo.arguments.contains("--dbg") {
-                Text(verbatim: "w=\(width) plan=\(plan.map { $0.widths.map { Int($0) }.description } ?? "nil") rows=\(table.rows.count)")
-                    .font(.system(size: 12)).foregroundStyle(.red).padding(40)
-            }
-        }
     }
 
     private func sheet(_ plan: Plan) -> some View {
-        ScrollView(ProcessInfo.processInfo.arguments.contains("--vert") ? [.vertical] : [.horizontal, .vertical]) {
+        ScrollView([.horizontal, .vertical]) {
             LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
                 Section {
                     ForEach(table.rows.indices, id: \.self) { row in
@@ -893,7 +888,7 @@ internal struct MarkdownTableFullScreenView: View {
             }
             .frame(width: plan.widths.reduce(0, +) + Self.sideMargin * 2, alignment: .leading)
         }
-        .defaultScrollAnchor(ProcessInfo.processInfo.arguments.contains("--noanchor") ? nil : .topLeading)
+        .defaultScrollAnchor(.topLeading)
         .onScrollGeometryChange(for: Bool.self) { geometry in
             geometry.contentOffset.x + geometry.containerSize.width < geometry.contentSize.width - 0.5
         } action: { _, more in

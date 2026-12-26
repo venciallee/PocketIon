@@ -31,6 +31,7 @@ public struct PocketIonFullScreenFrame<Extra: View, BottomBar: View, Content: Vi
     private let subtitle: String
     private let look: PocketIonFullScreenLook
     private let isPushed: Bool
+    private let standsBelowBar: Bool
     private let swipeToClose: PocketIonSwipeToClose
     private let closeIdentifier: String
     private let shareIdentifier: String
@@ -52,6 +53,8 @@ public struct PocketIonFullScreenFrame<Extra: View, BottomBar: View, Content: Vi
 
     /// - Parameters:
     ///   - isPushed: opened from a list inside a sheet, so its button goes back instead of closing.
+    ///   - standsBelowBar: content with a pinned head of its own starts below the bar instead of running on under it. A lazy
+    ///     list that scrolls both ways draws nothing under an inset bar.
     ///   - onClose: only if closing is more than leaving the view.
     ///   - onShare: `nil` if there is nothing to share, or not yet.
     ///   - extra: buttons left of Share, 44 high. Over a picture they are right of it.
@@ -61,6 +64,7 @@ public struct PocketIonFullScreenFrame<Extra: View, BottomBar: View, Content: Vi
         subtitle: String = "",
         look: PocketIonFullScreenLook = .page,
         isPushed: Bool = false,
+        standsBelowBar: Bool = false,
         swipeToClose: PocketIonSwipeToClose = .everywhere,
         closeIdentifier: String,
         shareIdentifier: String,
@@ -75,6 +79,7 @@ public struct PocketIonFullScreenFrame<Extra: View, BottomBar: View, Content: Vi
         self.subtitle = subtitle
         self.look = look
         self.isPushed = isPushed
+        self.standsBelowBar = standsBelowBar
         self.swipeToClose = swipeToClose
         self.closeIdentifier = closeIdentifier
         self.shareIdentifier = shareIdentifier
@@ -120,10 +125,13 @@ public struct PocketIonFullScreenFrame<Extra: View, BottomBar: View, Content: Vi
         let moving = content
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .offset(y: pulledDown)
-        if ProcessInfo.processInfo.arguments.contains("--vstack") { // TEMPDEBUG
-            VStack(spacing: 0) { bar; content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading) }
-        } else {
         switch look {
+        case .page where standsBelowBar:
+            VStack(spacing: 0) {
+                bar
+                moving
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) { bottom }
         case .page:
             // The text runs on under the bar and the buttons, and stops clear of both.
             moving
@@ -135,7 +143,6 @@ public struct PocketIonFullScreenFrame<Extra: View, BottomBar: View, Content: Vi
                 .overlay(alignment: .top) { bar }
                 .overlay(alignment: .bottom) { bottom }
         }
-        } // TEMPDEBUG
     }
 
     private var canvas: Color { look == .picture ? .black : AntigravityTheme.canvasObsidian }

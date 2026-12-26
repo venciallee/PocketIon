@@ -1,6 +1,5 @@
 import AntigravityData
 import SwiftUI
-import AntigravityData
 
 /// Groups sibling Liquid Glass controls inside iOS 26 `GlassEffectContainer` so optical lensing
 /// and spacing harmonize natively, falling back transparently on iOS 18–25.
