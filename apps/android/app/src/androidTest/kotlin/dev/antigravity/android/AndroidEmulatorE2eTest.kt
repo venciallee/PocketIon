@@ -115,11 +115,11 @@ class AndroidEmulatorE2eTest {
             composeRule.onNodeWithTag("composer-mention-popup").assertIsDisplayed()
             composeRule.onNodeWithTag("mention-row-rule:AGENTS.md").performClick()
             composeRule.waitUntil(timeoutMillis = 5_000L) {
-                composeRule.onAllNodesWithContentDescription("Remove @rule:AGENTS.md").fetchSemanticsNodes().isNotEmpty()
+                composeRule.onAllNodesWithContentDescription("Remove AGENTS.md").fetchSemanticsNodes().isNotEmpty()
             }
-            composeRule.onNodeWithContentDescription("Remove @rule:AGENTS.md").performClick()
+            composeRule.onNodeWithContentDescription("Remove AGENTS.md").performClick()
             composeRule.waitUntil(timeoutMillis = 5_000L) {
-                composeRule.onAllNodesWithContentDescription("Remove @rule:AGENTS.md").fetchSemanticsNodes().isEmpty()
+                composeRule.onAllNodesWithContentDescription("Remove AGENTS.md").fetchSemanticsNodes().isEmpty()
             }
         }
 
@@ -144,11 +144,11 @@ class AndroidEmulatorE2eTest {
             composeRule.onNodeWithTag("composer-mention-popup").assertIsDisplayed()
             composeRule.onNodeWithTag("mention-row-rule:AGENTS.md").performClick()
             composeRule.waitUntil(timeoutMillis = 5_000L) {
-                composeRule.onAllNodesWithContentDescription("Remove @rule:AGENTS.md").fetchSemanticsNodes().isNotEmpty()
+                composeRule.onAllNodesWithContentDescription("Remove AGENTS.md").fetchSemanticsNodes().isNotEmpty()
             }
-            composeRule.onNodeWithContentDescription("Remove @rule:AGENTS.md").performClick()
+            composeRule.onNodeWithContentDescription("Remove AGENTS.md").performClick()
             composeRule.waitUntil(timeoutMillis = 5_000L) {
-                composeRule.onAllNodesWithContentDescription("Remove @rule:AGENTS.md").fetchSemanticsNodes().isEmpty()
+                composeRule.onAllNodesWithContentDescription("Remove AGENTS.md").fetchSemanticsNodes().isEmpty()
             }
         }
     }

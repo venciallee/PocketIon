@@ -2441,8 +2441,10 @@ public class AntigravityCoreCoordinator(
         fun firstMissing(commands: List<SlashCommandItem>) =
             names.firstOrNull { !MissingSkill.isKnown(it, commands + SlashCommandItem.allCommands) }
         if (names.isEmpty()) return null
-        val recent = freshSlashCatalog(scopeKey)
-        if (recent != null && firstMissing(recent.commands) == null) return null
+        val recent = slashCatalogByScopeKey.value[scopeKey]
+            ?.takeIf { currentTimeMillis() - it.syncedAtMs < SLASH_CATALOG_FRESH_MS }
+        // Skills can be several MB: a computer that couldn't say a moment ago isn't asked again for every message.
+        if (recent != null && (recent.isIncomplete || firstMissing(recent.commands) == null)) return null
 
         val flight = joinOrStartSlashRefresh(
             client = client,

@@ -100,8 +100,10 @@ class MissingSkillSendDomainTest {
     }
 
     /** The phone has seen `/release-notes`, was closed, and by now the computer has [skillsNow]. */
-    private suspend fun phoneThatKnewReleaseNotes(skillsNow: List<String>?): Pair<AntigravityCoreCoordinator, Computer> {
-        val storage = InMemoryProjectionStorage()
+    private suspend fun phoneThatKnewReleaseNotes(
+        skillsNow: List<String>?,
+        storage: InMemoryProjectionStorage = InMemoryProjectionStorage(),
+    ): Pair<AntigravityCoreCoordinator, Computer> {
         val computer = Computer(listOf("release-notes", "go-testing"))
         val before = phone(computer, storage)
         val known = before.refreshSlashCommands(workspaceUris = listOf(workspace), force = true, userInitiated = true)
@@ -153,6 +155,31 @@ class MissingSkillSendDomainTest {
                 assertEquals(1, computer.sent, "skills now: $skillsNow")
                 assertNull(phone.chatStore.state.value.lastFailedSendByCascadeId[conversation])
             }
+        }
+    }
+
+    @Test
+    fun aMessageThatWaitedForTheComputerIsCheckedWhenItGoesOut() = runTest {
+        withContext(Dispatchers.Default) {
+            val storage = InMemoryProjectionStorage()
+            val (phone, computer) = phoneThatKnewReleaseNotes(skillsNow = listOf("go-testing"), storage)
+            storage.enqueueOutbox(
+                DurableOutboxEntry(
+                    id = "waiting-1",
+                    cascadeId = conversation,
+                    kind = OutboxPayloadKind.USER_MESSAGE,
+                    messageText = "/release-notes for two",
+                    stepIndex = 2,
+                    workspaceUri = workspace,
+                ),
+            )
+
+            phone.replayPendingOutbox()
+
+            assertEquals(0, computer.sent)
+            val failed = phone.chatStore.state.value.lastFailedSendByCascadeId[conversation]
+            assertEquals("/release-notes", MissingSkill.nameIn(failed?.errorMessage))
+            assertEquals(emptyList(), storage.loadPendingOutbox(), "Waiting longer would not bring the skill back")
         }
     }
 

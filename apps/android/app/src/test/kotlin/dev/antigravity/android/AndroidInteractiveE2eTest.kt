@@ -4867,9 +4867,9 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("composer-btn-add-context").assertIsDisplayed()
         composeRule.onNodeWithTag("composer-btn-stop").assertIsDisplayed()
 
-        // 3. UE v3 Simple: user bubble displays attached chip without permanent footer action buttons (long-press instead);
+        // 3. UE v3 Simple: user bubble names the attachment without permanent footer action buttons (long-press instead);
         //    latest completed assistant reply displays Copy + Thumbs Up/Down footer
-        composeRule.onNodeWithText("photo-1.jpg", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("photo-1.jpg", substring = true, useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("btn-user-copy-0").assertDoesNotExist()
         composeRule.onNodeWithTag("btn-user-revert-0").assertDoesNotExist()
         composeRule.onNodeWithTag("btn-assistant-copy-1").assertIsDisplayed()
@@ -8311,7 +8311,7 @@ class AndroidInteractiveE2eTest {
             composeRule.waitForIdle()
             assertEquals(2, coordinator.workspaceStore.state.value.attachedComposerChips.size)
 
-            composeRule.onNodeWithContentDescription("Remove @GitHub").performClick()
+            composeRule.onNodeWithContentDescription("Remove GitHub").performClick()
             composeRule.waitForIdle()
             assertEquals(1, coordinator.workspaceStore.state.value.attachedComposerChips.size)
 

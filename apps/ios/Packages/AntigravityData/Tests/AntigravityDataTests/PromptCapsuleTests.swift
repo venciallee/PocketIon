@@ -125,7 +125,7 @@ struct EditFailedSendTests {
 
     @Test("The first message of a new conversation goes back to Home")
     func newConversation() {
-        let draftId = "cas-new-1"
+        let draftId = "cascade-new-1"
         let store = store(failed: "/release-notes for two", in: draftId)
 
         store.editFailedSend(for: draftId)

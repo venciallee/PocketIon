@@ -212,6 +212,7 @@ import dev.antigravity.shared.model.ConversationMenuModel
 import dev.antigravity.shared.model.ConversationMenuSurface
 import dev.antigravity.shared.model.InteractionDecision
 import dev.antigravity.shared.model.MessageDeliveryStrategy
+import dev.antigravity.shared.model.MissingSkill
 import dev.antigravity.shared.model.PendingDraftConversation
 import dev.antigravity.shared.model.ProjectRuntimeTarget
 import dev.antigravity.shared.model.ProjectWorkspace
@@ -226,6 +227,7 @@ import dev.antigravity.shared.model.StepInterval
 import dev.antigravity.shared.model.SlashCommandItem
 import dev.antigravity.shared.model.StepDisplayPathFormatter
 import dev.antigravity.shared.model.UeTime
+import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.model.availableForkTargets
 import dev.antigravity.shared.model.canForkAssistantStep
 import dev.antigravity.shared.protocol.ConnectionPowerPolicy
@@ -1116,6 +1118,23 @@ fun CascadeChatScreen(
             }
         }
         userSendScrollNonce += 1
+    }
+
+    val editFailedSend: () -> Unit = {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                val edited = coordinator.editFailedSend(activeCascadeId)
+                if (edited?.isConversationGone == true) {
+                    onBack()
+                } else if (edited != null) {
+                    localDraftText = edited.text
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // The message stays where it is, with the same buttons.
+            }
+        }
     }
 
     // Automatically flush the next queued follow-up once the active turn finishes and target host is online,
@@ -3615,7 +3634,9 @@ fun CascadeChatScreen(
                     }
                 }
             } else if (displayItems.isEmpty() && activeFailedSend != null && !isShowingHistoryLoadPill) {
-                val trimmedReason = activeFailedSend.errorMessage.trim()
+                val missingSkill = MissingSkill.nameIn(activeFailedSend.errorMessage)
+                val trimmedReason = missingSkill?.let { UeWords.couldntFind(it, lang) }
+                    ?: activeFailedSend.errorMessage.trim()
                 val retrySuffix = if (activeFailedSend.attemptCount > 0) {
                     tr(
                         " (retried ${activeFailedSend.attemptCount}×)",
@@ -3696,28 +3717,29 @@ fun CascadeChatScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                Surface(
-                                    onClick = {
-                                        isAutoScrollPinnedToBottom = true
-                                        userSendScrollNonce += 1
-                                        scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                            try {
-                                                val outcome = coordinator.retryLastFailedMessage(activeCascadeId)
-                                                if (outcome?.dispatchedLive == true && !outcome.endedByDeliveryCheck) {
-                                                    onRetryLoadSteps()
-                                                }
-                                            } catch (e: kotlinx.coroutines.CancellationException) {
-                                                throw e
-                                            } catch (_: Throwable) {
-                                                // Surfaced via chatStore.stepLoadErrorText
+                                val retryFailedSend: () -> Unit = {
+                                    isAutoScrollPinnedToBottom = true
+                                    userSendScrollNonce += 1
+                                    scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                        try {
+                                            val outcome = coordinator.retryLastFailedMessage(activeCascadeId)
+                                            if (outcome?.dispatchedLive == true && !outcome.endedByDeliveryCheck) {
+                                                onRetryLoadSteps()
                                             }
+                                        } catch (e: kotlinx.coroutines.CancellationException) {
+                                            throw e
+                                        } catch (_: Throwable) {
+                                            // Surfaced via chatStore.stepLoadErrorText
                                         }
-                                    },
+                                    }
+                                }
+                                Surface(
+                                    onClick = if (missingSkill != null) editFailedSend else retryFailedSend,
                                     shape = CircleShape,
                                     color = colors.statusError,
                                     modifier = Modifier
                                         .defaultMinSize(minHeight = 36.dp)
-                                        .testTag("btn-empty-failed-retry"),
+                                        .testTag(if (missingSkill != null) "btn-empty-failed-edit" else "btn-empty-failed-retry"),
                                 ) {
                                     Row(
                                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
@@ -3725,13 +3747,13 @@ fun CascadeChatScreen(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Rounded.Refresh,
+                                            imageVector = if (missingSkill != null) LineGlyphs.Edit else Icons.Rounded.Refresh,
                                             contentDescription = null,
                                             tint = Color.White,
                                             modifier = Modifier.size(14.dp),
                                         )
                                         Text(
-                                            text = tr("Retry Send", "重试发送"),
+                                            text = if (missingSkill != null) UeWords.edit(lang) else tr("Retry Send", "重试发送"),
                                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                                             color = Color.White,
                                         )
@@ -5928,22 +5950,7 @@ fun CascadeChatScreen(
                                             }
                                         }
                                     },
-                                    onEditFailedSend = {
-                                        scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                            try {
-                                                val edited = coordinator.editFailedSend(activeCascadeId)
-                                                if (edited?.isConversationGone == true) {
-                                                    onBack()
-                                                } else if (edited != null) {
-                                                    localDraftText = edited.text
-                                                }
-                                            } catch (e: kotlinx.coroutines.CancellationException) {
-                                                throw e
-                                            } catch (_: Throwable) {
-                                                // The message stays where it is, with the same buttons.
-                                            }
-                                        }
-                                    },
+                                    onEditFailedSend = editFailedSend,
                                     onDismissFailedSend = {
                                         scope.launch(start = CoroutineStart.UNDISPATCHED) {
                                             try {
