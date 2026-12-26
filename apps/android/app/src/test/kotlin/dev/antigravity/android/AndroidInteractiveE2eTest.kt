@@ -10331,7 +10331,7 @@ class AndroidInteractiveE2eTest {
             composeRule.onNodeWithContentDescription("Remove /browser").assertIsDisplayed()
             composeRule.onNodeWithContentDescription("Remove /plan").assertIsDisplayed()
 
-            // 7. Send -> verifies real SendUserCascadeMessage payload carries /browser + file + folder + conversation mention
+            // 7. Send -> verifies real SendUserCascadeMessage payload carries both commands + file + folder + conversation mention
             composeRule.onNodeWithTag("home-composer-input").performTextReplacement("Inspect staging")
             composeRule.onNodeWithTag("btn-home-send").performClick()
             composeRule.waitUntil(timeoutMillis = 8_000L) { sentPayloads.isNotEmpty() }
@@ -10339,7 +10339,7 @@ class AndroidInteractiveE2eTest {
                 coordinator.chatState.value.activeCascadeId == "cas-e2e-live-1"
             }
             val sentJson = sentPayloads.first()
-            assertTrue("Expected /browser prefix in payload: $sentJson", sentJson.contains("/browser Inspect staging"))
+            assertTrue("Expected both commands in payload: $sentJson", sentJson.contains("/browser /plan Inspect staging"))
             assertTrue("Expected @file URI in payload: $sentJson", sentJson.contains("internal/middleware/ratelimit.go"))
             assertTrue("Expected @folder URI in payload: $sentJson", sentJson.contains("internal/middleware/"))
             assertTrue("Expected typed conversation mention in payload: $sentJson", sentJson.contains("\"conversation\":{") && sentJson.contains("cas-existing-auth"))
