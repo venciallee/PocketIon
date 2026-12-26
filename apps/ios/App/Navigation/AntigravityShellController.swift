@@ -196,6 +196,7 @@ public struct AntigravityRootContainerView: View {
     @Binding public var activeVerifyCase: ESDDVerifySceneCase?
     public var activeShowcaseCase: ShowcaseSceneCase?
 
+    @Environment(LaunchMotion.self) private var launch: LaunchMotion?
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.appLanguage) private var lang
@@ -269,7 +270,9 @@ public struct AntigravityRootContainerView: View {
         }
         .antigravityDesignProfileAuto()
         .antigravityDuoLayoutProfileAuto()
+        .launchedPage(launchPage, isDataReady: store.isLaunchDataReady)
         .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
+        .overlay { LaunchOverlay(page: launchPage, isDataReady: store.isLaunchDataReady) }
         .onChange(of: store.activeRoute) { _, newRoute in
             if activeVerifyCase == nil {
                 syncNavigationPath(from: newRoute)
@@ -288,6 +291,14 @@ public struct AntigravityRootContainerView: View {
             case .settings:    store.selectedTab = .settings
             }
         }
+    }
+
+    /// The page on top, for the launch: its ring only opens Home and Welcome.
+    private var launchPage: LaunchPage {
+        if activeVerifyCase != nil || activeShowcaseCase != nil { return .other }
+        if shouldShowWelcomeShell { return .welcome }
+        let isHome = store.activeRoute == .tabRoot && selectedTab != .automations && store.presentedSheet == nil
+        return isHome ? .home : .other
     }
 
     // MARK: - Interactive Navigation Shell
@@ -860,6 +871,7 @@ public struct AntigravityRootContainerView: View {
             return
         }
         Task { @MainActor in
+            await launch?.untilDone()
             // A drawer or sheet that is open at that moment must not cost the warm-up: try again a little later.
             for delay in [850, 1_500, 3_000, 6_000] {
                 try? await Task.sleep(for: .milliseconds(delay))
@@ -887,6 +899,7 @@ public struct AntigravityRootContainerView: View {
         guard !isExpandedWorkbench, !store.isVerificationMode, !drawerMotion.isMounted else { return }
         guard drawerMotion.idlePrewarmTask == nil else { return }
         drawerMotion.idlePrewarmTask = Task { @MainActor in
+            await launch?.untilDone()
             try? await Task.sleep(for: .milliseconds(450))
             guard !Task.isCancelled,
                   !isExpandedWorkbench,

@@ -447,6 +447,8 @@ public enum PocketIonSpec {
             public static let latest: Double = 0.8
             /// One more round while it waits
             public static let round: Double = 0.9
+            /// iPhone: the ring starts to move, while the system’s own picture fades out over it
+            public static let ringAfter: Double = 0.08
             /// The first round ends this much after go
             public static let turnAfter: Double = 0.06
             /// The mark is pressed
@@ -461,6 +463,8 @@ public enum PocketIonSpec {
             public static let beyond: CGFloat = 24
             /// Its line ends at
             public static let line: CGFloat = 1.5
+            /// and gets thinner with the radius, to the power of
+            public static let lineThins: Double = 0.8
             /// Inside, Home is clear up to this part of the ring
             public static let holeClear: CGFloat = 0.84
             /// The same when phone and app differ in light and dark
@@ -471,6 +475,12 @@ public enum PocketIonSpec {
             public static let colourTo: Double = 0.32
             /// The prompt gets small and fades, from go
             public static let promptOut: Double = 0.12
+            /// to
+            public static let promptScale: CGFloat = 0.4
+            /// Android: the disc behind the mark gets small and fades, from go
+            public static let discOut: Double = 0.17
+            /// to
+            public static let discScale: CGFloat = 0.55
             /// The words fade, from go
             public static let wordsOut: Double = 0.14
             /// Home starts to grow, from go
@@ -491,12 +501,22 @@ public enum PocketIonSpec {
             public static let ionTo: Double = 0.18
             /// The others grow, from go
             public static let ionIn: Double = 0.11
+            /// The dot of the first row starts this far round the ring from its gap
+            public static let ionFirst: Double = 120
+            /// of the second row
+            public static let ionSecond: Double = 60
+            /// of the third row
+            public static let ionThird: Double = 180
+            /// A dot gets slower on its way: what is left of the time, to the power of
+            public static let ionSlows: Double = 1.6
             /// A dot that has landed swells once, to
             public static let swell: CGFloat = 1.5
             /// in
             public static let swellTime: Double = 0.26
             /// An icon that lands springs up from
             public static let iconScale: CGFloat = 0.35
+            /// Home and all its marks stand still, from go
+            public static let done: Double = 1
             /// Opened on another page, or Reduce Motion: the launch screen fades
             public static let fade: Double = 0.2
         }

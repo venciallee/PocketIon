@@ -26,6 +26,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -115,9 +116,8 @@ fun PocketIonBrandMark(
             .clearAndSetSemantics {},
     ) {
         val scale = this.size.minDimension / UeSpec.Mark.GRID
-        val strokeWidth = UeSpec.Mark.LINE * scale
         val ringStroke = Stroke(
-            width = strokeWidth,
+            width = UeSpec.Mark.LINE * scale,
             cap = StrokeCap.Round,
             join = StrokeJoin.Round,
         )
@@ -136,22 +136,10 @@ fun PocketIonBrandMark(
             )
         }
 
-        // Chevron `>`
-        val chevron = Path().apply {
-            moveTo(8.7f * scale, 9.5f * scale)
-            lineTo(11.2f * scale, 12.0f * scale)
-            lineTo(8.7f * scale, 14.5f * scale)
+        // The prompt `>_`
+        translate(left = center.x, top = center.y) {
+            drawPath(path = brandPromptPath(scale), color = tint, style = ringStroke)
         }
-        drawPath(path = chevron, color = tint, style = ringStroke)
-
-        // Underscore `_`
-        drawLine(
-            color = tint,
-            start = Offset(12.6f * scale, 14.7f * scale),
-            end = Offset(15.6f * scale, 14.7f * scale),
-            strokeWidth = strokeWidth,
-            cap = StrokeCap.Round,
-        )
 
         // It fits in the gap with air on both sides, so nothing is cut out round it and it works on any background.
         if (dotColor != null) {
@@ -167,6 +155,32 @@ fun PocketIonBrandMark(
 /** How much of the square of the mark its ring is across. */
 const val BRAND_MARK_RING_SHARE: Float = (2f * UeSpec.Mark.RADIUS + UeSpec.Mark.LINE) / UeSpec.Mark.GRID
 
+/** The mark's `>_` round (0, 0), the middle of the ring. One step of the mark's grid is [unit] long. */
+fun brandPromptPath(unit: Float): Path = Path().apply {
+    moveTo(-3.3f * unit, -2.5f * unit)
+    lineTo(-0.8f * unit, 0f)
+    lineTo(-3.3f * unit, 2.5f * unit)
+    moveTo(0.6f * unit, 2.7f * unit)
+    lineTo(3.6f * unit, 2.7f * unit)
+}
+
+/**
+ * The colours of the mark's ring for a ring of [radius] round (0, 0). Whoever draws the ring at many sizes makes it once
+ * and scales the canvas.
+ */
+fun brandRingBrush(stops: List<Pair<Float, Color>>, radius: Float): Brush {
+    val end = (GRADIENT_TO - UeSpec.Mark.GRID / 2f) / UeSpec.Mark.RADIUS * radius
+    return Brush.linearGradient(
+        colorStops = stops.toTypedArray(),
+        start = Offset(-end, end),
+        end = Offset(end, -end),
+    )
+}
+
+/** The ring's gradient goes from ([GRADIENT_FROM], [GRADIENT_TO]) to the opposite corner. */
+private const val GRADIENT_FROM = 6.2f
+private const val GRADIENT_TO = 17.8f
+
 /** How much of its tile the mark fills, as on the app icon. */
 const val BRAND_TILE_MARK_SHARE: Float = 0.75f
 
@@ -174,8 +188,8 @@ const val BRAND_TILE_MARK_SHARE: Float = 0.75f
 fun brandRingShader(size: Float, stops: List<Pair<Float, Color>>): Shader {
     val scale = size / UeSpec.Mark.GRID
     return LinearGradientShader(
-        from = Offset(6.2f, 17.8f) * scale,
-        to = Offset(17.8f, 6.2f) * scale,
+        from = Offset(GRADIENT_FROM, GRADIENT_TO) * scale,
+        to = Offset(GRADIENT_TO, GRADIENT_FROM) * scale,
         colors = stops.map { it.second },
         colorStops = stops.map { it.first },
     )

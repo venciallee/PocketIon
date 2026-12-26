@@ -487,6 +487,7 @@ That is iPhone. Android has the ripple.
 | The ring comes off, if the stored data is there | 300 ms | `Motion.Launch.go` |
 | It comes off in any case | 800 ms | `Motion.Launch.latest` |
 | One more round while it waits | 900 ms | `Motion.Launch.round` |
+| iPhone: the ring starts to move, while the system’s own picture fades out over it | 80 ms | `Motion.Launch.ringAfter` |
 | The first round ends this much after go | 60 ms | `Motion.Launch.turnAfter` |
 | The mark is pressed | 240 ms | `Motion.Launch.press` |
 | to | 90 % | `Motion.Launch.pressScale` |
@@ -494,11 +495,15 @@ That is iPhone. Android has the ripple.
 | and turns on by | 200° | `Motion.Launch.turnMore` |
 | It ends this far past a corner | 24 | `Motion.Launch.beyond` |
 | Its line ends at | 1.5 | `Motion.Launch.line` |
+| and gets thinner with the radius, to the power of | 0.8 | `Motion.Launch.lineThins` |
 | Inside, Home is clear up to this part of the ring | 84 % | `Motion.Launch.holeClear` |
 | The same when phone and app differ in light and dark | 97.5 % | `Motion.Launch.holeClearOther` |
 | The launch colour inside the ring starts to fade, from go | 160 ms | `Motion.Launch.colourFrom` |
 | and is gone | 320 ms | `Motion.Launch.colourTo` |
 | The prompt gets small and fades, from go | 120 ms | `Motion.Launch.promptOut` |
+| to | 40 % | `Motion.Launch.promptScale` |
+| Android: the disc behind the mark gets small and fades, from go | 170 ms | `Motion.Launch.discOut` |
+| to | 55 % | `Motion.Launch.discScale` |
 | The words fade, from go | 140 ms | `Motion.Launch.wordsOut` |
 | Home starts to grow, from go | 100 ms | `Motion.Launch.homeAfter` |
 | from | 90 % | `Motion.Launch.homeScale` |
@@ -509,9 +514,14 @@ That is iPhone. Android has the ripple.
 | The computer’s dot starts to grow | 40 ms | `Motion.Launch.ionFrom` |
 | and is there | 180 ms | `Motion.Launch.ionTo` |
 | The others grow, from go | 110 ms | `Motion.Launch.ionIn` |
+| The dot of the first row starts this far round the ring from its gap | 120° | `Motion.Launch.ionFirst` |
+| of the second row | 60° | `Motion.Launch.ionSecond` |
+| of the third row | 180° | `Motion.Launch.ionThird` |
+| A dot gets slower on its way: what is left of the time, to the power of | 1.6 | `Motion.Launch.ionSlows` |
 | A dot that has landed swells once, to | 1.5 × | `Motion.Launch.swell` |
 | in | 260 ms | `Motion.Launch.swellTime` |
 | An icon that lands springs up from | 35 % | `Motion.Launch.iconScale` |
+| Home and all its marks stand still, from go | 1000 ms | `Motion.Launch.done` |
 | Opened on another page, or Reduce Motion: the launch screen fades | 200 ms | `Motion.Launch.fade` |
 
 | Composer |  | Name |
