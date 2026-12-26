@@ -130,19 +130,24 @@ public struct LiveQueueState: Codable, Sendable, Equatable, Hashable {
     public var lastTapAt: Date?
     public var shownAt: Date?
     public var updatedAt: Date
+    /// Goes up by one with every update that brings something new (`LiveQueue.bringsNews`), and never down. The mark in
+    /// the Dynamic Island goes round once when it changes.
+    public var noticeCount: Int
 
     public init(
         items: [LiveQueueItem] = [],
         focusCascadeId: String? = nil,
         lastTapAt: Date? = nil,
         shownAt: Date? = nil,
-        updatedAt: Date = Date(timeIntervalSince1970: 0)
+        updatedAt: Date = Date(timeIntervalSince1970: 0),
+        noticeCount: Int = 0
     ) {
         self.items = items
         self.focusCascadeId = focusCascadeId
         self.lastTapAt = lastTapAt
         self.shownAt = shownAt
         self.updatedAt = updatedAt
+        self.noticeCount = noticeCount
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -151,6 +156,7 @@ public struct LiveQueueState: Codable, Sendable, Equatable, Hashable {
         case lastTapAt
         case shownAt
         case updatedAt
+        case noticeCount
     }
 
     public init(from decoder: Decoder) throws {
@@ -160,6 +166,7 @@ public struct LiveQueueState: Codable, Sendable, Equatable, Hashable {
         self.lastTapAt = try? c.decodeIfPresent(Date.self, forKey: .lastTapAt)
         self.shownAt = try? c.decodeIfPresent(Date.self, forKey: .shownAt)
         self.updatedAt = (try? c.decodeIfPresent(Date.self, forKey: .updatedAt)) ?? Date(timeIntervalSince1970: 0)
+        self.noticeCount = (try? c.decodeIfPresent(Int.self, forKey: .noticeCount)) ?? 0
     }
 
     /// The highest-priority item at the head of the queue, or nil if empty.
@@ -299,13 +306,16 @@ public enum LiveQueue {
         maxItems: Int = LiveQueue.maxItems
     ) -> LiveQueueState {
         let nextItems = sortAndCap(candidateItems, maxItems: maxItems)
+        let hasNews = bringsNews(previous: previous.items, next: nextItems, maxItems: maxItems)
+        let noticeCount = previous.noticeCount + (hasNews ? 1 : 0)
         guard let frontItem = nextItems.first else {
             return LiveQueueState(
                 items: [],
                 focusCascadeId: nil,
                 lastTapAt: nil,
                 shownAt: nil,
-                updatedAt: now
+                updatedAt: now,
+                noticeCount: noticeCount
             )
         }
 
@@ -370,8 +380,37 @@ public enum LiveQueue {
             focusCascadeId: nextFocusId,
             lastTapAt: nextLastTapAt,
             shownAt: nextShownAt,
-            updatedAt: now
+            updatedAt: now,
+            noticeCount: noticeCount
         )
+    }
+
+    /// Whether something waits in `next` that didn't in `previous`: a request, a reply or a failure. A step more, a run
+    /// that starts, and whatever leaves the queue or changes its place in it are no news.
+    static func bringsNews(
+        previous: [LiveQueueItem],
+        next: [LiveQueueItem],
+        maxItems: Int = LiveQueue.maxItems
+    ) -> Bool {
+        let before = Dictionary(previous.map { ($0.cascadeId, $0) }, uniquingKeysWith: { first, _ in first })
+        return next.contains { item in
+            guard item.group != .running else { return false }
+            guard let old = before[item.cascadeId] else {
+                return !hadNoRoom(item, in: previous, maxItems: maxItems)
+            }
+            guard old.group == item.group else { return true }
+            guard item.group == .needsYou else { return item.updatedAt > old.updatedAt }
+            // The number of a request can come after the request, or be missing for a moment. That is still the same one.
+            guard let step = item.pendingApprovalStepIndex, let oldStep = old.pendingApprovalStepIndex else { return false }
+            return step != oldStep
+        }
+    }
+
+    /// An older conversation that only comes up because a full queue got a free place. Marking as read takes one away
+    /// first, the next refresh fills its place: so one less is full too.
+    private static func hadNoRoom(_ item: LiveQueueItem, in previous: [LiveQueueItem], maxItems: Int) -> Bool {
+        guard previous.count >= maxItems - 1, let last = previous.last, last.group == item.group else { return false }
+        return item.updatedAt <= last.updatedAt
     }
 
     /// Advances focus to the following item in the queue, wrapping around to the first item.
@@ -396,7 +435,8 @@ public enum LiveQueue {
             focusCascadeId: nextFocusId,
             lastTapAt: now,
             shownAt: nextShownAt,
-            updatedAt: now
+            updatedAt: now,
+            noticeCount: state.noticeCount
         )
     }
 

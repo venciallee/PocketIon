@@ -99,6 +99,7 @@ ALL_XCUITESTS: list[str] = [
     "testNewConversationAsksWhatToBuildAndGoesWithTheFirstMessage",
     # AntigravityMarkUITests.swift, an extension of the same class
     "testIslandMarkSaysItsStateWithTheDotAlone",
+    "testMarkThatWentRoundIsTheMarkItself",
     "testActivitySheetMarksSayWhichAgentNeedsYou",
     "testWidgetMarkIsGreyOfflineAndHasTheOneColourOfTheSystem",
     # AntigravityDesignSizeUITests.swift, another one

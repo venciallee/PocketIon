@@ -551,6 +551,8 @@ public enum PocketIonSpec {
             public static let leave: Double = 0.12
             /// Pieces of the new ring
             public static let pieces: Int = 24
+            /// Each reaches into the next by
+            public static let overlap: Double = 0.6
             /// From one piece to the next
             public static let step: Double = 0.03
             /// One piece fades in

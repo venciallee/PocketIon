@@ -499,6 +499,7 @@ private struct LiveActivityMinimalMark: View {
     let frontPhase: AntigravityActivityAttributes.Phase
     let isStale: Bool
     let isJustResolved: Bool
+    let notice: Int
 
     var body: some View {
         let effectivePhase: AntigravityActivityAttributes.Phase = isJustResolved ? .completed : frontPhase
@@ -506,12 +507,14 @@ private struct LiveActivityMinimalMark: View {
             PocketIonLiveStatusMark(
                 phase: effectivePhase,
                 size: 22,
-                isOfflineOrStale: isStale
+                isOfflineOrStale: isStale,
+                notice: notice
             )
             PocketIonLiveStatusMark(
                 phase: effectivePhase,
                 size: 18,
-                isOfflineOrStale: isStale
+                isOfflineOrStale: isStale,
+                notice: notice
             )
         }
     }
@@ -951,6 +954,7 @@ public struct AntigravityLiveActivityWidget: Widget {
             let focusStale = context.isStale && context.state.canRenderStaleForFocus
             let frontStale = context.isStale && context.state.canRenderStaleForFront
             let isJustResolved = context.state.isJustAllowed == true || context.state.isJustRead == true
+            let notice = context.state.noticeCount ?? 0
             let focusCascadeId = context.state.focusCascadeId ?? context.attributes.cascadeId
             let frontCascadeId = context.state.effectiveFrontCascadeId(fallback: context.attributes.cascadeId)
             let fallbackCascadeId = context.state.effectiveIslandFallbackCascadeId(fallback: context.attributes.cascadeId)
@@ -965,7 +969,8 @@ public struct AntigravityLiveActivityWidget: Widget {
                     PocketIonLiveStatusMark(
                         phase: focusEffectivePhase,
                         size: 28,
-                        isOfflineOrStale: focusStale
+                        isOfflineOrStale: focusStale,
+                        notice: notice
                     )
                     .padding(.leading, PocketIonSpacing.s4)
                     .widgetURL(focusURL)
@@ -1003,23 +1008,27 @@ public struct AntigravityLiveActivityWidget: Widget {
                 PocketIonLiveStatusMark(
                     phase: frontEffectivePhase,
                     size: 22,
-                    isOfflineOrStale: frontStale
+                    isOfflineOrStale: frontStale,
+                    notice: notice
                 )
                 .padding(.leading, PocketIonSpacing.s4)
                 .widgetURL(frontURL)
             } compactTrailing: {
-                LiveActivityCompactTrailingView(
-                    state: context.state,
-                    isStale: context.isStale,
-                    isZh: isZh
-                )
+                IslandNoticeSide(notice: notice) {
+                    LiveActivityCompactTrailingView(
+                        state: context.state,
+                        isStale: context.isStale,
+                        isZh: isZh
+                    )
+                }
                 .padding(.trailing, PocketIonSpacing.s4)
                 .widgetURL(frontURL)
             } minimal: {
                 LiveActivityMinimalMark(
                     frontPhase: context.state.effectiveFrontPhase,
                     isStale: frontStale,
-                    isJustResolved: isJustResolved
+                    isJustResolved: isJustResolved,
+                    notice: notice
                 )
                 .widgetURL(frontURL)
             }
