@@ -659,7 +659,7 @@ private fun BranchPickerNothing(
             title = if (isSearching) UeWords.noMatches(query, lang) else tr("No branches yet", "暂无分支"),
             place = PocketIonStateCardPlace.SHEET,
             actionText = UeWords.clearSearch(lang).takeIf { isSearching },
-            actionTestTag = "btn-clear-search",
+            actionTestTag = "btn-state-clear-search",
             onActionClick = onClearSearch,
             modifier = Modifier.testTag("branch-picker-empty-state"),
         )

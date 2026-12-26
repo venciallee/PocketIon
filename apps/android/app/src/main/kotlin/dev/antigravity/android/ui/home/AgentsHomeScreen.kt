@@ -4092,7 +4092,7 @@ private fun GlobalSearchModalSheet(
                         subtitle = tr("Search looks at titles and project names.", "只搜索标题和项目名。"),
                         place = PocketIonStateCardPlace.SHEET,
                         actionText = UeWords.clearSearch(LocalAppLanguage.current),
-                        actionTestTag = "btn-clear-search",
+                        actionTestTag = "btn-state-clear-search",
                         onActionClick = { onQueryChange("") },
                     )
                 }

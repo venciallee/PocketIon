@@ -1780,13 +1780,12 @@ private struct StepsLineRingView: View {
     let isAnimated: Bool
 
     var body: some View {
-        AntigravityRunningArcIndicatorView(
+        // The rail is drawn to this size.
+        PocketIonRingSpinner(
             isAnimated: isAnimated,
             size: StepsRailMetrics.lineRingSize,
             tint: AntigravityTheme.inkSecondary
         )
-        .frame(width: StepsRailMetrics.lineRingSize, height: StepsRailMetrics.lineRingSize)
-        .accessibilityHidden(true)
     }
 }
 

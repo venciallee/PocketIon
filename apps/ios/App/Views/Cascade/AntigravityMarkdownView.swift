@@ -818,7 +818,7 @@ private struct MarkdownListItemView: View, Equatable {
         case .taskInProgress:
             // Still: a reply keeps saying "in progress" long after the work ended, and nothing would ever stop the spin.
             taskCircle(metrics) { side in
-                AntigravityRunningArcIndicatorView(
+                PocketIonRingSpinner(
                     isAnimated: false,
                     size: side * 17 / 19,
                     tint: AntigravityTheme.inkSecondary

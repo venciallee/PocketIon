@@ -56,7 +56,7 @@ struct ConversationContextPreviewCardView: View {
     private var markerView: some View {
         switch marker {
         case .running(let isAnimated):
-            AntigravityRunningArcIndicatorView(
+            PocketIonRingSpinner(
                 isAnimated: isAnimated,
                 size: Self.markSize,
                 tint: AntigravityTheme.inkSecondary

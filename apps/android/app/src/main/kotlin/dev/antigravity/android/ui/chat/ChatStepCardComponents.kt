@@ -132,6 +132,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.antigravity.android.core.ui.components.PocketIonLabelOrRing
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.shared.model.UeSpec
@@ -1239,7 +1240,7 @@ private val StepsRailDoneDotSize = 6.dp
 private val StepsRailStatusDotSize = 7.dp
 private val StepsRailFoldRingSize = 8.dp
 private val StepsRailSkipRingSize = 9.dp
-private val StepsRailSpinnerSize = 14.dp
+private val StepsRailSpinnerSize = UeSpec.Ring.INLINE.dp
 private val StepsRailSpinnerStroke = 1.8.dp
 private val StepsRailRingStroke = 1.5.dp
 private val StepsRailLiveMetaGap = 8.dp
@@ -1253,7 +1254,7 @@ private val StepsRailStandaloneTopSpacing = 10.dp
 private val StepsRailStandaloneBottomSpacing = 2.dp
 
 /** The live line and the background tasks: the ring, then the words. */
-private val StepsRailLineSpinnerSize = 13.dp
+private val StepsRailLineSpinnerSize = UeSpec.Ring.INLINE.dp
 private val StepsRailLineSpinnerGap = 8.dp
 
 /**
@@ -3643,7 +3644,7 @@ internal fun GenericFallbackInteractionCard(
 
             ChatApprovalActionRow(
                 denyText = tr("Deny", "拒绝"),
-                allowText = if (isSubmitting) tr("Allowing…", "允许中…") else tr("Allow", "允许"),
+                allowText = tr("Allow", "允许"),
                 onDeny = { onResolve(InteractionDecision.Reject) },
                 onAllow = { onResolve(InteractionDecision.AllowOnce) },
                 onAllowInConversation = if (supportsScopedAllow) {
@@ -5278,6 +5279,7 @@ private fun ChatApprovalActionRow(
     val allowContentColor = if (enabled) colors.monochromeCtaForeground else colors.inkMuted
     val hasScopedAllowMenu = onAllowInConversation != null || onAlwaysAllow != null
     val allowMoreOptionsLabel = tr("More allow options", "更多允许选项")
+    val allowingLabel = tr("Allowing", "正在允许")
     val allowAccessibilityDesc = if (hasScopedAllowMenu) {
         tr("$allowText. Long-press for more", "$allowText，长按查看更多选项")
     } else {
@@ -5353,28 +5355,14 @@ private fun ChatApprovalActionRow(
                                 null
                             },
                         )
-                        .then(
-                            if (allowAccessibilityDesc != null) {
-                                Modifier.semantics { contentDescription = allowAccessibilityDesc }
-                            } else {
-                                Modifier
-                            },
-                        )
+                        .semantics {
+                            allowAccessibilityDesc?.let { contentDescription = it }
+                            if (isAllowLoading) stateDescription = allowingLabel
+                        }
                         .then(if (allowTestTag != null) Modifier.testTag(allowTestTag) else Modifier),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                    ) {
-                        if (isAllowLoading) {
-                            PocketIonBrandRingSpinner(
-                                size = style.metrics.progressRingInlineSize,
-                                strokeWidth = style.metrics.progressRingStrokeWidth,
-                                tint = allowContentColor,
-                                trackColor = allowContentColor.copy(alpha = 0.22f),
-                            )
-                        }
+                    PocketIonLabelOrRing(isWorking = isAllowLoading, ringTint = allowContentColor) {
                         Text(
                             text = allowText,
                             style = style.typography.labelLarge.copy(

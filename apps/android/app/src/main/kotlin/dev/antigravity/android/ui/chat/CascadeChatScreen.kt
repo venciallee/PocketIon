@@ -3338,7 +3338,13 @@ fun CascadeChatScreen(
             isAwaitingHistoricalPrefix = isAwaitingHistoricalPrefix,
             isSendingActiveMessage = activeCascadeId in chatState.inFlightSendCascadeIds,
         )
-        val isShowingHistoryLoadPill = floatingPillKind != AndroidChatFloatingPillKind.NONE
+        val chatLoadRetry = rememberChatLoadRetry(coordinator.chatState, activeCascadeId)
+        val chatLoadProblem = chatLoadRetry.retried ?: chatState.stepLoadErrorText
+            ?.takeIf { it.isNotBlank() }
+            ?.let { ChatLoadProblem(failure = chatState.stepLoadFailure, text = it) }
+        // While the card is tried again its button shows that, and nothing else does.
+        val isShowingHistoryLoadPill = floatingPillKind != AndroidChatFloatingPillKind.NONE &&
+            chatLoadRetry.retried == null
         val hasVisibleTimelineContent = displayItems.isNotEmpty()
         // Board 154 hysteresis: syncs shorter than `SHOW_DELAY_MS` remain silent when cached messages are already
         // visible; once shown, the pill dwells for `MIN_VISIBLE_MS` so it never flashes in and out.
@@ -3797,64 +3803,25 @@ fun CascadeChatScreen(
                         animated = !coordinator.isVerificationMode,
                     )
                 }
-            } else if (displayItems.isEmpty() && !chatState.stepLoadErrorText.isNullOrBlank() && !isShowingHistoryLoadPill) {
+            } else if (displayItems.isEmpty() && chatLoadProblem != null && !isShowingHistoryLoadPill) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .verticalScroll(rememberScrollState())
-                        .padding(20.dp)
+                        .padding(horizontal = style.spacing.screenHorizontal, vertical = style.spacing.s16)
                         .testTag("chat-step-load-error-card"),
                     contentAlignment = Alignment.TopCenter,
                 ) {
-                    AntigravitySurfaceCard(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 12.dp),
-                        contentPadding = PaddingValues(18.dp),
-                    ) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(8.dp)
-                                        .clip(CircleShape)
-                                        .background(colors.statusError),
-                                )
-                                Text(
-                                    text = tr("Could not load trajectory steps", "无法加载会话执行记录"),
-                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                    color = colors.inkReading,
-                                )
-                            }
-                            Text(
-                                text = chatState.stepLoadErrorText.orEmpty(),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.inkSecondary,
-                            )
-                            FilledTonalButton(
-                                onClick = {
-                                    coordinator.chatStore.clearStepLoadError()
-                                    onRetryLoadSteps()
-                                },
-                                colors = ButtonDefaults.filledTonalButtonColors(
-                                    containerColor = colors.accentPeriwinkle.copy(alpha = 0.16f),
-                                    contentColor = colors.accentPeriwinkle,
-                                ),
-                                modifier = Modifier.testTag("btn-chat-retry-steps"),
-                            ) {
-                                Text(
-                                    text = tr("Retry", "重试"),
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                )
-                            }
-                        }
-                    }
+                    ChatLoadFailedCard(
+                        problem = chatLoadProblem,
+                        computerName = effectiveHeaderHostLabel,
+                        isTryingAgain = chatLoadRetry.retried != null,
+                        onRetry = {
+                            chatLoadRetry.start(chatLoadProblem)
+                            coordinator.chatStore.clearStepLoadError()
+                            onRetryLoadSteps()
+                        },
+                    )
                 }
             } else if (!coordinator.isVerificationMode && displayItems.isEmpty()) {
                 if (isShowingHistoryLoadPill) {

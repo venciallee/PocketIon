@@ -855,7 +855,7 @@ internal struct SandboxedVideoPlayerView: View {
                 VideoPlayer(player: player)
             } else {
                 VStack(spacing: 8) {
-                    ProgressView().tint(AntigravityTheme.accentPeriwinkle)
+                    PocketIonRingSpinner()
                     Text(lang.t("Preparing media…", "正在准备媒体…"))
                         .font(.system(size: 12.5))
                         .foregroundStyle(AntigravityTheme.inkSecondary)

@@ -332,21 +332,25 @@ internal fun PlainStateMessage(
         modifier = modifier.fillMaxWidth().padding(horizontal = spacing.s16),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(
-            text = title,
-            style = style.typography.titleMedium.wholeLines(),
-            color = style.colors.inkReading,
-            textAlign = TextAlign.Center,
-            // It takes the place of grey rows, which said nothing: read it out.
-            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-        )
-        if (!message.isNullOrBlank()) {
+        // It takes the place of grey rows, which said nothing: read it out, title and line as one.
+        Column(
+            modifier = Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
             Text(
-                text = message,
-                style = style.typography.bodyMedium.wholeLines(),
-                color = style.colors.inkSecondary,
+                text = title,
+                style = style.typography.titleMedium.wholeLines(),
+                color = style.colors.inkReading,
                 textAlign = TextAlign.Center,
             )
+            if (!message.isNullOrBlank()) {
+                Text(
+                    text = message,
+                    style = style.typography.bodyMedium.wholeLines(),
+                    color = style.colors.inkSecondary,
+                    textAlign = TextAlign.Center,
+                )
+            }
         }
         if (!actionText.isNullOrBlank() && onAction != null) {
             PocketIonInkButton(

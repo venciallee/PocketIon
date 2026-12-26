@@ -73,6 +73,7 @@ public struct PocketIonLoadingContent<Placeholder: View, Content: View>: View {
     private let atOnce: Bool
     private let says: String?
     private let wayOut: (title: String, action: () -> Void)?
+    private let isShowing: Binding<Bool>?
     private let placeholder: Placeholder
     private let content: () -> Content
 
@@ -87,11 +88,13 @@ public struct PocketIonLoadingContent<Placeholder: View, Content: View>: View {
     ///   - atOnce: in a sheet, whose way up takes the time in which nothing shows
     ///   - says: `PocketIonWords.connectingTo`; nil where the computer's name and state are on the page already
     ///   - wayOut: Retry or Cancel
+    ///   - isShowing: true as long as the placeholder has the room, for a list beside this view that must wait with it
     public init(
         isLoading: Bool,
         atOnce: Bool = false,
         says: String? = nil,
         wayOut: (title: String, action: () -> Void)? = nil,
+        isShowing: Binding<Bool>? = nil,
         @ViewBuilder placeholder: () -> Placeholder,
         @ViewBuilder content: @escaping () -> Content
     ) {
@@ -99,6 +102,7 @@ public struct PocketIonLoadingContent<Placeholder: View, Content: View>: View {
         self.atOnce = atOnce
         self.says = says
         self.wayOut = wayOut
+        self.isShowing = isShowing
         self.placeholder = placeholder()
         self.content = content
         let start = isLoading ? LoadingPhase.at(waited: 0, atOnce: atOnce) : nil
@@ -175,7 +179,12 @@ public struct PocketIonLoadingContent<Placeholder: View, Content: View>: View {
         }
     }
 
+    private func tell(_ shows: Bool) {
+        if let isShowing, isShowing.wrappedValue != shows { isShowing.wrappedValue = shows }
+    }
+
     private func enter(_ next: LoadingPhase) {
+        tell(next != .nothing)
         guard phase != next else { return }
         if next == .nothing {
             shownAt = nil
@@ -194,6 +203,7 @@ public struct PocketIonLoadingContent<Placeholder: View, Content: View>: View {
 
     private func finishWait() async {
         guard let phase, phase != .nothing else {
+            tell(false)
             self.phase = nil
             shownAt = nil
             hasShownContent = true
@@ -206,6 +216,9 @@ public struct PocketIonLoadingContent<Placeholder: View, Content: View>: View {
         }
         shownAt = nil
         hasShownContent = true
-        withAnimation(.easeOut(duration: PocketIonSpec.Motion.Base.fade)) { self.phase = nil }
+        withAnimation(.easeOut(duration: PocketIonSpec.Motion.Base.fade)) {
+            tell(false)
+            self.phase = nil
+        }
     }
 }

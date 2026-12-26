@@ -49,7 +49,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import dev.antigravity.android.core.ui.components.AntigravityThinSpinner
+import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
 import dev.antigravity.android.core.ui.components.PocketIonModalSheet
 import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
@@ -69,6 +69,7 @@ import dev.antigravity.shared.model.FeedbackKind
 import dev.antigravity.shared.model.FeedbackMarkdownBuilder
 import dev.antigravity.shared.model.FeedbackSubmissionOutcome
 import dev.antigravity.shared.model.PocketIonAppMetadata
+import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeTime
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -730,7 +731,7 @@ private fun FeedbackIssueSheetContent(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            AntigravityThinSpinner(size = 14.dp, tint = colors.slotIonBlue)
+                            PocketIonBrandRingSpinner(size = UeSpec.Ring.INLINE.dp)
                             val clock = UeTime.clock(remainingSeconds.toLong())
                             Text(
                                 text = lang.t("Waiting for approval · $clock", "等待授权确认 · $clock"),
@@ -757,7 +758,7 @@ private fun FeedbackIssueSheetContent(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.padding(vertical = 16.dp),
                         ) {
-                            AntigravityThinSpinner(size = 16.dp, tint = colors.slotIonBlue)
+                            PocketIonBrandRingSpinner()
                             Text(
                                 text = lang.t("Requesting one-time code from GitHub…", "正在向 GitHub 获取一次性验证码…"),
                                 style = style.typography.bodySmall,

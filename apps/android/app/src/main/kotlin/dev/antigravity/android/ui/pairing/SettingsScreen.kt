@@ -36,12 +36,14 @@ import androidx.compose.material.icons.rounded.Contrast
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
+import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
 import dev.antigravity.android.core.ui.components.PocketIonSwitch
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.components.PocketIonChoiceMenuItem
 import dev.antigravity.android.core.ui.components.PocketIonDropdownMenu
 import dev.antigravity.android.core.ui.components.PocketIonPageSection
 import dev.antigravity.android.ui.chat.DesktopCompatUpdateGuideSheet
+import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.protocol.DesktopVersionCompatibilityEvaluator
 import dev.antigravity.shared.protocol.DesktopVersionSettingsStatus
 import androidx.compose.material.icons.rounded.Language
@@ -93,7 +95,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.BuildConfig
 import dev.antigravity.android.core.ui.components.AntigravityBackButton
 import dev.antigravity.android.core.ui.components.AntigravityPullToRefreshIndicator
-import dev.antigravity.android.core.ui.components.AntigravityThinSpinner
 import dev.antigravity.android.core.ui.components.PocketIonBannerTone
 import dev.antigravity.android.core.ui.components.PocketIonBrandMark
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
@@ -1110,10 +1111,8 @@ fun SettingsAndCustomizationsScreen(
                                                                 horizontalArrangement = Arrangement.spacedBy(spacing.s4),
                                                             ) {
                                                                 if (isDeleting) {
-                                                                    AntigravityThinSpinner(
-                                                                        size = style.metrics.progressRingInlineSize,
-                                                                        strokeWidth = style.metrics.progressRingStrokeWidth,
-                                                                        tint = colors.slotIonBlue,
+                                                                    PocketIonBrandRingSpinner(
+                                                                        label = tr("Removing ${host.hostname}", "正在移除 ${host.hostname}"),
                                                                     )
                                                                 } else if (!hostOnline) {
                                                                     HostOfflinePill(label = tr("Offline", "离线"))
@@ -2044,11 +2043,7 @@ private fun SettingsPermissionsSubpage(
                 modifier = Modifier.weight(1f),
             )
             if (isUpdating) {
-                AntigravityThinSpinner(
-                    size = style.metrics.progressRingInlineSize,
-                    strokeWidth = style.metrics.progressRingStrokeWidth,
-                    tint = colors.slotIonBlue,
-                )
+                PocketIonBrandRingSpinner(size = UeSpec.Ring.INLINE.dp)
             }
         }
 
