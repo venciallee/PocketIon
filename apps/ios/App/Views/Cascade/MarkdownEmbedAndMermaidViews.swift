@@ -134,7 +134,7 @@ internal struct ProgressiveCodePreviewView: View {
         let metrics = MarkdownTextStyle.code.metrics(at: textSize)
         VStack(alignment: .leading, spacing: 0) {
             if isPreparing && blocks.isEmpty {
-                PocketIonRingSpinner(size: 18, tint: AntigravityTheme.inkSecondary)
+                PocketIonRingSpinner(size: PocketIonSpec.Ring.row, tint: AntigravityTheme.inkSecondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .accessibilityLabel(lang.t("Loading", "正在加载"))
             } else {
@@ -185,7 +185,7 @@ internal struct ProgressiveCodePreviewView: View {
                     .foregroundStyle(AntigravityTheme.inkMuted)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if isLoadingRemoteMore {
-                    PocketIonRingSpinner(size: 14, tint: AntigravityTheme.inkSecondary, respectsShowDelay: false)
+                    PocketIonRingSpinner(size: PocketIonSpec.Ring.inline, tint: AntigravityTheme.inkSecondary, respectsShowDelay: false)
                         .frame(minHeight: 44)
                 } else if hasMoreLocalLines {
                     footerButton(lang.t("Load more", "加载更多")) {
@@ -409,7 +409,7 @@ internal struct EmbedFullScreenModalView: View {
                 onRetry: nil
             ))
         } else if isLoading {
-            PocketIonRingSpinner(size: 18, tint: AntigravityTheme.inkSecondary)
+            PocketIonRingSpinner(size: PocketIonSpec.Ring.row, tint: AntigravityTheme.inkSecondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityLabel(lang.t("Loading \(title)", "正在加载 \(title)"))
         } else {

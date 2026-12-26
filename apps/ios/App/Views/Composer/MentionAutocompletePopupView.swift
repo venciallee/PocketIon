@@ -155,7 +155,7 @@ public struct MentionAutocompletePopupView: View {
                     Spacer(minLength: PocketIonSpacing.s4)
 
                     if isSearchingHostFiles {
-                        PocketIonRingSpinner(size: 13)
+                        PocketIonRingSpinner(size: PocketIonSpec.Ring.inline)
                     }
                 }
                 .padding(.horizontal, PocketIonSpacing.s20)

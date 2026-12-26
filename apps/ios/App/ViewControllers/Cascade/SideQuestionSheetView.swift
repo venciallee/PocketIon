@@ -117,7 +117,7 @@ public struct SideQuestionSheetView: View {
                             HStack(spacing: PocketIonSpacing.s8) {
                                 PocketIonRingSpinner(
                                     isLoading: true,
-                                    size: 13
+                                    size: PocketIonSpec.Ring.inline
                                 )
                                 Text(lang.t("Thinking…", "正在思考…"))
                                     .pocketIonFont(.footnote, maxPointSize: 16)

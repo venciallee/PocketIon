@@ -1196,7 +1196,7 @@ internal struct StepMediaThumbnailView: View {
                 .resizable()
                 .scaledToFill()
         } else if isLoading {
-            PocketIonRingSpinner(size: 16, tint: AntigravityTheme.inkSecondary, respectsShowDelay: false)
+            PocketIonRingSpinner(size: PocketIonSpec.Ring.row, tint: AntigravityTheme.inkSecondary, respectsShowDelay: false)
         } else {
             fallbackPlaceholder
         }
