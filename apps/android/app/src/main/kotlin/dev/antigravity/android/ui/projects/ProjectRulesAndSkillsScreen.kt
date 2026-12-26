@@ -257,7 +257,6 @@ fun ProjectRulesAndSkillsScreen(
                             contentDescription = tr("Refresh plugins", "刷新插件列表"),
                             onClick = triggerRefresh,
                             tint = colors.inkReading,
-                            iconSize = style.iconSizes.androidBar,
                             modifier = Modifier.testTag("btn-refresh-customizations"),
                         )
                     }

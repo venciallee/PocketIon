@@ -4,7 +4,8 @@ import kotlin.math.max
 
 /**
  * Where the title of a page's top bar goes and how far the page starts under it (`STANDARD.md`, "Top bar").
- * The numbers are in `UeSpec.Bar`. Mirrors Swift `TopBarPolicy` (AntigravityData) case for case.
+ * The numbers are in `UeSpec.Bar`. The twin of Swift `TopBarPolicy` (AntigravityData), where the system
+ * itself says from which text size on a title goes under the bar.
  */
 public object TopBarPolicy {
     public enum class TitlePlace {

@@ -978,6 +978,7 @@ private fun EmbedFullScreen(load: EmbedLoad, uri: String, explicitTitle: String?
             PocketIonDocumentViewerFrame(
                 title = name,
                 subtitle = subtitle,
+                titleOverflow = TextOverflow.MiddleEllipsis,
                 onDismiss = dismissWithTransition,
                 containerColor = colors.canvasObsidian,
                 containerTestTag = "dialog-remote-artifact-preview",
@@ -1087,7 +1088,10 @@ private fun EmbedFullScreenContent(
                 remoteUrl = if (html == null) resource.uri else null,
                 isDarkMode = colors.isDark,
                 allowInternalScroll = true,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = TopBarPolicy.contentTop().dp)
+                    .testTag("embed-full-page"),
             )
         }
 
@@ -1095,7 +1099,9 @@ private fun EmbedFullScreenContent(
             binaryData = bytes,
             remoteUrl = resource.uri.takeIf { isOnWeb },
             fileNameHint = name,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(top = TopBarPolicy.contentTop().dp),
         )
 
         text != null && !resource.isMermaid && ResolvedEmbedResource.fileCategory(uri) != EmbedFileCategory.MARKDOWN ->

@@ -239,7 +239,6 @@ fun ImplementationPlanReviewScreen(
                         icon = Icons.Rounded.Close,
                         contentDescription = tr("Close", "关闭"),
                         onClick = onBack,
-                        iconSize = style.iconSizes.androidBar,
                         modifier = Modifier.testTag("btn-back-from-plan"),
                     )
                 },
@@ -250,7 +249,6 @@ fun ImplementationPlanReviewScreen(
                             icon = Icons.Rounded.Share,
                             contentDescription = tr("Share", "分享"),
                             onClick = sharePlan,
-                            iconSize = style.iconSizes.androidBar,
                             modifier = Modifier.testTag("btn-plan-share"),
                         )
                     }
@@ -259,7 +257,6 @@ fun ImplementationPlanReviewScreen(
                             icon = Icons.Rounded.MoreVert,
                             contentDescription = tr("More", "更多"),
                             onClick = { showOverflowMenu = true },
-                            iconSize = style.iconSizes.androidBar,
                             modifier = Modifier.testTag("btn-plan-more"),
                         )
                         DropdownMenu(

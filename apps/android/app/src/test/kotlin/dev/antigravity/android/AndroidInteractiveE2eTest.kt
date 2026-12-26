@@ -79,6 +79,7 @@ import dev.antigravity.shared.model.RepoBranchInfo
 import dev.antigravity.shared.model.RepoBranchesSnapshot
 import dev.antigravity.shared.model.RequestedInteraction
 import dev.antigravity.shared.model.ThinkingEffortLevel
+import dev.antigravity.shared.model.UeSpec
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -5869,13 +5870,11 @@ class AndroidInteractiveE2eTest {
         }
         composeRule.waitForIdle()
 
-        // 1. Local session of shared project name -> tappable header subtitle with "local" semantics & Where-This-Runs popover
+        // 1. Local session of shared project name -> tappable header subtitle that names its computer & Where-This-Runs popover
         composeRule.onNodeWithTag("btn-chat-header-host-info")
             .assertIsDisplayed()
-            .assert(hasStateDescription("local"))
-        composeRule.onNodeWithTag("chat-header-divider")
-            .assertIsDisplayed()
-            .assert(hasStateDescription("local"))
+            .assertContentDescriptionContains("demo-service, main, devstation-mac-mini-long-relay-slug")
+        composeRule.onNodeWithTag("chat-header-divider").assertIsDisplayed()
         // Tapping header subtitle opens the floating Where-This-Runs popover with full untruncated hostname, and re-tapping dismisses it.
         composeRule.onNodeWithTag("btn-chat-header-host-info").performClick()
         composeRule.waitForIdle()
@@ -5889,16 +5888,14 @@ class AndroidInteractiveE2eTest {
         composeRule.waitForIdle()
         assertEquals(0, composeRule.onAllNodesWithTag("chat-host-info-popover").fetchSemanticsNodes().size)
 
-        // 2. Switch to Cloud session of the exact same project name -> subtitle & divider switch to "cloud" with compact cloud icon badge
+        // 2. Switch to Cloud session of the exact same project name -> subtitle names the cloud, with compact cloud icon badge
         coordinator.chatStore.setActiveCascade(cloudCid)
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("btn-chat-header-host-info")
             .assertIsDisplayed()
-            .assert(hasStateDescription("cloud"))
+            .assertContentDescriptionContains("demo-service, main, Cloud")
         composeRule.onNodeWithTag("chat-env-badge", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("chat-header-divider")
-            .assertIsDisplayed()
-            .assert(hasStateDescription("cloud"))
+        composeRule.onNodeWithTag("chat-header-divider").assertIsDisplayed()
         val cloudBadgeBounds = composeRule.onNodeWithTag("chat-env-badge", useUnmergedTree = true).getUnclippedBoundsInRoot()
         assertTrue(
             "Cloud environment icon badge should stay compact without text label (got ${cloudBadgeBounds.right - cloudBadgeBounds.left})",
@@ -5920,7 +5917,7 @@ class AndroidInteractiveE2eTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("btn-chat-header-reconnect")
             .assertIsDisplayed()
-            .assert(hasStateDescription("local"))
+            .assert(hasStateDescription("Offline"))
             .performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("chat-env-badge", useUnmergedTree = true).assertIsDisplayed()
@@ -5956,7 +5953,11 @@ class AndroidInteractiveE2eTest {
         assertTrue(coordinator.isInteractiveDemoMode)
         assertTrue(coordinator.isVerificationMode)
         assertTrue(coordinator.syncState.value.summaries.isNotEmpty())
-        composeRule.onNodeWithTag("home-demo-mode-banner").assertIsDisplayed().performClick()
+        val demoBanner = composeRule.onNodeWithTag("home-demo-mode-banner").assertIsDisplayed()
+        val underTheButtons = demoBanner.getUnclippedBoundsInRoot().top -
+            composeRule.onNodeWithTag("btn-sidebar").getUnclippedBoundsInRoot().bottom
+        assertEquals(UeSpec.Bar.UNDER.toFloat(), underTheButtons.value, 0.5f)
+        demoBanner.performClick()
         composeRule.waitForIdle()
 
         // 3. Tapping the Demo banner cleanly exits Demo Mode and returns to Pairing ready for real hosts.

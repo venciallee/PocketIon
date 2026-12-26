@@ -38,6 +38,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.motion.withUnscaledMotion
@@ -136,6 +137,7 @@ fun PocketIonDocumentViewerFrame(
     subtitle: String?,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    titleOverflow: TextOverflow = TextOverflow.Ellipsis,
     containerColor: Color = LocalPocketIonStyle.current.colors.canvasObsidian,
     didCopy: Boolean = false,
     onCopy: (() -> Unit)? = null,
@@ -170,11 +172,11 @@ fun PocketIonDocumentViewerFrame(
                         icon = Icons.Rounded.Close,
                         contentDescription = tr("Close", "关闭"),
                         onClick = onDismiss,
-                        iconSize = style.iconSizes.androidBar,
                         modifier = if (closeTestTag != null) Modifier.testTag(closeTestTag) else Modifier,
                     )
                 },
                 subtitle = subtitle,
+                titleOverflow = titleOverflow,
                 actions = topBarActions,
             )
         },

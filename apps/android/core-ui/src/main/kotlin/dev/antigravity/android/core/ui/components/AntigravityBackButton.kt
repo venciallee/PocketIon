@@ -63,14 +63,12 @@ fun AntigravityBackButton(
     contentDescription: String = tr("Back", "返回"),
     tint: Color = LocalAntigravityColors.current.inkReading,
 ) {
-    val style = LocalPocketIonStyle.current
     PocketIonTopBarIconButton(
         icon = Icons.AutoMirrored.Rounded.ArrowBack,
         contentDescription = contentDescription,
         onClick = onClick,
         modifier = modifier,
         tint = tint,
-        iconSize = style.iconSizes.androidBar,
     )
 }
 
@@ -85,7 +83,7 @@ fun PocketIonTopBarIconButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     tint: Color = LocalAntigravityColors.current.inkReading,
-    iconSize: Dp = LocalPocketIonStyle.current.iconSizes.composer,
+    iconSize: Dp = LocalPocketIonStyle.current.iconSizes.androidBar,
     enabled: Boolean = true,
 ) {
     val style = LocalPocketIonStyle.current
@@ -122,6 +120,8 @@ const val PAGE_BAR_SUBTITLE_TAG = "page-bar-subtitle"
  * A title without room gets smaller, then it is cut. With very large text it leaves the row and stands below the
  * buttons, which keep their place, so that a menu that is open stays open.
  *
+ * @param titleOverflow how [title] and [subtitle] are cut in the bar: in the middle for a file's name, whose end says
+ * what it is. Under the bar they have more than one line, and those can only be cut at the end.
  * @param titleContent takes the place of [title] and [subtitle]: the computer on Home, the two lines of a conversation.
  * @param titleStaysInBar only for a [titleContent] that is a control and not a title.
  */
@@ -135,6 +135,7 @@ fun PocketIonTopAppBar(
     /** In the place of [subtitle] when the second line is more than words. */
     subtitleContent: (@Composable () -> Unit)? = null,
     titleTag: String = PAGE_BAR_TITLE_TAG,
+    titleOverflow: TextOverflow = TextOverflow.Ellipsis,
     titleContent: (@Composable () -> Unit)? = null,
     titleStaysInBar: Boolean = false,
     actions: (@Composable RowScope.() -> Unit)? = null,
@@ -148,7 +149,14 @@ fun PocketIonTopAppBar(
             if (titleContent != null) {
                 titleContent()
             } else {
-                TitleAndSubtitle(title, subtitle, subtitleContent, titleTag = titleTag, isUnderBar = isUnderBar)
+                TitleAndSubtitle(
+                    title = title,
+                    subtitle = subtitle,
+                    subtitleContent = subtitleContent,
+                    titleTag = titleTag,
+                    overflow = if (isUnderBar) TextOverflow.Ellipsis else titleOverflow,
+                    isUnderBar = isUnderBar,
+                )
             }
         }
     }
@@ -209,6 +217,7 @@ private fun TitleAndSubtitle(
     subtitle: String?,
     subtitleContent: (@Composable () -> Unit)?,
     titleTag: String,
+    overflow: TextOverflow,
     isUnderBar: Boolean,
 ) {
     val style = LocalPocketIonStyle.current
@@ -221,7 +230,7 @@ private fun TitleAndSubtitle(
                 color = style.colors.inkReading,
                 autoSize = if (isUnderBar) null else ShrinkToFit(titleStyle.fontSize),
                 maxLines = if (isUnderBar) UeSpec.Bar.TITLE_LINES else 1,
-                overflow = TextOverflow.Ellipsis,
+                overflow = overflow,
                 modifier = Modifier
                     .semantics { heading() }
                     .testTag(titleTag),
@@ -234,8 +243,8 @@ private fun TitleAndSubtitle(
                 text = subtitle,
                 style = style.typography.bodyMedium.wholeLines(),
                 color = style.colors.inkSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                maxLines = if (isUnderBar) UeSpec.Bar.SUBTITLE_LINES else 1,
+                overflow = overflow,
                 modifier = Modifier.testTag(PAGE_BAR_SUBTITLE_TAG),
             )
         }

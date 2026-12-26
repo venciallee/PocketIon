@@ -72,6 +72,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
@@ -852,6 +853,7 @@ internal fun ReplyTableFullScreen(
             PocketIonDocumentViewerFrame(
                 title = title,
                 subtitle = tr("$columns columns, $rows ${if (rows == 1) "row" else "rows"}", "$columns 列，$rows 行"),
+                titleOverflow = TextOverflow.MiddleEllipsis,
                 onDismiss = dismissWithTransition,
                 containerColor = colors.canvasObsidian,
                 containerTestTag = "markdown-table-full-screen",

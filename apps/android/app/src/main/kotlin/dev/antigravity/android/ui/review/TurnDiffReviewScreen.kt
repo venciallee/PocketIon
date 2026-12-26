@@ -327,7 +327,6 @@ fun TurnDiffReviewScreen(
                                         scope.launch { listState.animateScrollToItem(0) }
                                     }
                                 },
-                                iconSize = style.iconSizes.androidBar,
                                 modifier = Modifier.testTag("diff-summary-pill"),
                             )
                         }
@@ -336,7 +335,6 @@ fun TurnDiffReviewScreen(
                                 icon = Icons.Rounded.MoreVert,
                                 contentDescription = tr("More", "更多"),
                                 onClick = { showTopOverflow = true },
-                                iconSize = style.iconSizes.androidBar,
                                 modifier = Modifier.testTag("btn-diff-more"),
                             )
                             DropdownMenu(
@@ -1210,7 +1208,6 @@ fun RichArtifactViewerSheet(
                     icon = Icons.Rounded.MoreVert,
                     contentDescription = tr("More", "更多"),
                     onClick = { showOverflowMenu = true },
-                    iconSize = style.iconSizes.androidBar,
                     modifier = Modifier.testTag("btn-artifact-viewer-more"),
                 )
                 DropdownMenu(

@@ -122,8 +122,6 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -810,19 +808,20 @@ fun CascadeChatScreen(
         originHostName = activePendingDraft?.originHostName ?: activeSummary?.originHostName,
         language = LocalAppLanguage.current,
     )
-    val effectiveHeaderHostLabel = when {
-        resolvedIsCloud -> {
-            val base = if (connectionState.hasPairedBackend || connectionState.isConnected) "Antigravity" else "Cloud"
-            if (!coordinator.isVerificationMode && connectionState.hasPairedBackend && !isActiveSessionHostOnline) {
-                if (connectionState.isConnecting) "Connecting · $base" else "Offline · $base"
-            } else {
-                base
-            }
-        }
-        !coordinator.isVerificationMode && connectionState.hasPairedBackend && !isActiveSessionHostOnline ->
-            if (connectionState.isConnecting) "Connecting · $cleanHostLabel" else "Offline · $cleanHostLabel"
-        else -> cleanHostLabel
+    // Only if the computer of this conversation can't be reached.
+    val headerHostState = when {
+        coordinator.isVerificationMode || !connectionState.hasPairedBackend || isActiveSessionHostOnline -> null
+        connectionState.isConnecting -> UeWords.connecting(LocalAppLanguage.current)
+        else -> UeWords.offline(LocalAppLanguage.current)
     }
+    val effectiveHeaderHostLabel = listOfNotNull(
+        headerHostState,
+        when {
+            !resolvedIsCloud -> cleanHostLabel
+            connectionState.hasPairedBackend || connectionState.isConnected -> "Antigravity"
+            else -> "Cloud"
+        },
+    ).joinToString(" · ")
     val fallbackProjectSlug = workspaceState.projects.firstOrNull { it.id == workspaceState.selectedProjectId }?.id
         ?: syncProjects.firstOrNull { it.id == workspaceState.selectedProjectId }?.id
         ?: if (coordinator.isVerificationMode) "ledger-svc" else dev.antigravity.shared.model.AntigravityCloudDetector.NO_PROJECT_DISPLAY_NAME
@@ -1706,9 +1705,10 @@ fun CascadeChatScreen(
                                 ConversationBarPlace(
                                     label = headerSubtitle,
                                     project = displayHeaderProject,
+                                    computer = computerName,
                                     branch = branchForPopover,
                                     isCloud = resolvedIsCloud,
-                                    isOffline = isHeaderOfflineTappable,
+                                    state = headerHostState,
                                 )
                             } else {
                                 null
@@ -1921,11 +1921,7 @@ fun CascadeChatScreen(
                         // The design has no line here; only a cloud session tints its edge.
                         Color.Transparent
                     },
-                    modifier = Modifier
-                        .semantics {
-                            stateDescription = if (resolvedIsCloud) "cloud" else "local"
-                        }
-                        .testTag("chat-header-divider"),
+                    modifier = Modifier.testTag("chat-header-divider"),
                 )
             }
         },

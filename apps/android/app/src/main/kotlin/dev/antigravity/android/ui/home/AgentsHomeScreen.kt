@@ -1916,13 +1916,16 @@ fun AgentsHomeScreen(
                                     motion = homeMotion,
                                     settleKey = homeSettleKey,
                                     banners = {
-                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
                                         if (connectionState.isDemoMode) {
                                             Surface(
                                                 onClick = onExitDemoMode,
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                                                    .padding(start = 16.dp, end = 16.dp, bottom = 4.dp)
                                                     .testTag("home-demo-mode-banner"),
                                                 shape = RoundedCornerShape(style.radii.card),
                                                 color = colors.surfaceCard,
@@ -1974,7 +1977,7 @@ fun AgentsHomeScreen(
                                                 onClick = onOpenReSignIn,
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                                                    .padding(start = 16.dp, end = 16.dp, bottom = 6.dp)
                                                     .testTag("home-google-reauth-banner"),
                                                 shape = RoundedCornerShape(style.radii.card),
                                                 color = colors.surfaceAmberTint,
@@ -2011,7 +2014,7 @@ fun AgentsHomeScreen(
                                             Surface(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                                                    .padding(start = 16.dp, end = 16.dp, bottom = 6.dp)
                                                     .testTag("home-cloud-sync-error-banner"),
                                                 shape = RoundedCornerShape(style.radii.card),
                                                 color = colors.surfaceCard,
@@ -2066,7 +2069,7 @@ fun AgentsHomeScreen(
                                             MissingConversationListNotice(
                                                 isReloading = syncState.isReloadingLists(hostScope),
                                                 onRetry = { scope.launch { coordinator.reloadMissingConversationList(hostScope) } },
-                                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                                                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 6.dp),
                                             )
                                         }
 

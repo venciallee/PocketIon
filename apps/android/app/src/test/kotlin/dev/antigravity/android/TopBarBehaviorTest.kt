@@ -23,16 +23,21 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertContentDescriptionContains
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
@@ -40,6 +45,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpRect
@@ -54,6 +60,7 @@ import dev.antigravity.android.core.ui.components.PAGE_BAR_SUBTITLE_TAG
 import dev.antigravity.android.core.ui.components.PAGE_BAR_TITLE_TAG
 import dev.antigravity.android.core.ui.components.PocketIonTopAppBar
 import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
+import dev.antigravity.android.core.ui.components.RemoteArtifactPreviewDialog
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.ui.AntigravityAppRoot
 import dev.antigravity.android.ui.chat.CHAT_TOP_STATUS_SLOT_KEY
@@ -61,7 +68,9 @@ import dev.antigravity.android.ui.chat.ConversationBarPlace
 import dev.antigravity.android.ui.chat.ConversationBarTitle
 import dev.antigravity.android.ui.chat.UnderLine
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
+import dev.antigravity.shared.model.EmbedResourceSource
 import dev.antigravity.shared.model.EsddVerifySceneCase
+import dev.antigravity.shared.model.ResolvedEmbedResource
 import dev.antigravity.shared.model.TopBarPolicy
 import dev.antigravity.shared.model.UeSpec
 import org.junit.Assert.assertEquals
@@ -118,12 +127,16 @@ class TopBarBehaviorTest {
 
     private fun bounds(tag: String): DpRect = composeRule.onNodeWithTag(tag, useUnmergedTree = true).getUnclippedBoundsInRoot()
 
-    private fun layout(tag: String): TextLayoutResult {
+    private fun layout(tag: String): TextLayoutResult = composeRule.onNodeWithTag(tag, useUnmergedTree = true).layout()
+
+    private fun SemanticsNodeInteraction.layout(): TextLayoutResult {
         val results = mutableListOf<TextLayoutResult>()
-        composeRule.onNodeWithTag(tag, useUnmergedTree = true)
-            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+        performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
         return results.single()
     }
+
+    /** Not `hasVisualOverflow`: with a plain text that is also true when there was more width than it needs. */
+    private val TextLayoutResult.isCut: Boolean get() = isLineEllipsized(lineCount - 1)
 
     private fun assertNear(expected: Dp, actual: Dp, what: String) =
         assertTrue("$what: expected $expected, was $actual", (expected - actual).value in -0.5f..0.5f)
@@ -187,6 +200,16 @@ class TopBarBehaviorTest {
     }
 
     @Test
+    fun `a second line that is whole at 100 percent is whole with very large text`() {
+        showBar("Settings", subtitle = "src/main/kotlin/settlement/Overview.kt")
+        listOf(1f, 1.5f, 2f).forEach { scale ->
+            setScale(scale)
+            assertFalse("$scale", layout(PAGE_BAR_SUBTITLE_TAG).isCut)
+        }
+        assertEquals(UeSpec.Bar.SUBTITLE_LINES, layout(PAGE_BAR_SUBTITLE_TAG).lineCount)
+    }
+
+    @Test
     fun `a control in the place of a title stays between the buttons`() {
         show(2f) {
             PocketIonTopAppBar(
@@ -235,6 +258,29 @@ class TopBarBehaviorTest {
         assertTrue(layout.isLineEllipsized(0))
         assertEquals(TopBarPolicy.leastTitleSize(FULL_SIZE), drawnSize(LONG), MEASURED)
         assertNear(UeSpec.Bar.HEIGHT.dp, bounds(BAR).height, "bar")
+    }
+
+    @Test
+    fun `a file's name is cut in the middle, and at its end where it has more than one line`() {
+        show {
+            PocketIonTopAppBar(
+                title = FILE,
+                subtitle = "docs/$FILE",
+                titleOverflow = TextOverflow.MiddleEllipsis,
+                navigationIcon = { BarButton(BACK) },
+            ) {
+                BarButton(MORE)
+            }
+        }
+        listOf(PAGE_BAR_TITLE_TAG, PAGE_BAR_SUBTITLE_TAG).forEach { tag ->
+            assertEquals(tag, TextOverflow.MiddleEllipsis, layout(tag).layoutInput.overflow)
+            assertTrue(tag, layout(tag).isCut)
+        }
+        assertEquals(TopBarPolicy.leastTitleSize(FULL_SIZE), drawnSize(FILE), MEASURED)
+        setScale(2f)
+        listOf(PAGE_BAR_TITLE_TAG, PAGE_BAR_SUBTITLE_TAG).forEach { tag ->
+            assertEquals(tag, TextOverflow.Ellipsis, layout(tag).layoutInput.overflow)
+        }
     }
 
     /** The semantics name the size of the style, not the one it was drawn with, so it is taken from the width of a word. */
@@ -356,26 +402,101 @@ class TopBarBehaviorTest {
     }
 
     @Test
-    fun `a conversation's name has two lines under the bar and one in it`() {
-        show {
-            PocketIonTopAppBar(
-                title = "",
-                onNavigateBack = {},
-                titleContent = {
-                    ConversationBarTitle(
-                        name = LONG.repeat(3),
-                        place = ConversationBarPlace(label = "ledger-svc · MacBook Pro", project = "ledger-svc"),
-                        isPopoverOpen = false,
-                        onPlaceClick = {},
-                        popover = {},
-                    )
-                },
-            )
-        }
+    fun `a conversation's name has more lines under the bar than in it`() {
+        showConversation(ConversationBarPlace(label = "ledger-svc · MacBook Pro", project = "ledger-svc", computer = "MacBook Pro"))
         assertEquals(1, layout("chat-nav-title").lineCount)
         assertEquals(FULL_SIZE, layout("chat-nav-title").layoutInput.style.fontSize.value, 0.01f)
         setScale(2f)
-        assertEquals(2, layout("chat-nav-title").lineCount)
+        assertEquals(UeSpec.Bar.NAME_LINES, layout("chat-nav-title").lineCount)
+    }
+
+    @Test
+    fun `the name of a computer that is offline is not cut with very large text`() {
+        val label = "ledger-svc · Offline · MacBook Pro"
+        showConversation(ConversationBarPlace(label = label, project = "ledger-svc", computer = "MacBook Pro", state = "Offline"))
+        listOf(1f, 1.5f, 2f).forEach { scale ->
+            setScale(scale)
+            assertFalse("$scale", composeRule.onNodeWithText(label, useUnmergedTree = true).layout().isCut)
+        }
+        assertArrowIsInTheBar(before = bounds(BAR).right - UeSpec.Distance.EDGE.dp)
+    }
+
+    @Test
+    fun `a long project leaves room for its branch and for the arrow`() {
+        val branch = "feat/rate-limit-for-transfers"
+        showConversation(
+            ConversationBarPlace(label = LONG_PROJECT, project = LONG_PROJECT, computer = "MacBook Pro", branch = branch),
+        )
+        listOf(1f, 1.3f).forEach { scale ->
+            setScale(scale)
+            val project = textBounds(LONG_PROJECT)
+            val shownBranch = textBounds(branch)
+            assertTrue("$scale, project $project", project.width > 100.dp)
+            assertTrue("$scale, branch $shownBranch", shownBranch.width > 60.dp && shownBranch.left > project.right)
+            assertArrowIsInTheBar(before = bounds(MORE).left)
+        }
+        setScale(2f)
+        val line = composeRule.onNodeWithText(branch, substring = true, useUnmergedTree = true).layout()
+        assertEquals(UeSpec.Bar.SUBTITLE_LINES, line.lineCount)
+        assertArrowIsInTheBar(before = bounds(BAR).right - UeSpec.Distance.EDGE.dp)
+    }
+
+    @Test
+    fun `a short branch leaves the rest of the line to its project`() {
+        val project = "settlement-service-mobile"
+        showConversation(ConversationBarPlace(label = project, project = project, computer = "MacBook Pro", branch = "main"))
+        listOf(project, "main").forEach { word ->
+            assertFalse(word, composeRule.onNodeWithText(word, useUnmergedTree = true).layout().isCut)
+        }
+        setScale(2f)
+        assertFalse(composeRule.onNodeWithText(project, substring = true, useUnmergedTree = true).layout().isCut)
+    }
+
+    @Test
+    fun `TalkBack says project, branch and computer, and that it is offline`() {
+        var place by mutableStateOf(
+            ConversationBarPlace(
+                label = "ledger-svc · MacBook Pro",
+                project = "ledger-svc",
+                computer = "MacBook Pro",
+                branch = "feat/rate-limit",
+            ),
+        )
+        show { ConversationBarTitle(name = LONG, place = place, isPopoverOpen = false, onPlaceClick = {}, popover = {}) }
+        composeRule.onNodeWithTag("btn-chat-header-host-info")
+            .assertContentDescriptionContains("ledger-svc, feat/rate-limit, MacBook Pro")
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
+        composeRule.runOnIdle { place = place.copy(branch = "", state = "Offline") }
+        composeRule.onNodeWithTag("btn-chat-header-reconnect")
+            .assertContentDescriptionContains("ledger-svc, MacBook Pro")
+            .assert(hasStateDescription("Offline"))
+    }
+
+    private fun showConversation(place: ConversationBarPlace) = show {
+        PocketIonTopAppBar(
+            title = "",
+            navigationIcon = { BarButton(BACK) },
+            titleContent = {
+                ConversationBarTitle(
+                    name = LONG.repeat(3),
+                    place = place,
+                    isPopoverOpen = false,
+                    onPlaceClick = {},
+                    popover = {},
+                )
+            },
+            modifier = Modifier.testTag(BAR),
+        ) {
+            BarButton(MORE)
+        }
+    }
+
+    private fun textBounds(text: String): DpRect = composeRule.onNodeWithText(text, useUnmergedTree = true).getUnclippedBoundsInRoot()
+
+    private fun assertArrowIsInTheBar(before: Dp) {
+        val arrow = composeRule.onNodeWithContentDescription("Where it runs", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertNear(14.dp, arrow.width, "arrow")
+        assertTrue("$arrow is before $before", arrow.right <= before)
     }
 
     @Test
@@ -398,6 +519,24 @@ class TopBarBehaviorTest {
         assertTrue(pill.left >= bounds("btn-sidebar").right && pill.right <= bounds("btn-search").left)
         assertTrue(pill.top < bounds("btn-sidebar").bottom)
         composeRule.onNodeWithTag("btn-search").assertIsDisplayed()
+    }
+
+    @Test
+    fun `a web page in the viewer starts as far under the buttons as every page`() {
+        show {
+            RemoteArtifactPreviewDialog(
+                uri = "file:///Users/dev/ledger-svc/$FILE.html",
+                initialResolved = ResolvedEmbedResource(
+                    uri = "file:///Users/dev/ledger-svc/$FILE.html",
+                    mimeType = "text/html",
+                    textContent = "<p>Settlement</p>",
+                    source = EmbedResourceSource.REMOTE_HOST,
+                ),
+                onDismiss = {},
+            )
+        }
+        assertNear(UeSpec.Bar.UNDER.dp, bounds("embed-full-page").top - bounds("embed-close").bottom, "page under the buttons")
+        assertEquals(TextOverflow.MiddleEllipsis, layout(PAGE_BAR_TITLE_TAG).layoutInput.overflow)
     }
 
     private fun open(scene: EsddVerifySceneCase, height: Dp = 915.dp) = show {
@@ -426,6 +565,8 @@ class TopBarBehaviorTest {
         const val MEASURED = 0.2f
         const val FIRST_WORD = 8
         const val NEARLY_FITS = "Features & What's New in this app"
+        const val FILE = "settlement_overview_for_the_ledger_service_2026.md"
+        const val LONG_PROJECT = "antigravity-mobile-companion"
         const val LONG = "Everything that changed in the settlement service since the last release "
     }
 }

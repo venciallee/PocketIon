@@ -154,7 +154,6 @@ internal fun PairingScannerPage(
                         icon = Icons.Rounded.Close,
                         contentDescription = tr("Close", "关闭"),
                         onClick = actions.onClose,
-                        iconSize = style.iconSizes.androidBar,
                         modifier = Modifier.testTag("btn-qr-close"),
                     )
                 },

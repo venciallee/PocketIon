@@ -3,7 +3,7 @@ package dev.antigravity.shared.model
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-/** The page's top bar (`STANDARD.md`, "Top bar"). Mirrors Swift `TopBarPolicyTests` case for case. */
+/** The page's top bar (`STANDARD.md`, "Top bar"). The twin of Swift `TopBarPolicyTests`. */
 class TopBarPolicyTest {
     @Test
     fun `the title stays in the bar up to 130 percent`() {

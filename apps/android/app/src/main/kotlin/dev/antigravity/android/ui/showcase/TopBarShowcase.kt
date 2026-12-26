@@ -78,14 +78,20 @@ fun TopBarShowcase(modifier: Modifier = Modifier) {
         }
         ConversationSample(
             number = 7,
-            place = ConversationBarPlace(label = "ledger-svc · MacBook Pro", project = "ledger-svc", branch = "feat/rate-limit"),
+            place = ConversationBarPlace(
+                label = "ledger-svc · MacBook Pro",
+                project = "ledger-svc",
+                computer = "MacBook Pro",
+                branch = "feat/rate-limit",
+            ),
         )
         ConversationSample(
             number = 8,
             place = ConversationBarPlace(
                 label = "ledger-svc · Offline · MacBook Pro",
                 project = "ledger-svc",
-                isOffline = true,
+                computer = "MacBook Pro",
+                state = "Offline",
             ),
         )
     }
@@ -119,12 +125,7 @@ private fun ShareAndMore() {
 
 @Composable
 private fun BarButton(icon: ImageVector, description: String) {
-    PocketIonTopBarIconButton(
-        icon = icon,
-        contentDescription = description,
-        onClick = {},
-        iconSize = LocalPocketIonStyle.current.iconSizes.androidBar,
-    )
+    PocketIonTopBarIconButton(icon = icon, contentDescription = description, onClick = {})
 }
 
 private fun sample(number: Int): Modifier = Modifier.testTag("top-bar-sample-$number")

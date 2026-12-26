@@ -349,7 +349,6 @@ fun AutomationsScreen(
                             contentDescription = tr("Open sidebar", "打开侧边栏"),
                             onClick = onOpenSidebar,
                             tint = colors.inkReading,
-                            iconSize = style.iconSizes.androidBar,
                             modifier = Modifier.testTag("btn-sidebar"),
                         )
                     },
@@ -359,7 +358,6 @@ fun AutomationsScreen(
                             contentDescription = tr("New automation", "新建自动化"),
                             onClick = onNewAutomation,
                             tint = colors.inkReading,
-                            iconSize = style.iconSizes.androidBar,
                             modifier = Modifier.testTag("btn-new-automation"),
                         )
                     },
@@ -1145,7 +1143,6 @@ fun AutomationDetailScreen(
                         contentDescription = tr("Edit automation", "编辑自动化"),
                         onClick = { onEdit(automation.id) },
                         tint = colors.inkReading,
-                        iconSize = style.iconSizes.androidBar,
                         modifier = Modifier.testTag("btn-edit-automation"),
                     )
                     Box {
@@ -1154,7 +1151,6 @@ fun AutomationDetailScreen(
                             contentDescription = tr("Actions", "更多操作"),
                             onClick = { detailMenuExpanded = true },
                             tint = colors.inkReading,
-                            iconSize = style.iconSizes.androidBar,
                             modifier = Modifier.testTag("btn-detail-overflow-automation"),
                         )
                         PocketIonDropdownMenu(

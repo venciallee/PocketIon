@@ -309,7 +309,7 @@ data class PocketIonIconSizes(
     /** 24dp glyph in the composer (`+` and the microphone are the same) and in a bar. */
     val composer: Dp = UeSpec.Icon.BAR.dp,
     /** 24dp Android top app bar / navigation bar icon. */
-    val androidBar: Dp = 24.dp,
+    val androidBar: Dp = UeSpec.Icon.BAR.dp,
     /** Canonical stroke width on 24dp icon grid. */
     val strokeWidth: Dp = 2.dp,
 )

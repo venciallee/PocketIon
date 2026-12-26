@@ -323,7 +323,6 @@ fun AndroidShareIntakeScreen(
                     icon = Icons.Rounded.Menu,
                     contentDescription = tr("Open navigation drawer", "打开导航抽屉"),
                     onClick = onOpenDrawer,
-                    iconSize = style.iconSizes.androidBar,
                     modifier = Modifier.testTag("share-btn-drawer"),
                 )
             },
@@ -433,7 +432,6 @@ fun AndroidShareIntakeScreen(
                     icon = LineGlyphs.Search,
                     contentDescription = tr("Search", "搜索"),
                     onClick = onOpenSearch,
-                    iconSize = style.iconSizes.androidBar,
                     modifier = Modifier.testTag("share-btn-search"),
                 )
             },
