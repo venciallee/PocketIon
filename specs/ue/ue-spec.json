@@ -677,7 +677,18 @@
       "turnOnMicrophone": ["Turn it on in the Watch’s Settings.", "在手表的“设置”中打开。", "The line under it", "Grant access"],
       "speechOffOnIPhone": ["Speech is off on iPhone", "iPhone 未开启语音识别", "The iPhone may not write it down", "Not authorized"],
       "unlockIPhoneOnce": ["Unlock iPhone once to reconnect.", "解锁一次 iPhone 即可重新连接。", "The iPhone was restarted and not unlocked since", "Unlock your paired iPhone"],
-      "installOnIPhone": ["Install PocketIon on iPhone to sync.", "在 iPhone 上安装 PocketIon 以同步。", "The Watch app is there, the iPhone app isn’t", "Companion app missing"]
+      "installOnIPhone": ["Install PocketIon on iPhone to sync.", "在 iPhone 上安装 PocketIon 以同步。", "The Watch app is there, the iPhone app isn’t", "Companion app missing"],
+      "send": ["Send", "发送", "The button that sends what was said or typed", "Submit"],
+      "back": ["Back", "返回", "The button that goes back one page", "Return"],
+      "newTaskByVoice": ["New task by voice", "用语音新建任务", "What VoiceOver says for the mic on the Watch’s Home", "Speak, new voice task"],
+      "replyByVoice": ["Reply by voice", "用语音回复", "What VoiceOver says for the mic in a conversation on the Watch", "Dictate"],
+      "voiceMessage": ["Voice message", "语音消息", "A recording that waits and has no words yet", "Audio"],
+      "couldntRecord": ["Couldn’t record", "无法录音", "The Watch’s microphone didn’t start", "Recording failed"],
+      "allowed": ["Allowed", "已允许", "The computer has the Allow", "Approved"],
+      "denied": ["Denied", "已拒绝", "The computer has the Deny", "Rejected"],
+      "approveOnIPhone": ["Approve it on iPhone", "在 iPhone 上允许", "A command that isn’t wholly readable on the Watch", "Open on iPhone to approve"],
+      "unlockWatch": ["Unlock your Watch to allow", "解锁手表后才能允许", "The Watch is locked or not on the wrist", "Wrist not verified"],
+      "nothingToApprove": ["Nothing to approve", "没有需要确认的操作", "The complication opened an approval that is gone", "No pending approvals"]
     },
     "counts": {
       "needYou": ["{n} needs you", "{n} need you", "{n} 项等你处理"],
@@ -692,6 +703,7 @@
       "moreLines": ["{n} more line.", "{n} more lines.", "还有 {n} 行。"],
       "words": ["{n} word", "{n} words", "{n} 字"],
       "moreOnIPhone": ["{n} more on iPhone", "{n} more on iPhone", "iPhone 上还有 {n} 条"],
+      "moreWaiting": ["{n} more waiting", "{n} more waiting", "还有 {n} 个等待确认"],
       "newMessages": ["{n} new", "{n} new", "{n} 条新消息"],
       "commandsFailed": ["{n} failed", "{n} failed", "{n} 个失败"],
       "edits": ["{n} edit", "{n} edits", "{n} 处编辑"],

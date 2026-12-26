@@ -845,6 +845,28 @@ public object UeWords {
     public fun unlockIPhoneOnce(language: AppLanguage): String = language.t("Unlock iPhone once to reconnect.", "解锁一次 iPhone 即可重新连接。")
     /** The Watch app is there, the iPhone app isn’t. Not: Companion app missing */
     public fun installOnIPhone(language: AppLanguage): String = language.t("Install PocketIon on iPhone to sync.", "在 iPhone 上安装 PocketIon 以同步。")
+    /** The button that sends what was said or typed. Not: Submit */
+    public fun send(language: AppLanguage): String = language.t("Send", "发送")
+    /** The button that goes back one page. Not: Return */
+    public fun back(language: AppLanguage): String = language.t("Back", "返回")
+    /** What VoiceOver says for the mic on the Watch’s Home. Not: Speak, new voice task */
+    public fun newTaskByVoice(language: AppLanguage): String = language.t("New task by voice", "用语音新建任务")
+    /** What VoiceOver says for the mic in a conversation on the Watch. Not: Dictate */
+    public fun replyByVoice(language: AppLanguage): String = language.t("Reply by voice", "用语音回复")
+    /** A recording that waits and has no words yet. Not: Audio */
+    public fun voiceMessage(language: AppLanguage): String = language.t("Voice message", "语音消息")
+    /** The Watch’s microphone didn’t start. Not: Recording failed */
+    public fun couldntRecord(language: AppLanguage): String = language.t("Couldn’t record", "无法录音")
+    /** The computer has the Allow. Not: Approved */
+    public fun allowed(language: AppLanguage): String = language.t("Allowed", "已允许")
+    /** The computer has the Deny. Not: Rejected */
+    public fun denied(language: AppLanguage): String = language.t("Denied", "已拒绝")
+    /** A command that isn’t wholly readable on the Watch. Not: Open on iPhone to approve */
+    public fun approveOnIPhone(language: AppLanguage): String = language.t("Approve it on iPhone", "在 iPhone 上允许")
+    /** The Watch is locked or not on the wrist. Not: Wrist not verified */
+    public fun unlockWatch(language: AppLanguage): String = language.t("Unlock your Watch to allow", "解锁手表后才能允许")
+    /** The complication opened an approval that is gone. Not: No pending approvals */
+    public fun nothingToApprove(language: AppLanguage): String = language.t("Nothing to approve", "没有需要确认的操作")
     public fun needYou(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count needs you" else "$count need you", "$count 项等你处理")
     public fun unread(count: Int, language: AppLanguage): String = language.t("$count unread", "$count 项未读")
     public fun running(count: Int, language: AppLanguage): String = language.t("$count running", "$count 项运行中")
@@ -857,6 +879,7 @@ public object UeWords {
     public fun moreLines(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count more line." else "$count more lines.", "还有 $count 行。")
     public fun words(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count word" else "$count words", "$count 字")
     public fun moreOnIPhone(count: Int, language: AppLanguage): String = language.t("$count more on iPhone", "iPhone 上还有 $count 条")
+    public fun moreWaiting(count: Int, language: AppLanguage): String = language.t("$count more waiting", "还有 $count 个等待确认")
     public fun newMessages(count: Int, language: AppLanguage): String = language.t("$count new", "$count 条新消息")
     public fun commandsFailed(count: Int, language: AppLanguage): String = language.t("$count failed", "$count 个失败")
     public fun edits(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count edit" else "$count edits", "$count 处编辑")

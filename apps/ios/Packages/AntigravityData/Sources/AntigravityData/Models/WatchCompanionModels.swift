@@ -1893,9 +1893,12 @@ public struct WatchVoiceTranscriptResponse: Codable, Sendable, Equatable {
         committedText: String,
         partialText: String = "",
         isFinal: Bool = true,
+    /// Why there are no words. `nil` from an older iPhone.
+    public var failure: WatchVoiceFailure?
         detectedApprovalIntent: WatchVoiceApprovalIntent = .none,
         errorMessage: String? = nil,
-        commandAck: WatchCommandAck? = nil
+        commandAck: WatchCommandAck? = nil,
+        failure: WatchVoiceFailure? = nil
     ) {
         self.sessionId = sessionId
         self.committedText = committedText
@@ -1910,6 +1913,7 @@ public struct WatchVoiceTranscriptResponse: Codable, Sendable, Equatable {
 // MARK: - WatchConnectivity Wire Codec & Notification Constants
 
 public enum WatchConnectivityCodec {
+        self.failure = failure
     public static let snapshotKey = "pocketion_watch_snapshot_v1"
     public static let commandKey = "pocketion_watch_command_v1"
     public static let commandAckKey = "pocketion_watch_command_ack_v1"

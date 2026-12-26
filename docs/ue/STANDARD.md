@@ -707,6 +707,17 @@ That is iPhone. Android has the ripple.
 | Speech is off on iPhone | iPhone 未开启语音识别 | The iPhone may not write it down | Not authorized |
 | Unlock iPhone once to reconnect. | 解锁一次 iPhone 即可重新连接。 | The iPhone was restarted and not unlocked since | Unlock your paired iPhone |
 | Install PocketIon on iPhone to sync. | 在 iPhone 上安装 PocketIon 以同步。 | The Watch app is there, the iPhone app isn’t | Companion app missing |
+| Send | 发送 | The button that sends what was said or typed | Submit |
+| Back | 返回 | The button that goes back one page | Return |
+| New task by voice | 用语音新建任务 | What VoiceOver says for the mic on the Watch’s Home | Speak, new voice task |
+| Reply by voice | 用语音回复 | What VoiceOver says for the mic in a conversation on the Watch | Dictate |
+| Voice message | 语音消息 | A recording that waits and has no words yet | Audio |
+| Couldn’t record | 无法录音 | The Watch’s microphone didn’t start | Recording failed |
+| Allowed | 已允许 | The computer has the Allow | Approved |
+| Denied | 已拒绝 | The computer has the Deny | Rejected |
+| Approve it on iPhone | 在 iPhone 上允许 | A command that isn’t wholly readable on the Watch | Open on iPhone to approve |
+| Unlock your Watch to allow | 解锁手表后才能允许 | The Watch is locked or not on the wrist | Wrist not verified |
+| Nothing to approve | 没有需要确认的操作 | The complication opened an approval that is gone | No pending approvals |
 | Couldn’t {what} | 无法{what} | Something failed. what: open the conversation · 打开对话 | Failed to, Unable to, Could not |
 | {what} is offline | {what} 已离线 | The computer can’t be reached. what: its name | Host offline |
 | {what} didn’t answer. | {what} 没有回应。 | The second line when it is there but nothing came back. what: its name | Host didn’t answer, Request timed out |
