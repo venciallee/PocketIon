@@ -92,8 +92,7 @@ class ConversationBarStreamingTest {
         isCounting = false
         composeRule.onNodeWithText("word ${TICKS + 1}", substring = true).assertExists()
 
-        println("BAR_STREAMING $TICKS changes: ${composed.entries.sortedByDescending { it.value }.filter { CHAT in it.key }.joinToString("\n  ", "\n  ")}")
-        assertTrue("Nothing was counted", composed.isNotEmpty())
+        assertTrue("Nothing of the page was counted", composed.keys.any { CHAT in it })
         assertEquals(emptyMap<String, Int>(), composed.filterKeys { TWO_LINES in it })
     }
 

@@ -152,7 +152,7 @@ private fun PlaceLine(place: ConversationBarPlace, isPopoverOpen: Boolean, onCli
         PlaceWords(place)
         Icon(
             imageVector = ChatGlyphs.ChevronDown,
-            contentDescription = tr("Where this conversation runs", "对话在哪里运行"),
+            contentDescription = tr("Where it runs", "运行位置"),
             tint = colors.inkSecondary,
             modifier = Modifier
                 .size(14.dp)
