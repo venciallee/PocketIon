@@ -19,7 +19,33 @@ internal extension PromptCapsuleGlyph {
     }
 }
 
-/// The glyph of a command, a skill, a plugin, a file or anything else that is added to a message.
+internal extension PromptCapsule {
+    /// What the icon of a file goes by: its address, which has the ending even when the label is shortened.
+    var filePath: String { targetUri ?? label }
+}
+
+internal extension EnvironmentValues {
+    /// Tells a skill from a command, and a command in the middle of a message from a path.
+    @Entry var knownCommands: KnownCommands = .builtIn
+}
+
+private struct KnownCommandsModifier: ViewModifier {
+    let store: AntigravitySessionStore
+
+    func body(content: Content) -> some View {
+        content.environment(\.knownCommands, store.knownCommands)
+    }
+}
+
+internal extension View {
+    /// Messages below show the skills and commands that `store` knows, also when it hears of them later.
+    func knowsCommands(of store: AntigravitySessionStore) -> some View {
+        modifier(KnownCommandsModifier(store: store))
+    }
+}
+
+/// The glyph of a command, a skill, a plugin, a file or anything else that is added to a message. The icon of some
+/// files is wider than it is high.
 internal struct PromptCapsuleGlyphView: View {
     let capsule: PromptCapsule
     let size: CGFloat
@@ -35,25 +61,19 @@ internal struct PromptCapsuleGlyphView: View {
         }
     }
 
-    private var filePath: String {
-        let raw = capsule.rawToken.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !raw.isEmpty else { return capsule.label }
-        return raw.hasPrefix("@") ? String(raw.dropFirst()) : raw
-    }
-
     var body: some View {
         Group {
             if capsule.glyph == .file {
-                AntigravityFileIconView(path: filePath, isDirectory: capsule.kind == .folder, size: size)
+                AntigravityFileIconView(path: capsule.filePath, isDirectory: capsule.kind == .folder, size: size)
             } else {
                 Image(systemName: symbol)
                     .resizable()
                     .scaledToFit()
                     .fontWeight(.medium)
                     .foregroundStyle(capsule.glyph.color)
+                    .frame(width: size, height: size)
             }
         }
-        .frame(width: size, height: size)
         .accessibilityHidden(true)
     }
 }
@@ -70,9 +90,10 @@ internal struct PromptCapsulePillView: View {
 
     /// At this size `PocketIonSpec.Limit.chipName` characters still fit beside glyph and ✕ on the narrowest iPhone.
     private static let largestName: CGFloat = {
-        let narrowestScreen: CGFloat = 375
+        let narrowestScreen: CGFloat = 320
         let aroundTheBox = 2 * (PocketIonSpec.Distance.inset + PocketIonMetrics.Composer.textInset)
-        let besideTheName = PocketIonSpec.Chip.before + PocketIonSpec.Chip.glyph + 3 * PocketIonSpec.Chip.between
+        let widestGlyph = PocketIonMaterialFileGlyph.go.opticalWidth(for: PocketIonSpec.Chip.glyph)
+        let besideTheName = PocketIonSpec.Chip.before + widestGlyph + 3 * PocketIonSpec.Chip.between
             + PocketIonSpec.Chip.removeRoom
         let widthOfACharacter: CGFloat = 0.62
         let room = narrowestScreen - aroundTheBox - besideTheName
@@ -107,7 +128,6 @@ internal struct PromptCapsulePillView: View {
 
     private func removeButton(_ remove: @escaping () -> Void) -> some View {
         Button {
-            AntigravityHaptics.softImpact()
             remove()
         } label: {
             Image(systemName: "xmark")
@@ -142,7 +162,7 @@ private enum InlinePromptGlyphs {
     ) -> UIImage? {
         let size = PocketIonSpec.Chip.inMessage * scale
         // The icon of a file depends on its name, every other glyph only on its kind.
-        let what = capsule.glyph == .file ? capsule.rawToken : ""
+        let what = capsule.glyph == .file ? capsule.filePath : ""
         let look = "\(Int(size * 10))|\(colorScheme == .dark)|\(displayScale)"
         let key = "\(capsule.glyph)|\(capsule.kind.rawValue)|\(what)|\(look)" as NSString
         if let drawn = images.object(forKey: key) { return drawn }
@@ -220,7 +240,7 @@ internal struct UserPromptInlineTextView: View {
             case .capsule(let capsule):
                 fragments.append(contentsOf: glyph(of: capsule, metrics: metrics))
                 fragments.append(
-                    Text(capsule.label)
+                    Text(capsule.unbrokenLabel)
                         .font(metrics.font(weight: .medium))
                         .foregroundStyle(AntigravityTheme.inkReading)
                 )
@@ -242,7 +262,7 @@ internal struct UserPromptInlineTextView: View {
         return [
             Text(Image(uiImage: image)).font(Self.noRoomOfItsOwn).baselineOffset(-Self.glyphDrop * metrics.scale),
             // No line breaks here, so the glyph stays with its name.
-            Text("\u{2060}").font(metrics.font(weight: .regular)),
+            Text(PromptCapsule.wordJoiner).font(metrics.font(weight: .regular)),
         ]
         #else
         return []
@@ -294,6 +314,33 @@ internal struct PromptCapsuleWordsView: View {
             allowsTextSelection: false,
             foregroundOpacity: foregroundOpacity
         )
+    }
+}
+
+/// A file that was sent: a word of the message like any other, and a tap opens it.
+internal struct SentFileButton: View {
+    let name: String
+    let address: String
+    var foregroundOpacity: Double = 1.0
+    let open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
+            PromptCapsuleWordsView(
+                capsules: [PromptCapsule(kind: .file, label: name, targetUri: address)],
+                foregroundOpacity: foregroundOpacity
+            )
+            .contentShape(FingerHigh())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("step-user-file-\(name)")
+    }
+}
+
+/// As high as a finger needs it, around whatever is drawn.
+private struct FingerHigh: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path(rect.insetBy(dx: 0, dy: min(0, (rect.height - PocketIonMetrics.minTouchTargetPt) / 2)))
     }
 }
 
@@ -394,6 +441,7 @@ public struct QueuedDimmedUserBubbleView: View, Equatable {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.antigravityOpenLongText) private var parentOpenLongText
+    @Environment(\.knownCommands) private var knownCommands
 
     public static let dimmedOpacity: Double = 0.58
     public static let editingOpacity: Double = 0.88
@@ -564,7 +612,8 @@ public struct QueuedDimmedUserBubbleView: View, Equatable {
         let attachmentLabels = item.attachments.map(\.label)
         let parsedPrompt = UserPromptCapsuleParser.parse(
             promptText: trimmedText.isEmpty ? nil : trimmedText,
-            attachedMentions: attachmentLabels
+            attachedMentions: attachmentLabels,
+            known: knownCommands
         )
         let explicitAttachmentCapsules: [PromptCapsule] = item.attachments.map {
             UserPromptCapsuleParser.fromComposerChip($0)

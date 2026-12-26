@@ -385,6 +385,7 @@ public final class AntigravitySessionStore {
                 preEditQueuedComposerDraft = nil
                 preEditQueuedComposerAttachments = nil
                 preEditQueuedComposerWorkflowCommand = nil
+                preEditQueuedPickedCommands = []
             }
             flushPendingComposerDraftPersistence()
             guard pendingDraftConversation == nil else { return }
@@ -547,6 +548,10 @@ public final class AntigravitySessionStore {
     @ObservationIgnored internal var composerDraftPersistDebounceTask: Task<Void, Never>? = nil
     @ObservationIgnored internal var hasPendingComposerDraftPersist: Bool = false
     public var composerAttachments: [ComposerAttachmentChip] = []
+    /// See `pickedCommands(onHome:)`.
+    internal var pickedCommandsByDraft: [String: Set<String>] = [:]
+    /// `knownCommands`, with what it was made of.
+    @ObservationIgnored internal var knownCommandsMade: (skills: [SkillSummary], live: [SlashCommandItem]?, names: KnownCommands)?
     public var stepFeedbackByStepId: [String: MessageFeedbackKind] = [:]
     public var isForkingConversation: Bool = false
     public var forkProgressTarget: ForkConversationTarget? = nil
@@ -927,6 +932,7 @@ public final class AntigravitySessionStore {
     internal var preEditQueuedComposerDraft: String? = nil
     internal var preEditQueuedComposerAttachments: [ComposerAttachmentChip]? = nil
     internal var preEditQueuedComposerWorkflowCommand: String? = nil
+    internal var preEditQueuedPickedCommands: [String] = []
     public var customizations: CustomizationsCatalog = CustomizationsCatalog.empty
     public var customizationsLoadPhase: CustomizationsLoadPhase = .idle
     @ObservationIgnored internal var startedPluginsPageReads = 0
@@ -3221,9 +3227,10 @@ public final class AntigravitySessionStore {
                 )
             }
             if let sumIdx = summaries.firstIndex(where: { $0.cascadeId == cid }) {
-                if summaries[sumIdx].status != .error || summaries[sumIdx].statusSubtitle != "Send failed · Tap to retry" {
+                let subtitle = Self.failedSendSubtitle(for: failed.errorMessage)
+                if summaries[sumIdx].status != .error || summaries[sumIdx].statusSubtitle != subtitle {
                     summaries[sumIdx].status = .error
-                    summaries[sumIdx].statusSubtitle = "Send failed · Tap to retry"
+                    summaries[sumIdx].statusSubtitle = subtitle
                     summaries[sumIdx].updatedAt = max(summaries[sumIdx].updatedAt, failed.failedAt)
                     scheduleDebouncedHostProjectionPersist(for: summaries[sumIdx])
                 }
@@ -3675,7 +3682,7 @@ public final class AntigravitySessionStore {
         }
         if let sumIdx = summaries.firstIndex(where: { $0.cascadeId == cid }),
            summaries[sumIdx].status == .error,
-           summaries[sumIdx].statusSubtitle == "Send failed · Tap to retry" {
+           summaries[sumIdx].statusSubtitle == Self.failedSendSubtitle(for: removed?.errorMessage) {
             summaries[sumIdx].status = .done
             summaries[sumIdx].statusSubtitle = AntigravityRPCClient.buildLiveStatusSubtitle(
                 status: .unspecified,

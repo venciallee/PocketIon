@@ -4,78 +4,23 @@ import SwiftUI
 import UIKit
 #endif
 
-/// Puts its views beside each other and goes on to the next line where one has no room. Each line is centred.
-internal struct ComposerChipFlow: Layout {
-    var spacing: CGFloat = PocketIonSpec.Distance.inline
-    /// Trailing above a message of yours.
-    var alignment: HorizontalAlignment = .leading
-
-    private struct Line {
-        var places: [(index: Int, x: CGFloat, size: CGSize)] = []
-        var width: CGFloat = 0
-        var height: CGFloat = 0
-    }
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let lines = lines(in: proposal.width ?? .infinity, of: subviews)
-        let height = lines.map(\.height).reduce(0, +) + spacing * CGFloat(max(0, lines.count - 1))
-        let needed = lines.map(\.width).max() ?? 0
-        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? needed
-        return CGSize(width: width, height: height)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var top = bounds.minY
-        for line in lines(in: bounds.width, of: subviews) {
-            let start = alignment == .trailing ? bounds.maxX - line.width : bounds.minX
-            for place in line.places {
-                subviews[place.index].place(
-                    at: CGPoint(x: start + place.x, y: top + line.height / 2),
-                    anchor: .leading,
-                    proposal: ProposedViewSize(place.size)
-                )
-            }
-            top += line.height + spacing
-        }
-    }
-
-    private func lines(in width: CGFloat, of subviews: Subviews) -> [Line] {
-        var lines: [Line] = []
-        for index in subviews.indices {
-            let wanted = subviews[index].sizeThatFits(.unspecified)
-            // Wider than a whole line: it gets the line and shortens its name.
-            let size = wanted.width <= width
-                ? wanted
-                : subviews[index].sizeThatFits(ProposedViewSize(width: width, height: nil))
-            var line = lines.popLast() ?? Line()
-            if !line.places.isEmpty, line.width + spacing + size.width > width {
-                lines.append(line)
-                line = Line()
-            }
-            let x = line.places.isEmpty ? 0 : line.width + spacing
-            line.places.append((index: index, x: x, size: size))
-            line.width = x + size.width
-            line.height = max(line.height, size.height)
-            lines.append(line)
-        }
-        return lines
-    }
-}
-
 #if canImport(UIKit)
 /// Goes behind the composer's text field and makes the `/command` and the `@name` that are being typed blue. It only
 /// changes how these letters are drawn, so the text, the cursor, undo and Chinese input stay as they are.
 internal struct TypedTokenColor: UIViewRepresentable {
     let text: String
+    let known: KnownCommands
 
     func makeUIView(context: Context) -> TypedTokenColorView { TypedTokenColorView() }
 
     func updateUIView(_ view: TypedTokenColorView, context: Context) {
+        view.known = known
         view.colorTokensSoon()
     }
 }
 
 internal final class TypedTokenColorView: UIView {
+    var known = KnownCommands.builtIn
     private weak var textView: UITextView?
 
     override init(frame: CGRect) {
@@ -115,7 +60,7 @@ internal final class TypedTokenColorView: UIView {
         layout.removeRenderingAttribute(.foregroundColor, for: layout.documentRange)
         let text = textView.text ?? ""
         let color = UIColor(PocketIonAccentSlot.ionBlue.textColor)
-        for token in UserPromptCapsuleParser.typedTokenRanges(text) {
+        for token in UserPromptCapsuleParser.typedTokenRanges(text, known: known) {
             let place = NSRange(token, in: text)
             guard let start = content.location(content.documentRange.location, offsetBy: place.location),
                   let end = content.location(start, offsetBy: place.length),

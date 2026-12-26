@@ -7,29 +7,45 @@ extension AntigravitySessionStore {
         "Inspect attached context: \(attachments.map(\.label).joined(separator: ", "))"
     }
 
-    /// Takes a message that wasn't sent back into the box, with its command and everything that was added to it. When
-    /// it was the only message of a new conversation, the conversation goes and the text is in the box on Home.
+    /// What the list says about a conversation whose last message wasn't sent.
+    internal static func failedSendSubtitle(for error: String?) -> String {
+        guard let error, MissingSkill.name(in: error) != nil else { return "Send failed · Tap to retry" }
+        return error
+    }
+
+    /// Puts the words, the commands and the chips of the message that wasn't sent back into the box, and only then takes
+    /// it out of the conversation. When it was the only message of a new conversation, the conversation goes and
+    /// everything that was in its box is in the one on Home.
     public func editFailedSend(for cascadeId: String? = nil) {
         let cid = (cascadeId?.isEmpty == false ? cascadeId! : activeCascadeId)
         guard let failed = lastFailedSendByCascadeId[cid] else { return }
+        // The box may hold a waiting message that is being changed. What was in it before comes back first.
+        cancelEditingQueuedMessage()
         let isOnlyChips = failed.message == Self.attachmentsOnlyPrompt(failed.attachments)
-        let (command, words) = PromptCapsule.splitPickedCommand(isOnlyChips ? "" : failed.message)
+        let known = knownCommands.including(MissingSkill.name(in: failed.errorMessage))
+        func restore(_ message: String, intoDraft draft: String, onHome: Bool) -> String {
+            let now = boxText(of: draft, onHome: onHome)
+            let hasCommand = composerWorkflowCommand != nil || !now.picked.isEmpty
+            let box = now.restoring(message, known: known, hasCommand: hasCommand)
+            setPickedCommands(box.picked, onHome: onHome)
+            return box.draft
+        }
+
+        let draft = restore(isOnlyChips ? "" : failed.message, intoDraft: composerDraftText, onHome: false)
+        composerDraftText = draft
+        composerAttachments = failed.attachments.reduce(composerAttachments) { chips, restored in
+            chips.contains { Self.isSameThing($0, restored) } ? chips : chips + [restored]
+        }
         dismissFailedSend(for: cid)
-        if activeCascadeId.isEmpty {
-            homeDraftText = Self.merge(words, intoDraft: homeDraftText)
-        } else {
-            composerDraftText = Self.merge(words, intoDraft: composerDraftText)
-        }
-        if let command { composerWorkflowCommand = command }
-        composerAttachments += failed.attachments.filter { restored in
-            !composerAttachments.contains { $0.id == restored.id }
-        }
+
+        guard activeCascadeId.isEmpty else { return }
+        homeDraftText = restore(draft, intoDraft: homeDraftText, onHome: true)
+        removeDraft(forCascadeId: cid)
+        composerDraftText = ""
     }
 
-    private static func merge(_ words: String, intoDraft draft: String) -> String {
-        guard !words.isEmpty else { return draft }
-        let isEmpty = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        return isEmpty ? words : "\(draft)\n\(words)"
+    private static func isSameThing(_ one: ComposerAttachmentChip, _ other: ComposerAttachmentChip) -> Bool {
+        one.id == other.id || (!one.targetUri.isEmpty && one.targetUri == other.targetUri && one.label == other.label)
     }
 
     /// True while a message is on its way. A message that was not delivered stays visible, but nobody is going to
