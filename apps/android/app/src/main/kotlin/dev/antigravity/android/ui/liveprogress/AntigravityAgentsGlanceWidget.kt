@@ -10,7 +10,11 @@ import android.graphics.RectF
 import android.net.Uri
 import android.os.SystemClock
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -49,21 +53,29 @@ import androidx.glance.unit.ColorProvider
 import dev.antigravity.android.AppGraph
 import dev.antigravity.android.MainActivity
 import dev.antigravity.android.core.platform.AndroidLiveUpdateBuilder
+import dev.antigravity.android.core.ui.components.PocketIonBrandMarkStatus
+import dev.antigravity.android.core.ui.components.brandMarkStatus
+import dev.antigravity.android.core.ui.components.brandRingShader
+import dev.antigravity.android.core.ui.components.dotColor
 import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
+import dev.antigravity.android.core.ui.theme.AntigravityExtendedColors
 import dev.antigravity.android.ui.time.PageNow
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.CortexStepStatus
-import dev.antigravity.shared.model.LiveProgressPhase
-import dev.antigravity.shared.model.UeWords
+import dev.antigravity.shared.model.UeConversationState
+import dev.antigravity.shared.model.UeSpec
+import dev.antigravity.shared.model.conversationState
+import dev.antigravity.shared.model.hasGreyMark
 import kotlin.math.roundToInt
-
-internal enum class GlanceRowStatus {
-    NEEDS_YOU,
-    RUNNING,
-    DONE,
-    OFFLINE,
-}
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 internal enum class GlanceSegmentPosition {
     SINGLE,
@@ -77,22 +89,26 @@ internal data class GlanceWidgetRowModel(
     val title: String,
     val compactSubtitle: String,
     val trailingLabel: String,
-    val status: GlanceRowStatus,
+    val state: UeConversationState,
+    /** The computer can't be reached and the state could be old: grey mark, no dot. */
+    val isGrey: Boolean,
 )
 
 internal data class GlanceWidgetPresentation(
     val rows: List<GlanceWidgetRowModel>,
     val isOffline: Boolean,
     val offlineHostLabel: String?,
-    val language: AppLanguage = AppLanguage.ENGLISH,
+    val language: AppLanguage,
 )
 
 /**
  * Pure Kotlin presentation mapper for [AntigravityAgentsGlanceWidget] (Board 143):
- * - Sorts by urgency (`WAITING`/`BLOCKED` -> `IN_PROGRESS`/`PENDING` -> recency), taking top 3.
+ * - The first three in the order of the states (needs you, running, failed, unread, read), then the newest, as on the
+ *   iPhone and in the live queue.
  * - Never includes raw shell commands or tool arguments (titles + step counts only).
- * - Preserves offline host visibility with grey ring + `"<HostName> offline · 4m ago"`: since when the computer is offline
- *   ([offlineSinceMs]), not when the conversation last changed. Without that time only the words.
+ * - Without a connection a row says `"<HostName> offline · 4m ago"` on a grey mark: since when the computer is offline
+ *   ([offlineSinceMs]), not when the conversation last changed. Without that time only the words. A failure and a new
+ *   reply can't get old, so they keep their dot, word and colour, and their place beside what is connected.
  */
 internal fun buildGlanceWidgetPresentation(
     summaries: List<CascadeSummary>,
@@ -105,101 +121,50 @@ internal fun buildGlanceWidgetPresentation(
     fallbackHostName: String? = null,
 ): GlanceWidgetPresentation {
     val now = PageNow(nowMs, utcOffsetSeconds)
-    fun offlineLine(host: String, summary: CascadeSummary): String =
-        now.after(language.t("$host offline", "$host 离线"), offlineSinceMs(summary), language)
     val nonArchived = summaries.filter { summary ->
         !summary.isArchived && !isUnsentDraft(summary)
     }
     if (nonArchived.isEmpty()) {
-        if (summaries.isEmpty()) {
-            val demoRows = defaultLiveProgressSpecSnapshot().multiAgentItems.take(3).map { item ->
-                val status = when (item.phase) {
-                    LiveProgressPhase.WAITING_APPROVAL -> GlanceRowStatus.NEEDS_YOU
-                    LiveProgressPhase.RUNNING -> GlanceRowStatus.RUNNING
-                    LiveProgressPhase.COMPLETED,
-                    LiveProgressPhase.UNREAD,
-                    LiveProgressPhase.FAILED,
-                    -> GlanceRowStatus.DONE
-                }
-                GlanceWidgetRowModel(
-                    cascadeId = item.id,
-                    title = item.title,
-                    compactSubtitle = when (status) {
-                        GlanceRowStatus.NEEDS_YOU -> language.t("Needs approval", "需要确认")
-                        GlanceRowStatus.RUNNING -> item.subtitle
-                        GlanceRowStatus.DONE -> language.t("Done", "已完成")
-                        GlanceRowStatus.OFFLINE -> UeWords.offline(language)
-                    },
-                    trailingLabel = when (status) {
-                        GlanceRowStatus.NEEDS_YOU -> language.t("Review", "审批")
-                        GlanceRowStatus.RUNNING -> item.trailingLabel
-                        GlanceRowStatus.DONE -> language.t("Done", "已完成")
-                        GlanceRowStatus.OFFLINE -> UeWords.offline(language)
-                    },
-                    status = status,
-                )
-            }
-            return GlanceWidgetPresentation(rows = demoRows, isOffline = false, offlineHostLabel = null, language = language)
-        }
-        return GlanceWidgetPresentation(rows = emptyList(), isOffline = false, offlineHostLabel = null, language = language)
+        return GlanceWidgetPresentation(
+            rows = emptyList(),
+            isOffline = false,
+            offlineHostLabel = null,
+            language = language,
+        )
     }
 
-    val onlineSummaries = nonArchived.filter(isHostOnline)
-    val allOffline = onlineSummaries.isEmpty()
-    val candidates = if (allOffline) nonArchived else onlineSummaries
+    val allOffline = nonArchived.none(isHostOnline)
+    // Beside a computer that is connected, the others keep only what can't get old.
+    val candidates = if (allOffline) {
+        nonArchived
+    } else {
+        nonArchived.filter { isHostOnline(it) || it.conversationState(isConnected = false).accent != null }
+    }
 
     val ordered = candidates
-        .sortedWith(
-            compareByDescending<CascadeSummary> {
-                it.status == CortexStepStatus.WAITING || it.status == CortexStepStatus.BLOCKED
-            }.thenByDescending {
-                it.isEffectivelyRunning
-            }.thenByDescending { it.updatedAtEpochMs },
-        )
+        .sortedWith(compareBy<CascadeSummary> { it.conversationState() }.thenByDescending { it.updatedAtEpochMs })
         .take(3)
 
     val rows = ordered.map { summary ->
         val online = isHostOnline(summary)
-        val status = when {
-            !online -> GlanceRowStatus.OFFLINE
-            summary.status == CortexStepStatus.WAITING || summary.status == CortexStepStatus.BLOCKED ->
-                GlanceRowStatus.NEEDS_YOU
-            summary.isEffectivelyRunning ->
-                GlanceRowStatus.RUNNING
-            else -> GlanceRowStatus.DONE
-        }
-        val stepRatio = if (summary.totalSteps > 0) {
-            "${summary.currentStepIndex.coerceIn(0, summary.totalSteps)}/${summary.totalSteps}"
-        } else {
-            null
-        }
-        val hostLabel = summary.originHostName?.takeIf { it.isNotBlank() }
-            ?: fallbackHostName?.takeIf { it.isNotBlank() }
-            ?: if (summary.isCloud) language.t("Cloud", "云端") else language.t("Computer", "电脑")
-
-        val compactSubtitle = when (status) {
-            GlanceRowStatus.NEEDS_YOU -> language.t("Needs approval", "需要确认")
-            GlanceRowStatus.RUNNING -> when {
-                stepRatio != null && summary.isCloud -> language.t("$stepRatio · Cloud", "$stepRatio · 云端")
-                stepRatio != null -> "$stepRatio · $hostLabel"
-                summary.isCloud -> language.t("Running · Cloud", "运行中 · 云端")
-                else -> language.t("Running", "运行中")
-            }
-            GlanceRowStatus.DONE -> language.t("Done", "已完成")
-            GlanceRowStatus.OFFLINE -> offlineLine(hostLabel, summary)
-        }
-        val trailingLabel = when (status) {
-            GlanceRowStatus.NEEDS_YOU -> language.t("Review", "审批")
-            GlanceRowStatus.RUNNING -> stepRatio ?: language.t("Running", "运行中")
-            GlanceRowStatus.DONE -> language.t("Done", "已完成")
-            GlanceRowStatus.OFFLINE -> now.ago(offlineSinceMs(summary), language).orEmpty()
-        }
-        GlanceWidgetRowModel(
+        val state = summary.conversationState(isConnected = online)
+        glanceRow(
             cascadeId = summary.cascadeId,
             title = summary.title.ifBlank { language.t("Conversation", "对话") },
-            compactSubtitle = compactSubtitle,
-            trailingLabel = trailingLabel,
-            status = status,
+            state = state,
+            isGrey = state.hasGreyMark(isConnected = online),
+            stepRatio = if (summary.totalSteps > 0) {
+                "${summary.currentStepIndex.coerceIn(0, summary.totalSteps)}/${summary.totalSteps}"
+            } else {
+                null
+            },
+            isCloud = summary.isCloud,
+            hostName = summary.originHostName?.takeIf { it.isNotBlank() }
+                ?: fallbackHostName?.takeIf { it.isNotBlank() },
+            offlineSinceMs = offlineSinceMs(summary),
+            now = now,
+            isFailure = summary.status == CortexStepStatus.ERROR,
+            language = language,
         )
     }
 
@@ -208,7 +173,7 @@ internal fun buildGlanceWidgetPresentation(
             val host = first.originHostName?.takeIf { it.isNotBlank() }
                 ?: fallbackHostName?.takeIf { it.isNotBlank() }
                 ?: language.t("Computer", "电脑")
-            offlineLine(host, first)
+            offlineLine(host, offlineSinceMs(first), now, language)
         }
     } else {
         null
@@ -221,6 +186,51 @@ internal fun buildGlanceWidgetPresentation(
         language = language,
     )
 }
+
+/** One row and its words: the second line of the 2×2 widget and the right side of a row in the 4×2 one. */
+private fun glanceRow(
+    cascadeId: String,
+    title: String,
+    state: UeConversationState,
+    isGrey: Boolean,
+    stepRatio: String?,
+    isCloud: Boolean,
+    hostName: String?,
+    offlineSinceMs: Long?,
+    now: PageNow,
+    isFailure: Boolean,
+    language: AppLanguage,
+): GlanceWidgetRowModel {
+    val cloud = language.t("Cloud", "云端")
+    val host = hostName ?: if (isCloud) cloud else language.t("Computer", "电脑")
+    val (compactSubtitle, trailingLabel) = when {
+        isGrey -> offlineLine(host, offlineSinceMs, now, language) to now.ago(offlineSinceMs, language).orEmpty()
+        state == UeConversationState.NEEDS_YOU -> state.word(language).orEmpty() to language.t("Review", "审批")
+        state == UeConversationState.RUNNING -> {
+            val progress = stepRatio ?: language.t("Running", "运行中")
+            val place = if (isCloud) cloud else host.takeIf { stepRatio != null }
+            listOfNotNull(progress, place).joinToString(" · ") to progress
+        }
+        // Opening a failed conversation puts the dot out. It still didn't get done.
+        isFailure -> UeConversationState.FAILED.word(language).orEmpty().let { it to it }
+        else -> (state.word(language) ?: language.t("Done", "已完成")).let { it to it }
+    }
+    return GlanceWidgetRowModel(
+        cascadeId = cascadeId,
+        title = title,
+        compactSubtitle = compactSubtitle,
+        trailingLabel = trailingLabel,
+        state = state,
+        isGrey = isGrey,
+    )
+}
+
+private fun offlineLine(host: String, sinceMs: Long?, now: PageNow, language: AppLanguage): String =
+    now.after(language.t("$host offline", "$host 离线"), sinceMs, language)
+
+/** The word of a state that has a dot is in the dot's colour. Everything else is quiet. */
+internal fun UeConversationState.widgetInk(colors: AntigravityExtendedColors): Color =
+    brandMarkStatus.dotColor(colors) ?: colors.inkSecondary
 
 /**
  * Jetpack Glance home-screen widget (Board 143 · `143_小组件_iOS_Android_Glance.html` / `v2-widgets.png`):
@@ -238,31 +248,15 @@ class AntigravityAgentsGlanceWidget : GlanceAppWidget() {
     )
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val coordinator = runCatching { AppGraph.coordinator(context) }.getOrNull()
-        val summaries = coordinator?.syncState?.value?.summaries.orEmpty()
-        val activeHostName = coordinator?.connectionState?.value?.activeHost?.hostname
-        val language = coordinator?.settingsStore?.state?.value?.appearance?.language ?: AppLanguage.ENGLISH
+        val first = currentPresentation(context)
+        // Glance calls this once for a session of up to a minute, and an update in that time only draws again.
+        // So every update reads the conversations anew, or a reply that was just read would keep its dot.
+        val current = updates.map { currentPresentation(context) }
 
         provideContent {
-            // Read here, so that the times are right whenever the widget is drawn. It is drawn when the app
-            // updates it, and otherwise only every 30 minutes.
-            val now = PageNow.read()
-            val presentation = buildGlanceWidgetPresentation(
-                summaries = summaries,
-                isHostOnline = { summary ->
-                    coordinator == null || coordinator.isVerificationMode || coordinator.isHostOnlineForSummary(summary)
-                },
-                isUnsentDraft = { summary ->
-                    coordinator != null && coordinator.isUnsentLocalNewConversation(summary.cascadeId)
-                },
-                offlineSinceMs = { summary ->
-                    coordinator?.let { HostOfflineTimes.sinceMs(context, it.connectionState.value, summary) }
-                },
-                nowMs = now.nowMs,
-                utcOffsetSeconds = now.utcOffsetSeconds,
-                language = language,
-                fallbackHostName = activeHostName,
-            )
+            // A widget has no lifecycle owner to follow. Glance ends the composition itself when the session is over.
+            // ui-perf-allow: android-raw-collect-as-state
+            val presentation by current.collectAsState(initial = first)
             GlanceTheme {
                 val size = LocalSize.current
                 if (size.width < WIDE_BREAKPOINT_WIDTH) {
@@ -274,32 +268,90 @@ class AntigravityAgentsGlanceWidget : GlanceAppWidget() {
         }
     }
 
+    private suspend fun currentPresentation(context: Context): GlanceWidgetPresentation {
+        val coordinator = runCatching { AppGraph.coordinator(context) }.getOrNull()
+        if (coordinator != null) AppGraph.awaitSavedConversations(context)
+        val now = PageNow.read()
+        return buildGlanceWidgetPresentation(
+            summaries = coordinator?.syncState?.value?.summaries.orEmpty(),
+            isHostOnline = { summary ->
+                coordinator == null || coordinator.isVerificationMode || coordinator.isHostOnlineForSummary(summary)
+            },
+            isUnsentDraft = { summary ->
+                coordinator != null && coordinator.isUnsentLocalNewConversation(summary.cascadeId)
+            },
+            offlineSinceMs = { summary ->
+                coordinator?.let { HostOfflineTimes.sinceMs(context, it.connectionState.value, summary) }
+            },
+            nowMs = now.nowMs,
+            utcOffsetSeconds = now.utcOffsetSeconds,
+            language = AndroidNotificationDispatcher.preferredLanguage(context),
+            fallbackHostName = coordinator?.connectionState?.value?.activeHost?.hostname,
+        )
+    }
+
     companion object {
         private val SIZE_2X2 = DpSize(170.dp, 170.dp)
         private val SIZE_4X2 = DpSize(360.dp, 230.dp)
         private val WIDE_BREAKPOINT_WIDTH = 250.dp
-        private const val MIN_UPDATE_INTERVAL_MS = 1_500L
 
-        @Volatile
-        private var lastUpdateElapsedMs: Long = 0L
+        /** Counts the updates, so that a widget that is being drawn already hears of the next one. */
+        private val updates = MutableStateFlow(0)
+
+        /** One update after the other. Guards [plan] and [laterUpdate]. */
+        private val updating = Mutex()
+        private var plan = WidgetUpdatePlan()
+        private var laterUpdate: Job? = null
 
         /**
-         * Refreshes all active home-screen Glance widgets from the Live Update stream (Board 143),
-         * throttled to prevent redundant RemoteViews redraws during rapid streaming updates.
+         * Draws every widget on the Home Screen again if what it shows has changed: another state at once, progress when
+         * its turn comes ([WidgetUpdatePlan]). It runs in the scope of the app, because the last change often comes from
+         * a service or a page that ends right after it.
          */
-        suspend fun updateAllWidgets(context: Context, force: Boolean = false) {
-            val now = SystemClock.elapsedRealtime()
-            if (!force && (now - lastUpdateElapsedMs) < MIN_UPDATE_INTERVAL_MS) return
-            lastUpdateElapsedMs = now
-            runCatching {
-                AntigravityAgentsGlanceWidget().updateAll(context.applicationContext)
+        fun updateAllWidgets(context: Context): Job {
+            val appContext = context.applicationContext
+            return AppGraph.appScope.launch { update(appContext, isItsTurn = false) }
+        }
+
+        private suspend fun update(context: Context, isItsTurn: Boolean) {
+            updating.withLock {
+                val widget = AntigravityAgentsGlanceWidget()
+                val next = widget.currentPresentation(context)
+                val waitMs = if (isItsTurn) 0L else plan.waitMs(next, SystemClock.elapsedRealtime())
+                if (waitMs > 0L) {
+                    if (laterUpdate?.isActive != true) {
+                        laterUpdate = AppGraph.appScope.launch {
+                            delay(waitMs)
+                            update(context, isItsTurn = true)
+                        }
+                    }
+                    return@withLock
+                }
+                if (!isItsTurn) laterUpdate?.cancel()
+                laterUpdate = null
+                updates.update { it + 1 }
+                widget.updateAll(context)
+                plan = plan.showing(next, SystemClock.elapsedRealtime())
             }
         }
     }
 }
 
+private const val ONE_LINE_TITLE_FONT_SCALE = 1.5f
+
+/** With large text two lines of title would push the word below out of the 2×2 widget. */
+private fun titleLines(context: Context): Int =
+    if (context.resources.configuration.fontScale > ONE_LINE_TITLE_FONT_SCALE) 1 else 2
+
+private val PILL_HEIGHT = 30.dp
+private const val PILL_MAX_GROWTH = 1.4f
+
+/** The button grows with the text, or its word is cut off. The limit leaves air around it in its row of 48 dp. */
+private fun pillHeight(context: Context): Dp =
+    PILL_HEIGHT * context.resources.configuration.fontScale.coerceIn(1f, PILL_MAX_GROWTH)
+
 @Composable
-private fun AntigravityGlanceSmall2x2(presentation: GlanceWidgetPresentation) {
+internal fun AntigravityGlanceSmall2x2(presentation: GlanceWidgetPresentation) {
     val context = LocalContext.current
     val colors = AntigravityDesignTokens.extendedColors(darkTheme = true)
     val spacing = AntigravityDesignTokens.Spacing
@@ -312,19 +364,15 @@ private fun AntigravityGlanceSmall2x2(presentation: GlanceWidgetPresentation) {
         buildNewConversationIntent(context)
     }
 
-    val status = primary?.status ?: if (presentation.isOffline) GlanceRowStatus.OFFLINE else GlanceRowStatus.RUNNING
     val titleText = primary?.title ?: "PocketIon"
-    val subtitleText = primary?.compactSubtitle ?: presentation.offlineHostLabel ?: presentation.language.t("Ready", "就绪")
-    val subtitleColor = when (status) {
-        GlanceRowStatus.NEEDS_YOU -> colors.statusWaiting
-        GlanceRowStatus.DONE -> colors.statusDone
-        GlanceRowStatus.RUNNING, GlanceRowStatus.OFFLINE -> colors.inkSecondary
-    }
+    val subtitleText = primary?.compactSubtitle
+        ?: presentation.offlineHostLabel
+        ?: presentation.language.t("Ready", "就绪")
     val markBitmap = GlanceBitmapCache.brandMark(
         context = context,
         sizeDp = 30f,
-        status = status,
-        knockoutRing = false,
+        status = primary?.state?.brandMarkStatus ?: PocketIonBrandMarkStatus.NONE,
+        isGrey = primary?.isGrey ?: presentation.isOffline,
     )
 
     Column(
@@ -358,15 +406,15 @@ private fun AntigravityGlanceSmall2x2(presentation: GlanceWidgetPresentation) {
                 fontSize = 16.sp,
                 fontWeight = FontWeight.Medium,
             ),
-            maxLines = 2,
+            maxLines = titleLines(context),
         )
         Spacer(modifier = GlanceModifier.height(spacing.s6))
         Text(
             text = subtitleText,
             style = TextStyle(
-                color = ColorProvider(subtitleColor),
+                color = ColorProvider(primary?.state?.widgetInk(colors) ?: colors.inkSecondary),
                 fontSize = 13.sp,
-                fontWeight = if (status == GlanceRowStatus.NEEDS_YOU) FontWeight.Medium else FontWeight.Normal,
+                fontWeight = if (primary?.state == UeConversationState.NEEDS_YOU) FontWeight.Medium else FontWeight.Normal,
             ),
             maxLines = 1,
         )
@@ -374,7 +422,7 @@ private fun AntigravityGlanceSmall2x2(presentation: GlanceWidgetPresentation) {
 }
 
 @Composable
-private fun AntigravityGlanceWide4x2(presentation: GlanceWidgetPresentation) {
+internal fun AntigravityGlanceWide4x2(presentation: GlanceWidgetPresentation) {
     val context = LocalContext.current
     val colors = AntigravityDesignTokens.extendedColors(darkTheme = true)
     val spacing = AntigravityDesignTokens.Spacing
@@ -383,8 +431,8 @@ private fun AntigravityGlanceWide4x2(presentation: GlanceWidgetPresentation) {
     val headerMark = GlanceBitmapCache.brandMark(
         context = context,
         sizeDp = 16f,
-        status = if (presentation.isOffline) GlanceRowStatus.OFFLINE else GlanceRowStatus.RUNNING,
-        knockoutRing = false,
+        status = PocketIonBrandMarkStatus.NONE,
+        isGrey = presentation.isOffline,
     )
     val plusIcon = GlanceBitmapCache.plusGlyph(
         context = context,
@@ -480,8 +528,8 @@ private fun AntigravityGlanceWide4x2(presentation: GlanceWidgetPresentation) {
                 val rowMark = GlanceBitmapCache.brandMark(
                     context = context,
                     sizeDp = 22f,
-                    status = row.status,
-                    knockoutRing = true,
+                    status = row.state.brandMarkStatus,
+                    isGrey = row.isGrey,
                 )
                 val rowIntent = buildCascadeDeepLinkIntent(context, row.cascadeId)
 
@@ -523,12 +571,12 @@ private fun AntigravityGlanceWide4x2(presentation: GlanceWidgetPresentation) {
                         if (row.trailingLabel.isNotEmpty()) {
                             Spacer(modifier = GlanceModifier.width(spacing.s8))
                         }
-                        if (row.status == GlanceRowStatus.NEEDS_YOU) {
+                        if (row.state == UeConversationState.NEEDS_YOU) {
                             // Board 143 + Board 001: ONLY "needs you" gets a button, monochrome white pill
                             Box(
                                 modifier = GlanceModifier
-                                    .height(30.dp)
-                                    .cornerRadius(radii.attachmentChip)
+                                    .height(pillHeight(context))
+                                    .cornerRadius(pillHeight(context) / 2)
                                     .background(colors.monochromeCtaBackground)
                                     .clickable(actionStartActivity(rowIntent))
                                     .padding(horizontal = spacing.s12),
@@ -548,7 +596,7 @@ private fun AntigravityGlanceWide4x2(presentation: GlanceWidgetPresentation) {
                             Text(
                                 text = row.trailingLabel,
                                 style = TextStyle(
-                                    color = ColorProvider(colors.inkSecondary),
+                                    color = ColorProvider(row.state.widgetInk(colors)),
                                     fontSize = 12.5.sp,
                                 ),
                                 maxLines = 1,
@@ -587,57 +635,46 @@ private fun buildNewConversationIntent(context: Context): Intent =
 
 /**
  * Lightweight density-aware Bitmap cache for Glance `ImageProvider` assets that Glance 1.1.1
- * cannot express natively (asymmetric M3 segmented card corners `16dp/4dp`, exact v2 PocketIon
- * open-ring mark with semantic status ring & top-right gap dot, and crisp `+` glyph).
+ * cannot express natively (asymmetric M3 segmented card corners `16dp/4dp`, the mark with its gradient and dot, and a
+ * crisp `+` glyph).
  */
-private object GlanceBitmapCache {
+internal object GlanceBitmapCache {
     private val cache = HashMap<String, Bitmap>()
 
+    /** The same drawing as `PocketIonBrandMark`, in the dark colours. [isGrey]: not connected, one colour and no dot. */
     @Synchronized
     fun brandMark(
         context: Context,
         sizeDp: Float,
-        status: GlanceRowStatus,
-        knockoutRing: Boolean,
+        status: PocketIonBrandMarkStatus,
+        isGrey: Boolean,
     ): Bitmap {
         val density = context.resources.displayMetrics.density.coerceAtLeast(1f)
-        val key = "mark_${sizeDp}_${status.name}_${knockoutRing}_${(density * 10).roundToInt()}"
+        val key = "mark_${sizeDp}_${status.name}_${isGrey}_${(density * 10).roundToInt()}"
         cache[key]?.takeIf { !it.isRecycled }?.let { return it }
 
         val colors = AntigravityDesignTokens.extendedColors(darkTheme = true)
         val px = (sizeDp * density).roundToInt().coerceAtLeast(16)
         val bitmap = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
-        val scale = px / 24f
-
-        val ringColor = when (status) {
-            GlanceRowStatus.DONE -> colors.statusDone.toArgb()
-            GlanceRowStatus.OFFLINE -> colors.inkSecondary.toArgb()
-            GlanceRowStatus.NEEDS_YOU, GlanceRowStatus.RUNNING -> colors.brandRingStroke.toArgb()
-        }
-        val promptColor = when (status) {
-            GlanceRowStatus.OFFLINE -> colors.inkSecondary.toArgb()
-            GlanceRowStatus.DONE, GlanceRowStatus.NEEDS_YOU, GlanceRowStatus.RUNNING ->
-                colors.brandRingStroke.toArgb()
-        }
+        val scale = px / UeSpec.Mark.GRID
 
         val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 2.2f * scale
+            strokeWidth = UeSpec.Mark.LINE * scale
             strokeCap = Paint.Cap.ROUND
             strokeJoin = Paint.Join.ROUND
-            color = ringColor
+            color = (if (isGrey) colors.inkSecondary else colors.inkReading).toArgb()
         }
 
-        // Open ring: center (12, 12), radius 8.2, upper-right gap ~55° (Board 003 / 143)
-        val r = 8.2f * scale
-        val cx = 12f * scale
-        val cy = 12f * scale
-        val arcRect = RectF(cx - r, cy - r, cx + r, cy + r)
-        canvas.drawArc(arcRect, -25f, 305f, false, strokePaint)
+        val center = px / 2f
+        val radius = UeSpec.Mark.RADIUS * scale
+        val ring = RectF(center - radius, center - radius, center + radius, center + radius)
+        if (!isGrey) strokePaint.shader = brandRingShader(size = px.toFloat(), stops = colors.brandRingStops)
+        canvas.drawArc(ring, UeSpec.Mark.START, UeSpec.Mark.SWEEP, false, strokePaint)
+        strokePaint.shader = null
 
         // Terminal prompt `>_`
-        strokePaint.color = promptColor
         val chevron = Path().apply {
             moveTo(8.7f * scale, 9.5f * scale)
             lineTo(11.2f * scale, 12.0f * scale)
@@ -646,22 +683,18 @@ private object GlanceBitmapCache {
         canvas.drawPath(chevron, strokePaint)
         canvas.drawLine(12.6f * scale, 14.7f * scale, 15.6f * scale, 14.7f * scale, strokePaint)
 
-        // Amber "needs you" dot seated in the open ring gap at (17.05, 5.54)
-        if (status == GlanceRowStatus.NEEDS_YOU) {
-            val dotX = 17.05f * scale
-            val dotY = 5.54f * scale
-            if (knockoutRing) {
-                val knockoutPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    style = Paint.Style.FILL
-                    color = colors.canvasObsidian.toArgb()
-                }
-                canvas.drawCircle(dotX, dotY, 2.6f * scale, knockoutPaint)
-            }
+        val dotColor = if (isGrey) null else status.dotColor(colors)
+        if (dotColor != null) {
             val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.FILL
-                color = colors.statusWaiting.toArgb()
+                color = dotColor.toArgb()
             }
-            canvas.drawCircle(dotX, dotY, (if (knockoutRing) 1.9f else 2.1f) * scale, dotPaint)
+            canvas.drawCircle(
+                UeSpec.Mark.DOT_X * scale,
+                UeSpec.Mark.DOT_Y * scale,
+                UeSpec.Mark.DOT / 2f * scale,
+                dotPaint,
+            )
         }
 
         cache[key] = bitmap

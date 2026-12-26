@@ -755,10 +755,7 @@ fun SettingsAndCustomizationsScreen(
                                 showChevron = true,
                                 leadingContent = {
                                     PocketIonLeadingIconBox(slot = PocketIonAccentSlot.NEUTRAL) {
-                                        PocketIonBrandMark(
-                                            size = style.iconSizes.toolbar,
-                                            tint = colors.slotNeutralText,
-                                        )
+                                        PocketIonBrandMark(size = style.iconSizes.toolbar)
                                     }
                                 },
                                 trailingContent = if (latestAppUpdate?.isUpdateAvailable == true) {
@@ -2318,10 +2315,7 @@ private fun SettingsNotificationsSubpage(
                     segmentPosition = PocketIonSegmentedPosition.SINGLE,
                     leadingContent = {
                         PocketIonLeadingIconBox(slot = PocketIonAccentSlot.NEUTRAL) {
-                            PocketIonBrandMark(
-                                size = style.iconSizes.toolbar,
-                                tint = colors.slotNeutralText,
-                            )
+                            PocketIonBrandMark(size = style.iconSizes.toolbar)
                         }
                     },
                     onClick = {

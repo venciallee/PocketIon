@@ -593,6 +593,16 @@ public final class WatchConnectivityBridge: NSObject {
                 detailFailure: reply.failure
             )
 
+        case .markRead:
+            guard let cascadeId = command.cascadeId, !cascadeId.isEmpty else {
+                return WatchCommandAck(accepted: false, reason: "Missing session id")
+            }
+            let isRead = await store.markReadFromWatch(cascadeId, upToStep: command.stepIndex)
+            pushSnapshotNow(from: store, immediate: true)
+            // In the background nothing else tells the island and the widgets.
+            LiveActivityCoordinator.shared.sync(with: store)
+            return WatchCommandAck(accepted: isRead)
+
         case .selectDevice, .sendVoiceReply, .createVoiceTask, .acceptAllChanges, .openOnPhone:
             if command.kind == .sendVoiceReply, let cascadeId = command.cascadeId, !cascadeId.isEmpty {
                 await store.prepareReplyFromWatch(to: cascadeId)
@@ -659,8 +669,8 @@ public final class WatchConnectivityBridge: NSObject {
         case .selectDevice:
             applyDeviceSelection(command.deviceId, in: store)
 
-        case .approveCommand, .denyCommand:
-            // Decisions wait for the host's answer; only `handleIncomingCommandAsync` can report it.
+        case .approveCommand, .denyCommand, .markRead:
+            // These wait for the host's answer; only `handleIncomingCommandAsync` can report it.
             return WatchCommandAck(accepted: false, reason: "Not sent · Try again")
 
         case .sendVoiceReply:

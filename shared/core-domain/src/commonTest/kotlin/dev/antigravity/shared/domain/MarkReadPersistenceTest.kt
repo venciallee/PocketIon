@@ -226,6 +226,38 @@ class MarkReadPersistenceTest {
         assertTrue(coordinator.conversationSyncStore.pendingMarkReadSnapshot().isEmpty())
     }
 
+    /** Each refusal the platform is told of, and whether the conversation was unread again by then. */
+    private fun AntigravityCoreCoordinator.recordRefusals(): List<Pair<String, Boolean>> {
+        val refusals = mutableListOf<Pair<String, Boolean>>()
+        onMarkReadRefused = { cid ->
+            refusals += cid to syncState.value.summaries.first { it.cascadeId == cid }.isUnread
+        }
+        return refusals
+    }
+
+    @Test
+    fun aRefusalThatComesAfterReconnectingIsToldToo() = runTest {
+        var answer = HttpStatusCode.GatewayTimeout
+        val coordinator = makeCoordinator(
+            mockResponder = { path -> (if (path.contains("UpdateConversationAnnotations")) answer else HttpStatusCode.OK) to "{}" },
+        )
+        coordinator.connectDirectLan(
+            endpointUrlString = localTestEndpoint,
+            csrfToken = "test-csrf",
+            hostName = "studio-box",
+            startSummaryStream = false,
+        )
+        coordinator.conversationSyncStore.upsertSummary(makeUnreadSummary("cid-late"))
+        val refused = coordinator.recordRefusals()
+
+        assertEquals(MarkReadOutcome.QUEUED_PENDING, coordinator.markRead("cid-late", nowEpochMs = baseNowMs))
+        assertEquals(emptyList(), refused)
+
+        answer = HttpStatusCode.Forbidden
+        coordinator.flushPendingMarkReadRecords()
+        assertEquals(listOf("cid-late" to true), refused.distinct())
+    }
+
     @Test
     fun revertsOnlyOnExplicitHostRefusalAndNotOnTimeoutOrOffline() = runTest {
         // 1. Timeout (504) keeps conversation read and retains pending record
@@ -272,11 +304,13 @@ class MarkReadPersistenceTest {
             startSummaryStream = false,
         )
         refusalCoordinator.conversationSyncStore.upsertSummary(makeUnreadSummary("cid-refused"))
+        val refused = refusalCoordinator.recordRefusals()
 
         assertEquals(MarkReadOutcome.REFUSED, refusalCoordinator.markRead("cid-refused", nowEpochMs = baseNowMs, emitErrors = false))
         assertTrue(refusalCoordinator.syncState.value.summaries.first { it.cascadeId == "cid-refused" }.isUnread)
         assertTrue(refusalCoordinator.conversationSyncStore.pendingMarkReadSnapshot().isEmpty())
         assertNull(refusalCoordinator.capabilityErrorBanner.value)
+        assertEquals(listOf("cid-refused" to true), refused, "The platform hears of it when the conversation is unread again")
 
         // Direct classification checks
         assertTrue(refusalCoordinator.isExplicitHostRefusalForMarkRead(AntigravityRpcError.Unauthorized()))
