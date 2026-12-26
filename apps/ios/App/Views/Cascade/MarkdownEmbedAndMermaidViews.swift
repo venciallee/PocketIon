@@ -388,7 +388,12 @@ internal struct EmbedFullScreenModalView: View {
                 }
             }
         } label: {
-            PocketIonPageBarButtonFace(systemImage: "ellipsis")
+            Image(systemName: "ellipsis")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(AntigravityTheme.inkReading)
+                .frame(width: 44, height: 44)
+                .antigravityLiquidGlass(in: Circle(), isInteractive: true)
+                .contentShape(Circle())
         }
         .accessibilityLabel(lang.t("More options", "更多操作"))
     }

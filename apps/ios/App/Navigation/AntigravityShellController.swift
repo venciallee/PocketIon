@@ -1660,6 +1660,8 @@ public struct AntigravityRootContainerView: View {
             EarlierMessagesShowcase(language: store.appearancePreferences.language)
         case .topBar:
             TopBarShowcaseView(store: store)
+        case .artifactPage:
+            RichArtifactViewerSheet(store: store, artifactPath: ShowcaseSceneCase.webPage.artifactPath)
         }
     }
 }

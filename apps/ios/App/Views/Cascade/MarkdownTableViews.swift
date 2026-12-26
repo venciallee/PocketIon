@@ -852,6 +852,7 @@ internal struct MarkdownTableFullScreenView: View {
                     guard width > 1 else { return }
                     plan = makePlan()
                 }
+                .padding(.top, 12)
             }
         )
         .sheet(isPresented: Binding(get: { sharedText != nil }, set: { if !$0 { sharedText = nil } })) {

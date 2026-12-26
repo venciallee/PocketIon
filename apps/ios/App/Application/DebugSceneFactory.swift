@@ -302,6 +302,7 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
     case topOfList = "UE07L_TOP_OF_LIST"
     case activitySwarm = "UE07M_ACTIVITY_SWARM"
     case topBar = "UE18_TOP_BAR"
+    case artifactPage = "UE18B_ARTIFACT_PAGE"
 
     public static func resolve(_ raw: String) -> ShowcaseSceneCase? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -425,6 +426,8 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
             return .activitySwarm
         case "ue18", "top-bar":
             return .topBar
+        case "ue18b", "artifact-page":
+            return .artifactPage
         default:
             return nil
         }

@@ -1198,8 +1198,8 @@ internal struct MermaidFullScreenModalView: View {
         if renderError == nil {
             AntigravityGlassIconButton(
                 systemImage: showCode ? "eye" : "chevron.left.forwardslash.chevron.right",
-                diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                iconSize: PocketIonMetrics.IconSize.toolbar,
+                diameter: 44,
+                iconSize: 16,
                 accessibilityLabel: showCode ? lang.t("View diagram", "查看图表") : lang.t("View source", "查看源码"),
                 accessibilityIdentifier: "mermaid-fullscreen-code-toggle"
             ) {
@@ -1211,8 +1211,8 @@ internal struct MermaidFullScreenModalView: View {
         if showCode || renderError != nil {
             AntigravityGlassIconButton(
                 systemImage: didCopy ? "checkmark" : "doc.on.doc",
-                diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                iconSize: PocketIonMetrics.IconSize.toolbar,
+                diameter: 44,
+                iconSize: 16,
                 accessibilityLabel: lang.t("Copy source", "拷贝源码"),
                 accessibilityIdentifier: "mermaid-fullscreen-copy"
             ) {
