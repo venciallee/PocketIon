@@ -22,6 +22,40 @@ import dev.antigravity.android.core.ui.components.SheetSkeleton
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.android.ui.AndroidShowcaseScene
+import dev.antigravity.android.ui.PickSheetSamples
+import dev.antigravity.android.ui.PickSheetShowcase
+import dev.antigravity.android.ui.home.GlobalSearchSheet
+import dev.antigravity.android.ui.setUpPickSheet
+import dev.antigravity.shared.domain.AntigravityCoreCoordinator
+
+/** Search as it opens over Home, with the made-up conversations and the projects of the pictures. */
+@Composable
+internal fun SampleSearchSheet(onDismiss: () -> Unit, typed: String = "") {
+    val coordinator = remember {
+        AntigravityCoreCoordinator.createEsddVerificationCoordinator().also { AndroidShowcaseScene.PICK_HOME.setUpPickSheet(it) }
+    }
+    var query by remember { mutableStateOf(typed) }
+    GlobalSearchSheet(
+        coordinator = coordinator,
+        query = query,
+        onQueryChange = { query = it },
+        summaries = remember { coordinator.syncState.value.summaries },
+        projects = PickSheetSamples.projects,
+        onSelectConversation = {},
+        onSelectProject = {},
+        onDismiss = onDismiss,
+    )
+}
+
+/** Branch, Project or Model with the data of its picture. */
+@Composable
+internal fun SamplePickSheet(scene: AndroidShowcaseScene) {
+    val coordinator = remember {
+        AntigravityCoreCoordinator.createEsddVerificationCoordinator().also { scene.setUpPickSheet(it) }
+    }
+    PickSheetShowcase(scene, coordinator)
+}
 
 internal data class SampleBranch(val name: String, val reason: String, val age: String)
 
