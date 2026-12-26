@@ -4037,7 +4037,7 @@ class AndroidInteractiveE2eTest {
     }
 
     @Test
-    fun atc41_newConversationDraftNeverShowsLoadingConversationPill() {
+    fun atc41_newConversationDraftNeverLooksLikeLoading() {
         val coordinator = AntigravityCoreCoordinator(
             autoPreloadConversations = false,
             enableForegroundHeartbeatLoop = false,
@@ -4083,27 +4083,18 @@ class AndroidInteractiveE2eTest {
         }
         composeRule.waitForIdle()
 
-        // 3. New Conversation must never display the floating "Loading conversation..." pill
-        assertEquals(
-            "New Conversation draft must never render chat-loading-steps pill",
-            0,
-            composeRule.onAllNodesWithTag("chat-loading-steps").fetchSemanticsNodes().size,
-        )
-        assertEquals(
-            0,
-            composeRule.onAllNodesWithText("Loading conversation...", useUnmergedTree = true)
-                .fetchSemanticsNodes()
-                .size,
-        )
+        // 3. A new conversation never shows the floating pill or grey bars
+        composeRule.mainClock.advanceTimeBy(500)
+        composeRule.onNodeWithTag("chat-loading-steps").assertDoesNotExist()
+        composeRule.onNodeWithTag("chat-loading-messages").assertDoesNotExist()
 
-        // 4. Even if setLoadingSteps(draftId, true) is triggered (e.g. lifecycle resume), pill stays hidden
+        // 4. Even if setLoadingSteps(draftId, true) is triggered (e.g. lifecycle resume), both stay hidden
         coordinator.chatStore.setLoadingSteps(draftId, true)
         composeRule.waitForIdle()
         assertFalse(coordinator.chatState.value.isLoadingSteps)
-        assertEquals(
-            0,
-            composeRule.onAllNodesWithTag("chat-loading-steps").fetchSemanticsNodes().size,
-        )
+        composeRule.mainClock.advanceTimeBy(500)
+        composeRule.onNodeWithTag("chat-loading-steps").assertDoesNotExist()
+        composeRule.onNodeWithTag("chat-loading-messages").assertDoesNotExist()
     }
 
     @Test
