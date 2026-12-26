@@ -86,12 +86,20 @@ struct WatchWorkProjector {
     /// The step that runs now. `nil` when the iPhone doesn't know more than that something does.
     func liveStep(last: CascadeStep?) -> WatchStepLine? {
         if let running = steps.last(where: { $0.status == .inProgress && $0.hasVisibleEvidenceRowContent }) {
-            return stepLine(for: running)
+            return stillGoing(stepLine(for: running))
         }
-        if let focus = focus.map(voice.clean), !focus.isEmpty { return WatchStepLine(text: focus, glyph: .other) }
+        if let focus = focus.map(voice.clean), !focus.isEmpty { return stillGoing(WatchStepLine(text: focus, glyph: .other)) }
         let isThinking = last?.type == .plannerResponse && last?.status == .inProgress
             && last?.plannerResponse?.thinking?.isEmpty == false && last?.plannerResponse?.response.isEmpty != false
-        return isThinking ? last.map { stepLine(for: $0) } : nil
+        return isThinking ? last.map { stillGoing(stepLine(for: $0)) } : nil
+    }
+
+    /// Running load test…
+    private func stillGoing(_ line: WatchStepLine) -> WatchStepLine {
+        guard !line.text.hasSuffix("…") else { return line }
+        var next = line
+        next.text += "…"
+        return next
     }
 
     func planProgress() -> WatchPlanProgress? {

@@ -36,6 +36,7 @@ public extension WatchVerificationFixtures {
             ?? voiceScene(named: name, now: now)
             ?? devicesScene(named: name, now: now)
             ?? approvalScene(named: name, now: now)
+            ?? conversationScene(named: name, now: now)
     }
 
     // MARK: - Home
