@@ -27,12 +27,14 @@ public struct UserPromptContextBubbleView: View {
     public let failedSendAttemptCount: Int
     public let retryingStatus: KmpOutboxRetryInfo?
     public let onRetryFailedSend: (() -> Void)?
+    public let onEditFailedSend: (() -> Void)?
     public let onDismissFailedSend: (() -> Void)?
     @Environment(\.appLanguage) private var lang
     @Environment(\.antigravityInspectArtifact) private var parentInspectArtifact
     @Environment(\.antigravityOpenImagePreview) private var parentOpenImagePreview
     @Environment(\.antigravityOpenLongText) private var parentOpenLongText
     @Environment(\.antigravityInlineTextSelectionEnabled) private var inlineTextSelectionEnabled
+    @Environment(\.knownCommands) private var knownCommands
     @State private var didCopyPrompt: Bool = false
     @State private var isConfirmingRevert: Bool = false
     @State private var imagePreviewPresentation: ImagePreviewPresentation? = nil
@@ -58,6 +60,7 @@ public struct UserPromptContextBubbleView: View {
         failedSendAttemptCount: Int = 0,
         retryingStatus: KmpOutboxRetryInfo? = nil,
         onRetryFailedSend: (() -> Void)? = nil,
+        onEditFailedSend: (() -> Void)? = nil,
         onDismissFailedSend: (() -> Void)? = nil
     ) {
         self.promptText = promptText
@@ -78,6 +81,7 @@ public struct UserPromptContextBubbleView: View {
         self.failedSendAttemptCount = failedSendAttemptCount
         self.retryingStatus = retryingStatus
         self.onRetryFailedSend = onRetryFailedSend
+        self.onEditFailedSend = onEditFailedSend
         self.onDismissFailedSend = onDismissFailedSend
     }
 
@@ -123,9 +127,10 @@ public struct UserPromptContextBubbleView: View {
         let parsed = UserPromptCapsuleParser.parse(
             promptText: raw.isEmpty ? nil : raw,
             attachedMentions: contextChips,
-            userInputItems: userInputItems
+            userInputItems: userInputItems,
+            known: knownCommands
         )
-        return parsed.hasInlineCapsules ? parsed.accessibilityText : raw
+        return parsed.hasInlineCapsules ? parsed.copyText : raw
     }
 
     private func queuedRetryStatusLabel(canSendNow: Bool) -> String {
@@ -279,54 +284,15 @@ public struct UserPromptContextBubbleView: View {
         let parsedPrompt = UserPromptCapsuleParser.parse(
             promptText: effectiveBubbleText,
             attachedMentions: rawRemainingContextChips,
-            userInputItems: longTextSplit.bubbleUserInputItems
+            userInputItems: longTextSplit.bubbleUserInputItems,
+            known: knownCommands
         )
         let hasTextBubbleBody = !(effectiveBubbleText?.isEmpty ?? true)
             || !parsedPrompt.segments.isEmpty
             || !parsedPrompt.remainingChips.isEmpty
+            || !nonImageMedia.isEmpty
 
         return VStack(alignment: .trailing, spacing: PocketIonSpacing.s6) {
-                // Board 078 Attachment Chips ABOVE User Bubble (`28pt`, `r=14`, MIT file icon + mono filename)
-                if !nonImageMedia.isEmpty {
-                    let chipsRow = HStack(spacing: PocketIonSpacing.s6) {
-                        ForEach(nonImageMedia) { media in
-                            Button {
-                                if let uri = media.uri, !uri.isEmpty {
-                                    AntigravityHaptics.selection()
-                                    openArtifactURI(uri)
-                                }
-                            } label: {
-                                HStack(spacing: 5) {
-                                    AntigravityFileIconView(
-                                        path: media.uri ?? media.label,
-                                        size: 14,
-                                        style: .bare
-                                    )
-                                    Text(media.label)
-                                        .font(.system(size: 12, weight: .medium, design: .monospaced))
-                                        .foregroundStyle(AntigravityTheme.inkReading)
-                                        .lineLimit(1)
-                                }
-                                .padding(.horizontal, PocketIonSpacing.s10)
-                                .frame(height: 28)
-                                .background(AntigravityTheme.attachmentChipFill, in: Capsule())
-                                .overlay(
-                                    Capsule()
-                                        .strokeBorder(AntigravityTheme.attachmentChipBorder, lineWidth: 1)
-                                )
-                                .fixedSize(horizontal: true, vertical: false)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    ViewThatFits(in: .horizontal) {
-                        chipsRow
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            chipsRow
-                        }
-                    }
-                }
-
                 if !imageMedia.isEmpty {
                     if imageMedia.count == 1, let only = imageMedia.first {
                         StepMediaThumbnailView(
@@ -417,18 +383,18 @@ public struct UserPromptContextBubbleView: View {
                         }
 
                         if !parsedPrompt.remainingChips.isEmpty {
-                            let chipsRow = HStack(spacing: PocketIonSpacing.s6) {
-                                ForEach(parsedPrompt.remainingChips, id: \.self) { chip in
-                                    PromptCapsulePillView(capsule: chip)
-                                }
+                            PromptCapsuleWordsView(
+                                capsules: parsedPrompt.remainingChips,
+                                foregroundOpacity: bubbleOpacity
+                            )
+                        }
+
+                        ForEach(nonImageMedia) { file in
+                            let address = file.uri ?? ""
+                            SentFileButton(name: file.label, address: address, foregroundOpacity: bubbleOpacity) {
+                                AntigravityHaptics.selection()
+                                openArtifactURI(address)
                             }
-                            ViewThatFits(in: .horizontal) {
-                                chipsRow
-                                ScrollView(.horizontal, showsIndicators: false) {
-                                    chipsRow
-                                }
-                            }
-                            .opacity(bubbleOpacity)
                         }
                     }
                     .padding(.horizontal, PocketIonSpacing.s14)
@@ -497,9 +463,14 @@ public struct UserPromptContextBubbleView: View {
         let retrySuffix: String = failedSendAttemptCount > 0
             ? lang.t(" (retried \(failedSendAttemptCount)×)", "（已重试 \(failedSendAttemptCount) 次）")
             : ""
-        let summaryLabel: String = trimmedReason.isEmpty
-            ? lang.t("Send failed\(retrySuffix)", "发送失败\(retrySuffix)")
-            : lang.t("Send failed · \(trimmedReason)\(retrySuffix)", "发送失败 · \(trimmedReason)\(retrySuffix)")
+        let missingSkill = MissingSkill.name(in: trimmedReason)
+        let summaryLabel: String = if let missingSkill {
+            PocketIonWords.couldntFind(missingSkill, lang)
+        } else if trimmedReason.isEmpty {
+            lang.t("Couldn’t send\(retrySuffix)", "发送失败\(retrySuffix)")
+        } else {
+            lang.t("Couldn’t send · \(trimmedReason)\(retrySuffix)", "发送失败 · \(trimmedReason)\(retrySuffix)")
+        }
 
         HStack(spacing: PocketIonSpacing.s6) {
             Image(systemName: "exclamationmark.triangle.fill")
@@ -514,20 +485,21 @@ public struct UserPromptContextBubbleView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("step-user-failed-reason")
 
-            if let onRetryFailedSend {
+            // Sent again, it would fail again: a message with a skill that is gone is edited instead.
+            if let sendAgain = missingSkill == nil ? onRetryFailedSend : onEditFailedSend {
                 Text("·")
                     .font(.system(size: 12))
                     .foregroundStyle(PocketIonAccentSlot.coral.textColor)
                 Button {
                     AntigravityHaptics.selection()
-                    onRetryFailedSend()
+                    sendAgain()
                 } label: {
-                    Text(lang.t("Retry", "重试"))
+                    Text(missingSkill == nil ? lang.t("Retry", "重试") : PocketIonWords.edit(lang))
                         .font(.system(size: 12, weight: .bold))
                         .foregroundStyle(PocketIonAccentSlot.coral.textColor)
                 }
                 .buttonStyle(.plain)
-                .accessibilityIdentifier("btn-user-failed-retry")
+                .accessibilityIdentifier(missingSkill == nil ? "btn-user-failed-retry" : "btn-user-failed-edit")
             }
 
             if let onDismissFailedSend {
@@ -3271,6 +3243,8 @@ public struct CascadeStepCellView: View {
     public let showAssistantFooter: Bool
     public let isLatestAssistantReply: Bool
     public let onRequestRevert: (() -> Void)?
+    /// Puts a message that wasn't sent back into the box, with the words that the store doesn't have yet.
+    public let onEditFailedSend: (() -> Void)?
     @Environment(\.antigravityInspectArtifact) private var parentInspectArtifact
     @State private var previewArtifactURI: String? = nil
 
@@ -3287,7 +3261,8 @@ public struct CascadeStepCellView: View {
         precomputedIsLastUserStep: Bool? = nil,
         showAssistantFooter: Bool = true,
         isLatestAssistantReply: Bool = true,
-        onRequestRevert: (() -> Void)? = nil
+        onRequestRevert: (() -> Void)? = nil,
+        onEditFailedSend: (() -> Void)? = nil
     ) {
         self.store = store
         self.step = step
@@ -3302,6 +3277,7 @@ public struct CascadeStepCellView: View {
         self.showAssistantFooter = showAssistantFooter
         self.isLatestAssistantReply = isLatestAssistantReply
         self.onRequestRevert = onRequestRevert
+        self.onEditFailedSend = onEditFailedSend
     }
 
     private func openArtifactPreview(_ uri: String) {
@@ -3395,6 +3371,9 @@ public struct CascadeStepCellView: View {
                     retryingStatus: step.isQueuedInOutbox ? store.retryingOutboxByCascadeId[step.cascadeId] : nil,
                     onRetryFailedSend: matchedFailedSend != nil ? {
                         store.retryLastFailedSend(for: step.cascadeId)
+                    } : nil,
+                    onEditFailedSend: matchedFailedSend != nil ? {
+                        if let onEditFailedSend { onEditFailedSend() } else { store.editFailedSend(for: step.cascadeId) }
                     } : nil,
                     onDismissFailedSend: matchedFailedSend != nil ? {
                         store.dismissFailedSend(for: step.cascadeId)

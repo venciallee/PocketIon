@@ -743,7 +743,10 @@ extension AntigravitySessionStore {
     public func prepareFastLaunchSessionState(
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) {
-        guard !isVerificationMode else { return }
+        guard !isVerificationMode else {
+            isLaunchDataReady = true
+            return
+        }
 
         if let relayURL = environment["ANTIGRAVITY_RELAY_URL"]?.trimmingCharacters(in: .whitespacesAndNewlines),
            !relayURL.isEmpty {
@@ -759,6 +762,7 @@ extension AntigravitySessionStore {
                 deepLinkedConversationId: parsed?.conversationId,
                 isRestoringSaved: false
             )
+            isLaunchDataReady = true
             return
         }
 
@@ -771,6 +775,7 @@ extension AntigravitySessionStore {
                 endpointURLString: backendURL,
                 isRestoringSaved: false
             )
+            isLaunchDataReady = true
             return
         }
 
@@ -793,6 +798,7 @@ extension AntigravitySessionStore {
             isConnectingToBackend = false
             isOptimisticInitialPairing = false
             isInitialSessionCheckComplete = true
+            isLaunchDataReady = true
         }
     }
 
@@ -841,6 +847,12 @@ extension AntigravitySessionStore {
             preloadedKnownHosts: preloadedHosts
         )
         return saved
+    }
+
+    /// `hydrateSavedSessionFromDisk` for the first page. Whatever comes of it, the launch picture may go.
+    public func hydrateForLaunch() async -> SavedBackendCredentials? {
+        defer { isLaunchDataReady = true }
+        return await hydrateSavedSessionFromDisk(deferStepWarmup: true)
     }
 
     /// Connects live using already-loaded `SavedBackendCredentials` (preserving offline cache on failure).

@@ -2,6 +2,46 @@ import Foundation
 
 /// When a failed message counts as settled. The shared Kotlin store follows the same rules.
 extension AntigravitySessionStore {
+    /// What the list says about a conversation whose last message wasn't sent.
+    internal nonisolated static func failedSendSubtitle(for error: String?) -> String {
+        guard let error, MissingSkill.name(in: error) != nil else { return "Send failed · Tap to retry" }
+        return error
+    }
+
+    /// Puts the words, the commands and the chips of the message that wasn't sent back into the box, and only then takes
+    /// it out of the conversation. When it was the only message of a new conversation, the conversation goes and
+    /// everything that was in its box is in the one on Home.
+    public func editFailedSend(for cascadeId: String? = nil) {
+        let cid = (cascadeId?.isEmpty == false ? cascadeId! : activeCascadeId)
+        guard let failed = lastFailedSendByCascadeId[cid] else { return }
+        // The box may hold a waiting message that is being changed. What was in it before comes back first.
+        cancelEditingQueuedMessage()
+        let known = knownCommands.including(MissingSkill.name(in: failed.errorMessage))
+        func restore(_ message: String, intoDraft draft: String, onHome: Bool) -> String {
+            let now = boxText(of: draft, onHome: onHome)
+            let hasCommand = composerWorkflowCommand != nil || !now.picked.isEmpty
+            let box = now.restoring(message, known: known, hasCommand: hasCommand)
+            setPickedCommands(box.picked, onHome: onHome)
+            return box.draft
+        }
+
+        let draft = restore(failed.composerText, intoDraft: composerDraftText, onHome: false)
+        composerDraftText = draft
+        composerAttachments = failed.attachments.reduce(composerAttachments) { chips, restored in
+            chips.contains { Self.isSameThing($0, restored) } ? chips : chips + [restored]
+        }
+        dismissFailedSend(for: cid)
+
+        guard activeCascadeId.isEmpty else { return }
+        homeDraftText = restore(draft, intoDraft: homeDraftText, onHome: true)
+        removeDraft(forCascadeId: cid)
+        composerDraftText = ""
+    }
+
+    private static func isSameThing(_ one: ComposerAttachmentChip, _ other: ComposerAttachmentChip) -> Bool {
+        one.id == other.id || (!one.targetUri.isEmpty && one.targetUri == other.targetUri && one.label == other.label)
+    }
+
     /// True while a message is on its way. A message that was not delivered stays visible, but nobody is going to
     /// answer it, so it must not keep the conversation loading.
     internal func isAwaitingUserTurn(for cascadeId: String) -> Bool {

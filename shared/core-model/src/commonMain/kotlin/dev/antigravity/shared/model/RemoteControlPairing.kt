@@ -95,7 +95,7 @@ public data class PairingScan(
 
         public fun text(language: AppLanguage): String = when (this) {
             FOREIGN_CODE -> language.t("This isn’t an Antigravity code", "这不是 Antigravity 的二维码")
-            NO_NETWORK -> language.t("No internet connection", "无网络连接")
+            NO_NETWORK -> UeWords.noInternet(language)
             PICTURE_UNREADABLE -> UeWords.couldnt(language.t("read the picture", "读取图片"), language)
             PICTURE_WITHOUT_CODE -> language.t("No QR code in the picture", "图片里没有二维码")
         }

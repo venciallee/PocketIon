@@ -1860,10 +1860,13 @@ extension AntigravitySessionStore {
     /// Refreshes the Cloud Relay host roster (`AVAILABLE HOSTS`) and optionally probes every reported-online
     /// instance end-to-end via `GetWorkspaceInfos` (`allowCrossHostFailover: false`) so stale/zombie Relay entries
     /// (such as a Mac that recently closed or slept) are truthfully marked Offline.
-    public func refreshAvailableRelayHosts(verifyEndToEnd: Bool = true) async {
-        guard !isVerificationMode, !isNetworkingSuspended, isDeviceNetworkReachable else { return }
-        guard activeHost.channel == .cloudRelay, (kmpEngine != nil || rpcClient != nil) else { return }
-        guard !isRefreshingRelayHosts else { return }
+    ///
+    /// - Returns: false when the list was asked for and didn't come.
+    @discardableResult
+    public func refreshAvailableRelayHosts(verifyEndToEnd: Bool = true) async -> Bool {
+        guard !isVerificationMode, !isNetworkingSuspended, isDeviceNetworkReachable else { return true }
+        guard activeHost.channel == .cloudRelay, (kmpEngine != nil || rpcClient != nil) else { return true }
+        guard !isRefreshingRelayHosts else { return true }
 
         isRefreshingRelayHosts = true
         defer { isRefreshingRelayHosts = false }
@@ -1892,7 +1895,7 @@ extension AntigravitySessionStore {
                     preserveLiveCacheOnOffline: shouldDeferSoftOffline
                 )
             } else {
-                return
+                return true
             }
             if !probe.isSelectedHostOnline && shouldDeferSoftOffline {
                 recordConnectionDiagnostic(
@@ -1907,7 +1910,7 @@ extension AntigravitySessionStore {
                       generation == hostSwitchGeneration,
                       !isNetworkingSuspended,
                       isDeviceNetworkReachable else {
-                    return
+                    return true
                 }
                 if let kmpEngine {
                     probe = try await kmpEngine.probeHostReachability(
@@ -1937,7 +1940,7 @@ extension AntigravitySessionStore {
                         preferredActiveInstance: nil
                     )
                 }
-                return
+                return true
             }
             let currentAllowCrossHost = (selectedHostScope == .allHosts || selectedHostScope == .antigravityCloud)
             applyRelayProbeMetadata(probe, allowCrossHostFallback: currentAllowCrossHost)
@@ -1979,8 +1982,9 @@ extension AntigravitySessionStore {
             if !localHostsSnapshot.isEmpty {
                 await projectionStore.saveKnownHosts(localHostsSnapshot)
             }
+            return true
         } catch {
-            guard generation == hostSwitchGeneration else { return }
+            guard generation == hostSwitchGeneration else { return true }
             if Self.isBackendOfflineError(error) {
                 let isDefiniteOffline: Bool = {
                     if case AntigravityRPCError.unauthorized = error { return true }
@@ -2013,6 +2017,7 @@ extension AntigravitySessionStore {
                     markBackendOffline(error: error)
                 }
             }
+            return false
         }
     }
 
@@ -2489,6 +2494,7 @@ extension AntigravitySessionStore {
         let scopeSyncStartedAt = Date()
         let syncStartMono = deviceSwitchTelemetry.nowMs()
         let capturedGeneration = expectedGeneration ?? hostSwitchGeneration
+        scopesWithSilentComputers.remove(scope.id)
         do {
             let result: ScopedWorkspaceSyncResult
             // Around the request only: tasks started while applying its result, such as polling, inherit
@@ -2541,9 +2547,7 @@ extension AntigravitySessionStore {
                     case .antigravityCloud:
                         return kmpSync.cloudSucceeded || !kmpSync.cloudProjects.isEmpty
                     case .allHosts:
-                        return (activeHost.channel != .cloudRelay)
-                            || !succeededUuids.isEmpty
-                            || kmpSync.cloudSucceeded
+                        return (activeHost.channel != .cloudRelay) || !succeededUuids.isEmpty || kmpSync.cloudSucceeded
                     }
                 }()
                 let normalizedWorkspaces: [WorkspaceInfo] = kmpSync.workspaces.map { ws in
@@ -2634,6 +2638,9 @@ extension AntigravitySessionStore {
                 persistProjectionsAsync: persistProjectionsAsync
             )
             stage?("store revision=\(before)->\(sidebarSnapshotRevision) summaries=\(summaries.count) current=\(generationStillCurrent)")
+            if scope == .allHosts, activeHost.channel == .cloudRelay, result.isOnlyFromCloud {
+                scopesWithSilentComputers.insert(scope.id)
+            }
             return result.targetReachable
         } catch {
             stage?("error=\(DrawerRefreshJournal.failure(error)) stale=\(hostSwitchGeneration != capturedGeneration)")

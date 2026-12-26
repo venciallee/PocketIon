@@ -22,7 +22,22 @@ public data class HostStatusInput(
 public data class HostStatusShown(
     public val state: HostShown,
     public val reason: HostStatusReason = HostStatusReason.NONE,
-)
+) {
+    /** It is lost or tried again, but not for long enough to show it. Whatever explains that waits as well. */
+    public fun isLossTooShortToShow(known: HostStatusInput): Boolean =
+        (known.fact == HostFact.OFFLINE || known.fact == HostFact.TRYING) && state != HostShown.OFFLINE && state != HostShown.TRYING
+
+    /**
+     * On a page that wasn't sent yet. Send follows the fact, the words wait like the capsule does: a loss that is over in a
+     * moment is not worth another page. Whenever they say that the computer is gone, Send is off as well.
+     */
+    public fun forUnsentPage(isSendBlocked: Boolean, isTooShortToShow: Boolean, hasInternet: Boolean): HostStatusShown = when {
+        !isSendBlocked -> if (state == HostShown.OFFLINE) HostStatusShown(HostShown.ONLINE) else this
+        isTooShortToShow -> this
+        !hasInternet -> HostStatusShown(HostShown.OFFLINE, HostStatusReason.NO_NETWORK)
+        else -> HostStatusShown(HostShown.OFFLINE, if (state == HostShown.OFFLINE) reason else HostStatusReason.NONE)
+    }
+}
 
 /**
  * One [HostStatusSettler] for each computer, one for the cloud and one for all of them, by [statusKey].

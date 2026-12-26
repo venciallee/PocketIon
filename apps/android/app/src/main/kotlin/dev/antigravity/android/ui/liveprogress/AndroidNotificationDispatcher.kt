@@ -15,6 +15,7 @@ import dev.antigravity.android.core.platform.AndroidLiveQueuePolicy
 import dev.antigravity.android.core.platform.AndroidLiveUpdateBuilder
 import dev.antigravity.android.core.platform.LiveQueueTap
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
+import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.ConversationNotificationEvent
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
@@ -42,7 +43,7 @@ object AndroidNotificationDispatcher {
                     coordinator.notificationEvents.collect { event ->
                         if (coordinator.isVerificationMode) return@collect
                         postStatusAlert(appContext, event)
-                        runCatching { AntigravityAgentsGlanceWidget.updateAllWidgets(appContext) }
+                        AntigravityAgentsGlanceWidget.updateAllWidgets(appContext)
                     }
                 } catch (ce: CancellationException) {
                     throw ce
@@ -149,9 +150,12 @@ object AndroidNotificationDispatcher {
         runCatching { manager.notify(notificationId, notification) }
     }
 
-    private fun prefersChinese(context: Context): Boolean = runCatching {
-        AppGraph.coordinator(context).settingsStore.state.value.appearance.language.isChinese
-    }.getOrNull() ?: Locale.getDefault().language.lowercase(Locale.ROOT).startsWith("zh")
+    private fun prefersChinese(context: Context): Boolean = preferredLanguage(context).isChinese
+
+    /** The app's own language. Before its settings can be read, the phone's. Also for the widget. */
+    internal fun preferredLanguage(context: Context): AppLanguage = runCatching {
+        AppGraph.coordinator(context).settingsStore.state.value.appearance.language
+    }.getOrNull() ?: AppLanguage.fromTag(Locale.getDefault().language)
 
     fun clearAlertNotification(context: Context, cascadeId: String) {
         val trimmed = cascadeId.trim()

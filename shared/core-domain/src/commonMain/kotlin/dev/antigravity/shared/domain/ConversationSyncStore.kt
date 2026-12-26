@@ -241,6 +241,11 @@ public class ConversationSyncStore(
         }
     }
 
+    /** For a conversation that goes to a computer after all, before anything was sent from it. */
+    internal fun forgetCloudId(cascadeId: String) {
+        observedCloudCascadeIds.update { it - cascadeId }
+    }
+
     public fun isKnownCloudCascadeId(cascadeId: String): Boolean {
         if (cascadeId.isBlank()) return false
         val bare = AntigravityCloudDetector.bareCascadeIdentifier(cascadeId)

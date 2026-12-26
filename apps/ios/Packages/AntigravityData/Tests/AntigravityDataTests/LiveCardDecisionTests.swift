@@ -233,6 +233,23 @@ struct LiveCardDecisionTests {
             .lockScreenDetailSubtitle(hostName: "Host", isChinese: true) == chinese)
     }
 
+    @Test("On the small card the word answers the tap, whatever the list says by now")
+    func smallCardSaysAllowed() {
+        for card in [waitingCard(), runningCard()] {
+            let allowed = decision().confirmed(at: now).applied(to: card, isChinese: false, now: now)
+            #expect(allowed.smallCardBadge(isChinese: false, isStale: false) == ("Allowed", true))
+            #expect(allowed.smallCardBadge(isChinese: true, isStale: false) == ("已允许", true))
+        }
+        #expect(waitingCard().smallCardBadge(isChinese: false, isStale: false) == ("Needs you", false))
+        #expect(waitingCard().smallCardBadge(isChinese: false, isStale: true) == ("Offline", false))
+        #expect(runningCard().smallCardBadge(isChinese: false, isStale: false) == ("4/7", false))
+        let sending = decision().applied(to: waitingCard(), isChinese: false, now: now)
+        #expect(sending.smallCardBadge(isChinese: false, isStale: false) == ("Sending", false))
+        var read = runningCard()
+        read.isJustRead = true
+        #expect(read.smallCardBadge(isChinese: false, isStale: false) == ("Read", true))
+    }
+
     @Test("A refresh keeps the confirmed answer for four seconds", arguments: [
         (AntigravityActivityAttributes.UserActionKind.approve, "Allowed"),
         (.deny, "Denied"),
