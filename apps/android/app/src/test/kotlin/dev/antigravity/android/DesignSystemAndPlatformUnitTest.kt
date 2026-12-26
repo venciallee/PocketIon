@@ -456,7 +456,7 @@ class DesignSystemAndPlatformUnitTest {
         )
     }
 
-    /** Android draws the circle of the icon in the notification's colour. */
+    /** Android draws the circle of the icon in the notification's colour, and since 16 the bar in the segments' colours. */
     @Test
     fun theCardHasTheColourOfItsState() {
         val context = ApplicationProvider.getApplicationContext<Context>()
@@ -479,6 +479,14 @@ class DesignSystemAndPlatformUnitTest {
         assertEquals(colors.slotCoral.toArgb(), colorOf(LiveProgressPhase.FAILED))
         assertEquals(colors.slotAmber.toArgb(), colorOf(LiveProgressPhase.WAITING_APPROVAL))
         assertEquals(colors.slotIonBlue.toArgb(), colorOf(LiveProgressPhase.RUNNING))
+
+        fun segmentsOf(phase: LiveProgressPhase) =
+            AndroidLiveUpdateBuilder.buildRenderSpec(running.copy(phase = phase), isChinese = false).segmentColors
+        assertEquals(List(7) { colors.slotEmerald.toArgb() }, segmentsOf(LiveProgressPhase.UNREAD))
+        assertEquals(
+            List(6) { colors.slotIonBlue.toArgb() } + colors.slotCoral.toArgb(),
+            segmentsOf(LiveProgressPhase.FAILED),
+        )
     }
 
     @Test
