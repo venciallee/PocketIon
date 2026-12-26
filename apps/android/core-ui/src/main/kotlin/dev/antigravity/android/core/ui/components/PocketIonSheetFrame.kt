@@ -24,7 +24,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
@@ -71,9 +70,8 @@ internal fun rememberSheetPlace(opensAtHalf: Boolean): SheetPlace {
 }
 
 /**
- * Material's sheet in PocketIon's colours. [PocketIonModalSheet] is what a screen calls; this is what it and the sheets
- * from before it share. The sheet is a window of its own: Back, dialogs and anything else that belongs to it must be
- * composed inside [content].
+ * Material's sheet in PocketIon's colours, for [PocketIonModalSheet], which is what a screen calls. The sheet is a window
+ * of its own: Back, dialogs and anything else that belongs to it must be composed inside [content].
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -83,9 +81,6 @@ internal fun PocketIonSheetFrame(
     showsHandle: Boolean = true,
     /** Off: no swipe and no tap outside closes it. Back still does. */
     closesByTouch: Boolean = true,
-    closesByBack: Boolean = true,
-    containerColor: Color = LocalPocketIonStyle.current.colors.surfaceSheetContainer,
-    scrimColor: Color = LocalPocketIonStyle.current.glass.sheetScrimColor,
     handleTag: String = SheetTags().handle,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -103,14 +98,14 @@ internal fun PocketIonSheetFrame(
         sheetState = place.state,
         sheetGesturesEnabled = closesByTouch,
         shape = RoundedCornerShape(topStart = radius, topEnd = radius),
-        containerColor = containerColor,
+        containerColor = style.colors.surfaceSheetContainer,
         contentColor = style.colors.inkReading,
         tonalElevation = 0.dp,
-        scrimColor = scrimColor,
+        scrimColor = style.glass.sheetScrimColor,
         dragHandle = if (showsHandle) ({ SheetHandle(handleTag) }) else null,
         contentWindowInsets = { WindowInsets(0) },
         properties = ModalBottomSheetProperties(
-            shouldDismissOnBackPress = closesByBack,
+            shouldDismissOnBackPress = true,
             shouldDismissOnClickOutside = closesByTouch,
         ),
     ) {
