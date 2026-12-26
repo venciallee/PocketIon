@@ -40,7 +40,9 @@ extension AntigravityInteractiveUITests {
             let bars = part("showcase-bars-\(identifier)", in: app)
             XCTAssertTrue(bars.waitForExistence(timeout: 5), "\(name): the bars \(identifier)")
             XCTAssertEqual(bars.label, label, name)
-            XCTAssertEqual(bars.descendants(matching: .any).count, 0, "\(name): the bars must be read as one thing")
+            // XCTest lists the shapes too. Only what has a name of its own would be read.
+            let named = bars.descendants(matching: .any).matching(NSPredicate(format: "label != ''"))
+            XCTAssertEqual(named.count, 0, "\(name): the bars must be read as one thing")
             if isNormalText {
                 XCTAssertEqual(bars.frame.height, 5 * row + 2, accuracy: 2, "\(name): five rows of \(row)")
             } else {
@@ -98,7 +100,7 @@ extension AntigravityInteractiveUITests {
         let wayOut = app.buttons["btn-loading-way-out"].firstMatch
 
         let began = Date()
-        tapOnScreen(button)
+        tapOnScreen(button.frame)
         XCTAssertTrue(ring.waitForExistence(timeout: 5))
         XCTAssertFalse(content.exists, "Never the ring and the content")
         XCTAssertTrue(says.waitForExistence(timeout: 8))
@@ -110,11 +112,11 @@ extension AntigravityInteractiveUITests {
         XCTAssertTrue(ring.exists && says.exists, "What came before stays")
         attachScreenshot(named: "Waiting_Way_Out")
 
-        tapOnScreen(wayOut)
+        tapOnScreen(wayOut.frame)
         XCTAssertTrue(waitForNonExistence(wayOut, timeout: 5), "It was used: the wait is counted anew")
         XCTAssertTrue(ring.exists, "The ring stays")
 
-        tapOnScreen(button)
+        tapOnScreen(button.frame)
         XCTAssertTrue(content.waitForExistence(timeout: 5))
         XCTAssertTrue(waitForNonExistence(ring, timeout: 3))
         XCTAssertFalse(says.exists || wayOut.exists)
@@ -171,7 +173,7 @@ extension AntigravityInteractiveUITests {
         server.setAnswer(to: "GetSidecars", "ListAutomations", status: 200, after: 3)
         XCTAssertTrue(waitUntilResting(retry, for: 0.6))
         let place = retry.frame
-        tapOnScreen(retry)
+        tapOnScreen(retry.frame)
         XCTAssertTrue(
             waitUntilCondition(timeout: 3) { retry.exists && (retry.value as? String) == "Loading Retry" },
             "The button must say that it works"
@@ -222,16 +224,32 @@ extension AntigravityInteractiveUITests {
         XCTAssertFalse(part("chat-empty-history-card", in: app).exists, "A failed answer is not an empty one")
         attachScreenshot(named: "Conversation_Failed")
 
-        reads.forEach { server.setAnswer(to: $0, status: 200, after: 2) }
+        // It fails once more, and late. The app also reads by itself: messages would take the card away before the tap.
+        reads.forEach { server.setAnswer(to: $0, status: 500, after: 2) }
         let retry = app.buttons["btn-chat-load-retry"].firstMatch
-        XCTAssertEqual(retry.label, "Retry")
-        XCTAssertTrue(waitUntilResting(retry, for: 0.6))
-        tapOnScreen(retry)
         XCTAssertTrue(
-            waitUntilCondition(timeout: 2) { retry.exists && (retry.value as? String) == "Loading Retry" },
+            waitUntilCondition(timeout: 30) {
+                guard let button = try? retry.snapshot(), button.label == "Retry" else { return false }
+                tapOnScreen(button.frame)
+                return waitUntilCondition(timeout: 1.5) { (try? retry.snapshot())?.value as? String == "Loading Retry" }
+            },
             "The card stays while it is tried again, and its button says so"
         )
-        XCTAssertTrue(waitForNonExistence(card, timeout: 30), "The messages take the place of the card")
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 30) {
+                guard let button = try? retry.snapshot() else { return false }
+                return (button.value as? String ?? "").isEmpty
+            },
+            "The try is over, and the button can be tapped again"
+        )
+
+        reads.forEach { server.setAnswer(to: $0, status: 200) }
+        if let button = try? retry.snapshot() { tapOnScreen(button.frame) }
+        XCTAssertTrue(
+            part("step-user-0", in: app).waitForExistence(timeout: 30),
+            "The messages take the place of the card. \(server.requestLogSnapshot(last: 12))"
+        )
+        XCTAssertFalse(card.exists)
         XCTAssertFalse(part("chat-empty-history-card", in: app).exists)
     }
 
@@ -302,8 +320,7 @@ extension AntigravityInteractiveUITests {
 
     /// Sent to SpringBoard, it lands on the app in front all the same, and at once: XCTest would first wait until the
     /// app it was sent to is still, and a ring never is.
-    private func tapOnScreen(_ element: XCUIElement) {
-        let place = element.frame
+    private func tapOnScreen(_ place: CGRect) {
         XCUIApplication(bundleIdentifier: "com.apple.springboard")
             .coordinate(withNormalizedOffset: .zero)
             .withOffset(CGVector(dx: place.midX, dy: place.midY))
