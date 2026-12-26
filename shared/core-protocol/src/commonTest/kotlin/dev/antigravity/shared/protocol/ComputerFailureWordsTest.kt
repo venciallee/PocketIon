@@ -28,9 +28,9 @@ class ComputerFailureWordsTest {
     fun saysThatTheComputerIsOfflineOrDidntAnswer() {
         assertEquals("MacBook Pro is offline", en(AntigravityRpcError.HttpError(503, "Selected Antigravity Desktop host is offline")))
         assertEquals("MacBook Pro 已离线", zh(AntigravityRpcError.HttpError(400, """[9,"instance not registered"]""")))
-        assertEquals("MacBook Pro didn’t answer", en(AntigravityRpcError.HttpError(504, "deadline exceeded")))
-        assertEquals("Your computer didn’t answer", en(AntigravityRpcError.HttpError(500, ""), computer = "Desktop"))
-        assertEquals("MacBook Pro didn’t answer", en(IllegalStateException("Connection reset by peer")))
+        assertEquals("MacBook Pro didn’t answer.", en(AntigravityRpcError.HttpError(504, "deadline exceeded")))
+        assertEquals("Your computer didn’t answer.", en(AntigravityRpcError.HttpError(500, ""), computer = "Desktop"))
+        assertEquals("MacBook Pro didn’t answer.", en(IllegalStateException("Connection reset by peer")))
         assertEquals("暂时无法连接 MacBook Pro", zh(AntigravityRpcError.InvalidEndpoint("x")))
         assertEquals("暂时无法连接你的电脑", zh(AntigravityRpcError.InvalidEndpoint("x"), computer = null))
     }

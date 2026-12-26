@@ -49,12 +49,15 @@ import androidx.compose.ui.test.printToString
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
+import androidx.test.espresso.Espresso
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.ui.AntigravityAppRoot
 import dev.antigravity.android.ui.chat.ComposerModelAssistChip
 import dev.antigravity.android.ui.chat.ComposerModelPillParts
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
+import dev.antigravity.shared.domain.HostShown
 import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AppAppearanceMode
 import dev.antigravity.shared.model.AppLanguage
@@ -753,9 +756,17 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("artifacts-filter-strip").assertIsDisplayed()
         composeRule.onNodeWithTag("artifacts-filter-changes").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("btn-overview-open-diff-review").assertIsDisplayed()
-        composeRule.onNodeWithTag("btn-close-overview").performClick()
+        composeRule.onNodeWithTag("sheet-list").performTouchInput { swipeUp() }
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sheet-list").performScrollToNode(hasTestTag("btn-overview-open-diff-review"))
+        composeRule.onNodeWithTag("btn-overview-open-diff-review").assertIsDisplayed()
+        // Android's sheets have no close button. From full, Back goes to half first.
+        repeat(2) {
+            if (composeRule.onAllNodesWithTag("sheet-conversation-overview").fetchSemanticsNodes().isNotEmpty()) {
+                Espresso.pressBack()
+                composeRule.waitForIdle()
+            }
+        }
         assertEquals(0, composeRule.onAllNodesWithTag("sheet-conversation-overview").fetchSemanticsNodes().size)
     }
 
@@ -1745,6 +1756,76 @@ class AndroidInteractiveE2eTest {
     }
 
     @Test
+    fun atc24f_tableInAConversationKeepsItsNamesWhileItMovesAndIsCopiedAndExpanded() {
+        val coordinator = AntigravityCoreCoordinator()
+        val cascadeId = "cas-md-table"
+        coordinator.chatStore.setActiveCascade(cascadeId)
+        coordinator.chatStore.injectDebugSteps(
+            listOf(
+                CascadeStep(
+                    cascadeId = cascadeId,
+                    stepIndex = 0,
+                    type = CortexStepType.PLANNER_RESPONSE,
+                    status = CortexStepStatus.DONE,
+                    plannerResponse = PlannerResponsePayload(
+                        response = """
+                            | Tenant | Day | Rate | Burst | p50 | p95 | p99 | Errors |
+                            |---|---|---:|---:|---:|---:|---:|---:|
+                            | acme | Monday | 2,000/s | 400 | 1.2 ms | 2.6 ms | 3.1 ms | 0 |
+                            | | Tuesday | 1,800/s | 400 | 1.1 ms | 2.4 ms | 2.9 ms | 0 |
+                        """.trimIndent(),
+                    ),
+                ),
+            ),
+        )
+
+        composeRule.setContent {
+            AntigravityTheme {
+                dev.antigravity.android.ui.chat.CascadeChatScreen(
+                    coordinator = coordinator,
+                    onBack = {},
+                    onOpenDiffReview = {},
+                    onOpenPlanReview = {},
+                    onOpenAddContext = {},
+                    onOpenModelAndMode = {},
+                    onOpenOverview = {},
+                    onOpenSideQuestion = {},
+                    onOpenSwarmBoard = {},
+                    onOpenVoiceMode = {},
+                    onBiometricPrompt = { _, onSuccess -> onSuccess() },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val name = composeRule.onNodeWithTag("markdown-table-name-0")
+        name.assertIsDisplayed().assertContentDescriptionEquals("Tenant: acme")
+        val left = name.getUnclippedBoundsInRoot().left
+        repeat(5) { composeRule.onNodeWithTag("markdown-table-track").performTouchInput { swipeLeft() } }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("markdown-table-cell-0-6").assertIsDisplayed()
+        name.assertIsDisplayed()
+        assertEquals(left.value, name.getUnclippedBoundsInRoot().left.value, 0.5f)
+
+        composeRule.onNodeWithTag("markdown-table-card").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("markdown-table-copy").performClick()
+        composeRule.waitForIdle()
+        val clipboard = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()
+            .getSystemService(android.content.ClipboardManager::class.java)
+        val copied = clipboard.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
+        assertTrue("the table as it was written: $copied", copied.startsWith("Tenant\tDay\tRate") && copied.contains("\n\tTuesday\t"))
+
+        composeRule.onNodeWithTag("markdown-table-expand").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("markdown-table-full-name-0").assertIsDisplayed()
+        composeRule.onNodeWithTag("markdown-table-close").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("markdown-table-full-screen").assertDoesNotExist()
+        name.assertIsDisplayed()
+    }
+
+    @Test
     fun atc25_cascadeChatRendersStepLoadErrorCardAndRetryButton() {
         val coordinator = AntigravityCoreCoordinator()
         coordinator.chatStore.setActiveCascade("v1/sync-mobile-concept")
@@ -1929,24 +2010,29 @@ class AndroidInteractiveE2eTest {
         }
         composeRule.waitForIdle()
 
-        // Default expanded: Pinned header, chevron, and pinned conversation are visible; collapsed badge hidden
+        // Default expanded: Pinned header with its number, chevron, and pinned conversation are visible
         assertFalse(coordinator.workspaceStore.isPinnedSectionCollapsed())
         composeRule.onNodeWithTag("sidebar-section-pinned").assertIsDisplayed()
         composeRule.onNodeWithTag("btn-toggle-pinned").assertIsDisplayed()
         composeRule.onNodeWithTag("conversation-row-cas-release-checklist").assertIsDisplayed()
-        assertEquals(0, composeRule.onAllNodesWithTag("sidebar-pinned-collapsed-count", useUnmergedTree = true).fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("sidebar-pinned-collapsed-count", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertTextEquals(" · 1")
 
         // Pin an entire project so Pinned holds both a pinned conversation and a pinned project (2 entries)
         coordinator.toggleProjectPinned("ledger-svc")
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("project-pinned-badge-ledger-svc", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("project-header-ledger-svc").assertIsDisplayed()
+        composeRule.onNodeWithTag("sidebar-pinned-collapsed-count", useUnmergedTree = true).assertTextEquals(" · 2")
+        // The title says that it is pinned, so the row has no badge.
+        assertEquals(0, composeRule.onAllNodesWithTag("project-pinned-badge-ledger-svc", useUnmergedTree = true).fetchSemanticsNodes().size)
 
         // Tap chevron toggle -> collapses both pinned conversations and pinned projects, the title says how many ("Pinned · 2")
         composeRule.onNodeWithTag("btn-toggle-pinned").performClick()
         composeRule.waitForIdle()
         assertTrue(coordinator.workspaceStore.isPinnedSectionCollapsed())
         assertEquals(0, composeRule.onAllNodesWithTag("conversation-row-cas-release-checklist").fetchSemanticsNodes().size)
-        assertEquals(0, composeRule.onAllNodesWithTag("project-pinned-badge-ledger-svc", useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("project-header-ledger-svc").fetchSemanticsNodes().size)
         composeRule.onNodeWithTag("sidebar-pinned-collapsed-count", useUnmergedTree = true)
             .assertIsDisplayed()
             .assertTextEquals(" · 2")
@@ -1956,7 +2042,7 @@ class AndroidInteractiveE2eTest {
         composeRule.waitForIdle()
         assertFalse(coordinator.workspaceStore.isPinnedSectionCollapsed())
         composeRule.onNodeWithTag("conversation-row-cas-release-checklist").assertIsDisplayed()
-        composeRule.onNodeWithTag("project-pinned-badge-ledger-svc", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("project-header-ledger-svc").assertIsDisplayed()
 
         // Tapping the Pinned section header directly also collapses & expands cleanly
         composeRule.onNodeWithTag("sidebar-section-pinned").performClick()
@@ -2091,7 +2177,7 @@ class AndroidInteractiveE2eTest {
         assertEquals(0, composeRule.onAllNodesWithTag("project-collapsed-waiting-demo-active", useUnmergedTree = true).fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("project-collapsed-done-demo-active", useUnmergedTree = true).fetchSemanticsNodes().size)
 
-        // Collapse demo-active (5 total: 1 waiting, 2 running, 1 unread done, 1 read done) -> shows all 3 static dot signals.
+        // Collapse demo-active (5 total: 1 waiting, 2 running, 1 unread done, 1 read done) -> shows all 3 still signals.
         composeRule.onNodeWithTag("project-toggle-demo-active").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("project-collapsed-count-demo-active", useUnmergedTree = true)
@@ -2099,15 +2185,15 @@ class AndroidInteractiveE2eTest {
             .assertTextEquals(" · 5")
         composeRule.onNodeWithTag("project-collapsed-waiting-demo-active", useUnmergedTree = true)
             .assertIsDisplayed()
-            .assertContentDescriptionEquals("1 task needs confirmation")
+            .assertContentDescriptionEquals("1 needs you")
             .assert(hasAnyChild(hasText("1")))
         composeRule.onNodeWithTag("project-collapsed-running-demo-active", useUnmergedTree = true)
             .assertIsDisplayed()
-            .assertContentDescriptionEquals("2 running tasks")
+            .assertContentDescriptionEquals("2 running")
             .assert(hasAnyChild(hasText("2")))
         composeRule.onNodeWithTag("project-collapsed-done-demo-active", useUnmergedTree = true)
             .assertIsDisplayed()
-            .assertContentDescriptionEquals("1 newly completed task")
+            .assertContentDescriptionEquals("1 unread")
             .assert(hasAnyChild(hasText("1")))
 
         // Collapse demo-idle (1 read done, 0 active/unread) -> total count shown, no status signals.
@@ -2118,12 +2204,12 @@ class AndroidInteractiveE2eTest {
         assertEquals(0, composeRule.onAllNodesWithTag("project-collapsed-waiting-demo-idle", useUnmergedTree = true).fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("project-collapsed-done-demo-idle", useUnmergedTree = true).fetchSemanticsNodes().size)
 
-        // Collapse Recents (1 running standalone task) -> static running dot signal "1" displayed.
+        // Collapse Recents (1 running standalone task) -> a still ring with "1".
         composeRule.onNodeWithTag("project-toggle-Recents").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("project-collapsed-running-Recents", useUnmergedTree = true)
             .assertIsDisplayed()
-            .assertContentDescriptionEquals("1 running task")
+            .assertContentDescriptionEquals("1 running")
             .assert(hasAnyChild(hasText("1")))
 
         // Pin demo-active and collapse Pinned -> Pinned collapsed header aggregates all 3 status signals.
@@ -2135,7 +2221,7 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("sidebar-pinned-collapsed-waiting", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("sidebar-pinned-collapsed-running", useUnmergedTree = true)
             .assertIsDisplayed()
-            .assertContentDescriptionEquals("2 running tasks")
+            .assertContentDescriptionEquals("2 running")
         composeRule.onNodeWithTag("sidebar-pinned-collapsed-done", useUnmergedTree = true).assertIsDisplayed()
 
         // Expanding Pinned shows the pinned project header again.
@@ -2174,7 +2260,7 @@ class AndroidInteractiveE2eTest {
                         workspaceUri = "file:///Users/dev/code/sample_app_ai",
                         status = CortexStepStatus.DONE,
                         stepCount = 4,
-                        relativeTimeLabel = "1w",
+                        updatedAtEpochMs = System.currentTimeMillis() - 7 * 86_400_000L,
                     ),
                 ),
             ),
@@ -3535,8 +3621,9 @@ class AndroidInteractiveE2eTest {
         }
 
         // Home switcher pill must truthfully show Offline when all paired hosts are offline
-        composeRule.onNodeWithTag("host-switcher-pill").assertIsDisplayed()
-        composeRule.onNodeWithText("All Hosts · Offline", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("host-switcher-pill").assertIsDisplayed().assert(hasStateDescription("Offline"))
+        composeRule.onNodeWithText("All Hosts", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("host-switcher-word", useUnmergedTree = true).assertIsDisplayed()
 
         // Navigate into Settings via Sidebar -> Offline alert banner + the Computers subpage must name the offline computer and offer Reconnect
         composeRule.onNodeWithTag("btn-sidebar").performClick()
@@ -4184,8 +4271,7 @@ class AndroidInteractiveE2eTest {
                 stepCount = 2,
                 currentStepIndex = 2,
                 totalSteps = 2,
-                updatedAtEpochMs = 1_735_000_000_000L,
-                relativeTimeLabel = "now",
+                updatedAtEpochMs = System.currentTimeMillis(),
                 statusSubtitle = "Running",
                 modelLabel = "Gemini 4 Neon",
                 lastMessagePreview = "Running",
@@ -5498,14 +5584,15 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("host-switcher-pill").assertIsDisplayed()
         composeRule.onNodeWithText("Cloud Only", useUnmergedTree = true).assertIsDisplayed()
 
-        // 2. Switching to local Mac scope truthfully shows "Mac Mini · Offline".
+        // 2. Switching to local Mac scope truthfully shows "Mac Mini" with the word "Offline".
         composeRule.runOnIdle {
             coordinator.selectHostScope(
                 dev.antigravity.shared.model.AgentsHostFilterScope.LocalHost(offlineMacUuid, "Mac Mini")
             )
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Mac Mini · Offline", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Mac Mini", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("host-switcher-pill").assert(hasStateDescription("Offline"))
 
         // 3. Settings keeps the selected desktop offline and shows cloud availability separately.
         //    + "Reconnect Local" (NOT scary "Host Offline"), while Your Devices lists Mac Mini as Offline.
@@ -5598,27 +5685,28 @@ class AndroidInteractiveE2eTest {
 
     @Test
     fun atc_settingsScanNewQrOpensScannerDialogAndOpticsHelpers() {
-        // Pure QR validation & zoom formatting helpers
+        // Pure QR validation & zoom helpers
+        val camera = dev.antigravity.shared.model.PairingScan.Source.CAMERA
         assertTrue(
-            dev.antigravity.android.ui.pairing.isRecognizedAntigravityQrPayload(
+            dev.antigravity.shared.model.PairingScan.isAntigravityCode(
                 "https://antigravity.google.com/r/11111111-2222-3333-4444-555555555555",
+                camera,
             ),
         )
         assertTrue(
-            dev.antigravity.android.ui.pairing.isRecognizedAntigravityQrPayload(
+            dev.antigravity.shared.model.PairingScan.isAntigravityCode(
                 "pocketion://pair?endpoint=https%3A%2F%2F192.168.1.42%3A42100&csrf=abc",
+                camera,
             ),
         )
         assertFalse(
-            dev.antigravity.android.ui.pairing.isRecognizedAntigravityQrPayload(
+            dev.antigravity.shared.model.PairingScan.isAntigravityCode(
                 "https://example.com/unrelated",
+                camera,
             ),
         )
-        assertFalse(dev.antigravity.android.ui.pairing.isRecognizedAntigravityQrPayload("   "))
+        assertFalse(dev.antigravity.shared.model.PairingScan.isAntigravityCode("   ", camera))
 
-        assertEquals(2f, dev.antigravity.android.ui.pairing.nextQuickZoomRatio(1.0f, 4.0f), 0.01f)
-        assertEquals(1.6f, dev.antigravity.android.ui.pairing.nextQuickZoomRatio(1.0f, 1.6f), 0.01f)
-        assertEquals(1f, dev.antigravity.android.ui.pairing.nextQuickZoomRatio(2.0f, 4.0f), 0.01f)
         assertEquals(
             1.8f,
             dev.antigravity.android.ui.pairing.computeSuggestedQrZoomRatio(1.8f, 1.0f, 1.0f, 4.0f)!!,
@@ -5630,11 +5718,8 @@ class AndroidInteractiveE2eTest {
             0.01f,
         )
         assertNull(dev.antigravity.android.ui.pairing.computeSuggestedQrZoomRatio(1.05f, 1.0f, 1.0f, 4.0f))
-        assertEquals("1x", dev.antigravity.android.ui.pairing.formatQrZoomLabel(1.0f))
-        assertEquals("1.5x", dev.antigravity.android.ui.pairing.formatQrZoomLabel(1.5f))
-        assertEquals("2x", dev.antigravity.android.ui.pairing.formatQrZoomLabel(2.0f))
 
-        // Settings "Scan New QR" directly opens the in-app QR scanner dialog with viewfinder + Photos + Paste + Manual fallback
+        // Settings "Scan New QR" opens the scanner. There is no camera here: the rows come first, then the link and Photos.
         val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
         composeRule.setContent {
             AntigravityAppRoot(
@@ -5645,7 +5730,8 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("row-settings-hosts").performClick()
         composeRule.onNodeWithTag("btn-scan-new-qr").performScrollTo().assertIsDisplayed().performClick()
         composeRule.onNodeWithTag("dialog-remote-control-link").assertIsDisplayed()
-        composeRule.onNodeWithTag("qr-camera-viewfinder").assertIsDisplayed()
+        composeRule.onNodeWithTag("qr-camera-viewfinder").assertDoesNotExist()
+        composeRule.onNodeWithTag("qr-step-1").assertIsDisplayed()
         composeRule.onNodeWithTag("btn-qr-pick-photo").assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithTag("btn-paste-remote-link").fetchSemanticsNodes().size)
         composeRule.onNodeWithTag("input-remote-control-link").assertIsDisplayed()
@@ -6258,7 +6344,7 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("option-group-by-host").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         assertEquals(DisplayGroupBy.HOST, coordinator.workspaceStore.state.value.displayOptions.groupBy)
-        composeRule.onNodeWithTag("display-options-scrim").performTouchInput { click(Offset(width / 2f, 24f)) }
+        composeRule.onNodeWithContentDescription("Close sheet").performTouchInput { click(Offset(width / 2f, 24f)) }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("sidebar-drawer").assertIsDisplayed()
 
@@ -6293,7 +6379,7 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("option-group-by-none").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         assertEquals(DisplayGroupBy.NONE, coordinator.workspaceStore.state.value.displayOptions.groupBy)
-        composeRule.onNodeWithTag("display-options-scrim").performTouchInput { click(Offset(width / 2f, 24f)) }
+        composeRule.onNodeWithContentDescription("Close sheet").performTouchInput { click(Offset(width / 2f, 24f)) }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("sidebar-drawer").assertIsDisplayed()
 
@@ -6409,7 +6495,7 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("option-group-by").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         assertEquals(DisplayGroupBy.HOST, coordinator.workspaceStore.state.value.displayOptions.groupBy)
-        composeRule.onNodeWithTag("display-options-scrim").performTouchInput { click(Offset(width / 2f, 24f)) }
+        composeRule.onNodeWithContentDescription("Close sheet").performTouchInput { click(Offset(width / 2f, 24f)) }
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("sidebar-projects-section-host-$hostAId").assertIsDisplayed()
@@ -6936,6 +7022,8 @@ class AndroidInteractiveE2eTest {
             preserveCloudOnline = false,
         )
         coordinator.isVerificationMode = false
+        // The computer was shown as offline before, so the ring stands for another try and not for the first one.
+        composeRule.waitUntil(5_000L) { coordinator.hostStatuses.value["all"]?.state == HostShown.OFFLINE }
 
         val connectThread = Thread {
             kotlinx.coroutines.runBlocking {
@@ -6974,7 +7062,7 @@ class AndroidInteractiveE2eTest {
             // Single inline spinner inside the top host switcher pill, zero duplicate 'Connecting to ...' banner
             composeRule.onNodeWithTag("host-switcher-pill")
                 .assertIsDisplayed()
-                .assert(hasStateDescription("Connecting"))
+                .assert(hasStateDescription("Reconnecting"))
             assertEquals(
                 1,
                 composeRule.onAllNodesWithTag("host-switcher-loading-indicator", useUnmergedTree = true)
@@ -6994,19 +7082,18 @@ class AndroidInteractiveE2eTest {
                 statusText = "Connected · MacBook Pro · 24ms",
                 isCloudOnline = false,
             )
-            composeRule.waitForIdle()
-            composeRule.onNodeWithTag("host-switcher-pill").assert(hasStateDescription("Syncing"))
+            fun waitForPill(state: String) = composeRule.waitUntil(5_000L) {
+                composeRule.onAllNodes(hasTestTag("host-switcher-pill") and hasStateDescription(state)).fetchSemanticsNodes().isNotEmpty()
+            }
+            waitForPill("Syncing")
             coordinator.hostSyncHealthTracker.recordSummaryVerified(macHost.instanceId)
-            composeRule.waitForIdle()
+            waitForPill("Online")
 
-            composeRule.onNodeWithTag("host-switcher-pill")
-                .assertIsDisplayed()
-                .assert(hasStateDescription("Online"))
-            assertEquals(
-                0,
+            composeRule.onNodeWithTag("host-switcher-pill").assertIsDisplayed()
+            composeRule.waitUntil(5_000L) {
                 composeRule.onAllNodesWithTag("host-switcher-loading-indicator", useUnmergedTree = true)
-                    .fetchSemanticsNodes().size,
-            )
+                    .fetchSemanticsNodes().isEmpty()
+            }
         } finally {
             releaseServer.countDown()
             coordinator.connectionStore.cancelPendingConnectionAttempt()
@@ -7093,12 +7180,15 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("project-menu-pin-ledger-svc").assertIsDisplayed()
         composeRule.onNodeWithTag("project-menu-copy-name-ledger-svc").assertIsDisplayed()
 
-        // Tap Pin project -> moves entire project into Pinned section with pin badge & zero duplication
+        // Tap Pin project -> moves entire project into Pinned section, without a badge & zero duplication
         composeRule.onNodeWithTag("project-menu-pin-ledger-svc").performClick()
         composeRule.waitForIdle()
         assertTrue(coordinator.isProjectPinned("ledger-svc"))
-        composeRule.onNodeWithTag("sidebar-section-pinned").assertIsDisplayed()
-        composeRule.onNodeWithTag("project-pinned-badge-ledger-svc", useUnmergedTree = true).assertIsDisplayed()
+        val pinnedTitle = composeRule.onNodeWithTag("sidebar-section-pinned").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val pinnedProject = composeRule.onNodeWithTag("project-header-ledger-svc").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val projectsTitle = composeRule.onNodeWithTag("sidebar-section-projects").getUnclippedBoundsInRoot()
+        assertTrue("The project sits in Pinned", pinnedTitle.bottom <= pinnedProject.top && pinnedProject.bottom <= projectsTitle.top)
+        assertEquals(0, composeRule.onAllNodesWithTag("project-pinned-badge-ledger-svc", useUnmergedTree = true).fetchSemanticsNodes().size)
         assertEquals(
             "Pinned project must appear once (in Pinned) and never duplicate in Projects",
             1,
@@ -8147,7 +8237,12 @@ class AndroidInteractiveE2eTest {
             composeRule.onNodeWithTag("composer-slash-item-go-testing").assertIsDisplayed()
             composeRule.onNodeWithTag("home-composer-input").performTextReplacement("/hidden")
             composeRule.waitForIdle()
-            composeRule.onNodeWithTag("composer-slash-popup").assertDoesNotExist()
+            composeRule.onNodeWithTag("composer-slash-item-hidden-skill").assertDoesNotExist()
+            // Typing `/` starts the list request; until it ends, a query without a match shows one loading line.
+            composeRule.waitUntil(timeoutMillis = 8_000L) {
+                composeRule.onAllNodesWithTag("composer-slash-popup").fetchSemanticsNodes().isEmpty()
+            }
+            composeRule.onNodeWithTag("composer-slash-item-hidden-skill").assertDoesNotExist()
 
             // 2. Email address must NOT trigger `@` popup
             composeRule.onNodeWithTag("home-composer-input").performTextReplacement("contact dev@example.com")
@@ -12449,7 +12544,7 @@ class AndroidInteractiveE2eTest {
             composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag("row-worked-for-show-more-$cid-group-1"))
             composeRule.onNodeWithText("earlier steps", substring = true, useUnmergedTree = true).assertIsDisplayed()
 
-            // 3. Settling into DONE folds into "Worked for 11m 29s · <top 2 counts>" without legacy "19 steps · 3 files"
+            // 3. Settling into DONE folds into "Worked for 11m · <top 2 counts>" without legacy "19 steps · 3 files"
             val doneSteps = runningSteps.map { it.copy(status = CortexStepStatus.DONE) }
             composeRule.runOnIdle {
                 coordinator.conversationSyncStore.reconcileLiveRunStatus(
@@ -12461,7 +12556,7 @@ class AndroidInteractiveE2eTest {
             }
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("chat-top-status-strip").assertDoesNotExist()
-            composeRule.onNodeWithText("Worked for 11m 29s", substring = true, useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("Worked for 11m", substring = true, useUnmergedTree = true).assertIsDisplayed()
             composeRule.onNodeWithText("19 steps · 3 files", useUnmergedTree = true).assertDoesNotExist()
 
             // 5. Stopped turn renders "Stopped after …"
@@ -12498,7 +12593,7 @@ class AndroidInteractiveE2eTest {
                 )
             }
             composeRule.waitForIdle()
-            composeRule.onNodeWithText("Stopped after 2m 10s", substring = true, useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("Stopped after 2m", substring = true, useUnmergedTree = true).assertIsDisplayed()
 
             // 6. Failed turn renders "Failed after …" AND preserves the error card + Retry
             val failedSteps = listOf(
@@ -12545,7 +12640,7 @@ class AndroidInteractiveE2eTest {
                 )
             }
             composeRule.waitForIdle()
-            composeRule.onNodeWithText("Failed after 2m 10s", substring = true, useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("Failed after 2m", substring = true, useUnmergedTree = true).assertIsDisplayed()
             composeRule.onNodeWithText("Gateway returned 504", substring = true, useUnmergedTree = true).assertIsDisplayed()
         } finally {
             kotlinx.coroutines.runBlocking { coordinator.close() }
@@ -13336,6 +13431,9 @@ class AndroidInteractiveE2eTest {
                     preserveCloudOnline = false,
                 )
             }
+            composeRule.waitUntil(5_000L) {
+                composeRule.onAllNodesWithTag("host-switcher-word", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+            }
             composeRule.waitForIdle()
 
             val offlinePillBounds = composeRule.onNodeWithTag("host-switcher-pill")
@@ -13505,6 +13603,19 @@ class AndroidInteractiveE2eTest {
 
             composeRule.onNodeWithTag("home-running-item-cascade-home-pull-1").assertIsDisplayed()
             composeRule.onNodeWithText("Home pull synced task", substring = true, useUnmergedTree = true).assertIsDisplayed()
+
+            // 3. After 10 s of failed checks the computer is Delayed, and only then the menu offers Retry.
+            fun waitForPill(state: String) = composeRule.waitUntil(20_000L) {
+                composeRule.onAllNodes(hasTestTag("host-switcher-pill") and hasStateDescription(state)).fetchSemanticsNodes().isNotEmpty()
+            }
+            val hostId = checkNotNull(coordinator.connectionState.value.activeHost).instanceId
+            repeat(2) { coordinator.hostSyncHealthTracker.recordSyncFailure(hostId, reason = "test") }
+            waitForPill("Delayed")
+            composeRule.onNodeWithTag("host-switcher-pill").performClick()
+            val callsBeforeRetry = trajectoryCalls.get()
+            composeRule.onNodeWithTag("host-option-retry").assertIsDisplayed().performClick()
+            composeRule.waitUntil(10_000L) { trajectoryCalls.get() > callsBeforeRetry }
+            waitForPill("Online")
         } finally {
             serverRunning.set(false)
             runCatching { server.close() }

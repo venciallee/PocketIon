@@ -27,7 +27,7 @@ class ComputerWordsTest {
         assertEquals("MacBook Pro 已离线", ComputerWords.isOffline("MacBook Pro", zh))
         assertEquals("Your computer is offline", ComputerWords.isOffline("Desktop", en))
         assertEquals("你的电脑已离线", ComputerWords.isOffline(null, zh))
-        assertEquals("云端没有响应", ComputerWords.didntAnswer("Cloud", zh))
+        assertEquals("云端没有回应。", ComputerWords.didntAnswer("Cloud", zh))
         assertEquals("书房的电脑拒绝了访问", ComputerWords.refusedAccess("书房的电脑", zh))
         assertEquals("Your computer refused access", ComputerWords.refusedAccess(null, en))
     }

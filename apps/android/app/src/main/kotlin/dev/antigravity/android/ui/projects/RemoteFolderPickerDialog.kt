@@ -46,8 +46,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
 import dev.antigravity.android.core.ui.components.PocketIonConfirmDialog
@@ -311,461 +309,449 @@ fun RemoteFolderPickerDialog(
         currentPath.ifEmpty { "/" }
     }
 
-    Dialog(
-        onDismissRequest = {
-            when {
-                pendingMissingPathToCreate != null -> pendingMissingPathToCreate = null
-                showCreateFolderDialog -> showCreateFolderDialog = false
-                else -> onDismiss()
+    PocketIonModalSheet(
+        title = tr("Choose folder", "选择目录"),
+        onDismiss = onDismiss,
+        showCloseButton = true,
+        closeTestTag = "btn-cancel-folder-picker",
+        sheetModifier = Modifier
+            .fillMaxHeight(0.88f)
+            .testTag("remote-folder-picker-dialog"),
+        contentPadding = PaddingValues(
+            start = spacing.s16,
+            end = spacing.s16,
+            bottom = spacing.s20,
+        ),
+        headerTrailingContent = {
+            PocketIonTopBarIconButton(
+                icon = LineGlyphs.Edit,
+                contentDescription = tr("Enter path manually", "手动输入路径"),
+                onClick = {
+                    if (!isEditingPathManually) {
+                        manualPathInput = currentPath
+                        isEditingPathManually = true
+                    } else if (!isReadDirUnsupported) {
+                        isEditingPathManually = false
+                    }
+                },
+                tint = if (isEditingPathManually) colors.slotIonBlue else colors.inkSecondary,
+                iconSize = style.iconSizes.toolbar,
+                modifier = Modifier.testTag("btn-manual-path-toggle"),
+            )
+            PocketIonTopBarIconButton(
+                icon = Icons.Rounded.CreateNewFolder,
+                contentDescription = tr("New folder", "新建文件夹"),
+                onClick = {
+                    newFolderNameInput = ""
+                    inlineError = null
+                    showCreateFolderDialog = true
+                },
+                enabled = currentPath.isNotEmpty() && !isReadDirUnsupported && !isCreatingFolder,
+                tint = if (currentPath.isNotEmpty() && !isReadDirUnsupported && !isCreatingFolder) {
+                    colors.inkReading
+                } else {
+                    colors.inkMuted
+                },
+                iconSize = style.iconSizes.toolbar,
+                modifier = Modifier.testTag("btn-new-folder"),
+            )
+        },
+        footer = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(spacing.s10),
+            ) {
+                Text(
+                    text = "$resolvedHostLabel · $footerPathDisplay",
+                    style = style.typography.mono12,
+                    color = colors.inkSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = spacing.s4),
+                )
+                PocketIonPrimaryButton(
+                    text = tr("Use this folder", "使用此文件夹"),
+                    onClick = {
+                        if (isEditingPathManually && manualTrimmed.isNotEmpty() && manualTrimmed != currentPath) {
+                            scope.launch { navigateOrValidateManualPath(selectOnValid = true) }
+                        } else if (currentPath.isNotEmpty()) {
+                            onSelectFolder(currentPath)
+                        }
+                    },
+                    size = PocketIonButtonSize.MEDIUM_56,
+                    enabled = confirmEnabled,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("btn-confirm-select-folder"),
+                )
             }
         },
-        properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            PocketIonModalSheet(
-                title = tr("Choose folder", "选择目录"),
-                onDismiss = onDismiss,
-                showCloseButton = true,
-                closeTestTag = "btn-cancel-folder-picker",
-                sheetModifier = Modifier
-                    .fillMaxHeight(0.88f)
-                    .testTag("remote-folder-picker-dialog"),
-                contentPadding = PaddingValues(
-                    start = spacing.s16,
-                    end = spacing.s16,
-                    bottom = spacing.s20,
-                ),
-                headerTrailingContent = {
-                    PocketIonTopBarIconButton(
-                        icon = LineGlyphs.Edit,
-                        contentDescription = tr("Enter path manually", "手动输入路径"),
-                        onClick = {
-                            if (!isEditingPathManually) {
-                                manualPathInput = currentPath
-                                isEditingPathManually = true
-                            } else if (!isReadDirUnsupported) {
-                                isEditingPathManually = false
-                            }
-                        },
-                        tint = if (isEditingPathManually) colors.slotIonBlue else colors.inkSecondary,
-                        iconSize = style.iconSizes.toolbar,
-                        modifier = Modifier.testTag("btn-manual-path-toggle"),
-                    )
-                    PocketIonTopBarIconButton(
-                        icon = Icons.Rounded.CreateNewFolder,
-                        contentDescription = tr("New folder", "新建文件夹"),
-                        onClick = {
-                            newFolderNameInput = ""
-                            inlineError = null
-                            showCreateFolderDialog = true
-                        },
-                        enabled = currentPath.isNotEmpty() && !isReadDirUnsupported && !isCreatingFolder,
-                        tint = if (currentPath.isNotEmpty() && !isReadDirUnsupported && !isCreatingFolder) {
-                            colors.inkReading
-                        } else {
-                            colors.inkMuted
-                        },
-                        iconSize = style.iconSizes.toolbar,
-                        modifier = Modifier.testTag("btn-new-folder"),
-                    )
-                },
-                footer = {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(spacing.s10),
-                    ) {
-                        Text(
-                            text = "$resolvedHostLabel · $footerPathDisplay",
-                            style = style.typography.mono12,
-                            color = colors.inkSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = spacing.s4),
-                        )
-                        PocketIonPrimaryButton(
-                            text = tr("Use this folder", "使用此文件夹"),
-                            onClick = {
-                                if (isEditingPathManually && manualTrimmed.isNotEmpty() && manualTrimmed != currentPath) {
-                                    scope.launch { navigateOrValidateManualPath(selectOnValid = true) }
-                                } else if (currentPath.isNotEmpty()) {
-                                    onSelectFolder(currentPath)
-                                }
-                            },
-                            size = PocketIonButtonSize.MEDIUM_56,
-                            enabled = confirmEnabled,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("btn-confirm-select-folder"),
-                        )
-                    }
-                },
-            ) {
-                // 1. Breadcrumb chip bar or Manual path input
-                Column(
+        // 1. Breadcrumb chip bar or Manual path input
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(spacing.s8),
+        ) {
+            if (isEditingPathManually) {
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(spacing.s8),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(spacing.s8),
                 ) {
-                    if (isEditingPathManually) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(spacing.s8),
-                        ) {
-                            OutlinedTextField(
-                                value = manualPathInput,
-                                onValueChange = { manualPathInput = it },
-                                placeholder = {
-                                    Text(
-                                        text = tr("/path/to/folder", "输入目录绝对路径"),
-                                        style = style.typography.mono14,
-                                        color = colors.inkMuted,
-                                    )
-                                },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                                keyboardActions = KeyboardActions(
-                                    onGo = { scope.launch { navigateOrValidateManualPath(selectOnValid = false) } },
-                                ),
-                                shape = RoundedCornerShape(radii.md12),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("input-folder-picker-manual-path"),
-                                textStyle = style.typography.mono14.copy(color = colors.inkReading),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = colors.slotIonBlue,
-                                    unfocusedBorderColor = colors.cardBorder,
-                                    focusedContainerColor = colors.surfaceSheetContainer,
-                                    unfocusedContainerColor = colors.surfaceSheetContainer,
-                                    cursorColor = colors.slotIonBlue,
-                                ),
+                    OutlinedTextField(
+                        value = manualPathInput,
+                        onValueChange = { manualPathInput = it },
+                        placeholder = {
+                            Text(
+                                text = tr("/path/to/folder", "输入目录绝对路径"),
+                                style = style.typography.mono14,
+                                color = colors.inkMuted,
                             )
-                            PocketIonTextActionButton(
-                                text = tr("Go", "前往"),
-                                onClick = { scope.launch { navigateOrValidateManualPath(selectOnValid = false) } },
-                                enabled = manualPathInput.trim().isNotEmpty() && !isResolvingManualPath,
-                                tint = colors.slotIonBlueText,
-                                modifier = Modifier.testTag("btn-folder-picker-go"),
-                            )
-                            if (!isReadDirUnsupported) {
-                                PocketIonTopBarIconButton(
-                                    icon = Icons.Rounded.Close,
-                                    contentDescription = tr("Cancel manual path", "关闭手动输入"),
-                                    onClick = { isEditingPathManually = false },
-                                    tint = colors.inkSecondary,
-                                    iconSize = style.iconSizes.row,
-                                )
-                            }
-                        }
-                    } else if (breadcrumbs.isNotEmpty()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(breadcrumbScrollState),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(spacing.s6),
-                        ) {
-                            breadcrumbs.forEachIndexed { idx, crumb ->
-                                if (idx > 0) {
-                                    Icon(
-                                        imageVector = LineGlyphs.ChevronRight,
-                                        contentDescription = null,
-                                        tint = colors.inkMuted,
-                                        modifier = Modifier.size(style.iconSizes.badge),
-                                    )
-                                }
-                                val isLast = idx == breadcrumbs.lastIndex
-                                Surface(
-                                    shape = RoundedCornerShape(radii.chip),
-                                    color = if (isLast) colors.monochromeCtaBackground else colors.surfaceWell,
-                                    modifier = Modifier
-                                        .defaultMinSize(minHeight = style.metrics.attachmentChipHeight)
-                                        .clip(RoundedCornerShape(radii.chip))
-                                        .clickable(enabled = !isLast) {
-                                            scope.launch { loadDirectory(crumb.path) }
-                                        }
-                                        .testTag("breadcrumb-$idx"),
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .height(style.metrics.attachmentChipHeight)
-                                            .padding(horizontal = spacing.s10),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Text(
-                                            text = crumb.label,
-                                            style = style.typography.mono12.copy(
-                                                fontWeight = if (isLast) FontWeight.SemiBold else FontWeight.Medium,
-                                            ),
-                                            color = if (isLast) colors.monochromeCtaForeground else colors.inkReading,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    inlineError?.let { err ->
-                        Text(
-                            text = err,
-                            style = style.typography.bodySmall,
-                            color = colors.slotCoralText,
-                            modifier = Modifier
-                                .padding(horizontal = spacing.s4)
-                                .testTag("folder-picker-inline-error"),
+                        },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                        keyboardActions = KeyboardActions(
+                            onGo = { scope.launch { navigateOrValidateManualPath(selectOnValid = false) } },
+                        ),
+                        shape = RoundedCornerShape(radii.md12),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("input-folder-picker-manual-path"),
+                        textStyle = style.typography.mono14.copy(color = colors.inkReading),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = colors.slotIonBlue,
+                            unfocusedBorderColor = colors.cardBorder,
+                            focusedContainerColor = colors.surfaceSheetContainer,
+                            unfocusedContainerColor = colors.surfaceSheetContainer,
+                            cursorColor = colors.slotIonBlue,
+                        ),
+                    )
+                    PocketIonTextActionButton(
+                        text = tr("Go", "前往"),
+                        onClick = { scope.launch { navigateOrValidateManualPath(selectOnValid = false) } },
+                        enabled = manualPathInput.trim().isNotEmpty() && !isResolvingManualPath,
+                        tint = colors.slotIonBlueText,
+                        modifier = Modifier.testTag("btn-folder-picker-go"),
+                    )
+                    if (!isReadDirUnsupported) {
+                        PocketIonTopBarIconButton(
+                            icon = Icons.Rounded.Close,
+                            contentDescription = tr("Cancel manual path", "关闭手动输入"),
+                            onClick = { isEditingPathManually = false },
+                            tint = colors.inkSecondary,
+                            iconSize = style.iconSizes.row,
                         )
                     }
                 }
-
-                // 2. Directory listing (M3 segmented cards, 56dp 1-line rows, zero fabricated counts)
-                Box(
+            } else if (breadcrumbs.isNotEmpty()) {
+                Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
+                        .fillMaxWidth()
+                        .horizontalScroll(breadcrumbScrollState),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(spacing.s6),
                 ) {
-                    when {
-                        isLoading -> {
-                            PocketIonBrandRingSpinner(
-                                size = style.metrics.progressRingHeroSize,
-                                modifier = Modifier
-                                    .align(Alignment.Center)
-                                    .semantics { contentDescription = lang.t("Loading folders", "正在读取目录") },
+                    breadcrumbs.forEachIndexed { idx, crumb ->
+                        if (idx > 0) {
+                            Icon(
+                                imageVector = LineGlyphs.ChevronRight,
+                                contentDescription = null,
+                                tint = colors.inkMuted,
+                                modifier = Modifier.size(style.iconSizes.badge),
                             )
                         }
-
-                        errorMessage != null -> {
-                            Column(
+                        val isLast = idx == breadcrumbs.lastIndex
+                        Surface(
+                            shape = RoundedCornerShape(radii.chip),
+                            color = if (isLast) colors.monochromeCtaBackground else colors.surfaceWell,
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = style.metrics.attachmentChipHeight)
+                                .clip(RoundedCornerShape(radii.chip))
+                                .clickable(enabled = !isLast) {
+                                    scope.launch { loadDirectory(crumb.path) }
+                                }
+                                .testTag("breadcrumb-$idx"),
+                        ) {
+                            Box(
                                 modifier = Modifier
-                                    .align(Alignment.Center)
-                                    .fillMaxWidth()
-                                    .testTag("folder-picker-error-state"),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(spacing.s12),
+                                    .height(style.metrics.attachmentChipHeight)
+                                    .padding(horizontal = spacing.s10),
+                                contentAlignment = Alignment.Center,
                             ) {
-                                PocketIonStateCard(
-                                    title = tr("Couldn’t load folder", "无法读取目录"),
-                                    subtitle = errorMessage.orEmpty(),
-                                    icon = Icons.Rounded.ErrorOutline,
-                                    iconSlot = if (isReadDirUnsupported) {
-                                        PocketIonAccentSlot.NEUTRAL
-                                    } else {
-                                        PocketIonAccentSlot.CORAL
+                                Text(
+                                    text = crumb.label,
+                                    style = style.typography.mono12.copy(
+                                        fontWeight = if (isLast) FontWeight.SemiBold else FontWeight.Medium,
+                                    ),
+                                    color = if (isLast) colors.monochromeCtaForeground else colors.inkReading,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            inlineError?.let { err ->
+                Text(
+                    text = err,
+                    style = style.typography.bodySmall,
+                    color = colors.slotCoralText,
+                    modifier = Modifier
+                        .padding(horizontal = spacing.s4)
+                        .testTag("folder-picker-inline-error"),
+                )
+            }
+        }
+
+        // 2. Directory listing (M3 segmented cards, 56dp 1-line rows, zero fabricated counts)
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+        ) {
+            when {
+                isLoading -> {
+                    PocketIonBrandRingSpinner(
+                        size = style.metrics.progressRingHeroSize,
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .semantics { contentDescription = lang.t("Loading folders", "正在读取目录") },
+                    )
+                }
+
+                errorMessage != null -> {
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .fillMaxWidth()
+                            .testTag("folder-picker-error-state"),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(spacing.s12),
+                    ) {
+                        PocketIonStateCard(
+                            title = tr("Couldn’t load folder", "无法读取目录"),
+                            subtitle = errorMessage.orEmpty(),
+                            icon = Icons.Rounded.ErrorOutline,
+                            iconSlot = if (isReadDirUnsupported) {
+                                PocketIonAccentSlot.NEUTRAL
+                            } else {
+                                PocketIonAccentSlot.CORAL
+                            },
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(spacing.s10)) {
+                            if (!isReadDirUnsupported) {
+                                PocketIonPrimaryButton(
+                                    text = UeWords.retry(lang),
+                                    onClick = { scope.launch { loadDirectory(currentPath.ifEmpty { "/" }) } },
+                                    size = PocketIonButtonSize.SMALL_40,
+                                    modifier = Modifier.testTag("btn-retry-folder-picker"),
+                                )
+                            }
+                            if (!isEditingPathManually) {
+                                PocketIonSecondaryButton(
+                                    text = tr("Enter path manually", "手动输入路径"),
+                                    onClick = {
+                                        manualPathInput = currentPath
+                                        isEditingPathManually = true
+                                    },
+                                    size = PocketIonButtonSize.SMALL_40,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                else -> {
+                    val totalRows = (if (parentPath != null) 1 else 0) + visibleEntries.size
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(spacing.androidSegmentedRowGap),
+                    ) {
+                        if (parentPath != null) {
+                            item(key = "parent-folder") {
+                                val position = PocketIonSegmentedPosition.forIndex(
+                                    index = 0,
+                                    count = totalRows.coerceAtLeast(1),
+                                )
+                                PocketIonListRow(
+                                    title = "..",
+                                    subtitle = tr("Parent folder", "上一级目录"),
+                                    rhythm = PocketIonRowRhythm.ANDROID_M3,
+                                    segmentPosition = position,
+                                    containerColor = colors.surfacePopover,
+                                    onClick = { scope.launch { loadDirectory(parentPath) } },
+                                    modifier = Modifier.testTag("row-parent-folder"),
+                                    leadingContent = {
+                                        PocketIonLeadingIconBox(
+                                            icon = Icons.Rounded.ArrowUpward,
+                                            slot = PocketIonAccentSlot.NEUTRAL,
+                                            iconTint = colors.inkSecondary,
+                                        )
                                     },
                                 )
-                                Row(horizontalArrangement = Arrangement.spacedBy(spacing.s10)) {
-                                    if (!isReadDirUnsupported) {
-                                        PocketIonPrimaryButton(
-                                            text = UeWords.retry(lang),
-                                            onClick = { scope.launch { loadDirectory(currentPath.ifEmpty { "/" }) } },
-                                            size = PocketIonButtonSize.SMALL_40,
-                                            modifier = Modifier.testTag("btn-retry-folder-picker"),
-                                        )
-                                    }
-                                    if (!isEditingPathManually) {
-                                        PocketIonSecondaryButton(
-                                            text = tr("Enter path manually", "手动输入路径"),
-                                            onClick = {
-                                                manualPathInput = currentPath
-                                                isEditingPathManually = true
-                                            },
-                                            size = PocketIonButtonSize.SMALL_40,
-                                        )
-                                    }
-                                }
                             }
                         }
 
-                        else -> {
-                            val totalRows = (if (parentPath != null) 1 else 0) + visibleEntries.size
-                            LazyColumn(
-                                modifier = Modifier.fillMaxSize(),
-                                verticalArrangement = Arrangement.spacedBy(spacing.androidSegmentedRowGap),
-                            ) {
-                                if (parentPath != null) {
-                                    item(key = "parent-folder") {
-                                        val position = PocketIonSegmentedPosition.forIndex(
-                                            index = 0,
-                                            count = totalRows.coerceAtLeast(1),
+                        if (visibleEntries.isEmpty()) {
+                            item(key = "empty-folder") {
+                                PocketIonStateCard(
+                                    title = tr("No subfolders in this directory", "此目录下没有子文件夹"),
+                                    subtitle = if (hiddenCount > 0 && !showHiddenFolders) {
+                                        tr(
+                                            "$hiddenCount hidden folder(s) available.",
+                                            "包含 $hiddenCount 个隐藏目录。",
                                         )
-                                        PocketIonListRow(
-                                            title = "..",
-                                            subtitle = tr("Parent folder", "上一级目录"),
-                                            rhythm = PocketIonRowRhythm.ANDROID_M3,
-                                            segmentPosition = position,
-                                            containerColor = colors.surfacePopover,
-                                            onClick = { scope.launch { loadDirectory(parentPath) } },
-                                            modifier = Modifier.testTag("row-parent-folder"),
-                                            leadingContent = {
-                                                PocketIonLeadingIconBox(
-                                                    icon = Icons.Rounded.ArrowUpward,
-                                                    slot = PocketIonAccentSlot.NEUTRAL,
-                                                    iconTint = colors.inkSecondary,
-                                                )
-                                            },
-                                        )
-                                    }
-                                }
-
-                                if (visibleEntries.isEmpty()) {
-                                    item(key = "empty-folder") {
-                                        PocketIonStateCard(
-                                            title = tr("No subfolders in this directory", "此目录下没有子文件夹"),
-                                            subtitle = if (hiddenCount > 0 && !showHiddenFolders) {
-                                                tr(
-                                                    "$hiddenCount hidden folder(s) available.",
-                                                    "包含 $hiddenCount 个隐藏目录。",
-                                                )
-                                            } else {
-                                                null
-                                            },
+                                    } else {
+                                        null
+                                    },
+                                    icon = SolidGlyphs.Folder,
+                                    iconSlot = PocketIonAccentSlot.NEUTRAL,
+                                    actionText = if (hiddenCount > 0 && !showHiddenFolders) {
+                                        tr("Show hidden folders", "显示隐藏目录")
+                                    } else {
+                                        null
+                                    },
+                                    onActionClick = if (hiddenCount > 0 && !showHiddenFolders) {
+                                        { showHiddenFolders = true }
+                                    } else {
+                                        null
+                                    },
+                                    modifier = Modifier
+                                        .padding(top = spacing.s12)
+                                        .testTag("folder-picker-empty-state"),
+                                )
+                            }
+                        } else {
+                            val rowOffset = if (parentPath != null) 1 else 0
+                            itemsIndexed(
+                                items = visibleEntries,
+                                key = { _, item -> item.path },
+                            ) { index, entry ->
+                                val position = PocketIonSegmentedPosition.forIndex(
+                                    index = index + rowOffset,
+                                    count = totalRows,
+                                )
+                                PocketIonListRow(
+                                    title = entry.name,
+                                    rhythm = PocketIonRowRhythm.ANDROID_M3,
+                                    segmentPosition = position,
+                                    containerColor = colors.surfacePopover,
+                                    showChevron = true,
+                                    onClick = { scope.launch { loadDirectory(entry.path) } },
+                                    modifier = Modifier.testTag("folder-row-${entry.name}"),
+                                    leadingContent = {
+                                        PocketIonLeadingIconBox(
                                             icon = SolidGlyphs.Folder,
-                                            iconSlot = PocketIonAccentSlot.NEUTRAL,
-                                            actionText = if (hiddenCount > 0 && !showHiddenFolders) {
-                                                tr("Show hidden folders", "显示隐藏目录")
+                                            slot = PocketIonAccentSlot.NEUTRAL,
+                                            iconTint = if (entry.isHidden) {
+                                                colors.inkMuted
                                             } else {
-                                                null
-                                            },
-                                            onActionClick = if (hiddenCount > 0 && !showHiddenFolders) {
-                                                { showHiddenFolders = true }
-                                            } else {
-                                                null
-                                            },
-                                            modifier = Modifier
-                                                .padding(top = spacing.s12)
-                                                .testTag("folder-picker-empty-state"),
-                                        )
-                                    }
-                                } else {
-                                    val rowOffset = if (parentPath != null) 1 else 0
-                                    itemsIndexed(
-                                        items = visibleEntries,
-                                        key = { _, item -> item.path },
-                                    ) { index, entry ->
-                                        val position = PocketIonSegmentedPosition.forIndex(
-                                            index = index + rowOffset,
-                                            count = totalRows,
-                                        )
-                                        PocketIonListRow(
-                                            title = entry.name,
-                                            rhythm = PocketIonRowRhythm.ANDROID_M3,
-                                            segmentPosition = position,
-                                            containerColor = colors.surfacePopover,
-                                            showChevron = true,
-                                            onClick = { scope.launch { loadDirectory(entry.path) } },
-                                            modifier = Modifier.testTag("folder-row-${entry.name}"),
-                                            leadingContent = {
-                                                PocketIonLeadingIconBox(
-                                                    icon = SolidGlyphs.Folder,
-                                                    slot = PocketIonAccentSlot.NEUTRAL,
-                                                    iconTint = if (entry.isHidden) {
-                                                        colors.inkMuted
-                                                    } else {
-                                                        colors.inkReading
-                                                    },
-                                                )
+                                                colors.inkReading
                                             },
                                         )
-                                    }
-                                }
+                                    },
+                                )
                             }
                         }
                     }
                 }
-
-                // 3. Standalone `"Show hidden folders"` switch card (Board 032)
-                PocketIonListRow(
-                    title = tr("Show hidden folders", "显示隐藏文件夹"),
-                    rhythm = PocketIonRowRhythm.ANDROID_M3,
-                    segmentPosition = PocketIonSegmentedPosition.SINGLE,
-                    containerColor = colors.surfacePopover,
-                    onClick = { showHiddenFolders = !showHiddenFolders },
-                    trailingContent = {
-                        PocketIonSwitch(
-                            checked = showHiddenFolders,
-                            onCheckedChange = { showHiddenFolders = it },
-                            modifier = Modifier.testTag("btn-toggle-hidden-folders"),
-                        )
-                    },
-                )
             }
+        }
 
-            if (showCreateFolderDialog) {
-                val submitNewFolder = {
-                    val name = newFolderNameInput.trim()
-                    if (name.isNotEmpty()) {
-                        showCreateFolderDialog = false
-                        scope.launch { createSubfolder(name) }
-                    }
+        // 3. Standalone `"Show hidden folders"` switch card (Board 032)
+        PocketIonListRow(
+            title = tr("Show hidden folders", "显示隐藏文件夹"),
+            rhythm = PocketIonRowRhythm.ANDROID_M3,
+            segmentPosition = PocketIonSegmentedPosition.SINGLE,
+            containerColor = colors.surfacePopover,
+            onClick = { showHiddenFolders = !showHiddenFolders },
+            trailingContent = {
+                PocketIonSwitch(
+                    checked = showHiddenFolders,
+                    onCheckedChange = { showHiddenFolders = it },
+                    modifier = Modifier.testTag("btn-toggle-hidden-folders"),
+                )
+            },
+        )
+
+        // Over the sheet, so composed in it.
+        if (showCreateFolderDialog) {
+            val submitNewFolder = {
+                val name = newFolderNameInput.trim()
+                if (name.isNotEmpty()) {
+                    showCreateFolderDialog = false
+                    scope.launch { createSubfolder(name) }
                 }
-                PocketIonModalDialog(
-                    title = tr("New folder", "新建文件夹"),
-                    onDismiss = { showCreateFolderDialog = false },
-                    actions = {
-                        PocketIonTextActionButton(
-                            text = UeWords.cancel(lang),
-                            onClick = { showCreateFolderDialog = false },
-                        )
-                        PocketIonPrimaryButton(
-                            text = tr("Create", "创建"),
-                            onClick = submitNewFolder,
-                            size = PocketIonButtonSize.SMALL_40,
-                            enabled = newFolderNameInput.trim().isNotEmpty(),
-                            modifier = Modifier.testTag("btn-confirm-create-folder"),
-                        )
-                    },
-                    body = {
-                        Text(
-                            text = tr(
-                                "Create a new folder inside ${currentPath.ifEmpty { "/" }}.",
-                                "将在 ${currentPath.ifEmpty { "/" }} 下创建新文件夹。",
-                            ),
-                            style = style.typography.bodySmall,
-                            color = colors.inkSecondary,
-                        )
-                        OutlinedTextField(
-                            value = newFolderNameInput,
-                            onValueChange = { newFolderNameInput = it },
-                            label = { Text(tr("Folder name", "文件夹名称")) },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                            keyboardActions = KeyboardActions(onDone = { submitNewFolder() }),
-                            shape = RoundedCornerShape(radii.md12),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("input-new-folder-name"),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = colors.surfaceSheetContainer,
-                                unfocusedContainerColor = colors.surfaceSheetContainer,
-                                focusedBorderColor = colors.slotIonBlue,
-                                unfocusedBorderColor = colors.cardBorder,
-                                focusedLabelColor = colors.slotIonBlue,
-                                unfocusedLabelColor = colors.inkSecondary,
-                                focusedTextColor = colors.inkReading,
-                                unfocusedTextColor = colors.inkReading,
-                                cursorColor = colors.slotIonBlue,
-                            ),
-                        )
-                    },
-                )
             }
+            PocketIonModalDialog(
+                title = tr("New folder", "新建文件夹"),
+                onDismiss = { showCreateFolderDialog = false },
+                actions = {
+                    PocketIonTextActionButton(
+                        text = UeWords.cancel(lang),
+                        onClick = { showCreateFolderDialog = false },
+                    )
+                    PocketIonPrimaryButton(
+                        text = tr("Create", "创建"),
+                        onClick = submitNewFolder,
+                        size = PocketIonButtonSize.SMALL_40,
+                        enabled = newFolderNameInput.trim().isNotEmpty(),
+                        modifier = Modifier.testTag("btn-confirm-create-folder"),
+                    )
+                },
+                body = {
+                    Text(
+                        text = tr(
+                            "Create a new folder inside ${currentPath.ifEmpty { "/" }}.",
+                            "将在 ${currentPath.ifEmpty { "/" }} 下创建新文件夹。",
+                        ),
+                        style = style.typography.bodySmall,
+                        color = colors.inkSecondary,
+                    )
+                    OutlinedTextField(
+                        value = newFolderNameInput,
+                        onValueChange = { newFolderNameInput = it },
+                        label = { Text(tr("Folder name", "文件夹名称")) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { submitNewFolder() }),
+                        shape = RoundedCornerShape(radii.md12),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("input-new-folder-name"),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = colors.surfaceSheetContainer,
+                            unfocusedContainerColor = colors.surfaceSheetContainer,
+                            focusedBorderColor = colors.slotIonBlue,
+                            unfocusedBorderColor = colors.cardBorder,
+                            focusedLabelColor = colors.slotIonBlue,
+                            unfocusedLabelColor = colors.inkSecondary,
+                            focusedTextColor = colors.inkReading,
+                            unfocusedTextColor = colors.inkReading,
+                            cursorColor = colors.slotIonBlue,
+                        ),
+                    )
+                },
+            )
+        }
 
-            pendingMissingPathToCreate?.let { missingPath ->
-                val folderName = RemoteFolderPathUtils.basename(missingPath)
-                PocketIonConfirmDialog(
-                    title = tr("Create folder?", "创建该目录？"),
-                    message = tr(
-                        "The folder \"$folderName\" does not exist at $missingPath. Create it now?",
-                        "目录「$folderName」不存在（$missingPath），是否立即创建？",
-                    ),
-                    confirmText = tr("Create & Select", "创建并选择"),
-                    onConfirm = {
-                        pendingMissingPathToCreate = null
-                        scope.launch { createAndSelectPath(missingPath) }
-                    },
-                    onDismiss = { pendingMissingPathToCreate = null },
-                )
-            }
+        pendingMissingPathToCreate?.let { missingPath ->
+            val folderName = RemoteFolderPathUtils.basename(missingPath)
+            PocketIonConfirmDialog(
+                title = tr("Create folder?", "创建该目录？"),
+                message = tr(
+                    "The folder \"$folderName\" does not exist at $missingPath. Create it now?",
+                    "目录「$folderName」不存在（$missingPath），是否立即创建？",
+                ),
+                confirmText = tr("Create & Select", "创建并选择"),
+                onConfirm = {
+                    pendingMissingPathToCreate = null
+                    scope.launch { createAndSelectPath(missingPath) }
+                },
+                onDismiss = { pendingMissingPathToCreate = null },
+            )
         }
     }
 }

@@ -1,0 +1,345 @@
+import AntigravityData
+import SwiftUI
+
+/// A title and one box with rows. The box is as wide as the sheet allows, the rows draw the lines between them.
+///
+///     PocketIonSheetSection("ledger-svc") { rows } trailing: { Text("214") }
+///
+/// Without a title it is only the box. Every row in it is a `PocketIonListRow`; anything else takes
+/// `.pocketIonSheetRow()`, so that it gets its height and its line.
+public struct PocketIonSheetSection<Rows: View, Trailing: View>: View {
+    private let title: String?
+    private let rows: Rows
+    private let trailing: Trailing
+
+    public init(
+        _ title: String? = nil,
+        @ViewBuilder rows: () -> Rows,
+        @ViewBuilder trailing: () -> Trailing
+    ) {
+        self.title = title
+        self.rows = rows()
+        self.trailing = trailing()
+    }
+
+    /// One line of the title, also when it is empty at the right.
+    private static var titleMinHeight: CGFloat { PocketIonTypography.Style.eyebrow.lineHeight }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: PocketIonPopupSpec.underTitle) {
+            if let title, !title.isEmpty {
+                PocketIonSectionEyebrow(title) { trailing }
+                    .frame(minHeight: Self.titleMinHeight)
+                    .accessibilityAddTraits(.isHeader)
+            }
+
+            PocketIonGroupedCard(cornerRadius: PocketIonRadii.groupInSheet) {
+                LazyVStack(alignment: .leading, spacing: 0) { rows }
+                    .environment(\.pocketIonIsSheetRow, true)
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("sheet-section-box")
+        }
+    }
+}
+
+public extension PocketIonSheetSection where Trailing == EmptyView {
+    init(_ title: String? = nil, @ViewBuilder rows: () -> Rows) {
+        self.init(title, rows: rows, trailing: { EmptyView() })
+    }
+}
+
+extension EnvironmentValues {
+    /// Set by `PocketIonSheetSection` and by the grey rows. A row in a sheet follows `v2-ds-standard` and `v2-ds-sheets`
+    /// to the point; rows on pages keep their own numbers until their page is done.
+    @Entry var pocketIonIsSheetRow: Bool = false
+}
+
+public extension View {
+    /// For a row in a `PocketIonSheetSection` that isn't a `PocketIonListRow`: its margins, its least height, and the
+    /// line above it.
+    func pocketIonSheetRow(lines: Int = 2, hasIcon: Bool = true, hasLine: Bool = true) -> some View {
+        padding(.horizontal, PocketIonSpec.Distance.inset)
+            .padding(.vertical, PocketIonSpacing.s10)
+            .frame(maxWidth: .infinity, minHeight: lines > 1 ? PocketIonSpec.Row.two : PocketIonSpec.Row.one)
+            .contentShape(Rectangle())
+            .pocketIonSheetRowLine(hasIcon: hasIcon, isHidden: !hasLine)
+    }
+
+    /// The line sits on top of the row above. The one of the first row is outside the box, which cuts it off, so there is
+    /// no first or last row to know about, and a long list can stay lazy.
+    internal func pocketIonSheetRowLine(hasIcon: Bool, isHidden: Bool = false) -> some View {
+        modifier(PocketIonSheetRowLine(hasIcon: hasIcon, isHidden: isHidden))
+    }
+}
+
+private struct PocketIonSheetRowLine: ViewModifier {
+    @Environment(\.displayScale) private var displayScale
+    let hasIcon: Bool
+    let isHidden: Bool
+
+    func body(content: Content) -> some View {
+        content.overlay(alignment: .top) {
+            PocketIonInsetDivider(
+                leadingInset: hasIcon ? PocketIonSpacing.rowDividerInset : PocketIonSpacing.rowLeadingInset,
+                isHidden: isHidden
+            )
+            .offset(y: -1 / max(displayScale, 2))
+        }
+    }
+}
+
+// MARK: - Grey rows
+
+/// What a sheet's rows look like before they are there, so that nothing jumps when they come.
+public struct PocketIonSheetSkeleton: View {
+    @Environment(\.appLanguage) private var lang
+
+    /// What is loading, for VoiceOver: "artifacts" · "产物".
+    private let what: String
+    private let tabs: Bool
+    private let sectionTitle: Bool
+    private let showsIcon: Bool
+    private let showsSecondLine: Bool
+
+    public init(
+        _ what: String = "",
+        tabs: Bool = false,
+        sectionTitle: Bool = false,
+        showsIcon: Bool = true,
+        showsSecondLine: Bool = true
+    ) {
+        self.what = what
+        self.tabs = tabs
+        self.sectionTitle = sectionTitle
+        self.showsIcon = showsIcon
+        self.showsSecondLine = showsSecondLine
+    }
+
+    private enum Bar {
+        static let tabs: CGFloat = 36
+        static let titleHeight: CGFloat = 11
+        static let titleCorner: CGFloat = 5
+        /// Shares of the row's text, so that the bars look like text on every width.
+        static let twoLines: [(CGFloat, CGFloat)] = [(0.62, 0.38), (0.48, 0.52), (0.70, 0.30)]
+        static let oneLine: [CGFloat] = [0.24, 0.46, 0.58, 0.40, 0.66]
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: PocketIonPopupSpec.section) {
+            if tabs {
+                PocketIonSkeletonBar(height: Bar.tabs, cornerRadius: Bar.tabs / 2)
+            }
+
+            VStack(alignment: .leading, spacing: PocketIonPopupSpec.underTitle) {
+                if sectionTitle {
+                    PocketIonSkeletonBar(width: PocketIonSpec.Sheet.greyTitle, height: Bar.titleHeight, cornerRadius: Bar.titleCorner)
+                        .pocketIonStandsForText(.eyebrow, maxPointSize: PocketIonSectionEyebrowSize.max)
+                        .frame(minHeight: PocketIonTypography.Style.eyebrow.lineHeight)
+                }
+
+                PocketIonGroupedCard(cornerRadius: PocketIonRadii.groupInSheet) {
+                    ForEach(0..<PocketIonPopupSpec.skeletonRows, id: \.self) { index in
+                        row(index).pocketIonSheetRowLine(hasIcon: showsIcon)
+                    }
+                }
+            }
+        }
+        .environment(\.pocketIonIsSheetRow, true)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(PocketIonWords.loading(what, lang).trimmingCharacters(in: .whitespaces))
+    }
+
+    @ViewBuilder
+    private func row(_ index: Int) -> some View {
+        if showsSecondLine {
+            let shares = Bar.twoLines[index % Bar.twoLines.count]
+            PocketIonSkeletonRow(titleShare: shares.0, subtitleShare: shares.1, showsIcon: showsIcon)
+        } else {
+            PocketIonSkeletonRow(titleShare: Bar.oneLine[index % Bar.oneLine.count], showsIcon: showsIcon)
+        }
+    }
+}
+
+// MARK: - Empty and failed
+
+/// In the middle of the free space: what is or isn't here, and Retry if something failed.
+struct PocketIonSheetMessage: View {
+    @Environment(\.appLanguage) private var lang
+
+    let message: PocketIonSheetState.Message
+    let identifiers: PocketIonSheetIdentifiers
+    let retry: (@escaping () -> Void) -> Void
+
+    /// Lifts the text a little above the middle, where the eye looks for it.
+    private static var underText: CGFloat { 60 }
+
+    var body: some View {
+        ScrollView(.vertical) {
+            PocketIonStateCard(
+                style: .plain,
+                title: message.title,
+                message: message.text,
+                actionTitle: message.retry == nil ? nil : PocketIonWords.retry(lang),
+                actionIdentifier: identifiers.retry,
+                onAction: message.retry.map { action in { retry(action) } }
+            )
+            .padding(.horizontal, PocketIonPopupSpec.edge)
+            .padding(.bottom, Self.underText)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier(message.retry == nil ? identifiers.empty : identifiers.failed)
+        }
+        .defaultScrollAnchor(.center, for: .alignment)
+        // The middle of the sheet, also when the home indicator is in it.
+        .ignoresSafeArea(.container, edges: .bottom)
+    }
+}
+
+// MARK: - Under the last box
+
+struct PocketIonSheetLastRowView: View {
+    @Environment(\.appLanguage) private var lang
+
+    let row: PocketIonSheetLastRow
+    let identifiers: PocketIonSheetIdentifiers
+
+    private static var ring: CGFloat { 16 }
+
+    var body: some View {
+        Group {
+            switch row {
+            case .loading:
+                AntigravityRunningArcIndicatorView(
+                    isAnimated: true,
+                    size: Self.ring,
+                    tint: AntigravityTheme.inkSecondary
+                )
+                .frame(maxWidth: .infinity)
+                .accessibilityElement()
+                .accessibilityLabel(PocketIonWords.loading("", lang).trimmingCharacters(in: .whitespaces))
+            case .note(let text):
+                words(text)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
+            case .failed(let text, let retry):
+                HStack(spacing: PocketIonSpec.Distance.iconGap) {
+                    words(text)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    PocketIonSheetInkButton(
+                        title: PocketIonWords.retry(lang),
+                        size: .row,
+                        identifier: identifiers.lastRowRetry,
+                        action: retry
+                    )
+                }
+            }
+        }
+        .padding(.horizontal, PocketIonSpec.Distance.inset)
+        .frame(minHeight: PocketIonSpec.Row.one)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(identifiers.lastRow)
+    }
+
+    private func words(_ text: String) -> some View {
+        Text(text)
+            .pocketIonFont(.footnote)
+            .foregroundStyle(AntigravityTheme.inkSecondary)
+    }
+}
+
+// MARK: - Pinned
+
+/// Holds what is pinned. The frame sets how far it is from the sheet's edge. Nothing pinned takes no room.
+struct PocketIonSheetPinned<Content: View>: View {
+    let identifier: String
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        content
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, PocketIonPopupSpec.edge)
+            .padding(.top, PocketIonPopupSpec.pinnedTop)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier(identifier)
+    }
+}
+
+/// The one button at the bottom of a sheet. For a switch, pin a `PocketIonSheetSection` with one row instead.
+public struct PocketIonSheetPinnedButton: View {
+    private let title: String
+    private let accessibilityIdentifier: String?
+    private let action: () -> Void
+
+    public init(_ title: String, accessibilityIdentifier: String? = nil, action: @escaping () -> Void) {
+        self.title = title
+        self.accessibilityIdentifier = accessibilityIdentifier
+        self.action = action
+    }
+
+    public var body: some View {
+        PocketIonSheetInkButton(title: title, size: .full, identifier: accessibilityIdentifier, action: action)
+    }
+}
+
+/// A quiet capsule in a wash of the text colour: what is pinned, and Retry.
+struct PocketIonSheetInkButton: View {
+    enum Size {
+        /// Pinned, as wide as the sheet.
+        case full
+        /// In the middle of a sheet.
+        case bar
+        /// In a row.
+        case row
+
+        var height: CGFloat {
+            switch self {
+            case .full: PocketIonSpec.Button.full
+            case .bar: PocketIonSpec.Button.bar
+            case .row: PocketIonSpec.Button.row
+            }
+        }
+
+        var style: PocketIonTypography.Style {
+            switch self {
+            case .full: .headline
+            case .bar: .calloutSemibold
+            case .row: .subhead
+            }
+        }
+
+        var sides: CGFloat {
+            switch self {
+            case .full, .bar: PocketIonMetrics.Button.pillHorizontalPadding
+            case .row: PocketIonSpec.Distance.inset
+            }
+        }
+    }
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    let title: String
+    let size: Size
+    var identifier: String?
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .pocketIonFont(size.style)
+                .fontWeight(size == .row ? .medium : nil)
+                .foregroundStyle(AntigravityTheme.inkReading)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, size.sides)
+                .frame(maxWidth: size == .full ? .infinity : nil, minHeight: size.height)
+                .background(AntigravityTheme.inkReading.opacity(colorScheme == .dark ? 0.12 : 0.08), in: shape)
+                .frame(minHeight: PocketIonMetrics.minTouchTargetPt)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(AntigravityTactileButtonStyle())
+        .modifier(OptionalAccessibilityIdentifierModifier(identifier: identifier))
+    }
+
+    private var shape: some Shape {
+        RoundedRectangle(cornerRadius: size.height / 2, style: .continuous)
+    }
+}

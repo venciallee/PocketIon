@@ -598,12 +598,26 @@ public struct CustomizationsSettingsView: View {
     private var activeListCard: some View {
         switch selectedTab {
         case .skills:
-            if catalog.skills.isEmpty {
+            if catalog.hasSkillFailure && !store.isRefreshingCustomizations {
+                tabEmptyCard(
+                    icon: "exclamationmark.triangle",
+                    message: lang.t(
+                        "Couldn't get the latest skills. Refresh to try again.",
+                        "没能获取最新技能，请刷新重试。"
+                    )
+                )
+            } else if catalog.skills.isEmpty && store.isRefreshingCustomizations {
+                PocketIonGroupedCard {
+                    ForEach(0..<3, id: \.self) { _ in PocketIonSkeletonRow() }
+                }
+                .accessibilityIdentifier("skills-loading")
+            } else if catalog.skills.isEmpty {
                 tabEmptyCard(
                     icon: "sparkles",
                     message: lang.t("No plugin skills reported for this project.", "当前项目暂无插件技能。")
                 )
-            } else {
+            }
+            if !catalog.skills.isEmpty {
                 PocketIonGroupedCard {
                     ForEach(Array(catalog.skills.enumerated()), id: \.element.id) { idx, skill in
                         let isPluginSkill = skill.scope.caseInsensitiveCompare("Plugin") == .orderedSame

@@ -274,7 +274,6 @@ public enum class HostCapability(
             "CreateProject",
             "CreateProjectWorkspace",
             "GetAllCascadeTrajectories",
-            "GetAllCustomAgentConfigs",
             "GetArtifactSnapshots",
             "GetAvailableModels",
             "GetCascadeModelConfigData",
@@ -317,11 +316,18 @@ public enum class HostCapability(
         )
 
         /**
+         * Requests that are not in the upstream catalog (`legacyUnverifiedQuarantine`). Some hosts may still
+         * answer them; after one refusal a host is not asked again on the same connection.
+         */
+        public val unverifiedOptionalMethods: Set<String> = setOf("GetAllCustomAgentConfigs")
+
+        /**
          * Complete set of registered Connect-RPC methods (core + legacy aliases + optional capabilities).
          */
         public val allRegisteredMethods: Set<String> = buildSet {
             addAll(coreBaselineMethods)
             addAll(legacyAliasMethods)
+            addAll(unverifiedOptionalMethods)
             for (cap in entries) {
                 addAll(cap.rpcMethods)
             }
@@ -849,6 +855,11 @@ public object ProtocolCompatibilityEngine {
             detail.contains("unknown error")
     }
 
+    /** The relay reports a request that the desktop does not have as an unknown error, not as unimplemented. */
+    internal fun isMethodMissingOnHost(method: String, error: Throwable): Boolean =
+        isMethodUnimplementedError(error) ||
+            (method in HostCapability.unverifiedOptionalMethods && isRelayUnknownMethodFallbackError(error))
+
     /**
      * Strips Google Boq JSPB error envelopes (`[5,"not_found: ..."]`), Connect JSON error envelopes,
      * and any redundant leading `HTTP <code>: ` prefixes into a clean single-line detail string.
@@ -914,6 +925,10 @@ public object ProtocolCompatibilityEngine {
         }
         val http = error as? AntigravityRpcError.HttpError
         if (http != null) {
+            if (http.isUnconfirmedWrite) {
+                return "The connection was lost before an answer arrived. Check whether it worked before trying again."
+            }
+            if (http.isPhonePathFailure) return "This phone has no working connection. Check your network and try again."
             val detail = unwrapErrorDetail(http.body, statusCode = http.statusCode)
             if (isAlreadyFormattedUserFacingMessage(detail)) {
                 return detail
@@ -943,6 +958,7 @@ public object ProtocolCompatibilityEngine {
     public fun formatUserFacingSendError(error: Throwable): String {
         val http = error as? AntigravityRpcError.HttpError
         if (http != null) {
+            if (http.isNotSent) return "Not sent: this phone has no working connection."
             val detail = unwrapErrorDetail(http.body, statusCode = http.statusCode)
             if (isAlreadyFormattedUserFacingMessage(detail)) {
                 return detail

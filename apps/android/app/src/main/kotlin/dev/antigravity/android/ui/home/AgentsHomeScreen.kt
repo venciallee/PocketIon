@@ -58,7 +58,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -139,6 +138,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -170,8 +170,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.core.ui.components.AntigravityMaterialSearchBarPill
 import dev.antigravity.android.core.ui.components.AntigravityMaterialSheetContainer
 import dev.antigravity.android.core.ui.components.AntigravityPullToRefreshIndicator
-import dev.antigravity.android.core.ui.components.PocketIonBrandMark
-import dev.antigravity.android.core.ui.components.PocketIonBrandMarkStatus
 import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
 import dev.antigravity.android.core.ui.components.PocketIonBrandTile
 import dev.antigravity.android.core.ui.components.PocketIonDoneCheckMorph
@@ -182,10 +180,12 @@ import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
 import dev.antigravity.android.core.ui.components.PocketIonStateCard
 import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
 import dev.antigravity.android.core.ui.components.StatusDot
+import dev.antigravity.android.core.ui.components.TimedLine
 import dev.antigravity.android.core.ui.components.antigravityDismissKeyboardOnTap
 import dev.antigravity.android.core.ui.components.ComposedOnItsOwn
 import dev.antigravity.android.core.ui.components.KeyboardFriendlyBox
 import dev.antigravity.android.core.ui.components.animatedRim
+import dev.antigravity.android.core.ui.components.PocketIonHostPill
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.icons.toMaterialIcon
@@ -196,7 +196,6 @@ import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.ui.chat.ChatGlyphs
 import dev.antigravity.android.ui.hostStatusSlot
 import dev.antigravity.android.ui.connectionLostText
-import dev.antigravity.android.ui.isSignInNeeded
 import dev.antigravity.android.ui.hostStatusText
 import dev.antigravity.android.ui.text
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
@@ -219,12 +218,25 @@ import dev.antigravity.android.ui.chat.VoiceLanguageDropdownMenu
 import dev.antigravity.shared.model.HomeListActionLabel
 import dev.antigravity.shared.model.ConversationRowActivity
 import dev.antigravity.shared.model.HomeSectionRowBudget
-import dev.antigravity.shared.model.SidebarQuickStatusFilter
 import dev.antigravity.android.ui.chat.formatComposerModelPillParts
 import dev.antigravity.android.ui.chat.isComposerExpandedState
 import dev.antigravity.android.ui.chat.rememberVoiceDictationController
+import dev.antigravity.android.ui.hostPillMark
+import dev.antigravity.android.ui.hostPillWord
+import dev.antigravity.android.ui.hostStatusWord
+import dev.antigravity.android.ui.rememberIsSavingPower
+import dev.antigravity.android.ui.rememberShownHostStatus
+import dev.antigravity.android.ui.selectedHostStatusText
+import dev.antigravity.android.ui.steadyHostPillWords
+import dev.antigravity.android.ui.time.LocalPageNow
+import dev.antigravity.android.ui.time.PageSeconds
+import dev.antigravity.android.ui.time.RowTime
+import dev.antigravity.android.ui.time.RunningClock
+import dev.antigravity.android.ui.time.rememberPageSeconds
+import dev.antigravity.android.ui.time.rowTimeTag
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.DeviceSwitchEntryPoint
+import dev.antigravity.shared.domain.HomeRunningRowState
 import dev.antigravity.shared.domain.ApprovalRiskClassifier
 import dev.antigravity.shared.domain.BatchApprovalItemOutcome
 import dev.antigravity.shared.domain.WorkspaceAndAutomationStore
@@ -232,13 +244,18 @@ import dev.antigravity.shared.domain.defaultProject
 import dev.antigravity.shared.domain.homeRunningRowState
 import dev.antigravity.shared.domain.isListMissing
 import dev.antigravity.shared.domain.isReloadingLists
+import dev.antigravity.shared.domain.HostShown
+import dev.antigravity.shared.domain.HostStatusReason
+import dev.antigravity.shared.domain.HostStatusShown
+import dev.antigravity.shared.domain.notLiveConversationIds
 import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.AntigravityCloudDetector
+import dev.antigravity.shared.model.SidebarPinnedRows
 import dev.antigravity.shared.model.SidebarTaskStatusCounts
+import dev.antigravity.shared.model.SidebarQuickStatusFilter
 import dev.antigravity.shared.model.SidebarTaskStatusHelper
 import dev.antigravity.shared.model.AppLanguage
-import dev.antigravity.shared.model.AppLocalizationFormatter
 import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.ConversationSearchMatcher
 import dev.antigravity.shared.model.ConversationSortField
@@ -251,9 +268,12 @@ import dev.antigravity.shared.model.ProjectWorkspace
 import dev.antigravity.shared.model.RepoBranchesSnapshot
 import dev.antigravity.shared.model.SlashCommandExecutionKind
 import dev.antigravity.shared.model.SlashCommandItem
+import dev.antigravity.shared.model.UeConversationState
 import dev.antigravity.shared.model.UeSpec
+import dev.antigravity.shared.model.UeTime
 import dev.antigravity.shared.model.UserGreetingFormatter
 import dev.antigravity.shared.model.localizedTitle
+import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.protocol.ConnectionLifecyclePhase
 import dev.antigravity.shared.protocol.ConnectionPowerPolicy
 import dev.antigravity.shared.protocol.HostBusinessSyncState
@@ -535,78 +555,21 @@ fun AgentsHomeScreen(
     val isConversationListMissing = !coordinator.isVerificationMode &&
         syncState.isListMissing(scope = hostScope, scopeState = activeTargetSyncState, connection = connectionState)
 
-    fun appendSyncSuffix(base: String): String {
-        if (coordinator.isVerificationMode || !connectionState.hasPairedBackend || !isHostOnline || isConnectingToHost) {
-            return base
-        }
-        return when (activeTargetSyncState) {
-            HostBusinessSyncState.SYNCING -> lang.t("$base · Syncing", "$base · 正在同步")
-            HostBusinessSyncState.STALE, HostBusinessSyncState.DEGRADED -> lang.t("$base · Sync delayed", "$base · 同步延迟")
-            HostBusinessSyncState.RECONNECTING, HostBusinessSyncState.UNAVAILABLE -> "$base · ${activeTargetSyncState.hostStatusText(lang)}"
-            HostBusinessSyncState.FRESH, HostBusinessSyncState.UNKNOWN -> base
-        }
-    }
-
-    val offlineText = if (connectionState.isSignInNeeded(hostSyncHealthMap[(hostScope as? AgentsHostFilterScope.LocalHost)?.id])) {
-        lang.t("Sign in needed", "需要重新登录")
-    } else {
-        lang.t("Offline", "离线")
-    }
-    val hostDisplayName = remember(hostScope, connectionState, pairedLocalHosts, isHostOnline, isConnectingToHost, isCloudOnlyOnline, activeTargetSyncState, offlineText, lang, coordinator.isVerificationMode) {
-        if (!coordinator.isVerificationMode && connectionState.hasPairedBackend && !connectionState.isDeviceNetworkReachable) {
-            return@remember lang.t("No Network", "无网络")
-        }
-        when (hostScope) {
-            AgentsHostFilterScope.AntigravityCloud -> {
-                if (!coordinator.isVerificationMode && connectionState.hasPairedBackend && !isConnectingToHost && !isHostOnline) {
-                    lang.t("Cloud", "云端") + " · $offlineText"
-                } else {
-                    appendSyncSuffix(lang.t("Cloud", "云端"))
-                }
-            }
-            is AgentsHostFilterScope.LocalHost -> {
-                val baseName = hostScope.name.ifBlank { lang.t("Desktop", "桌面设备") }
-                if (!coordinator.isVerificationMode && connectionState.hasPairedBackend && !isConnectingToHost && !isHostOnline) {
-                    "$baseName · $offlineText"
-                } else {
-                    appendSyncSuffix(baseName)
-                }
-            }
-            AgentsHostFilterScope.AllHosts -> {
-                if (coordinator.isVerificationMode) {
-                    connectionState.activeHost?.hostname?.takeIf { it.isNotBlank() } ?: lang.t("Desktop", "桌面设备")
-                } else if (connectionState.hasPairedBackend) {
-                    if (!isConnectingToHost && showsCloudOnly) {
-                        lang.t("Cloud Only", "仅云端")
-                    } else if (pairedLocalHosts.size > 1) {
-                        if (isConnectingToHost) {
-                            lang.t("All Hosts", "全部主机")
-                        } else if (isHostOnline) {
-                            appendSyncSuffix(lang.t("All Hosts", "全部主机"))
-                        } else {
-                            lang.t("All Hosts", "全部主机") + " · $offlineText"
-                        }
-                    } else {
-                        val activeName = connectionState.activeHost?.hostname?.takeIf { it.isNotBlank() } ?: lang.t("Desktop", "桌面设备")
-                        if (isConnectingToHost) {
-                            activeName
-                        } else if (isHostOnline) {
-                            appendSyncSuffix(activeName)
-                        } else {
-                            "$activeName · $offlineText"
-                        }
-                    }
-                } else {
-                    lang.t("Desktop", "桌面设备")
-                }
+    val shownHostStatus = rememberShownHostStatus(coordinator)
+    val shownStatus = shownHostStatus(hostScope)
+    val hostName = when (hostScope) {
+        AgentsHostFilterScope.AntigravityCloud -> lang.t("Cloud", "云端")
+        is AgentsHostFilterScope.LocalHost -> hostScope.name.ifBlank { lang.t("Desktop", "桌面设备") }
+        AgentsHostFilterScope.AllHosts -> {
+            val isPaired = connectionState.hasPairedBackend && !coordinator.isVerificationMode
+            val activeName = connectionState.activeHost?.hostname?.takeIf { it.isNotBlank() && (isPaired || coordinator.isVerificationMode) }
+            when {
+                isPaired && showsCloudOnly && shownStatus.state != HostShown.TRYING -> lang.t("Cloud Only", "仅云端")
+                isPaired && pairedLocalHosts.size > 1 -> lang.t("All Hosts", "全部主机")
+                else -> activeName ?: lang.t("Desktop", "桌面设备")
             }
         }
     }
-
-    val hostDotColor = activeTargetSyncState.hostStatusSlot(
-        cloud = hostScope == AgentsHostFilterScope.AntigravityCloud ||
-            (hostScope == AgentsHostFilterScope.AllHosts && showsCloudOnly),
-    ).fillColor(colors)
 
     var openList by remember(hostScope) { mutableStateOf<HomeList?>(null) }
     var selectedConversation by remember(hostScope) { mutableStateOf<String?>(null) }
@@ -668,15 +631,11 @@ fun AgentsHomeScreen(
             .filter { summary ->
                 !summary.isArchived &&
                     summary.cascadeId !in waitingIds &&
-                    SidebarTaskStatusHelper.classifyConversation(
-                        status = summary.status,
-                        pendingInteractionTitle = summary.pendingInteractionTitle,
-                        isUnread = summary.isUnread,
+                    SidebarTaskStatusHelper.isUnreadConversation(
+                        summary = summary,
                         hasFailedSend = summary.cascadeId in failedSendCascadeIds,
                         isRetryingSend = summary.cascadeId in retryingSendCascadeIds,
-                        isBackgroundWorking = summary.isBackgroundWorking,
-                        hasRunningSubagents = summary.hasRunningSubagents,
-                    ) == SidebarQuickStatusFilter.UNREAD_DONE
+                    )
             }
             .sortedByDescending { it.updatedAtEpochMs }
     }
@@ -793,10 +752,11 @@ fun AgentsHomeScreen(
     ) {
         val wsUris = selectedProject?.workspaceUri?.takeIf { it.isNotBlank() }?.let(::listOf).orEmpty()
         val hostOverride = selectedProject?.originInstanceUuid
-        if (isHomeSlashPopupOpen &&
+        if (isHomeSlashPopupOpen && !isSelectedProjectCloud && !connectionState.isConnected) {
+            coordinator.showSavedSlashCommands(workspaceUris = wsUris, instanceUuidOverride = hostOverride)
+        } else if (isHomeSlashPopupOpen &&
             !coordinator.isVerificationMode &&
             !isSelectedProjectCloud &&
-            connectionState.isConnected &&
             coordinator.needsSlashCommandsRefresh(
                 workspaceUris = wsUris,
                 instanceUuidOverride = hostOverride,
@@ -1050,7 +1010,7 @@ fun AgentsHomeScreen(
         targetIds.forEach { failedApprovalReasons.remove(it) }
         val isZh = lang == AppLanguage.ZH_HANS
 
-        scope.launch {
+        effectiveSendScope.launch {
             val approvedIds = HashSet<String>()
             val unanswered = targetIds.toHashSet()
             var failedCount = 0
@@ -1110,7 +1070,7 @@ fun AgentsHomeScreen(
     val rowMenu = rememberConversationRowMenuState()
 
     val renderWaiting: @Composable (CascadeSummary, PocketIonSegmentedPosition, Int, Boolean) -> Unit = { summary, pos, idx, inSheet ->
-        val relTime = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, lang)
+        val now = LocalPageNow.current
         val isQuestionOnly = coordinator.isWaitingConversationQuestionOnly(summary)
         val request = coordinator.buildBatchApprovalItems(listOf(summary)).firstOrNull()
         val action = when {
@@ -1129,12 +1089,11 @@ fun AgentsHomeScreen(
             .connectionLostText(lang, connectionState, hostSyncHealthMap[summary.originInstanceUuid])
         val isCheckPending = summary.cascadeId in pendingChecks
         val checkProgress = approvalCheckProgress[summary.cascadeId]
-        val subtitleText = when {
+        val failedText = failureReason?.let { tr("Failed · $it", "失败 · $it") }
+        val subtitle = when {
             connectionLostText != null -> connectionLostText
             isCheckPending -> checkProgress.text(lang)
-            failureReason != null -> tr("Failed · $failureReason", "失败 · $failureReason")
-            relTime.isNotBlank() -> "$waitingReason · $relTime"
-            else -> waitingReason
+            else -> failedText
         }
         HomeNeedsYouSegmentedRow(
             coordinator = coordinator,
@@ -1142,7 +1101,8 @@ fun AgentsHomeScreen(
             rowKey = homeRowKey(summary, inSheet),
             summary = summary,
             title = coordinator.displayTitleForSummary(summary),
-            subtitle = subtitleText,
+            subtitle = subtitle ?: now.after(waitingReason, summary.updatedAtEpochMs, lang),
+            spokenSubtitle = if (subtitle == null) now.spokenAfter(waitingReason, summary.updatedAtEpochMs, lang) else null,
             isWaiting = true,
             waitingIcon = waitingIconForSummary(summary),
             motion = homeMotion,
@@ -1181,6 +1141,7 @@ fun AgentsHomeScreen(
         )
     }
 
+    val homeSeconds = rememberPageSeconds()
     fun runningRowState(summary: CascadeSummary) =
         connectionState.displaySyncState(summary, hostSyncHealthMap, coordinator.isVerificationMode).homeRunningRowState()
 
@@ -1200,15 +1161,21 @@ fun AgentsHomeScreen(
             summary.originHostName?.takeIf { it.isNotBlank() } ?: tr("Desktop", "桌面设备")
         }
         val rowState = runningRowState(summary)
-        val relTime = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, lang)
+        // Only a row whose computer is late says when it last heard from it.
+        val now = if (rowState == HomeRunningRowState.LIVE) null else LocalPageNow.current
+        fun lateSubtitle(style: UeTime.Style): String? =
+            rowState.subtitle(now?.ago(summary.updatedAtEpochMs, lang, style).orEmpty(), lang)
+        val saysWhen = rowState != HomeRunningRowState.OFFLINE && now?.isKnown(summary.updatedAtEpochMs) == true
         HomeNeedsYouSegmentedRow(
             coordinator = coordinator,
             menu = rowMenu,
             rowKey = homeRowKey(summary, inSheet),
             summary = summary,
             title = coordinator.displayTitleForSummary(summary),
-            subtitle = rowState.subtitle(relTime, lang) ?: runningSubtitle(runtimePrefix, summary, activity.first),
-            startedAt = activity.second?.takeIf { rowState.showsElapsedTime },
+            subtitle = lateSubtitle(UeTime.Style.LINE) ?: runningSubtitle(runtimePrefix, summary, activity.first),
+            spokenSubtitle = if (saysWhen) lateSubtitle(UeTime.Style.VOICE) else null,
+            seconds = homeSeconds,
+            startedAt = activity.second?.takeIf { rowState.showsElapsedTime && it > 1_000_000_000_000L },
             isRingAnimated = rowState.isAnimated,
             isWaiting = false,
             waitingIcon = HomeRowGlyphs.Command,
@@ -1238,7 +1205,6 @@ fun AgentsHomeScreen(
         } else {
             bodyText
         }
-        val relTime = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, lang)
         HomeUnreadSegmentedRow(
             coordinator = coordinator,
             menu = rowMenu,
@@ -1247,7 +1213,6 @@ fun AgentsHomeScreen(
             title = coordinator.displayTitleForSummary(summary),
             subtitle = unreadSubtitle,
             isError = isError,
-            trailingTime = relTime.takeIf { it.isNotBlank() },
             segmentPosition = pos,
             dotModifier = dotModifier,
             onClick = {
@@ -1513,64 +1478,24 @@ fun AgentsHomeScreen(
                                         }
                                     }
                                 }
-                                .semantics {
-                                    stateDescription = when {
-                                        isConnectingToHost -> lang.t("Connecting", "连接中")
-                                        !coordinator.isVerificationMode &&
-                                            connectionState.hasPairedBackend &&
-                                            !connectionState.isDeviceNetworkReachable -> lang.t("No Network", "无网络")
-                                        !coordinator.isVerificationMode &&
-                                            connectionState.hasPairedBackend &&
-                                            !isHostOnline -> offlineText
-                                        else -> activeTargetSyncState.hostStatusText(lang)
-                                    }
-                                }
+                                .semantics { stateDescription = shownStatus.selectedHostStatusText(lang) }
                                 .testTag("host-switcher-pill"),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Surface(
-                                shape = RoundedCornerShape(radii.chip),
-                                color = Color.Transparent,
-                                border = BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .height(style.metrics.filterPillHeight)
-                                        .padding(start = spacing.s8, end = spacing.s12),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(spacing.s6),
-                                ) {
-                                    if (isConnectingToHost) {
-                                        PocketIonBrandRingSpinner(
-                                            size = style.iconSizes.inline,
-                                            animated = !coordinator.isVerificationMode,
-                                            modifier = Modifier.testTag("host-switcher-loading-indicator"),
-                                        )
-                                    } else {
-                                        StatusDot(
-                                            color = hostDotColor,
-                                            size = style.metrics.statusDotSize,
-                                            glow = false,
-                                        )
-                                    }
-                                    Text(
-                                        text = hostDisplayName,
-                                        style = style.typography.labelLarge,
-                                        color = colors.inkReading,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false),
-                                    )
-                                    if (showHostChevron) {
-                                        Icon(
-                                            imageVector = LineGlyphs.ChevronDown,
-                                            contentDescription = tr("Switch host", "切换主机"),
-                                            tint = colors.inkSecondary,
-                                            modifier = Modifier.size(spacing.s16),
-                                        )
-                                    }
-                                }
-                            }
+                            PocketIonHostPill(
+                                name = if (shownStatus.reason == HostStatusReason.NO_NETWORK) UeWords.noNetwork(lang) else hostName,
+                                spokenName = hostName,
+                                word = shownStatus.hostPillWord(lang),
+                                mark = shownStatus.hostPillMark,
+                                slot = shownStatus.hostStatusSlot(
+                                    cloud = hostScope == AgentsHostFilterScope.AntigravityCloud ||
+                                        (hostScope == AgentsHostFilterScope.AllHosts && showsCloudOnly),
+                                ),
+                                steadyWords = steadyHostPillWords(lang),
+                                switchLabel = if (showHostChevron) tr("Switch host", "切换主机") else null,
+                                allowsHalo = !rememberIsSavingPower().value,
+                                animated = !coordinator.isVerificationMode,
+                            )
                         }
 
                         DropdownMenu(
@@ -1579,55 +1504,53 @@ fun AgentsHomeScreen(
                             containerColor = MaterialTheme.antigravityColors.surfaceMenu,
                             shape = RoundedCornerShape(16.dp),
                         ) {
-                            if (!coordinator.isVerificationMode && connectionState.hasPairedBackend && !isHostOnline) {
-                                if (!isConnectingToHost) {
-                                    var menuRemainingSec by remember(hostMenuExpanded, connectionState.nextReconnectAtEpochMs) {
-                                        mutableStateOf(
-                                            connectionState.nextReconnectAtEpochMs?.let { nextAt ->
-                                                ceil((nextAt - currentTimeMillis()).coerceAtLeast(0L) / 1000.0).toInt()
-                                            },
-                                        )
-                                    }
-                                    LaunchedEffect(hostMenuExpanded, connectionState.nextReconnectAtEpochMs) {
-                                        val targetAt = connectionState.nextReconnectAtEpochMs ?: return@LaunchedEffect
-                                        var rem = ceil((targetAt - currentTimeMillis()).coerceAtLeast(0L) / 1000.0).toInt()
-                                        menuRemainingSec = rem
-                                        while (hostMenuExpanded && rem > 0) {
-                                            delay(1_000L)
-                                            val wallRem = ceil((targetAt - currentTimeMillis()).coerceAtLeast(0L) / 1000.0).toInt()
-                                            rem = minOf(rem - 1, wallRem).coerceAtLeast(0)
-                                            menuRemainingSec = rem
-                                        }
-                                    }
-                                    val isZh = (lang == AppLanguage.ZH_HANS)
-                                    val offlineReason = ConnectionPowerPolicy.formatConciseOfflineReason(
-                                        isDeviceNetworkReachable = connectionState.isDeviceNetworkReachable,
-                                        requiresCloudSignIn = connectionState.requiresCloudSignIn,
-                                        errorText = connectionState.errorText,
-                                        isChinese = isZh,
-                                    )
-                                    val retrySuffix = if (connectionState.isDeviceNetworkReachable && !connectionState.requiresCloudSignIn) {
-                                        val remSec = menuRemainingSec
-                                            ?: (connectionState.lifecyclePhase as? ConnectionLifecyclePhase.OfflineBackoff)?.let { phase ->
-                                                ceil(phase.nextRetrySeconds).toInt()
-                                            }
-                                        remSec?.let {
-                                            " · " + ConnectionPowerPolicy.formatRetryCountdownLabel(it, isChinese = isZh)
-                                        }.orEmpty()
-                                    } else {
-                                        ""
-                                    }
-                                    Text(
-                                        text = "$offlineReason$retrySuffix",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = colors.inkSecondary,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier
-                                            .padding(horizontal = 12.dp, vertical = 6.dp)
-                                            .testTag("host-menu-offline-reason"),
+                            if (shownStatus.state == HostShown.OFFLINE) {
+                                var menuRemainingSec by remember(hostMenuExpanded, connectionState.nextReconnectAtEpochMs) {
+                                    mutableStateOf(
+                                        connectionState.nextReconnectAtEpochMs?.let { nextAt ->
+                                            ceil((nextAt - currentTimeMillis()).coerceAtLeast(0L) / 1000.0).toInt()
+                                        },
                                     )
                                 }
+                                LaunchedEffect(hostMenuExpanded, connectionState.nextReconnectAtEpochMs) {
+                                    val targetAt = connectionState.nextReconnectAtEpochMs ?: return@LaunchedEffect
+                                    var rem = ceil((targetAt - currentTimeMillis()).coerceAtLeast(0L) / 1000.0).toInt()
+                                    menuRemainingSec = rem
+                                    while (hostMenuExpanded && rem > 0) {
+                                        delay(1_000L)
+                                        val wallRem = ceil((targetAt - currentTimeMillis()).coerceAtLeast(0L) / 1000.0).toInt()
+                                        rem = minOf(rem - 1, wallRem).coerceAtLeast(0)
+                                        menuRemainingSec = rem
+                                    }
+                                }
+                                val isZh = (lang == AppLanguage.ZH_HANS)
+                                val offlineReason = ConnectionPowerPolicy.formatConciseOfflineReason(
+                                    isDeviceNetworkReachable = connectionState.isDeviceNetworkReachable,
+                                    requiresCloudSignIn = connectionState.requiresCloudSignIn,
+                                    errorText = connectionState.errorText,
+                                    isChinese = isZh,
+                                )
+                                val retrySuffix = if (connectionState.isDeviceNetworkReachable && !connectionState.requiresCloudSignIn) {
+                                    val remSec = menuRemainingSec
+                                        ?: (connectionState.lifecyclePhase as? ConnectionLifecyclePhase.OfflineBackoff)?.let { phase ->
+                                            ceil(phase.nextRetrySeconds).toInt()
+                                        }
+                                    remSec?.let {
+                                        " · " + ConnectionPowerPolicy.formatRetryCountdownLabel(it, isChinese = isZh)
+                                    }.orEmpty()
+                                } else {
+                                    ""
+                                }
+                                Text(
+                                    text = "$offlineReason$retrySuffix",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.inkSecondary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                                        .testTag("host-menu-offline-reason"),
+                                )
                                 DropdownMenuItem(
                                     text = {
                                         Text(
@@ -1667,6 +1590,25 @@ fun AgentsHomeScreen(
                                         }
                                     },
                                     modifier = Modifier.testTag("host-option-reconnect"),
+                                )
+                                HorizontalDivider(color = colors.subtleDivider)
+                            } else if (shownStatus.state == HostShown.DELAYED) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(text = UeWords.retry(lang), color = colors.accentPeriwinkle, fontWeight = FontWeight.Medium)
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Refresh,
+                                            contentDescription = null,
+                                            tint = colors.accentPeriwinkle,
+                                        )
+                                    },
+                                    onClick = {
+                                        hostMenuExpanded = false
+                                        triggerHomePullRefresh()
+                                    },
+                                    modifier = Modifier.testTag("host-option-retry"),
                                 )
                                 HorizontalDivider(color = colors.subtleDivider)
                             }
@@ -1729,11 +1671,7 @@ fun AgentsHomeScreen(
                             pairedLocalHosts.forEach { host ->
                                 val isSelectedHost = hostScope is AgentsHostFilterScope.LocalHost &&
                                     (hostScope.id == host.instanceId || (hostScope.id.isBlank() && hostScope.name == host.hostname))
-                                val status = connectionState.displaySyncState(
-                                    AgentsHostFilterScope.LocalHost(host.instanceId, host.hostname),
-                                    hostSyncHealthMap, coordinator.isVerificationMode,
-                                )
-                                val hostOnline = status != HostBusinessSyncState.UNAVAILABLE
+                                val status = shownHostStatus(AgentsHostFilterScope.LocalHost(host.instanceId, host.hostname))
                                 DropdownMenuItem(
                                     text = {
                                         Column {
@@ -1786,7 +1724,6 @@ fun AgentsHomeScreen(
                                     },
                                     leadingIcon = {
                                         HostDeviceMenuIcon(
-                                            isOnline = hostOnline,
                                             status = status,
                                             isSelected = isSelectedHost,
                                         )
@@ -2259,8 +2196,8 @@ fun AgentsHomeScreen(
                                                         tr("Syncing repositories...", "正在同步仓库…")
                                                     } else {
                                                         tr(
-                                                            "No repositories on $hostDisplayName",
-                                                            "$hostDisplayName 上暂无仓库",
+                                                            "No repositories on $hostName",
+                                                            "$hostName 上暂无仓库",
                                                         )
                                                     },
                                                     color = colors.inkSecondary,
@@ -3345,6 +3282,7 @@ fun AgentsHomeScreen(
                     null
                 },
                 onDismiss = { openList = null },
+                questions = { ConversationRowMenuDialogs(coordinator, rowMenu) },
             ) { summary, position, index ->
                 when (section) {
                     HomeList.WAITING -> renderWaiting(summary, position, index, true)
@@ -3353,7 +3291,7 @@ fun AgentsHomeScreen(
                 }
             }
         }
-        ConversationRowMenuDialogs(coordinator, rowMenu)
+        if (openList == null) ConversationRowMenuDialogs(coordinator, rowMenu)
 
         activeHomePastedTextChip?.let { chip ->
             val decoded = chip.decodedPastedText().orEmpty()
@@ -3465,14 +3403,6 @@ fun AgentsHomeScreen(
                 activeHost?.channel == dev.antigravity.shared.model.RemoteConnectionChannel.CLOUD_RELAY -> "Cloud relay"
                 else -> "LAN"
             }
-            val relTime = lastErrTs?.let { ts ->
-                val sec = ((dev.antigravity.shared.protocol.currentTimeMillis() - ts) / 1000L).coerceAtLeast(0L)
-                when {
-                    sec < 60L -> "${sec}s ago"
-                    sec < 3600L -> "${sec / 60L}m ago"
-                    else -> "${sec / 3600L}h ago"
-                }
-            }
             val feedbackUriHandler = androidx.compose.ui.platform.LocalUriHandler.current
             dev.antigravity.android.ui.feedback.FeedbackIssueSheet(
                 environment = dev.antigravity.shared.model.FeedbackEnvironmentSnapshot(
@@ -3483,8 +3413,8 @@ fun AgentsHomeScreen(
                     desktopVersion = activeHost?.version,
                     connectionLabel = connLabel,
                     lastErrorCode = lastErrCode,
-                    lastErrorRelativeTime = relTime,
                 ),
+                lastErrorAtMs = lastErrTs,
                 initialTitle = feedbackInitialTitle,
                 onCompleted = { outcome ->
                     updateHomeDraft("")
@@ -3625,6 +3555,9 @@ private fun HomeNeedsYouSegmentedRow(
     motion: HomeMotion,
     segmentPosition: PocketIonSegmentedPosition,
     onClick: () -> Unit,
+    /** Only for a subtitle with a time in it. */
+    spokenSubtitle: String? = null,
+    seconds: PageSeconds? = null,
     startedAt: Long? = null,
     isRingAnimated: Boolean = true,
     isOffline: Boolean = false,
@@ -3693,6 +3626,7 @@ private fun HomeNeedsYouSegmentedRow(
                 ) { isThrough ->
                     HomeRowSubtitle(
                         text = if (isThrough) HomeListActionLabel.through(LocalAppLanguage.current) else subtitle,
+                        spoken = spokenSubtitle.takeUnless { isThrough },
                         color = when {
                             isThrough -> colors.slotEmeraldText
                             isOffline -> colors.inkSecondary
@@ -3702,23 +3636,12 @@ private fun HomeNeedsYouSegmentedRow(
                     )
                 }
             } else {
-                HomeRowSubtitle(text = subtitle, color = colors.inkSecondary)
+                HomeRowSubtitle(text = subtitle, color = colors.inkSecondary, spoken = spokenSubtitle)
             }
         }
 
-        if (startedAt != null && startedAt > 1_000_000_000_000L && startedAt <= currentTimeMillis()) {
-            val minutes by produceState((currentTimeMillis() - startedAt) / 60_000, startedAt) {
-                while (true) {
-                    val elapsed = (currentTimeMillis() - startedAt).coerceAtLeast(0L)
-                    value = elapsed / 60_000
-                    delay(60_000 - elapsed % 60_000)
-                }
-            }
-            Text(
-                if (minutes == 0L) tr("<1m", "不到 1 分钟") else tr("${minutes}m", "${minutes} 分钟"),
-                style = style.typography.bodySmall,
-                color = colors.inkMuted,
-            )
+        if (seconds != null) {
+            RunningClock(startedAtMs = startedAt, seconds = seconds, modifier = Modifier.testTag(rowTimeTag(summary.cascadeId)))
         }
         when {
             // The place of the chevron stays: the words beside it do not move.
@@ -3761,10 +3684,15 @@ private fun HomeNeedsYouSegmentedRow(
 }
 
 @Composable
-private fun HomeRowSubtitle(text: String, color: Color) {
+private fun HomeRowSubtitle(text: String, color: Color, spoken: String? = null) {
+    val textStyle = LocalPocketIonStyle.current.typography.rowSubtitle
+    if (spoken != null) {
+        TimedLine(text = text, spoken = spoken, style = textStyle, color = color)
+        return
+    }
     Text(
         text = text,
-        style = LocalPocketIonStyle.current.typography.rowSubtitle,
+        style = textStyle,
         color = color,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
@@ -3780,7 +3708,6 @@ private fun HomeUnreadSegmentedRow(
     title: String,
     subtitle: String,
     isError: Boolean,
-    trailingTime: String?,
     segmentPosition: PocketIonSegmentedPosition,
     onClick: () -> Unit,
     dotModifier: Modifier = Modifier,
@@ -3825,13 +3752,7 @@ private fun HomeUnreadSegmentedRow(
             )
         }
 
-        if (trailingTime != null) {
-            Text(
-                text = trailingTime,
-                style = style.typography.bodySmall,
-                color = colors.inkMuted,
-            )
-        }
+        RowTime(cascadeId = summary.cascadeId, thenMs = summary.updatedAtEpochMs)
         HomeRowChevron()
     }
 }
@@ -3889,6 +3810,8 @@ private fun HomeSectionSheet(
     count: Int,
     action: (@Composable () -> Unit)?,
     onDismiss: () -> Unit,
+    /** What a row's menu asks. Over the sheet, so composed in it. */
+    questions: @Composable () -> Unit,
     row: @Composable (CascadeSummary, PocketIonSegmentedPosition, Int) -> Unit,
 ) {
     val style = LocalPocketIonStyle.current
@@ -3916,16 +3839,11 @@ private fun HomeSectionSheet(
         HomeList.UNREAD -> "home-unread-sheet"
         HomeList.RUNNING -> "home-running-sheet"
     }
-    val scrimTag = when (section) {
-        HomeList.WAITING -> "home-pending-approvals-scrim"
-        HomeList.UNREAD -> "home-unread-scrim"
-        HomeList.RUNNING -> "home-running-scrim"
-    }
     AntigravityMaterialSheetContainer(
         onDismiss = onDismiss,
         sheetModifier = Modifier.testTag(sheetTag),
-        scrimTestTag = scrimTag,
     ) {
+        questions()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -4120,16 +4038,13 @@ private fun GlobalSearchModalSheet(
         modifier = modifier,
         containerColor = colors.canvasObsidian,
         sheetModifier = Modifier
-            .fillMaxHeight(GLOBAL_SEARCH_MAX_HEIGHT_FRACTION)
-            .wrapContentHeight(Alignment.Bottom)
-            .animateContentSize(
-                AntigravityMotion.Springs.defaultSpatial(
-                    reducedMotion = style.reducedMotion || coordinator.isVerificationMode,
-                ),
+            // Not higher than this share, and as high while someone searches.
+            .then(
+                (LocalConfiguration.current.screenHeightDp.dp * GLOBAL_SEARCH_MAX_HEIGHT_FRACTION).let { most ->
+                    if (isExpanded) Modifier.height(most) else Modifier.heightIn(max = most)
+                },
             )
             .testTag("global-search-sheet"),
-        scrimTestTag = "global-search-scrim",
-        shadowElevation = 0.dp,
     ) {
         AntigravityMaterialSearchBarPill(
             query = query,
@@ -4228,7 +4143,7 @@ private fun GlobalSearchModalSheet(
                             cascadeId = item.cascadeId,
                             title = coordinator.displayTitleForSummary(item),
                             project = displayProject,
-                            relativeTime = AppLocalizationFormatter.localizeRelativeTime(item.relativeTimeLabel, lang),
+                            updatedAtMs = item.updatedAtEpochMs,
                             activity = ConversationRowActivity.of(
                                 summary = item,
                                 hasFailedSend = item.cascadeId in failedCascadeIds,
@@ -4364,6 +4279,7 @@ fun AgentsSidebarDrawerContent(
     val workspaceState by coordinator.workspaceStore.state.collectAsStateWithLifecycle()
     val displayOptions = workspaceState.displayOptions
     val drawerHealth by coordinator.hostSyncHealthFlow.collectAsStateWithLifecycle()
+    val shownHostStatus = rememberShownHostStatus(coordinator)
     val hostScope = connectionState.selectedHostScope
     // Narrow observation to only step-keys + sync summaries so live chat streaming ticks
     // never re-scan summaries or recompose the drawer list during scroll.
@@ -4399,6 +4315,11 @@ fun AgentsSidebarDrawerContent(
     var isPullRefreshing by remember { mutableStateOf(false) }
     val pullRefreshState = rememberPullToRefreshState()
     val rowMenu = rememberConversationRowMenuState()
+    // All pinned conversations instead of the first five. Not saved: the drawer leaves the composition when it closes.
+    var isPinnedOpen by remember { mutableStateOf(false) }
+    val notLiveIds = remember(syncState.summaries, connectionState, drawerHealth) {
+        connectionState.notLiveConversationIds(syncState.summaries, drawerHealth, coordinator.isVerificationMode)
+    }
     val isDrawerSyncing = !coordinator.isVerificationMode &&
         connectionState.hasPairedBackend &&
         (connectionState.isConnecting || syncState.isRefreshing || isPullRefreshing)
@@ -4795,28 +4716,21 @@ fun AgentsSidebarDrawerContent(
 
         val hasPinnedSection = pinnedItems.isNotEmpty() || pinnedProjectGroups.isNotEmpty()
         val isPinnedCollapsed = WorkspaceAndAutomationStore.PINNED_SECTION_COLLAPSE_ID in workspaceState.collapsedProjectIds
-        val pinnedEntryCount = pinnedItems.size + pinnedProjectGroups.size
-        val pinnedStatusCounts = remember(pinnedItems, pinnedProjectGroups, failedCascadeIds, retryingCascadeIds) {
-            var total = SidebarTaskStatusHelper.countStatuses(
-                summaries = pinnedItems,
-                failedCascadeIds = failedCascadeIds,
-                retryingCascadeIds = retryingCascadeIds,
-            )
-            for ((_, items) in pinnedProjectGroups) {
-                total += SidebarTaskStatusHelper.countStatuses(
-                    summaries = items,
-                    failedCascadeIds = failedCascadeIds,
-                    retryingCascadeIds = retryingCascadeIds,
-                )
-            }
-            total
+        LaunchedEffect(isPinnedCollapsed) {
+            if (isPinnedCollapsed) isPinnedOpen = false
         }
-        val recentsStatusCounts = remember(recentsItems, failedCascadeIds, retryingCascadeIds) {
-            SidebarTaskStatusHelper.countStatuses(
-                summaries = recentsItems,
-                failedCascadeIds = failedCascadeIds,
-                retryingCascadeIds = retryingCascadeIds,
-            )
+        val pinnedEntryCount = pinnedItems.size + pinnedProjectGroups.size
+        fun statusCountsOf(summaries: List<CascadeSummary>) = SidebarTaskStatusHelper.countStatuses(
+            summaries = summaries,
+            failedCascadeIds = failedCascadeIds,
+            retryingCascadeIds = retryingCascadeIds,
+            notLiveCascadeIds = notLiveIds,
+        )
+        val pinnedStatusCounts = remember(pinnedItems, pinnedProjectGroups, failedCascadeIds, retryingCascadeIds, notLiveIds) {
+            pinnedProjectGroups.fold(statusCountsOf(pinnedItems)) { total, (_, items) -> total + statusCountsOf(items) }
+        }
+        val recentsStatusCounts = remember(recentsItems, failedCascadeIds, retryingCascadeIds, notLiveIds) {
+            statusCountsOf(recentsItems)
         }
 
         // Memoize flat item list + sticky-section index map so drawer recompositions never
@@ -4841,6 +4755,8 @@ fun AgentsSidebarDrawerContent(
             isRecentsCollapsed,
             failedCascadeIds,
             retryingCascadeIds,
+            notLiveIds,
+            isPinnedOpen,
         ) {
             val entries = mutableListOf<DrawerListEntry>()
             val stickySectionRanges = mutableListOf<DrawerStickySectionRange>()
@@ -4856,11 +4772,7 @@ fun AgentsSidebarDrawerContent(
                 val headerIndex = entries.size
                 val showHostDisambiguation = project.runtime != ProjectRuntimeTarget.CLOUD &&
                     project.name.trim().lowercase() in sections.duplicateLocalProjectNames
-                val statusCounts = SidebarTaskStatusHelper.countStatuses(
-                    summaries = projectItems,
-                    failedCascadeIds = failedCascadeIds,
-                    retryingCascadeIds = retryingCascadeIds,
-                )
+                val statusCounts = statusCountsOf(projectItems)
                 entries += DrawerListEntry.ProjectHeader(
                     project = project,
                     projectItems = projectItems,
@@ -4897,8 +4809,12 @@ fun AgentsSidebarDrawerContent(
                     statusCounts = pinnedStatusCounts,
                 )
                 if (!isPinnedCollapsed) {
-                    pinnedItems.forEach { summary ->
+                    val hiddenCount = SidebarPinnedRows.hiddenCount(pinnedItems.size, isOpen = isPinnedOpen)
+                    pinnedItems.dropLast(hiddenCount).forEach { summary ->
                         entries += DrawerListEntry.PinnedConversation(summary)
+                    }
+                    if (hiddenCount > 0) {
+                        entries += DrawerListEntry.PinnedMore(hiddenCount, statusCountsOf(pinnedItems.takeLast(hiddenCount)))
                     }
                     pinnedProjectGroups.forEach { (project, projectItems) ->
                         appendProjectGroupEntries(
@@ -4909,6 +4825,8 @@ fun AgentsSidebarDrawerContent(
                         )
                     }
                 }
+                // The gap belongs to Pinned, so that the next title pushes the sticky one out.
+                entries += DrawerListEntry.SectionSpacer(key = "spacer-before-projects", heightDp = UeSpec.Distance.SECTION)
                 if (!isPinnedCollapsed) {
                     stickySectionRanges += DrawerStickySectionRange(
                         kind = DrawerStickySectionKind.PINNED,
@@ -4962,7 +4880,7 @@ fun AgentsSidebarDrawerContent(
             }
 
             if (recentsItems.isNotEmpty()) {
-                entries += DrawerListEntry.SectionSpacer(key = "spacer-before-recents", heightDp = 10)
+                entries += DrawerListEntry.SectionSpacer(key = "spacer-before-recents", heightDp = UeSpec.Distance.SECTION)
             }
             stickySectionRanges += DrawerStickySectionRange(
                 kind = DrawerStickySectionKind.PROJECTS,
@@ -4997,6 +4915,11 @@ fun AgentsSidebarDrawerContent(
             )
         }
         val listState = rememberLazyListState()
+        val listMotion = rememberDrawerListMotion(
+            folds = workspaceState.collapsedProjectIds to isPinnedOpen,
+            rows = drawerListEntries,
+            reducedMotion = style.reducedMotion,
+        ).takeUnless { coordinator.isVerificationMode }
         val sectionHeaderHeightsPx = remember { mutableStateMapOf<DrawerStickySectionKind, Int>() }
         val projectHeaderHeightsPx = remember { mutableStateMapOf<String, Int>() }
 
@@ -5089,6 +5012,7 @@ fun AgentsSidebarDrawerContent(
                     key = { it.key },
                     contentType = { it::class },
                 ) { entry ->
+                    val rowMotion = drawerRowMotion(listMotion)
                     when (entry) {
                         is DrawerListEntry.PinnedSectionHeader -> {
                             DrawerPinnedSectionHeader(
@@ -5097,7 +5021,7 @@ fun AgentsSidebarDrawerContent(
                                 statusCounts = entry.statusCounts,
                                 isSticky = false,
                                 coordinator = coordinator,
-                                modifier = Modifier.onSizeChanged { size ->
+                                modifier = rowMotion.onSizeChanged { size ->
                                     if (size.height > 0 && sectionHeaderHeightsPx[DrawerStickySectionKind.PINNED] != size.height) {
                                         sectionHeaderHeightsPx[DrawerStickySectionKind.PINNED] = size.height
                                     }
@@ -5112,17 +5036,30 @@ fun AgentsSidebarDrawerContent(
                                 isRetryingSend = entry.summary.cascadeId in retryingCascadeIds,
                                 displayTitle = coordinator.displayTitleForSummary(entry.summary),
                                 animated = !coordinator.isVerificationMode,
+                                modifier = rowMotion,
+                                nameStart = DrawerNameStart.Section,
+                                isNotLive = entry.summary.cascadeId in notLiveIds,
                                 onClick = { onOpenConversation(entry.summary.cascadeId) },
                                 isMenuExpanded = rowMenu.isOpen(entry.key),
                                 onLongClick = { rowMenu.open(entry.key) },
                                 menuContent = {
-                                    ConversationRowMenu(coordinator, rowMenu, entry.key, entry.summary, DrawerRowMenuOffset)
+                                    ConversationRowMenu(coordinator, rowMenu, entry.key, entry.summary, drawerRowMenuOffset(DrawerNameStart.Section))
                                 },
                             )
                         }
 
+                        is DrawerListEntry.PinnedMore -> {
+                            DrawerPinnedMoreRow(
+                                hiddenCount = entry.hiddenCount,
+                                counts = entry.statusCounts,
+                                chevronEnd = DrawerEnd.DisclosureGlyph,
+                                onClick = { isPinnedOpen = true },
+                                modifier = rowMotion,
+                            )
+                        }
+
                         is DrawerListEntry.SectionSpacer -> {
-                            Spacer(modifier = Modifier.height(entry.heightDp.dp))
+                            Spacer(modifier = rowMotion.height(entry.heightDp.dp))
                         }
 
                         is DrawerListEntry.ProjectsSectionHeader -> {
@@ -5131,7 +5068,7 @@ fun AgentsSidebarDrawerContent(
                                 isSticky = false,
                                 onOpenDisplayOptions = onOpenDisplayOptions,
                                 onOpenNewProject = onOpenNewProject,
-                                modifier = Modifier.onSizeChanged { size ->
+                                modifier = rowMotion.onSizeChanged { size ->
                                     if (size.height > 0 && sectionHeaderHeightsPx[DrawerStickySectionKind.PROJECTS] != size.height) {
                                         sectionHeaderHeightsPx[DrawerStickySectionKind.PROJECTS] = size.height
                                     }
@@ -5140,10 +5077,10 @@ fun AgentsSidebarDrawerContent(
                         }
 
                         is DrawerListEntry.RuntimeSectionHeader -> {
-                            val status = connectionState.displaySyncState(entry.scope, drawerHealth, coordinator.isVerificationMode)
+                            val status = shownHostStatus(entry.scope)
                             val headerIconTint = status.hostStatusSlot(entry.isCloud).fillColor(colors)
                             Box(
-                                modifier = Modifier
+                                modifier = rowMotion
                                     .fillMaxWidth()
                                     .padding(
                                         start = spacing.s28,
@@ -5173,9 +5110,9 @@ fun AgentsSidebarDrawerContent(
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f, fill = false),
                                     )
-                                    if (status != HostBusinessSyncState.FRESH) {
+                                    status.hostStatusWord(lang)?.let { word ->
                                         Text(
-                                            text = status.hostStatusText(lang),
+                                            text = word,
                                             style = style.typography.bodyMedium,
                                             color = status.hostStatusSlot(entry.isCloud).textColor(colors),
                                         )
@@ -5202,7 +5139,7 @@ fun AgentsSidebarDrawerContent(
                                 onCopyProjectName = { name ->
                                     clipboardManager.setText(AnnotatedString(name))
                                 },
-                                modifier = Modifier.onSizeChanged { size ->
+                                modifier = rowMotion.onSizeChanged { size ->
                                     if (size.height > 0 && projectHeaderHeightsPx[entry.project.id] != size.height) {
                                         projectHeaderHeightsPx[entry.project.id] = size.height
                                     }
@@ -5218,11 +5155,14 @@ fun AgentsSidebarDrawerContent(
                                 isRetryingSend = entry.summary.cascadeId in retryingCascadeIds,
                                 displayTitle = coordinator.displayTitleForSummary(entry.summary),
                                 animated = !coordinator.isVerificationMode,
+                                modifier = rowMotion,
+                                nameStart = DrawerNameStart.Project,
+                                isNotLive = entry.summary.cascadeId in notLiveIds,
                                 onClick = { onOpenConversation(entry.summary.cascadeId) },
                                 isMenuExpanded = rowMenu.isOpen(entry.key),
                                 onLongClick = { rowMenu.open(entry.key) },
                                 menuContent = {
-                                    ConversationRowMenu(coordinator, rowMenu, entry.key, entry.summary, DrawerRowMenuOffset)
+                                    ConversationRowMenu(coordinator, rowMenu, entry.key, entry.summary, drawerRowMenuOffset(DrawerNameStart.Project))
                                 },
                             )
                         }
@@ -5235,11 +5175,14 @@ fun AgentsSidebarDrawerContent(
                                 isRetryingSend = entry.summary.cascadeId in retryingCascadeIds,
                                 displayTitle = coordinator.displayTitleForSummary(entry.summary),
                                 animated = !coordinator.isVerificationMode,
+                                modifier = rowMotion,
+                                nameStart = DrawerNameStart.Section,
+                                isNotLive = entry.summary.cascadeId in notLiveIds,
                                 onClick = { onOpenConversation(entry.summary.cascadeId) },
                                 isMenuExpanded = rowMenu.isOpen(entry.key),
                                 onLongClick = { rowMenu.open(entry.key) },
                                 menuContent = {
-                                    ConversationRowMenu(coordinator, rowMenu, entry.key, entry.summary, DrawerRowMenuOffset)
+                                    ConversationRowMenu(coordinator, rowMenu, entry.key, entry.summary, drawerRowMenuOffset(DrawerNameStart.Section))
                                 },
                             )
                         }
@@ -5254,7 +5197,7 @@ fun AgentsSidebarDrawerContent(
                                 isSticky = false,
                                 coordinator = coordinator,
                                 onNewConversation = onNewConversation,
-                                modifier = Modifier.onSizeChanged { size ->
+                                modifier = rowMotion.onSizeChanged { size ->
                                     if (size.height > 0 && sectionHeaderHeightsPx[DrawerStickySectionKind.RECENTS] != size.height) {
                                         sectionHeaderHeightsPx[DrawerStickySectionKind.RECENTS] = size.height
                                     }
@@ -5270,11 +5213,14 @@ fun AgentsSidebarDrawerContent(
                                 isRetryingSend = entry.summary.cascadeId in retryingCascadeIds,
                                 displayTitle = coordinator.displayTitleForSummary(entry.summary),
                                 animated = !coordinator.isVerificationMode,
+                                modifier = rowMotion,
+                                nameStart = DrawerNameStart.Section,
+                                isNotLive = entry.summary.cascadeId in notLiveIds,
                                 onClick = { onOpenConversation(entry.summary.cascadeId) },
                                 isMenuExpanded = rowMenu.isOpen(entry.key),
                                 onLongClick = { rowMenu.open(entry.key) },
                                 menuContent = {
-                                    ConversationRowMenu(coordinator, rowMenu, entry.key, entry.summary, DrawerRowMenuOffset)
+                                    ConversationRowMenu(coordinator, rowMenu, entry.key, entry.summary, drawerRowMenuOffset(DrawerNameStart.Section))
                                 },
                             )
                         }
@@ -5376,22 +5322,17 @@ fun AgentsSidebarDrawerContent(
 
         // UE v5 footer: Settings on the same two lines, and the computer said once as plain text.
         HorizontalDivider(color = colors.subtleDivider)
-        val drawerState = connectionState.displaySyncState(hostScope, drawerHealth, coordinator.isVerificationMode)
+        val drawerStatus = shownHostStatus(hostScope)
         val drawerCloud = hostScope == AgentsHostFilterScope.AntigravityCloud ||
-            (hostScope == AgentsHostFilterScope.AllHosts && connectionState.isCloudOnlyOnline &&
-                drawerState != HostBusinessSyncState.RECONNECTING)
+            (hostScope == AgentsHostFilterScope.AllHosts && connectionState.isCloudOnlyOnline && drawerStatus.state != HostShown.TRYING)
         val drawerHostTitle = when (hostScope) {
             AgentsHostFilterScope.AntigravityCloud -> tr("Cloud", "云端")
             is AgentsHostFilterScope.LocalHost -> hostScope.name.ifBlank { tr("Desktop", "桌面设备") }
             AgentsHostFilterScope.AllHosts -> if (drawerCloud) tr("Cloud Only", "仅云端") else tr("All Hosts", "全部主机")
         }
         // Online is the normal case and needs no word; anything else is said next to the name.
-        val drawerHostProblem = when {
-            !connectionState.isDeviceNetworkReachable -> tr("No Network", "无网络")
-            drawerState != HostBusinessSyncState.FRESH -> drawerState.hostStatusText(lang)
-            else -> null
-        }
-        val drawerHostSlot = drawerState.hostStatusSlot(drawerCloud)
+        val drawerHostProblem = drawerStatus.hostStatusWord(lang)?.let { drawerStatus.selectedHostStatusText(lang) }
+        val drawerHostSlot = drawerStatus.hostStatusSlot(drawerCloud)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -5408,13 +5349,13 @@ fun AgentsSidebarDrawerContent(
                 style = style.typography.titleMedium,
                 color = colors.inkReading,
                 maxLines = 1,
-                modifier = Modifier.weight(1f),
             )
+            // The computer gets what "Settings" leaves, so that large text shortens its name and not the button's.
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(spacing.s6, Alignment.End),
                 modifier = Modifier
-                    .weight(DRAWER_FOOTER_HOST_WEIGHT)
+                    .weight(1f)
                     .testTag("drawer-host"),
             ) {
                 StatusDot(
@@ -5503,12 +5444,8 @@ private object SidebarDrawerProjectionCache {
 private val DrawerSectionRowHeight = 40.dp
 private val DrawerFooterHeight = 64.dp
 
-/** Where every project and conversation name starts, from the drawer's edge. */
-private val DrawerNameStart = 64.dp
-
 /** A row's menu starts under its name and covers the row's lower edge, so it is clear which row it belongs to. */
-private val DrawerRowMenuOffset = DpOffset(x = DrawerNameStart, y = (-8).dp)
-private const val DRAWER_FOOTER_HOST_WEIGHT = 1.8f
+private fun drawerRowMenuOffset(nameStart: Dp) = DpOffset(x = nameStart, y = (-8).dp)
 
 /** Fills a 24dp slot at the drawer's 28dp line, so the words after it all start at 64. */
 @Composable
@@ -5552,7 +5489,7 @@ private fun DrawerTrailingButton(
 }
 
 /**
- * Expand / collapse on the right side. The chevron is narrower than its box, so [DrawerEnd.Disclosure] pulls the button
+ * Expand / collapse on the right side. The chevron is narrower than its box, so [DrawerEnd.disclosure] pulls the button
  * out until the drawn stroke, not the box, ends 28dp from the drawer's edge.
  */
 @Composable
@@ -5573,7 +5510,11 @@ private fun DrawerDisclosureButton(
 
 /** End padding that puts a trailing glyph's own edge on the 28dp line (its button is 48 wide and centred on it). */
 private object DrawerEnd {
-    val Disclosure = 7.dp
+    /** Pointing down the chevron is wider than pointing right. */
+    fun disclosure(isCollapsed: Boolean) = if (isCollapsed) 7.dp else 9.dp
+
+    /** The same line for the chevron alone, without its 48dp button around it. */
+    val DisclosureGlyph = 24.dp
     val NewProject = 13.dp
     val AddConversation = 10.dp
 
@@ -5581,15 +5522,17 @@ private object DrawerEnd {
     val Overlap = (-6).dp
 }
 
-/** `Pinned` or `ledger-svc`, and the count as plain text once the group is closed. */
+/** The number after `Pinned`, and after `ledger-svc` or `Recents` once that is closed. [isAlone]: on its own line it needs no dot before it. */
 @Composable
-private fun DrawerCollapsedCount(count: Int, style: TextStyle, tag: String) {
+private fun DrawerCollapsedCount(count: Int, style: TextStyle, tag: String, isAlone: Boolean = false) {
     Text(
-        text = " · $count",
+        text = if (isAlone) "$count" else " · $count",
         style = style,
         color = LocalPocketIonStyle.current.colors.inkSecondary,
         maxLines = 1,
-        modifier = Modifier.testTag(tag),
+        modifier = Modifier
+            .semantics { contentDescription = "$count" }
+            .testTag(tag),
     )
 }
 
@@ -5609,10 +5552,10 @@ private fun DrawerNavItem(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = spacing.s12)
-            .height(spacing.androidRowSingleLineHeight)
+            .heightIn(min = spacing.androidRowSingleLineHeight)
             .clip(RoundedCornerShape(style.radii.xxl28))
             .clickable(onClick = onClick)
-            .padding(horizontal = spacing.s16),
+            .padding(horizontal = spacing.s16, vertical = spacing.s6),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(spacing.s12),
     ) {
@@ -5621,7 +5564,7 @@ private fun DrawerNavItem(
             text = label,
             style = style.typography.titleMedium,
             color = colors.inkReading,
-            maxLines = 1,
+            maxLines = drawerNameMaxLines(),
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
@@ -5649,6 +5592,10 @@ private sealed interface DrawerListEntry {
 
     data class PinnedConversation(val summary: CascadeSummary) : DrawerListEntry {
         override val key: String = "pinned-${summary.cascadeId}"
+    }
+
+    data class PinnedMore(val hiddenCount: Int, val statusCounts: SidebarTaskStatusCounts) : DrawerListEntry {
+        override val key: String = "pinned-more"
     }
 
     data class SectionSpacer(override val key: String, val heightDp: Int) : DrawerListEntry
@@ -5708,123 +5655,6 @@ private sealed interface DrawerListEntry {
 }
 
 @Composable
-private fun DrawerCollapsedStatusSignals(
-    counts: SidebarTaskStatusCounts,
-    tagPrefix: String,
-    tagSuffix: String = "",
-) {
-    if (!counts.hasAny) return
-    val colors = MaterialTheme.antigravityColors
-    val suffix = if (tagSuffix.isEmpty()) "" else "-$tagSuffix"
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.padding(end = 2.dp),
-    ) {
-        if (counts.failedCount > 0) {
-            val failedDesc = if (counts.failedCount == 1) {
-                tr("1 failed send", "1 条发送失败")
-            } else {
-                tr("${counts.failedCount} failed sends", "${counts.failedCount} 条发送失败")
-            }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(3.5.dp),
-                modifier = Modifier
-                    .semantics(mergeDescendants = true) { contentDescription = failedDesc }
-                    .testTag("$tagPrefix-failed$suffix"),
-            ) {
-                StatusDot(color = colors.statusError, size = 6.dp, glow = false)
-                Text(
-                    text = "${counts.failedCount}",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        fontFeatureSettings = "tnum",
-                    ),
-                    color = colors.statusError,
-                )
-            }
-        }
-        if (counts.waitingCount > 0) {
-            val waitingDesc = if (counts.waitingCount == 1) {
-                tr("1 task needs confirmation", "1 个任务待确认")
-            } else {
-                tr("${counts.waitingCount} tasks need confirmation", "${counts.waitingCount} 个任务待确认")
-            }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(3.5.dp),
-                modifier = Modifier
-                    .semantics(mergeDescendants = true) { contentDescription = waitingDesc }
-                    .testTag("$tagPrefix-waiting$suffix"),
-            ) {
-                StatusDot(color = colors.statusWaiting, size = 6.dp, glow = false)
-                Text(
-                    text = "${counts.waitingCount}",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        fontFeatureSettings = "tnum",
-                    ),
-                    color = colors.statusWaiting,
-                )
-            }
-        }
-        if (counts.runningCount > 0) {
-            val runningDesc = if (counts.runningCount == 1) {
-                tr("1 running task", "1 个任务运行中")
-            } else {
-                tr("${counts.runningCount} running tasks", "${counts.runningCount} 个任务运行中")
-            }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(3.5.dp),
-                modifier = Modifier
-                    .semantics(mergeDescendants = true) { contentDescription = runningDesc }
-                    .testTag("$tagPrefix-running$suffix"),
-            ) {
-                StatusDot(color = colors.statusRunning, size = 6.dp, glow = false)
-                Text(
-                    text = "${counts.runningCount}",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        fontFeatureSettings = "tnum",
-                    ),
-                    color = colors.statusRunning,
-                )
-            }
-        }
-        if (counts.unreadDoneCount > 0) {
-            val doneDesc = if (counts.unreadDoneCount == 1) {
-                tr("1 newly completed task", "1 个新完成任务")
-            } else {
-                tr("${counts.unreadDoneCount} newly completed tasks", "${counts.unreadDoneCount} 个新完成任务")
-            }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(3.5.dp),
-                modifier = Modifier
-                    .semantics(mergeDescendants = true) { contentDescription = doneDesc }
-                    .testTag("$tagPrefix-done$suffix"),
-            ) {
-                StatusDot(color = colors.statusDone, size = 6.dp, glow = false)
-                Text(
-                    text = "${counts.unreadDoneCount}",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        fontFeatureSettings = "tnum",
-                    ),
-                    color = colors.statusDone,
-                )
-            }
-        }
-    }
-}
-
-@Composable
 private fun DrawerPinnedSectionHeader(
     isCollapsed: Boolean,
     entryCount: Int,
@@ -5851,16 +5681,27 @@ private fun DrawerPinnedSectionHeader(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(DrawerSectionRowHeight)
+            .heightIn(min = DrawerSectionRowHeight)
             .clickable(onClick = togglePinned)
-            .padding(start = style.spacing.s28, end = DrawerEnd.Disclosure)
+            .padding(start = DrawerNameStart.Section, end = DrawerEnd.disclosure(isCollapsed))
             .semantics {
                 stateDescription = if (isCollapsed) "collapsed" else "expanded"
             }
             .testTag(if (isSticky) "sticky-section-pinned" else "sidebar-section-pinned"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+        DrawerTitleLine(
+            modifier = Modifier.weight(1f),
+            signals = {
+                if (isCollapsed) {
+                    DrawerStatusSignals(
+                        counts = statusCounts,
+                        modifier = Modifier.padding(start = UeSpec.Distance.INLINE.dp),
+                        tagPrefix = if (isSticky) "sticky-sidebar-pinned-collapsed" else "sidebar-pinned-collapsed",
+                    )
+                }
+            },
+        ) {
             Text(
                 text = pinnedLabel,
                 style = style.typography.titleSmall,
@@ -5869,18 +5710,10 @@ private fun DrawerPinnedSectionHeader(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false),
             )
-            if (isCollapsed) {
-                DrawerCollapsedCount(
-                    count = entryCount,
-                    style = style.typography.titleSmall,
-                    tag = if (isSticky) "sticky-pinned-collapsed-count" else "sidebar-pinned-collapsed-count",
-                )
-            }
-        }
-        if (isCollapsed) {
-            DrawerCollapsedStatusSignals(
-                counts = statusCounts,
-                tagPrefix = if (isSticky) "sticky-sidebar-pinned-collapsed" else "sidebar-pinned-collapsed",
+            DrawerCollapsedCount(
+                count = entryCount,
+                style = style.typography.titleSmall,
+                tag = if (isSticky) "sticky-pinned-collapsed-count" else "sidebar-pinned-collapsed-count",
             )
         }
         DrawerDisclosureButton(
@@ -5904,8 +5737,8 @@ private fun DrawerProjectsSectionHeader(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(DrawerSectionRowHeight)
-            .padding(start = style.spacing.s28, end = DrawerEnd.NewProject)
+            .heightIn(min = DrawerSectionRowHeight)
+            .padding(start = DrawerNameStart.Section, end = DrawerEnd.NewProject)
             .testTag(if (isSticky) "sticky-section-projects" else "sidebar-section-projects"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(DrawerEnd.Overlap),
@@ -5965,13 +5798,25 @@ private fun DrawerRecentsSectionHeader(
                     onClick = toggleRecents,
                     onLongClick = { recentsMenuExpanded = true },
                 )
-                .height(DrawerSectionRowHeight)
-                .padding(start = style.spacing.s28, end = DrawerEnd.AddConversation)
+                .heightIn(min = DrawerSectionRowHeight)
+                .padding(start = DrawerNameStart.Section, end = DrawerEnd.AddConversation)
                 .testTag(if (isSticky) "sticky-section-recents" else "project-header-$recentsGroupId"),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(DrawerEnd.Overlap),
         ) {
-            Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+            DrawerTitleLine(
+                modifier = Modifier.weight(1f),
+                signals = {
+                    if (isRecentsCollapsed) {
+                        DrawerStatusSignals(
+                            counts = statusCounts,
+                            modifier = Modifier.padding(start = UeSpec.Distance.INLINE.dp),
+                            tagPrefix = if (isSticky) "sticky-project-collapsed" else "project-collapsed",
+                            tagSuffix = recentsGroupId,
+                        )
+                    }
+                },
+            ) {
                 Text(
                     text = recentsLabel,
                     style = style.typography.titleSmall,
@@ -5987,13 +5832,6 @@ private fun DrawerRecentsSectionHeader(
                         tag = if (isSticky) "sticky-project-collapsed-count-$recentsGroupId" else "project-collapsed-count-$recentsGroupId",
                     )
                 }
-            }
-            if (isRecentsCollapsed) {
-                DrawerCollapsedStatusSignals(
-                    counts = statusCounts,
-                    tagPrefix = if (isSticky) "sticky-project-collapsed" else "project-collapsed",
-                    tagSuffix = recentsGroupId,
-                )
             }
             DrawerDisclosureButton(
                 label = recentsLabel,
@@ -6280,8 +6118,8 @@ private fun DrawerProjectHeaderRow(
                     },
                     onLongClick = { projectMenuExpanded = true },
                 )
-                .height(style.metrics.minTouchTarget)
-                .padding(start = style.spacing.s28, end = DrawerEnd.AddConversation)
+                .heightIn(min = UeSpec.Row.CONVERSATION.dp)
+                .padding(start = DrawerNameStart.Section, end = DrawerEnd.AddConversation)
                 .semantics {
                     stateDescription = if (isCloudProject) "cloud" else "local"
                 }
@@ -6303,18 +6141,38 @@ private fun DrawerProjectHeaderRow(
             } else {
                 ""
             }
-            Row(
+            val isFolded = isCollapsed && projectItems.isNotEmpty()
+            DrawerTitleLine(
                 modifier = Modifier
                     .weight(1f)
                     .padding(start = style.spacing.s12 - DrawerEnd.Overlap),
-                verticalAlignment = Alignment.CenterVertically,
+                count = {
+                    if (isFolded) {
+                        DrawerCollapsedCount(
+                            count = projectItems.size,
+                            style = style.typography.bodyLarge,
+                            tag = if (isSticky) "sticky-project-collapsed-count-${project.id}" else "project-collapsed-count-${project.id}",
+                            isAlone = isDrawerTextLarge(),
+                        )
+                    }
+                },
+                signals = {
+                    if (isFolded) {
+                        DrawerStatusSignals(
+                            counts = statusCounts,
+                            modifier = Modifier.padding(start = UeSpec.Distance.INLINE.dp),
+                            tagPrefix = if (isSticky) "sticky-project-collapsed" else "project-collapsed",
+                            tagSuffix = project.id,
+                        )
+                    }
+                },
             ) {
                 Column(modifier = Modifier.weight(1f, fill = false)) {
                     Text(
                         text = displayProjectName,
                         style = style.typography.titleMedium,
                         color = colors.inkReading,
-                        maxLines = 1,
+                        maxLines = drawerNameMaxLines(),
                         overflow = TextOverflow.Ellipsis,
                     )
                     if (hostSubline.isNotEmpty()) {
@@ -6330,31 +6188,6 @@ private fun DrawerProjectHeaderRow(
                         )
                     }
                 }
-                if (isCollapsed && projectItems.isNotEmpty()) {
-                    DrawerCollapsedCount(
-                        count = projectItems.size,
-                        style = style.typography.bodyLarge,
-                        tag = if (isSticky) "sticky-project-collapsed-count-${project.id}" else "project-collapsed-count-${project.id}",
-                    )
-                }
-                if (isPinnedGroup) {
-                    Spacer(modifier = Modifier.width(style.spacing.s6))
-                    Icon(
-                        imageVector = LineGlyphs.Pin,
-                        contentDescription = tr("Pinned project", "已置顶项目"),
-                        tint = colors.inkSecondary,
-                        modifier = Modifier
-                            .size(style.iconSizes.inline)
-                            .testTag(if (isSticky) "sticky-project-pinned-badge-${project.id}" else "project-pinned-badge-${project.id}"),
-                    )
-                }
-            }
-            if (isCollapsed && projectItems.isNotEmpty()) {
-                DrawerCollapsedStatusSignals(
-                    counts = statusCounts,
-                    tagPrefix = if (isSticky) "sticky-project-collapsed" else "project-collapsed",
-                    tagSuffix = project.id,
-                )
             }
             if (projectItems.isNotEmpty()) {
                 DrawerDisclosureButton(
@@ -6492,6 +6325,9 @@ private fun DrawerConversationRow(
     isRetryingSend: Boolean = false,
     displayTitle: String = summary.title,
     animated: Boolean = true,
+    nameStart: Dp,
+    isNotLive: Boolean,
+    modifier: Modifier = Modifier,
     isMenuExpanded: Boolean = false,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
@@ -6514,52 +6350,72 @@ private fun DrawerConversationRow(
             }
         }
 
-    Box(modifier = Modifier.fillMaxWidth()) {
+    Box(modifier = modifier.fillMaxWidth()) {
         Row(
             modifier = containerModifier
-                .height(style.metrics.minTouchTarget)
+                .heightIn(min = UeSpec.Row.CONVERSATION.dp)
                 .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-                .padding(start = DrawerNameStart - spacing.s12, end = spacing.s16)
+                .padding(start = nameStart - spacing.s12, end = spacing.s16, top = spacing.s6, bottom = spacing.s6)
                 .testTag("conversation-row-${summary.cascadeId}"),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(spacing.s10),
         ) {
-            Text(
-                text = displayTitle,
-                style = style.typography.rowTitle.copy(
-                    fontWeight = if (isSelected || summary.isUnread) FontWeight.Medium else FontWeight.Normal,
-                ),
-                color = when {
-                    isSelected -> colors.inkSelected
-                    summary.isUnread -> colors.inkReading
-                    else -> colors.inkBody
-                },
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-
-            DrawerConversationTrailingIndicator(
-                summary = summary,
+            val category = SidebarTaskStatusHelper.classifyConversation(
+                status = summary.status,
+                pendingInteractionTitle = summary.pendingInteractionTitle,
+                isUnread = summary.isUnread,
                 hasFailedSend = hasFailedSend,
                 isRetryingSend = isRetryingSend,
-                animated = animated,
+                isBackgroundWorking = summary.isBackgroundWorking,
+                hasRunningSubagents = summary.hasRunningSubagents,
+                isConnected = !isNotLive,
             )
+            // Without a mark it says when it was last heard of. Next to a large name there is no room for that.
+            val showsTime = category == null && !isRetryingSend
+            val isTextLarge = isDrawerTextLarge()
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = displayTitle,
+                    style = style.typography.rowTitle.copy(
+                        fontWeight = if (isSelected || summary.isUnread) FontWeight.Medium else FontWeight.Normal,
+                    ),
+                    color = when {
+                        isSelected -> colors.inkSelected
+                        summary.isUnread -> colors.inkReading
+                        else -> colors.inkBody
+                    },
+                    maxLines = drawerNameMaxLines(),
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (showsTime && isTextLarge) DrawerRowTime(summary, isNotLive)
+            }
+            if (!showsTime) {
+                DrawerConversationMark(
+                    summary = summary,
+                    category = category,
+                    isRetryingSend = isRetryingSend,
+                    hasFailedSend = hasFailedSend,
+                    animated = animated,
+                )
+            } else if (!isTextLarge) {
+                DrawerRowTime(summary, isNotLive)
+            }
         }
         menuContent()
     }
 }
 
+/** What the row says on its right, [category] as the titles count it. */
 @Composable
-internal fun DrawerConversationTrailingIndicator(
+private fun DrawerConversationMark(
     summary: CascadeSummary,
-    hasFailedSend: Boolean = false,
-    isRetryingSend: Boolean = false,
-    animated: Boolean = true,
+    category: SidebarQuickStatusFilter?,
+    hasFailedSend: Boolean,
+    isRetryingSend: Boolean,
+    animated: Boolean,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
-    val lang = LocalAppLanguage.current
     when {
         hasFailedSend -> {
             DrawerFailedSendDot(
@@ -6585,16 +6441,7 @@ internal fun DrawerConversationTrailingIndicator(
             }
         }
 
-        summary.pendingInteractionTitle != null ||
-            summary.status == CortexStepStatus.WAITING ||
-            summary.status == CortexStepStatus.BLOCKED -> {
-            PocketIonBrandMark(
-                size = style.iconSizes.badge + style.spacing.s2,
-                tint = colors.inkReading,
-                status = PocketIonBrandMarkStatus.NEEDS_YOU,
-                dotKnockoutColor = colors.surfaceSubtleBox,
-            )
-        }
+        category == SidebarQuickStatusFilter.WAITING -> DrawerStateDot(UeConversationState.NEEDS_YOU, colors.slotAmber)
 
         summary.isBackgroundWorking -> {
             val bgCount = summary.effectiveRunningBackgroundTaskCount
@@ -6611,28 +6458,42 @@ internal fun DrawerConversationTrailingIndicator(
             )
         }
 
-        summary.status == CortexStepStatus.IN_PROGRESS ||
-            summary.status == CortexStepStatus.PENDING ||
-            summary.hasRunningSubagents -> {
+        category == SidebarQuickStatusFilter.RUNNING -> {
             PocketIonBrandRingSpinner(
                 size = style.metrics.progressRingInlineSize,
                 animated = animated,
+                modifier = Modifier.saysState(UeConversationState.RUNNING, LocalAppLanguage.current),
             )
         }
 
-        summary.isUnread -> {
-            StatusDot(color = colors.slotEmerald, size = style.metrics.statusDotSize, glow = false)
-        }
+        category == SidebarQuickStatusFilter.FAILED -> DrawerStateDot(UeConversationState.FAILED, colors.slotCoral)
 
-        else -> {
-            Text(
-                text = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, lang),
-                style = style.typography.bodyMedium,
-                color = colors.inkSecondary,
-                maxLines = 1,
-            )
-        }
+        category == SidebarQuickStatusFilter.UNREAD_DONE -> DrawerStateDot(UeConversationState.UNREAD, colors.slotEmerald)
     }
+}
+
+@Composable
+private fun DrawerStateDot(state: UeConversationState, color: Color) {
+    StatusDot(
+        color = color,
+        size = LocalPocketIonStyle.current.metrics.statusDotSize,
+        glow = false,
+        modifier = Modifier.saysState(state, LocalAppLanguage.current),
+    )
+}
+
+private fun Modifier.saysState(state: UeConversationState, language: AppLanguage): Modifier =
+    semantics { contentDescription = state.voice(language).orEmpty() }
+
+@Composable
+private fun DrawerRowTime(summary: CascadeSummary, isNotLive: Boolean) {
+    // Of a lost computer's conversation only this is known: when it was last heard of.
+    val state = if (isNotLive) UeConversationState.NOT_CONNECTED else UeConversationState.READ
+    RowTime(
+        cascadeId = summary.cascadeId,
+        thenMs = summary.updatedAtEpochMs,
+        state = state.voice(LocalAppLanguage.current),
+    )
 }
 
 @Composable
@@ -6705,12 +6566,12 @@ internal fun hostDeviceMenuGlyphColor(
 
 @Composable
 private fun HostDeviceMenuIcon(
-    isOnline: Boolean,
-    status: HostBusinessSyncState,
+    status: HostStatusShown,
     isSelected: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.antigravityColors
+    val isOnline = status.state != HostShown.OFFLINE
     val glyphColor = hostDeviceMenuGlyphColor(
         colors = colors,
         isOnline = isOnline,

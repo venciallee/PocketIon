@@ -119,19 +119,27 @@ public struct KmpSendMessageResult: Sendable, Equatable {
     public let queuedInOutbox: Bool
     public let errorMessage: String?
     public let hostOfflineDetected: Bool
+    /// The answer was lost or could not be checked, so the host may have the message.
+    public let deliveryOutcomeUnknown: Bool
+    /// Nothing was sent, because the check before a retry found the message on the host or could not tell.
+    public let endedByDeliveryCheck: Bool
 
     public init(
         resolvedCascadeId: String,
         dispatchedLive: Bool,
         queuedInOutbox: Bool,
         errorMessage: String? = nil,
-        hostOfflineDetected: Bool = false
+        hostOfflineDetected: Bool = false,
+        deliveryOutcomeUnknown: Bool = false,
+        endedByDeliveryCheck: Bool = false
     ) {
         self.resolvedCascadeId = resolvedCascadeId
         self.dispatchedLive = dispatchedLive
         self.queuedInOutbox = queuedInOutbox
         self.errorMessage = errorMessage
         self.hostOfflineDetected = hostOfflineDetected
+        self.deliveryOutcomeUnknown = deliveryOutcomeUnknown
+        self.endedByDeliveryCheck = endedByDeliveryCheck
     }
 }
 
@@ -335,6 +343,16 @@ public struct KmpLiveChatUpdate: Sendable, Equatable {
         self.pendingWaitingSteps = pendingWaitingSteps
         self.hasWaitingStepsUpdate = hasWaitingStepsUpdate
     }
+}
+
+/// How old a saved skill list may be before the computer is asked again. The download is several MB.
+public enum SkillRead: Sendable, Equatable {
+    /// Uses what is saved and never asks the computer.
+    case savedOnly
+    /// The user opened a page that shows skills.
+    case opened
+    /// The user asked for a refresh.
+    case refresh
 }
 
 /// Dependency-inverted pure-Swift port for delegating core connection, conversation sync,
@@ -806,6 +824,18 @@ public protocol AntigravityKmpEnginePort: Sendable {
         instanceUuidOverride: String?
     ) async throws -> CustomizationsCatalog
 
+    /// `fetchCustomizationsCatalog` with a limit on how old its skills may be. `onPartialCatalog` gets the page
+    /// with saved skills (or none) while a new skill list, which can be several MB, still downloads.
+    func fetchCustomizationsCatalog(
+        workspaceUris: [String],
+        instanceUuidOverride: String?,
+        skillRead: SkillRead,
+        onPartialCatalog: (@Sendable (CustomizationsCatalog) -> Void)?
+    ) async throws -> CustomizationsCatalog
+
+    /// The `/` list with the skills saved on the phone. Asks no computer, so it also works without a connection.
+    func savedSlashCommands(workspaceUris: [String], instanceUuidOverride: String?) async -> [SlashCommandItem]?
+
     /// Fetches live Desktop slash commands via KMP (`GetSlashCommands` + `GetAllSkills` + `GetAllWorkflows` + `ListMcpPrompts`).
     func fetchSlashCommands(
         workspaceUris: [String],
@@ -1035,6 +1065,17 @@ public extension AntigravityKmpEnginePort {
         instanceUuidOverride: String?
     ) async throws -> CustomizationsCatalog {
         CustomizationsCatalog.empty
+    }
+    func fetchCustomizationsCatalog(
+        workspaceUris: [String],
+        instanceUuidOverride: String?,
+        skillRead: SkillRead,
+        onPartialCatalog: (@Sendable (CustomizationsCatalog) -> Void)?
+    ) async throws -> CustomizationsCatalog {
+        try await fetchCustomizationsCatalog(workspaceUris: workspaceUris, instanceUuidOverride: instanceUuidOverride)
+    }
+    func savedSlashCommands(workspaceUris: [String], instanceUuidOverride: String?) async -> [SlashCommandItem]? {
+        nil
     }
     func fetchSlashCommands(
         workspaceUris: [String],

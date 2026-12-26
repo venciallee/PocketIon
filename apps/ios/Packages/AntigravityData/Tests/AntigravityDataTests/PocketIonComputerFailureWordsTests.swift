@@ -33,10 +33,10 @@ final class PocketIonComputerFailureWordsTests: XCTestCase {
     func testSaysThatTheComputerIsOfflineOrDidntAnswer() {
         XCTAssertEqual(en(http(503, "Selected Antigravity Desktop host is offline")), "MacBook Pro is offline")
         XCTAssertEqual(zh(http(400, #"[9,"instance not registered"]"#)), "MacBook Pro 已离线")
-        XCTAssertEqual(en(http(504, "deadline exceeded")), "MacBook Pro didn’t answer")
-        XCTAssertEqual(en(http(500, ""), computer: "Desktop"), "Your computer didn’t answer")
-        XCTAssertEqual(en(Said(errorDescription: "Connection reset by peer")), "MacBook Pro didn’t answer")
-        XCTAssertEqual(en(URLError(.timedOut)), "MacBook Pro didn’t answer")
+        XCTAssertEqual(en(http(504, "deadline exceeded")), "MacBook Pro didn’t answer.")
+        XCTAssertEqual(en(http(500, ""), computer: "Desktop"), "Your computer didn’t answer.")
+        XCTAssertEqual(en(Said(errorDescription: "Connection reset by peer")), "MacBook Pro didn’t answer.")
+        XCTAssertEqual(en(URLError(.timedOut)), "MacBook Pro didn’t answer.")
         XCTAssertEqual(zh(AntigravityRPCError.invalidEndpoint), "暂时无法连接 MacBook Pro")
         XCTAssertEqual(zh(AntigravityRPCError.invalidEndpoint, computer: nil), "暂时无法连接你的电脑")
     }
@@ -52,8 +52,8 @@ final class PocketIonComputerFailureWordsTests: XCTestCase {
     /// Foundation words an error without a message as "The operation couldn’t be completed. (… error 1.)".
     func testNeverShowsTheCodeFoundationMakesUp() {
         struct Silent: Error {}
-        XCTAssertEqual(en(Silent()), "MacBook Pro didn’t answer")
-        XCTAssertEqual(zh(NSError(domain: "demo", code: 7)), "MacBook Pro 没有响应")
+        XCTAssertEqual(en(Silent()), "MacBook Pro didn’t answer.")
+        XCTAssertEqual(zh(NSError(domain: "demo", code: 7)), "MacBook Pro 没有回应。")
         XCTAssertNil(PocketIonComputerFailureWords.computersOwnWords(AntigravityRPCError.unauthorized("Unauthorized (401/403).")))
     }
 }

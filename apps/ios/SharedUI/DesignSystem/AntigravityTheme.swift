@@ -157,7 +157,7 @@ public enum AntigravityTheme {
         dark: RGB(white: 1.0, alpha: 0.08),
         light: RGB(PocketIonSpec.Palette.inkLight, alpha: 0.08)
     )
-    /// The stronger 1 pt line in a reply: under a table's head, at the edge of its still column, a quote's bar.
+    /// The stronger 1 pt line in a reply: under a table's head, a quote's bar.
     public static let hairlineStrong = dynamicColor(
         dark: PocketIonPalette.hairlineStrongDark,
         light: PocketIonPalette.hairlineStrongLight
@@ -417,6 +417,9 @@ public enum AntigravityTheme {
     #if canImport(UIKit)
     public static var canvasObsidianUIColor: UIColor {
         dynamicUIColor(dark: PocketIonPalette.canvasDark, light: PocketIonPalette.canvasLight)
+    }
+    public static var surfaceSheetUIColor: UIColor {
+        dynamicUIColor(dark: PocketIonPalette.drawerSheetDark, light: PocketIonPalette.drawerSheetLight)
     }
     public static var accentPeriwinkleUIColor: UIColor {
         dynamicUIColor(dark: PocketIonPalette.ionBlueDark, light: PocketIonPalette.ionBlueLight)

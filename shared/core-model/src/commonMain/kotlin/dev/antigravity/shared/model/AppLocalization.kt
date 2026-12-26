@@ -193,27 +193,6 @@ public object AppLocalizationFormatter {
         }
     }
 
-    public fun localizeRelativeTime(raw: String, language: AppLanguage): String {
-        if (!language.isChinese) return raw
-        val trimmed = raw.trim()
-        if (trimmed.equals("just now", ignoreCase = true) || trimmed.equals("now", ignoreCase = true)) {
-            return "刚刚"
-        }
-        val compact = Regex("^(\\d+)([smhdw])(\\s+ago)?$", RegexOption.IGNORE_CASE).matchEntire(trimmed)
-        if (compact != null) {
-            val n = compact.groupValues[1]
-            return when (compact.groupValues[2].lowercase()) {
-                "s" -> "${n}秒前"
-                "m" -> "${n}分钟前"
-                "h" -> "${n}小时前"
-                "d" -> "${n}天前"
-                "w" -> "${n}周前"
-                else -> raw
-            }
-        }
-        return raw
-    }
-
     public fun localizeAgentPersona(raw: String, language: AppLanguage): String {
         if (!language.isChinese) return raw
         return if (raw.equals("Default", ignoreCase = true)) "默认" else raw

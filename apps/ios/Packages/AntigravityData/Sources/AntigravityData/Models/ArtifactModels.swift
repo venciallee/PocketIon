@@ -69,7 +69,7 @@ public struct ArtifactSnapshot: Codable, Sendable, Equatable, Identifiable {
         self.requestFeedback = try container.decodeIfPresent(Bool.self, forKey: .requestFeedback) ?? false
         self.userFacing = try container.decodeIfPresent(Bool.self, forKey: .userFacing) ?? true
         self.version = try container.decodeIfPresent(Int.self, forKey: .version) ?? 1
-        self.updatedAt = try container.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date()
+        self.updatedAt = try container.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date(timeIntervalSince1970: 0)
     }
 
     public var isUserVisibleArtifact: Bool {
@@ -174,6 +174,7 @@ public struct ArtifactSnapshot: Codable, Sendable, Equatable, Identifiable {
                 requestFeedback: existing?.requestFeedback ?? false,
                 userFacing: true,
                 version: (existing?.version ?? 0) + 1,
+                updatedAt: max(existing?.updatedAt ?? Date(timeIntervalSince1970: 0), step.createdAt),
                 rawKindName: inferred.rawKindName
             )
         }
@@ -204,6 +205,7 @@ public struct ArtifactSnapshot: Codable, Sendable, Equatable, Identifiable {
                 }
                 existing.requestFeedback = existing.requestFeedback || item.requestFeedback
                 existing.version = max(existing.version, item.version)
+                existing.updatedAt = max(existing.updatedAt, item.updatedAt)
                 byKey[key] = existing
             } else {
                 orderedKeys.append(key)
@@ -693,17 +695,36 @@ public struct DiffLoadFailure: Sendable, Equatable {
 
     public var kind: Kind
     public var detail: String
+    /// The same for a sheet that lists the changed files. nil: the computer has no such list.
+    public var listFailure: SheetListFailure?
 
-    public init(kind: Kind, detail: String) {
+    public init(kind: Kind, detail: String, listFailure: SheetListFailure? = nil) {
         self.kind = kind
         self.detail = detail
+        self.listFailure = listFailure
     }
 
+    /// `computer`: its name, or nil when it isn't certain which one was asked.
+    /// `channel`: how the computer is reached. Through the relay a rejected sign-in is the Google one.
     public static func from(
         _ error: Error,
         unsupportedMessage: String,
         computer: String? = nil,
+        channel: RemoteConnectionChannel? = nil,
         language: AppLanguage = .english
+    ) -> DiffLoadFailure {
+        var failure = classify(error, unsupportedMessage: unsupportedMessage, computer: computer, language: language)
+        if !SheetListFailure.isCancellation(error) {
+            failure.listFailure = SheetListFailure.from(error, channel: channel)
+        }
+        return failure
+    }
+
+    private static func classify(
+        _ error: Error,
+        unsupportedMessage: String,
+        computer: String?,
+        language: AppLanguage
     ) -> DiffLoadFailure {
         let isAuth: Bool = switch error {
         case AntigravityRPCError.unauthorized: true

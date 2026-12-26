@@ -2,8 +2,8 @@ import AVFoundation
 import UIKit
 import XCTest
 
-/// Pictures, videos and files in a reply, in the real app against the mock Desktop: the system's share sheet, a video
-/// that loops, a refused sign-in, and a finger on a diagram.
+/// Pictures, videos, files and tables in a reply, in the real app: the system's share sheet, a video that loops, a refused
+/// sign-in, a finger on a diagram, and a table that moves as one.
 ///
 /// An extension, so that `verification/ios-simulator-runner.py` can select these tests like the others of the class.
 extension AntigravityInteractiveUITests {
@@ -311,6 +311,11 @@ extension AntigravityInteractiveUITests {
         let pinched = try settledMarker(in: app, "The step must still be in view after a pinch")
         XCTAssertGreaterThan(pinched.width, fit.width * 1.3, "Two fingers moving apart must enlarge the diagram")
         attachScreenshot(named: "Diagram_Pinched")
+
+        // 4. Back in the conversation, where it was.
+        app.buttons["mermaid-fullscreen-done"].firstMatch.tap()
+        XCTAssertTrue(waitForNonExistence(zoomIn, timeout: 6), "The full screen must close")
+        XCTAssertTrue(expand.isHittable, "The diagram must be back in the conversation")
         print(
             "[UITEST-DIAG] diagram: conversation of 140 pt \(moves.joined(separator: ", ")); "
                 + "full screen \(movedUp) of 80 pt up, \(movedLeft) of 60 pt left; "
@@ -362,6 +367,130 @@ extension AntigravityInteractiveUITests {
         print("[UITEST-DIAG] chip alone: \(before) pt before the letters, \(after) pt after them")
         XCTAssertTrue((4...8).contains(before), "The chip must begin 4 pt before the code, not \(before)")
         XCTAssertTrue((4...8).contains(after), "The chip must end 4 pt after the code, not \(after)")
+    }
+
+    // MARK: Tables
+
+    /// The agent wrote the area once for two rows. It stands above them, and what it leaves is enough for the numbers.
+    @MainActor
+    func testTableWithOneNameForSeveralRowsNeedsNoSwipe() throws {
+        let app = launchTables("table-groups")
+        let names = [0, 2, 4].map { app.descendants(matching: .any)["markdown-table-name-\($0)"].firstMatch }
+        try require(names[0].waitForExistence(timeout: 10), "The first area must stand above its rows")
+        try require(waitUntilResting(names[0]), "The conversation must come to rest")
+        attachScreenshot(named: "Table_Groups")
+        XCTAssertEqual(names.map(\.label), ["Area: Build", "Area: Load", "Area: Code"])
+        XCTAssertFalse(app.descendants(matching: .any)["markdown-table-name-1"].exists)
+        XCTAssertFalse(app.staticTexts["Area"].exists, "The column of the areas is gone, with its head")
+        XCTAssertFalse(app.buttons["markdown-table-expand"].exists, "It fits, so there is nothing to expand")
+
+        let rows = (0..<6).map { app.descendants(matching: .any)["markdown-table-row-\($0)"].firstMatch.frame }
+        XCTAssertLessThanOrEqual(names[0].frame.maxY, rows[0].minY + 1)
+        XCTAssertLessThanOrEqual(rows[1].maxY, names[1].frame.minY + 1)
+        XCTAssertLessThanOrEqual(names[1].frame.maxY, rows[2].minY + 1)
+        for change in ["−31%", "−53%", "−35%", "−92%", "−13%", "−89%"] {
+            let number = app.staticTexts[change].firstMatch
+            XCTAssertTrue(number.isHittable, "\(change) must be in view without a swipe")
+            XCTAssertLessThanOrEqual(number.frame.maxX, app.frame.width - 15, "\(change) must stay inside the margin")
+        }
+
+        app.staticTexts["Image size"].firstMatch.press(forDuration: 1.2)
+        let copy = app.buttons["Copy table"].firstMatch
+        try require(copy.waitForExistence(timeout: 5), "Holding a table must offer to copy it")
+        copy.tap()
+        try require(waitForNonExistence(copy, timeout: 5), "The menu must close")
+        // The runner can't read the pasteboard of the app, so the app shows what is in it.
+        let input = app.descendants(matching: .any)[PocketIonAccessibilityID.Composer.textInput].firstMatch
+        input.tap()
+        input.press(forDuration: 1.0)
+        let paste = app.menuItems["Paste"].firstMatch
+        try require(paste.waitForExistence(timeout: 5), "The table must be on the pasteboard")
+        paste.tap()
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 6) {
+                let text = input.value as? String ?? ""
+                return text.hasPrefix("Area\tCheck\tBefore\tNow\tChange\nBuild\tImage size\t412 MB")
+                    && text.contains("\n\tCold start, first request\t1.9 s")
+            },
+            "The table must be copied as it was written (\(input.value as? String ?? "nothing"))"
+        )
+    }
+
+    @MainActor
+    func testWideTableMovesAsOneWithItsNames() throws {
+        let app = launchTables("table-wide")
+        let expand = app.buttons["markdown-table-expand"].firstMatch
+        try require(expand.waitForExistence(timeout: 10), "Eight columns must offer to expand")
+        try require(waitUntilResting(expand), "The conversation must come to rest")
+        XCTAssertTrue(app.staticTexts["1–3 of 8 columns"].exists)
+        let name = app.staticTexts["acme"].firstMatch
+        XCTAssertTrue(name.isHittable)
+        swipeToTheEnd(ofTableAt: app.staticTexts["globex"].firstMatch, in: app)
+        XCTAssertTrue(app.staticTexts["5–8 of 8 columns"].waitForExistence(timeout: 4), "The end must count four columns")
+        attachScreenshot(named: "Table_Wide_End")
+        XCTAssertFalse(name.exists && name.isHittable, "The names must move away with their table")
+    }
+
+    @MainActor
+    func testNameOfSeveralRowsHoldsStillWhileItsTableMoves() throws {
+        let app = launchTables("table-names")
+        let name = app.descendants(matching: .any)["markdown-table-name-0"].firstMatch
+        try require(name.waitForExistence(timeout: 10), "The tenant must stand above its rows")
+        try require(waitUntilResting(name), "The conversation must come to rest")
+        XCTAssertTrue(app.staticTexts["1–3 of 7 columns"].exists, "The tenants are no column any more")
+        let place = name.frame
+        XCTAssertEqual(place.minX, 16, accuracy: 1)
+        swipeToTheEnd(ofTableAt: app.staticTexts["Tuesday"].firstMatch, in: app)
+        XCTAssertTrue(app.staticTexts["4–7 of 7 columns"].waitForExistence(timeout: 4))
+        attachScreenshot(named: "Table_Names_End")
+        XCTAssertTrue(name.isHittable)
+        XCTAssertEqual(name.frame.minX, place.minX, accuracy: 1, "A name must hold still at the left edge")
+        let left = try XCTUnwrap(leftmostInk(of: name, in: app), "The name must be drawn")
+        XCTAssertLessThanOrEqual(left, 18, "The left edge of the table must not fade its names")
+
+        // Away and back: the conversation keeps the table's cell for another message meanwhile.
+        for _ in 0..<8 where name.exists && name.isHittable { app.swipeDown() }
+        try require(!(name.exists && name.isHittable), "The tables must be scrolled out of view")
+        for _ in 0..<8 where !(name.exists && name.isHittable) { app.swipeUp() }
+        try require(waitUntilResting(name), "The tables must be back in view")
+        swipeToTheEnd(ofTableAt: app.staticTexts["Tuesday"].firstMatch, in: app)
+        XCTAssertTrue(app.staticTexts["4–7 of 7 columns"].waitForExistence(timeout: 4))
+        attachScreenshot(named: "Table_Names_Back")
+        XCTAssertEqual(leftmostInk(of: name, in: app), left, "The left edge must not fade the names of a table that came back")
+
+        app.buttons.matching(identifier: "markdown-table-expand").element(boundBy: 1).tap()
+        let wide = app.descendants(matching: .any)["markdown-table-full-name-2"].firstMatch
+        try require(wide.waitForExistence(timeout: 6), "The names must stand above their rows full screen too")
+        XCTAssertEqual(wide.label, "Tenant: globex")
+        XCTAssertTrue(waitForTextContaining("7 columns", in: app, timeout: 4))
+        attachScreenshot(named: "Table_Names_Full_Screen")
+        app.buttons["markdown-table-close"].firstMatch.tap()
+        XCTAssertTrue(waitForNonExistence(wide, timeout: 6))
+    }
+
+    /// The first point from the left where a letter of `element` is drawn nearly in full.
+    @MainActor
+    private func leftmostInk(of element: XCUIElement, in app: XCUIApplication) -> Int? {
+        let middle = Int(element.frame.midY)
+        return ScreenPixels(of: app)?.usedColumns(inRows: (middle - 6)...(middle + 6), contrast: 300)?.lowerBound
+    }
+
+    @MainActor
+    private func launchTables(_ showcase: String) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-showcase", showcase, "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        return app
+    }
+
+    @MainActor
+    private func swipeToTheEnd(ofTableAt cell: XCUIElement, in app: XCUIApplication) {
+        let y = cell.frame.midY
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        for _ in 0..<5 {
+            origin.withOffset(CGVector(dx: app.frame.width * 0.85, dy: y))
+                .press(forDuration: 0.05, thenDragTo: origin.withOffset(CGVector(dx: app.frame.width * 0.2, dy: y)))
+        }
     }
 
     // MARK: What the conversation says

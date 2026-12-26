@@ -722,9 +722,6 @@ public struct FeedbackIssueSheetView: View {
     }
 
     private func formatCountdown(_ seconds: Int) -> String {
-        let clamped = max(0, seconds)
-        let mins = clamped / 60
-        let secs = clamped % 60
-        return String(format: "%d:%02d", mins, secs)
+        PocketIonTime.clock(seconds)
     }
 }

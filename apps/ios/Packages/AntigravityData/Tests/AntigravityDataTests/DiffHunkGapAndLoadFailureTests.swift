@@ -56,7 +56,7 @@ final class DiffHunkGapAndLoadFailureTests: XCTestCase {
         XCTAssertEqual(unimplemented.detail, unsupported)
         let timeout = DiffLoadFailure.from(URLError(.timedOut), unsupportedMessage: unsupported)
         XCTAssertEqual(timeout.kind, .other)
-        XCTAssertEqual(timeout.detail, "Your computer didn’t answer")
+        XCTAssertEqual(timeout.detail, "Your computer didn’t answer.")
         XCTAssertEqual(
             DiffLoadFailure.from(
                 AntigravityRPCError.httpError(statusCode: 504, body: "deadline exceeded"),
@@ -64,7 +64,7 @@ final class DiffHunkGapAndLoadFailureTests: XCTestCase {
                 computer: "MacBook Pro.local",
                 language: .zhHans
             ).detail,
-            "MacBook Pro 没有响应"
+            "MacBook Pro 没有回应。"
         )
     }
 
@@ -77,6 +77,21 @@ final class DiffHunkGapAndLoadFailureTests: XCTestCase {
         XCTAssertEqual(detail(.unauthorized("Unauthorized (401/403)")), "")
         XCTAssertEqual(detail(.httpError(statusCode: 403, body: "")), "")
         XCTAssertEqual(detail(.httpError(statusCode: 401, body: #"{"message":"Token was revoked"}"#)), "Token was revoked")
+    }
+
+    func testEveryFailureOfTheChangedFilesHasItsSentenceInASheet() {
+        func listFailure(_ error: any Error, _ channel: RemoteConnectionChannel = .directHost) -> SheetListFailure? {
+            DiffLoadFailure.from(error, unsupportedMessage: "", channel: channel).listFailure
+        }
+        let expired = AntigravityRPCError.unauthorized("expired")
+        XCTAssertEqual(listFailure(expired)?.kind, .signIn)
+        XCTAssertEqual(listFailure(expired)?.isHostRefusal, true)
+        XCTAssertEqual(listFailure(expired, .cloudRelay)?.isHostRefusal, false)
+        XCTAssertEqual(listFailure(AntigravityRPCError.httpError(statusCode: 504, body: ""))?.kind, .noAnswer)
+        XCTAssertEqual(listFailure(URLError(.timedOut))?.kind, .noAnswer)
+        XCTAssertEqual(listFailure(AntigravityRPCError.httpError(statusCode: 500, body: ""))?.kind, .other)
+        XCTAssertNil(listFailure(AntigravityRPCError.httpError(statusCode: 501, body: "not implemented")), "It has none")
+        XCTAssertNil(listFailure(CancellationError()))
     }
 
     func testBuildDiffLinesFromContentsProducesHunksAndCounts() {

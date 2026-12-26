@@ -1069,7 +1069,8 @@ public class WorkspaceAndAutomationStore(
             scheduleSummary = "$projectSlug · Scheduled · Pro",
             section = AutomationSectionKind.SCHEDULED,
             nextRunText = "Tomorrow, 09:00",
-            lastRunText = "Just created",
+            lastRunText = "Created",
+            lastRunAtEpochMs = currentTimeMillis(),
             needsReview = false,
             isRunningNow = false,
             prompt = trimmed,
@@ -1135,10 +1136,10 @@ public class WorkspaceAndAutomationStore(
                         val startingRun = dev.antigravity.shared.model.AutomationRunRecord(
                             id = "starting-$automationId",
                             status = dev.antigravity.shared.model.AutomationRunStatus.STARTING,
-                            timestampLabel = "Starting · just now",
                             summary = "Waiting for host to record this run…",
                             canRetry = false,
                             cascadeId = null,
+                            atEpochMs = currentTimeMillis(),
                         )
                         val withoutStaleStarting = item.recentRuns.filterNot {
                             it.id == startingRun.id || it.status == dev.antigravity.shared.model.AutomationRunStatus.STARTING
@@ -1146,6 +1147,7 @@ public class WorkspaceAndAutomationStore(
                         item.copy(
                             isRunningNow = true,
                             lastRunText = STARTING_RUN_TEXT,
+                            lastRunAtEpochMs = 0L,
                             recentRuns = listOf(startingRun) + withoutStaleStarting,
                         )
                     } else {
@@ -1304,6 +1306,7 @@ public class WorkspaceAndAutomationStore(
                         item.copy(
                             isRunningNow = false,
                             lastRunText = AutomationItem.AWAITING_RUN_REPORT_TEXT,
+                            lastRunAtEpochMs = currentTimeMillis(),
                             recentRuns = item.recentRuns.filterNot {
                                 it.status == dev.antigravity.shared.model.AutomationRunStatus.STARTING
                             },
@@ -1335,7 +1338,8 @@ public class WorkspaceAndAutomationStore(
                             needsReview = item.needsReview || latestErr != null,
                             lastError = latestErr ?: item.lastError,
                             lastRunCascadeId = latest.cascadeId ?: item.lastRunCascadeId,
-                            lastRunText = latest.timestampLabel,
+                            lastRunText = latest.status.displayTitle,
+                            lastRunAtEpochMs = latest.atEpochMs,
                             recentRuns = runs,
                         )
                     } else {
@@ -1370,6 +1374,7 @@ public class WorkspaceAndAutomationStore(
                                 else -> item.nextRunText
                             },
                             lastRunText = "Resumed",
+                            lastRunAtEpochMs = currentTimeMillis(),
                         )
                     } else {
                         item
@@ -1417,7 +1422,8 @@ public class WorkspaceAndAutomationStore(
                             isEnabled = false,
                             isRunningNow = false,
                             nextRunText = "Paused",
-                            lastRunText = "Paused · just now",
+                            lastRunText = "Paused",
+                            lastRunAtEpochMs = currentTimeMillis(),
                         )
                     } else {
                         item
@@ -1454,6 +1460,7 @@ public class WorkspaceAndAutomationStore(
                     if (item.id == automationId) {
                         item.copy(
                             lastRunText = "Restarting...",
+                            lastRunAtEpochMs = 0L,
                             needsReview = false,
                         )
                     } else {
@@ -1607,11 +1614,12 @@ public class WorkspaceAndAutomationStore(
                         item.copy(
                             isRunningNow = true,
                             lastRunText = RETRYING_RUN_TEXT,
+                            lastRunAtEpochMs = 0L,
                             recentRuns = item.recentRuns.map { run ->
                                 if (run.id == runId) {
                                     run.copy(
                                         status = dev.antigravity.shared.model.AutomationRunStatus.RUNNING,
-                                        timestampLabel = "Running · just now",
+                                        atEpochMs = currentTimeMillis(),
                                         canRetry = false,
                                     )
                                 } else {

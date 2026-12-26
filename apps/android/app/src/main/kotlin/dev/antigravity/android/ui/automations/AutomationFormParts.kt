@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -87,7 +86,7 @@ private val PickerButtonHeight = 40.dp
 
 /**
  * The nearly full-height sheet: a title, the one button that finishes the form, and the scrolling form. It sits on the
- * page colour with the ordinary cards, as on iPhone; the border keeps its edge apart from the page behind it.
+ * page colour with the ordinary cards, as on iPhone.
  */
 @Composable
 internal fun AutomationFormSheet(
@@ -96,9 +95,11 @@ internal fun AutomationFormSheet(
     submitTestTag: String,
     canSubmit: Boolean,
     isSubmitting: Boolean,
-    animated: Boolean,
+    isDirty: Boolean,
     onSubmit: () -> Unit,
     onDismiss: () -> Unit,
+    /** A question about the automation. Over the form, so composed in it. */
+    dialog: @Composable () -> Unit = {},
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val style = LocalPocketIonStyle.current
@@ -106,13 +107,9 @@ internal fun AutomationFormSheet(
     val spacing = style.spacing
     AntigravityMaterialSheetContainer(
         onDismiss = onDismiss,
+        isDirty = isDirty,
         containerColor = colors.surfaceSubtleBox,
-        animated = animated,
-        showBorder = true,
-        scrimTestTag = "automation-form-scrim",
         sheetModifier = Modifier
-            .statusBarsPadding()
-            .padding(top = spacing.s8)
             .fillMaxHeight()
             .testTag("automation-form-sheet"),
         backdrop = {
@@ -123,6 +120,7 @@ internal fun AutomationFormSheet(
             )
         },
     ) {
+        dialog()
         Row(
             modifier = Modifier
                 .fillMaxWidth()

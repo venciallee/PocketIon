@@ -136,6 +136,7 @@ public data class ArtifactSnapshot(
                     requestFeedback = existing?.requestFeedback ?: false,
                     userFacing = true,
                     version = (existing?.version ?: 0) + 1,
+                    updatedAtEpochMs = maxOf(existing?.updatedAtEpochMs ?: 0L, step.createdAtEpochMs),
                     rawKindName = rawKindName,
                 )
             }
@@ -167,6 +168,7 @@ public data class ArtifactSnapshot(
                         content = item.content.ifBlank { existing.content },
                         requestFeedback = existing.requestFeedback || item.requestFeedback,
                         version = maxOf(existing.version, item.version),
+                        updatedAtEpochMs = maxOf(existing.updatedAtEpochMs, item.updatedAtEpochMs),
                     )
                 }
             }

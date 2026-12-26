@@ -6,7 +6,7 @@ import AntigravityData
 /// Aligned 1:1 with Board 106 & upstream RPC capabilities ("Make Things Simple and Safe"):
 /// - Floating glass top bar (`44pt` Close/Back circle + centered `Implementation Plan` & conversation subtitle
 ///   + `44pt` Share circle) over a soft top scroll fade gradient
-/// - Clean scrollable Markdown body (`v2 · 3 min ago` + `AntigravityMarkdownView`) — no fake inline
+/// - Clean scrollable Markdown body (`v2 · 3m ago` + `AntigravityMarkdownView`) — no fake inline
 ///   selection comments (`SendPlanReviewComments` has no verified mobile RPC)
 /// - Floating bottom dock: `"Want changes? Reply in the conversation."` + full-width `50pt` monochrome
 ///   `.prominent` `"Approve plan"` capsule CTA (`btn-plan-proceed`).
@@ -108,6 +108,7 @@ public struct ImplementationPlanReviewViewController: View {
         #if os(iOS)
         .toolbar(.hidden, for: .navigationBar)
         #endif
+        .pageNow()
         .task(id: store.activeCascadeId) {
             guard !store.isVerificationMode else { return }
             resolvedLiveContent = nil
@@ -124,10 +125,21 @@ public struct ImplementationPlanReviewViewController: View {
 
     // MARK: - Main Scrollable Content
 
+    private func versionLine(for plan: ArtifactSnapshot) -> some View {
+        TimedText(["v\(max(1, plan.version))"], plan.updatedAt, lang)
+            .pocketIonFont(.footnote, maxPointSize: 16)
+            .foregroundStyle(AntigravityTheme.inkSecondary)
+    }
+
+    /// The minutes aren't part of it: they count on in the header by themselves.
+    private func versionFingerprint(of plan: ArtifactSnapshot?) -> Int {
+        plan.map { $0.version.hashValue ^ $0.updatedAt.hashValue } ?? 0
+    }
+
     @ViewBuilder
     private var mainContent: some View {
         if store.isVerificationMode {
-            let meta = lang.t("v2 · 3 min ago", "v2 · 3 分钟前")
+            let plan = store.activeArtifacts.first(where: { $0.kind == .implementationPlan })
             AntigravityMarkdownDocumentView(
                 markdown: Self.verificationPlanMarkdown,
                 variant: .assistant,
@@ -135,25 +147,22 @@ public struct ImplementationPlanReviewViewController: View {
                 horizontalPadding: PocketIonSpacing.s20,
                 topInset: 70,
                 bottomInset: 140,
-                headerFooterFingerprint: meta.hashValue
+                headerFooterFingerprint: versionFingerprint(of: plan)
             ) {
-                Text(meta)
-                    .pocketIonFont(.footnote, maxPointSize: 16)
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .padding(.bottom, PocketIonSpacing.s14)
+                if let plan {
+                    versionLine(for: plan)
+                        .padding(.bottom, PocketIonSpacing.s14)
+                }
             }
         } else if let livePlan = livePlanArtifact {
             let effectiveMarkdown = livePlan.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 ? (resolvedLiveContent ?? "")
                 : livePlan.content
-            let meta = "v\(max(1, livePlan.version)) · \(Self.relativeTimeString(from: livePlan.updatedAt, lang: lang))"
 
             if effectiveMarkdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 ScrollView {
                     VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
-                        Text(meta)
-                            .pocketIonFont(.footnote, maxPointSize: 16)
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
+                        versionLine(for: livePlan)
 
                         if isLoadingLiveContent {
                             PocketIonRingSpinner(isLoading: true, size: 16, respectsShowDelay: false)
@@ -184,7 +193,7 @@ public struct ImplementationPlanReviewViewController: View {
                 }
             } else {
                 let hasComments = !store.planComments.isEmpty
-                let fingerprint = meta.hashValue ^ (store.planComments.count &* 31) ^ (store.planComments.last?.id.hashValue ?? 0)
+                let fingerprint = versionFingerprint(of: livePlan) ^ (store.planComments.count &* 31) ^ (store.planComments.last?.id.hashValue ?? 0)
                 AntigravityMarkdownDocumentView(
                     markdown: effectiveMarkdown,
                     variant: .assistant,
@@ -196,9 +205,7 @@ public struct ImplementationPlanReviewViewController: View {
                     showsFooter: hasComments,
                     headerFooterFingerprint: fingerprint,
                     header: {
-                        Text(meta)
-                            .pocketIonFont(.footnote, maxPointSize: 16)
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
+                        versionLine(for: livePlan)
                             .padding(.bottom, PocketIonSpacing.s14)
                     },
                     footer: {
@@ -379,16 +386,5 @@ public struct ImplementationPlanReviewViewController: View {
             )
             .ignoresSafeArea(edges: .bottom)
         )
-    }
-
-    private static func relativeTimeString(from date: Date, lang: AppLanguage) -> String {
-        let seconds = max(0, Int(Date().timeIntervalSince(date)))
-        if seconds < 60 { return lang.t("just now", "刚刚") }
-        let minutes = seconds / 60
-        if minutes < 60 { return lang.t("\(minutes) min ago", "\(minutes) 分钟前") }
-        let hours = minutes / 60
-        if hours < 24 { return lang.t("\(hours) hr ago", "\(hours) 小时前") }
-        let days = hours / 24
-        return lang.t("\(days)d ago", "\(days) 天前")
     }
 }

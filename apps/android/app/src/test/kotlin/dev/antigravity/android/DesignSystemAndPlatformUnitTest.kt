@@ -13,6 +13,7 @@ import dev.antigravity.android.core.platform.AndroidSharePayloadParser
 import dev.antigravity.android.core.platform.LiveUpdateDismissTracker
 import dev.antigravity.android.core.ui.components.AntigravityFileIconHelpers
 import dev.antigravity.android.core.ui.components.BRAND_TILE_MARK_SHARE
+import dev.antigravity.android.core.ui.components.PocketIonHostMark
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.icons.toAccentSlot
 import dev.antigravity.android.core.ui.icons.toMaterialIcon
@@ -24,12 +25,19 @@ import java.io.File
 import kotlin.math.pow
 import dev.antigravity.android.ui.chat.formatPlanQuotaLabel
 import dev.antigravity.android.ui.connectionLostText
+import dev.antigravity.android.ui.hostPillMark
+import dev.antigravity.android.ui.hostPillWord
 import dev.antigravity.android.ui.hostStatusSlot
 import dev.antigravity.android.ui.hostStatusText
+import dev.antigravity.android.ui.hostStatusWord
+import dev.antigravity.android.ui.selectedHostStatusText
 import dev.antigravity.android.ui.text
 import dev.antigravity.shared.domain.ApprovalCheckFailure
 import dev.antigravity.shared.domain.ApprovalCheckProgress
 import dev.antigravity.shared.domain.ConnectionState
+import dev.antigravity.shared.domain.HostShown
+import dev.antigravity.shared.domain.HostStatusReason
+import dev.antigravity.shared.domain.HostStatusShown
 import dev.antigravity.android.ui.home.hostDeviceMenuGlyphColor
 import dev.antigravity.android.ui.home.hostScopeMenuIconTint
 import dev.antigravity.shared.protocol.HostBusinessSyncState
@@ -229,7 +237,6 @@ class DesignSystemAndPlatformUnitTest {
 
         // Boards 153-160 + v2-ds-standard Android M3 Expressive springs resolve cleanly
         val expressive = AntigravityDesignProfile.forSdkInt(36)
-        val standard = AntigravityDesignProfile.forSdkInt(35)
         assertEquals(1400f, AntigravityMotion.Springs.FAST_SPATIAL_STIFFNESS)
         assertEquals(700f, AntigravityMotion.Springs.DEFAULT_SPATIAL_STIFFNESS)
         assertEquals(300f, AntigravityMotion.Springs.SLOW_SPATIAL_STIFFNESS)
@@ -243,8 +250,6 @@ class DesignSystemAndPlatformUnitTest {
         assertEquals(UeSpec.Button.CHIP, AntigravityDesignTokens.Metrics.filterPillHeight.value.toInt())
         assertEquals(36, AntigravityDesignTokens.Metrics.toolbarPillHeight.value.toInt())
         assertEquals(24, AntigravityDesignTokens.IconSizes.androidBar.value.toInt())
-        assertNotNull(AntigravityMotion.Sheet.enterSpec(expressive))
-        assertNotNull(AntigravityMotion.Sheet.enterSpec(standard, reducedMotion = true))
         assertEquals(UeSpec.Wait.SHOW, AntigravityMotion.Loading.SHOW_DELAY_MS.toLong())
         assertEquals(300, AntigravityMotion.Navigation.SHARED_AXIS_DURATION_MS)
         assertNotNull(AntigravityMotion.LiveUpdate.oneShotChipPulseSpec(reducedMotion = false))
@@ -1312,33 +1317,61 @@ class DesignSystemAndPlatformUnitTest {
     }
 
     @Test
-    fun hostStatusSlotUsesOnlineGreenForFreshAndSyncingAmberForDelayedAndCoralForUnavailable() {
-        assertEquals(PocketIonAccentSlot.EMERALD, HostBusinessSyncState.FRESH.hostStatusSlot())
-        assertEquals(PocketIonAccentSlot.EMERALD, HostBusinessSyncState.SYNCING.hostStatusSlot())
-        assertEquals(PocketIonAccentSlot.EMERALD, HostBusinessSyncState.UNKNOWN.hostStatusSlot())
+    fun hostStatusSlotUsesOnlineGreenForOnlineAndSyncingAmberForDelayedAndCoralForOffline() {
+        for (state in listOf(HostShown.ONLINE, HostShown.CATCHING_UP, HostShown.SYNCING, HostShown.TRYING)) {
+            assertEquals(PocketIonAccentSlot.EMERALD, HostStatusShown(state).hostStatusSlot())
+            assertEquals(PocketIonAccentSlot.ION_BLUE, HostStatusShown(state).hostStatusSlot(cloud = true))
+        }
+        assertEquals(PocketIonAccentSlot.AMBER, HostStatusShown(HostShown.DELAYED).hostStatusSlot())
+        assertEquals(PocketIonAccentSlot.AMBER, HostStatusShown(HostShown.DELAYED).hostStatusSlot(cloud = true))
+        assertEquals(PocketIonAccentSlot.CORAL, HostStatusShown(HostShown.OFFLINE).hostStatusSlot())
+        assertEquals(PocketIonAccentSlot.CORAL, HostStatusShown(HostShown.OFFLINE).hostStatusSlot(cloud = true))
+    }
 
-        assertEquals(PocketIonAccentSlot.ION_BLUE, HostBusinessSyncState.FRESH.hostStatusSlot(cloud = true))
-        assertEquals(PocketIonAccentSlot.ION_BLUE, HostBusinessSyncState.SYNCING.hostStatusSlot(cloud = true))
-        assertEquals(PocketIonAccentSlot.ION_BLUE, HostBusinessSyncState.UNKNOWN.hostStatusSlot(cloud = true))
+    @Test
+    fun theCapsuleShowsOneWordOrNoneAndSaysEveryStateAloud() {
+        val connecting = HostStatusShown(HostShown.TRYING)
+        val reconnecting = HostStatusShown(HostShown.TRYING, HostStatusReason.RECONNECTING)
+        val noNetwork = HostStatusShown(HostShown.OFFLINE, HostStatusReason.NO_NETWORK)
+        val signIn = HostStatusShown(HostShown.OFFLINE, HostStatusReason.SIGN_IN)
+        val cases = listOf(
+            Triple(HostStatusShown(HostShown.ONLINE), null, "Online" to "在线"),
+            Triple(HostStatusShown(HostShown.CATCHING_UP), null, "Syncing" to "正在同步"),
+            Triple(HostStatusShown(HostShown.SYNCING), "Syncing", "Syncing" to "正在同步"),
+            Triple(HostStatusShown(HostShown.DELAYED), "Delayed", "Delayed" to "同步延迟"),
+            Triple(connecting, null, "Connecting" to "正在连接"),
+            Triple(reconnecting, null, "Reconnecting" to "正在重连"),
+            Triple(HostStatusShown(HostShown.OFFLINE), "Offline", "Offline" to "离线"),
+            Triple(noNetwork, null, "No Network" to "无网络"),
+            Triple(signIn, "Sign in needed", "Sign in needed" to "需要重新登录"),
+        )
+        for ((shown, word, aloud) in cases) {
+            assertEquals(word, shown.hostPillWord(AppLanguage.ENGLISH))
+            assertEquals(aloud.first, shown.selectedHostStatusText(AppLanguage.ENGLISH))
+            assertEquals(aloud.second, shown.selectedHostStatusText(AppLanguage.ZH_HANS))
+        }
+        assertEquals(PocketIonHostMark.RING, connecting.hostPillMark)
+        assertEquals(PocketIonHostMark.HALO, HostStatusShown(HostShown.CATCHING_UP).hostPillMark)
+        assertEquals(PocketIonHostMark.HALO, HostStatusShown(HostShown.SYNCING).hostPillMark)
+        assertEquals(PocketIonHostMark.DOT, HostStatusShown(HostShown.DELAYED).hostPillMark)
+    }
 
-        assertEquals(PocketIonAccentSlot.AMBER, HostBusinessSyncState.STALE.hostStatusSlot())
-        assertEquals(PocketIonAccentSlot.AMBER, HostBusinessSyncState.DEGRADED.hostStatusSlot())
-        assertEquals(PocketIonAccentSlot.AMBER, HostBusinessSyncState.STALE.hostStatusSlot(cloud = true))
-        assertEquals(PocketIonAccentSlot.AMBER, HostBusinessSyncState.DEGRADED.hostStatusSlot(cloud = true))
-
-        assertEquals(PocketIonAccentSlot.CORAL, HostBusinessSyncState.UNAVAILABLE.hostStatusSlot())
-        assertEquals(PocketIonAccentSlot.CORAL, HostBusinessSyncState.UNAVAILABLE.hostStatusSlot(cloud = true))
-
-        assertEquals("Syncing", HostBusinessSyncState.SYNCING.hostStatusText(AppLanguage.ENGLISH))
-        assertEquals("Sync delayed", HostBusinessSyncState.DEGRADED.hostStatusText(AppLanguage.ENGLISH))
-        assertEquals("Offline", HostBusinessSyncState.UNAVAILABLE.hostStatusText(AppLanguage.ENGLISH))
+    @Test
+    fun listsSayAStateOnlyOnceItsWaitIsOver() {
+        assertNull(HostStatusShown(HostShown.ONLINE).hostStatusWord(AppLanguage.ENGLISH))
+        assertNull(HostStatusShown(HostShown.CATCHING_UP).hostStatusWord(AppLanguage.ENGLISH))
+        assertEquals("Syncing", HostStatusShown(HostShown.SYNCING).hostStatusWord(AppLanguage.ENGLISH))
+        assertEquals("Delayed", HostStatusShown(HostShown.DELAYED).hostStatusWord(AppLanguage.ENGLISH))
+        assertEquals("Connecting", HostStatusShown(HostShown.TRYING).hostStatusWord(AppLanguage.ENGLISH))
+        assertEquals("Offline", HostStatusShown(HostShown.OFFLINE, HostStatusReason.NO_NETWORK).hostStatusWord(AppLanguage.ENGLISH))
     }
 
     @Test
     fun droppedTunnelReadsReconnectingInAmberOnTheHeaderAndOnTheApprovalCard() {
         val lost = HostBusinessSyncState.RECONNECTING
-        assertEquals(PocketIonAccentSlot.AMBER, lost.hostStatusSlot())
-        assertEquals("Reconnecting", lost.hostStatusText(AppLanguage.ENGLISH))
+        val shown = HostStatusShown(HostShown.TRYING, HostStatusReason.RECONNECTING)
+        assertEquals(PocketIonAccentSlot.AMBER, shown.hostStatusSlot())
+        assertEquals("Reconnecting", shown.hostStatusText(AppLanguage.ENGLISH))
         val zh = AppLanguage.ZH_HANS
         val online = ConnectionState(hasPairedBackend = true)
         assertEquals("正在重连", lost.connectionLostText(zh, online, null))

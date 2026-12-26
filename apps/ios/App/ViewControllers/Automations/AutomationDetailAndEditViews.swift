@@ -264,6 +264,7 @@ public struct AutomationDetailView: View {
         .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("automation-detail-screen")
+        .pageNow()
     }
 
     private func navigateBack() {
@@ -553,11 +554,8 @@ public struct AutomationDetailView: View {
 
     @ViewBuilder
     private func recentRunRow(_ run: AutomationRunRecord, for item: AutomationItem) -> some View {
-        let localizedTime = AppLocalizationFormatter.localizeRelativeTime(run.relativeTimeLabel, language: lang)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        let rowHeader = localizedTime.isEmpty
-            ? run.status.localizedTitle(for: lang)
-            : localizedTime
+        let status = run.status.localizedTitle(for: lang)
+        let header = TimedText([status], run.at, lang)
         let summaryText = (run.status == .starting && run.summaryText == "Waiting for host to record this run…")
             ? PocketIonComputerWords.fill(
                 lang.t("Waiting for {name} to record this run…", "正在等待 {name} 记录这次运行…"),
@@ -583,7 +581,7 @@ public struct AutomationDetailView: View {
 
         let rowView = PocketIonListRow(
             leading: leading,
-            title: rowHeader,
+            title: status,
             subtitle: summaryText,
             showsChevron: run.status != .failed || hasLinkedConversation
         ) {
@@ -598,6 +596,7 @@ public struct AutomationDetailView: View {
                 }
             }
         }
+        .title(header)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("automation-run-row-\(run.id)")
 
@@ -624,8 +623,8 @@ public struct AutomationDetailView: View {
                         }
                     } preview: {
                         CompactContextPreviewCard(
-                            title: rowHeader,
-                            subtitle: summaryText,
+                            title: header,
+                            subtitle: TimedText([summaryText], nil, lang),
                             systemImage: "exclamationmark.triangle.fill",
                             accentSlot: .coral
                         )
@@ -640,7 +639,7 @@ public struct AutomationDetailView: View {
 }
 
 /// State `UE06C_AUTOMATION_EDIT`: Edit Automation floating Liquid Glass sheet (UE v2 Board `120` / `v2-ios-automation-edit.png`).
-/// Consumes `PocketIonModalSheet`, `PocketIonSheetNestedCard`, and Stage 1 tokens (zero hardcoded hexes/radii/springs).
+/// Consumes `PocketIonTitledSheet`, `PocketIonSheetNestedCard`, and Stage 1 tokens (zero hardcoded hexes/radii/springs).
 public struct AutomationEditSheetView: View {
     @Bindable public var store: AntigravitySessionStore
     public var automationId: String?
@@ -760,7 +759,7 @@ public struct AutomationEditSheetView: View {
     }
 
     public var body: some View {
-        PocketIonModalSheet(
+        PocketIonTitledSheet(
             title: lang.t("Edit Automation", "编辑自动化"),
             isPresentedAsNativeSheet: true,
             contentHorizontalPadding: PocketIonSpacing.s16,

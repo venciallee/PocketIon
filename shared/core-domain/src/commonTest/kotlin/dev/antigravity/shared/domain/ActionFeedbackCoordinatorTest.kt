@@ -260,4 +260,28 @@ class ActionFeedbackCoordinatorTest {
         assertEquals(ActionFeedbackTone.SUCCESS, second?.tone)
         assertEquals("Pinned to the top", second?.textEn)
     }
+
+    @Test
+    fun aHeldToastWaitsAndThenHasItsWholeTime() = runTest {
+        withContext(Dispatchers.Default) {
+            val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
+            val toast = ActionFeedback.confirmedArchive(id = "archive-held", isArchived = true).copy(autoDismissMs = 150L)
+            var undone = 0
+
+            coordinator.setActionFeedbackHeld(true)
+            coordinator.postActionFeedback(toast, onAction = { undone += 1 })
+            delay(500L)
+            assertEquals("archive-held", coordinator.currentActionFeedback.value?.id, "Its time ran while a sheet covered it")
+
+            coordinator.setActionFeedbackHeld(false)
+            assertEquals("archive-held", coordinator.currentActionFeedback.value?.id)
+            assertTrue(waitUntil { coordinator.currentActionFeedback.value == null }, "It never went away")
+
+            coordinator.setActionFeedbackHeld(true)
+            coordinator.postActionFeedback(toast, onAction = { undone += 1 })
+            coordinator.setActionFeedbackHeld(false)
+            coordinator.invokeCurrentActionFeedbackAction()
+            assertEquals(1, undone, "Undo works after the sheet too")
+        }
+    }
 }

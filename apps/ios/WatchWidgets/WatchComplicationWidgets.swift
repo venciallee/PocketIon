@@ -54,7 +54,6 @@ private enum WatchComplicationStyle {
 
 public struct WatchComplicationEntry: TimelineEntry {
     public static let staleThresholdSeconds: TimeInterval = WatchComplicationReloadPlan.staleAfter
-    public static let deterministicFixtureEpoch: TimeInterval = 1_760_000_000
 
     public let date: Date
     public let snapshot: WatchCompanionSnapshot?
@@ -106,10 +105,6 @@ public struct WatchComplicationEntry: TimelineEntry {
     public var isStale: Bool {
         guard !isPreview, let snapshot else { return false }
         guard waitingCount > 0 || !runningSessions.isEmpty else { return false }
-        // Ignore the deterministic verification fixture epoch (1_760_000_000).
-        if abs(snapshot.generatedAt.timeIntervalSince1970 - Self.deterministicFixtureEpoch) < 1.0 {
-            return false
-        }
         return date.timeIntervalSince(snapshot.generatedAt) >= Self.staleThresholdSeconds
     }
 
@@ -126,24 +121,15 @@ public struct WatchComplicationEntry: TimelineEntry {
         return nil
     }
 
-    /// Compact relative elapsed label for offline/stale captions (`4m`, `1h`).
-    public func relativeAgeLabel(isZh: Bool) -> String {
-        guard let generatedAt = snapshot?.generatedAt else {
-            return isZh ? "刚刚" : "now"
-        }
-        if abs(generatedAt.timeIntervalSince1970 - Self.deterministicFixtureEpoch) < 1.0 {
-            return isZh ? "4分钟" : "4m"
-        }
-        let elapsed = max(0, Int(date.timeIntervalSince(generatedAt)))
-        if elapsed < 60 {
-            return isZh ? "刚刚" : "now"
-        }
-        let minutes = elapsed / 60
-        if minutes < 60 {
-            return isZh ? "\(minutes)分钟" : "\(minutes)m"
-        }
-        let hours = minutes / 60
-        return isZh ? "\(hours)小时" : "\(hours)h"
+    /// `workshop offline · 4m ago`, seen at the date of this entry.
+    public func offlineText(hostName: String, _ language: AppLanguage, _ style: PocketIonTime.Style = .line) -> String {
+        WidgetTime.line(
+            isPhoneNoNetwork ? language.t("No network", "无网络") : language.t("\(hostName) offline", "\(hostName) 离线"),
+            since: snapshot?.generatedAt,
+            at: date,
+            style: style,
+            language
+        )
     }
 
     public var canStartVoiceTask: Bool {
@@ -197,8 +183,9 @@ public struct WatchComplicationProvider: TimelineProvider {
         )
         // Schedule a stale transition entry right when an active snapshot crosses staleThresholdSeconds.
         var entries = [entry]
+        let showsAge = entry.isHostOffline || entry.isPhoneNoNetwork
         let hasActiveWork = entry.waitingCount > 0 || !entry.runningSessions.isEmpty
-        if let snapshot, !entry.isStale, hasActiveWork {
+        if !showsAge, let snapshot, !entry.isStale, hasActiveWork {
             let staleAt = snapshot.generatedAt.addingTimeInterval(WatchComplicationEntry.staleThresholdSeconds)
             if staleAt > now {
                 entries.append(WatchComplicationEntry(date: staleAt, snapshot: snapshot, isPreview: false))
@@ -208,11 +195,13 @@ public struct WatchComplicationProvider: TimelineProvider {
         // Only schedule periodic background wakeups when displaying an offline relative-age label
         // so idle/ready/done complications never wake the widget extension every 15 minutes 24/7.
         let policy: TimelineReloadPolicy
-        if entry.isHostOffline || entry.isPhoneNoNetwork {
+        if showsAge {
             let elapsed = snapshot.map { max(0, now.timeIntervalSince($0.generatedAt)) } ?? 0
             let minutes = elapsed >= 3600 ? 60 : 30
             let nextRefresh = Calendar.current.date(byAdding: .minute, value: minutes, to: now)
                 ?? now.addingTimeInterval(TimeInterval(minutes * 60))
+            entries = WidgetTime.entryDates(from: now, to: nextRefresh)
+                .map { WatchComplicationEntry(date: $0, snapshot: snapshot, isPreview: false) }
             policy = .after(nextRefresh)
         } else {
             policy = .never
@@ -355,6 +344,10 @@ private struct StatusComplicationView: View {
         SharedAppGroupLanguageStore.resolveIsChinese(explicitLanguageTag: entry.snapshot?.preferredLanguageCode)
     }
 
+    private func offlineText(_ style: PocketIonTime.Style) -> String {
+        entry.offlineText(hostName: hostName, isZh ? .zhHans : .english, style)
+    }
+
     private func t(_ en: String, _ zh: String) -> String {
         isZh ? zh : en
     }
@@ -402,14 +395,10 @@ private struct StatusComplicationView: View {
     }
 
     /// Safe status subtitle — strictly titles, step counts, or offline age (`143` Privacy & Offline rules).
-    private var statusSubtitle: String {
+    private func statusSubtitle(_ style: PocketIonTime.Style) -> String {
         switch visualState {
         case .offline:
-            let age = entry.relativeAgeLabel(isZh: isZh)
-            if entry.isPhoneNoNetwork {
-                return t("No network · \(age)", "无网络 · \(age)")
-            }
-            return t("\(hostName) offline · \(age)", "\(hostName) 离线 · \(age)")
+            return offlineText(style)
         case .stale:
             return t("Not live · Tap to check", "未实时同步 · 点击查看")
         case .needsApproval:
@@ -476,7 +465,8 @@ private struct StatusComplicationView: View {
                     .truncationMode(.tail)
             }
 
-            Text(statusSubtitle)
+            Text(statusSubtitle(.line))
+                .accessibilityLabel(statusSubtitle(.voice))
                 .font(WatchComplicationStyle.rectSubtitleFont)
                 .foregroundStyle(subtitleColor)
                 .lineLimit(1)
@@ -566,12 +556,8 @@ private struct StatusComplicationView: View {
     private var inlineBody: some View {
         switch visualState {
         case .offline:
-            let age = entry.relativeAgeLabel(isZh: isZh)
-            if entry.isPhoneNoNetwork {
-                Label(t("No network · \(age)", "无网络 · \(age)"), systemImage: "wifi.slash")
-            } else {
-                Label(t("\(hostName) offline · \(age)", "\(hostName) 离线 · \(age)"), systemImage: "terminal")
-            }
+            Label(offlineText(.line), systemImage: entry.isPhoneNoNetwork ? "wifi.slash" : "terminal")
+                .accessibilityLabel(offlineText(.voice))
         case .stale:
             let staleCount = entry.staleTaskCount
             let label = staleCount == 1

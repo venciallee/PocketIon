@@ -234,7 +234,8 @@ public data class SwarmBoardPost(
     public val author: String,
     public val channel: String = "general",
     public val body: String,
-    public val timestampLabel: String = "just now",
+    /** The computer's own short text for a time it sent in a form we can't read. The time to show is [createdAtEpochMs]. */
+    public val timestampLabel: String = "",
     public val seq: Long = 0L,
     public val mentions: List<String> = emptyList(),
     public val kind: String = "post",
@@ -543,6 +544,8 @@ public data class CustomizationsCatalog(
     public val customAgents: List<String> = emptyList(),
     public val loadedTokensLabel: String = "",
     public val supportsPluginToggle: Boolean = false,
+    /** The skills could not be loaded; [skills] holds what was known before, or nothing. */
+    public val hasSkillFailure: Boolean = false,
 ) {
     public val isEmpty: Boolean
         get() = skills.isEmpty() &&

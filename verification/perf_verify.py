@@ -398,7 +398,7 @@ def run_static_perf_audit(budgets: dict[str, Any], *, strict: bool) -> SectionRe
             unit="count",
             target=0.0,
             status="PASS" if sheet_layout_offset == 0 else "FAIL",
-            detail="AntigravityMaterialSheetContainer drag must use graphicsLayer { translationY } instead of layout-phase .offset",
+            detail="A sheet is moved by Material's ModalBottomSheet, or by graphicsLayer { translationY }, never by a layout-phase .offset",
         )
     )
 

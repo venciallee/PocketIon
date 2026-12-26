@@ -123,7 +123,6 @@ class DesignTokensFromDataTest {
         assertTrue(AntigravityMotion.Composer.heightSpec(reducedMotion = true) is SnapSpec)
 
         val fades: Map<String, FiniteAnimationSpec<Float>> = mapOf(
-            "sheet" to AntigravityMotion.Sheet.enterSpec(profile, reducedMotion = true),
             "sheet goes" to AntigravityMotion.Sheet.dismissSpec(reducedMotion = true),
             "behind a sheet" to AntigravityMotion.Sheet.scrimSpec(reducedMotion = true),
             "popover" to AntigravityMotion.Sheet.popoverSpring(profile, reducedMotion = true),
