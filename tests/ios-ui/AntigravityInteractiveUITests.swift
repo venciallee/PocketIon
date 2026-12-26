@@ -1336,6 +1336,12 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
                 summariesMap[cid] = summary
             }
             responseDict = ["ok": true]
+        } else if path.hasSuffix("/GetRevertPreview") {
+            responseDict = [
+                "codeEditPreviews": [
+                    ["fileUri": "file:///Users/dev/sample_app_ai/manager.go", "actionType": "CODE_REVERT_ACTION_TYPE_MODIFY"]
+                ]
+            ]
         } else if path.hasSuffix("/RecordAnalyticsEvent") {
             let eventName = (jsonBody["eventName"] as? String) ?? ""
             let extra = (jsonBody["extra"] as? [String: String]) ?? [:]
@@ -3249,6 +3255,8 @@ final class AntigravityInteractiveUITests: XCTestCase {
         if !viewUsageButton.isHittable {
             modelSheet.swipeUp()
         }
+        // The swipe makes the sheet higher, and a tap while it moves is lost.
+        XCTAssertTrue(waitUntilResting(viewUsageButton, for: 0.5))
         viewUsageButton.tap()
         let usagePage = app.descendants(matching: .any)["model-usage-page"].firstMatch
         XCTAssertTrue(
@@ -3369,7 +3377,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
         attachScreenshot(named: "04_Live_Composed_And_Streamed_Reply")
 
-        // Verify long-pressing the user bubble exposes Rewind and opens the sheet that asks before reverting
+        // Verify long-pressing the user bubble exposes Rewind, which asks before it reverts
         // Target the bubble container: the nav title carries the same label as the prompt text.
         let sentUserBubble = app.descendants(matching: .any)["step-user-0"].firstMatch
         XCTAssertTrue(sentUserBubble.waitForExistence(timeout: 5))
@@ -3386,7 +3394,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "Long-pressing a user bubble must expose Rewind in the context menu"
         )
         // The menu item exists while the context menu is still springing in, and a tap in that window
-        // is dropped: Batch #67 tapped Rewind, the menu stayed up and no sheet appeared.
+        // is dropped: Batch #67 tapped Rewind, the menu stayed up and nothing was asked.
         // Wait for the item to stop moving, then tap. If the menu is still showing afterwards the tap
         // never reached it (a delivered tap closes the menu), so tap it once more.
         var lastRewindFrame = CGRect.null
@@ -3396,7 +3404,8 @@ final class AntigravityInteractiveUITests: XCTestCase {
             return rewindMenuBtn.isHittable && frame == lastRewindFrame
         }
         rewindMenuBtn.tap()
-        let revertConfirmBtn = app.buttons["btn-confirm-user-revert"]
+        let revertAlert = app.alerts["Revert conversation to this message?"].firstMatch
+        let revertConfirmBtn = revertAlert.buttons["Revert"].firstMatch
         if !revertConfirmBtn.waitForExistence(timeout: 3), rewindMenuBtn.exists {
             print("[UITEST-DIAG] Rewind tap left the context menu open; tapping again")
             RunLoop.current.run(until: Date().addingTimeInterval(0.5))
@@ -3404,22 +3413,16 @@ final class AntigravityInteractiveUITests: XCTestCase {
         }
         XCTAssertTrue(
             revertConfirmBtn.waitForExistence(timeout: 5),
-            "Tapping Revert must open the sheet that asks, with destructive Revert action"
+            "Rewind must ask with the system's alert, in the same words as every other place"
         )
-        let revertCancelBtn = app.buttons["btn-cancel-user-revert"].firstMatch
-        let revertFilesToggle = app.switches["toggle-revert-files"].firstMatch
-        XCTAssertTrue(revertCancelBtn.exists, "The sheet must include Cancel action")
-        XCTAssertTrue(revertFilesToggle.waitForExistence(timeout: 3), "The sheet must include the Revert file changes toggle")
         XCTAssertTrue(
-            app.staticTexts["Revert conversation to this message?"].exists,
-            "The sheet must ask with the same words as every other place"
+            revertAlert.staticTexts.matching(NSPredicate(format: "label CONTAINS 'the changes to manager.go'")).firstMatch.exists,
+            "The question must say which file changes back"
         )
-        attachScreenshot(named: "04c_Live_Revert_Confirmation_Sheet")
-        revertCancelBtn.tap()
-        XCTAssertTrue(
-            waitForNonExistence(revertConfirmBtn, timeout: 5),
-            "Tapping Cancel must close the sheet"
-        )
+        XCTAssertTrue(revertAlert.buttons["Conversation only"].exists, "The files can stay as they are")
+        attachScreenshot(named: "04c_Live_Revert_Alert")
+        revertAlert.buttons["Cancel"].firstMatch.tap()
+        XCTAssertTrue(waitForNonExistence(revertAlert, timeout: 5), "Cancel must close the question")
     }
 
     /// Domain: Flattened Settings (`UE15`: Appearance `System`/`Dark`/`Light`, Default Permissions 4 presets,
