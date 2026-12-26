@@ -16,10 +16,6 @@ public enum AntigravityPullToRefreshMetrics {
     /// Room a running refresh keeps open above the content.
     public static let restingHeight: CGFloat = PocketIonSpec.Top.room
 
-    /// The ring itself, in the middle of `PocketIonSpec.Top.refresh`.
-    static let ringSize: CGFloat = 22
-    static let ringLineWidth: CGFloat = 2.2
-
     /// Centre of the orb in the coordinates of the list: the middle of the room that a refresh opens above the
     /// content. A list that keeps more room than that above its content gives `visibleTop`, the edge its header
     /// ends at; the orb then stays under the header instead of next to the content.
@@ -125,27 +121,27 @@ public struct AntigravityPullToRefreshOrbView: View {
         .animation(AntigravityMotion.pressFeedback(reduceMotion: reduceMotion), value: isRefreshing)
         .animation(AntigravityMotion.stateTint(reduceMotion: reduceMotion), value: isThresholdReached)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(isRefreshing ? language.t("Refreshing", "正在刷新") : language.t("Pull to refresh", "下拉刷新"))
+        .accessibilityLabel(isRefreshing ? PocketIonWords.refreshing(language) : PocketIonWords.pullToRefresh(language))
         .accessibilityIdentifier("antigravity-pull-refresh-orb")
     }
 
     private var pullingArc: some View {
         let sweep = AntigravityPullToRefreshMetrics.arcSweep(progress: progress, isRefreshing: false)
         let angle = AntigravityPullToRefreshMetrics.pullRotationDegrees(progress: progress)
+        // A stroke lies on the edge of its shape: the shape is one line smaller, and the ring as wide as the one that turns.
         return Circle()
+            .inset(by: PocketIonSpec.Top.line / 2)
             .trim(from: 0.0, to: sweep)
-            .stroke(
-                activeStrokeColor,
-                style: StrokeStyle(lineWidth: AntigravityPullToRefreshMetrics.ringLineWidth, lineCap: .round)
-            )
-            .frame(width: AntigravityPullToRefreshMetrics.ringSize, height: AntigravityPullToRefreshMetrics.ringSize)
+            .stroke(activeStrokeColor, style: StrokeStyle(lineWidth: PocketIonSpec.Top.line, lineCap: .round))
+            .frame(width: PocketIonSpec.Top.arc, height: PocketIonSpec.Top.arc)
             .rotationEffect(.degrees(angle))
     }
 
     private var refreshingArc: some View {
         AntigravityRunningArcIndicatorView(
             isAnimated: isAnimated,
-            size: AntigravityPullToRefreshMetrics.ringSize,
+            size: PocketIonSpec.Top.arc,
+            lineWidth: PocketIonSpec.Top.line,
             tint: AntigravityTheme.inkReading,
             keepsTurning: true
         )

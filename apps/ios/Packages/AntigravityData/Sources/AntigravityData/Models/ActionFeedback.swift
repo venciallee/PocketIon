@@ -279,8 +279,8 @@ public struct ActionFeedback: Sendable, Equatable, Hashable, Identifiable {
         ActionFeedback(
             id: id,
             kind: .sync,
-            textEn: PocketIonWords.couldnt("refresh", .english),
-            textZh: PocketIonWords.couldnt("刷新", .zhHans),
+            textEn: PocketIonWords.couldntRefresh(.english),
+            textZh: PocketIonWords.couldntRefresh(.zhHans),
             action: ActionFeedbackAction(
                 id: retryActionId,
                 labelEn: PocketIonWords.retry(.english),

@@ -797,10 +797,7 @@ public struct RemotePairingViewController: View {
         }
         // Only a list can be pulled. The computers are the one list in Settings.
         .antigravityRefreshable(isEnabled: subpage == .hosts) {
-            if store.hasPairedBackend && !store.isVerificationMode {
-                await store.refreshAvailableRelayHosts(verifyEndToEnd: true)
-            }
-            await store.reconnectNow(userInitiated: true)
+            await store.refreshHostsFromPull()
         }
         .antigravitySoftTopScrollEdge()
         .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())

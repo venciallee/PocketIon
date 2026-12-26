@@ -25,14 +25,14 @@ public enum EarlierMessagesStatus: String, Sendable, Equatable, CaseIterable {
     public func words(computer: String, language: AppLanguage) -> String? {
         switch self {
         case .nothing, .ring: return nil
-        case .getting: return language.t("Getting earlier messages", "正在获取更早消息")
-        case .slow: return language.t("Slow connection", "网络较慢")
-        case .more: return language.t("Earlier messages", "更早消息")
-        case .failed: return PocketIonWords.couldnt(language.t("load earlier messages", "加载更早消息"), language)
+        case .getting: return PocketIonWords.gettingEarlier(language)
+        case .slow: return PocketIonWords.slowConnection(language)
+        case .more: return PocketIonWords.earlierMessages(language)
+        case .failed: return PocketIonWords.couldntLoadEarlier(language)
         case .offline:
             let name = computer.trimmingCharacters(in: .whitespacesAndNewlines)
             return name.isEmpty ? PocketIonWords.offline(language) : PocketIonWords.isOffline(name, language)
-        case .beginning: return language.t("Beginning", "最早的消息")
+        case .beginning: return PocketIonWords.beginning(language)
         }
     }
 

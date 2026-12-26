@@ -549,6 +549,51 @@ public struct HistoryPaginationTopState: Sendable, Equatable, Hashable {
             || (steps.hasConfirmedBeginningOfHistory && steps.loadedStepsNotEmpty)
     }
 
+    /// Older messages exist, or nobody has confirmed yet that there are none. An empty conversation has nothing to say.
+    static func canBeMoreOnTheComputer(_ steps: StepWindowMetrics) -> Bool {
+        steps.hasUnloadedServerHistoryPrefix
+            || !steps.missingGaps.isEmpty
+            || (steps.loadedStepsNotEmpty && !steps.hasConfirmedBeginningOfHistory)
+    }
+
+    /// What stands on top while nothing loads and the phone has nothing older. Offline comes before a failure: another try
+    /// could only fail again.
+    public static func atRest(
+        stored: HistoryPaginationTopState,
+        failure: EarlierHistoryLoadFailure?,
+        isOffline: Bool,
+        saysBeginning: Bool,
+        steps: StepWindowMetrics,
+        localWindow: LocalDisplayWindowMetrics
+    ) -> HistoryPaginationTopState {
+        let canExhaust = canEmitExhaustedEarliest(
+            steps: steps, localWindow: localWindow, failedBoundary: failure?.beforeStepIndex
+        )
+        if isOffline {
+            if !canExhaust && canBeMoreOnTheComputer(steps) {
+                return HistoryPaginationTopState(phase: .offlineCachedOnly, isAtTopBoundary: stored.isAtTopBoundary)
+            }
+            if stored.phase == .offlineCachedOnly { return stored }
+        }
+        if let failure {
+            return HistoryPaginationTopState(
+                phase: .retryableError,
+                isAtTopBoundary: stored.isAtTopBoundary,
+                failedBeforeStepIndex: failure.beforeStepIndex,
+                errorMessage: failure.message
+            )
+        }
+        if stored.phase == .retryableError { return stored }
+        if canExhaust && saysBeginning {
+            return HistoryPaginationTopState(phase: .exhaustedEarliest, isAtTopBoundary: stored.isAtTopBoundary)
+        }
+        return HistoryPaginationTopState(
+            phase: .idle,
+            isAtTopBoundary: stored.isAtTopBoundary,
+            isSilentPrefetchInFlight: stored.isSilentPrefetchInFlight
+        )
+    }
+
     /// Strict `> 150ms` threshold for delayed local expand loading (`<= 150ms` stays `.idle`).
     public static func shouldShowDelayedLocalLoading(
         startedAtMonotonicMs: Int64?,
@@ -1763,6 +1808,21 @@ public final class ChatHistoryScrollPagingEngine: @unchecked Sendable {
                     activeRequestRange: activeRange
                 )
             }
+            let canExhaust = HistoryPaginationTopState.canEmitExhaustedEarliest(
+                steps: steps,
+                localWindow: localWindow,
+                failedBoundary: state.failedBeforeStepIndex
+            )
+            // Before a failure: offline another try could only fail again.
+            if !env.isNetworkReachable && !canExhaust && HistoryPaginationTopState.canBeMoreOnTheComputer(steps) {
+                return HistoryPaginationTopState(
+                    phase: .offlineCachedOnly,
+                    isAtTopBoundary: viewport.isAtTopBoundary,
+                    isSilentPrefetchInFlight: false,
+                    isRemoteLoadInFlight: false,
+                    wasPromotedFromSilentPrefetch: false
+                )
+            }
             if isFailedAtCurrentBoundary {
                 return HistoryPaginationTopState(
                     phase: .retryableError,
@@ -1773,25 +1833,6 @@ public final class ChatHistoryScrollPagingEngine: @unchecked Sendable {
                     failedBeforeStepIndex: state.failedBeforeStepIndex,
                     errorMessage: state.failureMessage
                 )
-            }
-            let canExhaust = HistoryPaginationTopState.canEmitExhaustedEarliest(
-                steps: steps,
-                localWindow: localWindow,
-                failedBoundary: state.failedBeforeStepIndex
-            )
-            if !env.isNetworkReachable && !canExhaust {
-                // Offline when more history exists or beginning is unconfirmed (skip empty chat).
-                if steps.hasUnloadedServerHistoryPrefix
-                    || !steps.missingGaps.isEmpty
-                    || (steps.loadedStepsNotEmpty && !steps.hasConfirmedBeginningOfHistory) {
-                    return HistoryPaginationTopState(
-                        phase: .offlineCachedOnly,
-                        isAtTopBoundary: viewport.isAtTopBoundary,
-                        isSilentPrefetchInFlight: false,
-                        isRemoteLoadInFlight: false,
-                        wasPromotedFromSilentPrefetch: false
-                    )
-                }
             }
             if canExhaust && localWindow.totalLocalDisplayItemCount > 0 {
                 return HistoryPaginationTopState(
