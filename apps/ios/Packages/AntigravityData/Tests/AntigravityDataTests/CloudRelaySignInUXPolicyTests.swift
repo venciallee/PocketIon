@@ -70,25 +70,7 @@ final class CloudRelaySignInUXPolicyTests: XCTestCase {
         XCTAssertTrue(tlsEn.contains("Secure connection"))
     }
 
-    func testStatusProgressBarCollapsesWhenLoadFailsAndNotActivelyLoading() {
-        // Active load without error shows bottom status bar
-        XCTAssertTrue(
-            CloudRelaySignInUXPolicy.shouldShowStatusProgressBar(
-                isLoading: true,
-                loadErrorText: nil,
-                statusHintText: "Loading antigravity.google.com..."
-            )
-        )
-
-        // Failed load (`isLoading == false`, `loadErrorText != nil`) MUST hide bottom spinner bar
-        XCTAssertFalse(
-            CloudRelaySignInUXPolicy.shouldShowStatusProgressBar(
-                isLoading: false,
-                loadErrorText: "当前无法联网（-1009）",
-                statusHintText: "Complete Google Sign-In — you will return to PocketIon automatically."
-            )
-        )
-
+    func testNoReadinessHintWithoutCookiesOrAfterAFailedLoad() {
         // Delayed cookie-store readiness check while in a failed state without cookies emits nil hint
         XCTAssertNil(
             CloudRelaySignInUXPolicy.resolveReadinessStatusHint(

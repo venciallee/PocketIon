@@ -1044,6 +1044,23 @@ public class AntigravityCoreCoordinator(
             ConnectionPresentation(connection, states)
         }.distinctUntilChanged()
 
+    /**
+     * What is shown of every computer, by [statusKey]. Whatever decides something asks [ConnectionState.displaySyncState].
+     * Starts with the first screen that reads it: the iPhone app has its own twin and never does.
+     */
+    public val hostStatuses: StateFlow<Map<String, HostStatusShown>> by lazy {
+        val presenter = HostStatusPresenter(
+            scope = scope,
+            inputs = combine(connectionState, hostSyncHealthFlow, isAppInForegroundState) { connection, health, isForeground ->
+                if (isForeground) connection.hostStatusInputs(health, isVerificationMode) else null
+            },
+            clockMs = { deadlineClockMs() },
+            onStopped = { e -> connectionStore.recordDiagnosticEvent("host-status-stopped", e.message ?: "unknown") },
+        )
+        presenter.start()
+        presenter.shown
+    }
+
     public val syncState: StateFlow<ConversationSyncState>
         get() = conversationSyncStore.state
 
@@ -4441,6 +4458,7 @@ public class AntigravityCoreCoordinator(
             awaitLocalProjectIndex = awaitLocalProjectIndex,
             includeJetboxSnapshot = includeJetboxSnapshot,
             persistShardsAsync = persistShardsAsync,
+            userInitiated = userInitiated,
         )
     }
 
@@ -4461,7 +4479,11 @@ public class AntigravityCoreCoordinator(
         onStage: (String) -> Unit,
     ): FederatedWorkspaceSyncResult = withContext(workDispatcher + ScopedRefreshTrace(onStage)) {
         if (userInitiated) resumePausedHosts(hostScope)
-        refreshWorkspacesAndSummariesInternal(hostScope, skipRelayListRefresh = skipRelayListRefresh)
+        refreshWorkspacesAndSummariesInternal(
+            hostScope = hostScope,
+            skipRelayListRefresh = skipRelayListRefresh,
+            userInitiated = userInitiated,
+        )
     }
 
     private suspend fun refreshWorkspacesAndSummariesInternal(
@@ -4473,6 +4495,7 @@ public class AntigravityCoreCoordinator(
         persistShardsAsync: Boolean = false,
         activeSwitchId: String? = null,
         expectedSwitchGeneration: Long? = null,
+        userInitiated: Boolean = false,
     ): FederatedWorkspaceSyncResult {
         val client = connectionStore.activeClient()
             ?: throw AntigravityRpcError.HttpError(503, "No active backend connection")
@@ -4510,6 +4533,7 @@ public class AntigravityCoreCoordinator(
             ?: !(effectiveHost.channel == RemoteConnectionChannel.CLOUD_RELAY &&
                 effectiveTargetUuid != null &&
                 conversationSyncStore.hasHealthySummaryStreamForTarget(effectiveTargetUuid))
+        val forceProjectIndexRefresh = userInitiated || forceInvalidateTargetCache
         val fetchStartMono = deviceSwitchTelemetry.nowMs()
         val result = try {
             if (effectiveHost.channel == RemoteConnectionChannel.CLOUD_RELAY &&
@@ -4522,6 +4546,7 @@ public class AntigravityCoreCoordinator(
                     effectiveScope = effectiveScope,
                     skipRelayListRefresh = skipRelayListRefresh,
                     includeJetboxSnapshot = includeJetboxSnapshot,
+                    forceLocalProjectIndexRefresh = forceProjectIndexRefresh,
                 )
             } else {
                 conversationSyncStore.refreshWorkspacesAndSummaries(
@@ -4532,6 +4557,7 @@ public class AntigravityCoreCoordinator(
                     includeJetboxSnapshot = resolvedIncludeJetbox,
                     awaitLocalProjectIndex = awaitLocalProjectIndex,
                     persistShardsAsync = persistShardsAsync,
+                    forceLocalProjectIndexRefresh = forceProjectIndexRefresh,
                 )
             }
         } catch (e: CancellationException) {
@@ -4756,6 +4782,7 @@ public class AntigravityCoreCoordinator(
                     targetInstanceUuids = targetLocalUuids,
                     expectedSwitchGeneration = capturedSwitchGen,
                     switchId = activeSwitchId,
+                    forceRefresh = forceProjectIndexRefresh,
                 )
             }
         }
@@ -4797,12 +4824,16 @@ public class AntigravityCoreCoordinator(
         targetInstanceUuids: List<String?>,
         expectedSwitchGeneration: Long,
         switchId: String?,
+        forceRefresh: Boolean = false,
     ) {
         val accountKey = connectionStore.state.value.activeAuthUser.ifBlank { "default" }
         for (targetUuid in targetInstanceUuids) {
             val hostKey = if (targetUuid.isNullOrBlank()) "host:${host.instanceId}" else "host:$targetUuid"
             val existingJob = backgroundProjectIndexJobsByHostKey.value[hostKey]
-            if (existingJob?.isActive == true) continue
+            if (existingJob?.isActive == true) {
+                if (!forceRefresh) continue
+                existingJob.cancel()
+            }
             val job = scope.launch {
                 val spanStart = deviceSwitchTelemetry.nowMs()
                 conversationSyncStore.setHydratingMetadataForHost(hostKey, true)
@@ -4818,25 +4849,51 @@ public class AntigravityCoreCoordinator(
                     val refreshed = taskScheduler.execute(descriptor) {
                         client.refreshLocalProjectIndexInBackground(
                             instanceUuidOverride = targetUuid,
-                            forceRefresh = false,
+                            forceRefresh = forceRefresh,
                         )
                     }
-                    if (refreshed) {
-                        val currentWorkspaces = conversationSyncStore.state.value.workspaces.filter { ws ->
+                    if (refreshed && hostSwitchGeneration == expectedSwitchGeneration) {
+                        val effectiveUuid = targetUuid ?: host.instanceId
+                        val currentState = conversationSyncStore.state.value
+                        val currentWorkspaces = currentState.workspaces.filter { ws ->
                             !ws.isCloud && (targetUuid == null || ws.originInstanceUuid == targetUuid || ws.originInstanceUuid == null)
                         }
-                        if (currentWorkspaces.isNotEmpty()) {
-                            val hostNames = connectionStore.state.value.knownHosts.associate { it.instanceId to it.hostname }
-                            val enriched = client.enrichWorkspacesFromCachedLocalProjects(
-                                workspaces = currentWorkspaces,
-                                defaultInstanceUuid = targetUuid ?: host.instanceId,
-                                hostNamesByInstanceUuid = hostNames,
+                        val currentSummaries = currentState.summaries.filter { s ->
+                            !s.isCloud && (targetUuid == null || s.originInstanceUuid == targetUuid || s.originInstanceUuid == null)
+                        }
+                        val knownHostName = connectionStore.state.value.knownHosts
+                            .firstOrNull { it.instanceId == effectiveUuid }
+                            ?.hostname
+                            ?.takeIf { it.isNotBlank() }
+                            ?: host.hostname
+                        val scopedHostNames = if (effectiveUuid.isNotBlank()) {
+                            mapOf(effectiveUuid to knownHostName)
+                        } else {
+                            emptyMap()
+                        }
+                        val enrichedWorkspaces = client.enrichWorkspacesFromCachedLocalProjects(
+                            workspaces = currentWorkspaces,
+                            defaultInstanceUuid = effectiveUuid,
+                            hostNamesByInstanceUuid = scopedHostNames,
+                        )
+                        val enrichedSummaries = if (currentSummaries.isNotEmpty()) {
+                            client.enrichLocalSummariesFromCache(
+                                summaries = currentSummaries,
+                                defaultInstanceUuid = effectiveUuid,
                             )
+                        } else {
+                            emptyList()
+                        }
+                        if (hostSwitchGeneration == expectedSwitchGeneration &&
+                            (enrichedWorkspaces.isNotEmpty() || enrichedSummaries.isNotEmpty())
+                        ) {
                             conversationSyncStore.applyBackgroundEnrichedWorkspaces(
                                 hostKey = hostKey,
                                 host = host,
-                                enrichedWorkspaces = enriched,
+                                enrichedWorkspaces = enrichedWorkspaces,
+                                enrichedSummaries = enrichedSummaries,
                             )
+                            reconcileSelectedProjectForScope(connectionStore.state.value.selectedHostScope)
                         }
                     }
                     if (switchId != null && hostSwitchGeneration == expectedSwitchGeneration) {
@@ -5568,6 +5625,7 @@ public class AntigravityCoreCoordinator(
         effectiveScope: AgentsHostFilterScope,
         skipRelayListRefresh: Boolean,
         includeJetboxSnapshot: Boolean?,
+        forceLocalProjectIndexRefresh: Boolean = false,
     ): FederatedWorkspaceSyncResult {
         // A healthy push stream already carries the snapshot; asking again only repeats the download.
         fun needsSnapshot(uuid: String): Boolean =
@@ -5581,6 +5639,7 @@ public class AntigravityCoreCoordinator(
                 host = activeHost,
                 hostScope = effectiveScope,
                 skipRelayListRefresh = skipRelayListRefresh,
+                forceLocalProjectIndexRefresh = forceLocalProjectIndexRefresh,
             )
         }
         val activeTarget = knownReachable.firstOrNull { it.uuid == activeHost.instanceId }
@@ -5593,6 +5652,7 @@ public class AntigravityCoreCoordinator(
             hostScope = AgentsHostFilterScope.LocalHost(id = activeTarget.uuid, name = activeTarget.name),
             skipRelayListRefresh = skipRelayListRefresh,
             includeJetboxSnapshot = needsSnapshot(activeTarget.uuid),
+            forceLocalProjectIndexRefresh = forceLocalProjectIndexRefresh,
         )
         val latestInstances = activeLocalResult.availableRelayInstances.ifEmpty { knownReachable }
         val liveReachable = latestInstances.filter { it.status.isReachable }
@@ -5611,6 +5671,7 @@ public class AntigravityCoreCoordinator(
                 hostScope = AgentsHostFilterScope.LocalHost(id = promoted.uuid, name = promoted.name),
                 skipRelayListRefresh = true,
                 includeJetboxSnapshot = needsSnapshot(promoted.uuid),
+                forceLocalProjectIndexRefresh = forceLocalProjectIndexRefresh,
             )
             primaryResult = promotedRes.copy(availableRelayInstances = latestInstances)
             primaryUuid = promoted.uuid

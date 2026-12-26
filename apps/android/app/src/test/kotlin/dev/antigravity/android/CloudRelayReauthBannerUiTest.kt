@@ -1,7 +1,10 @@
 package dev.antigravity.android
 
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
@@ -192,7 +195,8 @@ class CloudRelayReauthBannerUiTest {
             }
 
             composeRule.onNodeWithTag("home-google-reauth-banner").assertIsDisplayed()
-            composeRule.onNodeWithText("demo-mac-studio · Sign in needed", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("demo-mac-studio", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("host-switcher-pill").assert(hasStateDescription("Sign in needed"))
 
             coordinator.beginOptimisticConnectingSession(
                 hostName = "demo-mac-studio",
@@ -204,7 +208,9 @@ class CloudRelayReauthBannerUiTest {
             composeRule.waitForIdle()
             assertFalse(coordinator.connectionState.value.requiresCloudSignIn)
             composeRule.onNodeWithTag("home-google-reauth-banner").assertDoesNotExist()
-            composeRule.onNodeWithTag("host-switcher-loading-indicator", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.waitUntil(5_000L) {
+                composeRule.onAllNodesWithTag("host-switcher-loading-indicator", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+            }
 
             rejectListWith401 = true
             runBlocking {

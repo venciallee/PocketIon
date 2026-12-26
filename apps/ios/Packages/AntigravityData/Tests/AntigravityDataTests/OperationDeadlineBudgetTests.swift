@@ -355,7 +355,6 @@ struct OperationDeadlineBudgetTests {
         ]
         store.activeCascadeId = cachedCid
 
-        let startedAt = DispatchTime.now().uptimeNanoseconds
         let publishedActive = await store.publishMultiHostSummariesActiveFirst(
             activeHostId: activeHostId,
             hosts: [
@@ -404,11 +403,11 @@ struct OperationDeadlineBudgetTests {
                 )
             ]
         }
-        let elapsedMs = Int64((DispatchTime.now().uptimeNanoseconds - startedAt) / 1_000_000)
 
-        #expect(elapsedMs < 1_000, "Active host must publish immediately without waiting 15s for slow peer")
+        // The slow peer has not answered yet. How long this took says more about how busy the test machine is.
         #expect(publishedActive.map { $0.cascadeId } == ["active-fast-chat"])
         #expect(store.summaries.contains(where: { $0.cascadeId == "active-fast-chat" }))
+        #expect(!store.summaries.contains(where: { $0.cascadeId == "slow-peer-chat" }), "Active host must publish without waiting for slow peer")
         #expect(store.activePeerSummaryPublishTaskCount() == 1, "Slow peer must run asynchronously in background")
 
         // Local-first reading, composer editing, and clean exit remain completely unblocked.

@@ -185,6 +185,7 @@ import dev.antigravity.android.core.ui.components.antigravityDismissKeyboardOnTa
 import dev.antigravity.android.core.ui.components.ComposedOnItsOwn
 import dev.antigravity.android.core.ui.components.KeyboardFriendlyBox
 import dev.antigravity.android.core.ui.components.animatedRim
+import dev.antigravity.android.core.ui.components.PocketIonHostPill
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.icons.toMaterialIcon
@@ -195,7 +196,6 @@ import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.ui.chat.ChatGlyphs
 import dev.antigravity.android.ui.hostStatusSlot
 import dev.antigravity.android.ui.connectionLostText
-import dev.antigravity.android.ui.isSignInNeeded
 import dev.antigravity.android.ui.hostStatusText
 import dev.antigravity.android.ui.text
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
@@ -221,6 +221,13 @@ import dev.antigravity.shared.model.HomeSectionRowBudget
 import dev.antigravity.android.ui.chat.formatComposerModelPillParts
 import dev.antigravity.android.ui.chat.isComposerExpandedState
 import dev.antigravity.android.ui.chat.rememberVoiceDictationController
+import dev.antigravity.android.ui.hostPillMark
+import dev.antigravity.android.ui.hostPillWord
+import dev.antigravity.android.ui.hostStatusWord
+import dev.antigravity.android.ui.rememberIsSavingPower
+import dev.antigravity.android.ui.rememberShownHostStatus
+import dev.antigravity.android.ui.selectedHostStatusText
+import dev.antigravity.android.ui.steadyHostPillWords
 import dev.antigravity.android.ui.time.LocalPageNow
 import dev.antigravity.android.ui.time.PageSeconds
 import dev.antigravity.android.ui.time.RowTime
@@ -237,6 +244,9 @@ import dev.antigravity.shared.domain.defaultProject
 import dev.antigravity.shared.domain.homeRunningRowState
 import dev.antigravity.shared.domain.isListMissing
 import dev.antigravity.shared.domain.isReloadingLists
+import dev.antigravity.shared.domain.HostShown
+import dev.antigravity.shared.domain.HostStatusReason
+import dev.antigravity.shared.domain.HostStatusShown
 import dev.antigravity.shared.domain.notLiveConversationIds
 import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AgentsHostFilterScope
@@ -263,6 +273,7 @@ import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeTime
 import dev.antigravity.shared.model.UserGreetingFormatter
 import dev.antigravity.shared.model.localizedTitle
+import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.protocol.ConnectionLifecyclePhase
 import dev.antigravity.shared.protocol.ConnectionPowerPolicy
 import dev.antigravity.shared.protocol.HostBusinessSyncState
@@ -430,9 +441,13 @@ fun AgentsHomeScreen(
         hostScope,
         connectionState.knownHosts,
         connectionState.activeHost,
+        coordinator.isVerificationMode,
     ) {
-        (workspaceState.projects + syncState.projects)
-            .distinctBy { it.id }
+        mergeAuthoritativeProjects(
+            syncedProjects = syncState.projects,
+            workspaceProjects = workspaceState.projects,
+            preferWorkspaceFixtures = coordinator.isVerificationMode,
+        )
             .filter { project ->
                 !project.isNoProject && coordinator.projectMatchesHostScope(project, hostScope)
             }
@@ -544,78 +559,21 @@ fun AgentsHomeScreen(
     val isConversationListMissing = !coordinator.isVerificationMode &&
         syncState.isListMissing(scope = hostScope, scopeState = activeTargetSyncState, connection = connectionState)
 
-    fun appendSyncSuffix(base: String): String {
-        if (coordinator.isVerificationMode || !connectionState.hasPairedBackend || !isHostOnline || isConnectingToHost) {
-            return base
-        }
-        return when (activeTargetSyncState) {
-            HostBusinessSyncState.SYNCING -> lang.t("$base · Syncing", "$base · 正在同步")
-            HostBusinessSyncState.STALE, HostBusinessSyncState.DEGRADED -> lang.t("$base · Sync delayed", "$base · 同步延迟")
-            HostBusinessSyncState.RECONNECTING, HostBusinessSyncState.UNAVAILABLE -> "$base · ${activeTargetSyncState.hostStatusText(lang)}"
-            HostBusinessSyncState.FRESH, HostBusinessSyncState.UNKNOWN -> base
-        }
-    }
-
-    val offlineText = if (connectionState.isSignInNeeded(hostSyncHealthMap[(hostScope as? AgentsHostFilterScope.LocalHost)?.id])) {
-        lang.t("Sign in needed", "需要重新登录")
-    } else {
-        lang.t("Offline", "离线")
-    }
-    val hostDisplayName = remember(hostScope, connectionState, pairedLocalHosts, isHostOnline, isConnectingToHost, isCloudOnlyOnline, activeTargetSyncState, offlineText, lang, coordinator.isVerificationMode) {
-        if (!coordinator.isVerificationMode && connectionState.hasPairedBackend && !connectionState.isDeviceNetworkReachable) {
-            return@remember lang.t("No Network", "无网络")
-        }
-        when (hostScope) {
-            AgentsHostFilterScope.AntigravityCloud -> {
-                if (!coordinator.isVerificationMode && connectionState.hasPairedBackend && !isConnectingToHost && !isHostOnline) {
-                    lang.t("Cloud", "云端") + " · $offlineText"
-                } else {
-                    appendSyncSuffix(lang.t("Cloud", "云端"))
-                }
-            }
-            is AgentsHostFilterScope.LocalHost -> {
-                val baseName = hostScope.name.ifBlank { lang.t("Desktop", "桌面设备") }
-                if (!coordinator.isVerificationMode && connectionState.hasPairedBackend && !isConnectingToHost && !isHostOnline) {
-                    "$baseName · $offlineText"
-                } else {
-                    appendSyncSuffix(baseName)
-                }
-            }
-            AgentsHostFilterScope.AllHosts -> {
-                if (coordinator.isVerificationMode) {
-                    connectionState.activeHost?.hostname?.takeIf { it.isNotBlank() } ?: lang.t("Desktop", "桌面设备")
-                } else if (connectionState.hasPairedBackend) {
-                    if (!isConnectingToHost && showsCloudOnly) {
-                        lang.t("Cloud Only", "仅云端")
-                    } else if (pairedLocalHosts.size > 1) {
-                        if (isConnectingToHost) {
-                            lang.t("All Hosts", "全部主机")
-                        } else if (isHostOnline) {
-                            appendSyncSuffix(lang.t("All Hosts", "全部主机"))
-                        } else {
-                            lang.t("All Hosts", "全部主机") + " · $offlineText"
-                        }
-                    } else {
-                        val activeName = connectionState.activeHost?.hostname?.takeIf { it.isNotBlank() } ?: lang.t("Desktop", "桌面设备")
-                        if (isConnectingToHost) {
-                            activeName
-                        } else if (isHostOnline) {
-                            appendSyncSuffix(activeName)
-                        } else {
-                            "$activeName · $offlineText"
-                        }
-                    }
-                } else {
-                    lang.t("Desktop", "桌面设备")
-                }
+    val shownHostStatus = rememberShownHostStatus(coordinator)
+    val shownStatus = shownHostStatus(hostScope)
+    val hostName = when (hostScope) {
+        AgentsHostFilterScope.AntigravityCloud -> lang.t("Cloud", "云端")
+        is AgentsHostFilterScope.LocalHost -> hostScope.name.ifBlank { lang.t("Desktop", "桌面设备") }
+        AgentsHostFilterScope.AllHosts -> {
+            val isPaired = connectionState.hasPairedBackend && !coordinator.isVerificationMode
+            val activeName = connectionState.activeHost?.hostname?.takeIf { it.isNotBlank() && (isPaired || coordinator.isVerificationMode) }
+            when {
+                isPaired && showsCloudOnly && shownStatus.state != HostShown.TRYING -> lang.t("Cloud Only", "仅云端")
+                isPaired && pairedLocalHosts.size > 1 -> lang.t("All Hosts", "全部主机")
+                else -> activeName ?: lang.t("Desktop", "桌面设备")
             }
         }
     }
-
-    val hostDotColor = activeTargetSyncState.hostStatusSlot(
-        cloud = hostScope == AgentsHostFilterScope.AntigravityCloud ||
-            (hostScope == AgentsHostFilterScope.AllHosts && showsCloudOnly),
-    ).fillColor(colors)
 
     var openList by remember(hostScope) { mutableStateOf<HomeList?>(null) }
     var selectedConversation by remember(hostScope) { mutableStateOf<String?>(null) }
@@ -1518,64 +1476,24 @@ fun AgentsHomeScreen(
                                         }
                                     }
                                 }
-                                .semantics {
-                                    stateDescription = when {
-                                        isConnectingToHost -> lang.t("Connecting", "连接中")
-                                        !coordinator.isVerificationMode &&
-                                            connectionState.hasPairedBackend &&
-                                            !connectionState.isDeviceNetworkReachable -> lang.t("No Network", "无网络")
-                                        !coordinator.isVerificationMode &&
-                                            connectionState.hasPairedBackend &&
-                                            !isHostOnline -> offlineText
-                                        else -> activeTargetSyncState.hostStatusText(lang)
-                                    }
-                                }
+                                .semantics { stateDescription = shownStatus.selectedHostStatusText(lang) }
                                 .testTag("host-switcher-pill"),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Surface(
-                                shape = RoundedCornerShape(radii.chip),
-                                color = Color.Transparent,
-                                border = BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .height(style.metrics.filterPillHeight)
-                                        .padding(start = spacing.s8, end = spacing.s12),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(spacing.s6),
-                                ) {
-                                    if (isConnectingToHost) {
-                                        PocketIonBrandRingSpinner(
-                                            size = style.iconSizes.inline,
-                                            animated = !coordinator.isVerificationMode,
-                                            modifier = Modifier.testTag("host-switcher-loading-indicator"),
-                                        )
-                                    } else {
-                                        StatusDot(
-                                            color = hostDotColor,
-                                            size = style.metrics.statusDotSize,
-                                            glow = false,
-                                        )
-                                    }
-                                    Text(
-                                        text = hostDisplayName,
-                                        style = style.typography.labelLarge,
-                                        color = colors.inkReading,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false),
-                                    )
-                                    if (showHostChevron) {
-                                        Icon(
-                                            imageVector = LineGlyphs.ChevronDown,
-                                            contentDescription = tr("Switch host", "切换主机"),
-                                            tint = colors.inkSecondary,
-                                            modifier = Modifier.size(spacing.s16),
-                                        )
-                                    }
-                                }
-                            }
+                            PocketIonHostPill(
+                                name = if (shownStatus.reason == HostStatusReason.NO_NETWORK) UeWords.noNetwork(lang) else hostName,
+                                spokenName = hostName,
+                                word = shownStatus.hostPillWord(lang),
+                                mark = shownStatus.hostPillMark,
+                                slot = shownStatus.hostStatusSlot(
+                                    cloud = hostScope == AgentsHostFilterScope.AntigravityCloud ||
+                                        (hostScope == AgentsHostFilterScope.AllHosts && showsCloudOnly),
+                                ),
+                                steadyWords = steadyHostPillWords(lang),
+                                switchLabel = if (showHostChevron) tr("Switch host", "切换主机") else null,
+                                allowsHalo = !rememberIsSavingPower().value,
+                                animated = !coordinator.isVerificationMode,
+                            )
                         }
 
                         DropdownMenu(
@@ -1584,55 +1502,53 @@ fun AgentsHomeScreen(
                             containerColor = MaterialTheme.antigravityColors.surfaceMenu,
                             shape = RoundedCornerShape(16.dp),
                         ) {
-                            if (!coordinator.isVerificationMode && connectionState.hasPairedBackend && !isHostOnline) {
-                                if (!isConnectingToHost) {
-                                    var menuRemainingSec by remember(hostMenuExpanded, connectionState.nextReconnectAtEpochMs) {
-                                        mutableStateOf(
-                                            connectionState.nextReconnectAtEpochMs?.let { nextAt ->
-                                                ceil((nextAt - currentTimeMillis()).coerceAtLeast(0L) / 1000.0).toInt()
-                                            },
-                                        )
-                                    }
-                                    LaunchedEffect(hostMenuExpanded, connectionState.nextReconnectAtEpochMs) {
-                                        val targetAt = connectionState.nextReconnectAtEpochMs ?: return@LaunchedEffect
-                                        var rem = ceil((targetAt - currentTimeMillis()).coerceAtLeast(0L) / 1000.0).toInt()
-                                        menuRemainingSec = rem
-                                        while (hostMenuExpanded && rem > 0) {
-                                            delay(1_000L)
-                                            val wallRem = ceil((targetAt - currentTimeMillis()).coerceAtLeast(0L) / 1000.0).toInt()
-                                            rem = minOf(rem - 1, wallRem).coerceAtLeast(0)
-                                            menuRemainingSec = rem
-                                        }
-                                    }
-                                    val isZh = (lang == AppLanguage.ZH_HANS)
-                                    val offlineReason = ConnectionPowerPolicy.formatConciseOfflineReason(
-                                        isDeviceNetworkReachable = connectionState.isDeviceNetworkReachable,
-                                        requiresCloudSignIn = connectionState.requiresCloudSignIn,
-                                        errorText = connectionState.errorText,
-                                        isChinese = isZh,
-                                    )
-                                    val retrySuffix = if (connectionState.isDeviceNetworkReachable && !connectionState.requiresCloudSignIn) {
-                                        val remSec = menuRemainingSec
-                                            ?: (connectionState.lifecyclePhase as? ConnectionLifecyclePhase.OfflineBackoff)?.let { phase ->
-                                                ceil(phase.nextRetrySeconds).toInt()
-                                            }
-                                        remSec?.let {
-                                            " · " + ConnectionPowerPolicy.formatRetryCountdownLabel(it, isChinese = isZh)
-                                        }.orEmpty()
-                                    } else {
-                                        ""
-                                    }
-                                    Text(
-                                        text = "$offlineReason$retrySuffix",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = colors.inkSecondary,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier
-                                            .padding(horizontal = 12.dp, vertical = 6.dp)
-                                            .testTag("host-menu-offline-reason"),
+                            if (shownStatus.state == HostShown.OFFLINE) {
+                                var menuRemainingSec by remember(hostMenuExpanded, connectionState.nextReconnectAtEpochMs) {
+                                    mutableStateOf(
+                                        connectionState.nextReconnectAtEpochMs?.let { nextAt ->
+                                            ceil((nextAt - currentTimeMillis()).coerceAtLeast(0L) / 1000.0).toInt()
+                                        },
                                     )
                                 }
+                                LaunchedEffect(hostMenuExpanded, connectionState.nextReconnectAtEpochMs) {
+                                    val targetAt = connectionState.nextReconnectAtEpochMs ?: return@LaunchedEffect
+                                    var rem = ceil((targetAt - currentTimeMillis()).coerceAtLeast(0L) / 1000.0).toInt()
+                                    menuRemainingSec = rem
+                                    while (hostMenuExpanded && rem > 0) {
+                                        delay(1_000L)
+                                        val wallRem = ceil((targetAt - currentTimeMillis()).coerceAtLeast(0L) / 1000.0).toInt()
+                                        rem = minOf(rem - 1, wallRem).coerceAtLeast(0)
+                                        menuRemainingSec = rem
+                                    }
+                                }
+                                val isZh = (lang == AppLanguage.ZH_HANS)
+                                val offlineReason = ConnectionPowerPolicy.formatConciseOfflineReason(
+                                    isDeviceNetworkReachable = connectionState.isDeviceNetworkReachable,
+                                    requiresCloudSignIn = connectionState.requiresCloudSignIn,
+                                    errorText = connectionState.errorText,
+                                    isChinese = isZh,
+                                )
+                                val retrySuffix = if (connectionState.isDeviceNetworkReachable && !connectionState.requiresCloudSignIn) {
+                                    val remSec = menuRemainingSec
+                                        ?: (connectionState.lifecyclePhase as? ConnectionLifecyclePhase.OfflineBackoff)?.let { phase ->
+                                            ceil(phase.nextRetrySeconds).toInt()
+                                        }
+                                    remSec?.let {
+                                        " · " + ConnectionPowerPolicy.formatRetryCountdownLabel(it, isChinese = isZh)
+                                    }.orEmpty()
+                                } else {
+                                    ""
+                                }
+                                Text(
+                                    text = "$offlineReason$retrySuffix",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.inkSecondary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                                        .testTag("host-menu-offline-reason"),
+                                )
                                 DropdownMenuItem(
                                     text = {
                                         Text(
@@ -1672,6 +1588,25 @@ fun AgentsHomeScreen(
                                         }
                                     },
                                     modifier = Modifier.testTag("host-option-reconnect"),
+                                )
+                                HorizontalDivider(color = colors.subtleDivider)
+                            } else if (shownStatus.state == HostShown.DELAYED) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(text = UeWords.retry(lang), color = colors.accentPeriwinkle, fontWeight = FontWeight.Medium)
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Refresh,
+                                            contentDescription = null,
+                                            tint = colors.accentPeriwinkle,
+                                        )
+                                    },
+                                    onClick = {
+                                        hostMenuExpanded = false
+                                        triggerHomePullRefresh()
+                                    },
+                                    modifier = Modifier.testTag("host-option-retry"),
                                 )
                                 HorizontalDivider(color = colors.subtleDivider)
                             }
@@ -1734,11 +1669,7 @@ fun AgentsHomeScreen(
                             pairedLocalHosts.forEach { host ->
                                 val isSelectedHost = hostScope is AgentsHostFilterScope.LocalHost &&
                                     (hostScope.id == host.instanceId || (hostScope.id.isBlank() && hostScope.name == host.hostname))
-                                val status = connectionState.displaySyncState(
-                                    AgentsHostFilterScope.LocalHost(host.instanceId, host.hostname),
-                                    hostSyncHealthMap, coordinator.isVerificationMode,
-                                )
-                                val hostOnline = status != HostBusinessSyncState.UNAVAILABLE
+                                val status = shownHostStatus(AgentsHostFilterScope.LocalHost(host.instanceId, host.hostname))
                                 DropdownMenuItem(
                                     text = {
                                         Column {
@@ -1791,7 +1722,6 @@ fun AgentsHomeScreen(
                                     },
                                     leadingIcon = {
                                         HostDeviceMenuIcon(
-                                            isOnline = hostOnline,
                                             status = status,
                                             isSelected = isSelectedHost,
                                         )
@@ -2262,8 +2192,8 @@ fun AgentsHomeScreen(
                                                         tr("Syncing repositories...", "正在同步仓库…")
                                                     } else {
                                                         tr(
-                                                            "No repositories on $hostDisplayName",
-                                                            "$hostDisplayName 上暂无仓库",
+                                                            "No repositories on $hostName",
+                                                            "$hostName 上暂无仓库",
                                                         )
                                                     },
                                                     color = colors.inkSecondary,
@@ -4343,6 +4273,7 @@ fun AgentsSidebarDrawerContent(
     val workspaceState by coordinator.workspaceStore.state.collectAsStateWithLifecycle()
     val displayOptions = workspaceState.displayOptions
     val drawerHealth by coordinator.hostSyncHealthFlow.collectAsStateWithLifecycle()
+    val shownHostStatus = rememberShownHostStatus(coordinator)
     val hostScope = connectionState.selectedHostScope
     // Narrow observation to only step-keys + sync summaries so live chat streaming ticks
     // never re-scan summaries or recompose the drawer list during scroll.
@@ -4413,9 +4344,13 @@ fun AgentsSidebarDrawerContent(
         hostScope,
         connectionState.knownHosts,
         connectionState.activeHost,
+        coordinator.isVerificationMode,
     ) {
-        (workspaceState.projects + syncState.projects)
-            .distinctBy { it.id }
+        mergeAuthoritativeProjects(
+            syncedProjects = syncState.projects,
+            workspaceProjects = workspaceState.projects,
+            preferWorkspaceFixtures = coordinator.isVerificationMode,
+        )
             .filter { coordinator.projectMatchesHostScope(it, hostScope) }
     }
 
@@ -5140,7 +5075,7 @@ fun AgentsSidebarDrawerContent(
                         }
 
                         is DrawerListEntry.RuntimeSectionHeader -> {
-                            val status = connectionState.displaySyncState(entry.scope, drawerHealth, coordinator.isVerificationMode)
+                            val status = shownHostStatus(entry.scope)
                             val headerIconTint = status.hostStatusSlot(entry.isCloud).fillColor(colors)
                             Box(
                                 modifier = rowMotion
@@ -5173,9 +5108,9 @@ fun AgentsSidebarDrawerContent(
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f, fill = false),
                                     )
-                                    if (status != HostBusinessSyncState.FRESH) {
+                                    status.hostStatusWord(lang)?.let { word ->
                                         Text(
-                                            text = status.hostStatusText(lang),
+                                            text = word,
                                             style = style.typography.bodyMedium,
                                             color = status.hostStatusSlot(entry.isCloud).textColor(colors),
                                         )
@@ -5385,22 +5320,17 @@ fun AgentsSidebarDrawerContent(
 
         // UE v5 footer: Settings on the same two lines, and the computer said once as plain text.
         HorizontalDivider(color = colors.subtleDivider)
-        val drawerState = connectionState.displaySyncState(hostScope, drawerHealth, coordinator.isVerificationMode)
+        val drawerStatus = shownHostStatus(hostScope)
         val drawerCloud = hostScope == AgentsHostFilterScope.AntigravityCloud ||
-            (hostScope == AgentsHostFilterScope.AllHosts && connectionState.isCloudOnlyOnline &&
-                drawerState != HostBusinessSyncState.RECONNECTING)
+            (hostScope == AgentsHostFilterScope.AllHosts && connectionState.isCloudOnlyOnline && drawerStatus.state != HostShown.TRYING)
         val drawerHostTitle = when (hostScope) {
             AgentsHostFilterScope.AntigravityCloud -> tr("Cloud", "云端")
             is AgentsHostFilterScope.LocalHost -> hostScope.name.ifBlank { tr("Desktop", "桌面设备") }
             AgentsHostFilterScope.AllHosts -> if (drawerCloud) tr("Cloud Only", "仅云端") else tr("All Hosts", "全部主机")
         }
         // Online is the normal case and needs no word; anything else is said next to the name.
-        val drawerHostProblem = when {
-            !connectionState.isDeviceNetworkReachable -> tr("No Network", "无网络")
-            drawerState != HostBusinessSyncState.FRESH -> drawerState.hostStatusText(lang)
-            else -> null
-        }
-        val drawerHostSlot = drawerState.hostStatusSlot(drawerCloud)
+        val drawerHostProblem = drawerStatus.hostStatusWord(lang)?.let { drawerStatus.selectedHostStatusText(lang) }
+        val drawerHostSlot = drawerStatus.hostStatusSlot(drawerCloud)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -6634,12 +6564,12 @@ internal fun hostDeviceMenuGlyphColor(
 
 @Composable
 private fun HostDeviceMenuIcon(
-    isOnline: Boolean,
-    status: HostBusinessSyncState,
+    status: HostStatusShown,
     isSelected: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.antigravityColors
+    val isOnline = status.state != HostShown.OFFLINE
     val glyphColor = hostDeviceMenuGlyphColor(
         colors = colors,
         isOnline = isOnline,
@@ -6847,4 +6777,60 @@ private fun HomeSelectorPillRow(
         }
     }
 }
+
+/**
+ * Merges synced projects (authoritative from KMP `ConversationSyncStore`) with locally created /
+ * fixture projects in `WorkspaceAndAutomationStore`, preferring synced projects whenever an entry
+ * represents the same project by id, stable `localProjectId`, `cloudProjectId`, or workspace URI.
+ */
+internal fun mergeAuthoritativeProjects(
+    syncedProjects: List<ProjectWorkspace>,
+    workspaceProjects: List<ProjectWorkspace>,
+    preferWorkspaceFixtures: Boolean = false,
+): List<ProjectWorkspace> {
+    if (preferWorkspaceFixtures) {
+        return (workspaceProjects + syncedProjects).distinctBy { it.id }
+    }
+    if (syncedProjects.isEmpty()) return workspaceProjects.distinctBy { it.id }
+    if (workspaceProjects.isEmpty()) return syncedProjects.distinctBy { it.id }
+
+    fun normalizeUri(uri: String): String = uri.trim().trimEnd('/').lowercase()
+    fun hostKey(project: ProjectWorkspace): String = when {
+        project.runtime == ProjectRuntimeTarget.CLOUD -> "cloud"
+        !project.originInstanceUuid.isNullOrBlank() -> project.originInstanceUuid!!.trim().lowercase()
+        else -> project.hostName.trim().lowercase()
+    }
+
+    val seenIds = HashSet<String>(syncedProjects.size + workspaceProjects.size)
+    val seenLocalIds = HashSet<String>()
+    val seenCloudIds = HashSet<String>()
+    val seenUris = HashSet<String>()
+    val merged = ArrayList<ProjectWorkspace>(syncedProjects.size + workspaceProjects.size)
+
+    fun recordAndAdd(project: ProjectWorkspace, allowDedupeAgainstSynced: Boolean) {
+        if (!seenIds.add(project.id)) return
+        val hk = hostKey(project)
+        val localKey = project.localProjectId?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }?.let { "$hk|$it" }
+        val cloudKey = project.cloudProjectId?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+        val uriKey = normalizeUri(project.workspaceUri).takeIf { it.isNotEmpty() }?.let { "$hk|$it" }
+        if (allowDedupeAgainstSynced) {
+            if (localKey != null && localKey in seenLocalIds) return
+            if (cloudKey != null && cloudKey in seenCloudIds) return
+            if (uriKey != null && uriKey in seenUris) return
+        }
+        if (localKey != null) seenLocalIds.add(localKey)
+        if (cloudKey != null) seenCloudIds.add(cloudKey)
+        if (uriKey != null) seenUris.add(uriKey)
+        merged.add(project)
+    }
+
+    for (project in syncedProjects) {
+        recordAndAdd(project, allowDedupeAgainstSynced = false)
+    }
+    for (project in workspaceProjects) {
+        recordAndAdd(project, allowDedupeAgainstSynced = true)
+    }
+    return merged
+}
+
 

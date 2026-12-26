@@ -45,8 +45,10 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
     }
     private var streamsSummaryUpdates = false
     private var summaryPushes = 0
+    private var stepRequests = 0
     /// Keeps `JetboxSubscribeToSummaries` open and pushes every 400 ms: one conversation alternates
-    /// between running and idle, so Home refreshes. Without it the stream ends after one snapshot.
+    /// between running, one step further each time, and idle, so Home refreshes and the app reads the new steps.
+    /// Without it the stream ends after one snapshot.
     func startStreamingSummaryUpdates() {
         lock.lock()
         streamsSummaryUpdates = true
@@ -56,6 +58,12 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return summaryPushes
+    }
+    /// How often the app read the steps of a conversation.
+    func stepRequestCount() -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return stepRequests
     }
     private var searchWorkspaceFilesServerError = false
     private var searchWorkspaceFilesUnsupported = false
@@ -102,6 +110,7 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
         let method = path.split(separator: "/").last.map(String.init) ?? path
         let body = (try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any]) ?? [:]
         var fields: [String] = []
+        if method == "GetCascadeTrajectorySteps" { stepRequests += 1 }
         let interaction = body["interaction"] as? [String: Any]
         if let cid = (body["cascadeId"] as? String) ?? (interaction?["trajectoryId"] as? String) {
             fields.append("cid=\(cid)")
@@ -893,8 +902,20 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
             lock.lock()
             let stopped = isStopped
             summaryPushes += 1
+            let isRunning = summaryPushes % 2 == 1
             if var summary = summariesMap[cid] {
-                summary["status"] = summaryPushes % 2 == 1 ? "CASCADE_RUN_STATUS_RUNNING" : "CASCADE_RUN_STATUS_IDLE"
+                if isRunning {
+                    var steps = trajectoriesByCascadeId[cid] ?? []
+                    steps.append([
+                        "stepIndex": steps.count,
+                        "type": "CORTEX_STEP_TYPE_VIEW_FILE",
+                        "status": "CORTEX_STEP_STATUS_DONE",
+                        "viewFile": ["absolutePathUri": "file:///Users/dev/sample_app_ai/file\(steps.count).go", "startLine": 1, "endLine": 40]
+                    ])
+                    trajectoriesByCascadeId[cid] = steps
+                    summary["stepCount"] = steps.count
+                }
+                summary["status"] = isRunning ? "CASCADE_RUN_STATUS_RUNNING" : "CASCADE_RUN_STATUS_IDLE"
                 summary["lastModifiedTime"] = nextLiveModifiedTime()
                 summariesMap[cid] = summary
             }
@@ -2579,7 +2600,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(compatibleRow.waitForExistence(timeout: 10), "A newer desktop release must stay Compatible without a false Update app warning")
 
         server.setSimulatedOffline(true)
-        XCTAssertTrue(waitForTextContaining("MacBook-Pro-Live · Offline", in: app, timeout: 60))
+        XCTAssertTrue(waitForTextContaining("MacBook-Pro-Live · Offline", in: app, timeout: 60), "Settings must say that the computer is offline")
         XCTAssertTrue(compatibleRow.exists, "An offline newer computer must stay Compatible")
         attachScreenshot(named: "Settings_Offline_Newer_Host")
 
@@ -2607,16 +2628,19 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
 
         // 1. Simulate Desktop / Bridge going offline -> verify top pill shows Reconnecting, then Offline, then auto-recover!
+        // The label is the name in every state, the value says how the computer is.
         server.setSimulatedOffline(true)
         XCTAssertTrue(
-            waitForTextContaining("MacBook-Pro-Live · Reconnecting", in: app, timeout: 18),
-            "Top host switcher pill must say '<hostname> · Reconnecting' while the app checks a host that dropped"
+            waitUntilCondition(timeout: 18) { (hostPill.value as? String) == "Reconnecting" },
+            "Top host switcher pill must say Reconnecting while the app checks a host that dropped"
         )
+        XCTAssertEqual(hostPill.label, "MacBook-Pro-Live")
         XCTAssertTrue(
             // The check asks the host for 30 seconds at most before it calls it offline.
-            waitForTextContaining("MacBook-Pro-Live · Offline", in: app, timeout: 45),
-            "Top host switcher pill must transition to '<hostname> · Offline' when Desktop stays unreachable"
+            waitUntilCondition(timeout: 45) { (hostPill.value as? String) == "Offline" },
+            "Top host switcher pill must say Offline when Desktop stays unreachable"
         )
+        XCTAssertEqual(hostPill.label, "MacBook-Pro-Live")
         attachScreenshot(named: "03b_Offline_Host_And_Cloud_Project")
 
         server.setSimulatedOffline(false)
@@ -5275,12 +5299,11 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(hostPill.waitForExistence(timeout: 8))
         XCTAssertTrue(searchButton.waitForExistence(timeout: 8))
 
-        // Right after connecting, a background check turns Online into Syncing for a moment and back.
-        // The value and the label are two reads, so wait until both show the settled state.
         XCTAssertTrue(
-            waitUntilCondition(timeout: 10) { (hostPill.value as? String) == "Online" && hostPill.label == "Mac" },
-            "Host switcher pill must settle on Online and its live accessibility label before opening menu (value=\(String(describing: hostPill.value)), label=\(hostPill.label))"
+            waitUntilCondition(timeout: 10) { (hostPill.value as? String) == "Online" },
+            "Host switcher pill must be Online before opening menu (value=\(String(describing: hostPill.value)))"
         )
+        XCTAssertEqual(hostPill.label, "Mac")
         XCTAssertLessThanOrEqual(
             sidebarButton.frame.maxX,
             hostPill.frame.minX + 1.0,
@@ -5303,18 +5326,14 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "Opened host switcher menu must start centered (initial=\(initialFrame), screenMidX=\(screenMidX))"
         )
 
-        // 1. Transition Online -> Offline while the menu remains open ("Mac" -> "Mac · Offline").
+        // 1. Transition Online -> Offline while the menu remains open: the capsule gets a word and is wider.
         server.setSimulatedOffline(true)
         XCTAssertTrue(
             // The pill says Reconnecting first, while the app checks the host for 30 seconds at most.
             waitUntilCondition(timeout: 60) { (hostPill.value as? String) == "Offline" },
             "Host switcher pill must update to Offline while menu is open"
         )
-        XCTAssertEqual(
-            hostPill.label,
-            "Mac · Offline",
-            "Host switcher pill accessibility label must update to Offline while menu is open"
-        )
+        XCTAssertEqual(hostPill.label, "Mac", "The name is the name in every state")
         // Wait for UIKit's post-layout menu pass (previously shifted by -ΔW/2 = -29.67pt).
         let reconnectOption = app.buttons["Reconnect Mac"].firstMatch
         XCTAssertTrue(reconnectOption.waitForExistence(timeout: 5), "Menu must switch to Reconnect action when offline")
@@ -5330,12 +5349,12 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "Host switcher menu must stay centered on Offline update (offline=\(offlineFrame), screenMidX=\(screenMidX))"
         )
 
-        // 2. Transition Offline -> Online while the menu remains open ("Mac · Offline" -> "Mac").
+        // 2. Transition Offline -> Online while the menu remains open.
         server.setSimulatedOffline(false)
         XCTAssertTrue(
             // Reconnect waits on the offline probe backoff; this test asserts menu anchoring, not recovery latency.
-            waitUntilCondition(timeout: 30) { (hostPill.value as? String) == "Online" && hostPill.label == "Mac" },
-            "Host switcher pill must recover to Online and its plain label while menu is open (value=\(String(describing: hostPill.value)), label=\(hostPill.label))"
+            waitUntilCondition(timeout: 30) { (hostPill.value as? String) == "Online" },
+            "Host switcher pill must recover to Online while menu is open (value=\(String(describing: hostPill.value)))"
         )
         let recoveredFrame = allHostsOption.frame
         XCTAssertLessThanOrEqual(
@@ -5348,6 +5367,103 @@ final class AntigravityInteractiveUITests: XCTestCase {
             4.0,
             "Host switcher menu must stay centered on Online recovery (recovered=\(recoveredFrame), screenMidX=\(screenMidX))"
         )
+    }
+
+    /// While a conversation runs, checks in the background find the computer behind for a moment every few seconds.
+    /// For a minute the capsule shows nothing of that.
+    func testCapsuleStaysCalmForAMinuteWhileAConversationRuns() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+        server.startStreamingSummaryUpdates()
+
+        let app = launchLiveApp(serverPort: server.port)
+        let hostPill = app.buttons["host-switcher-pill"].firstMatch
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 60) { hostPill.exists && (hostPill.value as? String) == "Online" },
+            "The computer must be online before the minute starts"
+        )
+        let pushesBefore = server.summaryPushCount()
+        let readsBefore = server.stepRequestCount()
+        var changes: [String] = []
+        let end = Date().addingTimeInterval(60)
+        while Date() < end {
+            let now = "\(hostPill.label), \(hostPill.value as? String ?? "")"
+            if changes.last != now { changes.append(now) }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        }
+        XCTAssertEqual(changes, ["MacBook-Pro-Live, Online"])
+        XCTAssertGreaterThan(server.summaryPushCount(), pushesBefore + 10, "Without news from the computer this proves nothing")
+        XCTAssertGreaterThan(server.stepRequestCount(), readsBefore + 5, "Without checks behind the capsule this proves nothing")
+    }
+
+    /// After 10 s of failed checks the computer is Delayed, and its menu offers Retry.
+    func testDelayedComputerOffersRetryInItsMenu() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+
+        let app = launchLiveApp(serverPort: server.port)
+        let hostPill = app.buttons["host-switcher-pill"].firstMatch
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 60) { hostPill.exists && (hostPill.value as? String) == "Online" },
+            "The computer must be online before its checks start to fail"
+        )
+        server.setConversationListFailing(true)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.30))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.78)))
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 60) { (hostPill.value as? String) == "Delayed" },
+            "Checks that keep failing must end in Delayed (value=\(String(describing: hostPill.value)))"
+        )
+        attachScreenshot(named: "Host_Delayed")
+
+        // Home has a Retry of its own beside the list that is missing.
+        let retry = app.buttons.matching(
+            NSPredicate(format: "label == %@ AND identifier != %@", "Retry", "btn-missing-conversation-list-retry")
+        ).firstMatch
+        // On a busy Mac the simulator can miss the end of the pull above. The first tap then only ends the pull.
+        hostPill.tap()
+        if !retry.waitForExistence(timeout: 5) { hostPill.tap() }
+        XCTAssertTrue(retry.waitForExistence(timeout: 5), "The menu of a delayed computer must offer Retry")
+        attachScreenshot(named: "Host_Delayed_Menu")
+        server.setConversationListFailing(false)
+        let requestsBeforeRetry = server.trajectoriesRefreshRequestCount()
+        retry.tap()
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 10) { server.trajectoriesRefreshRequestCount() > requestsBeforeRetry },
+            "Retry must ask the computer again"
+        )
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 30) { (hostPill.value as? String) == "Online" },
+            "A check that works must take the word away (value=\(String(describing: hostPill.value)))"
+        )
+    }
+
+    /// Every state of the capsule at once, with made-up data.
+    func testCapsuleKeepsItsHeightAndIsAsWideForSyncingAsForDelayed() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-showcase", "host-status", "--ui-appearance", "light", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+
+        func capsule(_ id: String, says value: String) -> CGRect {
+            let capsule = app.descendants(matching: .any)["showcase-host-status-\(id)"].firstMatch
+            XCTAssertTrue(capsule.waitForExistence(timeout: 8), id)
+            XCTAssertEqual(capsule.value as? String, value, id)
+            return capsule.frame
+        }
+        let online = capsule("online", says: "Online")
+        let syncing = capsule("syncing", says: "Syncing")
+        let delayed = capsule("delayed", says: "Delayed")
+        let connecting = capsule("trying", says: "Connecting")
+        let catchingUp = capsule("catching-up", says: "Syncing")
+        for frame in [online, catchingUp, syncing, delayed, connecting, capsule("offline", says: "Offline"), capsule("no-network", says: "No Network")] {
+            XCTAssertEqual(frame.height, 44, accuracy: 0.5, "As high as the buttons beside it")
+        }
+        XCTAssertEqual(syncing.width, delayed.width, accuracy: 0.5)
+        XCTAssertGreaterThan(syncing.width, online.width)
+        XCTAssertEqual(connecting.width, online.width, accuracy: 0.5, "A ring is as wide as a dot")
+        XCTAssertEqual(catchingUp.width, online.width, accuracy: 0.5, "A halo takes no room")
+        XCTAssertLessThanOrEqual(capsule("long-name", says: "Delayed").width, 254.5, "A long name gets shorter")
+        attachScreenshot(named: "Host_Status_Capsules")
     }
 
     /// Whether that part of the screen shows only one colour.

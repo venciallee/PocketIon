@@ -55,6 +55,7 @@ public struct AntigravityApp: App {
                 initialStore = AntigravitySessionStore.makeESDDVerificationStore()
             }
             initialStore.isInitialSessionCheckComplete = true
+            showcaseCase.prepare(initialStore)
             if showcaseCase == .liveActivityLive || showcaseCase.isSheet {
                 initialStore.configureForVerifyScene(.chatAndComposer)
             }
@@ -170,6 +171,7 @@ public struct AntigravityApp: App {
                     applyUIKitWindowInterfaceStyle(newScheme)
                 }
                 .task {
+                    store.startHostStatusUpdates()
                     await performInitialLaunchTask()
                 }
                 .modifier(WatchCompanionSyncModifier(store: store, isVerifyMode: activeVerifyCase != nil || activeShowcaseCase != nil))
@@ -490,6 +492,7 @@ public struct AntigravityApp: App {
             default:
                 showcaseStore = AntigravitySessionStore.makeESDDVerificationStore()
             }
+            showcaseCase.prepare(showcaseStore)
             if let deepLinkAppearance {
                 showcaseStore.appearancePreferences.appearanceMode = deepLinkAppearance
             }

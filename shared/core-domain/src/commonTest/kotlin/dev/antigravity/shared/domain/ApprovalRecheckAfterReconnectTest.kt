@@ -291,7 +291,8 @@ class ApprovalRecheckAfterReconnectTest {
 
                 withTimeout(10_000L) { coordinator.approvalCheckProgress.first { it[cid] == ApprovalCheckProgress(failure = ApprovalCheckFailure.TIMED_OUT) } }
                 withTimeout(20_000L) { coordinator.pendingApprovalChecks.first { cid !in it } }
-                assertTrue(coordinator.approvalCheckProgress.value[cid]?.failure == null)
+                // The progress is cleared right after the pending check, on another thread than this test's.
+                withTimeout(10_000L) { coordinator.approvalCheckProgress.first { it[cid]?.failure == null } }
             } finally {
                 coordinator.close()
             }
