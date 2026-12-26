@@ -89,6 +89,7 @@ ALL_XCUITESTS: list[str] = [
     # ComposerRowUITests.swift, an extension of the same class
     "testComposerRowNeverMovesOnHome",
     "testComposerRowNeverMovesInAConversation",
+    "testFailedMessageSaysSoUnderItAndNotInTheComposer",
     "testComposerRowKeepsItsPlaceWithAFileAndAtTheLargestText",
     # AntigravityDesignSizeUITests.swift, another one
     "testSettingsRowsAndSectionsFollowTheData",
@@ -888,6 +889,7 @@ def classify_file(path: str) -> dict[str, Any]:
             "testComposerRowNeverMovesOnHome",
             "testComposerRowNeverMovesInAConversation",
             "testComposerRowKeepsItsPlaceWithAFileAndAtTheLargestText",
+            "testFailedMessageSaysSoUnderItAndNotInTheComposer",
         ]
         res["simulator_screens"] = ["UE07_CHAT_AND_COMPOSER"]
         res["esdd_stages"] = [1, 3, 4]

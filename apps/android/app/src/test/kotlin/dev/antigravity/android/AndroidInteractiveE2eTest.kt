@@ -9278,7 +9278,9 @@ class AndroidInteractiveE2eTest {
             composeRule.waitForIdle()
 
             composeRule.onNodeWithTag("btn-user-failed-exclamation", useUnmergedTree = true).assertIsDisplayed()
-            composeRule.onNodeWithTag("step-user-failed-reason", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("step-user-failed-reason", useUnmergedTree = true)
+                .assertIsDisplayed()
+                .assertTextContains("Couldn’t send", substring = true)
             composeRule.onNodeWithTag("btn-user-failed-retry", useUnmergedTree = true).assertIsDisplayed()
             composeRule.onNodeWithTag("btn-user-failed-dismiss", useUnmergedTree = true).assertIsDisplayed()
             assertEquals(

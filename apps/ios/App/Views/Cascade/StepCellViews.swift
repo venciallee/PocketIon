@@ -485,9 +485,9 @@ public struct UserPromptContextBubbleView: View {
         let summaryLabel: String = if let missingSkill {
             PocketIonWords.couldntFind(missingSkill, lang)
         } else if trimmedReason.isEmpty {
-            lang.t("Send failed\(retrySuffix)", "发送失败\(retrySuffix)")
+            lang.t("Couldn’t send\(retrySuffix)", "发送失败\(retrySuffix)")
         } else {
-            lang.t("Send failed · \(trimmedReason)\(retrySuffix)", "发送失败 · \(trimmedReason)\(retrySuffix)")
+            lang.t("Couldn’t send · \(trimmedReason)\(retrySuffix)", "发送失败 · \(trimmedReason)\(retrySuffix)")
         }
 
         HStack(spacing: PocketIonSpacing.s6) {

@@ -229,7 +229,8 @@ iPhone `AntigravityBrandMark, on its tile AntigravityBrandVectorBadge` · Androi
 |---|---|---|---|
 | One line | 50 | 56 | `Composer.height` |
 | Its corner, with one line and with more | 25 | 28 | `Composer.corner` |
-| Room for + and for send, stop and speak. The circle is as big | 36 | 48 | `Composer.button` |
+| Room for + and for send, stop and speak | 36 | 48 | `Composer.button` |
+| The circle of send and stop in that room | 36 | 40 | `Composer.circle` |
 | From that button to the sides and the bottom | 7 | 4 | `Composer.inset` |
 
 | Chip | iPhone | Android | Name |

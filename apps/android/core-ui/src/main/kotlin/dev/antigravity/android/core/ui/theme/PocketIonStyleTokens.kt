@@ -510,7 +510,7 @@ data class PocketIonComponentMetrics(
     /** Where the text starts with two lines. */
     val composerTextInset: Dp = UeSpec.Distance.INSET.dp,
     /** The circle inside the button's room. */
-    val composerCircle: Dp = 40.dp,
+    val composerCircle: Dp = UeSpec.Composer.CIRCLE.dp,
     /** The coral square of stop, on the soft circle and on the solid one. */
     val composerStopSquare: Dp = 14.dp,
     val composerMaxVisibleLines: Int = 6,

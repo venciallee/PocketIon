@@ -66,7 +66,8 @@
     "composer": {
       "height": ["One line", 50, 56],
       "corner": ["Its corner, with one line and with more", 25, 28],
-      "button": ["Room for + and for send, stop and speak. The circle is as big", 36, 48],
+      "button": ["Room for + and for send, stop and speak", 36, 48],
+      "circle": ["The circle of send and stop in that room", 36, 40],
       "inset": ["From that button to the sides and the bottom", 7, 4]
     },
     "chip": {

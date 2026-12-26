@@ -83,6 +83,33 @@ extension AntigravityInteractiveUITests {
     }
 
     @MainActor
+    func testFailedMessageSaysSoUnderItAndNotInTheComposer() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+        let app = launchLiveApp(serverPort: server.port)
+        let input = app.descendants(matching: .any)[PocketIonAccessibilityID.Composer.textInput].firstMatch
+        XCTAssertTrue(input.waitForExistence(timeout: 12))
+        server.setRefusingMessages(true)
+        input.tap()
+        input.typeText("Run the tests")
+        app.buttons[PocketIonAccessibilityID.Composer.send].firstMatch.tap()
+
+        let reason = app.staticTexts["step-user-failed-reason"].firstMatch
+        XCTAssertTrue(reason.waitForExistence(timeout: 20), "A message that failed must say so")
+        XCTAssertTrue(reason.label.hasPrefix("Couldn’t send"), "It says: \(reason.label)")
+        let retry = app.buttons["btn-user-failed-retry"].firstMatch
+        XCTAssertTrue(retry.exists, "Retry must stand next to what failed")
+        let box = app.descendants(matching: .any)[PocketIonAccessibilityID.Composer.box].firstMatch
+        XCTAssertLessThan(retry.frame.maxY, box.frame.minY, "Retry must stand under the message, not in the composer")
+        XCTAssertTrue(app.staticTexts["Run the tests"].firstMatch.exists, "What was typed must still be there")
+        assertComposerRow("a message failed", action: PocketIonAccessibilityID.Composer.mic, in: app)
+
+        server.setRefusingMessages(false)
+        retry.tap()
+        XCTAssertTrue(reason.waitForNonExistence(timeout: 20), "Retry must send it")
+    }
+
+    @MainActor
     func testComposerRowKeepsItsPlaceWithAFileAndAtTheLargestText() throws {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-verify", "UE07_CHAT_AND_COMPOSER"]
