@@ -1920,12 +1920,14 @@ fun AgentsHomeScreen(
                                         modifier = Modifier.fillMaxWidth().padding(horizontal = spacing.s16),
                                         verticalArrangement = Arrangement.spacedBy(spacing.s6),
                                     ) {
+                                        // A banner that can be tapped is as high as its touch area, else it is drawn in the middle of it.
                                         if (connectionState.isDemoMode) {
                                             Surface(
                                                 onClick = onExitDemoMode,
                                                 modifier = Modifier
                                                     .fillMaxWidth()
                                                     .padding(bottom = spacing.s4)
+                                                    .heightIn(min = AntigravityDesignTokens.MinTouchTarget)
                                                     .testTag("home-demo-mode-banner"),
                                                 shape = RoundedCornerShape(style.radii.card),
                                                 color = colors.surfaceCard,
@@ -1978,6 +1980,7 @@ fun AgentsHomeScreen(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
                                                     .padding(bottom = spacing.s6)
+                                                    .heightIn(min = AntigravityDesignTokens.MinTouchTarget)
                                                     .testTag("home-google-reauth-banner"),
                                                 shape = RoundedCornerShape(style.radii.card),
                                                 color = colors.surfaceAmberTint,
