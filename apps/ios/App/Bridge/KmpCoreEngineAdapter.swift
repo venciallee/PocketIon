@@ -1934,7 +1934,9 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
             )
             return AntigravityData.PermissionPresetWriteResult(
                 succeeded: res.succeeded,
-                errorMessage: res.errorMessage
+                errorMessage: res.errorMessage,
+                isOffline: res.isOffline,
+                detail: res.detail
             )
         } catch {
             throw KmpModelConverters.mapKmpError(error)
@@ -1959,7 +1961,9 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
             )
             return AntigravityData.PermissionPresetWriteResult(
                 succeeded: res.succeeded,
-                errorMessage: res.errorMessage
+                errorMessage: res.errorMessage,
+                isOffline: res.isOffline,
+                detail: res.detail
             )
         } catch {
             throw KmpModelConverters.mapKmpError(error)
@@ -2009,6 +2013,17 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
             return nil
         }
         return KmpModelConverters.convertSwarmBoard(kmp)
+    }
+
+    public func swarmBoardFailure(cascadeId: String) async -> AntigravityData.SheetListFailure? {
+        let state = coordinator.orchestrationStore.state.value
+        guard state.swarmBoardCascadeId == cascadeId, let failure = state.swarmBoardFailure else { return nil }
+        let kind: AntigravityData.SheetListFailure.Kind = switch failure.kind {
+        case .noAnswer: .noAnswer
+        case .signIn: .signIn
+        case .other: .other
+        }
+        return .init(kind: kind, detail: failure.detail, isHostRefusal: failure.isHostRefusal)
     }
 
     public func activateSwarmForConversation(cascadeId: String) async {

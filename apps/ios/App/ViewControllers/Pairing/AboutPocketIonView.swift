@@ -445,8 +445,8 @@ public struct AboutPocketIonView: View {
         }()
 
         return PocketIonModalSheet(
-            .short,
-            header: .title(lang.t("Update available", "发现新版本"))
+            .list,
+            header: .title(PocketIonWords.updateAvailable(lang))
         ) {
             PocketIonSheetSection {
                 HStack(spacing: PocketIonSpacing.s14) {

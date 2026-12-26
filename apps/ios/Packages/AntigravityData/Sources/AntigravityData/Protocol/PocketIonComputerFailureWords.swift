@@ -146,7 +146,7 @@ public enum PocketIonComputerFailureWords: Sendable {
     }
 
     /// Matches KMP `HttpError.isUnconfirmedWrite`: an action left the phone and its answer never came.
-    private static func isUnconfirmedWrite(_ error: Error) -> Bool {
+    static func isUnconfirmedWrite(_ error: Error) -> Bool {
         guard case let AntigravityRPCError.httpError(_, body) = error,
               isPhonePathFailure(error), !OutboxWaitPolicy.isNotSent(error),
               let call = body.range(of: "ProxyCommand/") else { return false }

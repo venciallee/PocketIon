@@ -2,19 +2,23 @@ package dev.antigravity.android.core.ui.components
 
 import dev.antigravity.shared.model.SheetListState
 
-/** What the shared rule says a list shows, as the sheet draws it. Use it with [toLastRow] and the same [onRetry]. */
+/**
+ * What the shared rule says a list shows, as the sheet draws it. Use it with [toLastRow] and the same [onRetry].
+ *
+ * @param isRetrying for a list that never has grey rows: [SheetContentState.Failed.isRetrying].
+ */
 fun SheetListState.toContentState(
     emptyTitle: String,
     emptyMessage: String?,
-    emptyAction: SheetAction? = null,
     onRetry: () -> Unit,
-): SheetContentState =
-    when (val body = body) {
-        SheetListState.Body.Loading -> SheetContentState.Loading
-        SheetListState.Body.Content -> SheetContentState.Content
-        SheetListState.Body.Empty -> SheetContentState.Empty(emptyTitle, emptyMessage, emptyAction)
-        is SheetListState.Body.Failed -> SheetContentState.Failed(body.title, body.message, onRetry)
-    }
+    isRetrying: Boolean = false,
+    emptyAction: SheetAction? = null,
+): SheetContentState = when (val body = body) {
+    SheetListState.Body.Loading -> SheetContentState.Loading
+    SheetListState.Body.Content -> SheetContentState.Content
+    SheetListState.Body.Empty -> SheetContentState.Empty(emptyTitle, emptyMessage, emptyAction)
+    is SheetListState.Body.Failed -> SheetContentState.Failed(body.title, body.message, onRetry, isRetrying)
+}
 
 fun SheetListState.toLastRow(onRetry: () -> Unit): SheetLastRow? = when (val row = lastRow) {
     null -> null

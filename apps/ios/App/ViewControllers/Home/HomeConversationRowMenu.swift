@@ -96,11 +96,11 @@ struct HomeConversationDialogs: ViewModifier {
                 if case .rename(_, let title) = new { draftTitle = title }
             }
             .alert(
-                lang.t("Rename Conversation", "重命名会话"),
+                lang.t("Rename Conversation", "重命名对话"),
                 isPresented: Binding(get: { renameTarget != nil }, set: { if !$0 { dialog = nil } }),
                 presenting: renameTarget
             ) { cascadeId in
-                TextField(lang.t("Conversation name", "会话名称"), text: $draftTitle)
+                TextField(lang.t("Conversation name", "对话名称"), text: $draftTitle)
                 Button(lang.t("Cancel", "取消"), role: .cancel) {}
                 Button(lang.t("Save", "保存")) {
                     guard !trimmedDraft.isEmpty else { return }

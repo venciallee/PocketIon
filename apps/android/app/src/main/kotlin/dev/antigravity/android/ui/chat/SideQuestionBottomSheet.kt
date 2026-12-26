@@ -58,7 +58,7 @@ import kotlinx.coroutines.launch
 
 private const val FIELD_LINES = 6
 
-/** `/btw` (`v2-and-side-question`): a question beside the conversation. Its answer stays here unless it is added. */
+/** `/btw` (`v2-and-side-question`): a question beside the conversation. Its answer stays here unless it is added to it. */
 @Composable
 fun SideQuestionBottomSheet(
     coordinator: AntigravityCoreCoordinator,

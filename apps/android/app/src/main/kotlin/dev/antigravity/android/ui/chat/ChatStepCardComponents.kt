@@ -2527,8 +2527,6 @@ internal fun EvidenceStepVirtualizedRow(
                                 ApprovalCommandDetailPreview(
                                     title = fallbackCommandTitle,
                                     detail = cmd.commandLine,
-                                    reason = null,
-                                    cwd = cmd.cwd,
                                 ),
                             )
                         }

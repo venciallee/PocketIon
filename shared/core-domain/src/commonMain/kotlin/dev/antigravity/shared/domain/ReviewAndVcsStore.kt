@@ -118,14 +118,11 @@ public fun SheetListFailure.Companion.from(
     val kind = when {
         error is AntigravityRpcError.Unauthorized || code == 401 || code == 403 -> SheetListFailure.Kind.SIGN_IN
         ProtocolCompatibilityEngine.isMethodUnimplementedError(error) -> return null
-        error !is AntigravityRpcError || code in noAnswerCodes -> SheetListFailure.Kind.NO_ANSWER
+        error !is AntigravityRpcError || code in SheetListFailure.noAnswerCodes -> SheetListFailure.Kind.NO_ANSWER
         else -> SheetListFailure.Kind.OTHER
     }
     return SheetListFailure(kind, detail, isHostRefusal = channel != RemoteConnectionChannel.CLOUD_RELAY)
 }
-
-/** -1: the connection broke. */
-private val noAnswerCodes = setOf(-1, 408, 502, 503, 504)
 
 /**
  * Shared KMP domain store managing Implementation Plan Review (`UE11`), Turn Diff Review (`UE12`),

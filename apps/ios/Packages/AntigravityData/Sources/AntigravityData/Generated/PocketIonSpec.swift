@@ -29,6 +29,8 @@ public enum PocketIonSpec {
         public static let one: CGFloat = 52
         /// Row, two lines
         public static let two: CGFloat = 60
+        /// A permission and what it allows
+        public static let permission: CGFloat = 70
         /// Height of the tinted badge in that room
         public static let badge: CGFloat = 28
         /// A conversation in the sidebar
@@ -740,6 +742,34 @@ public enum PocketIonWords {
     public static func defaultModels(_ language: AppLanguage) -> String { language.t("Showing the default list · Connect a computer and tap Refresh to see your models", "当前为默认列表 · 连接电脑后点击刷新以同步账号模型") }
     /// The second button of a model that isn’t in your plan. Not: Refresh
     public static func alreadySubscribed(_ language: AppLanguage) -> String { language.t("Already subscribed? Refresh models", "已购买？刷新模型列表") }
+    /// The title over what waits for you: on Home, in its sheet, in Background tasks. Not: Waiting, Pending approvals · 待你处理
+    public static func needsYou(_ language: AppLanguage) -> String { language.t("Needs you", "需要确认") }
+    /// The title over which Antigravity and which PocketIon go together, when nothing has to be updated. Not: Version compatibility
+    public static func versions(_ language: AppLanguage) -> String { language.t("Versions", "版本") }
+    /// The title over what is new in a version of this app that can be had. Not: Update Available, New version
+    public static func updateAvailable(_ language: AppLanguage) -> String { language.t("Update available", "发现新版本") }
+    /// The title over where this app can be rated. Not: Rate us
+    public static func enjoying(_ language: AppLanguage) -> String { language.t("Enjoying PocketIon?", "喜欢 PocketIon 吗？") }
+    /// The title over the permissions of a conversation in Cloud. Not: Remote Permissions
+    public static func cloudPermissions(_ language: AppLanguage) -> String { language.t("Cloud permissions", "云端权限") }
+    /// Under the permissions of one conversation. Not: Applies to this conversation
+    public static func permissionHere(_ language: AppLanguage) -> String { language.t("This conversation only. Default for new conversations: Settings › Permissions.", "只对当前对话生效。新对话的默认值在「设置 › 权限」。") }
+    /// Under the permissions new conversations start with. Not: The default for this computer
+    public static func permissionDefault(_ language: AppLanguage) -> String { language.t("Default for new conversations. Syncs with Settings › Permissions.", "新对话的默认值，与「设置 › 权限」同步。") }
+    /// The same for Cloud. Not: Remote
+    public static func permissionCloudDefault(_ language: AppLanguage) -> String { language.t("Default for new Cloud conversations. Syncs with Settings › Permissions.", "新云端对话的默认值，与「设置 › 权限」同步。") }
+    /// After each of these three. In Chinese with the names that the rows have. Not: Auto 仅限本机
+    public static func autoIsLocal(_ language: AppLanguage) -> String { language.t("Auto is local-only: Cloud offers Request Review or Turbo.", "「自动」只在你自己的电脑上可用：云端提供「请求审核」或「极速」。") }
+    /// In amber in place of the note, while Turbo is on for one conversation. Not: 
+    public static func turboHere(_ language: AppLanguage) -> String { language.t("Turbo skips command confirmations for this conversation only. The settings on your computer stay unchanged.", "「极速」只跳过当前对话的命令确认，电脑上的设置不变。") }
+    /// The same while Turbo is what new conversations start with. Not: 
+    public static func turboDefault(_ language: AppLanguage) -> String { language.t("Turbo skips command confirmations everywhere on this computer.", "「极速」会跳过这台电脑上的所有命令确认。") }
+    /// The same for Cloud. Not: 
+    public static func turboCloudDefault(_ language: AppLanguage) -> String { language.t("Turbo skips command confirmations for new Cloud conversations.", "「极速」会跳过新云端对话的所有命令确认。") }
+    /// The computer refused another permission. With Retry. Not: What the computer wrote, Failed to sync
+    public static func couldntSavePermissions(_ language: AppLanguage) -> String { language.t("Couldn’t save the permissions on the computer.", "无法把权限保存到电脑上。") }
+    /// Another permission was picked while the computer can’t be reached. Not: Paired Mac/PC is offline
+    public static func permissionsNeedComputer(_ language: AppLanguage) -> String { language.t("Your computer is offline. Connect it to change the permissions.", "电脑已离线，连接后才能修改权限。") }
     /// The phone itself has no network. In place of the name. Not: No internet, Offline
     public static func noNetwork(_ language: AppLanguage) -> String { language.t("No Network", "无网络") }
     /// The computer is there, but the sign-in for it has ended. Not: Session expired, Unauthorized
@@ -758,7 +788,7 @@ public enum PocketIonWords {
     public static func googleSignInExpired(_ language: AppLanguage) -> String { language.t("Your Google sign-in has expired. Sign in again, then retry.", "Google 登录已过期。请重新登录，然后重试。") }
     /// The Antigravity on the computer is too old for it. Not: Needs PC update
     public static func needsUpdate(_ language: AppLanguage) -> String { language.t("Needs an update", "需要更新") }
-    /// Shows how to update Antigravity or this app. Not: Update PC, Upgrade
+    /// Shows how to update Antigravity or this app. In the title it stands before the name of what is behind: Update Antigravity, and under it the computer; Update PocketIon. Not: Update PC, Upgrade · 更新电脑端
     public static func update(_ language: AppLanguage) -> String { language.t("Update", "更新") }
     /// Only read aloud, for a row that can’t be picked. Its second line says why. Not: Disabled
     public static func notAvailable(_ language: AppLanguage) -> String { language.t("Not available", "不可用") }
@@ -790,8 +820,6 @@ public enum PocketIonWords {
     public static func schedule(_ language: AppLanguage) -> String { language.t("Schedule", "时间安排") }
     /// An automation that waits for something to happen instead of a time. Not: Always On, Event-driven · 持续运行
     public static func alwaysOn(_ language: AppLanguage) -> String { language.t("Always on", "常驻运行") }
-    /// The title over the permissions of a conversation in Cloud. Not: Remote Permissions
-    public static func cloudPermissions(_ language: AppLanguage) -> String { language.t("Cloud permissions", "云端权限") }
     /// The bar over a conversation that wasn’t sent yet. Not: New chat, New session
     public static func newConversation(_ language: AppLanguage) -> String { language.t("New conversation", "新建对话") }
     /// The middle of a new automation. Not: Create Automation with Prompt

@@ -87,7 +87,7 @@ extension AntigravityInteractiveUITests {
         assertNowhere(["Remote"], in: app)
 
         app = openWordState("permissions-cloud", language: "zh-Hans")
-        assertSays(["云端权限", "极速", "“极速”默认会跳过云端对话的所有命令确认。"], in: app)
+        assertSays(["云端权限", "极速", "「极速」会跳过新云端对话的所有命令确认。"], in: app)
         assertNowhere(["远程", "Turbo"], in: app)
     }
 

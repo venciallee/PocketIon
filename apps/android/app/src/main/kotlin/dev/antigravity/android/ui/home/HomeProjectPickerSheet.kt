@@ -36,7 +36,6 @@ import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.ProjectSheet
 import dev.antigravity.shared.model.ProjectWorkspace
 import dev.antigravity.shared.model.UeWords
-import kotlinx.coroutines.CoroutineScope
 
 /** Where the Project sheet stands before something is tapped. */
 internal sealed interface ProjectChoice {
@@ -54,7 +53,6 @@ internal data class NoRepositories(val computer: String, val isSyncing: Boolean,
  * is on the phone, so it is there at once and also without a computer.
  *
  * @param noRepositories null where an empty list needs no explanation.
- * @param createScope outlives the sheet, which closes as soon as the new project is asked for.
  */
 @Composable
 internal fun HomeProjectPickerSheet(
@@ -62,7 +60,6 @@ internal fun HomeProjectPickerSheet(
     projects: List<ProjectWorkspace>,
     choice: ProjectChoice,
     noRepositories: NoRepositories?,
-    createScope: CoroutineScope,
     onSelectNoProject: () -> Unit,
     onSelectProject: (id: String) -> Unit,
     onDismiss: () -> Unit,
@@ -106,7 +103,7 @@ internal fun HomeProjectPickerSheet(
                     coordinator = coordinator,
                     form = form,
                     onBack = { isCreating = false },
-                    onCreate = { if (form.create(coordinator, createScope)) onDismiss() },
+                    onCreate = { if (form.create(coordinator)) onDismiss() },
                 )
             }
         } else {

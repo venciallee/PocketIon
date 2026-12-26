@@ -108,22 +108,13 @@ internal fun SheetBody(
             } else {
                 PulledSheetRows(onRefresh, tags) { SheetRowsList(listState, lastRow, hasPinned, tags, content) }
             }
-            is SheetContentState.Empty -> SheetMessage(
-                place = place,
-                title = target.title,
-                message = target.message,
-                action = target.action,
-                tag = tags.empty,
-                actionTag = tags.emptyAction,
-            )
-            is SheetContentState.Failed -> SheetMessage(
-                place = place,
-                title = target.title,
-                message = target.message,
-                action = SheetAction(UeWords.retry(LocalAppLanguage.current), onClick = target.onRetry),
-                tag = tags.failed,
-                actionTag = tags.retry,
-            )
+            is SheetContentState.Empty -> SheetMessage(place, target.title, target.message, tags.empty) {
+                target.action?.let { SheetMessageButton(it, tags.emptyAction) }
+            }
+            is SheetContentState.Failed -> SheetMessage(place, target.title, target.message, tags.failed) {
+                val retry = UeWords.retry(LocalAppLanguage.current)
+                SheetMessageButton(SheetAction(retry, isLoading = target.isRetrying, onClick = target.onRetry), tags.retry)
+            }
         }
     }
 }
@@ -333,9 +324,8 @@ private fun SheetMessage(
     place: SheetPlace,
     title: String,
     message: String?,
-    action: SheetAction?,
     tag: String,
-    actionTag: String,
+    button: @Composable () -> Unit,
 ) {
     Box(
         modifier = Modifier
@@ -345,13 +335,10 @@ private fun SheetMessage(
             .graphicsLayer { translationY = -place.hiddenHeight / 2 },
         contentAlignment = Alignment.Center,
     ) {
-        PocketIonStateCard(
+        PlainStateMessage(
             title = title,
-            subtitle = message,
-            isPlain = true,
-            actionText = action?.text,
-            onActionClick = action?.onClick,
-            actionTestTag = actionTag,
+            message = message,
+            button = button,
             modifier = Modifier
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = PocketIonPopupSpec.edge)
@@ -361,6 +348,15 @@ private fun SheetMessage(
         )
     }
 }
+
+@Composable
+private fun SheetMessageButton(action: SheetAction, tag: String) = PocketIonInkButton(
+    text = action.text,
+    onClick = action.onClick,
+    enabled = action.enabled,
+    isLoading = action.isLoading,
+    modifier = Modifier.padding(top = LocalPocketIonStyle.current.spacing.s16).testTag(tag),
+)
 
 /** What stays at the lower end of what is visible, over the list, which fades out above it. */
 @Composable
@@ -396,14 +392,7 @@ private const val SKELETON_TABS = 3
 private val NoGap = 0.dp
 
 @Composable
-internal fun PlainStateMessage(
-    title: String,
-    modifier: Modifier,
-    message: String?,
-    actionText: String?,
-    actionModifier: Modifier,
-    onAction: (() -> Unit)?,
-) {
+private fun PlainStateMessage(title: String, message: String?, button: @Composable () -> Unit, modifier: Modifier) {
     val style = LocalPocketIonStyle.current
     val spacing = style.spacing
     Column(
@@ -426,12 +415,6 @@ internal fun PlainStateMessage(
                 textAlign = TextAlign.Center,
             )
         }
-        if (!actionText.isNullOrBlank() && onAction != null) {
-            PocketIonInkButton(
-                text = actionText,
-                onClick = onAction,
-                modifier = Modifier.padding(top = spacing.s16).then(actionModifier),
-            )
-        }
+        button()
     }
 }

@@ -135,6 +135,8 @@ ALL_XCUITESTS: list[str] = [
     "testSmallControlsInArtifactsAreBigEnoughToTouch",
     "testArtifactsSayWhyTheyDidNotLoad",
     "testSheetsWithRowsNeverShowGreyBars",
+    "testOnlyASwarmWaitsWithGreyBars",
+    "testAFolderThatCannotBeReadLeavesThePath",
     "testFinishedTasksCloseAndOpen",
     "testBackgroundTasksOfAComputerThatIsOffline",
     "testLongBranchIsThereInFullAndCopiesExactly",

@@ -19,9 +19,6 @@ import dev.antigravity.shared.model.NewProjectTargetResolution
 import dev.antigravity.shared.model.ProjectRuntimeTarget
 import dev.antigravity.shared.model.ProjectSourceKind
 import dev.antigravity.shared.model.RemoteFolderPathUtils
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 
 private const val NAME_OF_LAST_RESORT = "new-project"
@@ -198,19 +195,9 @@ internal class NewProjectForm(private val isDemo: Boolean, startName: String, ta
     }
 }
 
-/**
- * Shown at once; the computer hears of it in [scope], which has to outlive the sheet. What it refuses is taken back by the
- * store, which says why.
- *
- * @return false when there is nowhere to create it.
- */
-internal fun NewProjectForm.create(coordinator: AntigravityCoreCoordinator, scope: CoroutineScope): Boolean {
-    val draft = draft() ?: return false
-    coordinator.workspaceStore.updateNewProjectDraft { draft }
-    scope.launch(start = CoroutineStart.UNDISPATCHED) {
-        val client = if (coordinator.isVerificationMode) null else coordinator.connectionStore.activeClient()
-        coordinator.workspaceStore.createProject(client = client, draft = draft)
-    }
+/** Shown at once. The sheet can close: the coordinator asks the computer, and says why when it refuses. False: nowhere to create it. */
+internal fun NewProjectForm.create(coordinator: AntigravityCoreCoordinator): Boolean {
+    coordinator.createProject(draft() ?: return false)
     return true
 }
 

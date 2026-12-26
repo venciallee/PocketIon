@@ -10,7 +10,7 @@ public enum ActivityTaskSection: CaseIterable, Sendable {
     /// "Finished · 5"
     public func title(_ count: Int, _ language: AppLanguage) -> String {
         let name = switch self {
-        case .waiting: language.t("Needs you", "需要确认")
+        case .waiting: PocketIonWords.needsYou(language)
         case .running: language.t("Running", "运行中")
         case .finished: language.t("Finished", "已完成")
         }

@@ -187,6 +187,7 @@ iPhone `AntigravityBrandMark, on its tile AntigravityBrandVectorBadge` · Androi
 | Room for a row’s icon | 34 | 40 | `Row.slot` |
 | Row, one line | 52 | 56 | `Row.one` |
 | Row, two lines | 60 | 72 | `Row.two` |
+| A permission and what it allows | 70 | 72 | `Row.permission` |
 | Height of the tinted badge in that room | 28 | 40 | `Row.badge` |
 | A conversation in the sidebar | 44 | 48 | `Row.conversation` |
 | The dot in front of a row’s second line | 7 | 7 | `Row.dot` |
@@ -648,6 +649,20 @@ That is iPhone. Android has the ripple.
 | Applies from your next message, in this conversation. | 从这个对话的下一条消息开始生效。 | Under the models | Applies to this session · 本会话 |
 | Showing the default list · Connect a computer and tap Refresh to see your models | 当前为默认列表 · 连接电脑后点击刷新以同步账号模型 | Over the models, while no computer has sent its own list | Default catalog |
 | Already subscribed? Refresh models | 已购买？刷新模型列表 | The second button of a model that isn’t in your plan | Refresh |
+| Needs you | 需要确认 | The title over what waits for you: on Home, in its sheet, in Background tasks | Waiting, Pending approvals · 待你处理 |
+| Versions | 版本 | The title over which Antigravity and which PocketIon go together, when nothing has to be updated | Version compatibility |
+| Update available | 发现新版本 | The title over what is new in a version of this app that can be had | Update Available, New version |
+| Enjoying PocketIon? | 喜欢 PocketIon 吗？ | The title over where this app can be rated | Rate us |
+| Cloud permissions | 云端权限 | The title over the permissions of a conversation in Cloud | Remote Permissions |
+| This conversation only. Default for new conversations: Settings › Permissions. | 只对当前对话生效。新对话的默认值在「设置 › 权限」。 | Under the permissions of one conversation | Applies to this conversation |
+| Default for new conversations. Syncs with Settings › Permissions. | 新对话的默认值，与「设置 › 权限」同步。 | Under the permissions new conversations start with | The default for this computer |
+| Default for new Cloud conversations. Syncs with Settings › Permissions. | 新云端对话的默认值，与「设置 › 权限」同步。 | The same for Cloud | Remote |
+| Auto is local-only: Cloud offers Request Review or Turbo. | 「自动」只在你自己的电脑上可用：云端提供「请求审核」或「极速」。 | After each of these three. In Chinese with the names that the rows have | Auto 仅限本机 |
+| Turbo skips command confirmations for this conversation only. The settings on your computer stay unchanged. | 「极速」只跳过当前对话的命令确认，电脑上的设置不变。 | In amber in place of the note, while Turbo is on for one conversation |  |
+| Turbo skips command confirmations everywhere on this computer. | 「极速」会跳过这台电脑上的所有命令确认。 | The same while Turbo is what new conversations start with |  |
+| Turbo skips command confirmations for new Cloud conversations. | 「极速」会跳过新云端对话的所有命令确认。 | The same for Cloud |  |
+| Couldn’t save the permissions on the computer. | 无法把权限保存到电脑上。 | The computer refused another permission. With Retry | What the computer wrote, Failed to sync |
+| Your computer is offline. Connect it to change the permissions. | 电脑已离线，连接后才能修改权限。 | Another permission was picked while the computer can’t be reached | Paired Mac/PC is offline |
 | No Network | 无网络 | The phone itself has no network. In place of the name | No internet, Offline |
 | Sign in needed | 需要重新登录 | The computer is there, but the sign-in for it has ended | Session expired, Unauthorized |
 | Show them all | 全部显示 | What a tap on “9 more” does, read aloud | Expand, Load more |
@@ -657,7 +672,7 @@ That is iPhone. Android has the ripple.
 | All computers | 全部电脑 | The choice that shows every computer | All hosts |
 | Your Google sign-in has expired. Sign in again, then retry. | Google 登录已过期。请重新登录，然后重试。 | The computer is reached through Google, and the sign-in on this phone ran out | Sign in again on the computer |
 | Needs an update | 需要更新 | The Antigravity on the computer is too old for it | Needs PC update |
-| Update | 更新 | Shows how to update Antigravity or this app | Update PC, Upgrade |
+| Update | 更新 | Shows how to update Antigravity or this app. In the title it stands before the name of what is behind: Update Antigravity, and under it the computer; Update PocketIon | Update PC, Upgrade · 更新电脑端 |
 | Not available | 不可用 | Only read aloud, for a row that can’t be picked. Its second line says why | Disabled |
 | Edit | 编辑 | Puts a message back into the box | Modify, Re-edit |
 | Earlier messages | 更早消息 | On top of a conversation, the button that gets more | Load earlier messages |
@@ -673,7 +688,6 @@ That is iPhone. Android has the ripple.
 | Run now | 立即运行 | Starts an automation without waiting for its time | Run Now, Trigger |
 | Schedule | 时间安排 | When an automation runs | Timing, Cron · 定时计划 |
 | Always on | 常驻运行 | An automation that waits for something to happen instead of a time | Always On, Event-driven · 持续运行 |
-| Cloud permissions | 云端权限 | The title over the permissions of a conversation in Cloud | Remote Permissions |
 | New conversation | 新建对话 | The bar over a conversation that wasn’t sent yet | New chat, New session |
 | Say what should run, and when | 说说要做什么、什么时候做 | The middle of a new automation | Create Automation with Prompt |
 | The agent sets up the schedule with you. | Agent 会和你一起定好计划。 | The line under it | Review or edit the prompt below, then tap Send |

@@ -103,8 +103,8 @@ fun ConversationContextSheetScreen(
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
 
     val pinLabel = when {
-        showProjectPinSplit && isPinned -> tr("Unpin This Conversation", "取消置顶此会话")
-        showProjectPinSplit -> tr("Pin This Conversation", "置顶此会话")
+        showProjectPinSplit && isPinned -> tr("Unpin This Conversation", "取消置顶此对话")
+        showProjectPinSplit -> tr("Pin This Conversation", "置顶此对话")
         isPinned -> tr("Unpin", "取消置顶")
         else -> tr("Pin", "置顶")
     }
@@ -116,8 +116,8 @@ fun ConversationContextSheetScreen(
     val renameLabel = tr("Rename", "重命名")
     val unreadLabel = if (isUnread) tr("Mark as read", "标为已读") else tr("Mark as unread", "标为未读")
     val copyLabel = tr("Copy", "复制")
-    val copyNameLabel = tr("Conversation Name", "会话名称")
-    val copyIdLabel = tr("Conversation ID", "会话 ID")
+    val copyNameLabel = tr("Conversation Name", "对话名称")
+    val copyIdLabel = tr("Conversation ID", "对话 ID")
     val copyProjectLabel = tr("Project Name", "项目名称")
     val stopLabel = tr("Stop", "停止")
     val archiveLabel = if (isArchived) tr("Unarchive", "取消归档") else tr("Archive", "归档")
@@ -279,35 +279,34 @@ fun ConversationContextSheetScreen(
             header = SheetHeader.Title(title),
             onDismiss = onDismiss,
             modifier = Modifier.testTag("context-menu-sheet"),
+            dialogs = {
+                if (showRenameDialog) {
+                    RenameConversationDialog(
+                        name = title,
+                        onSave = { name ->
+                            coordinator.renameConversation(targetCascadeId, name)
+                            onDismiss()
+                        },
+                        onDismiss = { showRenameDialog = false },
+                    )
+                }
+                if (showDeleteConfirmDialog) {
+                    PocketIonConfirmDialog(
+                        words = AlertWords.deleteConversation(LocalAppLanguage.current),
+                        onConfirm = {
+                            coordinator.deleteConversation(targetCascadeId)
+                            onDismiss()
+                        },
+                        onDismiss = { showDeleteConfirmDialog = false },
+                        dialogTestTag = "delete-conversation-dialog",
+                        cancelTestTag = "delete-dialog-cancel",
+                        confirmTestTag = "delete-dialog-confirm",
+                    )
+                }
+            },
         ) {
             section(key = "actions") {
-                items(rows, key = { it.key }) { row ->
-                    ContextMenuRow(row)
-                    // Over the sheet, so composed in it.
-                    if (row.key == "rename" && showRenameDialog) {
-                        RenameConversationDialog(
-                            name = title,
-                            onSave = { name ->
-                                coordinator.renameConversation(targetCascadeId, name)
-                                onDismiss()
-                            },
-                            onDismiss = { showRenameDialog = false },
-                        )
-                    }
-                    if (row.key == "delete" && showDeleteConfirmDialog) {
-                        PocketIonConfirmDialog(
-                            words = AlertWords.deleteConversation(LocalAppLanguage.current),
-                            onConfirm = {
-                                coordinator.deleteConversation(targetCascadeId)
-                                onDismiss()
-                            },
-                            onDismiss = { showDeleteConfirmDialog = false },
-                            dialogTestTag = "delete-conversation-dialog",
-                            cancelTestTag = "delete-dialog-cancel",
-                            confirmTestTag = "delete-dialog-confirm",
-                        )
-                    }
-                }
+                items(rows, key = { it.key }) { ContextMenuRow(it) }
             }
         }
     }
@@ -350,7 +349,7 @@ private fun RenameConversationDialog(name: String, onSave: (String) -> Unit, onD
     var renameDraft by remember(name) { mutableStateOf(name) }
     val trimmedDraft = renameDraft.trim()
     PocketIonModalDialog(
-        title = tr("Rename conversation", "重命名会话"),
+        title = tr("Rename conversation", "重命名对话"),
         onDismiss = onDismiss,
         dialogTestTag = "rename-conversation-dialog",
         actions = {
@@ -370,7 +369,7 @@ private fun RenameConversationDialog(name: String, onSave: (String) -> Unit, onD
                 singleLine = true,
                 placeholder = {
                     Text(
-                        text = tr("Conversation name", "会话名称"),
+                        text = tr("Conversation name", "对话名称"),
                         style = style.typography.bodyLarge,
                         color = colors.inkMuted,
                     )

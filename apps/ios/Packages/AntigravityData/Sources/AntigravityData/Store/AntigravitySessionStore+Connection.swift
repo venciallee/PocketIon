@@ -5025,7 +5025,7 @@ extension AntigravitySessionStore {
         conversationOverview = ConversationOverviewSnapshot()
         liveSwarmBoardByCascadeId = [:]
         isRefreshingSwarmBoard = false
-        lastSwarmBoardError = nil
+        swarmBoardFailure = nil
         activeTurnDiffs = []
         turnDiffLoadFailure = nil
         artifactsLoadFailure = nil

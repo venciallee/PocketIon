@@ -136,7 +136,7 @@ struct ActivityTaskPage: View {
 
     private var stopButton: some View {
         PocketIonCapsuleButton(
-            lang.t("Stop Task", "停止任务"),
+            lang.t("Stop task", "停止任务"),
             systemImage: "stop.fill",
             role: .destructive,
             size: .large,

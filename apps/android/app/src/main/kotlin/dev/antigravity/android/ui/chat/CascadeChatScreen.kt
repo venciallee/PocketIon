@@ -222,7 +222,6 @@ import dev.antigravity.shared.model.UeTime
 import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.model.availableForkTargets
 import dev.antigravity.shared.model.canForkAssistantStep
-import dev.antigravity.shared.model.ConversationPlace
 import dev.antigravity.shared.protocol.ConnectionPowerPolicy
 import dev.antigravity.shared.protocol.MessageDeliveryAnomalyKind
 import dev.antigravity.shared.protocol.MessageDeliveryDiagnostics
@@ -5639,14 +5638,7 @@ fun CascadeChatScreen(
                                         onRetryLoadSteps()
                                     },
                                     onStopSubagent = { subagentId ->
-                                        scope.launch {
-                                            val client = coordinator.connectionStore.activeClient()
-                                            coordinator.orchestrationStore.stopSubagent(
-                                                client = client,
-                                                cascadeId = activeCascadeId,
-                                                subagentId = subagentId,
-                                            )
-                                        }
+                                        coordinator.stopBackgroundTask(activeCascadeId, backgroundTaskId = null, subagentId = subagentId)
                                     },
                                     isTerminalError = (step.isErrorMessageStep || step.showsStepError) &&
                                         terminalErrorStepIndex == step.stepIndex,
@@ -6760,17 +6752,19 @@ fun CascadeChatScreen(
 
     // Nothing runs anywhere until it was sent.
     if (isHostInfoPopoverVisible && unsentPage == null) {
+        val computerId = activeSummary?.originInstanceUuid?.takeIf { it.isNotBlank() }
+            ?: matchedHostForPopover?.takeIf { it.hostname.equals(computerName, ignoreCase = true) }?.instanceId
+        val scopeOfComputer = if (resolvedIsCloud) {
+            AgentsHostFilterScope.AntigravityCloud
+        } else {
+            AgentsHostFilterScope.LocalHost(computerId.orEmpty(), computerName)
+        }
         ChatLocationSheet(
             coordinator = coordinator,
             location = ChatLocation(
                 computer = computerName,
-                computerId = activeSummary?.originInstanceUuid?.takeIf { it.isNotBlank() }
-                    ?: matchedHostForPopover?.takeIf { it.hostname.equals(computerName, ignoreCase = true) }?.instanceId,
-                state = when {
-                    !isHeaderOfflineTappable -> ConversationPlace.State.ONLINE
-                    connectionState.isConnecting -> ConversationPlace.State.RECONNECTING
-                    else -> ConversationPlace.State.OFFLINE
-                },
+                computerId = computerId,
+                state = shownHostStatus(scopeOfComputer).place,
                 isCloud = resolvedIsCloud,
                 project = displayHeaderProject,
                 path = workspacePathForPopover,

@@ -17,7 +17,7 @@ public extension AgentsQuickFilter {
         switch self {
         case .all: return language.t("All", "全部")
         case .running: return language.t("Running", "运行中")
-        case .needsYou: return language.t("Needs you", "待处理")
+        case .needsYou: return PocketIonWords.needsYou(language)
         case .unread: return language.t("Unread", "未读")
         }
     }
@@ -121,17 +121,6 @@ public extension AgentPermissionPreset {
         case .turbo: return language.t("Turbo", "极速")
         case .inheritGlobal: return language.t("Use Global Settings", "跟随全局设置")
         }
-    }
-
-    /// Why Cloud has one row less, with the names the rows have.
-    static func whereAutoRuns(_ language: AppLanguage) -> String {
-        let auto = AgentPermissionPreset.auto.localizedTitle(for: language)
-        let review = AgentPermissionPreset.requestReview.localizedTitle(for: language)
-        let turbo = AgentPermissionPreset.turbo.localizedTitle(for: language)
-        return language.t(
-            "\(auto) runs only on your own computer. Cloud offers \(review) or \(turbo).",
-            "“\(auto)”仅在你自己的电脑上运行。云端提供“\(review)”或“\(turbo)”。"
-        )
     }
 
     func localizedSummaryDescription(for language: AppLanguage) -> String {

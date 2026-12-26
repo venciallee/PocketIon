@@ -9,8 +9,8 @@ struct PermissionPresetRow: View {
     let isSelected: Bool
     /// The one that new conversations start with, or in a conversation the one it would have without a choice of its own.
     let isDefault: Bool
-
-    private static let height: CGFloat = 70
+    /// The computer hasn't taken it yet.
+    var isSaving = false
 
     var body: some View {
         PocketIonListRow(
@@ -20,8 +20,9 @@ struct PermissionPresetRow: View {
             subtitleLineLimit: 2,
             line: line,
             isSelected: isSelected,
-            minHeight: Self.height
+            minHeight: PocketIonSpec.Row.permission
         )
+        .working(isSaving)
     }
 
     private var line: SheetRowLine {
@@ -66,6 +67,8 @@ public struct PermissionsSheetView: View {
     @Environment(\.dismiss) private var dismiss
     /// The choice that couldn't be saved.
     @State private var failed: AgentPermissionPreset?
+    /// The choice that is on its way. Until the answer is there, no other one can be picked.
+    @State private var saving: AgentPermissionPreset?
 
     public init(
         store: AntigravitySessionStore,
@@ -125,13 +128,13 @@ public struct PermissionsSheetView: View {
                 PocketIonSheetSection {
                     ForEach(AgentPermissionPreset.availablePresets(isRemote: isRemote)) { preset in
                         Button {
-                            AntigravityHaptics.selection()
                             pick(preset)
                         } label: {
                             PermissionPresetRow(
                                 preset: preset,
                                 isSelected: preset == selectedPreset,
-                                isDefault: preset == defaultPreset
+                                isDefault: preset == defaultPreset,
+                                isSaving: preset == saving
                             )
                         }
                         .buttonStyle(.pocketIonRow)
@@ -154,10 +157,15 @@ public struct PermissionsSheetView: View {
     // MARK: - Picking
 
     private func pick(_ preset: AgentPermissionPreset) {
+        guard saving == nil else { return }
         failed = nil
         guard preset != selectedPreset else { return close() }
+        AntigravityHaptics.selection()
+        saving = preset
         Task {
-            if await save(preset) { close() } else { failed = preset }
+            let isSaved = await save(preset)
+            saving = nil
+            if isSaved { close() } else { failed = preset }
         }
     }
 
@@ -174,50 +182,22 @@ public struct PermissionsSheetView: View {
 
     private var failure: PocketIonSheetLastRow? {
         guard let failed else { return nil }
-        let reason = store.permissionSyncError ?? ""
-        let couldnt = PocketIonWords.couldnt(lang.t("save the permission", "保存权限"), lang)
-        return .failed(reason.isEmpty ? couldnt : reason) { pick(failed) }
+        return .failed(store.permissionSyncError ?? PocketIonWords.couldntSavePermissions(lang)) { pick(failed) }
     }
 
     // MARK: - Words
 
     private var turboWarning: String {
-        if !isGlobalSettings {
-            return lang.t(
-                "Turbo skips command confirmations for this conversation only. The settings on your computer stay unchanged.",
-                "“极速”只会跳过当前对话的命令确认，不会更改电脑上的设置。"
-            )
-        }
-        return isRemote
-            ? lang.t(
-                "Turbo skips command confirmations for Cloud conversations by default.",
-                "“极速”默认会跳过云端对话的所有命令确认。"
-            )
-            : lang.t(
-                "Turbo skips command confirmations for every conversation on this computer.",
-                "“极速”会跳过这台电脑上所有对话的命令确认。"
-            )
+        if !isGlobalSettings { return PocketIonWords.turboHere(lang) }
+        return isRemote ? PocketIonWords.turboCloudDefault(lang) : PocketIonWords.turboDefault(lang)
     }
 
     private var note: String {
-        switch (isGlobalSettings, isRemote) {
-        case (true, true):
-            lang.t(
-                "Default for new Cloud conversations. Syncs with Settings › Permissions.",
-                "新云端对话的默认权限，与「设置 › 权限」同步。"
-            )
-        case (true, false):
-            lang.t(
-                "Default for new conversations on this computer. Syncs with Settings › Permissions and Antigravity.",
-                "这台电脑上新对话的默认权限，会与「设置 › 权限」和 Antigravity 同步。"
-            )
-        case (false, true):
-            lang.t("Applies to this conversation. ", "仅作用于当前对话。") + AgentPermissionPreset.whereAutoRuns(lang)
-        case (false, false):
-            lang.t(
-                "Applies to this conversation without changing the settings on your computer. ",
-                "仅作用于当前对话，不会更改电脑上的设置。"
-            ) + AgentPermissionPreset.whereAutoRuns(lang)
+        let applies = if !isGlobalSettings {
+            PocketIonWords.permissionHere(lang)
+        } else {
+            isRemote ? PocketIonWords.permissionCloudDefault(lang) : PocketIonWords.permissionDefault(lang)
         }
+        return applies + lang.t(" ", "") + PocketIonWords.autoIsLocal(lang)
     }
 }

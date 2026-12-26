@@ -35,7 +35,6 @@ struct FolderCrumbs: View {
 
     private func name(_ label: String, index: Int, isHere: Bool) -> some View {
         Button {
-            AntigravityHaptics.selection()
             onOpen(index)
         } label: {
             Text(label)

@@ -37,6 +37,16 @@ private actor RecordingKmpEngineDouble: AntigravityKmpEnginePort {
         backgroundCounter.read()
     }
 
+    private var swarmAnswer: (board: SwarmBoardPayload?, failure: SheetListFailure?) = (nil, nil)
+
+    func answerSwarm(_ board: SwarmBoardPayload?, failure: SheetListFailure? = nil) {
+        swarmAnswer = (board, failure)
+    }
+
+    func refreshSwarmBoard(cascadeId: String, forceRefresh: Bool) async -> SwarmBoardPayload? { swarmAnswer.board }
+
+    func swarmBoardFailure(cascadeId: String) async -> SheetListFailure? { swarmAnswer.failure }
+
     func connectDirectLan(
         endpointURLString: String,
         csrfToken: String,
@@ -247,6 +257,32 @@ private actor RecordingKmpEngineDouble: AntigravityKmpEnginePort {
 }
 
 final class KmpEnginePortTests: XCTestCase {
+    /// No answer isn't the same as no swarm.
+    @MainActor
+    func testWhyASwarmDidNotComeStaysUntilTheNextAnswer() async {
+        let engine = RecordingKmpEngineDouble()
+        let store = AntigravitySessionStore.makeESDDVerificationStore()
+        store.isVerificationMode = false
+        store.kmpEngine = engine
+        store.activeCascadeId = "cas-swarm"
+
+        let refused = SheetListFailure(kind: .signIn, detail: "HTTP 403")
+        await engine.answerSwarm(nil, failure: refused)
+        await store.refreshSwarmBoard(forceRefresh: true)
+        XCTAssertEqual(store.swarmBoardFailure, refused)
+        XCTAssertFalse(store.isRefreshingSwarmBoard)
+
+        await engine.answerSwarm(nil)
+        await store.refreshSwarmBoard(forceRefresh: true)
+        XCTAssertNil(store.swarmBoardFailure, "It answered: there is none")
+
+        let board = SwarmBoardPayload(swarmId: "s1", title: "Release swarm")
+        await engine.answerSwarm(board, failure: SheetListFailure(kind: .noAnswer))
+        await store.refreshSwarmBoard(forceRefresh: true)
+        XCTAssertEqual(store.liveSwarmBoardByCascadeId["cas-swarm"], board, "What is stored stays next to the reason")
+        XCTAssertEqual(store.swarmBoardFailure?.kind, .noAnswer)
+    }
+
     /// How often a wait looks again, 10 to 25 ms apart: 10 s and more. A busy machine needs that,
     /// and a wait ends as soon as what it waits for is there.
     private static let waitSteps = 1_000

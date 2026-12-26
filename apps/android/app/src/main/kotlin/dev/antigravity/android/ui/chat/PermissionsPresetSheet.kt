@@ -51,6 +51,8 @@ import dev.antigravity.android.ui.home.AgentsHomeScreen
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AppLanguage
+import dev.antigravity.shared.model.RemoteConnectionChannel
+import dev.antigravity.shared.model.SheetListFailure
 import dev.antigravity.shared.model.SheetRowLine
 import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.model.localizedSummaryDescription
@@ -167,8 +169,7 @@ private class PermissionChoice(
     fun pick(preset: AgentPermissionPreset) = saving.pick(preset, isAlreadyOn = preset == active)
 
     fun lastRow(language: AppLanguage): SheetLastRow? = saving.failed?.let { failed ->
-        val reason = failed.reason ?: UeWords.couldnt(language.t("save the permission", "保存权限"), language)
-        SheetLastRow.Failed(reason) { pick(failed.preset) }
+        SheetLastRow.Failed(failed.words(language)) { pick(failed.preset) }
     }
 }
 
@@ -196,7 +197,17 @@ private class PermissionSaving(
     }
 }
 
-private data class PermissionSaveFailure(val preset: AgentPermissionPreset, val reason: String?)
+private data class PermissionSaveFailure(
+    val preset: AgentPermissionPreset,
+    /** The store's sentence. `null` when it didn't come that far. */
+    val sentence: String?,
+    /** Signing in again is what helps, whatever else is wrong. */
+    val signIn: SheetListFailure?,
+    val computer: String,
+) {
+    fun words(language: AppLanguage): String =
+        signIn?.message(computer, language) ?: sentence ?: UeWords.couldntSavePermissions(language)
+}
 
 @Composable
 private fun rememberPermissionChoice(
@@ -245,11 +256,29 @@ private suspend fun AntigravityCoreCoordinator.savePermission(
     } else {
         updateConversationPermissionPreset(cascadeId = target.cascadeId, preset = preset, isRemote = target.isRemote)
     }
-    if (result.succeeded) null else PermissionSaveFailure(preset, result.errorMessage?.takeIf { it.isNotBlank() })
+    if (result.succeeded) null else permissionSaveFailure(preset, result.errorMessage, answer = result.detail)
 } catch (error: CancellationException) {
     throw error
 } catch (error: Exception) {
-    PermissionSaveFailure(preset, error.message?.takeIf { it.isNotBlank() })
+    permissionSaveFailure(preset, sentence = null, answer = error.message)
+}
+
+/** What the computer wrote is for the log only. */
+private fun AntigravityCoreCoordinator.permissionSaveFailure(
+    preset: AgentPermissionPreset,
+    sentence: String?,
+    answer: String?,
+): PermissionSaveFailure {
+    val detail = answer ?: sentence
+    connectionStore.recordDiagnosticEvent(code = "permission-save", detail = detail.orEmpty())
+    val connection = connectionState.value
+    val host = connection.activeHost
+    val isRelay = host?.channel == RemoteConnectionChannel.CLOUD_RELAY
+    // The store has already said it when it was the computer that refused.
+    val signIn = SheetListFailure.from(detail, connection.needsGoogleSignIn)
+        ?.takeIf { it.kind == SheetListFailure.Kind.SIGN_IN && (sentence == null || connection.needsGoogleSignIn) }
+        ?.let { it.copy(isHostRefusal = it.isHostRefusal && !isRelay) }
+    return PermissionSaveFailure(preset, sentence, signIn, computer = host?.hostname.orEmpty())
 }
 
 private fun SheetListScope.permissionPresets(
@@ -263,7 +292,7 @@ private fun SheetListScope.permissionPresets(
             PermissionPresetRow(preset, choice)
         }
     }
-    item(key = "note", belongsAbove = true) { PermissionNote(permissionNote(choice, language), onOpenSettings) }
+    item(key = "note", belongsAbove = true) { PermissionNote(choice, onOpenSettings) }
 }
 
 @Composable
@@ -307,34 +336,25 @@ private fun permissionLine(preset: AgentPermissionPreset, isDefault: Boolean, la
     )
 }
 
-private fun permissionNote(choice: PermissionChoice, language: AppLanguage): String {
+private fun permissionNote(target: PermissionTarget, language: AppLanguage): String {
     val scope = when {
-        !choice.target.isGlobal -> language.t(
-            "This conversation only. Default for new conversations: Settings › Permissions.",
-            "仅作用于当前对话。新对话的默认权限在“设置 › 权限”中。",
-        )
-        choice.target.isRemote -> language.t(
-            "Default for new Cloud conversations. Syncs with Settings › Permissions.",
-            "新云端对话的默认权限，与“设置 › 权限”同步。",
-        )
-        else -> language.t(
-            "Default for new conversations. Syncs with Settings › Permissions.",
-            "新对话的默认权限，与“设置 › 权限”同步。",
-        )
+        !target.isGlobal -> UeWords.permissionHere(language)
+        target.isRemote -> UeWords.permissionCloudDefault(language)
+        else -> UeWords.permissionDefault(language)
     }
-    return listOf(scope, whereAutoRuns(language), whatCloudOffers(language)).joinToString(language.t(" ", ""))
+    return scope + language.t(" ", "") + UeWords.autoIsLocal(language)
 }
 
-/** Auto is missing in Cloud. The names are the ones the list shows. */
+/** In Settings, where the sentence about the cloud's two choices has no place. */
 internal fun whereAutoRuns(lang: AppLanguage): String {
     val auto = AgentPermissionPreset.AUTO.localizedTitle(lang)
     return lang.t("$auto runs only on your own computer.", "“$auto”仅在你自己的电脑上运行。")
 }
 
-private fun whatCloudOffers(lang: AppLanguage): String {
-    val review = AgentPermissionPreset.REQUEST_REVIEW.localizedTitle(lang)
-    val turbo = AgentPermissionPreset.TURBO.localizedTitle(lang)
-    return lang.t("Cloud offers $review or $turbo.", "云端提供“$review”或“$turbo”。")
+private fun turboWarning(target: PermissionTarget, language: AppLanguage): String = when {
+    !target.isGlobal -> UeWords.turboHere(language)
+    target.isRemote -> UeWords.turboCloudDefault(language)
+    else -> UeWords.turboDefault(language)
 }
 
 /** Green to amber, as the rows below. Only a picture: TalkBack has the words of the rows. */
@@ -361,14 +381,16 @@ private fun PermissionRiskBars(isRemote: Boolean) {
     }
 }
 
-/** A tap opens the settings it names. */
+/** Whom it is for, or with Turbo what that skips. A tap opens the settings. */
 @Composable
-private fun PermissionNote(text: String, onOpenSettings: () -> Unit) {
+private fun PermissionNote(choice: PermissionChoice, onOpenSettings: () -> Unit) {
     val style = LocalPocketIonStyle.current
+    val language = LocalAppLanguage.current
+    val isTurbo = choice.active == AgentPermissionPreset.TURBO
     Text(
-        text = text,
+        text = if (isTurbo) turboWarning(choice.target, language) else permissionNote(choice.target, language),
         style = style.typography.bodyMedium,
-        color = style.colors.inkSecondary,
+        color = if (isTurbo) style.colors.slotAmberText else style.colors.inkSecondary,
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(style.radii.sm8))

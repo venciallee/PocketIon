@@ -158,6 +158,17 @@ final class RemoteFolderPickerTests: XCTestCase {
         let wsChildren = try await store.readRemoteDirectory(path: "/Users/dev/workspace")
         XCTAssertTrue(wsChildren.contains(where: { $0.name == "mobile-app" }))
     }
+
+    @MainActor
+    func testAMadeUpFolderThatIsNotThereFailsLikeARealOne() async throws {
+        let store = AntigravitySessionStore.makeESDDVerificationStore()
+        do {
+            _ = try await store.readRemoteDirectory(path: "/Users/dev/gone")
+            XCTFail("An empty list would say that the folder is there")
+        } catch {
+            XCTAssertEqual(SheetListFailure.from(error)?.kind, .other)
+        }
+    }
 }
 
 private final class FolderPickerMockHandlerBox: @unchecked Sendable {

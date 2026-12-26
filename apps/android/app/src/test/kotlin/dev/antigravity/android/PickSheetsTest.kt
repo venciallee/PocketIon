@@ -6,7 +6,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.platform.LocalDensity
@@ -436,7 +435,6 @@ class PickSheetsTest {
                 projects = projects,
                 choice = ProjectChoice.Unknown,
                 noRepositories = null,
-                createScope = rememberCoroutineScope(),
                 onSelectNoProject = {},
                 onSelectProject = {},
                 onDismiss = {},

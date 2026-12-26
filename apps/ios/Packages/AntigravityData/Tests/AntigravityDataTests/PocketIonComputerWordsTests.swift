@@ -27,11 +27,14 @@ final class PocketIonComputerWordsTests: XCTestCase {
     }
 
     func testThePermissionNoteUsesTheNamesOfTheRows() {
-        XCTAssertEqual(
-            AgentPermissionPreset.whereAutoRuns(en),
-            "Auto runs only on your own computer. Cloud offers Request Review or Turbo."
-        )
-        XCTAssertEqual(AgentPermissionPreset.whereAutoRuns(zh), "“自动”仅在你自己的电脑上运行。云端提供“请求审核”或“极速”。")
+        for language in [en, zh] {
+            let note = PocketIonWords.autoIsLocal(language)
+            for preset in [AgentPermissionPreset.auto, .requestReview, .turbo] {
+                let name = preset.localizedTitle(for: language)
+                XCTAssertTrue(note.contains(name), "\(name) is missing in: \(note)")
+            }
+        }
+        XCTAssertEqual(PocketIonWords.autoIsLocal(en), "Auto is local-only: Cloud offers Request Review or Turbo.")
     }
 
     func testSentencesSayTheNameOrYourComputer() {

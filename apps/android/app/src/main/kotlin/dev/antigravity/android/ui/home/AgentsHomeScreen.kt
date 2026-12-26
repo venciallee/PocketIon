@@ -1321,7 +1321,7 @@ fun AgentsHomeScreen(
         ) {
             when (section.list) {
                 HomeList.WAITING -> HomeListHead(
-                    title = tr("Needs you", "待你处理"),
+                    title = UeWords.needsYou(LocalAppLanguage.current),
                     count = section.count,
                     countColor = colors.slotAmberText,
                     titleModifier = Modifier.testTag("home-needs-approval-count"),
@@ -2692,6 +2692,9 @@ fun AgentsHomeScreen(
                 } else {
                     null
                 },
+                isAsking = rowMenu.isAsking,
+                // Inside the sheet's window, or they would open behind it.
+                dialogs = { ConversationRowMenuDialogs(coordinator, rowMenu) },
                 onDismiss = { openList = null },
             ) { summary, index ->
                 when (section) {
@@ -2699,8 +2702,6 @@ fun AgentsHomeScreen(
                     HomeList.UNREAD -> renderUnread(summary, null, Modifier, null)
                     HomeList.RUNNING -> renderRunning(summary, null, true)
                 }
-                // Inside the sheet's window, or it would open behind it.
-                if (rowMenu.asksAbout(summary.cascadeId)) ConversationRowMenuDialogs(coordinator, rowMenu)
             }
         }
         if (openList == null) ConversationRowMenuDialogs(coordinator, rowMenu)
@@ -2800,7 +2801,6 @@ fun AgentsHomeScreen(
                         },
                     )
                 },
-                createScope = effectiveSendScope,
                 onSelectNoProject = {
                     isProjectSheetOpen = false
                     coordinator.selectProjectForCurrentScope(AntigravityCloudDetector.NO_PROJECT_DISPLAY_NAME)
@@ -3256,13 +3256,15 @@ private fun homeCountsLine(waiting: Int, unread: Int, running: Int, lang: AppLan
 private fun homeRowKey(summary: CascadeSummary, inSheet: Boolean): String =
     if (inSheet) "sheet-${summary.cascadeId}" else "home-${summary.cascadeId}"
 
-/** All rows of one list. It closes by itself when nothing is left. */
+/** All rows of one list. It closes by itself when nothing is left, but not under a question about one that has gone. */
 @Composable
 private fun HomeSectionSheet(
     section: HomeList,
     summaries: List<CascadeSummary>,
     count: Int,
     pinned: (@Composable () -> Unit)?,
+    isAsking: Boolean,
+    dialogs: @Composable () -> Unit,
     onDismiss: () -> Unit,
     row: @Composable (CascadeSummary, Int) -> Unit,
 ) {
@@ -3272,11 +3274,11 @@ private fun HomeSectionSheet(
         val ranks = order.withIndex().associate { it.value to it.index }
         summaries.sortedBy { ranks[it.cascadeId] ?: Int.MAX_VALUE }
     }
-    LaunchedEffect(sorted) {
-        if (sorted.isEmpty()) onDismiss() else order = sorted.map { it.cascadeId }
+    LaunchedEffect(sorted, isAsking) {
+        if (sorted.isNotEmpty()) order = sorted.map { it.cascadeId } else if (!isAsking) onDismiss()
     }
     val (title, tag) = when (section) {
-        HomeList.WAITING -> language.t("Needs you", "需要确认") to "home-pending-approvals-sheet"
+        HomeList.WAITING -> UeWords.needsYou(language) to "home-pending-approvals-sheet"
         HomeList.UNREAD -> language.t("Unread", "未读") to "home-unread-sheet"
         HomeList.RUNNING -> language.t("Running", "运行中") to "home-running-sheet"
     }
@@ -3286,6 +3288,7 @@ private fun HomeSectionSheet(
         onDismiss = onDismiss,
         modifier = Modifier.testTag(tag),
         pinned = pinned,
+        dialogs = dialogs,
     ) {
         section(key = "conversations", movesRows = true) {
             items(sorted.withIndex().toList(), key = { it.value.cascadeId }) { (index, summary) -> row(summary, index) }

@@ -93,7 +93,7 @@ internal fun AutomationFormSheet(
     isDirty: Boolean,
     onSubmit: () -> Unit,
     onDismiss: () -> Unit,
-    /** A question about the automation. Over the form, so composed in it. */
+    /** A question about the automation. */
     dialog: @Composable () -> Unit = {},
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -105,9 +105,9 @@ internal fun AutomationFormSheet(
         action = SheetAction(text = submitLabel, enabled = canSubmit, isLoading = isSubmitting, onClick = onSubmit),
         isDirty = isDirty,
         tags = SheetTags(action = submitTestTag),
+        dialogs = dialog,
     ) {
         item(key = "form") {
-            dialog()
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(LocalPocketIonStyle.current.spacing.sectionGap),

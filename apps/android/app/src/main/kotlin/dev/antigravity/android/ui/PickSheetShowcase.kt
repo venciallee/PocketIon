@@ -4,7 +4,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
@@ -63,7 +62,6 @@ internal fun PickSheetShowcase(scene: AndroidShowcaseScene, coordinator: Antigra
             projects = PickSheetSamples.projects,
             choice = ProjectChoice.Project(PickSheetSamples.project.id),
             noRepositories = null,
-            createScope = rememberCoroutineScope(),
             onSelectNoProject = close,
             onSelectProject = { close() },
             onDismiss = close,

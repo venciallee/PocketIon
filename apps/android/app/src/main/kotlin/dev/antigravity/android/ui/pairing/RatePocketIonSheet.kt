@@ -17,6 +17,7 @@ import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.ui.links.rememberLinkOpener
 import dev.antigravity.shared.model.PocketIonAppMetadata
+import dev.antigravity.shared.model.UeWords
 
 /** For an app that didn't come from Google Play, whose own rating can't be asked for. Stays open when a link doesn't open. */
 @Composable
@@ -26,7 +27,7 @@ internal fun RatePocketIonSheet(onDismiss: () -> Unit) {
     val links = rememberLinkOpener()
     PocketIonModalSheet(
         kind = SheetKind.Short,
-        header = SheetHeader.Title(language.t("Enjoying PocketIon?", "喜欢 PocketIon 吗？")),
+        header = SheetHeader.Title(UeWords.enjoying(language)),
         onDismiss = onDismiss,
         modifier = Modifier.testTag("sheet-rate-pocketion"),
         lastRow = links.lastRow(language),

@@ -1,6 +1,7 @@
 package dev.antigravity.android.ui.chat
 
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.Bolt
@@ -21,9 +22,11 @@ import dev.antigravity.android.core.ui.components.PocketIonButtonSize
 import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
 import dev.antigravity.android.core.ui.components.PocketIonListRow
 import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
+import dev.antigravity.android.core.ui.components.SheetRowLineText
 import dev.antigravity.android.core.ui.components.isLargeText
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
+import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.ui.time.LocalPageClock
@@ -72,15 +75,27 @@ internal fun ActivityTaskRow(
     val language = LocalAppLanguage.current
     val badge = activityTaskLeadBadge(task.kind, task.mark(isOffline))
     val review = tr("Review", "审批")
+    val line = task.rowLine(isOffline, language)
+    val lineTag = "activity-task-line-${task.id}"
+    // Beside large text the button leaves it no room, so it goes under it.
+    val isButtonBelow = task.isWaiting && isLargeText()
     PocketIonListRow(
         title = task.title,
         titleSpoken = task.titleVoice(isOffline, language),
-        titleLines = if (isLargeText()) 2 else 1,
-        line = task.rowLine(isOffline, language),
-        lineTag = "activity-task-line-${task.id}",
+        titleLines = if (isLargeText()) Int.MAX_VALUE else 1,
+        line = line,
+        lineTag = lineTag,
+        subtitleContent = if (isButtonBelow) {
+            {
+                line?.let { SheetRowLineText(it, Modifier.testTag(lineTag)) }
+                ReviewButton(task, review, onOpen, Modifier.padding(top = LocalPocketIonStyle.current.spacing.s8))
+            }
+        } else {
+            null
+        },
         onClick = onOpen,
         leadingContent = { PocketIonLeadingIconBox(icon = badge.icon, slot = badge.slot) },
-        trailingContent = activityTaskTrailing(task, isOffline, seconds, review, onOpen),
+        trailingContent = if (isButtonBelow) null else activityTaskTrailing(task, isOffline, seconds, review, onOpen),
         modifier = Modifier
             .testTag("activity-task-row-${task.id}")
             .semantics {
@@ -111,21 +126,24 @@ private fun activityTaskTrailing(
     val hasTime = remember(task, isOffline, language, clock) { task.timeText(isOffline, clock(), 0, language) != null }
     return when {
         task.isWaiting -> {
-            {
-                PocketIonPrimaryButton(
-                    text = review,
-                    onClick = onOpen,
-                    size = PocketIonButtonSize.SMALL_40,
-                    // It does what the row does. TalkBack has it as an action of the row, not as a second stop.
-                    modifier = Modifier.clearAndSetSemantics { testTag = "btn-activity-review-${task.id}" },
-                )
-            }
+            { ReviewButton(task, review, onOpen) }
         }
         hasTime -> {
             { ActivityTaskTime(task, isOffline, seconds, Modifier.testTag("activity-task-time-${task.id}")) }
         }
         else -> null
     }
+}
+
+@Composable
+private fun ReviewButton(task: ConversationActivityTask, text: String, onOpen: () -> Unit, modifier: Modifier = Modifier) {
+    PocketIonPrimaryButton(
+        text = text,
+        onClick = onOpen,
+        size = PocketIonButtonSize.SMALL_40,
+        // It does what the row does. TalkBack has it as an action of the row, not as a second stop.
+        modifier = modifier.clearAndSetSemantics { testTag = "btn-activity-review-${task.id}" },
+    )
 }
 
 /** Alone in following the clock, so that a second draws one text and not the list. */

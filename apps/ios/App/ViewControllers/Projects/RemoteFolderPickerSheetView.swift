@@ -85,14 +85,20 @@ struct RemoteFolderPickerPage: View {
         )
     }
 
+    /// A path can always be typed, so its row stays, also when the first folder can't be read. Next to a typed path the
+    /// ring takes the place of the grey rows.
     private var state: PocketIonSheetState {
-        // Without a list the path can still be typed.
-        if isReadDirUnsupported || (listState.body == .loading && !showsGrey) { return .content }
-        return PocketIonSheetState(
-            listState.body,
-            empty: (lang.t("No folders here", "这里没有文件夹"), lang.t("You can still use this folder.", "你仍可以使用此文件夹。")),
-            retry: retry
-        )
+        showsGrey && !isEditingPathManually && !isReadDirUnsupported ? .loading : .content
+    }
+
+    /// The first folder couldn't be read, so there is nothing below the path.
+    private var firstFailure: String? {
+        guard case .failed(let title, let message) = listState.body, !isReadDirUnsupported else { return nil }
+        return lang.t("\(title). \(message)", "\(title)。\(message)")
+    }
+
+    private var hasNoFolders: Bool {
+        hasRead && !isLoading && failure == nil && visibleEntries.isEmpty
     }
 
     private var lastRow: PocketIonSheetLastRow? {
@@ -102,14 +108,19 @@ struct RemoteFolderPickerPage: View {
                 "这个版本的 Antigravity 暂不支持浏览文件夹，请在上方输入路径。"
             ))
         }
+        if let firstFailure { return .failed(firstFailure, retry: retry) }
+        // Not with the ring on Go.
+        if isEditingPathManually && showsGrey && !isResolvingManualPath { return .loading }
         if let row = PocketIonSheetLastRow(listState.lastRow, retry: retry) { return row }
-        return hasRead && !isLoading && visibleEntries.isEmpty
-            ? .note(lang.t("No folders here", "这里没有文件夹"))
-            : nil
+        return hasNoFolders ? .note(lang.t("No folders here", "这里没有文件夹")) : nil
+    }
+
+    private var lastRowIdentifier: String {
+        if firstFailure != nil { return "folder-picker-error-state" }
+        return hasNoFolders ? "folder-picker-empty-state" : "sheet-last-row"
     }
 
     private func retry() {
-        AntigravityHaptics.selection()
         Task {
             if wantedPath.isEmpty { await loadInitialDirectory() } else { await loadDirectory(path: wantedPath) }
         }
@@ -125,8 +136,7 @@ struct RemoteFolderPickerPage: View {
             lastRow: lastRow,
             identifiers: .init(
                 back: "btn-back-folder-picker",
-                empty: "folder-picker-empty-state",
-                failed: "folder-picker-error-state"
+                lastRow: lastRowIdentifier
             )
         ) {
             pathAndToolbarSection
@@ -227,6 +237,11 @@ struct RemoteFolderPickerPage: View {
                             Text(lang.t("Go", "前往"))
                                 .pocketIonFont(.chrome, maxPointSize: 16)
                                 .foregroundStyle(AntigravityTheme.inkReading)
+                                .frame(
+                                    minWidth: PocketIonMetrics.minTouchTargetPt,
+                                    minHeight: PocketIonMetrics.minTouchTargetPt
+                                )
+                                .contentShape(Rectangle())
                         }
                     }
                     .buttonStyle(.plain)
@@ -235,14 +250,22 @@ struct RemoteFolderPickerPage: View {
 
                     if !isReadDirUnsupported {
                         Button {
-                            AntigravityHaptics.selection()
                             isEditingPathManually = false
                         } label: {
                             Image(systemName: "xmark.circle.fill")
                                 .font(.system(size: 16))
                                 .foregroundStyle(AntigravityTheme.inkMuted)
+                                .frame(
+                                    width: PocketIonMetrics.minTouchTargetPt,
+                                    height: PocketIonMetrics.minTouchTargetPt
+                                )
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        // The room for the finger is the capsule's margin.
+                        .padding(.trailing, -PocketIonSpacing.s14)
+                        .accessibilityLabel(lang.t("Cancel typing a path", "取消输入路径"))
+                        .accessibilityIdentifier("btn-manual-path-cancel")
                     }
                 }
                 .padding(.horizontal, PocketIonSpacing.s14)
@@ -259,23 +282,20 @@ struct RemoteFolderPickerPage: View {
                         Task { await loadDirectory(path: path) }
                     }
 
-                    HStack(spacing: PocketIonSpacing.s6) {
+                    // The room for the finger around each circle is the distance between them.
+                    HStack(spacing: 0) {
                         Button {
-                            AntigravityHaptics.selection()
                             newFolderNameInput = ""
                             createFolderError = nil
                             showCreateFolderAlert = true
                         } label: {
-                            Image(systemName: "folder.badge.plus")
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(
-                                    (currentPath.isEmpty || isReadDirUnsupported || isCreatingFolder)
-                                        ? AntigravityTheme.inkMuted
-                                        : AntigravityTheme.inkReading
-                                )
-                                .frame(width: 34, height: 34)
-                                .pocketIonGlassNestedSurface(.sheetNestedControl, in: Circle())
-                                .contentShape(Circle())
+                            roundGlyph(
+                                "folder.badge.plus",
+                                size: 14,
+                                tint: currentPath.isEmpty || isReadDirUnsupported || isCreatingFolder
+                                    ? AntigravityTheme.inkMuted
+                                    : AntigravityTheme.inkReading
+                            )
                         }
                         .buttonStyle(.plain)
                         .disabled(currentPath.isEmpty || isReadDirUnsupported || isCreatingFolder)
@@ -283,21 +303,16 @@ struct RemoteFolderPickerPage: View {
                         .accessibilityIdentifier("btn-new-folder")
 
                         Button {
-                            AntigravityHaptics.selection()
-                            manualPathInput = currentPath
+                            manualPathInput = currentPath.isEmpty ? wantedPath : currentPath
                             isEditingPathManually = true
                         } label: {
-                            Image(systemName: "pencil")
-                                .font(.system(size: 13.5, weight: .semibold))
-                                .foregroundStyle(AntigravityTheme.inkSecondary)
-                                .frame(width: 34, height: 34)
-                                .pocketIonGlassNestedSurface(.sheetNestedControl, in: Circle())
-                                .contentShape(Circle())
+                            roundGlyph("pencil", size: 13.5, tint: AntigravityTheme.inkSecondary)
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(lang.t("Enter path manually", "手动输入路径"))
                         .accessibilityIdentifier("btn-manual-path-toggle")
                     }
+                    .padding(.trailing, -Self.roundMargin)
                 }
             }
 
@@ -309,6 +324,19 @@ struct RemoteFolderPickerPage: View {
                     .accessibilityIdentifier("folder-picker-inline-error")
             }
         }
+    }
+
+    private static let round: CGFloat = 34
+    private static var roundMargin: CGFloat { (PocketIonMetrics.minTouchTargetPt - round) / 2 }
+
+    private func roundGlyph(_ systemName: String, size: CGFloat, tint: Color) -> some View {
+        Image(systemName: systemName)
+            .font(.system(size: size, weight: .semibold))
+            .foregroundStyle(tint)
+            .frame(width: Self.round, height: Self.round)
+            .pocketIonGlassNestedSurface(.sheetNestedControl, in: Circle())
+            .padding(Self.roundMargin)
+            .contentShape(Rectangle())
     }
 
     // MARK: - Folders
@@ -368,7 +396,6 @@ struct RemoteFolderPickerPage: View {
         path: String
     ) -> some View {
         Button {
-            AntigravityHaptics.selection()
             Task { await loadDirectory(path: path) }
         } label: {
             PocketIonListRow(
@@ -506,8 +533,7 @@ struct RemoteFolderPickerPage: View {
             let stat = try await store.resolveRemotePathStat(path: normalized, targetHostId: targetHostId)
             if stat.exists {
                 if stat.isDirectory {
-                    isEditingPathManually = false
-                    await loadDirectory(path: stat.path)
+                    await openTyped(stat.path)
                 } else {
                     createFolderError = lang.t(
                         "A file already exists at \(stat.path).",
@@ -518,9 +544,15 @@ struct RemoteFolderPickerPage: View {
                 pendingMissingPathToCreate = normalized
             }
         } catch {
-            isEditingPathManually = false
-            await loadDirectory(path: normalized)
+            await openTyped(normalized)
         }
+    }
+
+    /// What was typed stays until its folder is there, so that a mistake can be put right.
+    @MainActor
+    private func openTyped(_ path: String) async {
+        await loadDirectory(path: path)
+        if failure == nil && !isReadDirUnsupported { isEditingPathManually = false }
     }
 
     @MainActor

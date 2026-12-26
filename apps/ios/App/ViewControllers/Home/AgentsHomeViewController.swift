@@ -905,16 +905,23 @@ public struct AgentsHomeViewController: View {
         }.count
     }
 
-    /// The solid button of Needs you, on Home and at full width in its sheet. Absent when nothing can
-    /// be approved or the computer is offline.
+    /// Not when nothing can be approved, or the computer is offline.
+    private func showsApproveButton(live: [CascadeSummary]) -> Bool {
+        (approvableCount(in: live) >= 1 && isCurrentHostOnline) || presentation.isBatchOnScreen
+    }
+
+    /// The solid button of Needs you, on Home and at full width in its sheet.
     @ViewBuilder
     private func homeApproveButton(live: [CascadeSummary], isWide: Bool) -> some View {
-        let approvable = approvableCount(in: live)
-        if (approvable >= 1 && isCurrentHostOnline) || presentation.isBatchOnScreen {
+        if showsApproveButton(live: live) {
             HomeApproveButton(
                 progress: presentation.progress,
                 isBatchOnScreen: presentation.isBatchOnScreen,
-                idleLabel: HomeListActionLabel.approve(approvable: approvable, total: live.count, language: lang),
+                idleLabel: HomeListActionLabel.approve(
+                    approvable: approvableCount(in: live),
+                    total: live.count,
+                    language: lang
+                ),
                 isEnabled: !presentation.isBatchInFlight,
                 isWide: isWide,
                 language: lang,
@@ -934,7 +941,7 @@ public struct AgentsHomeViewController: View {
     ) -> some View {
         let visibleItems = Array(summaries.prefix(rowLimit))
         let overflowCount = summaries.count - visibleItems.count
-        let title = lang.t("Needs you", "待你处理")
+        let title = PocketIonWords.needsYou(lang)
 
         return VStack(alignment: .leading, spacing: HomeListMetrics.blockGap) {
             HomeListHead(
@@ -1394,7 +1401,7 @@ public struct AgentsHomeViewController: View {
         let rows = source.sorted { (ranks[$0.cascadeId] ?? Int.max) < (ranks[$1.cascadeId] ?? Int.max) }
         let ids = rows.map(\.cascadeId)
         let title: String = switch section {
-        case .waiting: lang.t("Needs you", "需要确认")
+        case .waiting: PocketIonWords.needsYou(lang)
         case .unread: lang.t("Unread", "未读")
         case .running: lang.t("Running", "运行中")
         }
@@ -1415,7 +1422,13 @@ public struct AgentsHomeViewController: View {
 
         return Group {
             if section == .waiting {
-                PocketIonModalSheet(.list, header: header, identifiers: identifiers, onClose: close) {
+                PocketIonModalSheet(
+                    .list,
+                    header: header,
+                    identifiers: identifiers,
+                    onClose: close,
+                    showsPinned: showsApproveButton(live: live)
+                ) {
                     homeListRows(rows, section: section)
                 } pinned: {
                     homeApproveButton(live: live, isWide: true)
@@ -3750,7 +3763,7 @@ public struct AgentsSidebarDrawerPanelView: View {
         .ignoresSafeArea(.keyboard, edges: .bottom)
 
         .alert(
-            lang.t("Rename Conversation", "重命名会话"),
+            lang.t("Rename Conversation", "重命名对话"),
             isPresented: Binding(
                 get: { renameTargetRow != nil },
                 set: { presented in
@@ -3761,7 +3774,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                 }
             )
         ) {
-            TextField(lang.t("Conversation name", "会话名称"), text: $renameDraftTitle)
+            TextField(lang.t("Conversation name", "对话名称"), text: $renameDraftTitle)
             Button(lang.t("Cancel", "取消"), role: .cancel) {
                 renameTargetRow = nil
                 renameDraftTitle = ""
@@ -4571,7 +4584,7 @@ public struct AgentsSidebarDrawerPanelView: View {
         if row.isNotLive {
             metaParts.append(contentsOf: [PocketIonConversationState.notConnected.word(lang)].compactMap { $0 })
         } else if row.hasPendingInteraction || row.status == .waiting || row.status == .blocked {
-            metaParts.append(lang.t("Needs you", "待你处理"))
+            metaParts.append(PocketIonWords.needsYou(lang))
         } else if row.isBackgroundWorking {
             let bgCount = max(row.backgroundTaskCount, 1)
             metaParts.append(

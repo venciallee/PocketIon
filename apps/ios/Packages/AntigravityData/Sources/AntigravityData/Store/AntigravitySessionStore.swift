@@ -911,7 +911,8 @@ public final class AntigravitySessionStore {
     public var conversationOverview: ConversationOverviewSnapshot = ConversationOverviewSnapshot()
     public var liveSwarmBoardByCascadeId: [String: SwarmBoardPayload] = [:]
     public var isRefreshingSwarmBoard: Bool = false
-    public var lastSwarmBoardError: String? = nil
+    /// Of the open conversation. It stays until the next answer.
+    public var swarmBoardFailure: SheetListFailure?
     public var resolvedPullRequestsByKey: [String: GitHubPullRequestInfo] = [:]
     internal var externallyOpenedPullRequestKeys: Set<String> = []
     public var latestAppUpdateResult: AppUpdateCheckResult? = nil
@@ -1677,13 +1678,18 @@ public final class AntigravitySessionStore {
         couldnt what: String,
         computer: String? = nil
     ) async {
-        await noteFailedCapabilityWrite(error)
-        presentCompatibilityNotice(PocketIonComputerFailureWords.couldnt(
+        await handleLiveCapabilityWriteError(error, notice: PocketIonComputerFailureWords.couldnt(
             what,
             error,
             why: failureSentence(error, capability: capability, computer: computer),
             language: appearancePreferences.language
         ))
+    }
+
+    /// The same for a sentence that is already known.
+    internal func handleLiveCapabilityWriteError(_ error: Error, notice: String) async {
+        await noteFailedCapabilityWrite(error)
+        presentCompatibilityNotice(notice)
     }
 
     private func noteFailedCapabilityWrite(_ error: Error) async {

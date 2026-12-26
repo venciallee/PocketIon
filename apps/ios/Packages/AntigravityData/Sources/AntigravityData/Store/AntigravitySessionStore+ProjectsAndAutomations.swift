@@ -180,6 +180,9 @@ extension AntigravitySessionStore {
         let normalized = RemoteFolderPathUtils.normalizeDisplayPath(path)
         if isVerificationMode || rpcClient == nil {
             let dirs = allVerificationDirectories
+            guard dirs.contains(normalized) else {
+                throw AntigravityRPCError.httpError(statusCode: 500, body: "open \(normalized): no such directory")
+            }
             let children = dirs.compactMap { candidate -> RemoteDirectoryEntry? in
                 guard candidate != normalized else { return nil }
                 guard RemoteFolderPathUtils.parentPath(of: candidate) == normalized else { return nil }

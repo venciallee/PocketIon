@@ -7,6 +7,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -16,6 +17,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.ui.automations.AutomationLiveHost
@@ -106,7 +108,10 @@ class ChatLocationSheetTest {
     @Test
     fun `a computer that is away says since when, and can be reconnected`() {
         open(sampleLocation(ConversationPlace.State.OFFLINE, computerId = AutomationLiveHost.HOST_UUID))
-        composeRule.onNodeWithText("Offline · Last seen 2h ago").assertIsDisplayed()
+        val computer = composeRule.onNodeWithText("Offline · Last seen 2h ago").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val reconnect = composeRule.onNodeWithTag("btn-host-popover-reconnect").getUnclippedBoundsInRoot()
+        val path = composeRule.onNodeWithTag("btn-host-popover-copy-path").getUnclippedBoundsInRoot()
+        assertTrue("under the computer it is about", reconnect.top >= computer.top && reconnect.bottom <= path.top + 1.dp)
         composeRule.onNodeWithTag("btn-host-popover-reconnect").performClick()
         assertEquals(1, reconnects)
     }

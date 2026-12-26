@@ -496,6 +496,32 @@ class AndroidUeV5BehaviorTest {
     }
 
     @Test
+    fun `a name that is being typed outlives the row and the sheet it was asked in`() {
+        val coordinator = open(
+            verify = EsddVerifySceneCase.AGENTS_HOME,
+            coordinator = homeRows(12, CortexStepStatus.IN_PROGRESS),
+        )
+        composeRule.onNodeWithTag("home-running-overflow").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sheet-running-cas-12").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("chat-menu-rename").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("rename-dialog-input").performTextReplacement("Outbox")
+
+        showHomeRows(coordinator, 12, CortexStepStatus.DONE)
+        composeRule.onNodeWithTag("sheet-running-cas-12").assertDoesNotExist()
+        composeRule.onNodeWithTag("home-running-sheet").assertExists()
+        composeRule.onNodeWithTag("rename-dialog-input").assertTextContains("Outbox")
+
+        composeRule.onNodeWithTag("rename-dialog-save").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("home-running-sheet").assertDoesNotExist()
+        val renamed = coordinator.conversationSyncStore.state.value.summaries.first { it.cascadeId == "cas-12" }
+        assertEquals("Outbox", coordinator.displayTitleForSummary(renamed))
+    }
+
+    @Test
     fun `a toast waits until the sheet over it is closed, and its Undo works`() {
         val coordinator = open(
             verify = EsddVerifySceneCase.AGENTS_HOME,

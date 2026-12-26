@@ -72,7 +72,8 @@ internal class ConversationRowMenuState {
         deleting = summary
     }
 
-    fun asksAbout(cascadeId: String): Boolean = renaming?.cascadeId == cascadeId || deleting?.cascadeId == cascadeId
+    val isAsking: Boolean
+        get() = renaming != null || deleting != null
 
     fun closeQuestion() {
         renaming = null
@@ -211,7 +212,7 @@ private fun RenameConversationDialog(currentTitle: String, onDismiss: () -> Unit
     var draft by remember { mutableStateOf(currentTitle) }
     val trimmed = draft.trim()
     PocketIonModalDialog(
-        title = tr("Rename conversation", "重命名会话"),
+        title = tr("Rename conversation", "重命名对话"),
         onDismiss = onDismiss,
         dialogTestTag = "dialog-home-rename-conversation",
         actions = {

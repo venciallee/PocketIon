@@ -1603,9 +1603,9 @@ public struct AntigravityRootContainerView: View {
         case .pickHome, .pickSearchNoMatches, .pickSearchNothing, .pickBranch, .pickBranchLoading, .pickBranchFailed,
              .pickBranchOffline, .pickProject, .pickModel, .pickModelLocked:
             PickSheetShowcaseScene(store: store, showcaseCase: showcaseCase)
-        case .activity, .activityOffline, .location, .locationOffline, .locationLong, .addContext, .permissions,
-             .displayOptions, .compat, .sideQuestion, .agentQuestion, .newQuestion, .feedback, .commandOutput,
-             .fileChanges:
+        case .activity, .activityOffline, .activityFailed, .swarmLoading, .folderMissing,
+             .location, .locationOffline, .locationLong, .addContext, .permissions, .displayOptions, .compat,
+             .sideQuestion, .agentQuestion, .newQuestion, .feedback, .commandOutput, .fileChanges:
             ConversationSheetShowcase(store: store, showcaseCase: showcaseCase)
         case .licences:
             OpenSourceLicensesView(store: store)

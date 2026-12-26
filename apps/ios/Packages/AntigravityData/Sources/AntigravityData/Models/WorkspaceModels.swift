@@ -2709,11 +2709,18 @@ public struct SyncedPermissionSettingsSnapshot: Codable, Sendable, Equatable {
 
 public struct PermissionPresetWriteResult: Codable, Sendable, Equatable {
     public var succeeded: Bool
+    /// What went wrong, a sentence for the screen.
     public var errorMessage: String?
+    /// It was never asked: the computer can't be reached.
+    public var isOffline: Bool
+    /// What the computer answered. For the log.
+    public var detail: String?
 
-    public init(succeeded: Bool, errorMessage: String? = nil) {
+    public init(succeeded: Bool, errorMessage: String? = nil, isOffline: Bool = false, detail: String? = nil) {
         self.succeeded = succeeded
         self.errorMessage = errorMessage
+        self.isOffline = isOffline
+        self.detail = detail
     }
 }
 

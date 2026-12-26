@@ -19,6 +19,9 @@
   "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/projects/ProjectRulesAndSkillsScreen.kt": 1,
   "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/review/DiffLoadStates.kt": 1
  },
+ "android-popup": {
+  "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/home/AgentsHomeScreen.kt": 1
+ },
  "android-radius": {
   "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/chat/AnswerQuestionBottomSheet.kt": 5,
   "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/chat/CascadeChatScreen.kt": 6,
@@ -41,7 +44,7 @@
   "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/chat/CascadeChatScreen.kt": 81,
   "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/chat/ChatStepCardComponents.kt": 120,
   "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/chat/ComposerOverlays.kt": 7,
-  "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/chat/DesktopVersionCompatibilityUi.kt": 2,
+  "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/chat/DesktopVersionCompatibilityUi.kt": 6,
   "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/chat/DeviceMediaPickerHelper.kt": 6,
   "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/chat/InChatAutomationCard.kt": 18,
   "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/chat/LongTextComponents.kt": 8,
@@ -67,7 +70,7 @@
   "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/chat/CascadeChatScreen.kt": 4,
   "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/chat/ChatStepCardComponents.kt": 32,
   "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/chat/ComposerOverlays.kt": 1,
-  "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/chat/DesktopVersionCompatibilityUi.kt": 1,
+  "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/chat/DesktopVersionCompatibilityUi.kt": 7,
   "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/chat/DeviceMediaPickerHelper.kt": 2,
   "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/chat/InChatAutomationCard.kt": 16,
   "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/chat/LongTextComponents.kt": 4,
@@ -84,10 +87,11 @@
  },
  "android-word": {
   "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/ApprovalCheckPresentation.kt": 5,
-  "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/chat/CascadeChatScreen.kt": 39,
+  "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/chat/CascadeChatScreen.kt": 43,
   "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/chat/ChatStepCardComponents.kt": 8,
   "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/chat/ComposerOverlays.kt": 5,
   "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/chat/ConversationActivitySheet.kt": 3,
+  "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/chat/DesktopVersionCompatibilityUi.kt": 8,
   "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/chat/ModelAndModeSheet.kt": 1,
   "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/chat/QueuedMessagesUi.kt": 2,
   "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/chat/VoiceDictationHelper.kt": 2,
@@ -104,6 +108,7 @@
  "ios-color": {
   "apps/ios/App/ViewControllers/Cascade/StructuredQuestionCardView.swift": 6,
   "apps/ios/App/ViewControllers/Pairing/RemotePairingViewController.swift": 1,
+  "apps/ios/App/Views/Cascade/DesktopVersionCompatibilityViews.swift": 3,
   "apps/ios/App/Views/Cascade/InChatAutomationCardView.swift": 8,
   "apps/ios/SharedUI/DesignSystem/AntigravityLiquidGlassChrome.swift": 1,
   "apps/ios/SharedUI/DesignSystem/AntigravityScrollToBottomButton.swift": 1
@@ -140,7 +145,7 @@
   "apps/ios/App/ViewControllers/Automations/AutomationDetailAndEditViews.swift": 1,
   "apps/ios/App/ViewControllers/Automations/AutomationsViewController.swift": 2,
   "apps/ios/App/ViewControllers/Cascade/CascadeChatViewController.swift": 6,
-  "apps/ios/App/ViewControllers/Cascade/ConversationActivitySheetView.swift": 4,
+  "apps/ios/App/ViewControllers/Cascade/ConversationActivitySheetView.swift": 2,
   "apps/ios/App/ViewControllers/Cascade/SideQuestionSheetView.swift": 1,
   "apps/ios/App/ViewControllers/Cascade/StructuredQuestionCardView.swift": 2,
   "apps/ios/App/ViewControllers/Home/AgentsHomeViewController.swift": 10,
@@ -188,6 +193,10 @@
   "apps/ios/App/Views/Composer/ChatComposerView.swift": 5,
   "apps/ios/SharedUI/DesignSystem/PocketIonLoadingIndicators.swift": 2
  },
+ "ios-sheet-height": {
+  "apps/ios/App/Navigation/AntigravityShellController.swift": 1,
+  "apps/ios/App/Views/Composer/ChatComposerView.swift": 1
+ },
  "ios-space": {
   "apps/ios/App/Navigation/AntigravityShellController.swift": 7,
   "apps/ios/App/ViewControllers/Cascade/CascadeChatViewController.swift": 72,
@@ -204,7 +213,7 @@
   "apps/ios/App/ViewControllers/Pairing/RemotePairingViewController.swift": 3,
   "apps/ios/App/ViewControllers/Projects/CreateProjectSheetView.swift": 1,
   "apps/ios/App/Views/Cascade/AntigravityMarkdownView.swift": 8,
-  "apps/ios/App/Views/Cascade/DesktopVersionCompatibilityViews.swift": 1,
+  "apps/ios/App/Views/Cascade/DesktopVersionCompatibilityViews.swift": 10,
   "apps/ios/App/Views/Cascade/FullScreenImagePreviewSheet.swift": 23,
   "apps/ios/App/Views/Cascade/InChatAutomationCardView.swift": 23,
   "apps/ios/App/Views/Cascade/LongTextViews.swift": 12,
@@ -237,6 +246,7 @@
   "apps/ios/App/ViewControllers/Inspector/SingleFileDiffSheetView.swift": 2,
   "apps/ios/App/ViewControllers/Inspector/TurnDiffReviewViewController.swift": 3,
   "apps/ios/App/Views/Cascade/AntigravityMarkdownView.swift": 1,
+  "apps/ios/App/Views/Cascade/DesktopVersionCompatibilityViews.swift": 5,
   "apps/ios/App/Views/Cascade/FullScreenImagePreviewSheet.swift": 7,
   "apps/ios/App/Views/Cascade/InChatAutomationCardView.swift": 19,
   "apps/ios/App/Views/Cascade/LongTextViews.swift": 2,
@@ -254,16 +264,16 @@
  "ios-word": {
   "apps/ios/App/Services/VoiceInputManager.swift": 1,
   "apps/ios/App/ViewControllers/Cascade/CascadeChatViewController.swift": 46,
-  "apps/ios/App/ViewControllers/Cascade/ConversationActivitySheetView.swift": 4,
-  "apps/ios/App/ViewControllers/Home/AgentsHomeViewController.swift": 19,
+  "apps/ios/App/ViewControllers/Home/AgentsHomeViewController.swift": 25,
   "apps/ios/App/ViewControllers/Home/ConversationContextPreviewMenu.swift": 2,
   "apps/ios/App/ViewControllers/Home/HomeBranchPickerSheet.swift": 1,
   "apps/ios/App/ViewControllers/Home/HomeConversationRowMenu.swift": 2,
   "apps/ios/App/ViewControllers/Home/HomeHostMenuContent.swift": 6,
   "apps/ios/App/ViewControllers/Home/MissingConversationListNotice.swift": 2,
   "apps/ios/App/ViewControllers/Pairing/AntigravityWelcomeView.swift": 10,
-  "apps/ios/App/ViewControllers/Pairing/RemotePairingViewController.swift": 23,
+  "apps/ios/App/ViewControllers/Pairing/RemotePairingViewController.swift": 24,
   "apps/ios/App/Views/Cascade/ApprovalCheckButton.swift": 5,
+  "apps/ios/App/Views/Cascade/DesktopVersionCompatibilityViews.swift": 8,
   "apps/ios/App/Views/Cascade/MarkdownBlockCards.swift": 2,
   "apps/ios/App/Views/Cascade/StepCellViews.swift": 12,
   "apps/ios/App/Views/Cascade/UserPromptCapsuleViews.swift": 2,

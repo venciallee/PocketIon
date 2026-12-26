@@ -1384,7 +1384,6 @@ private fun AntigravityAppShell(
                             coordinator = coordinator,
                             onDismiss = { returnToSidebarDrawer() },
                             onCreated = { returnToSidebarDrawer() },
-                            createScope = scope,
                         )
                     }
 

@@ -1,7 +1,10 @@
 import Foundation
+import os
 
 /// Embed & artifact resolution, Implementation Plan & Turn Diff review, Git VCS, customizations, preferences, and extension bridges.
 extension AntigravitySessionStore {
+    private static let permissionLogger = Logger(subsystem: "dev.antigravity.data", category: "Permissions")
+
     // MARK: - Embed & Artifact Resource Resolution (`<agent-embed>`, `file:///` Images & HTML Widgets)
 
     public func harvestEmbedResources(from steps: [CascadeStep]) {
@@ -801,19 +804,6 @@ extension AntigravitySessionStore {
         return nil
     }
 
-    /// The computer whose permissions were to be changed while it is offline, `nil` when it isn't certain which one.
-    private func offlinePermissionHostName(instanceUuidOverride: String?) -> String? {
-        if activeHost.channel == .cloudRelay {
-            if let wanted = instanceUuidOverride, !wanted.isEmpty {
-                return availableRelayInstances.first { $0.uuid == wanted }?.name
-                    ?? hosts.first { $0.instanceId == wanted }?.hostname
-            }
-            if case .localHost(_, let name) = selectedHostScope { return name }
-        }
-        guard activeHost.instanceId != "unpaired", !activeHost.instanceId.hasPrefix("cloud-") else { return nil }
-        return activeHost.hostname
-    }
-
     /// Applies a fetched `SyncedPermissionSettingsSnapshot` into store state and persists last-known local cache.
     public func applySyncedPermissionSnapshot(_ snapshot: SyncedPermissionSettingsSnapshot) {
         if snapshot.localSyncedFromHost, let rawLocal = snapshot.localPreset {
@@ -888,8 +878,42 @@ extension AntigravitySessionStore {
             isSyncingPermissions = false
         } catch {
             isSyncingPermissions = false
-            permissionSyncError = failureSentence(error, capability: .permissionPreset, computer: target.hostName)
+            permissionSyncError = PocketIonComputerFailureWords.couldnt(
+                appearancePreferences.language.t("load the permissions", "加载权限"),
+                error,
+                why: failureSentence(error, capability: .permissionPreset, computer: target.hostName),
+                language: appearancePreferences.language
+            )
+            Self.permissionLogger.error("Not loaded: \(ProtocolCompatibilityEngine.formatUserFacingRpcError(error))")
         }
+    }
+
+    /// Says that a choice wasn't saved. What the computer answered is for the log: nobody can do anything with "HTTP 500".
+    private func reportPermissionNotSaved(_ words: String?, answer: String?) -> String {
+        Self.permissionLogger.error("Not saved: \(answer ?? "no reason")")
+        let said = words ?? PocketIonWords.couldntSavePermissions(appearancePreferences.language)
+        permissionSyncError = said
+        return said
+    }
+
+    /// The same for an error. The reason is only told when it says what to do: sign in again, update Antigravity, or look
+    /// whether it worked. Kotlin has the same rule in `FailedWrite.withoutReason`.
+    private func reportPermissionNotSaved(
+        _ error: Error,
+        capability: HostCapability,
+        couldnt what: String,
+        computer: String?
+    ) async {
+        let why = failureSentence(error, capability: capability, computer: computer)
+        let words: String? = if ProtocolCompatibilityEngine.isMethodUnimplementedError(error) {
+            why
+        } else if SheetListFailure.from(error)?.kind == .signIn || PocketIonComputerFailureWords.isUnconfirmedWrite(error) {
+            PocketIonComputerFailureWords.couldnt(what, error, why: why, language: appearancePreferences.language)
+        } else {
+            nil
+        }
+        let said = reportPermissionNotSaved(words, answer: ProtocolCompatibilityEngine.formatUserFacingRpcError(error))
+        await handleLiveCapabilityWriteError(error, notice: said)
     }
 
     /// Updates global `This Computer` (`isRemote = false`) or `Remote` (`isRemote = true`) permission preset.
@@ -910,17 +934,10 @@ extension AntigravitySessionStore {
         }
         guard let target = resolveOnlineDesktopTargetForPermissions(instanceUuidOverride: instanceUuidOverride),
               (kmpEngine != nil || rpcClient != nil) else {
-            let language = appearancePreferences.language
-            let offlineMsg = PocketIonComputerWords.fill(
-                language.t(
-                    "{name} is offline. Connect it to sync permission settings.",
-                    "{name} 已离线，连接后才能同步权限设置。"
-                ),
-                offlinePermissionHostName(instanceUuidOverride: instanceUuidOverride),
-                language
-            )
-            permissionSyncError = offlineMsg
-            presentCompatibilityNotice(offlineMsg)
+            presentCompatibilityNotice(reportPermissionNotSaved(
+                PocketIonWords.permissionsNeedComputer(appearancePreferences.language),
+                answer: "offline"
+            ))
             return false
         }
 
@@ -955,15 +972,6 @@ extension AntigravitySessionStore {
                     instanceUuidOverride: target.instanceUuid
                 )
                 if !res.succeeded {
-                    let language = appearancePreferences.language
-                    let msg = res.errorMessage ?? PocketIonComputerWords.fill(
-                        PocketIonWords.couldnt(
-                            language.t("sync permission settings with {name}", "将权限设置同步到 {name}"),
-                            language
-                        ),
-                        target.hostName,
-                        language
-                    )
                     if isRemote {
                         remotePermissionPreset = previousRemote
                         isUpdatingRemotePermission = false
@@ -972,8 +980,7 @@ extension AntigravitySessionStore {
                         appearancePreferences = previousAppearance
                         isUpdatingLocalPermission = false
                     }
-                    permissionSyncError = msg
-                    presentCompatibilityNotice(msg)
+                    presentCompatibilityNotice(reportPermissionNotSaved(res.errorMessage, answer: res.detail))
                     return false
                 }
             } else if let client = rpcClient {
@@ -1019,11 +1026,10 @@ extension AntigravitySessionStore {
                 appearancePreferences = previousAppearance
                 isUpdatingLocalPermission = false
             }
-            permissionSyncError = failureSentence(error, capability: .permissionPreset, computer: target.hostName)
-            await handleLiveCapabilityWriteError(
+            await reportPermissionNotSaved(
                 error,
                 capability: .permissionPreset,
-                couldnt: appearancePreferences.language.t("sync permission settings", "同步权限设置"),
+                couldnt: appearancePreferences.language.t("save the permissions", "保存权限"),
                 computer: target.hostName
             )
             return false
@@ -1113,13 +1119,7 @@ extension AntigravitySessionStore {
                     if let summaryIdx {
                         summaries[summaryIdx].permissionPreset = previousSummaryPreset
                     }
-                    let language = appearancePreferences.language
-                    let msg = res.errorMessage ?? PocketIonWords.couldnt(
-                        language.t("update this conversation’s permissions", "更新当前对话的权限"),
-                        language
-                    )
-                    permissionSyncError = msg
-                    presentCompatibilityNotice(msg)
+                    presentCompatibilityNotice(reportPermissionNotSaved(res.errorMessage, answer: res.detail))
                     return false
                 }
             } else if let client = rpcClient {
@@ -1151,13 +1151,11 @@ extension AntigravitySessionStore {
             if let summaryIdx {
                 summaries[summaryIdx].permissionPreset = previousSummaryPreset
             }
-            let computer = summaryIdx.flatMap { summaries[$0].originHostName }
-            permissionSyncError = failureSentence(error, capability: .conversationAnnotations, computer: computer)
-            await handleLiveCapabilityWriteError(
+            await reportPermissionNotSaved(
                 error,
                 capability: .conversationAnnotations,
                 couldnt: appearancePreferences.language.t("update this conversation’s permissions", "更新当前对话的权限"),
-                computer: computer
+                computer: summaryIdx.flatMap { summaries[$0].originHostName }
             )
             return false
         }

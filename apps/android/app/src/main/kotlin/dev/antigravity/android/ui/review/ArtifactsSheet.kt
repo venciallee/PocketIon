@@ -160,7 +160,6 @@ fun ArtifactsSheet(
     val tab = selectedTab.takeIf { it in made.tabs } ?: ArtifactTab.ALL
 
     fun open(target: ArtifactsSheetDrilldown) {
-        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         if (target is ArtifactsSheetDrilldown.Artifact) coordinator.reviewStore.selectArtifact(target.artifact.artifactPath)
         drilldownTarget = target
     }
@@ -225,10 +224,7 @@ fun ArtifactsSheet(
                 made = made,
                 lang = lang,
                 onOpenFile = { open(ArtifactsSheetDrilldown.FileDiff(it)) },
-                onReviewAll = {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    openReview()
-                },
+                onReviewAll = openReview,
             )
         }
         if (tab.shows(ArtifactTab.MEDIA)) {

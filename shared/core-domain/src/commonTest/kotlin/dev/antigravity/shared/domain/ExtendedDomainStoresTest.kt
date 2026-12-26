@@ -1865,6 +1865,7 @@ class ExtendedDomainStoresTest {
         )
         var serverRemotePreset = 1 // DEFAULT
         var failNextWrite = false
+        var writeFailure = io.ktor.http.HttpStatusCode.InternalServerError
         val jetboxWriteBodies = mutableListOf<String>()
         val remoteWriteBodies = mutableListOf<String>()
         val annotationBodies = mutableListOf<String>()
@@ -1892,7 +1893,7 @@ class ExtendedDomainStoresTest {
                     if (failNextWrite) {
                         respond(
                             content = """{"code":"internal","message":"desktop config locked"}""",
-                            status = io.ktor.http.HttpStatusCode.InternalServerError,
+                            status = writeFailure,
                             headers = io.ktor.http.headersOf(io.ktor.http.HttpHeaders.ContentType, "application/json"),
                         )
                     } else {
@@ -2026,7 +2027,22 @@ class ExtendedDomainStoresTest {
         )
         assertFalse(failedLocal.succeeded)
         assertEquals(AgentPermissionPreset.TURBO, store.state.value.localPermissionPreset)
-        assertTrue(store.state.value.permissionSyncError.orEmpty().startsWith("Couldn’t sync permission settings · "))
+        assertEquals("Couldn’t save the permissions on the computer.", store.state.value.permissionSyncError)
+        assertEquals(store.state.value.permissionSyncError, failedLocal.errorMessage)
+        assertTrue(failedLocal.detail.orEmpty().contains("desktop config locked"), "The log has what the computer answered")
+
+        // 4b. A rejected sign-in is told, because that is what has to be put right
+        writeFailure = io.ktor.http.HttpStatusCode.Forbidden
+        val refused = store.updateGlobalPermissionPreset(
+            client = client,
+            preset = AgentPermissionPreset.REQUEST_REVIEW,
+            isRemote = false,
+            isHostOnline = true,
+            isLiveMode = true,
+        )
+        assertFalse(refused.succeeded)
+        assertTrue(refused.errorMessage.orEmpty().startsWith("Couldn’t save the permissions · "), refused.errorMessage)
+        writeFailure = io.ktor.http.HttpStatusCode.InternalServerError
 
         // 5. Offline PC rejects global Settings write without silently pretending it synced
         failNextWrite = false
@@ -2038,6 +2054,9 @@ class ExtendedDomainStoresTest {
             isLiveMode = true,
         )
         assertFalse(offlineRes.succeeded)
+        assertTrue(offlineRes.isOffline)
+        assertFalse(failedLocal.isOffline)
+        assertEquals("Your computer is offline. Connect it to change the permissions.", offlineRes.errorMessage)
         assertEquals(AgentPermissionPreset.TURBO, store.state.value.localPermissionPreset)
 
         // 6. Per-conversation draft override does NOT mutate global Settings

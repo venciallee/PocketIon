@@ -1967,7 +1967,7 @@ public struct RemotePairingViewController: View {
     }
 
     private var rateFallbackSheet: some View {
-        PocketIonModalSheet(.short, header: .title(lang.t("Rate PocketIon", "喜欢 PocketIon 吗？"))) {
+        PocketIonModalSheet(.short, header: .title(PocketIonWords.enjoying(lang))) {
             VStack(spacing: PocketIonSpacing.s14) {
                 AntigravityBrandAppIconView(size: 56, cornerRadius: 14)
                     .accessibilityHidden(true)

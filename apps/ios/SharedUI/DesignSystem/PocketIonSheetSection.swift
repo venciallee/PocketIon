@@ -118,6 +118,7 @@ public extension PocketIonSheetBoxes where Trailing == EmptyView {
 private struct PocketIonSheetSectionToggle: View {
     @Environment(\.appLanguage) private var lang
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.layoutDirection) private var layoutDirection
 
     let title: String
     @Binding var isOpen: Bool
@@ -131,9 +132,13 @@ private struct PocketIonSheetSectionToggle: View {
         max(0, (PocketIonMetrics.minTouchTargetPt - minHeight) / 2)
     }
 
+    /// Closed, the chevron points the way the text runs.
+    private var closedTurn: Double {
+        layoutDirection == .rightToLeft ? 90 : -90
+    }
+
     var body: some View {
         Button {
-            AntigravityHaptics.selection()
             withAnimation(
                 reduceMotion ? .easeOut(duration: PocketIonPopupSpec.contentFade) : AntigravityMotion.disclosure()
             ) {
@@ -144,7 +149,7 @@ private struct PocketIonSheetSectionToggle: View {
                 Image(systemName: "chevron.down")
                     .font(.system(size: Self.chevron, weight: .semibold))
                     .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .rotationEffect(.degrees(isOpen ? 0 : -90))
+                    .rotationEffect(.degrees(isOpen ? 0 : closedTurn))
                     .transaction { if reduceMotion { $0.animation = nil } }
             }
             .frame(minHeight: minHeight)
@@ -240,7 +245,7 @@ public struct PocketIonSheetSkeleton: View {
     }
 
     private enum Bar {
-        static let tabs: CGFloat = 36
+        static let tabs = PocketIonSpec.Sheet.tabs
         static let titleHeight: CGFloat = 11
         static let titleCorner: CGFloat = 5
         /// Shares of the row's text, so that the bars look like text on every width.
@@ -307,6 +312,7 @@ struct PocketIonSheetMessage: View {
                 title: message.title,
                 message: message.text,
                 actionTitle: message.retry == nil ? message.action?.title : PocketIonWords.retry(lang),
+                isWorking: message.isRetrying,
                 actionIdentifier: message.retry == nil ? identifiers.emptyAction : identifiers.retry,
                 onAction: message.retry.map { action in { retry(action) } } ?? message.action?.run
             )

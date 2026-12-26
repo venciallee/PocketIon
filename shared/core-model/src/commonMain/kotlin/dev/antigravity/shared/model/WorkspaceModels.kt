@@ -1957,7 +1957,12 @@ public data class SyncedPermissionSettingsSnapshot(
 @Serializable
 public data class PermissionPresetWriteResult(
     public val succeeded: Boolean,
+    /** What went wrong, a sentence for the screen. */
     public val errorMessage: String? = null,
+    /** It was never asked: the computer can't be reached. */
+    public val isOffline: Boolean = false,
+    /** What the computer answered. For the log. */
+    public val detail: String? = null,
 )
 
 public object AgentPermissionPresetSerializer : ResilientEnumSerializer<AgentPermissionPreset>(

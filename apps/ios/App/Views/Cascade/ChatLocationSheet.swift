@@ -110,7 +110,6 @@ struct ChatLocationSheet: View {
 
     private var reconnectRow: some View {
         Button {
-            AntigravityHaptics.selection()
             onReconnect()
         } label: {
             row(.symbol("arrow.clockwise"), lines: 1) { title(PocketIonWords.reconnect(lang)) }
@@ -172,7 +171,6 @@ struct ChatLocationSheet: View {
         #if canImport(UIKit)
         UIPasteboard.general.string = what == .path ? path : branch
         #endif
-        AntigravityHaptics.selection()
         AccessibilityNotification.Announcement(words).post()
         copied = what
         copies += 1

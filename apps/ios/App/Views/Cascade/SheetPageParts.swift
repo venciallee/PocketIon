@@ -72,7 +72,6 @@ struct PocketIonSheetCodeBlock: View {
             #if canImport(UIKit)
             UIPasteboard.general.string = text
             #endif
-            AntigravityHaptics.selection()
             isCopied = true
             copies += 1
         } label: {

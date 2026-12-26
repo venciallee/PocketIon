@@ -90,12 +90,13 @@ public enum PocketIonSheetState {
     case content
     /// What will be here, in one line. A search that found nothing offers to clear it.
     case empty(title: String, message: String, action: PocketIonSheetAction? = nil)
-    /// What failed, why, and one button.
-    case failed(title: String, message: String, retry: () -> Void)
+    /// What failed, why, and one button. `isRetrying` is for a sheet without grey rows.
+    case failed(title: String, message: String, isRetrying: Bool = false, retry: () -> Void)
 
     struct Message {
         let title: String
         let text: String
+        var isRetrying = false
         var retry: (() -> Void)?
         var action: PocketIonSheetAction?
     }
@@ -109,7 +110,8 @@ public enum PocketIonSheetState {
         switch self {
         case .loading, .content: nil
         case .empty(let title, let message, let action): Message(title: title, text: message, action: action)
-        case .failed(let title, let message, let retry): Message(title: title, text: message, retry: retry)
+        case .failed(let title, let message, let isRetrying, let retry):
+            Message(title: title, text: message, isRetrying: isRetrying, retry: retry)
         }
     }
 }

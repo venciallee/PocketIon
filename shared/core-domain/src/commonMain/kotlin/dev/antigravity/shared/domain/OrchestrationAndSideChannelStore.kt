@@ -1061,7 +1061,8 @@ public class OrchestrationAndSideChannelStore(
                 swarmBoard = staleBoard ?: if (prev.swarmBoardCascadeId == cleanId) prev.swarmBoard else null,
                 swarmBoardCascadeId = cleanId,
                 isLoadingSwarmBoard = !hadCachedBoard || forceRefresh,
-                swarmBoardFailure = null,
+                // Until this one has ended: what failed stays on the screen with a ring, not without a word.
+                swarmBoardFailure = prev.swarmBoardFailure.takeIf { prev.swarmBoardCascadeId == cleanId },
                 swarmBoardUpdatedAtEpochMs = staleUpdatedAt ?: if (prev.swarmBoardCascadeId == cleanId) prev.swarmBoardUpdatedAtEpochMs else null,
             )
         }

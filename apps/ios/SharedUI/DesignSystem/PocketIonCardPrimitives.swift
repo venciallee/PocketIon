@@ -198,6 +198,7 @@ public struct PocketIonListRow<Trailing: View>: View {
     private var timedSubtitle: TimedText?
     private var stateColor: Color?
     private var isTrailingWide = false
+    private var isWorking = false
     private let trailing: Trailing
 
     @Environment(\.pocketIonLargestText) private var largestText
@@ -432,6 +433,7 @@ public struct PocketIonListRow<Trailing: View>: View {
             Image(systemName: "checkmark")
                 .font(.system(size: PocketIonMetrics.IconSize.row, weight: .semibold))
                 .foregroundStyle(AntigravityTheme.inkReading)
+                .pocketIonRingInPlace(isLoading: isWorking)
                 .accessibilityHidden(true)
         }
 
@@ -492,6 +494,13 @@ public extension PocketIonListRow {
     func trailingBelowLargeText(_ isWide: Bool) -> Self {
         var row = self
         row.isTrailingWide = isWide
+        return row
+    }
+
+    /// The choice is on its way: the ring takes the place of the check.
+    func working(_ isWorking: Bool) -> Self {
+        var row = self
+        row.isWorking = isWorking
         return row
     }
 
@@ -1153,6 +1162,8 @@ public struct PocketIonStateCard: View {
     public var actionTitle: String?
     public var actionSystemImage: String?
     public var actionRole: PocketIonButtonRole
+    /// It is tried again: the card stays, a ring takes the place of the button's words. Only `.plain` draws it.
+    public var isWorking: Bool
     public var actionIdentifier: String?
     public var onAction: (() -> Void)?
 
@@ -1165,6 +1176,7 @@ public struct PocketIonStateCard: View {
         actionTitle: String? = nil,
         actionSystemImage: String? = nil,
         actionRole: PocketIonButtonRole = .prominent,
+        isWorking: Bool = false,
         actionIdentifier: String? = nil,
         onAction: (() -> Void)? = nil
     ) {
@@ -1176,6 +1188,7 @@ public struct PocketIonStateCard: View {
         self.actionTitle = actionTitle
         self.actionSystemImage = actionSystemImage
         self.actionRole = actionRole
+        self.isWorking = isWorking
         self.actionIdentifier = actionIdentifier
         self.onAction = onAction
     }
@@ -1203,7 +1216,13 @@ public struct PocketIonStateCard: View {
             .multilineTextAlignment(.center)
 
             if let actionTitle, let onAction {
-                PocketIonSheetInkButton(title: actionTitle, size: .bar, identifier: actionIdentifier, action: onAction)
+                PocketIonSheetInkButton(
+                    title: actionTitle,
+                    size: .bar,
+                    isLoading: isWorking,
+                    identifier: actionIdentifier,
+                    action: onAction
+                )
             }
         }
         .frame(maxWidth: .infinity)

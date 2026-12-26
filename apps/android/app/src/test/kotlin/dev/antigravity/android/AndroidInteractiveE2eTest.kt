@@ -3397,7 +3397,9 @@ class AndroidInteractiveE2eTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("permissions-preset-popover").assertIsDisplayed()
         composeRule.onNodeWithText("Cloud permissions", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("Default for new Cloud conversations.", substring = true, useUnmergedTree = true).assertIsDisplayed()
+        // The cloud starts with Turbo here, so what that means stands where the note is otherwise.
+        composeRule.onNodeWithText("Turbo skips command confirmations for new Cloud conversations.", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Default for new Cloud conversations.", substring = true, useUnmergedTree = true).assertDoesNotExist()
         assertEquals(0, composeRule.onAllNodesWithTag("preset-option-auto").fetchSemanticsNodes().size)
         composeRule.onNodeWithTag("preset-option-request_review").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000L) {
@@ -3413,6 +3415,12 @@ class AndroidInteractiveE2eTest {
             AgentPermissionPreset.AUTO,
             coordinator.settingsStore.state.value.effectivePermissionPresetFor(cascadeId = null, isRemote = false),
         )
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("btn-add-context").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("ctx-menu-permission").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Default for new Cloud conversations.", substring = true, useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test
@@ -3520,7 +3528,7 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithText("Compatible", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("row-settings-versions").performClick()
         composeRule.onNodeWithTag("sheet-desktop-version-compat").assertIsDisplayed()
-        composeRule.onNodeWithText("Versions are compatible", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("No update needed", substring = true, useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test
@@ -5924,6 +5932,10 @@ class AndroidInteractiveE2eTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("chat-env-badge", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("chat-host-info-popover").assertIsDisplayed()
+        // What is said about a computer waits a moment, so that a short loss isn't shown. The sheet follows it.
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithTag("btn-host-popover-reconnect").fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.onNodeWithTag("btn-host-popover-reconnect").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         assertEquals(1, reconnectClicks)

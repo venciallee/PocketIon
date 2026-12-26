@@ -155,13 +155,22 @@ final class SheetListStateTests: XCTestCase {
     func testAFailureThatIsOnlyWords() {
         XCTAssertNil(SheetListFailure.from(message: nil))
         XCTAssertNil(SheetListFailure.from(message: "  \n"))
-        for words in ["Unauthorized", "HTTP 401", "http error 403: forbidden"] {
+        for words in ["Unauthorized", "Unauthorized (401/403).", "HTTP 401", "http error 403: forbidden", "HTTP 403: /srv/connection-pool"] {
             XCTAssertEqual(SheetListFailure.from(message: words)?.kind, .signIn, words)
         }
-        for words in ["The request timed out.", "Host is offline", "The network connection was lost.", "HTTP 503"] {
+        for words in ["The request timed out.", "Host is offline", "The network connection was lost.", "HTTP 503", "HTTP -1: reset"] {
             XCTAssertEqual(SheetListFailure.from(message: words)?.kind, .noAnswer, words)
         }
         XCTAssertEqual(SheetListFailure.from(message: "HTTP 500: internal")?.kind, .other)
+        // The name of a folder says nothing about the reason.
+        for words in [
+            "HTTP 500: open /Users/dev/app-403: permission denied",
+            "HTTP 500: /srv/connection-pool is offline",
+            "Couldn’t read /Users/dev/app-403",
+            "Couldn’t read /srv/connection-pool",
+        ] {
+            XCTAssertEqual(SheetListFailure.from(message: words)?.kind, .other, words)
+        }
         let google = SheetListFailure.from(message: "Session expired", needsGoogleSignIn: true)
         XCTAssertEqual(google?.kind, .signIn)
         XCTAssertEqual(google?.message(computer: "MacBook Pro", language: .english), googleSignIn.message(computer: "MacBook Pro", language: .english))

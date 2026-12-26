@@ -4,7 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import dev.antigravity.android.core.ui.components.PocketIonModalSheet
@@ -15,7 +14,6 @@ import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.ui.links.rememberLinkOpener
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.UeWords
-import kotlinx.coroutines.CoroutineScope
 
 /**
  * New project (`v2-and-create-project`).
@@ -29,8 +27,6 @@ fun CreateProjectScreen(
     onDismiss: () -> Unit,
     onCreated: () -> Unit = onDismiss,
     modifier: Modifier = Modifier,
-    /** Outlives the sheet, or what the computer is asked to create is given up when the sheet closes. */
-    createScope: CoroutineScope = rememberCoroutineScope(),
 ) {
     val language = LocalAppLanguage.current
     val form = rememberNewProjectForm(coordinator)
@@ -47,7 +43,7 @@ fun CreateProjectScreen(
             lastRow = links.lastRow(language),
             page = if (form.isPickingFolder) ({ NewProjectFolderPage(coordinator, form) }) else null,
             pinned = {
-                CreateProjectButton(form, onClick = { if (form.create(coordinator, createScope)) onCreated() })
+                CreateProjectButton(form, onClick = { if (form.create(coordinator)) onCreated() })
             },
         ) {
             newProjectFields(form, repos, links, language)

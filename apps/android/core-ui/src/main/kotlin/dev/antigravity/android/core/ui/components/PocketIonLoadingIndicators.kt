@@ -535,8 +535,6 @@ fun PocketIonStreamingCaret(
  * - Solid elevated card (`radii.card` corners, `1dp` hairline rim)
  * - Centered `40×40dp r12` tinted [PocketIonLeadingIconBox], if there is an [icon]
  * - Centered semibold title + secondary description + optional monochrome primary CTA pill.
- *
- * [isPlain] is how a sheet shows it (`v2-ds-sheets`): the same words and button, straight on the sheet, without card and icon.
  */
 @Composable
 fun PocketIonStateCard(
@@ -548,18 +546,12 @@ fun PocketIonStateCard(
     actionText: String? = null,
     actionIcon: ImageVector? = null,
     onActionClick: (() -> Unit)? = null,
-    isPlain: Boolean = false,
     actionTestTag: String? = null,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val spacing = style.spacing
     val actionModifier = if (actionTestTag != null) Modifier.testTag(actionTestTag) else Modifier
-
-    if (isPlain) {
-        PlainStateMessage(title, modifier, subtitle, actionText, actionModifier, onActionClick)
-        return
-    }
 
     Surface(
         modifier = modifier.fillMaxWidth(),

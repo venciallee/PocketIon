@@ -3,6 +3,7 @@ package dev.antigravity.shared.domain
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
+import dev.antigravity.shared.protocol.AntigravityRpcError
 import dev.antigravity.shared.protocol.ComputerFailureWords
 import dev.antigravity.shared.protocol.HostCapability
 import dev.antigravity.shared.protocol.ProtocolCompatibilityEngine
@@ -17,6 +18,11 @@ internal class FailedWrite(
     val computer: String?,
     val language: AppLanguage,
     val instanceUuid: String? = null,
+    /**
+     * Said in place of the reason, unless the reason tells what to do: sign in again, update Antigravity, or look whether
+     * it worked. Anything else a computer answers helps nobody.
+     */
+    val withoutReason: String? = null,
 )
 
 /**
@@ -29,6 +35,8 @@ internal class FailedWrite(
  *   `profile.userFacingUnsupportedMessage(capability)` when the host does not implement the RPC.
  *   Never silently swallows live write errors.
  * - With [failed], that message is a sentence for the screen (see [failureSentence]). Without it, it is the raw error.
+ * - A cancelled write is rolled back too: nobody knows whether it arrived, so nothing may say that it did.
+ * - [onError] gets what was thrown, for the log.
  */
 internal suspend fun <T> performLiveCapabilityWrite(
     client: AntigravityKmpRpcClient?,
@@ -36,15 +44,18 @@ internal suspend fun <T> performLiveCapabilityWrite(
     onUnsupported: (String) -> Unit,
     rollback: () -> Unit,
     failed: FailedWrite? = null,
+    onError: (Throwable) -> Unit = {},
     block: suspend (AntigravityKmpRpcClient) -> T,
 ): T? {
     if (client == null) return null
     return try {
         block(client)
     } catch (c: CancellationException) {
+        rollback()
         throw c
     } catch (e: Throwable) {
         rollback()
+        onError(e)
         val message = when {
             failed != null -> client.failureSentence(e, capability, failed)
             ProtocolCompatibilityEngine.isMethodUnimplementedError(e) ->
@@ -84,7 +95,7 @@ internal suspend fun AntigravityKmpRpcClient.failureSentence(
 ): String = if (ProtocolCompatibilityEngine.isMethodUnimplementedError(error)) {
     capabilityProfile(failed.instanceUuid).userFacingUnsupportedMessage(capability, failed.language, failed.computer)
 } else {
-    ComputerFailureWords.couldnt(
+    failed.withoutReason?.takeUnless { error.tellsWhatToDo } ?: ComputerFailureWords.couldnt(
         what = failed.couldnt,
         error = error,
         computer = failed.computer,
@@ -92,3 +103,7 @@ internal suspend fun AntigravityKmpRpcClient.failureSentence(
         isCloudRelay = channel == RemoteConnectionChannel.CLOUD_RELAY,
     )
 }
+
+private val Throwable.tellsWhatToDo: Boolean
+    get() = this is AntigravityRpcError.Unauthorized ||
+        (this is AntigravityRpcError.HttpError && (statusCode == 401 || statusCode == 403 || isUnconfirmedWrite))

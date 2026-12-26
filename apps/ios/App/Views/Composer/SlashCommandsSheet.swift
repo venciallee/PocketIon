@@ -68,7 +68,6 @@ struct SlashCommandsSheet: View {
 
     private func row(_ item: Item, icon: String, slot: PocketIonAccentSlot, identifier: String) -> some View {
         Button {
-            AntigravityHaptics.selection()
             pick(item)
         } label: {
             PocketIonListRow(

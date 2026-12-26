@@ -60,6 +60,7 @@ import dev.antigravity.shared.model.SheetRowLine
 import dev.antigravity.shared.model.SwarmBoardPayload
 import dev.antigravity.shared.model.SwarmBoardPost
 import dev.antigravity.shared.model.SwarmMemberItem
+import dev.antigravity.shared.model.UeWords
 
 /** What the swarm belongs to, beside the board itself. */
 internal data class SwarmSurroundings(
@@ -144,7 +145,7 @@ private fun SwarmContext(text: String) {
 /** How an agent stands. */
 private fun swarmStatusWord(status: CortexStepStatus, language: AppLanguage): String = when (status) {
     CortexStepStatus.DONE -> language.t("Done", "已完成")
-    CortexStepStatus.WAITING, CortexStepStatus.BLOCKED -> language.t("Needs you", "需要确认")
+    CortexStepStatus.WAITING, CortexStepStatus.BLOCKED -> UeWords.needsYou(language)
     CortexStepStatus.ERROR -> language.t("Failed", "失败")
     CortexStepStatus.CANCELLED -> language.t("Stopped", "已停止")
     else -> language.t("Running", "运行中")
