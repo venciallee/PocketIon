@@ -266,6 +266,10 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
     case sidebarPinned = "UE01E_SIDEBAR_PINNED"
     case sidebarOffline = "UE01F_SIDEBAR_OFFLINE"
     case sidebarFolded = "UE01G_SIDEBAR_FOLDED"
+    case newAutomation = "UE06_NEW_AUTOMATION"
+    case newAutomationOffline = "UE06_NEW_AUTOMATION_OFFLINE"
+    case newAutomationNoInternet = "UE06_NEW_AUTOMATION_NO_INTERNET"
+    case newConversation = "UE06_NEW_CONVERSATION"
     case conversationOverview = "UE07C_CONVERSATION_OVERVIEW"
     case artifactsLoading = "UE07C_ARTIFACTS_LOADING"
     case artifactsEmpty = "UE07C_ARTIFACTS_EMPTY"
@@ -341,6 +345,14 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
             return .sidebarOffline
         case "ue01g", "sidebar-folded":
             return .sidebarFolded
+        case "ue06-new-automation", "new-automation":
+            return .newAutomation
+        case "ue06-new-automation-offline", "new-automation-offline":
+            return .newAutomationOffline
+        case "ue06-new-automation-no-internet", "new-automation-no-internet":
+            return .newAutomationNoInternet
+        case "ue06-new-conversation", "new-conversation":
+            return .newConversation
         case "ue07c", "conversation-overview", "overview":
             return .conversationOverview
         case "ue07c-loading", "artifacts-loading":
@@ -399,9 +411,33 @@ extension ShowcaseSceneCase {
     /// What a scene needs of the store besides its data.
     @MainActor
     func prepare(_ store: AntigravitySessionStore) {
-        guard self == .welcomeConnecting else { return }
-        store.isConnectingToBackend = true
-        // The long way of saying it, which must not be on screen.
-        store.connectionStatusText = "Pairing with MacBook Pro via Google Cloud Relay…"
+        switch self {
+        case .welcomeConnecting:
+            store.isConnectingToBackend = true
+            // The long way of saying it, which must not be on screen.
+            store.connectionStatusText = "Pairing with MacBook Pro via Google Cloud Relay…"
+        case .newAutomation, .newAutomationOffline, .newAutomationNoInternet:
+            store.hasPairedBackend = true
+            store.openAutomationPromptDraft()
+            store.isDeviceNetworkReachable = self != .newAutomationNoInternet
+            if self == .newAutomationOffline {
+                store.hosts = store.hosts.map { host in
+                    var host = host
+                    host.isOnline = host.hostname != "MacBook Pro"
+                    return host
+                }
+            }
+        case .newConversation:
+            store.hasPairedBackend = true
+            store.openAutomationPromptDraft()
+            store.pendingDraftConversation = PendingDraftConversation(
+                originInstanceUuid: store.pendingDraftConversation?.originInstanceUuid,
+                originHostName: store.pendingDraftConversation?.originHostName
+            )
+            store.composerWorkflowCommand = nil
+            store.composerDraftText = ""
+        default:
+            break
+        }
     }
 }

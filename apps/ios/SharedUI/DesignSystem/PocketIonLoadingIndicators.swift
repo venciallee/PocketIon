@@ -137,6 +137,46 @@ public struct UsualRingUnderStillMark: View {
     }
 }
 
+/// The ring takes the place of a button's words, and the button keeps its size. Nothing changes for the first 300 ms,
+/// and a ring that shows stays for 500 ms.
+struct PocketIonRingInPlace: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let isLoading: Bool
+    @State private var shownAt: Date?
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(shownAt == nil ? 1 : 0)
+            .overlay {
+                if shownAt != nil {
+                    PocketIonRingSpinner(tint: AntigravityTheme.inkReading)
+                        .accessibilityHidden(true)
+                }
+            }
+            .task(id: isLoading) { await follow() }
+    }
+
+    private func follow() async {
+        if isLoading, shownAt == nil {
+            try? await Task.sleep(for: .seconds(PocketIonMotionSpec.loadingShowDelaySeconds))
+            guard !Task.isCancelled else { return }
+            withAnimation(AntigravityMotion.loadingFadeIn(reduceMotion: reduceMotion)) { shownAt = Date() }
+        } else if !isLoading, let shownAt {
+            let left = PocketIonMotionSpec.loadingMinVisibleSeconds - Date().timeIntervalSince(shownAt)
+            if left > 0 { try? await Task.sleep(for: .seconds(left)) }
+            guard !Task.isCancelled else { return }
+            withAnimation(AntigravityMotion.loadingFadeIn(reduceMotion: reduceMotion)) { self.shownAt = nil }
+        }
+    }
+}
+
+extension View {
+    func pocketIonRingInPlace(isLoading: Bool) -> some View {
+        modifier(PocketIonRingInPlace(isLoading: isLoading))
+    }
+}
+
 /// Reusable crisp checkmark stroke shape for `PocketIonRingSpinner` completion and Model Switch (Board 154 & 160).
 public struct PocketIonCheckmarkShape: Shape {
     public init() {}

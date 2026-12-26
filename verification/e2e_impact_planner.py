@@ -91,6 +91,11 @@ ALL_XCUITESTS: list[str] = [
     "testComposerRowNeverMovesInAConversation",
     "testFailedMessageSaysSoUnderItAndNotInTheComposer",
     "testComposerRowKeepsItsPlaceWithAFileAndAtTheLargestText",
+    # NewConversationPageUITests.swift, an extension of the same class
+    "testNewAutomationStandsInTheMiddleWithoutACard",
+    "testNewAutomationFitsAtTheLargestTextWithTheKeyboardUp",
+    "testNewAutomationKeepsTheTextWhileTheComputerIsOffline",
+    "testNewConversationAsksWhatToBuildAndGoesWithTheFirstMessage",
     # AntigravityDesignSizeUITests.swift, another one
     "testSettingsRowsAndSectionsFollowTheData",
     "testSettingsSubpagesKeepTheGapBetweenSections",
@@ -818,6 +823,18 @@ def classify_file(path: str) -> dict[str, Any]:
         res["esdd_screens"] = ["UE10_STRUCTURED_QUESTION"]
         return res
 
+    if norm == "apps/ios/App/Views/Cascade/NewConversationPage.swift":
+        res = _empty_impact("ui-new-conversation", "The middle of a page that wasn't sent yet changed")
+        res["gate3_ios_build"] = True
+        res["xcuitests"] = [
+            "testAutomationsCreateWithPromptDraftFlow",
+            "testNewAutomationStandsInTheMiddleWithoutACard",
+            "testNewAutomationFitsAtTheLargestTextWithTheKeyboardUp",
+            "testNewAutomationKeepsTheTextWhileTheComputerIsOffline",
+            "testNewConversationAsksWhatToBuildAndGoesWithTheFirstMessage",
+        ]
+        return res
+
     if (
         norm.startswith("apps/ios/App/ViewControllers/Cascade/")
         or norm.startswith("apps/ios/App/Views/Cascade/")
@@ -832,6 +849,7 @@ def classify_file(path: str) -> dict[str, Any]:
             "testComposeFABStartCascadeAndStreamedReply",
             "testComposerSlashAndMentionEndToEndOnHomeAndChat",
             "testSingleTapBlankAreaDismissesKeyboardOnHomeAndChat",
+            "testNewAutomationStandsInTheMiddleWithoutACard",
             "testDemoChatOpensWithApprovalButtonsUncovered",
             "testApprovalSettlesByItselfAfterShortHostDrop",
             "testLongRunningTurnKeepsStatusAtTheTopAndToDoUnderTheSteps",
@@ -1126,6 +1144,7 @@ UITEST_SUITE_FILES = (
     "tests/ios-ui/AntigravityInteractiveUITests.swift",
     "tests/ios-ui/AntigravityMediaEmbedUITests.swift",
     "tests/ios-ui/ComposerRowUITests.swift",
+    "tests/ios-ui/NewConversationPageUITests.swift",
     "tests/ios-ui/AntigravityDesignSizeUITests.swift",
     "tests/ios-ui/AntigravityBrandUITests.swift",
     "tests/ios-ui/PocketIonSheetUITests.swift",

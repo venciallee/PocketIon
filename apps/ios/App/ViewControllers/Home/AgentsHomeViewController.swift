@@ -1855,33 +1855,9 @@ private struct HomeComposerProjectSelectorBarView: View {
                 )
                 .equatable()
             } label: {
-                HStack(spacing: PocketIonSpacing.s6) {
-                    Image(
-                        systemName: selectedProject == nil
-                            ? "folder.badge.minus"
-                            : (isCloud ? "cloud" : "folder")
-                    )
-                    .font(.system(size: PocketIonMetrics.IconSize.inline - 2, weight: .semibold))
-                    .foregroundStyle(
-                        (selectedProject != nil && isCloud)
-                            ? PocketIonAccentSlot.ionBlue.textColor
-                            : AntigravityTheme.inkSecondary
-                    )
-                    .fixedSize()
-                    Text(resolvedSelectedProjectTitle)
-                        .pocketIonFont(.footnoteSemibold, maxPointSize: 15)
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                        .fixedSize()
+                ComposerTargetPill(title: resolvedSelectedProjectTitle) {
+                    ComposerProjectMark(hasProject: selectedProject != nil, isCloud: isCloud)
                 }
-                .padding(.horizontal, PocketIonSpacing.s10)
-                .frame(height: PocketIonMetrics.FilterPill.height)
-                .antigravityFlatLiquidGlass(in: Capsule(), isInteractive: true)
-                .contentShape(Capsule())
             }
             .accessibilityValue(isCloud ? "cloud" : "local")
             .accessibilityIdentifier("home-project-selector")
@@ -1892,23 +1868,10 @@ private struct HomeComposerProjectSelectorBarView: View {
                     AntigravityHaptics.selection()
                     onOpenBranchPicker()
                 } label: {
-                    HStack(spacing: PocketIonSpacing.s6) {
+                    ComposerTargetPill(title: chipTitle) {
                         PocketIonGlyphView(.branch, side: 15)
                             .foregroundStyle(AntigravityTheme.inkSecondary)
-                        Text(chipTitle)
-                            .pocketIonFont(.footnoteSemibold, maxPointSize: 15)
-                            .foregroundStyle(AntigravityTheme.inkReading)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .fixedSize()
                     }
-                    .padding(.horizontal, PocketIonSpacing.s10)
-                    .frame(height: PocketIonMetrics.FilterPill.height)
-                    .antigravityFlatLiquidGlass(in: Capsule(), isInteractive: true)
-                    .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("home-branch-selector")
@@ -1923,7 +1886,7 @@ private struct HomeComposerProjectSelectorBarView: View {
 
 /// Lays out 1 or 2 horizontal selector capsules (workspace + branch) using
 /// `BalancedPillWidthAllocation` so a long branch name never collapses the workspace pill.
-private struct HomeSelectorPillRowLayout: Layout {
+struct HomeSelectorPillRowLayout: Layout {
     var spacing: CGFloat = PocketIonSpacing.s8
 
     func sizeThatFits(

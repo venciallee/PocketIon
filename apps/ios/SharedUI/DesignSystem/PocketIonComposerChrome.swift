@@ -239,7 +239,7 @@ public struct PocketIonComposerActionButton: View {
         }
         .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.90, pressedOpacity: 0.82))
         .disabled(isDisabled)
-        .opacity(isDisabled ? 0.42 : 1.0)
+        .opacity(isDisabled ? PocketIonSpec.Motion.Composer.blocked : 1)
         .animation(AntigravityMotion.composerActionMorph(reduceMotion: reduceMotion), value: mode)
         .accessibilityLabel(resolvedAccessibilityLabel)
         .accessibilityIdentifier(accessibilityIdentifier)

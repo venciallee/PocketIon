@@ -32,6 +32,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -230,12 +231,10 @@ fun PocketIonComposerActionButton(
             PocketIonComposerActionMode.MIC -> BareGlyph(LineGlyphs.Mic)
 
             PocketIonComposerActionMode.SEND -> ActionCircle(
-                color = if (enabled) colors.monochromeCtaBackground else colors.tonalButtonBackground,
+                color = colors.monochromeCtaBackground,
+                modifier = if (enabled) Modifier else Modifier.alpha(UeSpec.Motion.Composer.BLOCKED),
             ) {
-                CircleGlyph(
-                    glyph = Icons.Rounded.ArrowUpward,
-                    tint = if (enabled) colors.monochromeCtaForeground else colors.inkMuted,
-                )
+                CircleGlyph(Icons.Rounded.ArrowUpward, colors.monochromeCtaForeground)
             }
 
             PocketIonComposerActionMode.CONFIRM_EDIT -> ActionCircle(colors.monochromeCtaBackground) {
@@ -320,9 +319,9 @@ private fun CircleGlyph(glyph: ImageVector, tint: Color) {
 }
 
 @Composable
-private fun ActionCircle(color: Color, glyph: @Composable BoxScope.() -> Unit) {
+private fun ActionCircle(color: Color, modifier: Modifier = Modifier, glyph: @Composable BoxScope.() -> Unit) {
     Box(
-        modifier = Modifier
+        modifier = modifier
             .size(LocalPocketIonStyle.current.metrics.composerCircle)
             .clip(CircleShape)
             .background(color),
