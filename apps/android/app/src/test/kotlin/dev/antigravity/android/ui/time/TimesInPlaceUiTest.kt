@@ -12,6 +12,7 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onChildren
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
@@ -145,6 +146,18 @@ class TimesInPlaceUiTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("6m", substring = true).assertDoesNotExist()
         composeRule.onNodeWithText("0s", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun aCommandNobodyNamedIsNamedInTheLanguageOfTheApp() {
+        val command = CommandOutputFullScreenPreview(
+            sentence = "", commandLine = "", output = "ok", exitCode = 0, durationMs = null, hostLabel = null, isRunning = false,
+        )
+        show(AppLanguage.ZH_HANS) {
+            ApprovalCommandDetailBottomSheet(ApprovalCommandDetailPreview.fromCommandOutput(command), onDismiss = {})
+        }
+        composeRule.onNodeWithText("Command").assertDoesNotExist()
+        composeRule.onAllNodesWithText("命令").onFirst().assertIsDisplayed()
     }
 
     @Test

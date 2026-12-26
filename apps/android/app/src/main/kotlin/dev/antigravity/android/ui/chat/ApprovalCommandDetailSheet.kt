@@ -200,8 +200,7 @@ internal data class ApprovalCommandDetailPreview(
     companion object {
         fun fromCommandOutput(preview: CommandOutputFullScreenPreview): ApprovalCommandDetailPreview = ApprovalCommandDetailPreview(
             title = preview.sentence.trim().takeIf { it.isNotEmpty() }
-                ?: preview.commandLine.lineSequence().firstOrNull { it.isNotBlank() }?.trim()
-                ?: "Command",
+                ?: preview.commandLine.lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty(),
             detail = preview.commandLine,
             output = preview.output,
             durationMs = preview.durationMs,
