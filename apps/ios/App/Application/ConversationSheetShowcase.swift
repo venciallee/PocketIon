@@ -162,7 +162,7 @@ struct ConversationSheetShowcase: View {
                     onDismiss: { store.presentedSheet = nil }
                 )
             case .fileChanges:
-                SingleFileDiffSheetView(store: store, filePath: Self.changedFile)
+                SingleFileDiffSheetView(store: store, filePath: changedFile)
             default:
                 ConversationActivitySheetView(store: store)
             }
@@ -171,7 +171,8 @@ struct ConversationSheetShowcase: View {
 
     private static let command = "go test ./internal/limit/..."
     private static let output = "ok   ledger-svc/internal/limit   1.204s\nok   ledger-svc/internal/limit/store   0.418s"
-    private static let changedFile = "middleware/ratelimit.go"
+
+    private var changedFile: String { store.activeTurnDiffs.first?.filePath ?? "" }
 
     /// What the app would have open: these sheets close by taking it away.
     private var route: AntigravityModalSheet? {
@@ -185,7 +186,7 @@ struct ConversationSheetShowcase: View {
                 commandLine: Self.command, output: Self.output, exitCode: 0, durationMs: 4_200,
                 hostLabel: "MacBook Pro", isRunning: false
             )
-        case .fileChanges: .fileDiffPreview(filePath: Self.changedFile, stepIndex: nil)
+        case .fileChanges: .fileDiffPreview(filePath: changedFile, stepIndex: nil)
         default: nil
         }
     }
