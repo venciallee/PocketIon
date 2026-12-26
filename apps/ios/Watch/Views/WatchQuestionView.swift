@@ -46,7 +46,7 @@ struct WatchQuestionView: View {
 
     @ViewBuilder private var head: some View {
         if let blocked = link.blockedAnswerWords(language) {
-            WatchSignLine(words: blocked, weight: .semibold) { WatchCutSign(link: link) }
+            WatchSignLine(words: blocked, weight: .semibold, isWhole: true) { WatchCutSign(link: link) }
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("watch.question.blocked")
         } else {

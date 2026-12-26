@@ -1407,9 +1407,9 @@ public struct WatchCompanionSnapshot: Codable, Sendable, Equatable {
 
     /// How long ago the iPhone sent this. nil when that isn't known.
     public func cachedAgeLabel(
-        now: Date = Date(), timeZone: TimeZone = .current, style: PocketIonTime.Style = .line
+        now: Date = Date(), timeZone: TimeZone = .current, style: PocketIonTime.Style = .line, _ language: AppLanguage
     ) -> String? {
-        PocketIonTime.agoOrNil(generatedAt, now: now, timeZone: timeZone, style: style, .english)
+        PocketIonTime.agoOrNil(generatedAt, now: now, timeZone: timeZone, style: style, language)
     }
 
     /// Compares semantic snapshot content while ignoring `generatedAt`, so `WatchConnectivityBridge`

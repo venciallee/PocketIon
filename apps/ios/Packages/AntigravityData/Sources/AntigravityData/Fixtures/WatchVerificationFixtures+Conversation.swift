@@ -200,13 +200,15 @@ public extension WatchVerificationFixtures {
 
     private static func textScene(named name: String, now: Date) -> WatchSampleConversation? {
         switch name {
-        case "chat-done":
+        case "chat-done", "chat-done-no-iphone":
             var chat = conversation(
                 failedCascadeId, "Fix flaky test",
                 [reply("The clock race is gone. 200 runs pass.", work(124, "Ran go test -race", .command), at: 40)], .done
             )
             chat.files = madeFiles
-            return WatchSampleConversation(chat)
+            var sample = WatchSampleConversation(chat)
+            sample.link = name == "chat-done" ? nil : .phoneUnreachable
+            return sample
         case "chat-more-files":
             var chat = limiter([reply("The batch job is its own file.", work(39, "Edited batch.go", .edit), at: 40)], .done)
             chat.files = WatchFileList(cards: [

@@ -381,8 +381,8 @@ final class PocketIonWatchUITests: PocketIonWatchTestCase {
     }
 
     func testChatWithCardsOpensAtStartOfLastReply() {
-        let app = launchWatchApp(verifyScene: "W03_CHAT_STREAM")
-        let reply = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Load test passed.")).firstMatch
+        let app = launchWatchApp(verifyScene: "W03_CHAT_STREAM", extraArguments: ["--watch-scene", "chat-done"])
+        let reply = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "The clock race is gone.")).firstMatch
         XCTAssertTrue(reply.waitForExistence(timeout: 8))
         let controlRow = app.otherElements["watch.frame.controlRow"].frame
         XCTAssertGreaterThanOrEqual(reply.frame.minY, controlRow.maxY, "The reply starts below the buttons")
@@ -410,13 +410,14 @@ final class PocketIonWatchUITests: PocketIonWatchTestCase {
     // MARK: - WTC-03: Chat Stream. WTC-04: Artifact -> Open on iPhone, See Changes
 
     func testWTC03_ChatShowsItsFilesAndACardSaysWhereItOpens() {
-        let app = launchWatchApp(verifyScene: "W03_CHAT_STREAM")
-        XCTAssertTrue(app.staticTexts["Add rate limiter"].waitForExistence(timeout: 8))
+        let app = launchWatchApp(verifyScene: "W03_CHAT_STREAM", extraArguments: ["--watch-scene", "chat-done"])
+        XCTAssertTrue(app.staticTexts["Fix flaky test"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.buttons["watch.nav.back"].exists)
         XCTAssertTrue(app.buttons["watch.chat.voiceFab"].exists)
 
-        let card = app.buttons.matching(identifier: "watch.chat.fileCard").firstMatch
+        let card = app.buttons["watch.chat.changesCard"]
         XCTAssertTrue(ensureVisible(card, in: app, maxSwipes: 4))
+        XCTAssertTrue(card.label.contains("3 files changed"), card.label)
         let before = card.label
         tapScrollingIfNeeded(card, in: app)
         XCTAssertTrue(waitForLabel(of: card, toDifferFrom: before), "The card says where it opens")

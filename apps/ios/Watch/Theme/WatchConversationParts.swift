@@ -199,10 +199,14 @@ struct WatchAnswerPill: View {
 
 /// A sign and one line of small words. Not a button.
 struct WatchSignLine<Sign: View>: View {
+    private static var smallest: CGFloat { 0.6 }
+
     let words: String
     var weight: Font.Weight = .regular
     var tint = WatchTheme.soft
     var isStruck = false
+    /// Says what to do, so large letters get smaller before anything is cut.
+    var isWhole = false
     @ViewBuilder let sign: () -> Sign
 
     var body: some View {
@@ -214,6 +218,7 @@ struct WatchSignLine<Sign: View>: View {
                 .watchBoardLines(.glance)
                 .foregroundStyle(tint)
                 .lineLimit(1)
+                .minimumScaleFactor(isWhole ? Self.smallest : 1)
         }
     }
 }
@@ -282,7 +287,7 @@ struct WatchNeedLine: View {
     @Environment(PageNow.self) private var pageNow: PageNow?
 
     var body: some View {
-        WatchSignLine(words: words(.row), weight: .semibold, tint: WatchTheme.amber) {
+        WatchSignLine(words: words(.row), weight: .semibold, tint: WatchTheme.amber, isWhole: true) {
             WatchStatusDot(color: WatchTheme.amber, size: WatchChatMetrics.dot)
         }
         .accessibilityElement()
@@ -312,6 +317,7 @@ struct WatchCutLine: View {
                 .watchBoardLines(.glance)
                 .foregroundStyle(WatchTheme.soft)
                 .lineLimit(1)
+                .minimumScaleFactor(0.6)
         }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("watch.chat.cachedLabel")
@@ -470,6 +476,8 @@ struct WatchThingKind: View {
         }
         .watchFont(.glance)
         .lineLimit(1)
+        // On a small Watch the whole line counts more than its size.
+        .minimumScaleFactor(0.7)
         .transition(.opacity)
         .animation(WatchMotion.fade, value: told)
     }
