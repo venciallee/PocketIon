@@ -36,7 +36,7 @@ internal val LocalLaunchMotion = staticCompositionLocalOf<LaunchMotion?> { null 
 /** What is known when the page is made. */
 @Immutable
 internal data class LaunchStart(
-    /** The first page of this process, and not one that comes back with its state. */
+    /** The first page of this process, also when Android had ended the last one and it comes back with its state. */
     val isFirst: Boolean,
     val startedInBackground: Boolean,
     /** Verify and showcase scenes. */
@@ -160,7 +160,7 @@ internal class LaunchMotion private constructor(
     private var fadesFrom = 0f
     private val reported = LinkedHashMap<Any, Reported>()
 
-    /** Asked for again at go: another page can be on top by then. */
+    /** It follows the page on top until go. */
     var show: LaunchShow = show
         private set
 
@@ -178,8 +178,8 @@ internal class LaunchMotion private constructor(
     var showsMark: Boolean by mutableStateOf(showsMark)
         private set
 
-    /** Since when the picture stands still, because it only fades. Null while the ring turns. */
-    private var stillFrom: Float? by mutableStateOf(if (show == LaunchShow.OPEN) null else 0f)
+    /** The picture stays as the system had it and only fades. */
+    private var isStill by mutableStateOf(show != LaunchShow.OPEN)
 
     // ---------------------------------------------------------------- what the pages ask
 
@@ -221,8 +221,8 @@ internal class LaunchMotion private constructor(
 
     val overlayAlpha: Float get() = if (phase == Phase.FADING) LaunchPlan.fade(ms - fadesFrom) else 1f
 
-    /** The moment to draw: a picture that only fades doesn't turn and isn't pressed. */
-    val drawnMs: Float get() = stillFrom ?: ms
+    /** The moment to draw: a picture that stands still doesn't turn and isn't pressed. */
+    val drawnMs: Float get() = if (isStill) 0f else ms
 
     /** Null while the picture is whole, and for one that fades as a whole. */
     val drawnGo: Float? get() = ring?.go
@@ -231,7 +231,7 @@ internal class LaunchMotion private constructor(
 
     /** The ions on the ring at [ms], each with its place from the ring's middle and its size from 0 to 1. */
     fun forEachIon(ms: Float, draw: (Color, LaunchPoint, Float) -> Unit) {
-        if (show != LaunchShow.OPEN || stillFrom != null) return
+        if (show != LaunchShow.OPEN) return
         val ring = drawnRing()
         if (ring.go == null) {
             val computer = computerMark() ?: return
@@ -280,7 +280,7 @@ internal class LaunchMotion private constructor(
         known = picture
         if (picture == null) {
             showsMark = false
-            onlyFade()
+            fadeStill()
         }
     }
 
@@ -291,12 +291,15 @@ internal class LaunchMotion private constructor(
         if (hasStarted) readyAt = ms
     }
 
-    /** After go another page ends the motion: what is still on its way is there at once. */
+    /**
+     * Before go another page only changes what is shown at go: it fades with the data, and opens after all if Home is back
+     * by then. After go it ends the motion: what is still on its way is there at once.
+     */
     fun pageChanged(page: LaunchPage) {
         if (page == this.page) return
         this.page = page
         when (phase) {
-            Phase.WAITING -> if (page == LaunchPage.OTHER) onlyFade()
+            Phase.WAITING -> if (!isStill) show = start.showWith(page)
             Phase.OPENING -> {
                 fadesFrom = ms
                 phase = Phase.FADING
@@ -346,7 +349,7 @@ internal class LaunchMotion private constructor(
             if (clock() < UeSpec.Motion.Launch.LATEST) return
             hasStarted = true
             hasGivenUp = true
-            onlyFade()
+            fadeStill()
         }
         val due = LaunchPlan.goAt(show, readyAt)
         // A frame that comes late doesn't skip the beginning.
@@ -355,9 +358,7 @@ internal class LaunchMotion private constructor(
 
     private fun letGo(at: Float) {
         go = at
-        if (show == LaunchShow.OPEN) show = start.showWith(page)
         if (show != LaunchShow.OPEN) {
-            onlyFade()
             fadesFrom = at
             phase = Phase.FADING
         } else {
@@ -369,9 +370,9 @@ internal class LaunchMotion private constructor(
         reported.clear()
     }
 
-    private fun onlyFade() {
+    private fun fadeStill() {
         show = LaunchShow.FADE
-        if (stillFrom == null) stillFrom = ms
+        isStill = true
     }
 
     private fun end() {

@@ -125,11 +125,14 @@ class LaunchMotionTest {
     @Test
     fun `another page on top fades with the data`() {
         val motion = running()
+        motion.reportComputer()
         motion.runTo(48f)
         motion.pageChanged(LaunchPage.OTHER)
         assertEquals(LaunchShow.FADE, motion.show)
+        assertEquals("the computer isn't on that page", emptyList<Seen>(), motion.ionsNow())
         motion.runTo(100f)
         assertTrue(motion.isCovering)
+        assertEquals("the ring goes on turning while it waits", 100f, motion.drawnMs)
         motion.dataReady()
         motion.tick()
         assertEquals(100f, motion.go)
@@ -138,6 +141,39 @@ class LaunchMotionTest {
         assertTrue(motion.overlayAlpha in 0.4f..0.6f)
         motion.runTo(300f)
         assertTrue(motion.isOver)
+    }
+
+    /** The same times as in `LaunchMotionTests.swift`. */
+    @Test
+    fun `another page that comes with the data does not wait for the ring's first round`() {
+        val motion = running()
+        motion.runTo(100f)
+        motion.dataReady()
+        motion.pageChanged(LaunchPage.OTHER)
+        motion.tick()
+        assertEquals(100f, motion.go)
+        assertEquals(LaunchShow.FADE, motion.show)
+        motion.runTo(300f)
+        assertTrue(motion.isOver)
+    }
+
+    /** The same times as in `LaunchMotionTests.swift`. */
+    @Test
+    fun `it opens after all when Home is back before it goes`() {
+        val motion = running()
+        motion.reportComputer()
+        motion.runTo(50f)
+        motion.pageChanged(LaunchPage.OTHER)
+        motion.runTo(100f)
+        motion.pageChanged(LaunchPage.HOME)
+        motion.dataReady()
+        motion.runTo(299f)
+        assertTrue(motion.isCovering)
+        assertEquals(listOf(Color.Green), motion.ionsNow().map { it.color })
+        motion.runTo(300f)
+        assertEquals(300f, motion.go)
+        assertEquals(LaunchShow.OPEN, motion.show)
+        assertTrue(motion.isHomeMoving)
     }
 
     @Test
@@ -239,10 +275,12 @@ class LaunchMotionTest {
             assertEquals("nothing of Home shows through yet", 1f, motion.overlayAlpha)
             assertEquals(WORDS, motion.picture.words)
             assertTrue(motion.showsMark)
+            assertEquals("neither turned nor pressed, like the system's", 0f, motion.drawnMs)
             assertFalse("the page keeps the finger", motion.isCovering)
             assertFalse(motion.isHomeMoving)
             motion.runTo(late + 100f)
             assertTrue(motion.overlayAlpha in 0.4f..0.6f)
+            assertEquals(0f, motion.drawnMs)
             motion.runTo(late + 200f)
             assertTrue(motion.isOver)
             motion.start(LaunchPicture(MIDDLE))

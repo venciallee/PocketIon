@@ -202,6 +202,7 @@ import dev.antigravity.android.ui.text
 import dev.antigravity.android.ui.launch.LocalLaunchMotion
 import dev.antigravity.android.ui.launch.isFirstTryOpen
 import dev.antigravity.android.ui.launch.launchMark
+import dev.antigravity.android.ui.launch.launchRingColor
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.antigravityColors
@@ -1515,7 +1516,7 @@ fun AgentsHomeScreen(
                                 mark = shownStatus.hostPillMark,
                                 slot = hostSlot,
                                 markModifier = Modifier.launchMark(
-                                    color = if (isRingAtLaunch) colors.brandRingStroke else hostSlot.fillColor(colors),
+                                    color = if (isRingAtLaunch) launchRingColor() else hostSlot.fillColor(colors),
                                     order = 0,
                                     kind = if (isRingAtLaunch) LaunchMarkKind.ICON else LaunchMarkKind.DOT,
                                 ),

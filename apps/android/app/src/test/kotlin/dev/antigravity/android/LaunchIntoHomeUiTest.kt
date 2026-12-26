@@ -26,6 +26,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.core.graphics.ColorUtils
 import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
 import dev.antigravity.android.ui.AntigravityAppRoot
 import dev.antigravity.android.ui.launch.LaunchClock
@@ -196,7 +197,12 @@ class LaunchIntoHomeUiTest {
     }
 
     /** The page as `MainActivity` puts it together. */
-    private fun open(chats: List<CascadeSummary> = manyChats(), isPaired: Boolean = true, reduceMotion: Boolean = false) {
+    private fun open(
+        chats: List<CascadeSummary> = manyChats(),
+        isPaired: Boolean = true,
+        reduceMotion: Boolean = false,
+        isAppDark: Boolean = false,
+    ) {
         coordinator = coordinatorWith(chats, isPaired)
         motion = requireNotNull(
             LaunchMotion.of(
@@ -217,16 +223,16 @@ class LaunchIntoHomeUiTest {
         composeRule.setContent {
             Box(Modifier.fillMaxSize()) {
                 val shown = shownMotion
-                LaunchPageHost(shown, isAppDark = false) {
+                LaunchPageHost(shown, isAppDark = isAppDark) {
                     AntigravityAppRoot(
                         coordinator = coordinator,
-                        darkThemeOverride = false,
+                        darkThemeOverride = isAppDark,
                         onLaunchPageChanged = { shown?.pageChanged(it) },
                     )
                 }
                 if (shown != null) {
                     LaunchDataEffect(shown, coordinator)
-                    LaunchCover(shown, clock, isAppDark = false)
+                    LaunchCover(shown, clock, isAppDark = isAppDark)
                 }
             }
         }
@@ -401,6 +407,24 @@ class LaunchIntoHomeUiTest {
         assertEquals(LaunchShow.OPEN, motion.show)
         assertEquals("neither green nor coral on the way", setOf(colours.brandRingStroke), seen)
     }
+
+    /** The ion turns on the launch picture, and that has the phone's appearance. */
+    private fun assertIonOfATriedComputerCanBeSeen(isAppDark: Boolean) {
+        open(isAppDark = isAppDark)
+        readStore()
+        frame(8)
+        assertTrue(motion.isCovering)
+        val ground = composeRule.activity.getColor(R.color.launch_background)
+        val contrast = ColorUtils.calculateContrast(ionColoursNow().single().toArgb(), ground)
+        assertTrue("$contrast : 1", contrast > 10.0)
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h915dp-night-mdpi")
+    fun onADarkPhoneTheIonOfALightAppCanBeSeen() = assertIonOfATriedComputerCanBeSeen(isAppDark = false)
+
+    @Test
+    fun onALightPhoneTheIonOfADarkAppCanBeSeen() = assertIonOfATriedComputerCanBeSeen(isAppDark = true)
 
     @Test
     fun withoutANetworkTheComputersIonIsCoralAndNothingWaits() {

@@ -1,6 +1,8 @@
 package dev.antigravity.android.ui.launch
 
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -15,6 +17,7 @@ import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.requireDensity
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.toSize
+import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
 import dev.antigravity.shared.domain.ConnectionState
 import dev.antigravity.shared.model.LaunchMark
 import dev.antigravity.shared.model.LaunchMarkKind
@@ -29,6 +32,16 @@ import dev.antigravity.shared.protocol.ConnectionLifecyclePhase
 internal fun Modifier.launchMark(color: Color, order: Int?, kind: LaunchMarkKind): Modifier {
     val motion = LocalLaunchMotion.current
     return if (motion == null || order == null) this else then(LaunchMarkElement(motion, color, order, kind))
+}
+
+/**
+ * The ion of a computer that is still tried. It turns on the launch picture, which has the phone's appearance: in the
+ * colour of a page that has the other one it couldn't be seen there.
+ */
+@Composable
+internal fun launchRingColor(): Color {
+    val isPhoneDark = isSystemInDarkTheme()
+    return remember(isPhoneDark) { AntigravityDesignTokens.extendedColors(darkTheme = isPhoneDark).brandRingStroke }
 }
 
 /**
