@@ -900,11 +900,12 @@ internal fun UserInputStepView(
                                                 userMenuExpanded = true
                                             }
                                         },
-                                        onClick = {
+                                        onClick = { bounds ->
                                             openLongTextViewer?.invoke(
                                                 LongTextViewerPresentation(
                                                     sourceId = sourceId,
                                                     card = card,
+                                                    sourceBoundsInRoot = bounds,
                                                 ),
                                             )
                                         },

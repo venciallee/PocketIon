@@ -266,11 +266,12 @@ fun QueuedInlineMessageBubble(
                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                 menuExpanded = true
                             },
-                            onClick = {
+                            onClick = { bounds ->
                                 openLongTextViewer?.invoke(
                                     LongTextViewerPresentation(
                                         sourceId = sourceId,
                                         card = card,
+                                        sourceBoundsInRoot = bounds,
                                     ),
                                 )
                             },

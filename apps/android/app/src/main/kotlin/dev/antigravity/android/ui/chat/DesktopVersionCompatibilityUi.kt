@@ -145,14 +145,14 @@ fun DesktopCompatBanner(
 
 /** Only a request that failed is an error; an older or newer computer still works. */
 private fun desktopCompatTone(assessment: DesktopCompatibilityAssessment): PocketIonBannerTone =
-    when (val action = assessment.action) {
+    when (assessment.action) {
         is DesktopCompatibilityAction.RecommendDesktopUpgrade -> PocketIonBannerTone.WARNING
         is DesktopCompatibilityAction.RequireDesktopUpgrade ->
             if (assessment.activeProtocolError != null) PocketIonBannerTone.ERROR else PocketIonBannerTone.WARNING
         is DesktopCompatibilityAction.RecommendMobileUpgrade -> PocketIonBannerTone.INFO
-        is DesktopCompatibilityAction.VerifyBothSides ->
-            if (action.serverVersion != null) PocketIonBannerTone.ERROR else PocketIonBannerTone.OFFLINE
-        is DesktopCompatibilityAction.Compatible -> PocketIonBannerTone.OFFLINE
+        is DesktopCompatibilityAction.VerifyBothSides,
+        is DesktopCompatibilityAction.Compatible,
+        -> PocketIonBannerTone.OFFLINE
     }
 
 /**

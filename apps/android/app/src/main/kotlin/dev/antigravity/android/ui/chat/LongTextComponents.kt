@@ -37,6 +37,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -102,6 +105,8 @@ object LongTextDeviceThreshold {
 data class LongTextViewerPresentation(
     val sourceId: String,
     val card: LongTextCard,
+    /** Where the tapped card is: the page grows out of it. */
+    val sourceBoundsInRoot: Rect? = null,
 )
 
 val LocalOpenLongTextViewer = staticCompositionLocalOf<((LongTextViewerPresentation) -> Unit)?> { null }
@@ -126,12 +131,14 @@ fun LongTextMessageCard(
     alpha: Float = 1f,
     borderOverride: BorderStroke? = null,
     onLongClick: (() -> Unit)? = null,
-    onClick: () -> Unit,
+    onClick: (Rect?) -> Unit,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val lang = LocalAppLanguage.current
     val isChinese = lang.isChinese
+
+    var boundsInRoot by remember(sourceId) { mutableStateOf<Rect?>(null) }
 
     val sizeLabel = remember(card.size, isChinese) { card.size.formatted(isChinese = isChinese) }
     val subtitleText = remember(card.size, isChinese) { card.size.subtitle(isChinese = isChinese) }
@@ -152,16 +159,17 @@ fun LongTextMessageCard(
         modifier = modifier
             .alpha(alpha)
             .widthIn(max = 264.dp)
+            .onGloballyPositioned { coords -> boundsInRoot = coords.boundsInRoot() }
             .clip(LongTextCardShape)
             .combinedClickable(
-                onClick = onClick,
+                onClick = { onClick(boundsInRoot) },
                 onLongClick = onLongClick,
             )
             .semantics(mergeDescendants = true) {
                 role = Role.Button
                 contentDescription = a11yDescription
                 onClick(label = clickActionLabel) {
-                    onClick()
+                    onClick(boundsInRoot)
                     true
                 }
             }
