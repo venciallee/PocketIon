@@ -85,7 +85,7 @@ final class WatchKitTokenSpecTests: XCTestCase {
             "platter": 18.0,
             "command": 12.0,
         ])
-        XCTAssertEqual(WatchKitTokenSpec.clockBandY, 18.0)
+        XCTAssertEqual(WatchKitTokenSpec.clockBandY, 16.5)
         XCTAssertEqual(WatchKitTokenSpec.controlRowY, 40.0)
         XCTAssertEqual(
             WatchKitTokenSpec.contentStartY,

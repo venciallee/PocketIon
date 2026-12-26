@@ -6,11 +6,6 @@ import UIKit
 
 // MARK: - Deterministic Client-Side Command Risk Analyzer (Boards 038, 039, 040, 157)
 
-internal struct CommandRiskToken: Hashable, Sendable {
-    let token: String
-    let isCritical: Bool
-}
-
 internal struct CommandRiskReason: Identifiable, Hashable, Sendable {
     let id: String
     let slot: PocketIonAccentSlot
@@ -20,48 +15,8 @@ internal struct CommandRiskReason: Identifiable, Hashable, Sendable {
 }
 
 internal enum CommandRiskAnalyzer {
-    private struct Rule {
-        let needle: String
-        let displayToken: String
-        let isCritical: Bool
-        let category: String
-    }
-
-    private static let rules: [Rule] = [
-        Rule(needle: "rm -rf", displayToken: "rm -rf", isCritical: true, category: "delete"),
-        Rule(needle: "rm -r ", displayToken: "rm -r", isCritical: true, category: "delete"),
-        Rule(needle: "rm -fr", displayToken: "rm -fr", isCritical: true, category: "delete"),
-        Rule(needle: "git reset --hard", displayToken: "git reset --hard", isCritical: true, category: "git-destructive"),
-        Rule(needle: "git push --force", displayToken: "git push --force", isCritical: true, category: "git-destructive"),
-        Rule(needle: "git push -f", displayToken: "git push -f", isCritical: true, category: "git-destructive"),
-        Rule(needle: "chmod 777", displayToken: "chmod 777", isCritical: true, category: "privilege"),
-        Rule(needle: "mkfs", displayToken: "mkfs", isCritical: true, category: "delete"),
-        Rule(needle: "dd if=", displayToken: "dd if=", isCritical: true, category: "delete"),
-        Rule(needle: "--network host", displayToken: "--network host", isCritical: false, category: "network"),
-        Rule(needle: "--network=host", displayToken: "--network=host", isCritical: false, category: "network"),
-        Rule(needle: "--privileged", displayToken: "--privileged", isCritical: true, category: "privilege"),
-        Rule(needle: "sudo ", displayToken: "sudo", isCritical: true, category: "privilege"),
-        Rule(needle: "curl ", displayToken: "curl", isCritical: false, category: "network"),
-        Rule(needle: "wget ", displayToken: "wget", isCritical: false, category: "network"),
-        Rule(needle: "ssh ", displayToken: "ssh", isCritical: false, category: "network"),
-        Rule(needle: "scp ", displayToken: "scp", isCritical: false, category: "network"),
-        Rule(needle: "docker run", displayToken: "docker run", isCritical: false, category: "container"),
-        Rule(needle: "chmod ", displayToken: "chmod", isCritical: false, category: "privilege"),
-        Rule(needle: "chown ", displayToken: "chown", isCritical: false, category: "privilege"),
-    ]
-
     static func detectTokens(in command: String) -> [CommandRiskToken] {
-        guard !command.isEmpty else { return [] }
-        let lower = command.lowercased()
-        var found: [CommandRiskToken] = []
-        var seen: Set<String> = []
-        for rule in rules {
-            if lower.contains(rule.needle), !seen.contains(rule.displayToken) {
-                seen.insert(rule.displayToken)
-                found.append(CommandRiskToken(token: rule.displayToken, isCritical: rule.isCritical))
-            }
-        }
-        return found
+        CommandRiskToken.found(in: command)
     }
 
     static func riskReasons(in command: String, secondaryNote: String?, lang: AppLanguage) -> [CommandRiskReason] {
@@ -93,7 +48,7 @@ internal enum CommandRiskAnalyzer {
             )
         }
 
-        if tokens.contains(where: { $0.token.hasPrefix("rm ") || $0.token == "mkfs" || $0.token == "dd if=" }) {
+        if CommandDanger.deletes.isIn(tokens) {
             addedCategories.insert("delete")
             let targetHint = extractRmTarget(in: command)
             let detail = targetHint.map {
@@ -104,13 +59,13 @@ internal enum CommandRiskAnalyzer {
                     id: "risk-delete",
                     slot: .coral,
                     iconName: "xmark",
-                    title: lang.t("Deletes files", "删除文件"),
+                    title: PocketIonWords.deletesFiles(lang),
                     detail: detail
                 )
             )
         }
 
-        if tokens.contains(where: { $0.token.hasPrefix("git ") }) {
+        if CommandDanger.git.isIn(tokens) {
             addedCategories.insert("git-destructive")
             let matched = tokens.first(where: { $0.token.hasPrefix("git ") })?.token ?? "git"
             reasons.append(
@@ -118,13 +73,13 @@ internal enum CommandRiskAnalyzer {
                     id: "risk-git",
                     slot: .coral,
                     iconName: "arrow.triangle.branch",
-                    title: lang.t("Destructive Git action", "破坏性 Git 操作"),
+                    title: PocketIonWords.destructiveGit(lang),
                     detail: lang.t("Runs \(matched) on the repository", "在仓库中执行 \(matched)")
                 )
             )
         }
 
-        if tokens.contains(where: { ["sudo", "--privileged", "chmod 777", "chmod", "chown"].contains($0.token) }) {
+        if CommandDanger.privileges.isIn(tokens) {
             addedCategories.insert("privilege")
             let matched = tokens.first(where: { ["sudo", "--privileged", "chmod 777", "chmod", "chown"].contains($0.token) })?.token ?? "sudo"
             reasons.append(
@@ -132,7 +87,7 @@ internal enum CommandRiskAnalyzer {
                     id: "risk-privilege",
                     slot: .amber,
                     iconName: "exclamationmark.triangle.fill",
-                    title: lang.t("Elevated privileges", "高权限操作"),
+                    title: PocketIonWords.elevatedPrivileges(lang),
                     detail: lang.t("Contains \(matched)", "包含 \(matched)")
                 )
             )

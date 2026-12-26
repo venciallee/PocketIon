@@ -718,6 +718,11 @@ That is iPhone. Android has the ripple.
 | Approve it on iPhone | 在 iPhone 上允许 | A command that isn’t wholly readable on the Watch | Open on iPhone to approve |
 | Unlock your Watch to allow | 解锁手表后才能允许 | The Watch is locked or not on the wrist | Wrist not verified |
 | Nothing to approve | 没有需要确认的操作 | The complication opened an approval that is gone | No pending approvals |
+| Deletes files | 删除文件 | What a command can do that has no way back | Destructive, High risk |
+| Destructive Git action | 破坏性 Git 操作 | The same: git reset --hard, git push --force | Dangerous |
+| Elevated privileges | 高权限操作 | The same: sudo, chmod | Root access |
+| Already answered | 已处理 | An Allow, a Deny or an answer that came after another one | Request is no longer pending |
+| Sent, not confirmed yet | 已发送，尚未确认 | It may have arrived, and nobody knows yet | Unconfirmed, Checking |
 | Needs you | 等你处理 | Something waits that only the computer can answer | Action required |
 | No messages yet | 还没有消息 | A conversation on the Watch before its first message | Empty, Nothing here |
 | Earlier ones need iPhone | 更早的消息需要 iPhone | The Watch has no more and doesn’t reach the iPhone | Load failed |

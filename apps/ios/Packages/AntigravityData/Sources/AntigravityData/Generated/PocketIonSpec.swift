@@ -894,6 +894,16 @@ public enum PocketIonWords {
     public static func unlockWatch(_ language: AppLanguage) -> String { language.t("Unlock your Watch to allow", "解锁手表后才能允许") }
     /// The complication opened an approval that is gone. Not: No pending approvals
     public static func nothingToApprove(_ language: AppLanguage) -> String { language.t("Nothing to approve", "没有需要确认的操作") }
+    /// What a command can do that has no way back. Not: Destructive, High risk
+    public static func deletesFiles(_ language: AppLanguage) -> String { language.t("Deletes files", "删除文件") }
+    /// The same: git reset --hard, git push --force. Not: Dangerous
+    public static func destructiveGit(_ language: AppLanguage) -> String { language.t("Destructive Git action", "破坏性 Git 操作") }
+    /// The same: sudo, chmod. Not: Root access
+    public static func elevatedPrivileges(_ language: AppLanguage) -> String { language.t("Elevated privileges", "高权限操作") }
+    /// An Allow, a Deny or an answer that came after another one. Not: Request is no longer pending
+    public static func alreadyAnswered(_ language: AppLanguage) -> String { language.t("Already answered", "已处理") }
+    /// It may have arrived, and nobody knows yet. Not: Unconfirmed, Checking
+    public static func notConfirmed(_ language: AppLanguage) -> String { language.t("Sent, not confirmed yet", "已发送，尚未确认") }
     /// Something waits that only the computer can answer. Not: Action required
     public static func needsYou(_ language: AppLanguage) -> String { language.t("Needs you", "等你处理") }
     /// A conversation on the Watch before its first message. Not: Empty, Nothing here

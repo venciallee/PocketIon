@@ -867,6 +867,16 @@ public object UeWords {
     public fun unlockWatch(language: AppLanguage): String = language.t("Unlock your Watch to allow", "解锁手表后才能允许")
     /** The complication opened an approval that is gone. Not: No pending approvals */
     public fun nothingToApprove(language: AppLanguage): String = language.t("Nothing to approve", "没有需要确认的操作")
+    /** What a command can do that has no way back. Not: Destructive, High risk */
+    public fun deletesFiles(language: AppLanguage): String = language.t("Deletes files", "删除文件")
+    /** The same: git reset --hard, git push --force. Not: Dangerous */
+    public fun destructiveGit(language: AppLanguage): String = language.t("Destructive Git action", "破坏性 Git 操作")
+    /** The same: sudo, chmod. Not: Root access */
+    public fun elevatedPrivileges(language: AppLanguage): String = language.t("Elevated privileges", "高权限操作")
+    /** An Allow, a Deny or an answer that came after another one. Not: Request is no longer pending */
+    public fun alreadyAnswered(language: AppLanguage): String = language.t("Already answered", "已处理")
+    /** It may have arrived, and nobody knows yet. Not: Unconfirmed, Checking */
+    public fun notConfirmed(language: AppLanguage): String = language.t("Sent, not confirmed yet", "已发送，尚未确认")
     /** Something waits that only the computer can answer. Not: Action required */
     public fun needsYou(language: AppLanguage): String = language.t("Needs you", "等你处理")
     /** A conversation on the Watch before its first message. Not: Empty, Nothing here */

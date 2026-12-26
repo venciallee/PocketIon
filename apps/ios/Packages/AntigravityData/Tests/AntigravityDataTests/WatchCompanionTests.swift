@@ -257,8 +257,8 @@ final class WatchCompanionTests: XCTestCase {
         // 3. Create new voice task from Watch top-right mic -> creates new running cascade on iOS store
         let countBeforeNewTask = store.summaries.count
         store.createNewCascade(
-            title: WatchRemoteCommand.derivedTaskTitle(from: WatchVerificationFixtures.sampleNewTaskVoiceTranscript),
-            initialPrompt: WatchVerificationFixtures.sampleNewTaskVoiceTranscript
+            title: WatchRemoteCommand.derivedTaskTitle(from: "Fix flaky webhook retries on staging"),
+            initialPrompt: "Fix flaky webhook retries on staging"
         )
         XCTAssertEqual(store.summaries.count, countBeforeNewTask + 1)
         let afterNewTask = WatchCompanionProjector.project(from: store)
@@ -970,7 +970,7 @@ final class WatchCompanionTests: XCTestCase {
         store.isDeviceNetworkReachable = false
         let noNet = WatchApprovalCommandValidator.validate(validCmd, in: store, deliveredViaQueuedTransfer: false, now: now)
         XCTAssertFalse(noNet.isAllowed)
-        XCTAssertEqual(noNet.rejectionReason, "iPhone has no network")
+        XCTAssertEqual(noNet.refusal, .phoneOffline)
 
         // 5. Host offline while phone online -> rejected with host name
         store.isDeviceNetworkReachable = true
@@ -980,7 +980,7 @@ final class WatchCompanionTests: XCTestCase {
         ]
         let hostOff = WatchApprovalCommandValidator.validate(validCmd, in: store, deliveredViaQueuedTransfer: false, now: now)
         XCTAssertFalse(hostOff.isAllowed)
-        XCTAssertEqual(hostOff.rejectionReason, "MacBook Pro is offline")
+        XCTAssertEqual(hostOff.refusal, .offline(name: "MacBook Pro"))
 
         // 6. Command classification check
         XCTAssertTrue(WatchRemoteCommandKind.approveCommand.requiresLivePathOnly)

@@ -59,6 +59,18 @@ public enum WatchVoiceFailure: String, ResilientStringEnum, CaseIterable {
 
     public static var unknownFallback: WatchVoiceFailure { .other }
 
+    /// What Apple's speech recognition means with its errors, which have no names.
+    public init(speechErrorDomain domain: String, code: Int) {
+        switch (domain, code) {
+        // No speech in it.
+        case ("kAFAssistantErrorDomain", 1110), ("kAFAssistantErrorDomain", 203): self = .notUnderstood
+        // Not allowed, or dictation is turned off in the settings.
+        case ("kAFAssistantErrorDomain", 1700), ("kLSRErrorDomain", 201): self = .speechOff
+        case (NSURLErrorDomain, _): self = .noNetwork
+        default: self = .other
+        }
+    }
+
     public func words(_ language: AppLanguage) -> String {
         switch self {
         case .notUnderstood: return PocketIonWords.didntCatchThat(language)

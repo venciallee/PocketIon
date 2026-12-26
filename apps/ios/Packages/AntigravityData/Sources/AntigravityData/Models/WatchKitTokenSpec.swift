@@ -103,7 +103,7 @@ public enum WatchKitTokenSpec {
         "command": 12.0,
     ]
 
-    public static let clockBandY: Double = 18.0
+    public static let clockBandY: Double = 16.5
     public static let controlRowY: Double = 40.0
     public static let contentStartY: Double = 88.0
     /// The page name ends here, so that it never runs under the clock.

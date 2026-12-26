@@ -448,7 +448,7 @@ public enum WatchVerificationFixtures {
         )
     }
 
-    public static let sampleVoiceCommittedTranscript = "Use 1000/s on staging, keep prod at "
-    public static let sampleVoicePartialWord = "2000"
-    public static let sampleNewTaskVoiceTranscript = "Fix flaky webhook retries on staging"
+    /// What the microphone hears in samples.
+    public static let sampleReplyWords = "Use one thousand per second"
+    public static let sampleNewTaskWords = "Health check"
 }

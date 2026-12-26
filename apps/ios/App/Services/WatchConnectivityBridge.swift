@@ -47,8 +47,18 @@ public final class WatchConnectivityBridge: NSObject {
     private var isActivated: Bool = false
     private var trackedWatchMessages: [String: TrackedWatchMessage] = [:]
 
+    /// Recordings from the Watch, each acted on once.
+    private nonisolated static let voiceInbox = WatchVoiceInbox()
+
     private override init() {
         super.init()
+    }
+
+    /// What the Watch reads comes in the language of this app.
+    private var language: AppLanguage {
+        SharedAppGroupLanguageStore.resolveIsChinese(
+            explicitLanguageTag: attachedStore?.appearancePreferences.language.rawValue
+        ) ? .zhHans : .english
     }
 
     private func bindStoreChangeHook(_ store: AntigravitySessionStore) {
@@ -360,7 +370,7 @@ public final class WatchConnectivityBridge: NSObject {
         #endif
 
         guard let store = attachedStore else {
-            return WatchCommandAck(accepted: false, reason: "PocketIon is not ready")
+            return .refused(.notReady, language)
         }
 
         // Wait briefly on cold-wake for live transport bootstrap before failing or executing.
@@ -377,7 +387,7 @@ public final class WatchConnectivityBridge: NSObject {
 
         // Defense-in-depth: approval-class commands MUST be verified on an unlocked Watch worn on wrist.
         if command.kind.requiresWristUnlockApproval && !command.wristVerified {
-            return WatchCommandAck(accepted: false, reason: "Unlock Watch on wrist to approve")
+            return .refused(.unlockWatch, language)
         }
 
         // Defense-in-depth: approvals require a live path, <= 30s freshness, online phone & host, and active pending step.
@@ -399,11 +409,7 @@ public final class WatchConnectivityBridge: NSObject {
                     prebuiltSnapshot: latestSnapshot,
                     suppressLiveMessage: replyWillDeliverSnapshot
                 )
-                return WatchCommandAck(
-                    accepted: false,
-                    reason: validation.rejectionReason ?? "Not sent · Try again",
-                    updatedSnapshot: latestSnapshot
-                )
+                return .refused(validation.refusal ?? .notSent, language, updatedSnapshot: latestSnapshot)
             }
         }
 
@@ -425,7 +431,7 @@ public final class WatchConnectivityBridge: NSObject {
 
             // Defense-in-depth: spoken auto-approval is strictly restricted to low-risk commands.
             if command.confirmedByVoice && !riskLevel.allowsVoiceConfirmation {
-                return WatchCommandAck(accepted: false, reason: "Tap or Hold to approve")
+                return .refused(.notSent, language)
             }
 
             let decision: InteractionDecision = {
@@ -455,12 +461,8 @@ public final class WatchConnectivityBridge: NSObject {
                 prebuiltSnapshot: updatedSnapshot,
                 suppressLiveMessage: replyWillDeliverSnapshot
             )
-            if let reason = outcome.rejectionReason {
-                return WatchCommandAck(
-                    accepted: false,
-                    reason: reason,
-                    updatedSnapshot: updatedSnapshot
-                )
+            if let refusal = outcome.refusal {
+                return .refused(refusal, language, updatedSnapshot: updatedSnapshot)
             }
             return WatchCommandAck(accepted: true, updatedSnapshot: updatedSnapshot)
 
@@ -485,12 +487,8 @@ public final class WatchConnectivityBridge: NSObject {
                 prebuiltSnapshot: updatedSnapshot,
                 suppressLiveMessage: replyWillDeliverSnapshot
             )
-            if let reason = outcome.rejectionReason {
-                return WatchCommandAck(
-                    accepted: false,
-                    reason: reason,
-                    updatedSnapshot: updatedSnapshot
-                )
+            if let refusal = outcome.refusal {
+                return .refused(refusal, language, updatedSnapshot: updatedSnapshot)
             }
             return WatchCommandAck(accepted: true, updatedSnapshot: updatedSnapshot)
 
@@ -500,7 +498,7 @@ public final class WatchConnectivityBridge: NSObject {
                let waitingStep = store.waitingStep(forCascadeId: targetCid, preferredStepIndex: command.stepIndex) {
                 // The Watch showed the plan, not this action, so the plan's Proceed must not run it.
                 guard waitingStep.asksOnlyForReview else {
-                    return WatchCommandAck(accepted: false, reason: "An action is waiting · Review it first")
+                    return .refused(.onlyOnIPhone, language)
                 }
                 let outcome = await store.proceedPlanFromWatch(targetCid, preferredStepIndex: command.stepIndex)
                 let projected = projectSnapshot(from: store)
@@ -513,12 +511,8 @@ public final class WatchConnectivityBridge: NSObject {
                     prebuiltSnapshot: updatedSnapshot,
                     suppressLiveMessage: replyWillDeliverSnapshot
                 )
-                if let reason = outcome.rejectionReason {
-                    return WatchCommandAck(
-                        accepted: false,
-                        reason: reason,
-                        updatedSnapshot: updatedSnapshot
-                    )
+                if let refusal = outcome.refusal {
+                    return .refused(refusal, language, updatedSnapshot: updatedSnapshot)
                 }
                 return WatchCommandAck(accepted: true, updatedSnapshot: updatedSnapshot)
             }
@@ -552,7 +546,7 @@ public final class WatchConnectivityBridge: NSObject {
             )
             return WatchCommandAck(
                 accepted: outcome == .resolved,
-                reason: outcome.rejectionReason,
+                reason: outcome.refusal?.words(language),
                 updatedSnapshot: updatedSnapshot,
                 answeredRequestId: outcome == .resolved ? command.approvalRequestId : nil
             )
@@ -666,12 +660,12 @@ public final class WatchConnectivityBridge: NSObject {
         now: Date = Date()
     ) -> WatchCommandAck {
         guard let store = attachedStore else {
-            return WatchCommandAck(accepted: false, reason: "PocketIon is not ready")
+            return .refused(.notReady, language)
         }
 
         // Defense-in-depth: approval-class commands MUST be verified on an unlocked Watch worn on wrist.
         if command.kind.requiresWristUnlockApproval && !command.wristVerified {
-            return WatchCommandAck(accepted: false, reason: "Unlock Watch on wrist to approve")
+            return .refused(.unlockWatch, language)
         }
 
         // Defense-in-depth: approvals require a live path, <= 30s freshness, online phone & host, and active pending step.
@@ -686,11 +680,7 @@ public final class WatchConnectivityBridge: NSObject {
                 let latestSnapshot = projectSnapshot(from: store)
                 lastPushedLiveSnapshot = nil
                 pushSnapshotNow(from: store, immediate: true, suppressLiveMessage: replyWillDeliverSnapshot)
-                return WatchCommandAck(
-                    accepted: false,
-                    reason: validation.rejectionReason ?? "Not sent · Try again",
-                    updatedSnapshot: latestSnapshot
-                )
+                return .refused(validation.refusal ?? .notSent, language, updatedSnapshot: latestSnapshot)
             }
         }
 
@@ -700,12 +690,12 @@ public final class WatchConnectivityBridge: NSObject {
 
         case .approveCommand, .denyCommand, .markRead, .answerQuestion:
             // These wait for the host's answer; only `handleIncomingCommandAsync` can report it.
-            return WatchCommandAck(accepted: false, reason: "Not sent · Try again")
+            return .refused(.notSent, language)
 
         case .sendVoiceReply:
             let trimmed = command.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             guard !trimmed.isEmpty else {
-                return WatchCommandAck(accepted: false, reason: "Empty message")
+                return .refused(.notSent, language)
             }
             let targetCid = (command.cascadeId?.isEmpty == false) ? command.cascadeId! : store.activeCascadeId
             // The Watch may deliver one message twice, live and queued. Send it once.
@@ -723,7 +713,7 @@ public final class WatchConnectivityBridge: NSObject {
         case .createVoiceTask:
             let trimmed = command.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             guard !trimmed.isEmpty else {
-                return WatchCommandAck(accepted: false, reason: "Empty request")
+                return .refused(.notSent, language)
             }
             // Delivered twice, live and queued, must not start two tasks.
             if trackedWatchMessages[command.id] == nil {
@@ -735,8 +725,9 @@ public final class WatchConnectivityBridge: NSObject {
                     trimmed,
                     title: WatchRemoteCommand.derivedTaskTitle(from: trimmed)
                 )
-                if previousScope == .allHosts {
-                    store.selectHostScope(.allHosts)
+                // Starting a task never changes the choice.
+                if store.selectedHostScope != previousScope {
+                    store.selectHostScope(previousScope)
                 }
                 trackedWatchMessages[command.id] = TrackedWatchMessage(
                     commandId: command.id,
@@ -764,7 +755,7 @@ public final class WatchConnectivityBridge: NSObject {
             let triage = WatchDiffTriageEngine.buildChangesSnapshot(from: store.activeTurnDiffs)
             guard triage.canAcceptAllOnWatch else {
                 store.activeRoute = .turnDiffReview
-                return WatchCommandAck(accepted: false, reason: "Review on iPhone")
+                return .refused(.onlyOnIPhone, language)
             }
             store.acceptAllTurnDiffs()
 
@@ -818,7 +809,7 @@ public final class WatchConnectivityBridge: NSObject {
         let isRejected = trackedWatchMessages[command.id]?.isRejected == true
         return WatchCommandAck(
             accepted: !isRejected,
-            reason: isRejected ? "Not sent · Try again" : nil,
+            reason: isRejected ? WatchRefusal.notSent.words(language) : nil,
             updatedSnapshot: updatedSnapshot
         )
     }
@@ -919,13 +910,9 @@ extension WatchConnectivityBridge: WCSessionDelegate {
     public nonisolated func session(_ session: WCSession, didReceiveMessage message: [String: Any]) {
         if let audioRequest = WatchConnectivityCodec.decodeVoiceAudioRequestPayload(message) {
             Task {
-                await LaunchMotion.appWorks()
-                let response = await WatchVoiceTranscriptionService.shared.transcribe(audioRequest)
-                guard let payload = WatchConnectivityCodec.encodeVoiceTranscriptResponsePayload(response) else { return }
-                let activeSession = WCSession.default
-                if activeSession.activationState == .activated && activeSession.isReachable {
-                    activeSession.sendMessageNonisolated(payload, replyHandler: nil, errorHandler: nil)
-                }
+                Self.sendBack(await Self.answer(audioRequest, isQueued: false) {
+                    await WatchVoiceTranscriptionService.shared.transcribe($0)
+                })
             }
             return
         }
@@ -947,8 +934,9 @@ extension WatchConnectivityBridge: WCSessionDelegate {
         if let audioRequest = WatchConnectivityCodec.decodeVoiceAudioRequestPayload(message) {
             let replyBox = WatchReplyHandlerBox(replyHandler)
             Task {
-                await LaunchMotion.appWorks()
-                let response = await WatchVoiceTranscriptionService.shared.transcribe(audioRequest)
+                let response = await Self.answer(audioRequest, isQueued: false) {
+                    await WatchVoiceTranscriptionService.shared.transcribe($0)
+                }
                 if let payload = WatchConnectivityCodec.encodeVoiceTranscriptResponsePayload(response) {
                     replyBox.send(payload)
                 } else {
@@ -974,37 +962,73 @@ extension WatchConnectivityBridge: WCSessionDelegate {
     }
 
     public nonisolated func session(_ session: WCSession, didReceive file: WCSessionFile) {
-        let metadata = file.metadata ?? [:]
-        guard (metadata[WatchConnectivityCodec.voiceAudioFileKindKey] as? Bool) == true else { return }
-        let sessionId = (metadata["sessionId"] as? String) ?? UUID().uuidString
-        let localeHint = metadata["localeHint"] as? String
-        let purposeRaw = (metadata["purpose"] as? String) ?? WatchVoiceCapturePurpose.dictatePrompt.rawValue
-        let purpose = WatchVoiceCapturePurpose(rawValue: purposeRaw) ?? .dictatePrompt
+        guard let note = file.metadata.flatMap(WatchVoiceFileNote.init) else { return }
 
         // Copy synchronously before returning (WatchConnectivity removes file.fileURL right after delegate returns).
         let ext = file.fileURL.pathExtension.isEmpty ? "caf" : file.fileURL.pathExtension
         let stagedURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("pocketion-watch-rx-\(UUID().uuidString).\(ext)")
+        let request = WatchVoiceAudioRequest(
+            sessionId: note.sessionId,
+            pcm16MonoData: Data(),
+            localeHint: note.localeHint,
+            purpose: note.purpose,
+            command: note.command
+        )
         do {
             try FileManager.default.copyItem(at: file.fileURL, to: stagedURL)
         } catch {
+            Self.logger.error("A recording from the Watch could not be kept: \(error.localizedDescription, privacy: .public)")
+            Self.sendBack(WatchVoiceTranscriptResponse(sessionId: note.sessionId, committedText: "", failure: .other))
             return
         }
 
         Task {
             defer { try? FileManager.default.removeItem(at: stagedURL) }
-            await LaunchMotion.appWorks()
-            let response = await WatchVoiceTranscriptionService.shared.transcribeAudioFile(
-                at: stagedURL,
-                sessionId: sessionId,
-                localeHint: localeHint,
-                purpose: purpose
-            )
+            Self.sendBack(await Self.answer(request, isQueued: true) { request in
+                await WatchVoiceTranscriptionService.shared.transcribeAudioFile(
+                    at: stagedURL,
+                    sessionId: request.sessionId,
+                    localeHint: request.localeHint,
+                    purpose: request.purpose
+                )
+            })
+        }
+    }
+
+    /// Writes a recording down and does what it is for. Both take longer than iOS gives an app it has just woken.
+    private nonisolated static func answer(
+        _ request: WatchVoiceAudioRequest,
+        isQueued: Bool,
+        hear: @escaping WatchVoiceInbox.Hear
+    ) async -> WatchVoiceTranscriptResponse {
+        await LaunchMotion.appWorks()
+        #if canImport(UIKit) && os(iOS)
+        let box = BackgroundTaskBox()
+        box.set(await UIApplication.shared.beginBackgroundTask(withName: "PocketIonWatchVoice") { box.endIfNeeded() })
+        defer { box.endIfNeeded() }
+        #endif
+        var response = await voiceInbox.receive(request, hear: hear) { command in
+            await WatchConnectivityBridge.shared.handleIncomingCommandAsync(command, deliveredViaQueuedTransfer: isQueued)
+        }
+        // The lists come on their own. With them the answer could be too big for one message.
+        response.commandAck?.updatedSnapshot = nil
+        return response
+    }
+
+    /// An answer to a recording that came as a file. The Watch gets it later when it is out of reach now.
+    private nonisolated static func sendBack(_ response: WatchVoiceTranscriptResponse) {
+        guard let payload = WatchConnectivityCodec.encodeVoiceTranscriptResponsePayload(response) else { return }
+        let session = WCSession.default
+        guard session.activationState == .activated else { return }
+        guard session.isReachable else {
+            session.transferUserInfo(payload)
+            return
+        }
+        session.sendMessageNonisolated(payload, replyHandler: nil) { error in
+            logger.info("The answer to a recording goes later: \(error.localizedDescription, privacy: .public)")
             guard let payload = WatchConnectivityCodec.encodeVoiceTranscriptResponsePayload(response) else { return }
-            let activeSession = WCSession.default
-            if activeSession.activationState == .activated && activeSession.isReachable {
-                activeSession.sendMessageNonisolated(payload, replyHandler: nil, errorHandler: nil)
-            }
+            WCSession.default.transferUserInfo(payload)
         }
     }
 

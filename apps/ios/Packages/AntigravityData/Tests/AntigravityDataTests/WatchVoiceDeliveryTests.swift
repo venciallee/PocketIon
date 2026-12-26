@@ -171,3 +171,33 @@ struct WatchVoiceInboxTests {
         #expect(await log.sent.isEmpty)
     }
 }
+
+@Suite("Why the iPhone says no")
+struct WatchRefusalTests {
+    @Test("Errors of speech recognition", arguments: [
+        ("kAFAssistantErrorDomain", 1110, WatchVoiceFailure.notUnderstood),
+        ("kAFAssistantErrorDomain", 1700, .speechOff),
+        ("kLSRErrorDomain", 201, .speechOff),
+        (NSURLErrorDomain, NSURLErrorNotConnectedToInternet, .noNetwork),
+        ("kAFAssistantErrorDomain", 1101, .other),
+    ])
+    func speech(domain: String, code: Int, failure: WatchVoiceFailure) {
+        #expect(WatchVoiceFailure(speechErrorDomain: domain, code: code) == failure)
+    }
+
+    @Test("A sign-in that ran out never looks like something else")
+    func signIn() {
+        #expect(WatchApprovalOutcome.signInRequired.refusal == .signIn)
+        #expect(WatchRefusal.signIn.words(.english) == "Sign in on iPhone")
+        #expect(WatchApprovalOutcome.resolved.refusal == nil)
+    }
+
+    @Test("Both languages", arguments: [
+        WatchRefusal.notSent, .alreadyAnswered, .notConfirmed, .signIn, .phoneOffline, .offline(name: "Mac mini"),
+        .unlockWatch, .onlyOnIPhone, .notReady,
+    ])
+    func words(refusal: WatchRefusal) {
+        #expect(!refusal.words(.english).isEmpty)
+        #expect(refusal.words(.english) != refusal.words(.zhHans))
+    }
+}

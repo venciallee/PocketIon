@@ -41,8 +41,8 @@ public enum WatchDeviceKind: String, ResilientStringEnum, CaseIterable {
         switch self {
         case .laptop: return "laptopcomputer"
         case .cloud: return "cloud"
-        case .desktop: return "desktopcomputer"
-        case .allHosts: return "square.stack.3d.up"
+        case .desktop: return "display"
+        case .allHosts: return "rectangle.stack"
         }
     }
 }
@@ -1214,12 +1214,14 @@ public struct WatchSessionSnapshot: Codable, Sendable, Equatable, Identifiable, 
     public var trailingWork: WatchWorkLine?
     /// `nil` when nobody asked for them, as in list rows.
     public var files: WatchFileList?
+    /// How far the agent is with its plan, while it works. Also in list rows. `nil` when it has none.
+    public var plan: WatchPlanProgress?
 
     private enum CodingKeys: String, CodingKey {
         case cascadeId, title, status, isCloud, currentStepIndex, totalSteps, statusSubtitle
         case additions, deletions, hasUnread, hostId, hostName, hostOnline
         case recentMessages, artifactSummary, changes, pendingApproval, hasHydratedDetails, historyWindow
-        case updatedAt, need, question, liveStep, trailingWork, files
+        case updatedAt, need, question, liveStep, trailingWork, files, plan
     }
 
     public init(
@@ -1247,7 +1249,8 @@ public struct WatchSessionSnapshot: Codable, Sendable, Equatable, Identifiable, 
         question: WatchQuestion? = nil,
         liveStep: WatchStepLine? = nil,
         trailingWork: WatchWorkLine? = nil,
-        files: WatchFileList? = nil
+        files: WatchFileList? = nil,
+        plan: WatchPlanProgress? = nil
     ) {
         self.cascadeId = cascadeId
         self.title = title
@@ -1274,6 +1277,7 @@ public struct WatchSessionSnapshot: Codable, Sendable, Equatable, Identifiable, 
         self.liveStep = liveStep
         self.trailingWork = trailingWork
         self.files = files
+        self.plan = plan
     }
 
     public init(from decoder: Decoder) throws {
@@ -1304,6 +1308,7 @@ public struct WatchSessionSnapshot: Codable, Sendable, Equatable, Identifiable, 
         self.liveStep = try container.decodeIfPresent(WatchStepLine.self, forKey: .liveStep)
         self.trailingWork = try container.decodeIfPresent(WatchWorkLine.self, forKey: .trailingWork)
         self.files = try container.decodeIfPresent(WatchFileList.self, forKey: .files)
+        self.plan = try container.decodeIfPresent(WatchPlanProgress.self, forKey: .plan)
     }
 
     /// Returns whether this session belongs to the currently selected host in `snapshot`.
@@ -2682,12 +2687,12 @@ public enum WatchArtifactSummarizer {
 /// or already-resolved approval requests so delayed Watch commands can never land unexpectedly.
 public enum WatchApprovalCommandValidator {
     public struct Decision: Sendable, Equatable {
-        public let isAllowed: Bool
-        public let rejectionReason: String?
+        public let refusal: WatchRefusal?
+        public var isAllowed: Bool { refusal == nil }
 
-        public static let allow = Decision(isAllowed: true, rejectionReason: nil)
-        public static func reject(_ reason: String) -> Decision {
-            Decision(isAllowed: false, rejectionReason: reason)
+        public static let allow = Decision(refusal: nil)
+        public static func reject(_ refusal: WatchRefusal) -> Decision {
+            Decision(refusal: refusal)
         }
     }
 
@@ -2702,16 +2707,16 @@ public enum WatchApprovalCommandValidator {
             return .allow
         }
         if deliveredViaQueuedTransfer {
-            return .reject("Approval cannot run from a queued transfer")
+            return .reject(.notSent)
         }
         if command.kind.requiresWristUnlockApproval && !command.wristVerified {
-            return .reject("Unlock Watch on wrist to approve")
+            return .reject(.unlockWatch)
         }
         if command.isApprovalExpired(now: now) {
-            return .reject("Request expired · Try again")
+            return .reject(.notSent)
         }
         if !store.isVerificationMode && !store.isDeviceNetworkReachable {
-            return .reject("iPhone has no network")
+            return .reject(.phoneOffline)
         }
 
         let targetCascadeId = (command.cascadeId?.isEmpty == false) ? command.cascadeId! : store.activeCascadeId
@@ -2725,7 +2730,7 @@ public enum WatchApprovalCommandValidator {
                         : store.isLiveBackendConnected
                 )
                 if !cloudOk {
-                    return .reject("Cloud is offline")
+                    return .reject(.offline(name: "Cloud"))
                 }
             } else {
                 let hostName = summary?.originHostName ?? store.activeHost.hostname
@@ -2735,7 +2740,7 @@ public enum WatchApprovalCommandValidator {
                 )
                 if !hostOk {
                     let cleanName = hostName.trimmingCharacters(in: .whitespacesAndNewlines)
-                    return .reject("\(cleanName.isEmpty ? "Host" : cleanName) is offline")
+                    return .reject(.offline(name: cleanName.isEmpty ? "Mac" : cleanName))
                 }
             }
         }
@@ -2751,10 +2756,10 @@ public enum WatchApprovalCommandValidator {
                     && (summary?.status == .waiting || summary?.status == .blocked)
                     && (summary?.currentStepIndex == expectedStepIdx || expectedStepIdx == max(1, summary?.currentStepIndex ?? 1))
                 if !matchesExactStep && !matchesSummaryWaiting {
-                    return .reject("Request is no longer pending")
+                    return .reject(.alreadyAnswered)
                 }
             } else if allWaitingSteps.isEmpty && summary?.status != .waiting && summary?.status != .blocked {
-                return .reject("Request is no longer pending")
+                return .reject(.alreadyAnswered)
             }
         }
 
@@ -3164,7 +3169,8 @@ public enum WatchCompanionProjector {
             hasHydratedDetails: hasHydratedDetails,
             updatedAt: PocketIonTime.isKnown(summary.updatedAt) ? summary.updatedAt : nil,
             need: waiting?.need,
-            question: waiting?.question
+            question: waiting?.question,
+            plan: status == .running ? WatchPlanProgress.ofLastTurn(in: store.stepsByCascadeId[summary.cascadeId] ?? []) : nil
         )
     }
 

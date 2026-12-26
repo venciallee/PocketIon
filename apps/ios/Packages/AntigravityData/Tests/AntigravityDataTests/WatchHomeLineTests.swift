@@ -1,0 +1,157 @@
+import Foundation
+import Testing
+@testable import AntigravityData
+
+@Suite("Second lines on the Watch's Home")
+struct WatchHomeLineTests {
+    private let now = Date(timeIntervalSince1970: 1_780_000_000)
+
+    private func line(
+        _ row: String,
+        on device: String? = "macbook-pro",
+        link: WatchLinkState = .ok,
+        change: (inout WatchSessionSnapshot) -> Void = { _ in }
+    ) -> WatchHomeLine {
+        var snapshot = WatchVerificationFixtures.sample([row], on: device, now: now)
+        change(&snapshot.sessions[0])
+        return WatchHomeLine.of(snapshot.sessions[0], in: snapshot, link: link, .english)
+    }
+
+    @Test("What waits says since when, in amber")
+    func waiting() {
+        let line = line("add")
+        #expect(line.words == "Needs approval")
+        #expect(line.tone == .amber)
+        #expect(line.since == now.addingTimeInterval(-185))
+        #expect(line.rest == nil && !line.isLocked)
+    }
+
+    @Test("In All computers the computer's name takes the place of the time")
+    func waitingElsewhere() {
+        let line = line("add", on: nil)
+        #expect(line.words == "Approve")
+        #expect(line.rest == "MacBook Pro")
+        #expect(line.since == nil)
+    }
+
+    @Test("What runs says how far the plan is, and never counts steps as a plan")
+    func running() {
+        #expect(line("upgrade", on: "mac-mini").words == "1 of 3 done")
+        #expect(line("upgrade", on: "mac-mini") { $0.plan = nil }.words == "Working…")
+        let elsewhere = line("dark", on: nil)
+        #expect(elsewhere.words == "Cloud")
+        #expect(elsewhere.rest == "2 of 5")
+        #expect(elsewhere.tone == .soft)
+    }
+
+    @Test("What is over says when")
+    func over() {
+        let done = line("fix")
+        #expect(done.words == "Done")
+        #expect(done.since == now.addingTimeInterval(-725))
+        let failed = line("fix") { $0.status = .error }
+        #expect(failed.words == "Failed")
+        #expect(failed.tone == .coral)
+        #expect(line("fix") { $0.status = .error; $0.hasUnread = false }.tone == .soft)
+    }
+
+    @Test("Without a connection an approval locks, and only what may change is called cached")
+    func cutOff() {
+        let locked = line("add", link: .phoneUnreachable)
+        #expect(locked.words == "Needs approval")
+        #expect(locked.isLocked && locked.tone == .soft)
+        #expect(line("add", link: .hostOffline(hostName: "MacBook")).words == "MacBook offline")
+        let running = line("dark", on: nil, link: .phoneNoNetwork)
+        #expect(running.words == "Cached")
+        #expect(running.since == now)
+        #expect(running.timeStyle == .line)
+        #expect(line("fix", link: .phoneUnreachable).words == "Done")
+    }
+
+    @Test("While the chosen computer is offline, a row from another one names it")
+    func elsewhereWhileOffline() {
+        let line = line("dark")
+        #expect(line.words == "Cloud")
+        #expect(line.rest == "2 of 5")
+    }
+
+    @Test("A message on its way says where it is", arguments: [
+        (WatchOutgoingStage.transcribing, "Transcribing…", nil as String?, WatchHomeLine.Tone.soft),
+        (.starting, "Starting…", nil, .soft),
+        (.queued, "Queued", "for iPhone", .amber),
+        (.notUnderstood, "Didn’t catch that", nil, .soft),
+        (.notSent, "Not sent", "Send again", .coral),
+    ])
+    func outgoing(stage: WatchOutgoingStage, words: String, rest: String?, tone: WatchHomeLine.Tone) {
+        let message = WatchLocalQueuedMessage(
+            commandId: "a", cascadeId: "b", isNewTask: true, title: "", text: "", createdAt: now, stage: stage
+        ).moved(to: stage, waitingFor: stage == .queued ? "for iPhone" : nil)
+        let line = WatchHomeLine.of(message, .english)
+        #expect(line.words == words)
+        #expect(line.rest == rest)
+        #expect(line.tone == tone)
+    }
+
+    @Test("Chinese")
+    func chinese() {
+        let snapshot = WatchVerificationFixtures.sample(["upgrade"], on: "mac-mini", now: now)
+        let line = WatchHomeLine.of(snapshot.sessions[0], in: snapshot, link: .ok, .zhHans)
+        #expect(line.words.contains("已完成"))
+    }
+
+    @Test("The plan is the one of the last turn")
+    func lastPlan() {
+        #expect(WatchPlanProgress.ofLastTurn(in: []) == nil)
+    }
+}
+
+@Suite("Samples for the boards of the Watch")
+struct WatchSampleSceneTests {
+    @Test("Every board of Home, voice, Computers and approvals has one", arguments: [
+        "home", "home-connected", "home-switched", "home-all-hosts", "home-empty", "home-sent", "home-host-offline",
+        "home-no-iphone", "home-no-network", "home-first-sync", "home-first-sync-busy", "home-sign-in",
+        "voice", "voice-listening", "voice-cancel", "voice-tap",
+        "devices", "devices-no-iphone", "devices-no-network",
+        "approve", "approve-hold", "approve-risk", "approve-long", "approve-blocked", "approve-blocked-network",
+    ])
+    func everyBoard(name: String) {
+        #expect(WatchVerificationFixtures.scene(named: name) != nil)
+    }
+
+    @Test("A name that is no board has none")
+    func unknown() {
+        #expect(WatchVerificationFixtures.scene(named: "nothing") == nil)
+    }
+}
+
+@Suite("What a command can do")
+struct CommandDangerTests {
+    @Test("Words for what has no way back", arguments: [
+        ("rm -rf build/cache", "Deletes files"),
+        ("git push --force origin main", "Destructive Git action"),
+        ("sudo make install", "Elevated privileges"),
+        ("sudo rm -rf build", "Deletes files · Elevated privileges"),
+    ])
+    func words(command: String, words: String) {
+        var approval = WatchVerificationFixtures.makePendingApproval()
+        approval.commandLine = command
+        #expect(approval.dangerWords(.english) == words)
+    }
+
+    @Test("Nothing to say about a test or a load test", arguments: ["go test ./...", "vegeta attack -rate=2000/s", "curl example.com"])
+    func harmless(command: String) {
+        #expect(CommandDanger.found(in: command).isEmpty)
+    }
+
+    @Test("The question names the computer, and a request without words of its own says that it waits")
+    func question() {
+        var approval = WatchVerificationFixtures.makePendingApproval()
+        #expect(approval.question(.english) == "Run on MacBook Pro?")
+        approval.hostName = nil
+        #expect(approval.question(.english) == "Run this command?")
+        approval.isWholeCommand = false
+        #expect(approval.question(.english) == "Needs approval")
+        approval.promptTitle = "Allow access to file?"
+        #expect(approval.question(.english) == "Allow access to file?")
+    }
+}
