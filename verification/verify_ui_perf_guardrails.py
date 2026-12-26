@@ -741,13 +741,13 @@ def run_self_test() -> int:
 
     v6_stretched_pill = check_ios_source(
         "apps/ios/App/Home.swift",
-        "Menu {\n    Button(\"A\") {}\n} label: {\n    PocketIonGlassHostPillLabel(hostName: title)\n        .frame(minWidth: 0, maxWidth: .infinity, alignment: .center)\n}\n",
+        "Menu {\n    Button(\"A\") {}\n} label: {\n    PocketIonGlassHostPillLabel(name: title)\n        .frame(minWidth: 0, maxWidth: .infinity, alignment: .center)\n}\n",
     )
     assert len(v6_stretched_pill) == 1 and v6_stretched_pill[0].rule_id == "ios-menu-stretched-glass-pill", v6_stretched_pill
 
     v6_decoupled_pill = check_ios_source(
         "apps/ios/App/Home.swift",
-        "Menu {\n    Button(\"A\") {}\n} label: {\n    Color.clear\n        .frame(minWidth: 0, maxWidth: .infinity)\n}\n.background(alignment: .center) {\n    PocketIonGlassHostPillLabel(hostName: title, isInteractive: false)\n}\n",
+        "Menu {\n    Button(\"A\") {}\n} label: {\n    Color.clear\n        .frame(minWidth: 0, maxWidth: .infinity)\n}\n.background(alignment: .center) {\n    PocketIonGlassHostPillLabel(name: title, isInteractive: false)\n}\n",
     )
     assert len(v6_decoupled_pill) == 0, v6_decoupled_pill
 

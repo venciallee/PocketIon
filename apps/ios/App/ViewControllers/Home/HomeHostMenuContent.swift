@@ -15,7 +15,7 @@ struct HomeHostMenuSnapshot: Equatable {
     }
 
     struct Offline: Equatable {
-        let hint: String?
+        let hint: String
         let hostName: String
         let needsGoogleSignIn: Bool
     }
@@ -23,6 +23,8 @@ struct HomeHostMenuSnapshot: Equatable {
     let isPaired: Bool
     /// Set while the selected host is offline.
     let offline: Offline?
+    /// Set while the selected host is late: its last check failed.
+    let isLate: Bool
     let isAllHostsSelected: Bool
     let isCloudSelected: Bool
     let hosts: [Host]
@@ -42,6 +44,7 @@ struct HomeHostMenuContent: View, Equatable {
     let onPair: () -> Void
     let onGoogleSignIn: () -> Void
     let onReconnect: () -> Void
+    let onRetry: () -> Void
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.snapshot == rhs.snapshot
@@ -72,9 +75,14 @@ struct HomeHostMenuContent: View, Equatable {
                     )
                 }
             } header: {
-                if let hint = offline.hint {
-                    Text(hint)
+                Text(offline.hint)
+            }
+        } else if snapshot.isLate {
+            Section {
+                Button(action: onRetry) {
+                    Label(PocketIonWords.retry(lang), systemImage: "arrow.clockwise")
                 }
+                .accessibilityIdentifier("host-option-retry")
             }
         }
 

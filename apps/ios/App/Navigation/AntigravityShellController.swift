@@ -774,6 +774,7 @@ public struct AntigravityRootContainerView: View {
                     CloudRelaySignInSheet(
                         targetRelayURLString: targetURL.isEmpty ? SAPISIDHashGenerator.defaultOrigin : targetURL,
                         clearExistingSession: store.shouldClearCookiesOnNextCloudReauth,
+                        hostDisplayName: store.signInComputerName(relayURL: targetURL),
                         onAuthenticated: { cookieHeader, finalURL, detectedAuthUser, detectedRelayApiKey in
                             let effectiveURL = RemoteHostInstance.resolveEffectiveRelayTarget(
                                 scannedInput: targetURL,
@@ -1563,8 +1564,22 @@ public struct AntigravityRootContainerView: View {
     @ViewBuilder
     private func isolatedShowcaseSceneView(for showcaseCase: ShowcaseSceneCase) -> some View {
         switch showcaseCase {
-        case .welcome:
+        case .welcome, .welcomeConnecting:
             AntigravityWelcomeView(store: store)
+        case .signInOpening:
+            SignInShowcaseScene(stage: .opening)
+        case .signInSlow:
+            SignInShowcaseScene(stage: .stillOpening)
+        case .signInPage:
+            SignInShowcaseScene(stage: .page)
+        case .signInReturning:
+            SignInShowcaseScene(stage: .returning)
+        case .signInDone:
+            SignInShowcaseScene(stage: .signedIn)
+        case .signInContinue:
+            SignInShowcaseScene(stage: .signedInContinue)
+        case .signInError:
+            SignInShowcaseScene(stage: .unreachable)
         case .connectHost:
             AntigravityWelcomeView(store: store, initialShowConnectSheet: true)
         case .pairQR, .pairQRForeign, .pairQROffline, .pairQRBackOnline, .pairQRNoCamera,
@@ -1572,6 +1587,8 @@ public struct AntigravityRootContainerView: View {
             PairingShowcaseScene(store: store, showcaseCase: showcaseCase)
         case .globalSearch:
             AgentsHomeViewController(store: store, initialShowGlobalSearch: true)
+        case .hostStatus:
+            HostStatusShowcaseView(lang: store.appearancePreferences.language)
         case .sidebarPinned, .sidebarOffline, .sidebarFolded:
             AgentsSidebarDrawerView(store: store, showWelcomeBackdrop: true)
         case .conversationOverview, .artifactsEmpty, .artifactsFailed:

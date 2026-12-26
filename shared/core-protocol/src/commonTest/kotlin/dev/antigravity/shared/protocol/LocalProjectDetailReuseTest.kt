@@ -28,6 +28,15 @@ class LocalProjectDetailReuseTest {
     @Volatile
     private var listedIds: List<String> = listOf("p1", "p2", "p3")
 
+    @Volatile
+    private var nameById: Map<String, String> = emptyMap()
+
+    @Volatile
+    private var folderUriById: Map<String, String> = emptyMap()
+
+    @Volatile
+    private var useSnakeCaseFolder: Boolean = false
+
     private val readIds = MutableStateFlow(emptyList<String>())
 
     @Volatile
@@ -62,6 +71,44 @@ class LocalProjectDetailReuseTest {
         assertEquals(listOf("p1", "p2", "p3"), refreshAndCollectReads(client, forceRefresh = true))
     }
 
+    @Test
+    fun aForcedRefreshDetectsInPlaceProjectRenameAndBypassesMicroCache() = runProjectTest(enableMicroCache = true) { client ->
+        listedIds = listOf("p1")
+        nameById = mapOf("p1" to "OldApp")
+        folderUriById = mapOf("p1" to "file:///Users/dev/workspace/OldApp")
+        assertEquals(listOf("p1"), refreshAndCollectReads(client))
+
+        // Rename project in place within the 180s reuse & micro-cache window
+        clockMs += 5_000L
+        nameById = mapOf("p1" to "NewApp")
+        folderUriById = mapOf("p1" to "file:///Users/dev/workspace/NewApp")
+        useSnakeCaseFolder = true
+
+        val refreshed = client.refreshLocalProjectIndexInBackground(
+            instanceUuidOverride = HOST_UUID,
+            forceRefresh = true,
+        )
+        kotlin.test.assertTrue(refreshed, "In-place project rename with forceRefresh must report refreshed=true")
+        val enriched = client.enrichWorkspacesFromCachedLocalProjects(
+            workspaces = listOf(
+                dev.antigravity.shared.model.WorkspaceInfo(
+                    workspaceUri = "file:///Users/dev/workspace/NewApp",
+                    displayName = "NewApp",
+                    activeBranch = "main",
+                    isCloud = false,
+                    originInstanceUuid = HOST_UUID,
+                    originHostName = "Demo Mac",
+                ),
+            ),
+            defaultInstanceUuid = HOST_UUID,
+            hostNamesByInstanceUuid = mapOf(HOST_UUID to "Demo Mac"),
+        )
+        assertEquals(1, enriched.size)
+        assertEquals("NewApp", enriched.single().displayName)
+        assertEquals("p1", enriched.single().localProjectId)
+        assertEquals("file:///Users/dev/workspace/NewApp", enriched.single().workspaceUri)
+    }
+
     private suspend fun refreshAndCollectReads(
         client: AntigravityKmpRpcClient,
         forceRefresh: Boolean = false,
@@ -71,7 +118,10 @@ class LocalProjectDetailReuseTest {
         return readIds.value.sorted()
     }
 
-    private fun runProjectTest(block: suspend (AntigravityKmpRpcClient) -> Unit) = runTest {
+    private fun runProjectTest(
+        enableMicroCache: Boolean = false,
+        block: suspend (AntigravityKmpRpcClient) -> Unit,
+    ) = runTest {
         withContext(Dispatchers.Default.limitedParallelism(1)) {
             val client = AntigravityKmpRpcClient(
                 host = RemoteHostInstance(
@@ -84,7 +134,7 @@ class LocalProjectDetailReuseTest {
                 relayApiKey = "AI" + "zaSyVALIDKEY0000000000000000000000000",
                 httpClientOverride = HttpClient(relayEngine()),
             )
-            client.setReadMicroCacheEnabledForTesting(false)
+            client.setReadMicroCacheEnabledForTesting(enableMicroCache)
             client.localProjectIndexClockMs = { clockMs }
             client.resolveCloudRelayInstance()
             block(client)
@@ -113,7 +163,17 @@ class LocalProjectDetailReuseTest {
             "ReadProject" -> {
                 val id = ((Json.parseToJsonElement(body) as JsonObject)["id"] as JsonPrimitive).content
                 readIds.update { it + id }
-                """{"project":{"id":"$id","name":"$id"}}"""
+                val name = nameById[id] ?: id
+                val folderUri = folderUriById[id]
+                if (folderUri != null) {
+                    if (useSnakeCaseFolder) {
+                        """{"project":{"id":"$id","name":"$name","project_resources":{"resources":[{"git_folder":{"folder_uri":"$folderUri","git_branch":"main"}}]}}}"""
+                    } else {
+                        """{"project":{"id":"$id","name":"$name","projectResources":{"resources":[{"gitFolder":{"folderUri":"$folderUri","gitBranch":"main"}}]}}}"""
+                    }
+                } else {
+                    """{"project":{"id":"$id","name":"$name"}}"""
+                }
             }
             else -> "{}"
         }

@@ -221,6 +221,26 @@ iPhone `AntigravityBrandMark, on its tile AntigravityBrandVectorBadge` · Androi
 | Room for + and for send, stop and speak. The circle is as big | 36 | 48 | `Composer.button` |
 | From that button to the sides and the bottom | 7 | 4 | `Composer.inset` |
 
+| SignIn | iPhone | Android | Name |
+|---|---|---|---|
+| The mark on the cover, its ring across | 56 | 56 | `SignIn.mark` |
+| The mark and its words sit this much above the middle | 65 | 65 | `SignIn.higher` |
+| From the mark to the words, from the words to a button | 20 | 20 | `SignIn.underMark` |
+| Between the two lines | 4 | 4 | `SignIn.words` |
+| Words to the sides of the screen | 32 | 32 | `SignIn.sides` |
+| The note and the code, from the bottom edge | 50 | 50 | `SignIn.bottom` |
+| Continue and Retry: the text and this on each side | 28 | 28 | `SignIn.buttonSides` |
+| The box the triangle is drawn in, when Google can’t be reached | 40 | 40 | `SignIn.warning` |
+| The app’s usual ring, under a mark that stands still | 26 | 26 | `SignIn.ring` |
+| The lock before the address. It grows with the text | 11 | 11 | `SignIn.lock` |
+| How far the page has loaded, under the bar | 2 | 2 | `SignIn.line` |
+
+| Computer | iPhone | Android | Name |
+|---|---|---|---|
+| Its capsule in the bar of Home | 44 | 44 | `Computer.height` |
+| Room for the dot or the ring | 14 | 14 | `Computer.mark` |
+| The dot | 8 | 8 | `Computer.dot` |
+
 | Scanner | iPhone | Android | Name |
 |---|---|---|---|
 | What the camera sees, how high | 300 | 300 | `Scanner.picture` |
@@ -402,6 +422,7 @@ That is iPhone. Android has the ripple.
 | Computer |  | Name |
 |---|---|---|
 | The dot from one colour to the next | 300 ms | `Motion.Computer.colour` |
+| The same when the computer is gone | 200 ms | `Motion.Computer.colourLost` |
 | The dot becomes a ring | 200 ms | `Motion.Computer.dotToRing` |
 | The arc grows to a full circle and turns green | 220 ms | `Motion.Computer.ringGrow` |
 | Then it shrinks into the dot | 180 ms | `Motion.Computer.ringShrink` |
@@ -414,6 +435,16 @@ That is iPhone. Android has the ripple.
 | Its opacity at its largest | 95 % | `Motion.Computer.haloHigh` |
 | Breaths, at least | 1 | `Motion.Computer.haloLeast` |
 | Breaths, at most. After that only the word stays | 10 | `Motion.Computer.haloMost` |
+| Its size when it comes and when it has closed | 40 % | `Motion.Computer.haloAway` |
+| Its light is even up to this part of the way out | 30 % | `Motion.Computer.haloInner` |
+| as strong as | 60 % | `Motion.Computer.haloInnerLight` |
+| and at this part of the way | 55 % | `Motion.Computer.haloMiddle` |
+| as strong as | 34 % | `Motion.Computer.haloMiddleLight` |
+| The line of the ring | 1.8 | `Motion.Computer.ringLine` |
+| How much of it is drawn while it turns | 28 % | `Motion.Computer.ringArc` |
+| One round of the ring | 1000 ms | `Motion.Computer.ringRound` |
+| The dot grows to, as the ring comes | 1.5 × | `Motion.Computer.dotAway` |
+| The dot comes back from, as the ring shrinks | 1.2 × | `Motion.Computer.dotBack` |
 
 | Launch |  | Name |
 |---|---|---|
@@ -504,6 +535,7 @@ That is iPhone. Android has the ripple.
 | Offline | 离线 | It can’t | Disconnected, Unavailable |
 | Syncing | 正在同步 | Reached, getting what is new, for more than 2 s | Loading, Refreshing |
 | Delayed | 同步延迟 | Behind for 10 s, and the last check failed | Sync delayed, Degraded, Stale |
+| Connecting | 正在连接 | Read aloud while the ring turns for the first time | Loading |
 | Reconnecting | 正在重连 | It was there a moment ago, the app tries again | Connecting again |
 | No conversations yet | 还没有对话 | A list of conversations that has none | No recent chats |
 | No project | 无项目 | A conversation that belongs to none | No Project, Outside of project |
@@ -511,6 +543,8 @@ That is iPhone. Android has the ripple.
 | New worktree | 新建 Worktree | The next conversation gets its own checkout | Create worktree |
 | Local | 本地 | What runs on your computers, over their projects | Desktop |
 | Clear search | 清除搜索 | Empties the search field: the button under “No matches for …”, and read aloud for the one in the field | Reset, Clear |
+| No Network | 无网络 | The phone itself has no network. In place of the name | No internet, Offline |
+| Sign in needed | 需要重新登录 | The computer is there, but the sign-in for it has ended | Session expired, Unauthorized |
 | Show them all | 全部显示 | What a tap on “9 more” does, read aloud | Expand, Load more |
 | Cloud | 云端 | The name of the computer in the cloud, and what runs without one of yours | Antigravity Cloud, Remote |
 | The computer | 电脑 | Starts a sentence about a computer without a name | The host |
@@ -524,6 +558,7 @@ That is iPhone. Android has the ripple.
 | Loading {what} | 正在加载{what} | Only read aloud, while grey bars show. what: artifacts · 产物 | Loading… |
 | No matches for “{what}” | 没有找到“{what}” | A search without results | No results |
 | You can start on {what}. | 可以先从 {what} 开始。 | After why the branches didn’t load. what: the default branch | Use {what} for now |
+| Connecting to {what} | 正在连接 {what} | Under grey bars or a ring, after 2 s. what: the computer’s name | Loading, Please wait |
 
 ## Time and numbers
 

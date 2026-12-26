@@ -38,6 +38,7 @@ dependencies {
     api(platform(libs.androidx.compose.bom))
     api(libs.androidx.core.ktx)
     api(libs.androidx.activity.compose)
+    implementation(libs.androidx.lifecycle.runtime.compose)
     api(libs.androidx.compose.ui)
     api(libs.androidx.compose.ui.graphics)
     api(libs.androidx.compose.ui.tooling.preview)

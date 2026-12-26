@@ -52,13 +52,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.antigravity.android.core.ui.components.AntigravityMaterialSheetContainer
-import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
 import dev.antigravity.android.core.ui.components.PocketIonBrandTile
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
 import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
 import dev.antigravity.android.core.ui.components.PocketIonStatusPill
 import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
+import dev.antigravity.android.core.ui.components.TurningBrandRing
+import dev.antigravity.android.core.ui.components.UsualRingUnderStillMark
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
@@ -67,9 +68,10 @@ import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
-import dev.antigravity.shared.model.AppLocalizationFormatter
+import dev.antigravity.shared.model.CloudRelaySignInWords
 import dev.antigravity.shared.model.RemoteControlPairingGuide
 import dev.antigravity.shared.model.UeSpec
+import dev.antigravity.shared.model.UeWords
 
 /**
  * PocketIon v2 Android Welcome & Onboarding Screen (UE Boards 012, 013, 014, 015):
@@ -81,8 +83,7 @@ import dev.antigravity.shared.model.UeSpec
  * - Board 014: Dimmed hero with borderless coral `Session expired` pill + collapsible coral
  *   error card inside the connect sheet (`Retry Connection` + `Sign in with Google` + tonal
  *   `Pair via QR Code`), never fabricating unavailable token ages.
- * - Board 015: Unboxed connecting stack with `26dp` PocketIon breathing ring spinner,
- *   localized status copy, and `Cancel` text action.
+ * - `v2-ds-signin`: while it connects the ring of the tile turns, under it the computer's name and `Cancel`.
  */
 @Composable
 fun WelcomeAndPairingScreen(
@@ -190,7 +191,9 @@ fun WelcomeAndPairingScreen(
         ) {
             Spacer(modifier = Modifier.weight(0.86f))
 
-            PocketIonBrandTile(size = UeSpec.Tile.WELCOME.dp, cornerRadius = radii.xl20)
+            TurningBrandRing(turning = isConnecting) { angle ->
+                PocketIonBrandTile(size = UeSpec.Tile.WELCOME.dp, cornerRadius = radii.xl20, ringRotation = angle)
+            }
 
             Spacer(modifier = Modifier.height(spacing.s20))
 
@@ -249,23 +252,19 @@ fun WelcomeAndPairingScreen(
                     verticalArrangement = Arrangement.spacedBy(spacing.s14),
                     modifier = Modifier.testTag("welcome-connecting-card"),
                 ) {
-                    PocketIonBrandRingSpinner(
-                        size = spacing.s24 + spacing.s2,
-                        strokeWidth = metrics.progressRingStrokeWidth,
-                    )
+                    UsualRingUnderStillMark()
 
                     Text(
-                        text = statusText?.takeIf { it.isNotBlank() }
-                            ?.let { AppLocalizationFormatter.localizeConnectionStatus(it, lang) }
-                            ?: tr("Connecting to Antigravity…", "正在连接 Antigravity…"),
+                        text = CloudRelaySignInWords.connectingTo(hostName, lang),
                         style = style.typography.bodyMedium.copy(fontSize = 15.sp),
                         color = colors.inkSecondary,
-                        maxLines = 1,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
 
                     PocketIonTextActionButton(
-                        text = tr("Cancel", "取消"),
+                        text = UeWords.cancel(lang),
                         onClick = onCancelConnecting,
                         size = PocketIonButtonSize.SMALL_40,
                         tint = colors.inkReading,

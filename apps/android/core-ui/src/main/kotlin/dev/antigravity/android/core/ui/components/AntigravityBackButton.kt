@@ -21,6 +21,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -104,6 +106,10 @@ fun PocketIonTopAppBar(
     onNavigateBack: (() -> Unit)? = null,
     navigationIcon: (@Composable () -> Unit)? = null,
     subtitle: String? = null,
+    /** More than one where the title may not be cut with large text. */
+    titleMaxLines: Int = 1,
+    /** In the place of [subtitle] when the second line is more than words. */
+    subtitleContent: (@Composable () -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     val style = LocalPocketIonStyle.current
@@ -136,10 +142,13 @@ fun PocketIonTopAppBar(
                 text = title,
                 style = style.typography.titleLarge.copy(lineHeight = TITLE_LINE).wholeLines(),
                 color = colors.inkReading,
-                maxLines = 1,
+                maxLines = titleMaxLines,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.semantics { heading() },
             )
-            if (!subtitle.isNullOrBlank()) {
+            if (subtitleContent != null) {
+                subtitleContent()
+            } else if (!subtitle.isNullOrBlank()) {
                 Text(
                     text = subtitle,
                     style = style.typography.bodyMedium.wholeLines(),
