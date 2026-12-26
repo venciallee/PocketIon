@@ -97,6 +97,10 @@ ALL_XCUITESTS: list[str] = [
     "testNewAutomationFitsAtTheLargestTextWithTheKeyboardUp",
     "testNewAutomationKeepsTheTextWhileTheComputerIsOffline",
     "testNewConversationAsksWhatToBuildAndGoesWithTheFirstMessage",
+    # AntigravityMarkUITests.swift, an extension of the same class
+    "testIslandMarkSaysItsStateWithTheDotAlone",
+    "testActivitySheetMarksSayWhichAgentNeedsYou",
+    "testWidgetMarkIsGreyOfflineAndHasTheOneColourOfTheSystem",
     # AntigravityDesignSizeUITests.swift, another one
     "testSettingsRowsAndSectionsFollowTheData",
     "testSettingsSubpagesKeepTheGapBetweenSections",
@@ -1160,6 +1164,7 @@ UITEST_SUITE_FILES = (
     "tests/ios-ui/AntigravityMediaEmbedUITests.swift",
     "tests/ios-ui/ComposerRowUITests.swift",
     "tests/ios-ui/NewConversationPageUITests.swift",
+    "tests/ios-ui/AntigravityMarkUITests.swift",
     "tests/ios-ui/AntigravityDesignSizeUITests.swift",
     "tests/ios-ui/AntigravityBrandUITests.swift",
     "tests/ios-ui/PocketIonSheetUITests.swift",

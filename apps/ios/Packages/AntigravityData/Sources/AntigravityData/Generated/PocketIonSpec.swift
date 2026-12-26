@@ -327,6 +327,28 @@ public enum PocketIonSpec {
         public static let rowOpacity: Double = 0.88
     }
 
+    /// The brand mark: a ring with a gap at the top right, >_ in it, and in the gap a dot for what needs a look
+    public enum Mark {
+        /// The square all of these are measured in
+        public static let grid: CGFloat = 24
+        /// The ring and the prompt
+        public static let line: CGFloat = 2.2
+        /// The same on the Watch, where it is small and on black
+        public static let watchLine: CGFloat = 2.3
+        /// The ring, around the middle of the square
+        public static let radius: CGFloat = 8.2
+        /// Where the ring starts, in degrees from the right, clockwise
+        public static let start: CGFloat = -25
+        /// How far it goes; what is left is the gap for the dot
+        public static let sweep: CGFloat = 305
+        /// The dot, across. No edge around it
+        public static let dot: CGFloat = 3.8
+        /// Its middle, from the left
+        public static let dotX: CGFloat = 17.05
+        /// Its middle, from the top
+        public static let dotY: CGFloat = 5.54
+    }
+
     /// What moves, and how. Seconds, points, shares of 1 and degrees.
     public enum Motion {
         public enum Spring {

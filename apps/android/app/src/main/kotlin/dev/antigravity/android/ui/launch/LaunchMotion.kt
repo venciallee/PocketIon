@@ -15,8 +15,6 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.center
 import androidx.compose.ui.graphics.Color
-import dev.antigravity.android.core.ui.components.BRAND_LINE_WIDTH
-import dev.antigravity.android.core.ui.components.BRAND_RING_RADIUS
 import dev.antigravity.android.core.ui.motion.withUnscaledMotion
 import dev.antigravity.shared.model.LaunchMark
 import dev.antigravity.shared.model.LaunchPage
@@ -65,8 +63,8 @@ internal data class LaunchPicture(
 ) {
     /** One step of the mark's grid. */
     val unit: Float get() = disc / DISC * UNIT
-    val ringRadius: Float get() = BRAND_RING_RADIUS * unit
-    val ringLine: Float get() = BRAND_LINE_WIDTH * unit
+    val ringRadius: Float get() = UeSpec.Mark.RADIUS * unit
+    val ringLine: Float get() = UeSpec.Mark.LINE * unit
 
     companion object {
         /** The disc and the grid of `ic_splash_foreground` on it. */

@@ -19,7 +19,6 @@ private enum WatchComplicationStyle {
 
     // Colors (`001_v2_Tokens` Dark + `003` / `143`)
     static let inkPrimary = hex(0xF4F5F6)
-    static let inkGlyph = hex(0xF0F1F4)
     static let inkOnPrimary = hex(0x08090A)
     static let inkSecondary = hex(0x9A9CA2)
     static let inkOffline = hex(0x808288)
@@ -356,21 +355,28 @@ private struct StatusComplicationView: View {
         renderingMode == .fullColor
     }
 
-    private var markRingTint: Color {
-        guard isFullColor else { return .white }
-        switch visualState {
-        case .offline, .stale:
-            return WatchComplicationStyle.inkOffline
-        case .done:
-            return WatchComplicationStyle.emerald
-        case .needsApproval, .running, .ready:
-            return WatchComplicationStyle.inkGlyph
-        }
+    /// The finished conversation on show still has an answer nobody read.
+    private var isDoneUnread: Bool {
+        visualState == .done && entry.doneSessions.first?.hasUnread == true
     }
 
+    /// The dot in the ring's gap: amber needs you, emerald unread, otherwise none.
     private var markStatusDotColor: Color? {
-        guard visualState == .needsApproval else { return nil }
-        return isFullColor ? WatchComplicationStyle.amber : .white
+        guard visualState == .needsApproval || isDoneUnread else { return nil }
+        guard isFullColor else { return .white }
+        return isDoneUnread ? WatchComplicationStyle.emerald : WatchComplicationStyle.amber
+    }
+
+    /// Blue and gold, grey without a live connection, white where the watch face gives the colour.
+    @ViewBuilder
+    private func mark(size: CGFloat) -> some View {
+        if !isFullColor {
+            AntigravityBrandMonochromeMark(tint: .white, size: size, statusDotColor: markStatusDotColor)
+        } else if visualState == .offline || visualState == .stale {
+            AntigravityBrandMonochromeMark(tint: WatchComplicationStyle.inkOffline, size: size)
+        } else {
+            AntigravityBrandMark(size: size, statusDotColor: markStatusDotColor, appearance: .dark)
+        }
     }
 
     private var hostName: String {
@@ -425,7 +431,7 @@ private struct StatusComplicationView: View {
         case .needsApproval:
             return WatchComplicationStyle.amber
         case .done:
-            return WatchComplicationStyle.emerald
+            return isDoneUnread ? WatchComplicationStyle.emerald : WatchComplicationStyle.inkSecondary
         case .offline, .stale:
             return WatchComplicationStyle.inkOffline
         case .running, .ready:
@@ -453,11 +459,7 @@ private struct StatusComplicationView: View {
     private var rectangularBody: some View {
         VStack(alignment: .leading, spacing: WatchComplicationStyle.rectRowSpacing) {
             HStack(spacing: WatchComplicationStyle.rectHeaderGap) {
-                AntigravityBrandMonochromeMark(
-                    tint: markRingTint,
-                    size: WatchComplicationStyle.rectMarkSize,
-                    statusDotColor: markStatusDotColor
-                )
+                mark(size: WatchComplicationStyle.rectMarkSize)
                 Text(primaryTitle)
                     .font(WatchComplicationStyle.rectTitleFont)
                     .foregroundStyle(isFullColor ? WatchComplicationStyle.inkPrimary : .primary)
@@ -491,11 +493,7 @@ private struct StatusComplicationView: View {
             AccessoryWidgetBackground()
             if let steps = entry.stepProgress, visualState == .needsApproval || visualState == .running {
                 VStack(spacing: 1) {
-                    AntigravityBrandMonochromeMark(
-                        tint: markRingTint,
-                        size: WatchComplicationStyle.circularMarkWithRatioSize,
-                        statusDotColor: markStatusDotColor
-                    )
+                    mark(size: WatchComplicationStyle.circularMarkWithRatioSize)
                     Text("\(steps.current)/\(steps.total)")
                         .font(WatchComplicationStyle.circularRatioFont)
                         .foregroundStyle(isFullColor ? WatchComplicationStyle.inkPrimary : .primary)
@@ -503,11 +501,7 @@ private struct StatusComplicationView: View {
                         .minimumScaleFactor(0.8)
                 }
             } else {
-                AntigravityBrandMonochromeMark(
-                    tint: markRingTint,
-                    size: WatchComplicationStyle.circularMarkSoloSize,
-                    statusDotColor: markStatusDotColor
-                )
+                mark(size: WatchComplicationStyle.circularMarkSoloSize)
             }
         }
         .widgetAccentable()
@@ -516,15 +510,11 @@ private struct StatusComplicationView: View {
     // MARK: - Corner Complication
 
     private var cornerBody: some View {
-        AntigravityBrandMonochromeMark(
-            tint: markRingTint,
-            size: WatchComplicationStyle.cornerMarkSize,
-            statusDotColor: markStatusDotColor
-        )
-        .widgetAccentable()
-        .widgetLabel {
-            Text(cornerLabelText)
-        }
+        mark(size: WatchComplicationStyle.cornerMarkSize)
+            .widgetAccentable()
+            .widgetLabel {
+                Text(cornerLabelText)
+            }
     }
 
     private var cornerLabelText: String {

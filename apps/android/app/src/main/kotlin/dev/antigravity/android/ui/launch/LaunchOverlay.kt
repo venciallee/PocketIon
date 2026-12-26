@@ -40,7 +40,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.toSize
 import dev.antigravity.android.R
-import dev.antigravity.android.core.ui.components.BRAND_LINE_WIDTH
 import dev.antigravity.android.core.ui.components.brandPromptPath
 import dev.antigravity.android.core.ui.components.brandRingBrush
 import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
@@ -226,7 +225,7 @@ private fun DrawScope.drawLaunch(motion: LaunchMotion, paint: LaunchPaint) {
                 path = paint.promptPath,
                 color = paint.prompt,
                 alpha = LaunchPlan.prompt(sinceGo),
-                style = Stroke(width = BRAND_LINE_WIDTH, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                style = Stroke(width = UeSpec.Mark.LINE, cap = StrokeCap.Round, join = StrokeJoin.Round),
             )
         }
         rotate(LaunchPlan.turn(ms, go), Offset.Zero) {

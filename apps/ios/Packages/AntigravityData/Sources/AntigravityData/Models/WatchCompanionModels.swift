@@ -1588,7 +1588,8 @@ public struct WatchCompanionSnapshot: Codable, Sendable, Equatable {
             String(firstRunning?.totalSteps ?? -1),
             String(doneSessions.count),
             firstDone?.cascadeId ?? "",
-            firstDone?.title ?? ""
+            firstDone?.title ?? "",
+            firstDone?.hasUnread == true ? "1" : "0"
         ].joined(separator: "|")
     }
 
@@ -1607,7 +1608,9 @@ public struct WatchCompanionSnapshot: Codable, Sendable, Equatable {
             String(approval?.stepIndex ?? -1),
             count(.waitingApproval),
             count(.running),
-            count(.done)
+            count(.done),
+            // The green dot has to go out when the conversation is read.
+            sessions.first(where: { $0.status == .done })?.hasUnread == true ? "1" : "0"
         ].joined(separator: "|")
     }
 

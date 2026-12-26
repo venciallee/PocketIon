@@ -1,3 +1,4 @@
+import CoreGraphics
 import XCTest
 
 /// Real watchOS Interactive XCUITest E2E Suite covering all 8 Apple Watch companion screens (`W01`..`W08`),
@@ -303,6 +304,77 @@ final class PocketIonWatchUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["PocketIon"].waitForExistence(timeout: 6))
         XCTAssertTrue(app.buttons["watch.home.session.cas-rate-limiter"].waitForExistence(timeout: 4))
         XCTAssertTrue(app.buttons["watch.home.session.cas-dark-mode-settings"].waitForExistence(timeout: 4))
+    }
+
+    // MARK: - The mark in the list: the ring keeps its colours, the dot in its gap says the state
+
+    func testHomeMarkHasADotOnlyWhereSomethingIsLeftToDo() throws {
+        let app = launchWatchApp(verifyScene: "W01_SESSIONS", extraArguments: ["--watch-finished"])
+        let dots: [(session: String, dot: MarkDot)] = [
+            ("cas-rate-limiter", .amber),
+            ("cas-upgrade-go-125", .emerald),
+            ("cas-config-keys", .none),
+            ("cas-flaky-test", .coral),
+            ("cas-ledger-migration", .none),
+        ]
+        for (session, dot) in dots {
+            let row = app.buttons["watch.home.session.\(session)"]
+            XCTAssertTrue(ensureVisible(row, in: app), "\(session) must be in the list")
+            Thread.sleep(forTimeInterval: 1)  // The list comes to rest.
+            XCTAssertEqual(try markDot(in: row, of: app), dot, "The dot of \(session)")
+        }
+    }
+
+    func testHomeMarkWithoutIPhoneKeepsOnlyWhatIsStillTrue() throws {
+        let app = launchWatchApp(
+            verifyScene: "W01_SESSIONS",
+            extraArguments: ["--watch-finished", "--watch-link-state", "no-iphone"]
+        )
+        let dots: [(session: String, dot: MarkDot)] = [
+            ("cas-rate-limiter", .none), ("cas-upgrade-go-125", .emerald), ("cas-flaky-test", .coral),
+            ("cas-ledger-migration", .none),
+        ]
+        for (session, dot) in dots {
+            let row = app.buttons["watch.home.session.\(session)"]
+            XCTAssertTrue(ensureVisible(row, in: app), "\(session) must be in the list")
+            Thread.sleep(forTimeInterval: 1)  // The list comes to rest.
+            XCTAssertEqual(try markDot(in: row, of: app), dot, "The dot of \(session) without the iPhone")
+        }
+    }
+
+    private enum MarkDot: String {
+        case amber, emerald, coral, none
+    }
+
+    /// Reads the screen at the middle of the dot. The mark is 24 points large and 10 from the row's edge
+    /// (`WatchMetrics.shapeEdge`), and accessibility doesn't see it.
+    private func markDot(in row: XCUIElement, of app: XCUIApplication) throws -> MarkDot {
+        let picture = try XCTUnwrap(XCUIScreen.main.screenshot().image.cgImage)
+        let scale = CGFloat(picture.width) / app.frame.width
+        let place = CGPoint(x: row.frame.minX + 10 + 17.05, y: row.frame.midY - 12 + 5.54)
+        let pixel = try XCTUnwrap(picture.cropping(to: CGRect(
+            x: (place.x * scale).rounded(.down), y: (place.y * scale).rounded(.down), width: 1, height: 1
+        )))
+        var bytes = [UInt8](repeating: 0, count: 4)
+        let isDrawn = bytes.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(
+                data: buffer.baseAddress,
+                width: 1,
+                height: 1,
+                bitsPerComponent: 8,
+                bytesPerRow: 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return false }
+            context.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            return true
+        }
+        XCTAssertTrue(isDrawn, "Could not read the screen")
+        let (red, green, blue) = (Int(bytes[0]), Int(bytes[1]), Int(bytes[2]))
+        print("[WATCH-UITEST] dot \(red) \(green) \(blue)")
+        guard max(red, green, blue) - min(red, green, blue) > 60 else { return .none }
+        if green > red { return .emerald }
+        return green - blue > 40 ? .amber : .coral
     }
 
     // MARK: - Long conversation: opens at the latest message, earlier ones load on scroll

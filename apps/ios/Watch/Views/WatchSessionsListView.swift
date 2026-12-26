@@ -385,15 +385,18 @@ public struct WatchSessionsListView: View {
 
     private func markVariant(for session: WatchSessionSnapshot) -> WatchMarkVariant {
         if session.status == .done {
-            return .done
+            return .done(isUnread: session.hasUnread)
         }
         let hasQueued = !store.localQueuedMessages(for: session.cascadeId).isEmpty || session.latestQueuedBubble != nil
         if hasQueued {
-            return .cached(hasPendingApproval: false)
+            return .cached
         }
-        let sessionLink = store.linkState(for: session)
-        if !sessionLink.isOk {
-            return .cached(hasPendingApproval: session.status == .waitingApproval)
+        // A failure nobody has opened is still true without a connection. That it needs you may not be.
+        if session.status == .error, session.hasUnread {
+            return .error
+        }
+        guard store.linkState(for: session).isOk else {
+            return .cached
         }
         switch session.status {
         case .waitingApproval:
@@ -401,9 +404,10 @@ public struct WatchSessionsListView: View {
         case .running:
             return .running(isAnimated: !store.isVerificationMode)
         case .done:
-            return .done
+            return .done(isUnread: session.hasUnread)
         case .error:
-            return .error
+            // Opened, so the dot is out, as in the lists. The word still says that it failed.
+            return .done()
         case .idle:
             return .idle
         }

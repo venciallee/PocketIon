@@ -1186,14 +1186,15 @@ public struct WatchMarkTile: View {
 public enum WatchMarkVariant: Equatable, Sendable {
     case waitingApproval
     case running(isAnimated: Bool = true)
-    case done
+    case done(isUnread: Bool = false)
     case error
     case idle
-    case cached(hasPendingApproval: Bool = false)
+    case cached
     case openRingOnly(tint: Color = WatchTheme.ink)
 }
 
-/// Pure-vector PocketIon open-ring + prompt mark (`viewBox="0 0 24 24"`).
+/// The mark on the Watch, in the whole 24 square: ring blue and gold, prompt in ink. Only the dot in the gap says the
+/// state. Idle and cached are grey. `openRingOnly` is progress and has no prompt.
 public struct WatchPocketIonMark: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
@@ -1216,33 +1217,22 @@ public struct WatchPocketIonMark: View {
         self.strokeWidth = strokeWidth
     }
 
-    private var resolvedStrokeWidth: CGFloat {
-        strokeWidth ?? max(1.4, size * (2.2 / 24.0))
+    private var scale: CGFloat { size / PocketIonSpec.Mark.grid }
+
+    private var strokeStyle: StrokeStyle {
+        let line = showsPrompt ? PocketIonSpec.Mark.watchLine : PocketIonSpec.Mark.line
+        return StrokeStyle(lineWidth: strokeWidth ?? max(1.4, line * scale), lineCap: .round, lineJoin: .round)
     }
 
-    private var ringColor: Color {
+    /// The ring's one colour, or nil where it is blue and gold.
+    private var ringTint: Color? {
         switch variant {
-        case .waitingApproval, .running:
-            return WatchTheme.ink
-        case .done:
-            return WatchTheme.emerald
-        case .error:
-            return WatchTheme.coral
+        case .waitingApproval, .running, .done, .error:
+            return nil
         case .idle, .cached:
             return WatchTheme.soft
         case .openRingOnly(let tint):
             return tint
-        }
-    }
-
-    private var promptColor: Color {
-        switch variant {
-        case .waitingApproval, .running, .done, .error:
-            return WatchTheme.ink
-        case .idle, .cached:
-            return WatchTheme.soft
-        case .openRingOnly:
-            return .clear
         }
     }
 
@@ -1255,113 +1245,87 @@ public struct WatchPocketIonMark: View {
         switch variant {
         case .waitingApproval:
             return WatchTheme.amber
-        case .cached(let hasPendingApproval):
-            return hasPendingApproval ? WatchTheme.amber : nil
         case .error:
             return WatchTheme.coral
-        default:
+        case .done(let isUnread):
+            return isUnread ? WatchTheme.emerald : nil
+        case .running, .idle, .cached, .openRingOnly:
             return nil
         }
     }
 
-    private var shouldPauseLiveMotion: Bool {
-        isLuminanceReduced || scenePhase != .active
+    private var isSpinning: Bool {
+        guard case .running(isAnimated: true) = variant else { return false }
+        return !reduceMotion && !isLuminanceReduced && scenePhase == .active
     }
 
     public var body: some View {
-        switch variant {
-        case .running(let isAnimated) where isAnimated && !reduceMotion && !shouldPauseLiveMotion:
-            ZStack {
+        // Drawn once: each frame only turns it.
+        let ring = openRing
+        ZStack {
+            if isSpinning {
                 TimelineView(.animation(minimumInterval: 1.0 / 15.0, paused: false)) { context in
                     let t = context.date.timeIntervalSinceReferenceDate
                     let angle = (t / WatchMotion.ringSpinDuration * 360.0)
                         .truncatingRemainder(dividingBy: 360.0)
-                    openRingStroke(ringRotation: angle, ringOpacity: 1.0)
+                    ring.rotationEffect(.degrees(angle))
                 }
-                staticPromptAndDotLayer
+            } else {
+                ring
             }
-            .frame(width: size, height: size)
-        case .running(let isAnimated) where isAnimated && reduceMotion && !shouldPauseLiveMotion:
-            ZStack {
-                TimelineView(.animation(minimumInterval: 0.2, paused: false)) { context in
-                    let t = context.date.timeIntervalSinceReferenceDate
-                    let pulse = 0.65 + 0.35 * ((sin(t * 2.0 * .pi / WatchMotion.ringSpinDuration) + 1.0) * 0.5)
-                    openRingStroke(ringRotation: 0, ringOpacity: pulse)
-                }
-                staticPromptAndDotLayer
-            }
-            .frame(width: size, height: size)
-        default:
-            markCanvas(ringRotation: 0, ringOpacity: 1.0)
+            promptAndDot
         }
-    }
-
-    private func openRingStroke(ringRotation: Double, ringOpacity: Double) -> some View {
-        let scale = size / 24.0
-        let lw = resolvedStrokeWidth
-        return Path { path in
-            path.addArc(
-                center: CGPoint(x: 12 * scale, y: 12 * scale),
-                radius: 8.2 * scale,
-                startAngle: .degrees(-25.0),
-                endAngle: .degrees(280.0),
-                clockwise: false
-            )
-        }
-        .stroke(
-            ringColor.opacity(ringOpacity),
-            style: StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round)
-        )
-        .rotationEffect(.degrees(ringRotation))
+        .frame(width: size, height: size)
     }
 
     @ViewBuilder
-    private var staticPromptAndDotLayer: some View {
-        let scale = size / 24.0
-        let lw = resolvedStrokeWidth
+    private var openRing: some View {
+        let arc = Path { path in
+            path.addArc(
+                center: CGPoint(x: size / 2, y: size / 2),
+                radius: PocketIonSpec.Mark.radius * scale,
+                startAngle: .degrees(PocketIonSpec.Mark.start),
+                endAngle: .degrees(PocketIonSpec.Mark.start + PocketIonSpec.Mark.sweep),
+                clockwise: false
+            )
+        }
+        if let ringTint {
+            arc.stroke(ringTint, style: strokeStyle)
+        } else {
+            arc.stroke(
+                LinearGradient(
+                    stops: AntigravityBrandMark.ringStopsDark,
+                    startPoint: Self.ringStart,
+                    endPoint: Self.ringEnd
+                ),
+                style: strokeStyle
+            )
+        }
+    }
 
+    /// `AntigravityBrandMark.ringStart` and `ringEnd` are for the mark's own box. This is the whole square.
+    private static let ringStart = UnitPoint(x: 0.25833, y: 0.74167)
+    private static let ringEnd = UnitPoint(x: 0.74167, y: 0.25833)
+
+    @ViewBuilder
+    private var promptAndDot: some View {
         if showsPrompt {
             Path { path in
                 path.move(to: CGPoint(x: 8.7 * scale, y: 9.5 * scale))
                 path.addLine(to: CGPoint(x: 11.2 * scale, y: 12.0 * scale))
                 path.addLine(to: CGPoint(x: 8.7 * scale, y: 14.5 * scale))
-            }
-            .stroke(
-                promptColor,
-                style: StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round)
-            )
-
-            Path { path in
                 path.move(to: CGPoint(x: 12.6 * scale, y: 14.7 * scale))
                 path.addLine(to: CGPoint(x: 15.6 * scale, y: 14.7 * scale))
             }
-            .stroke(
-                promptColor,
-                style: StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round)
-            )
+            .stroke(ringTint ?? WatchTheme.ink, style: strokeStyle)
         }
 
-        if let dotColor = gapDotColor {
-            let dotCenter = CGPoint(x: 17.05 * scale, y: 5.54 * scale)
-            let dotDiameter = 3.8 * scale
-            let knockoutWidth = max(0.8, 1.2 * scale)
+        if let gapDotColor {
             Circle()
-                .fill(dotColor)
-                .frame(width: dotDiameter, height: dotDiameter)
-                .overlay(
-                    Circle()
-                        .stroke(Color.black, lineWidth: knockoutWidth)
-                )
-                .position(dotCenter)
+                .fill(gapDotColor)
+                .frame(width: PocketIonSpec.Mark.dot * scale, height: PocketIonSpec.Mark.dot * scale)
+                .position(x: PocketIonSpec.Mark.dotX * scale, y: PocketIonSpec.Mark.dotY * scale)
         }
-    }
-
-    private func markCanvas(ringRotation: Double, ringOpacity: Double) -> some View {
-        ZStack {
-            openRingStroke(ringRotation: ringRotation, ringOpacity: ringOpacity)
-            staticPromptAndDotLayer
-        }
-        .frame(width: size, height: size)
     }
 }
 

@@ -285,6 +285,7 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
     case sheetShortPinned = "UE20_SHEET_SHORT_PINNED"
     case modelUsage = "UE09B_MODEL_USAGE"
     case liveActivityLive = "UE13B_LIVE_ACTIVITY_LIVE"
+    case widgets = "UE13D_WIDGETS"
     case richMediaStress = "UE07D_RICH_MEDIA_STRESS"
     case markdownPreviewStress = "UE07I_MARKDOWN_PREVIEW_STRESS"
     case stepsRailRunning = "UE07E_STEPS_RAIL_RUNNING"
@@ -295,6 +296,7 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
     case tableWide = "UE07J_TABLE_WIDE"
     case tableNames = "UE07K_TABLE_NAMES"
     case topOfList = "UE07L_TOP_OF_LIST"
+    case activitySwarm = "UE07M_ACTIVITY_SWARM"
 
     public static func resolve(_ raw: String) -> ShowcaseSceneCase? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -384,6 +386,8 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
             return .modelUsage
         case "ue13b", "live-activity-live", "dynamic-island":
             return .liveActivityLive
+        case "ue13d", "widgets":
+            return .widgets
         case "ue07d", "rich-media-stress", "rich-media":
             return .richMediaStress
         case "ue07i", "markdown-preview-stress", "markdown-preview":
@@ -404,6 +408,8 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
             return .tableNames
         case "ue07l", "top-of-list":
             return .topOfList
+        case "ue07m", "activity-swarm":
+            return .activitySwarm
         default:
             return nil
         }

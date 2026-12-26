@@ -352,7 +352,9 @@ public final class WatchAppStore {
 
         switch scene {
         case .sessions:
-            break
+            if CommandLine.arguments.contains("--watch-finished") {
+                snapshot.sessions += WatchVerificationFixtures.makeFinishedSessions()
+            }
         case .devices:
             navigationPath = [.devices]
         case .chatStream:

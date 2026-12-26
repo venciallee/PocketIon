@@ -13450,6 +13450,14 @@ public class AntigravityCoreCoordinator(
     /** Optional platform callback invoked to clear delivered alert notifications when a conversation is marked read. */
     public var onMarkReadNotificationClear: ((cascadeId: String) -> Unit)? = null
 
+    /** Optional platform callback: the computer refused to mark a conversation as read, so it is unread again. */
+    public var onMarkReadRefused: ((cascadeId: String) -> Unit)? = null
+
+    private fun revertRefusedMarkRead(cascadeId: String) {
+        conversationSyncStore.revertMarkReadToUnread(cascadeId)
+        runCatching { onMarkReadRefused?.invoke(cascadeId) }
+    }
+
     /**
      * Classifies whether a mark-read write error represents an explicit host refusal
      * (permission, capability unsupported, or non-transient 4xx rejection) rather than
@@ -13523,7 +13531,7 @@ public class AntigravityCoreCoordinator(
             throw e
         } catch (e: Throwable) {
             if (isExplicitHostRefusalForMarkRead(e)) {
-                conversationSyncStore.revertMarkReadToUnread(record.cascadeId)
+                revertRefusedMarkRead(record.cascadeId)
                 if (emitErrors) {
                     reportCapabilityError(e.message ?: "Failed to mark conversation read")
                 }
@@ -13573,7 +13581,7 @@ public class AntigravityCoreCoordinator(
                 throw e
             } catch (e: Throwable) {
                 if (isExplicitHostRefusalForMarkRead(e)) {
-                    conversationSyncStore.revertMarkReadToUnread(record.cascadeId)
+                    revertRefusedMarkRead(record.cascadeId)
                 }
                 // Transient/offline errors leave the record persisted for the next reconnect.
             }

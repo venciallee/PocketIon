@@ -1087,7 +1087,7 @@ private fun ActivityFinishedTaskRow(
 }
 
 @Composable
-private fun SwarmHierarchyTreeSection(
+internal fun SwarmHierarchyTreeSection(
     board: SwarmBoardPayload,
     waitingCount: Int,
     onOpenWorker: (String) -> Unit,
@@ -1147,13 +1147,7 @@ private fun SwarmHierarchyTreeSection(
                 }
                 PocketIonBrandMark(
                     size = style.iconSizes.androidBar + spacing.s2,
-                    tint = colors.brandRingStroke,
-                    status = when {
-                        waitingCount > 0 -> PocketIonBrandMarkStatus.NEEDS_YOU
-                        doneCount == totalCount && totalCount > 0 -> PocketIonBrandMarkStatus.DONE
-                        else -> PocketIonBrandMarkStatus.NONE
-                    },
-                    dotKnockoutColor = colors.surfacePopover,
+                    status = if (waitingCount > 0) PocketIonBrandMarkStatus.NEEDS_YOU else PocketIonBrandMarkStatus.NONE,
                 )
             }
         }
@@ -1224,6 +1218,7 @@ private fun SwarmWorkerMiniCard(
     val markStatus = when (member.status) {
         CortexStepStatus.WAITING, CortexStepStatus.BLOCKED -> PocketIonBrandMarkStatus.NEEDS_YOU
         CortexStepStatus.ERROR -> PocketIonBrandMarkStatus.FAILED
+        // Also a finished one: nobody has to read what an agent wrote.
         else -> PocketIonBrandMarkStatus.NONE
     }
     val statusLabel = when (member.status) {
@@ -1267,12 +1262,7 @@ private fun SwarmWorkerMiniCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(spacing.s8),
             ) {
-                PocketIonBrandMark(
-                    size = style.iconSizes.mark,
-                    tint = colors.brandRingStroke,
-                    status = markStatus,
-                    dotKnockoutColor = colors.surfacePopover,
-                )
+                PocketIonBrandMark(size = style.iconSizes.mark, status = markStatus)
                 Text(
                     text = member.name,
                     style = style.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),

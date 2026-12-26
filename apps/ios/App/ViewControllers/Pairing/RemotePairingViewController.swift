@@ -1732,10 +1732,7 @@ public struct RemotePairingViewController: View {
                         leading: .custom(
                             AnyView(
                                 AntigravityIconBadge(slot: .neutral) {
-                                    AntigravityBrandMonochromeMark(
-                                        tint: PocketIonAccentSlot.neutral.glyphColor,
-                                        size: 13
-                                    )
+                                    AntigravityBrandMark(size: 16)
                                 }
                             )
                         ),
@@ -1766,10 +1763,7 @@ public struct RemotePairingViewController: View {
                         leading: .custom(
                             AnyView(
                                 AntigravityIconBadge(slot: .neutral) {
-                                    AntigravityBrandMonochromeMark(
-                                        tint: PocketIonAccentSlot.neutral.glyphColor,
-                                        size: 13
-                                    )
+                                    AntigravityBrandMark(size: 16)
                                 }
                             )
                         ),
@@ -1982,7 +1976,7 @@ public struct RemotePairingViewController: View {
                     statusDotSlot: hasUpdate ? .ionBlue : nil,
                     leading: .custom(
                         AnyView(
-                            AntigravityBrandMonochromeMark(tint: AntigravityTheme.inkReading, size: 16)
+                            AntigravityBrandMark(size: 16)
                                 .frame(
                                     width: PocketIonMetrics.IconBadge.width,
                                     height: PocketIonMetrics.IconBadge.height
