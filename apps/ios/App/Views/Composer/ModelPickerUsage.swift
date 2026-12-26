@@ -18,8 +18,8 @@ struct ModelQuotaSection: View {
     var body: some View {
         let quota = store.usageQuota
         let layout = dynamicTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(spacing: PocketIonSpacing.s8))
-            : AnyLayout(HStackLayout(spacing: PocketIonSpacing.s8))
+            ? AnyLayout(VStackLayout(spacing: PocketIonSpacing.s10))
+            : AnyLayout(HStackLayout(spacing: PocketIonSpacing.s10))
 
         PocketIonSheetBoxes(lang.t("Quota", "额度")) {
             layout {

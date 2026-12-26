@@ -66,7 +66,8 @@ struct HomeBranchPickerSheet: View {
             } else {
                 PocketIonModalSheet(
                     .list, header: header(sheet), state: state(of: sheet), skeleton: skeleton, lastRow: lastRow(of: sheet),
-                    identifiers: Self.identifiers, onClose: onDismiss
+                    identifiers: Self.identifiers, onRefresh: canAsk ? { await refresh(force: true) } : nil,
+                    onClose: onDismiss
                 ) {
                     rows(of: sheet)
                 } pinned: {

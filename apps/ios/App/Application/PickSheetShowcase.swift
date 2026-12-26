@@ -87,7 +87,7 @@ struct PickSheetShowcaseScene: View {
 
 @MainActor
 private enum PickSheetShowcaseData {
-    static let project = local("ledger-svc")
+    static let project = local("ledger-svc") // Only `--ui-showcase` gets here. no-prod-mock-leak: allow
 
     /// Nine on this computer, two of them with one name, and one in the cloud.
     static let projects = [
