@@ -45,21 +45,21 @@ public struct CreateProjectSheetView: View {
         GitHubRepoRowModel(
             id: "demo-org/ledger-svc",
             fullName: "demo-org/ledger-svc",
-            metadata: "Private · Go · updated 2h ago",
+            metadata: "Private · Go",
             defaultSlug: "ledger-svc",
             accessibilityId: "repo-row-ledger-svc"
         ),
         GitHubRepoRowModel(
             id: "demo-org/web-console",
             fullName: "demo-org/web-console",
-            metadata: "Private · TypeScript · updated 1d ago",
+            metadata: "Private · TypeScript",
             defaultSlug: "web-console",
             accessibilityId: "repo-row-web-console"
         ),
         GitHubRepoRowModel(
             id: "demo-org/design-tokens",
             fullName: "demo-org/design-tokens",
-            metadata: "Public · updated 5d ago",
+            metadata: "Public",
             defaultSlug: "design-tokens",
             accessibilityId: "repo-row-design-tokens"
         )
@@ -487,7 +487,7 @@ public struct CreateProjectSheetView: View {
                         showsChevron: true
                     )
                 }
-                .buttonStyle(.row)
+                .buttonStyle(.pocketIonRow)
                 .accessibilityIdentifier("btn-browse-folder")
 
                 PocketIonInsetDivider()
@@ -570,7 +570,7 @@ public struct CreateProjectSheetView: View {
                         }
                     }
                 }
-                .buttonStyle(.row)
+                .buttonStyle(.pocketIonRow)
                 .accessibilityIdentifier("source-card-github")
 
                 PocketIonInsetDivider()
@@ -595,7 +595,7 @@ public struct CreateProjectSheetView: View {
                         }
                     }
                 }
-                .buttonStyle(.row)
+                .buttonStyle(.pocketIonRow)
                 .accessibilityIdentifier("source-card-drive")
             }
 

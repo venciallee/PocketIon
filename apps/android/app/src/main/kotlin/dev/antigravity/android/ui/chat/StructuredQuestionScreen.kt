@@ -58,6 +58,8 @@ import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.InteractionDecision
 import dev.antigravity.shared.model.StructuredQuestionStepItem
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
 /**
@@ -70,13 +72,16 @@ fun StructuredQuestionScreen(
     coordinator: AntigravityCoreCoordinator,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Outlives this screen, so leaving it does not cancel an answer that is being sent. */
+    sendScope: CoroutineScope? = null,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val lang = LocalAppLanguage.current
     val chatState by coordinator.chatState.collectAsStateWithLifecycle()
     val syncState by coordinator.syncState.collectAsStateWithLifecycle()
-    val scope = rememberCoroutineScope()
+    val screenScope = rememberCoroutineScope()
+    val scope = sendScope ?: screenScope
     val activeSummary = syncState.summaries.firstOrNull { it.cascadeId == chatState.activeCascadeId }
     val headerTitle = activeSummary?.let { coordinator.displayTitleForSummary(it) }?.takeIf { it.isNotBlank() }
         ?: if (coordinator.isVerificationMode) {
@@ -101,8 +106,54 @@ fun StructuredQuestionScreen(
 
     var freeformReply by remember { mutableStateOf("") }
     var submittedBanner by remember { mutableStateOf<String?>(null) }
+    var answerError by remember { mutableStateOf<String?>(null) }
     var isSubmitting by remember { mutableStateOf(false) }
     val voiceController = rememberVoiceDictationController()
+
+    /** Says that the answer was sent only once it was. Returns false when there was nothing to answer. */
+    fun sendAnswer(
+        answer: InteractionDecision.AnswerQuestion,
+        sentText: String,
+        onSent: () -> Unit = {},
+    ): Boolean {
+        if (isSubmitting) return false
+        answerError = null
+        submittedBanner = null
+        if (coordinator.isVerificationMode) {
+            submittedBanner = sentText
+            onSent()
+            return true
+        }
+        val waiting = chatState.activePendingWaitingStep
+        if (waiting == null) {
+            answerError = lang.t(
+                "This question is no longer waiting for an answer.",
+                "这个问题已不再等待回答。",
+            )
+            return false
+        }
+        isSubmitting = true
+        scope.launch {
+            try {
+                coordinator.resolveWaitingInteraction(
+                    cascadeId = chatState.activeCascadeId,
+                    stepIndex = waiting.stepIndex,
+                    decision = answer,
+                    stepOverride = waiting,
+                )
+                submittedBanner = sentText
+                onSent()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                answerError = e.message?.takeIf { it.isNotBlank() }
+                    ?: lang.t("Couldn't send your answer. Try again.", "回答发送失败，请重试。")
+            } finally {
+                isSubmitting = false
+            }
+        }
+        return true
+    }
 
     Scaffold(
         modifier = modifier
@@ -206,7 +257,6 @@ fun StructuredQuestionScreen(
                                     if (!isLastStep) {
                                         coordinator.chatStore.setActiveQuestionStepIndex(activeIdx + 1)
                                     } else if (!isSubmitting) {
-                                        val waiting = chatState.activePendingWaitingStep
                                         val combinedOptions = questions.flatMap { q ->
                                             q.options.filter { it in q.selectedOptions }.ifEmpty { q.selectedOptions.sorted() }
                                         }
@@ -215,31 +265,18 @@ fun StructuredQuestionScreen(
                                             .filter { it.isNotEmpty() }
                                             .joinToString("; ")
                                             .takeIf { it.isNotEmpty() }
-                                        isSubmitting = true
-                                        scope.launch {
-                                            try {
-                                                if (!coordinator.isVerificationMode && waiting != null) {
-                                                    runCatching {
-                                                        coordinator.resolveWaitingInteraction(
-                                                            cascadeId = chatState.activeCascadeId,
-                                                            stepIndex = waiting.stepIndex,
-                                                            decision = InteractionDecision.AnswerQuestion(
-                                                                selectedOptions = combinedOptions,
-                                                                customWriteIn = combinedWriteIn,
-                                                            ),
-                                                            stepOverride = waiting,
-                                                        )
-                                                    }
-                                                }
-                                                submittedBanner = lang.t(
-                                                    "Decisions submitted to Gemini 4 Neon",
-                                                    "已将选择提交给 Gemini 4 Neon",
-                                                )
-                                            } finally {
-                                                isSubmitting = false
-                                            }
-                                        }
-                                        onBack()
+                                        val isSending = sendAnswer(
+                                            answer = InteractionDecision.AnswerQuestion(
+                                                selectedOptions = combinedOptions,
+                                                customWriteIn = combinedWriteIn,
+                                            ),
+                                            sentText = lang.t(
+                                                "Decisions submitted to Gemini 4 Neon",
+                                                "已将选择提交给 Gemini 4 Neon",
+                                            ),
+                                        )
+                                        // The conversation shows the error if sending fails after this.
+                                        if (isSending) onBack()
                                     }
                                 },
                                 isLoading = isSubmitting,
@@ -251,6 +288,14 @@ fun StructuredQuestionScreen(
                     }
                 }
 
+                answerError?.let { errorText ->
+                    Text(
+                        text = errorText,
+                        style = style.typography.bodySmall,
+                        color = colors.statusError,
+                        modifier = Modifier.testTag("question-answer-error"),
+                    )
+                }
                 // Live free-form composer pill — typing here IS the custom answer
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
@@ -306,31 +351,22 @@ fun StructuredQuestionScreen(
                             shadowElevation = 0.dp,
                             modifier = Modifier
                                 .size(40.dp)
+                                .testTag("btn-question-send")
                                 .clickable(role = Role.Button) {
                                     if (isSendMode) {
                                         val trimmed = freeformReply.trim()
                                         voiceController.stopRecording()
-                                        val waiting = chatState.activePendingWaitingStep
-                                        if (!coordinator.isVerificationMode && waiting != null && trimmed.isNotEmpty()) {
-                                            scope.launch {
-                                                runCatching {
-                                                    coordinator.resolveWaitingInteraction(
-                                                        cascadeId = chatState.activeCascadeId,
-                                                        stepIndex = waiting.stepIndex,
-                                                        decision = InteractionDecision.AnswerQuestion(
-                                                            selectedOptions = emptyList(),
-                                                            customWriteIn = trimmed,
-                                                        ),
-                                                        stepOverride = waiting,
-                                                    )
-                                                }
-                                            }
-                                        }
-                                        submittedBanner = lang.t(
-                                            "Sent reply: $trimmed",
-                                            "已发送回复：$trimmed",
+                                        sendAnswer(
+                                            answer = InteractionDecision.AnswerQuestion(
+                                                selectedOptions = emptyList(),
+                                                customWriteIn = trimmed,
+                                            ),
+                                            sentText = lang.t(
+                                                "Sent reply: $trimmed",
+                                                "已发送回复：$trimmed",
+                                            ),
+                                            onSent = { if (freeformReply.trim() == trimmed) freeformReply = "" },
                                         )
-                                        freeformReply = ""
                                     } else {
                                         val contextHint = listOf(freeformReply, activeQuestion.questionTitle)
                                             .map { it.trim() }

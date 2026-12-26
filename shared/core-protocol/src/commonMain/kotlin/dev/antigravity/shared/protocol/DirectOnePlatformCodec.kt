@@ -266,7 +266,6 @@ public object DirectOnePlatformCodec {
     public fun decodeListConversationsResponse(
         data: ByteArray,
         cloudProjectsById: Map<String, ProjectWorkspace> = emptyMap(),
-        nowEpochMs: Long = currentTimeMillis(),
     ): DirectCloudConversationsPage {
         val r = Reader(data)
         val summaries = mutableListOf<CascadeSummary>()
@@ -277,7 +276,7 @@ public object DirectOnePlatformCodec {
             when {
                 field == 1 && wire == 2 -> {
                     val sub = r.readLengthDelimited() ?: break
-                    when (val decoded = decodeConversationSummaryEntry(sub, cloudProjectsById, nowEpochMs)) {
+                    when (val decoded = decodeConversationSummaryEntry(sub, cloudProjectsById)) {
                         is DecodedCloudConversationEntry.Visible -> summaries.add(decoded.summary)
                         is DecodedCloudConversationEntry.ActiveHiddenChild -> activeSubagentParentIds.addAll(decoded.parentIds)
                         null -> Unit
@@ -330,7 +329,6 @@ public object DirectOnePlatformCodec {
     private fun decodeConversationSummaryEntry(
         data: ByteArray,
         cloudProjectsById: Map<String, ProjectWorkspace>,
-        nowEpochMs: Long,
     ): DecodedCloudConversationEntry? {
         val r = Reader(data)
         var summaryText = ""
@@ -607,7 +605,7 @@ public object DirectOnePlatformCodec {
         val hasResolvedTitle = !chosenTitle.isNullOrEmpty()
         val displayTitle = chosenTitle ?: "Cloud Task ${trajectoryId.substringAfterLast('/').take(8)}"
 
-        val updatedMs = lastModifiedMs ?: createdMs ?: nowEpochMs
+        val updatedMs = lastModifiedMs ?: createdMs ?: 0L
         val isBackgroundWorking = (status == CortexStepStatus.DONE || status == CortexStepStatus.UNSPECIFIED) &&
             !hasRunningSubagents &&
             (notFullyIdle || backgroundTaskCount > 0)
@@ -641,7 +639,6 @@ public object DirectOnePlatformCodec {
                 stepCount = effectiveStepCount,
                 status = status,
                 updatedAtEpochMs = updatedMs,
-                relativeTimeLabel = formatRelativeTimeLabel(updatedMs, nowEpochMs),
                 statusSubtitle = statusSubtitle,
                 isPinned = isPinned,
                 isArchived = isArchived,
@@ -927,7 +924,6 @@ public object DirectOnePlatformCodec {
         data: ByteArray,
         cloudProjectsById: Map<String, ProjectWorkspace> = emptyMap(),
         projectNameById: Map<String, String> = emptyMap(),
-        nowEpochMs: Long = currentTimeMillis(),
     ): DirectCloudTriggersPage {
         val r = Reader(data)
         val items = mutableListOf<AutomationItem>()
@@ -937,7 +933,7 @@ public object DirectOnePlatformCodec {
             when {
                 field == 1 && wire == 2 -> {
                     val sub = r.readLengthDelimited() ?: break
-                    decodeTriggerProto(sub, cloudProjectsById, projectNameById, nowEpochMs)?.let { items.add(it) }
+                    decodeTriggerProto(sub, cloudProjectsById, projectNameById)?.let { items.add(it) }
                 }
                 field == 2 && wire == 2 -> nextPageToken = r.readString().orEmpty()
                 else -> r.skipField(wire)
@@ -950,14 +946,13 @@ public object DirectOnePlatformCodec {
         data: ByteArray,
         cloudProjectsById: Map<String, ProjectWorkspace> = emptyMap(),
         projectNameById: Map<String, String> = emptyMap(),
-        nowEpochMs: Long = currentTimeMillis(),
     ): AutomationItem? {
         val r = Reader(data)
         while (r.hasRemaining) {
             val (field, wire) = r.readTag() ?: break
             if (field == 1 && wire == 2) {
                 val sub = r.readLengthDelimited() ?: break
-                return decodeTriggerProto(sub, cloudProjectsById, projectNameById, nowEpochMs)
+                return decodeTriggerProto(sub, cloudProjectsById, projectNameById)
             } else {
                 r.skipField(wire)
             }
@@ -1220,7 +1215,6 @@ public object DirectOnePlatformCodec {
         data: ByteArray,
         cloudProjectsById: Map<String, ProjectWorkspace>,
         projectNameById: Map<String, String>,
-        nowEpochMs: Long,
     ): AutomationItem? {
         val r = Reader(data)
         var triggerId = ""
@@ -1335,7 +1329,6 @@ public object DirectOnePlatformCodec {
             rawRecentRuns = rawRecentRuns,
             cloudProjectsById = cloudProjectsById,
             projectNameById = projectNameById,
-            nowEpochMs = nowEpochMs,
         )
     }
 
@@ -1394,7 +1387,6 @@ public object DirectOnePlatformCodec {
         rawRecentRuns: List<DecodedTriggerRunSummary> = emptyList(),
         cloudProjectsById: Map<String, ProjectWorkspace> = emptyMap(),
         projectNameById: Map<String, String> = emptyMap(),
-        nowEpochMs: Long = currentTimeMillis(),
     ): AutomationItem? {
         if (triggerId.isEmpty()) return null
         val isActive = state == 1 || state == 5 || state == 0
@@ -1441,9 +1433,10 @@ public object DirectOnePlatformCodec {
         val lastRunText = when {
             hasError -> "Needs review"
             !isActive -> if (state == 3) "Expired" else "Paused"
-            effectiveLastFiredMs != null -> "Ran · ${formatRelativeTimeLabel(effectiveLastFiredMs, nowEpochMs)}"
+            effectiveLastFiredMs != null -> "Ran"
             else -> "Cloud · Ready"
         }
+        val lastRunAtEpochMs = if (!hasError && isActive) effectiveLastFiredMs ?: 0L else 0L
         val nextRunText = when {
             !isActive -> if (state == 3) "Expired" else "Paused"
             isCron -> if (cronExpr.isNotEmpty()) humanCronSummary(cronExpr) else "Active (Cloud)"
@@ -1453,22 +1446,14 @@ public object DirectOnePlatformCodec {
             sortedRuns
                 .take(10)
                 .mapIndexed { idx, run ->
-                    val ts = run.finishTimeMs ?: run.startTimeMs
-                    val rel = if (ts != null && ts > 0L) formatRunRelativeTimeLabel(ts, nowEpochMs) else "recently"
                     val runStatus = when (run.status) {
                         1 -> AutomationRunStatus.RUNNING
                         4 -> AutomationRunStatus.FAILED
                         else -> AutomationRunStatus.SUCCEEDED
                     }
-                    val statusPrefix = when (runStatus) {
-                        AutomationRunStatus.RUNNING -> "Running"
-                        AutomationRunStatus.FAILED -> "Failed"
-                        else -> "Succeeded"
-                    }
                     AutomationRunRecord(
                         id = run.runId.ifEmpty { "$triggerId-run-$idx" },
                         status = runStatus,
-                        timestampLabel = "$statusPrefix · $rel",
                         summary = when (runStatus) {
                             AutomationRunStatus.FAILED -> "Cloud trigger run failed"
                             AutomationRunStatus.RUNNING -> "Run in progress"
@@ -1476,36 +1461,31 @@ public object DirectOnePlatformCodec {
                         },
                         canRetry = runStatus == AutomationRunStatus.FAILED,
                         cascadeId = run.conversationId ?: interactionId,
+                        atEpochMs = run.finishTimeMs ?: run.startTimeMs ?: 0L,
                     )
                 }
         } else {
             buildList {
                 if (hasError) {
-                    val rel = if (lastFiredMs != null) {
-                        formatRunRelativeTimeLabel(lastFiredMs, nowEpochMs)
-                    } else {
-                        "recently"
-                    }
                     add(
                         AutomationRunRecord(
                             id = "$triggerId-last-error",
                             status = AutomationRunStatus.FAILED,
-                            timestampLabel = "Failed · $rel",
                             summary = "Cloud trigger error ($lastErrorCode)",
                             canRetry = true,
                             cascadeId = lastErrorCid ?: interactionId,
+                            atEpochMs = lastFiredMs ?: 0L,
                         )
                     )
                 } else if (lastFiredMs != null) {
-                    val rel = formatRunRelativeTimeLabel(lastFiredMs, nowEpochMs)
                     add(
                         AutomationRunRecord(
                             id = "$triggerId-last-run",
                             status = AutomationRunStatus.SUCCEEDED,
-                            timestampLabel = "Succeeded · $rel",
                             summary = if (isCron) "Scheduled run completed" else "Event run completed",
                             canRetry = false,
                             cascadeId = interactionId,
+                            atEpochMs = lastFiredMs,
                         )
                     )
                 }
@@ -1523,6 +1503,7 @@ public object DirectOnePlatformCodec {
             section = section,
             nextRunText = nextRunText,
             lastRunText = lastRunText,
+            lastRunAtEpochMs = lastRunAtEpochMs,
             needsReview = hasError,
             isRunningNow = sortedRuns.firstOrNull()?.status == 1,
             descriptionText = summary.ifEmpty { prompt },
@@ -2502,7 +2483,6 @@ public object DirectOnePlatformCodec {
      */
     public fun decodeListSwarmMessagesResponse(
         data: ByteArray,
-        nowEpochMs: Long = currentTimeMillis(),
     ): DecodedSwarmMessagesPage {
         if (data.isEmpty()) return DecodedSwarmMessagesPage(emptyList(), "", 0L)
         val r = Reader(data)
@@ -2514,7 +2494,7 @@ public object DirectOnePlatformCodec {
             when {
                 field == 1 && wire == 2 -> {
                     r.readLengthDelimited()?.let { msgBytes ->
-                        decodeSwarmBoardMessage(msgBytes, nowEpochMs)?.let { posts.add(it) }
+                        decodeSwarmBoardMessage(msgBytes)?.let { posts.add(it) }
                     }
                 }
                 field == 2 && wire == 2 -> nextPageToken = r.readString().orEmpty()
@@ -2529,7 +2509,7 @@ public object DirectOnePlatformCodec {
         )
     }
 
-    private fun decodeSwarmBoardMessage(data: ByteArray, nowEpochMs: Long): SwarmBoardPost? {
+    private fun decodeSwarmBoardMessage(data: ByteArray): SwarmBoardPost? {
         val r = Reader(data)
         var seq = 0L
         var author = ""
@@ -2563,7 +2543,6 @@ public object DirectOnePlatformCodec {
             author = author.ifEmpty { "coordinator" },
             channel = channel.ifEmpty { "general" },
             body = text,
-            timestampLabel = SwarmBoardFileCodec.formatTimestampLabel(createdAtMs, "", nowEpochMs),
             seq = seq,
             mentions = resolvedMentions,
             kind = kind,
@@ -2975,27 +2954,6 @@ public object DirectOnePlatformCodec {
             first.startsWith("CRON_TZ=") -> first.removePrefix("CRON_TZ=").trim()
             first.startsWith("TZ=") -> first.removePrefix("TZ=").trim()
             else -> ""
-        }
-    }
-
-    internal fun formatRunRelativeTimeLabel(epochMs: Long, nowMs: Long): String {
-        if (epochMs <= 0L) return "recently"
-        val diffSec = max(0L, (nowMs - epochMs) / 1000L)
-        return when {
-            diffSec < 60L -> "just now"
-            diffSec < 3600L -> "${diffSec / 60L}m ago"
-            diffSec < 86_400L -> "${diffSec / 3600L}h ago"
-            else -> "${diffSec / 86_400L}d ago"
-        }
-    }
-
-    private fun formatRelativeTimeLabel(epochMs: Long, nowMs: Long): String {
-        val diffSec = max(0L, (nowMs - epochMs) / 1000L)
-        return when {
-            diffSec < 60L -> "now"
-            diffSec < 3600L -> "${diffSec / 60L}m"
-            diffSec < 86_400L -> "${diffSec / 3600L}h"
-            else -> "${diffSec / 86_400L}d"
         }
     }
 }

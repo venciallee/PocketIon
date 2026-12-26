@@ -2,7 +2,7 @@ import AntigravityData
 import SwiftUI
 
 /// How a button answers the finger: it gets a little smaller and fainter and springs back.
-/// A row, a card or a picture takes `.buttonStyle(.row)`: it only gets fainter. The values are in `PocketIonSpec.Press`.
+/// A row, a card or a picture takes `.buttonStyle(.pocketIonRow)`: it only gets fainter. The values are in `PocketIonSpec.Press`.
 public struct AntigravityTactileButtonStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -27,16 +27,6 @@ public struct AntigravityTactileButtonStyle: ButtonStyle {
                 AntigravityMotion.pressFeedback(reduceMotion: reduceMotion),
                 value: configuration.isPressed
             )
-    }
-}
-
-public extension ButtonStyle where Self == AntigravityTactileButtonStyle {
-    /// A row, a card, a picture: it gets fainter and keeps its size.
-    static var row: AntigravityTactileButtonStyle {
-        AntigravityTactileButtonStyle(
-            pressedScale: PocketIonSpec.Press.rowScale,
-            pressedOpacity: PocketIonSpec.Press.rowOpacity
-        )
     }
 }
 

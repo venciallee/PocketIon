@@ -938,7 +938,7 @@ internal struct QuickLookDocumentLauncher<Label: View>: View {
             } label: {
                 label
             }
-            .buttonStyle(.row)
+            .buttonStyle(.pocketIonRow)
             if didFail {
                 Text(lang.t("Couldn't open the document", "无法打开文档"))
                     .markdownText(.footnote)

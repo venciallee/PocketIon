@@ -646,7 +646,7 @@ public struct V3DockedQuestionPanelView: View {
             .background(isSelected ? selectedWash : Color.clear, in: rowShape)
             .contentShape(rowShape)
         }
-        .buttonStyle(.row)
+        .buttonStyle(.pocketIonRow)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityIdentifier(option.testId)
     }

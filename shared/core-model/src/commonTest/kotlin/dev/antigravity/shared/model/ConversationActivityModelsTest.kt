@@ -63,8 +63,29 @@ class ConversationActivityModelsTest {
         assertEquals(1, snapshot.waitingCount)
         assertEquals(listOf("sub-sub-wait", "cmd-cmd-running", "cmd-cmd-done"), snapshot.tasks.map { it.id })
         assertEquals("Fetch product metadata", snapshot.tasks.last().title)
-        assertEquals("4s", snapshot.tasks.last().durationLabel)
+        assertEquals("4s", snapshot.tasks.last().durationText(AppLanguage.ENGLISH))
+        assertEquals("4 秒", snapshot.tasks.last().durationText(AppLanguage.ZH_HANS))
+        assertEquals("Shell · Running", snapshot.tasks[1].subtitleLine(AppLanguage.ENGLISH))
+        assertEquals("Shell · 运行中", snapshot.tasks[1].subtitleLine(AppLanguage.ZH_HANS))
         assertFalse(snapshot.tasks.first().canStop)
+    }
+
+    @Test
+    fun aRunningCommandCountsFromItsStartWhenThatIsKnown() {
+        val startMs = 1_773_135_000_000L
+        fun startOf(createdAtMs: Long, asked: RequestedInteraction? = null): Long = ConversationActivitySnapshot.build(
+            steps = listOf(
+                CascadeStep(
+                    cascadeId = "cas-1", stepIndex = 1, type = CortexStepType.RUN_COMMAND, status = CortexStepStatus.IN_PROGRESS,
+                    createdAtEpochMs = createdAtMs, requestedInteraction = asked,
+                    runCommand = RunCommandPayload(commandId = "c1", commandLine = "swift test", cwd = ".", durationMs = 18_000),
+                ),
+            ),
+        ).tasks.single().startedAtEpochMs
+        assertEquals(startMs, startOf(startMs))
+        assertEquals(0L, startOf(0L))
+        // The step is older than the answer to its ask, so it can't say when the command began.
+        assertEquals(0L, startOf(startMs, RequestedInteraction(kind = RequestedInteraction.MemberKind.RUN_COMMAND)))
     }
 
     @Test
@@ -104,7 +125,7 @@ class ConversationActivityModelsTest {
         assertTrue(snapshot.showsTabSwitcher)
         assertEquals(ConversationActivityTab.SWARM, snapshot.defaultTab)
         assertEquals(1, snapshot.waitingSwarmMemberCount)
-        assertEquals("1m 5s", snapshot.tasks.single().durationLabel)
+        assertEquals("1m", snapshot.tasks.single().durationText(AppLanguage.ENGLISH))
         assertEquals(listOf("ios-dev", "android-dev"), ConversationActivitySnapshot.extractMentions(board.posts.single().body))
     }
 

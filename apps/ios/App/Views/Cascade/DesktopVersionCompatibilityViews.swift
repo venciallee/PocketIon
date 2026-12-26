@@ -168,7 +168,7 @@ struct DesktopCompatBannerView: View {
     }
 }
 
-/// Compact "How to update" / "Versions" sheet built on `PocketIonModalSheet`
+/// Compact "How to update" / "Versions" sheet built on `PocketIonTitledSheet`
 /// (standardized 3-column header with `40×40pt` glass-nested `xmark` button, native Liquid Glass
 /// sheet surface, `PocketIonSheetNestedCard`, and single primary CTA).
 struct DesktopCompatUpdateGuideSheet: View {
@@ -192,7 +192,7 @@ struct DesktopCompatUpdateGuideSheet: View {
     }
 
     var body: some View {
-        PocketIonModalSheet(
+        PocketIonTitledSheet(
             title: sheetTitle,
             subtitle: sheetSubtitle,
             contentHorizontalPadding: PocketIonSpacing.s16,

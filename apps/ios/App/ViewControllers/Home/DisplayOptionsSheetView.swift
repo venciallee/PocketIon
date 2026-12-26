@@ -299,7 +299,7 @@ public struct DisplayOptionsSheetView: View {
                             showsChevron: true
                         )
                     }
-                    .buttonStyle(.row)
+                    .buttonStyle(.pocketIonRow)
                     .accessibilityIdentifier("row-sort-projects")
 
                     PocketIonInsetDivider()
@@ -318,7 +318,7 @@ public struct DisplayOptionsSheetView: View {
                             showsChevron: true
                         )
                     }
-                    .buttonStyle(.row)
+                    .buttonStyle(.pocketIonRow)
                     .accessibilityIdentifier("row-filter-scope")
                 }
             }
@@ -334,7 +334,7 @@ public struct DisplayOptionsSheetView: View {
                         trailingValue: lang.t("\(store.unreadCount) unread", "\(store.unreadCount) 条未读")
                     )
                 }
-                .buttonStyle(.row)
+                .buttonStyle(.pocketIonRow)
                 .accessibilityIdentifier("btn-mark-all-read")
             }
         }

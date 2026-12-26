@@ -340,7 +340,7 @@ public struct PocketIonActionMenuItem: View {
             .frame(minHeight: PocketIonMetrics.minTouchTargetPt)
             .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
-        .buttonStyle(.row)
+        .buttonStyle(.pocketIonRow)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .modifier(OptionalAccessibilityIdentifierModifier(identifier: accessibilityIdentifier))
     }

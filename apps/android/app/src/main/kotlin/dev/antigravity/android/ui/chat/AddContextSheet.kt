@@ -1,5 +1,6 @@
 package dev.antigravity.android.ui.chat
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -66,6 +67,7 @@ import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonRowRhythm
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedGroup
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
+import dev.antigravity.android.core.ui.components.TimedLine
 import dev.antigravity.android.core.ui.components.pocketIonSegmentedShape
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
@@ -76,9 +78,10 @@ import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.ui.home.AgentsHomeScreen
+import dev.antigravity.android.ui.time.LocalPageNow
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
+import dev.antigravity.shared.model.ActionFeedback
 import dev.antigravity.shared.model.AppLanguage
-import dev.antigravity.shared.model.ComposerAttachmentChip
 import dev.antigravity.shared.model.ContextCandidateCategory
 import dev.antigravity.shared.model.ContextCandidateItem
 import dev.antigravity.shared.model.MentionContextEngine
@@ -87,6 +90,7 @@ import dev.antigravity.shared.model.RemoteFolderPathUtils
 import dev.antigravity.shared.model.WorkspaceFileSearchItem
 import dev.antigravity.shared.model.WorkspaceFileSearchResult
 import dev.antigravity.shared.model.localizedTitle
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -223,34 +227,23 @@ fun AddContextSheetScreen(
         }
     }
 
-    LaunchedEffect(
-        isCloudSession,
-        connectionState.isConnected,
-        activeWorkspaceUri,
-        activeCascadeId,
-        resolvedInstanceUuid,
-    ) {
-        val wsUris = activeWorkspaceUri.takeIf { it.isNotBlank() }?.let(::listOf).orEmpty()
-        if (!coordinator.isVerificationMode &&
-            !isCloudSession &&
-            connectionState.isConnected &&
-            coordinator.needsSlashCommandsRefresh(
-                workspaceUris = wsUris,
-                instanceUuidOverride = resolvedInstanceUuid,
+    fun addFromPhone(uris: List<Uri>, preferImageKind: Boolean) {
+        scope.launch {
+            val store = coordinator.workspaceStore
+            val loaded = loadMediaAttachments(
+                context = context,
+                uris = uris,
+                existing = store.state.value.attachedComposerChips,
+                preferImageKind = preferImageKind,
             )
-        ) {
-            try {
-                coordinator.refreshSlashCommands(
-                    workspaceUris = wsUris,
-                    cascadeId = activeCascadeId.takeIf { it.isNotBlank() },
-                    instanceUuidOverride = resolvedInstanceUuid,
-                    force = false,
-                    userInitiated = false,
+            loaded.chips.forEach(store::addComposerChip)
+            store.setComposerChips(rebalanceInlineImageChipsIfNeeded(store.state.value.attachedComposerChips))
+            if (loaded.failedNames.isNotEmpty()) {
+                coordinator.postActionFeedback(
+                    ActionFeedback.failedAttachments(id = UUID.randomUUID().toString(), names = loaded.failedNames),
                 )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Throwable) {
             }
+            onDismiss()
         }
     }
 
@@ -258,78 +251,14 @@ fun AddContextSheetScreen(
         contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 5),
     ) { uris ->
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
-        scope.launch {
-            try {
-                val existingChips = coordinator.workspaceStore.state.value.attachedComposerChips
-                val existingImageCount = existingChips.count {
-                    it.kind == ComposerAttachmentChip.Kind.IMAGE_SCREENSHOT && !it.inlinePayload.isNullOrEmpty()
-                }
-                val expectedTotalImages = existingImageCount + uris.size
-                val existingLabels = existingChips.mapTo(mutableSetOf()) { it.label }
-                for (uri in uris) {
-                    val chip = runCatching {
-                        loadMediaAttachmentFromUri(
-                            context = context,
-                            uri = uri,
-                            existingLabels = existingLabels,
-                            preferImageKind = true,
-                            expectedTotalImages = expectedTotalImages,
-                        )
-                    }.getOrNull()
-                    if (chip != null) {
-                        existingLabels.add(chip.label)
-                        coordinator.workspaceStore.addComposerChip(chip)
-                    }
-                }
-                val rebalanced = rebalanceInlineImageChipsIfNeeded(
-                    coordinator.workspaceStore.state.value.attachedComposerChips,
-                )
-                coordinator.workspaceStore.setComposerChips(rebalanced)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Throwable) {
-            }
-            onDismiss()
-        }
+        addFromPhone(uris, preferImageKind = true)
     }
 
     val deviceFilePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments(),
     ) { uris ->
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
-        scope.launch {
-            try {
-                val existingChips = coordinator.workspaceStore.state.value.attachedComposerChips
-                val existingImageCount = existingChips.count {
-                    it.kind == ComposerAttachmentChip.Kind.IMAGE_SCREENSHOT && !it.inlinePayload.isNullOrEmpty()
-                }
-                val expectedTotalImages = existingImageCount + uris.size
-                val existingLabels = existingChips.mapTo(mutableSetOf()) { it.label }
-                for (uri in uris) {
-                    val chip = runCatching {
-                        loadMediaAttachmentFromUri(
-                            context = context,
-                            uri = uri,
-                            existingLabels = existingLabels,
-                            preferImageKind = false,
-                            expectedTotalImages = expectedTotalImages,
-                        )
-                    }.getOrNull()
-                    if (chip != null) {
-                        existingLabels.add(chip.label)
-                        coordinator.workspaceStore.addComposerChip(chip)
-                    }
-                }
-                val rebalanced = rebalanceInlineImageChipsIfNeeded(
-                    coordinator.workspaceStore.state.value.attachedComposerChips,
-                )
-                coordinator.workspaceStore.setComposerChips(rebalanced)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Throwable) {
-            }
-            onDismiss()
-        }
+        addFromPhone(uris, preferImageKind = false)
     }
 
     val homeBackdrop: (@Composable androidx.compose.foundation.layout.BoxScope.() -> Unit)? = if (showHomeBackdrop) {
@@ -746,8 +675,6 @@ fun AddContextSheetScreen(
             }
         }
 
-        BackHandler(onBack = handleBackAction)
-
         LaunchedEffect(
             drilldownCategory,
             searchQuery,
@@ -972,10 +899,10 @@ fun AddContextSheetScreen(
 
         PocketIonModalSheet(
             title = drilldownCategory?.localizedTitle(lang) ?: tr("Add context", "添加上下文"),
-            onDismiss = handleBackAction,
+            onDismiss = onDismiss,
             modifier = modifier.background(if (showHomeBackdrop) colors.canvasObsidian else Color.Transparent),
             sheetModifier = Modifier.testTag("add-context-picker-sheet"),
-            enableBackHandler = false,
+            onClose = handleBackAction,
             showCloseButton = true,
             closeTestTag = "btn-add-context-back",
             backdrop = homeBackdrop,
@@ -1010,6 +937,9 @@ fun AddContextSheetScreen(
                 )
             },
         ) {
+            // Inside the sheet, which is a window of its own: Back goes up a folder, then to the list of kinds.
+            BackHandler(onBack = handleBackAction)
+
             AntigravityMaterialSearchBarPill(
                 query = searchQuery,
                 onQueryChange = { searchQuery = it },
@@ -1447,15 +1377,7 @@ fun AddContextSheetScreen(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
-                                    if (item.subtitle.isNotBlank()) {
-                                        Text(
-                                            text = item.subtitle,
-                                            style = style.typography.secondary,
-                                            color = colors.inkSecondary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
+                                    ContextCandidateSubtitle(item)
                                 }
                             }
                         }
@@ -1463,6 +1385,33 @@ fun AddContextSheetScreen(
                 }
             }
         }
+    }
+}
+
+/** The project and, for a conversation, how long ago it changed. */
+@Composable
+internal fun ContextCandidateSubtitle(item: ContextCandidateItem) {
+    val style = LocalPocketIonStyle.current
+    val now = LocalPageNow.current
+    val lang = LocalAppLanguage.current
+    val shown = now.after(item.subtitle, item.updatedAtEpochMs, lang)
+    if (shown.isBlank()) return
+    val spoken = now.spokenAfter(item.subtitle, item.updatedAtEpochMs, lang)
+    if (spoken == null) {
+        Text(
+            text = shown,
+            style = style.typography.secondary,
+            color = style.colors.inkSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    } else {
+        TimedLine(
+            text = shown,
+            spoken = spoken,
+            style = style.typography.secondary,
+            color = style.colors.inkSecondary,
+        )
     }
 }
 

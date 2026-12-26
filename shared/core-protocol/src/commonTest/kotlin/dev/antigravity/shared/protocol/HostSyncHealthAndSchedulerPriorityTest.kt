@@ -136,6 +136,22 @@ class HostSyncHealthAndSchedulerPriorityTest {
     }
 
     @Test
+    fun aComputerWasLastHeardWhenItLastAnsweredAnything() {
+        var nowMs = 100_000L
+        val tracker = HostSyncHealthTracker(clockMs = { nowMs })
+        assertNull(tracker.snapshot("host-a").lastHeardAt)
+
+        tracker.recordSummaryVerified("host-a", fromCache = false, nowMs = nowMs)
+        assertEquals(100_000L, tracker.snapshot("host-a").lastHeardAt)
+
+        nowMs = 160_000L
+        tracker.recordApprovalVerified("host-a", fromCache = false, nowMs = nowMs)
+        tracker.recordSyncFailure("host-a", reason = "timeout")
+        assertEquals(160_000L, tracker.snapshot("host-a").lastHeardAt)
+        assertNull(tracker.snapshot("host-b").lastHeardAt)
+    }
+
+    @Test
     fun singleFailedReadKeepsLiveHostFreshAndRepeatedFailureMarksItDelayed() {
         val nowMs = 1_000_000L
         val tracker = HostSyncHealthTracker(clockMs = { nowMs })

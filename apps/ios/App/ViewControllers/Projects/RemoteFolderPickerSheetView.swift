@@ -416,7 +416,7 @@ public struct RemoteFolderPickerSheetView: View {
                                         subtitle: lang.t("Parent folder", "上一级目录")
                                     )
                                 }
-                                .buttonStyle(.row)
+                                .buttonStyle(.pocketIonRow)
                                 .accessibilityIdentifier("row-parent-folder")
 
                                 if !visibleEntries.isEmpty {
@@ -451,7 +451,7 @@ public struct RemoteFolderPickerSheetView: View {
                                             showsChevron: true
                                         )
                                     }
-                                    .buttonStyle(.row)
+                                    .buttonStyle(.pocketIonRow)
                                     .accessibilityIdentifier("folder-row-\(entry.name)")
 
                                     if index < visibleEntries.count - 1 {

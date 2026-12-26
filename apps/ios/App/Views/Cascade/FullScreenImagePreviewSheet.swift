@@ -921,7 +921,7 @@ internal struct StepMediaThumbnailView: View {
                         .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
                 )
         }
-        .buttonStyle(.row)
+        .buttonStyle(.pocketIonRow)
         .accessibilityLabel(lang.t("Preview image \(media.label)", "预览图片 \(media.label)"))
         .accessibilityIdentifier("step-media-thumb-\(media.id)")
         .task(id: currentTaskId) {

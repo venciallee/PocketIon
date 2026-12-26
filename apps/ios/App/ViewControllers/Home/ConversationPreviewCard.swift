@@ -11,7 +11,7 @@ struct ConversationContextPreviewCardView: View {
     }
 
     let title: String
-    let metadataLine: String
+    let metadataLine: TimedText
     let excerpt: String?
     let marker: Marker?
 
@@ -28,12 +28,10 @@ struct ConversationContextPreviewCardView: View {
                     .lineLimit(2)
             }
 
-            if !metadataLine.isEmpty {
-                Text(metadataLine)
-                    .pocketIonFont(.footnote, maxPointSize: 16)
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .lineLimit(1)
-            }
+            metadataLine
+                .pocketIonFont(.footnote, maxPointSize: 16)
+                .foregroundStyle(AntigravityTheme.inkSecondary)
+                .lineLimit(1)
 
             if let excerpt, !excerpt.isEmpty {
                 Text(excerpt)
@@ -50,6 +48,8 @@ struct ConversationContextPreviewCardView: View {
         .background(AntigravityTheme.surfaceCard)
         .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.menu, style: .continuous))
         .accessibilityIdentifier("context-preview-card")
+        // It is lifted out of the page, and its sheet has no clock.
+        .pageNow()
     }
 
     @ViewBuilder
@@ -74,7 +74,7 @@ extension ConversationContextPreviewCardView {
     init(summary: CascadeSummary, title: String, placeLabel: String?, isAnimated: Bool, lang: AppLanguage) {
         self.init(
             title: title,
-            metadataLine: Self.metadataLine(for: summary, placeLabel: placeLabel, lang: lang),
+            metadataLine: TimedText([placeLabel ?? "", Self.statusLabel(for: summary, lang: lang)], summary.updatedAt, lang),
             excerpt: Self.excerpt(for: summary),
             marker: Self.marker(for: summary, isAnimated: isAnimated)
         )
@@ -89,13 +89,6 @@ extension ConversationContextPreviewCardView {
         if summary.isEffectivelyRunning { return .running(isAnimated: isAnimated) }
         if summary.status == .error { return .dot(.coral) }
         return summary.isUnread ? .dot(.emerald) : nil
-    }
-
-    private static func metadataLine(for summary: CascadeSummary, placeLabel: String?, lang: AppLanguage) -> String {
-        let relativeTime = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, language: lang)
-        return [placeLabel ?? "", statusLabel(for: summary, lang: lang), relativeTime]
-            .filter { !$0.isEmpty }
-            .joined(separator: " · ")
     }
 
     private static func statusLabel(for summary: CascadeSummary, lang: AppLanguage) -> String {

@@ -63,11 +63,10 @@ class SwarmBoardProtocolTest {
         val retired = roster.members.first { it.name == "worker-retired" }
         assertEquals(CortexStepStatus.CANCELLED, retired.status)
 
-        val posts = SwarmBoardFileCodec.parseBoardJsonl(
-            text = boardJsonl,
-            nowEpochMs = 1797494400000L, // 2026-12-17T08:00:00Z
-        )
+        val posts = SwarmBoardFileCodec.parseBoardJsonl(boardJsonl)
         assertEquals(2, posts.size)
+        assertEquals(240_000L, posts[1].createdAtEpochMs - posts[0].createdAtEpochMs)
+        assertEquals("", posts[0].timestampLabel)
         assertEquals(listOf("worker-alpha"), posts[0].mentions)
         assertEquals("brief", posts[0].kind)
         assertEquals("backend", posts[1].channel)
@@ -85,6 +84,19 @@ class SwarmBoardProtocolTest {
         assertEquals(listOf("general", "backend"), board.channels)
         val enrichedAlpha = board.members.first { it.name == "worker-alpha" }
         assertTrue(enrichedAlpha.currentTask?.contains("Cache TTL audit complete") == true)
+    }
+
+    @Test
+    fun aBoardPostWithoutAReadableTimeSaysOnlyWhatTheComputerSent() {
+        val posts = SwarmBoardFileCodec.parseBoardJsonl(
+            """
+            {"seq":1,"agent":"coordinator","text":"No time"}
+            {"seq":2,"agent":"coordinator","text":"A short one","time":"08:00 UTC"}
+            {"seq":3,"agent":"coordinator","text":"A long one","time":"some time in the morning"}
+            """.trimIndent(),
+        )
+        assertEquals(listOf(0L, 0L, 0L), posts.map { it.createdAtEpochMs })
+        assertEquals(listOf("", "08:00 UTC", ""), posts.map { it.timestampLabel })
     }
 
     @Test

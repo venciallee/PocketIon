@@ -234,7 +234,7 @@ final class StepDisplayPathFormatterTests: XCTestCase {
             plannerResponse: PlannerResponsePayload(response: "", thinking: "Checking retry loop", thinkingDurationSeconds: 12)
         )
         XCTAssertEqual(thoughtStep.stepSentence(workspacePath: workspace).text, "Thought for 12s")
-        XCTAssertEqual(thoughtStep.stepSentence(workspacePath: workspace, isChinese: true).text, "思考 12s")
+        XCTAssertEqual(thoughtStep.stepSentence(workspacePath: workspace, isChinese: true).text, "思考 12 秒")
     }
 
     func testTurnStepPlanCarriesAcrossInterimAssistantMessageAndResetsOnUserInput() {
@@ -308,7 +308,7 @@ final class StepDisplayPathFormatterTests: XCTestCase {
         )
         XCTAssertEqual(
             meta.formatFoldTitle(durationSeconds: 5400, isChinese: true),
-            "工作了 1 小时 30 分 · 编辑 6 个文件，运行 12 条命令"
+            "工作了 1 小时 30 分钟 · 编辑 6 个文件，运行 12 条命令"
         )
         XCTAssertEqual(meta.formatFoldFailedSuffix(isChinese: false), " · 1 failed")
         XCTAssertEqual(meta.formatFoldFailedSuffix(isChinese: true), " · 1 项失败")

@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -252,10 +251,7 @@ fun HomeBranchPickerSheet(
         sheetModifier = Modifier
             // Cap (not force) the height so short lists hug their content and the scrim stays tappable.
             .heightIn(max = LocalConfiguration.current.screenHeightDp.dp * sheetHeightFraction)
-            .imePadding()
             .testTag("home-branch-picker-sheet"),
-        scrimTestTag = "home-branch-picker-scrim",
-        shadowElevation = 0.dp,
     ) {
         AntigravityMaterialSearchBarPill(
             query = searchQuery,

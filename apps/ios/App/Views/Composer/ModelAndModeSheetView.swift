@@ -671,7 +671,7 @@ private struct ModelPickerOrchestratorSection: View {
                         .padding(.vertical, PocketIonSpacing.s12)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.row)
+                    .buttonStyle(.pocketIonRow)
                     .accessibilityIdentifier("model-row-orchestrator")
                     .accessibilityAddTraits(isOrchSelected ? [.isSelected] : [])
 
@@ -879,7 +879,7 @@ private struct ModelPickerListSection: View {
             .frame(minHeight: 48)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.row)
+        .buttonStyle(.pocketIonRow)
         .accessibilityIdentifier("btn-more-models")
     }
 }
@@ -1087,7 +1087,7 @@ private struct ModelPickerUnselectedRowView: View, Equatable {
             .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.row)
+        .buttonStyle(.pocketIonRow)
         .accessibilityIdentifier(accessibilityId)
     }
 }
@@ -1323,7 +1323,7 @@ private struct ModelPickerQuotaFooter: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .buttonStyle(.row)
+        .buttonStyle(.pocketIonRow)
     }
 }
 

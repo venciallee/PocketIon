@@ -214,6 +214,8 @@ fun PocketIonTextActionButton(
     workingLabel: String? = null,
     leadingIcon: ImageVector? = null,
     contentDescription: String? = null,
+    /** The room beside the label when a board asks for another than [size] gives. */
+    horizontalPadding: Dp? = null,
 ) {
     PocketIonCapsuleButtonCore(
         text = text,
@@ -228,6 +230,28 @@ fun PocketIonTextActionButton(
         workingLabel = workingLabel,
         leadingIcon = leadingIcon,
         contentDescription = contentDescription,
+        horizontalPadding = horizontalPadding,
+    )
+}
+
+/** A quiet button in a wash of the text's own colour: Retry, and what is pinned to a sheet. */
+@Composable
+fun PocketIonInkButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    size: PocketIonButtonSize = PocketIonButtonSize.REGULAR_48,
+    enabled: Boolean = true,
+) {
+    val style = LocalPocketIonStyle.current
+    PocketIonSecondaryButton(
+        text = text,
+        onClick = onClick,
+        modifier = modifier,
+        size = size,
+        enabled = enabled,
+        containerColor = style.colors.buttonOnSheet,
+        horizontalPadding = if (size == PocketIonButtonSize.SMALL_40) style.spacing.s16 else style.spacing.s24,
     )
 }
 

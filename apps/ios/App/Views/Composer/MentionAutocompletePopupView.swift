@@ -288,13 +288,11 @@ public struct MentionAutocompletePopupView: View {
                         .lineLimit(1)
                         .truncationMode(.tail)
 
-                    if !item.subtitle.isEmpty {
-                        Text(item.subtitle)
-                            .font(.system(size: 13, weight: .regular))
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
+                    item.timedSubtitle(language)
+                        .font(.system(size: 13, weight: .regular))
+                        .foregroundStyle(AntigravityTheme.inkSecondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -313,7 +311,7 @@ public struct MentionAutocompletePopupView: View {
             )
             .contentShape(Rectangle())
         }
-        .buttonStyle(.row)
+        .buttonStyle(.pocketIonRow)
         .accessibilityIdentifier("mention-row-\(item.id)")
     }
 
@@ -450,7 +448,7 @@ public struct MentionAutocompletePopupView: View {
             )
             .contentShape(Rectangle())
         }
-        .buttonStyle(.row)
+        .buttonStyle(.pocketIonRow)
         .accessibilityIdentifier("mention-row-google-drive")
     }
 }

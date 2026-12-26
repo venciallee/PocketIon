@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.sp
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -97,6 +98,8 @@ import dev.antigravity.android.core.platform.CloudRelayCookieBridge
 import dev.antigravity.android.core.ui.components.AntigravityTopNoticeBanner
 import dev.antigravity.android.core.ui.components.DEFAULT_TOP_NOTICE_AUTO_DISMISS_MS
 import dev.antigravity.android.core.ui.components.DefaultTopBarNoticeClearance
+import dev.antigravity.android.core.ui.components.LocalOpenSheets
+import dev.antigravity.android.core.ui.components.OpenSheets
 import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.motion.rememberInteractiveImeScrubber
@@ -142,12 +145,16 @@ import dev.antigravity.android.ui.projects.ProjectRulesAndSkillsScreen
 import dev.antigravity.android.ui.review.ImplementationPlanReviewScreen
 import dev.antigravity.android.ui.review.SingleFileDiffSheet
 import dev.antigravity.android.ui.review.TurnDiffReviewScreen
+import dev.antigravity.android.ui.time.ProvidePageNow
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.CapabilityNoticeEvent
 import dev.antigravity.shared.model.ActionFeedback
 import dev.antigravity.shared.model.ActionFeedbackKind
 import dev.antigravity.shared.model.ActionFeedbackTone
+import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.domain.EsddVerificationFixtures
+import dev.antigravity.shared.domain.connectingComputerName
+import dev.antigravity.shared.domain.signInComputerName
 import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.AppAppearanceMode
 import dev.antigravity.shared.model.CascadeSummary
@@ -251,6 +258,35 @@ fun AntigravityAppRoot(
     onResolvedDarkThemeChanged: (Boolean) -> Unit = {},
     onBiometricPrompt: (title: String, onSuccess: () -> Unit) -> Unit = { _, onSuccess -> onSuccess() },
     onRequestNotificationPermission: (forceFromUserToggle: Boolean) -> Unit = {},
+) {
+    CompositionLocalProvider(LocalOpenSheets provides remember { OpenSheets() }) {
+        AntigravityAppShell(
+            coordinator = coordinator,
+            initialVerifyScene = initialVerifyScene,
+            initialShowcaseScene = initialShowcaseScene,
+            darkThemeOverride = darkThemeOverride,
+            deepLinkCascadeId = deepLinkCascadeId,
+            deepLinkNavigationNonce = deepLinkNavigationNonce,
+            noticeAutoDismissMs = noticeAutoDismissMs,
+            onResolvedDarkThemeChanged = onResolvedDarkThemeChanged,
+            onBiometricPrompt = onBiometricPrompt,
+            onRequestNotificationPermission = onRequestNotificationPermission,
+        )
+    }
+}
+
+@Composable
+private fun AntigravityAppShell(
+    coordinator: AntigravityCoreCoordinator,
+    initialVerifyScene: EsddVerifySceneCase?,
+    initialShowcaseScene: AndroidShowcaseScene?,
+    darkThemeOverride: Boolean?,
+    deepLinkCascadeId: String?,
+    deepLinkNavigationNonce: Int,
+    noticeAutoDismissMs: Long,
+    onResolvedDarkThemeChanged: (Boolean) -> Unit,
+    onBiometricPrompt: (title: String, onSuccess: () -> Unit) -> Unit,
+    onRequestNotificationPermission: (forceFromUserToggle: Boolean) -> Unit,
 ) {
     // Synchronously configure coordinator for deterministic ESDD verification scenes before Frame 0
     remember(coordinator, initialVerifyScene, initialShowcaseScene) {
@@ -1138,7 +1174,8 @@ fun AntigravityAppRoot(
     val latestIsDrawerOpen by rememberUpdatedState(isDrawerOpen)
     val latestCanSwipeOpen by rememberUpdatedState(canSwipeOpenDrawer)
 
-    AntigravityTheme(
+    AntigravityThemeAndClock(
+        isVerificationMode = coordinator.isVerificationMode,
         darkTheme = resolvedDark,
         useDynamicColor = appearance.useDynamicColor,
         language = appearance.language,
@@ -1697,6 +1734,7 @@ fun AntigravityAppRoot(
                         StructuredQuestionScreen(
                             coordinator = coordinator,
                             onBack = { navigateBack() },
+                            sendScope = scope,
                         )
                     }
 
@@ -1705,6 +1743,7 @@ fun AntigravityAppRoot(
                             coordinator = coordinator,
                             onBack = { navigateBack() },
                             onProceed = { navigateBack() },
+                            sendScope = scope,
                         )
                     }
 
@@ -1769,8 +1808,6 @@ fun AntigravityAppRoot(
                             ?: connectionState.activeHost?.endpointUrl?.takeIf { it.startsWith("https://") }
                         val canDirectRetry = (!connectionState.errorText.isNullOrBlank() || isWelcomeSessionExpired) &&
                             !retryTargetUrl.isNullOrBlank()
-                        val pairingHostName = connectionState.activeHost?.hostname
-                            ?.takeIf { it.isNotBlank() && !it.equals("cloud", ignoreCase = true) }
                         WelcomeAndPairingScreen(
                             onScanQr = { showRemoteLinkDialog = true },
                             onCloudRelaySignIn = {
@@ -1838,19 +1875,14 @@ fun AntigravityAppRoot(
                                 null
                             },
                             initialShowConnectSheet = initialShowcaseScene == AndroidShowcaseScene.CONNECT_HOST,
-                            hostName = pairingHostName,
+                            hostName = connectionState.connectingComputerName,
                         )
                     }
 
                     is AppRoute.CloudRelaySignIn -> {
-                        val signInHostName = connectionState.activeHost?.hostname
-                            ?.takeIf { it.isNotBlank() && !it.equals("cloud", ignoreCase = true) }
-                            ?: RemoteHostInstance.parseRemoteControlTarget(route.targetRelayUrl)
-                                ?.instanceId
-                                ?.takeIf { it.isNotBlank() }
                         CloudRelaySignInScreen(
                             targetRelayUrl = route.targetRelayUrl,
-                            hostName = signInHostName,
+                            hostName = connectionState.signInComputerName(route.targetRelayUrl),
                             onAuthenticated = { captured ->
                                 val effectiveUrl = RemoteHostInstance.resolveEffectiveRelayTarget(
                                     scannedInput = route.targetRelayUrl,
@@ -2041,9 +2073,16 @@ fun AntigravityAppRoot(
                     }
                 }
 
+                // A sheet is a window over the page: what the page says under it waits until it is closed, with its whole time.
+                val isUnderSheet = LocalOpenSheets.current.isAnyOpen
+                DisposableEffect(coordinator, isUnderSheet) {
+                    coordinator.setActionFeedbackHeld(isUnderSheet)
+                    onDispose { coordinator.setActionFeedbackHeld(false) }
+                }
+
                 // Auto-dismissing floating notice toast positioned cleanly below top navigation bars
                 val visibleNotice = capabilityNotice?.takeIf {
-                    !coordinator.isVerificationMode && it.message.isNotBlank()
+                    !isUnderSheet && !coordinator.isVerificationMode && it.message.isNotBlank()
                 }
                 var lastRenderedNotice by remember { mutableStateOf<CapabilityNoticeEvent?>(null) }
                 if (visibleNotice != null) {
@@ -2081,8 +2120,8 @@ fun AntigravityAppRoot(
                 }
 
                 val isChineseLocale = settingsState.appearance.language.isChinese
-                LaunchedEffect(currentActionFeedback?.id, isChineseLocale) {
-                    val feedback = currentActionFeedback
+                LaunchedEffect(currentActionFeedback?.id, isChineseLocale, isUnderSheet) {
+                    val feedback = currentActionFeedback?.takeIf { !isUnderSheet }
                     if (feedback == null) {
                         actionSnackbarHostState.currentSnackbarData?.dismiss()
                         return@LaunchedEffect
@@ -2203,7 +2242,10 @@ fun AntigravityAppRoot(
                 }
 
                 if (showRemoteLinkDialog) {
+                    // After signing out nothing watches the network any more, and the scanner has to know.
+                    LaunchedEffect(Unit) { coordinator.startNetworkMonitoring() }
                     RemoteControlQrScannerDialog(
+                        isNetworkReachable = connectionState.isDeviceNetworkReachable,
                         onSubmitLink = { rawLink ->
                             showRemoteLinkDialog = false
                             val trimmed = rawLink.trim()
@@ -2260,6 +2302,24 @@ fun AntigravityAppRoot(
                 }
             }
         }
+    }
+}
+
+/** The theme, and one clock for the page on the screen, its drawer and its sheets. */
+@Composable
+private fun AntigravityThemeAndClock(
+    isVerificationMode: Boolean,
+    darkTheme: Boolean,
+    useDynamicColor: Boolean,
+    language: AppLanguage,
+    content: @Composable () -> Unit,
+) {
+    // Made-up data has a time of its own and stands still at it, so that `1h` is the same on every picture.
+    val clock: () -> Long = remember(isVerificationMode) {
+        if (isVerificationMode) ({ EsddVerificationFixtures.BASE_NOW_EPOCH_MS }) else System::currentTimeMillis
+    }
+    ProvidePageNow(clock = clock) {
+        AntigravityTheme(darkTheme = darkTheme, useDynamicColor = useDynamicColor, language = language, content = content)
     }
 }
 

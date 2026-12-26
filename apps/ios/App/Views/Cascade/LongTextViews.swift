@@ -136,7 +136,7 @@ public struct LongTextCardView: View, Equatable {
         } label: {
             cardSurface
         }
-        .buttonStyle(.row)
+        .buttonStyle(.pocketIonRow)
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isButton)
         .accessibilityLabel(accessibilityLabelText)

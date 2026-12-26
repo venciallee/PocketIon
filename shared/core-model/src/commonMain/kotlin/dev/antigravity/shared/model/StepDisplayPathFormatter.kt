@@ -481,9 +481,10 @@ public object StepDisplayPathFormatter {
             if (isLive) {
                 return StepSentence(text = if (isChinese) "正在思考" else "Thinking")
             }
-            val seconds = step.plannerResponse?.thinkingDurationSeconds?.toInt() ?: 0
-            return if (seconds > 0) {
-                StepSentence(text = if (isChinese) "思考 ${seconds}s" else "Thought for ${seconds}s")
+            val seconds = step.plannerResponse?.thinkingDurationSeconds?.toLong() ?: 0L
+            return if (seconds > 0L) {
+                val took = UeTime.took(seconds, if (isChinese) AppLanguage.ZH_HANS else AppLanguage.ENGLISH)
+                StepSentence(text = if (isChinese) "思考 $took" else "Thought for $took")
             } else {
                 StepSentence(text = if (isChinese) "思考" else "Thought")
             }
