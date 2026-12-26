@@ -47,6 +47,7 @@ import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
 import dev.antigravity.shared.model.DiffLine
 import dev.antigravity.shared.model.StepInterval
+import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.protocol.NetworkQualityBudget
 import dev.antigravity.shared.protocol.NetworkQualityTier
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -1635,7 +1636,7 @@ class ChatContinuousHistoryScrollEngineTest {
         val tracker = ChatViewportScrollTracker()
         val renderedIds = (150 until 218).map { "row-$it" }
         val renderedSet = renderedIds.toHashSet()
-        val slotPx = AndroidChatHistoryPagingConstants.TOP_STATUS_SLOT_HEIGHT_DP * 2 // density = 2f
+        val slotPx = UeSpec.Top.PLACE * 2 // density = 2f
 
         // 1. User scrolling upward 60dp away from top (same coarse band as top, but NOT at top boundary).
         val (sigAway, changedAway) = tracker.sample(

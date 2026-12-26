@@ -1,6 +1,7 @@
 package dev.antigravity.android
 
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -131,7 +132,13 @@ class PullToRefreshUiTest {
         composeRule.waitForIdle()
         untilNobodyAsks()
         val callsBefore = calls.get()
-        pull(HOME)
+        val home = composeRule.onNodeWithTag(HOME)
+        home.performTouchInput {
+            down(Offset(centerX, height * 0.2f))
+            repeat(10) { moveBy(Offset(0f, 40.dp.toPx())) }
+        }
+        assertTrue("the ring follows the finger", isRingThere())
+        home.performTouchInput { up() }
         composeRule.waitUntil(1_000L) { !isRingThere() }
         untilNobodyAsks()
         assertNull(coordinator.currentActionFeedback.value)

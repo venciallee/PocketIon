@@ -13,7 +13,6 @@ import dev.antigravity.shared.domain.StepWindowMetrics
 import dev.antigravity.shared.model.CascadeDisplayItem
 import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.StepInterval
-import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.protocol.NetworkQualityBudget
 import dev.antigravity.shared.protocol.NetworkQualityTier
 import kotlinx.coroutines.flow.Flow
@@ -44,7 +43,6 @@ internal object AndroidChatHistoryPagingConstants {
     const val IDLE_PREFETCH_DELAY_MS: Long = 300L
     const val LOCAL_EXPAND_LOADING_DELAY_MS: Long = ChatHistoryPagingConstants.LOCAL_EXPAND_LOADING_DELAY_MS
     val TOP_BOUNDARY_EPSILON_DP: Float = ChatHistoryPagingConstants.TOP_BOUNDARY_EPSILON_PTS.toFloat()
-    const val TOP_STATUS_SLOT_HEIGHT_DP: Int = UeSpec.Top.PLACE
     const val DEFAULT_LOCAL_PAGE_ITEMS: Int = CHAT_TAIL_WINDOW_DEFAULT_PAGE_SIZE
 
     // Velocity-aware local expansion thresholds (aligned with ChatHistoryPagingConstants, units = dp/s & dp)
