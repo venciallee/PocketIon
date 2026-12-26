@@ -441,9 +441,13 @@ fun AgentsHomeScreen(
         hostScope,
         connectionState.knownHosts,
         connectionState.activeHost,
+        coordinator.isVerificationMode,
     ) {
-        (workspaceState.projects + syncState.projects)
-            .distinctBy { it.id }
+        mergeAuthoritativeProjects(
+            syncedProjects = syncState.projects,
+            workspaceProjects = workspaceState.projects,
+            preferWorkspaceFixtures = coordinator.isVerificationMode,
+        )
             .filter { project ->
                 !project.isNoProject && coordinator.projectMatchesHostScope(project, hostScope)
             }
@@ -4330,9 +4334,13 @@ fun AgentsSidebarDrawerContent(
         hostScope,
         connectionState.knownHosts,
         connectionState.activeHost,
+        coordinator.isVerificationMode,
     ) {
-        (workspaceState.projects + syncState.projects)
-            .distinctBy { it.id }
+        mergeAuthoritativeProjects(
+            syncedProjects = syncState.projects,
+            workspaceProjects = workspaceState.projects,
+            preferWorkspaceFixtures = coordinator.isVerificationMode,
+        )
             .filter { coordinator.projectMatchesHostScope(it, hostScope) }
     }
 
@@ -6755,4 +6763,60 @@ private fun HomeSelectorPillRow(
         }
     }
 }
+
+/**
+ * Merges synced projects (authoritative from KMP `ConversationSyncStore`) with locally created /
+ * fixture projects in `WorkspaceAndAutomationStore`, preferring synced projects whenever an entry
+ * represents the same project by id, stable `localProjectId`, `cloudProjectId`, or workspace URI.
+ */
+internal fun mergeAuthoritativeProjects(
+    syncedProjects: List<ProjectWorkspace>,
+    workspaceProjects: List<ProjectWorkspace>,
+    preferWorkspaceFixtures: Boolean = false,
+): List<ProjectWorkspace> {
+    if (preferWorkspaceFixtures) {
+        return (workspaceProjects + syncedProjects).distinctBy { it.id }
+    }
+    if (syncedProjects.isEmpty()) return workspaceProjects.distinctBy { it.id }
+    if (workspaceProjects.isEmpty()) return syncedProjects.distinctBy { it.id }
+
+    fun normalizeUri(uri: String): String = uri.trim().trimEnd('/').lowercase()
+    fun hostKey(project: ProjectWorkspace): String = when {
+        project.runtime == ProjectRuntimeTarget.CLOUD -> "cloud"
+        !project.originInstanceUuid.isNullOrBlank() -> project.originInstanceUuid!!.trim().lowercase()
+        else -> project.hostName.trim().lowercase()
+    }
+
+    val seenIds = HashSet<String>(syncedProjects.size + workspaceProjects.size)
+    val seenLocalIds = HashSet<String>()
+    val seenCloudIds = HashSet<String>()
+    val seenUris = HashSet<String>()
+    val merged = ArrayList<ProjectWorkspace>(syncedProjects.size + workspaceProjects.size)
+
+    fun recordAndAdd(project: ProjectWorkspace, allowDedupeAgainstSynced: Boolean) {
+        if (!seenIds.add(project.id)) return
+        val hk = hostKey(project)
+        val localKey = project.localProjectId?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }?.let { "$hk|$it" }
+        val cloudKey = project.cloudProjectId?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+        val uriKey = normalizeUri(project.workspaceUri).takeIf { it.isNotEmpty() }?.let { "$hk|$it" }
+        if (allowDedupeAgainstSynced) {
+            if (localKey != null && localKey in seenLocalIds) return
+            if (cloudKey != null && cloudKey in seenCloudIds) return
+            if (uriKey != null && uriKey in seenUris) return
+        }
+        if (localKey != null) seenLocalIds.add(localKey)
+        if (cloudKey != null) seenCloudIds.add(cloudKey)
+        if (uriKey != null) seenUris.add(uriKey)
+        merged.add(project)
+    }
+
+    for (project in syncedProjects) {
+        recordAndAdd(project, allowDedupeAgainstSynced = false)
+    }
+    for (project in workspaceProjects) {
+        recordAndAdd(project, allowDedupeAgainstSynced = true)
+    }
+    return merged
+}
+
 
