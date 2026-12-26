@@ -69,10 +69,10 @@ public enum LaunchPlan {
     public static let gap: Double = ringStart - (360 - ringSweep) / 2
 
     /// Where on the ring each ion starts, clockwise from the gap: far enough apart not to touch.
-    private static let begin: [Double] = [0, 120, 60, 180]
+    private static let begin: [Double] = [0, M.ionFirst, M.ionSecond, M.ionThird]
 
     /// Everything stands still this long after go.
-    public static let done: Double = 1
+    public static let done: Double = M.done
 
     /// When it goes. `readyAt`: one frame after the stored data was there, nil while it isn't.
     /// Opening shows the first round of the ring; a fade has nothing to show and goes with the data.
@@ -84,7 +84,8 @@ public enum LaunchPlan {
     /// The marks that get an ion: the computer's, then the first three rows. Welcome has none.
     public static func ions(_ marks: [LaunchMark], page: LaunchPage) -> [LaunchMark] {
         guard page == .home else { return [] }
-        return Array(marks.sorted { $0.order < $1.order }.prefix(M.ionMost))
+        let rows = marks.filter { $0.order > 0 }.sorted { $0.order < $1.order }
+        return marks.filter { $0.order == 0 } + rows.prefix(M.ionMost - 1)
     }
 
     /// The launch picture under `LaunchShow.fade`, `sinceGo` after go.
@@ -137,8 +138,8 @@ public enum LaunchPlan {
     public static func words(_ sinceGo: Double) -> Double { 1 - smooth(0, M.wordsOut, sinceGo) }
 
     /// The prompt, with the mark's press until go.
-    public static func promptScale(_ time: Double, go: Double?) -> Double {
-        let pressed = press(time)
+    public static func promptScale(_ time: Double, go: Double?, startsAfter: Double = 0) -> Double {
+        let pressed = press(time, startsAfter: startsAfter)
         guard let go, time > go else { return pressed }
         return lerp(pressed, Double(M.promptScale), smooth(0, M.promptOut, time - go))
     }
@@ -146,7 +147,9 @@ public enum LaunchPlan {
     public static func prompt(_ sinceGo: Double) -> Double { 1 - smooth(0, M.promptOut, sinceGo) }
 
     /// The whole mark is pressed a little before the ring comes off.
-    public static func press(_ time: Double) -> Double { lerp(1, Double(M.pressScale), smooth(0, M.press, time)) }
+    public static func press(_ time: Double, startsAfter: Double = 0) -> Double {
+        lerp(1, Double(M.pressScale), smooth(startsAfter, M.press, time))
+    }
 
     /// How much of the hole's radius is quite clear. A soft edge from black to white looks like smoke.
     public static func holeClear(sameAppearance: Bool) -> Double {
@@ -162,45 +165,10 @@ public enum LaunchPlan {
     /// How much of the way from go to the end is over at `clock`. `goAt` is on the same clock.
     public static func progress(at clock: Double, goAt: Double) -> Double { share(clock - goAt, done) }
 
-    // MARK: Turning
+    /// How far the ring has turned. `go` is nil while it waits.
+    public static func turn(_ time: Double, go: Double?) -> Double { turning.at(time, go: go) }
 
-    /// How far the ring has turned. `go` is nil while it waits: when its first round has slowed down to 900 ms a round
-    /// it keeps that speed, so it never stands still.
-    public static func turn(_ time: Double, go: Double?) -> Double {
-        guard let go, time > go else { return waitingTurn(time) }
-        let more = M.turnMore * curve(PocketIonSpec.Motion.Curve.away, share(time - go, M.widen))
-        if go <= M.go { return waitingCurve(time) + more }
-        let left = 1 - share(time - go, M.turnAfter)
-        return waitingTurn(go) + roundSpeed * M.turnAfter / 2 * (1 - left * left) + more
-    }
-
-    private static let firstRound = M.go + M.turnAfter
-    /// Degrees a second.
-    private static let roundSpeed = 360 / M.round
-
-    private static func waitingCurve(_ time: Double) -> Double {
-        360 * curve(PocketIonSpec.Motion.Curve.turn, share(time, firstRound))
-    }
-
-    private static func waitingTurn(_ time: Double) -> Double {
-        time <= handover ? waitingCurve(time) : waitingCurve(handover) + roundSpeed * (time - handover)
-    }
-
-    /// Where the first round has slowed down to the speed of the next ones.
-    private static let handover: Double = {
-        let step = 0.001
-        var from = firstRound / 2
-        var to = firstRound
-        for _ in 0..<16 {
-            let middle = (from + to) / 2
-            if waitingCurve(middle + step) - waitingCurve(middle - step) > 2 * step * roundSpeed {
-                from = middle
-            } else {
-                to = middle
-            }
-        }
-        return to
-    }()
+    private static let turning = LaunchTurn(startsAfter: 0)
 
     // MARK: Helpers
 
@@ -251,6 +219,54 @@ public enum LaunchPlan {
     static func begin(of ion: Int) -> Double { begin[ion] }
 }
 
+/// The turning of the ring: its first round, and the even ones after it while it waits. When the first has slowed down
+/// to 900 ms a round the ring keeps that speed, so it never stands still.
+private struct LaunchTurn: Equatable, Sendable {
+    private typealias M = PocketIonSpec.Motion.Launch
+    /// The first round ends here, however late it starts.
+    private static let firstRound = M.go + M.turnAfter
+    /// Degrees a second.
+    private static let roundSpeed = 360 / M.round
+
+    let startsAfter: Double
+    /// Where the first round has slowed down to the speed of the next ones.
+    private let handover: Double
+
+    init(startsAfter: Double) {
+        self.startsAfter = startsAfter
+        let step = 0.001
+        var from = (startsAfter + Self.firstRound) / 2
+        var to = Self.firstRound
+        for _ in 0..<16 {
+            let middle = (from + to) / 2
+            let speed = Self.first(middle + step, startsAfter) - Self.first(middle - step, startsAfter)
+            if speed > 2 * step * Self.roundSpeed { from = middle } else { to = middle }
+        }
+        handover = to
+    }
+
+    func at(_ time: Double, go: Double?) -> Double {
+        guard let go, time > go else { return waiting(time) }
+        let more = M.turnMore * LaunchPlan.curve(PocketIonSpec.Motion.Curve.away, LaunchPlan.share(time - go, M.widen))
+        if go <= M.go { return Self.first(time, startsAfter) + more }
+        let left = 1 - LaunchPlan.share(time - go, M.turnAfter)
+        return waiting(go) + Self.roundSpeed * M.turnAfter / 2 * (1 - left * left) + more
+    }
+
+    private func waiting(_ time: Double) -> Double {
+        time <= handover
+            ? Self.first(time, startsAfter)
+            : Self.first(handover, startsAfter) + Self.roundSpeed * (time - handover)
+    }
+
+    private static func first(_ time: Double, _ startsAfter: Double) -> Double {
+        360 * LaunchPlan.curve(
+            PocketIonSpec.Motion.Curve.turn,
+            LaunchPlan.share(time - startsAfter, firstRound - startsAfter)
+        )
+    }
+}
+
 /// The ring once it is known when it goes: its size at every moment, and the way of the ions on it.
 /// `startRadius` and `startLine`: the launch picture's own. `reach`: from the ring's middle to the farthest corner.
 public struct LaunchRing: Equatable, Sendable {
@@ -260,15 +276,16 @@ public struct LaunchRing: Equatable, Sendable {
     /// Nil while it waits for the stored data.
     public let go: Double?
     /// How long the ring stands still at first. Only iPhone needs it: the system fades its own picture out over the
-    /// first frames, and next to a ring that moves already its still one would show. Go doesn't come later for it.
-    public let startsAfter: Double
+    /// first frames, and next to a ring that moves already its still one would show. Everything else keeps its time.
+    public var startsAfter: Double { turning.startsAfter }
+    private let turning: LaunchTurn
 
     public init(startRadius: Double, startLine: Double, reach: Double, go: Double?, startsAfter: Double = 0) {
         self.startRadius = startRadius
         self.startLine = startLine
         self.reach = reach
         self.go = go
-        self.startsAfter = startsAfter
+        turning = LaunchTurn(startsAfter: startsAfter)
     }
 
     private typealias M = PocketIonSpec.Motion.Launch
@@ -278,23 +295,23 @@ public struct LaunchRing: Equatable, Sendable {
     private var pressed: Double { startRadius * Double(M.pressScale) }
     private var end: Double { reach + Double(M.beyond) }
 
-    public func turn(_ time: Double) -> Double { LaunchPlan.turn(time - startsAfter, go: go.map { $0 - startsAfter }) }
+    public func turn(_ time: Double) -> Double { turning.at(time, go: go) }
 
     /// The prompt's, which is pressed together with the ring.
     public func promptScale(_ time: Double) -> Double {
-        LaunchPlan.promptScale(time - startsAfter, go: go.map { $0 - startsAfter })
+        LaunchPlan.promptScale(time, go: go, startsAfter: startsAfter)
     }
 
     public func radius(_ time: Double) -> Double {
-        guard let go, time > go else { return startRadius * LaunchPlan.press(time - startsAfter) }
+        guard let go, time > go else { return startRadius * LaunchPlan.press(time, startsAfter: startsAfter) }
         let x = LaunchPlan.curve(PocketIonSpec.Motion.Curve.widen, LaunchPlan.share(time - go, M.widen))
         return pressed * pow(end / pressed, x)
     }
 
     public func line(_ time: Double) -> Double {
-        guard let go, time > go else { return startLine * LaunchPlan.press(time - startsAfter) }
+        guard let go, time > go else { return startLine * LaunchPlan.press(time, startsAfter: startsAfter) }
         let thin = Double(M.line)
-        return thin + (startLine * Double(M.pressScale) - thin) * pow(pressed / radius(time), 0.8)
+        return thin + (startLine * Double(M.pressScale) - thin) * pow(pressed / radius(time), M.lineThins)
     }
 
     /// When the ring reaches the mark at (`x`, `y`) from its middle, with Home as large as it is then. Nil while the
@@ -314,10 +331,10 @@ public struct LaunchRing: Equatable, Sendable {
         return min(to, go + M.widen)
     }
 
-    /// Before go only the computer's ion is there. After it has landed there is none.
-    public func ionScale(_ ion: Int, _ time: Double, landsAt: Double?) -> Double {
+    /// Before go only the computer's ion is there, and it can grow `late`. After an ion has landed there is none.
+    public func ionScale(_ ion: Int, _ time: Double, landsAt: Double?, late: Double = 0) -> Double {
         if let landsAt, time >= landsAt { return 0 }
-        if ion == 0 { return LaunchPlan.smooth(M.ionFrom, M.ionTo, time) }
+        if ion == 0 { return LaunchPlan.smooth(M.ionFrom, M.ionTo, time - late) }
         guard let go else { return 0 }
         return LaunchPlan.smooth(0, M.ionIn, time - go)
     }
@@ -338,7 +355,7 @@ public struct LaunchRing: Equatable, Sendable {
         let round = rest < 0 ? rest + 360 : rest
         let way = round < 180 ? round + 360 : round
         let left = 1 - min(max((time - go) / (landsAt - go), 0), 1)
-        return at(there - way * pow(left, 1.6), radius(time))
+        return at(there - way * pow(left, M.ionSlows), radius(time))
     }
 
     /// `startPoint` and `endPoint` of an axial gradient layer of `size` that colors the ring round its middle: from lower

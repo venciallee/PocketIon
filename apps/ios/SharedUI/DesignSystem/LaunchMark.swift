@@ -9,8 +9,9 @@ public enum LaunchSpace {
 
 extension View {
     /// A mark on Home that an ion of the launch turns into: it is not there until its ion has arrived.
+    /// `color`: nil for the ring of a computer that the phone still tries.
     /// `order`: 0 is the computer's, then the rows from the top; nil never gets an ion, like a row in a sheet.
-    public func launchMark(color: Color, order: Int?, kind: LaunchMarkKind) -> some View {
+    public func launchMark(color: Color?, order: Int?, kind: LaunchMarkKind) -> some View {
         modifier(LaunchMarkModifier(color: color, order: order, kind: kind))
     }
 }
@@ -20,12 +21,12 @@ private struct LaunchMarkModifier: ViewModifier {
     @Environment(\.colorScheme) private var colorScheme
     @State private var place = LaunchMarkPlace()
 
-    let color: Color
+    let color: Color?
     let order: Int?
     let kind: LaunchMarkKind
 
     private struct Look: Equatable {
-        let order: Int?
+        let order: Int
         let kind: LaunchMarkKind
         let tint: LaunchTint
     }
@@ -33,13 +34,16 @@ private struct LaunchMarkModifier: ViewModifier {
     func body(content: Content) -> some View {
         let isMeasured = order != nil && launch?.isWaiting == true
         let flight = order == nil ? nil : launch?.flight
-        let look = Look(order: order, kind: kind, tint: tint)
+        // Rows are drawn again and again, and only the launch asks for their colors.
+        let look = isMeasured || flight != nil ? order.map { Look(order: $0, kind: kind, tint: tint) } : nil
 
         content
             .launchAnimated(flight) { LaunchMarkEffect(flight: flight, owner: place.owner, sinceGo: $0) }
             .onGeometryChange(for: CGPoint?.self) { proxy in
                 isMeasured ? Self.middle(in: proxy) : nil
             } action: { middle in
+                // From go on the page is scaled, and the mark belongs where it was.
+                guard isMeasured else { return }
                 place.middle = middle
                 report(look)
             }
@@ -47,28 +51,29 @@ private struct LaunchMarkModifier: ViewModifier {
             .onDisappear { launch?.withdraw(owner: place.owner) }
     }
 
-    private func report(_ look: Look) {
+    private func report(_ look: Look?) {
         guard let launch else { return }
-        guard let order = look.order, let middle = place.middle else {
+        guard let look, let middle = place.middle else {
             launch.withdraw(owner: place.owner)
             return
         }
         launch.report(
-            LaunchMark(order: order, x: middle.x, y: middle.y, kind: look.kind),
+            LaunchMark(order: look.order, x: middle.x, y: middle.y, kind: look.kind),
             tint: look.tint,
             owner: place.owner
         )
     }
 
     private var tint: LaunchTint {
+        guard let color else { return .ring }
         var environment = EnvironmentValues()
         environment.colorScheme = colorScheme
-        let color = color.resolve(in: environment)
-        return LaunchTint(
-            red: Double(color.red),
-            green: Double(color.green),
-            blue: Double(color.blue),
-            opacity: Double(color.opacity)
+        let shown = color.resolve(in: environment)
+        return .own(
+            red: Double(shown.red),
+            green: Double(shown.green),
+            blue: Double(shown.blue),
+            opacity: Double(shown.opacity)
         )
     }
 
@@ -127,11 +132,19 @@ extension View {
     }
 }
 
-/// Runs evenly from go to the end, on the clock of the ring. SwiftUI counts from the first frame it has ready, and at a
-/// cold start that one comes late: Home would lag behind its ring.
+extension Animation {
+    /// `LaunchPlan.badgeTurn`, for a turn of one round.
+    public static func launchBadge(_ flight: LaunchFlight) -> Animation {
+        Animation(LaunchClock(goAt: flight.goAt, isBadge: true))
+    }
+}
+
+/// Runs from go to the end on the clock of the ring, evenly or as the badge turns. SwiftUI counts from the first frame it
+/// has ready, and at a cold start that one comes late: Home would lag behind its ring.
 nonisolated private struct LaunchClock: CustomAnimation {
     /// On the clock of Core Animation.
     let goAt: Double
+    var isBadge = false
 
     private struct Began: AnimationStateKey {
         static let defaultValue: Double? = nil
@@ -142,6 +155,7 @@ nonisolated private struct LaunchClock: CustomAnimation {
         let began = context.state[Began.self] ?? ProcessInfo.processInfo.systemUptime - time
         context.state[Began.self] = began
         let progress = LaunchPlan.progress(at: began + time, goAt: goAt)
-        return progress < 1 ? value.scaled(by: progress) : nil
+        guard progress < 1 else { return nil }
+        return value.scaled(by: isBadge ? 1 + LaunchPlan.badgeTurn(progress * LaunchPlan.done) / 360 : progress)
     }
 }

@@ -66,6 +66,7 @@ struct LaunchPlanTests {
         #expect(LaunchPlan.ions(rows(0), page: .home).map(\.order) == [0])
         #expect(LaunchPlan.ions(rows(1), page: .home).map(\.order) == [0, 1])
         #expect(LaunchPlan.ions(rows(5).reversed(), page: .home).map(\.order) == [0, 1, 2, 3])
+        #expect(LaunchPlan.ions(Array(rows(5).dropFirst()), page: .home).map(\.order) == [1, 2, 3])
         #expect(LaunchPlan.ions(rows(5), page: .welcome).isEmpty)
         #expect(LaunchPlan.ions(rows(5), page: .other).isEmpty)
     }
@@ -262,7 +263,8 @@ struct LaunchPlanTests {
         }
     }
 
-    /// Only on iPhone: the system's own picture still fades out over the first frames.
+    /// Only on iPhone: the system's own picture still fades out over the first frames. What the ring misses it makes up
+    /// for in its first round.
     @Test(arguments: [0.3, 0.52, 0.8])
     func theRingCanStandStillAtFirstWithoutGoingLater(go: Double) throws {
         let after = PocketIonSpec.Motion.Launch.ringAfter
@@ -285,6 +287,19 @@ struct LaunchPlanTests {
         #expect(isNear(waiting.promptScale(go), gone.promptScale(go + 0.0001), 0.003))
         let usual = LaunchRing(startRadius: 24.6, startLine: 6.6, reach: hypot(width, height) / 2, go: go)
         #expect(gone.radius(go + 0.2) == usual.radius(go + 0.2))
+        #expect(isNear(usual.promptScale(go), waiting.promptScale(go), 0.000_1))
+        if go == 0.3 {
+            #expect(isNear(0.95, waiting.promptScale((after + 0.24) / 2), 0.000_1))
+            #expect(isNear(usual.turn(0.36), gone.turn(0.36), 0.000_1))
+            #expect(isNear(usual.turn(0.7), gone.turn(0.7), 0.000_1))
+        }
+        var before = 0.0
+        for ms in Int(after * 1_000) + 1...Int(go * 1_000) + 700 {
+            let now = gone.turn(Double(ms) / 1_000)
+            #expect(now >= before - 0.01, "goes back at \(ms)")
+            #expect(now - before < 5, "jumps at \(ms): \(now - before)")
+            before = now
+        }
         let landsAt = try #require(gone.landsAt(x: -154, y: -180))
         #expect(landsAt == usual.landsAt(x: -154, y: -180))
         let last = gone.ion(0, landsAt, x: -154, y: -180, landsAt: landsAt)

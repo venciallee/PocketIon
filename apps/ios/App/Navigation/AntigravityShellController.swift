@@ -272,7 +272,7 @@ public struct AntigravityRootContainerView: View {
         .antigravityDuoLayoutProfileAuto()
         .launchedPage(launchPage, isDataReady: store.isLaunchDataReady)
         .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
-        .overlay { LaunchOverlay(page: launchPage) }
+        .overlay { LaunchOverlay(page: launchPage, isDataReady: store.isLaunchDataReady) }
         .onChange(of: store.activeRoute) { _, newRoute in
             if activeVerifyCase == nil {
                 syncNavigationPath(from: newRoute)

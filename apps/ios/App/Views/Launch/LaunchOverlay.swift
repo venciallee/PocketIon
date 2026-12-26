@@ -9,6 +9,7 @@ struct LaunchOverlay: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let page: LaunchPage
+    let isDataReady: Bool
 
     var body: some View {
         if let launch, launch.isOverlayShown {
@@ -29,10 +30,22 @@ struct LaunchOverlay: View {
                 launch.start(
                     page: page,
                     startedInBackground: UIApplication.shared.applicationState == .background,
-                    reduceMotion: reduceMotion
+                    reduceMotion: reduceMotion,
+                    isDataReady: isDataReady
                 )
             }
         }
+    }
+}
+
+extension LaunchMotion {
+    /// The one of this process, for what runs or writes without a page.
+    static var ofThisProcess: LaunchMotion?
+
+    /// To be called by all that the system can start the app for without a window.
+    static func appWorks() {
+        guard UIApplication.shared.applicationState == .background else { return }
+        ofThisProcess?.worksWithoutWindow()
     }
 }
 
@@ -52,7 +65,7 @@ struct LaunchPicture: UIViewRepresentable {
     let show: LaunchShow
     let cover: LaunchMotion.Cover
     let flight: LaunchFlight?
-    let waitingIon: LaunchTint?
+    let waitingIon: LaunchWaitingIon?
 
     func makeUIView(context: Context) -> LaunchPictureView {
         LaunchPictureView(launch: launch)
@@ -84,6 +97,7 @@ final class LaunchPictureView: UIView {
     private let arc = CAShapeLayer()
     private let ions = (0..<Spec.ionMost).map { _ in CALayer() }
     private let prompt = CAShapeLayer()
+    private var statusBar: UIWindow?
 
     private var isColored = false
     private var isDrawn = false
@@ -91,6 +105,8 @@ final class LaunchPictureView: UIView {
     private var isOpening = false
     private var isFading = false
     private var show: LaunchShow = .nothing
+    /// How much later than usual the computer's ion grows.
+    private var late = 0.0
 
     init(launch: LaunchMotion) {
         self.launch = launch
@@ -100,6 +116,9 @@ final class LaunchPictureView: UIView {
         hole.isHidden = true
         ring.mask = arc
         for layer in [hole, cover, words, ring] + ions + [prompt] { self.layer.addSublayer(layer) }
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: LaunchPictureView, _: UITraitCollection) in
+            view.holdStatusBar()
+        }
     }
 
     @available(*, unavailable)
@@ -111,9 +130,14 @@ final class LaunchPictureView: UIView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        guard window != nil, !isColored else { return }
+        guard window != nil else {
+            letStatusBarGo()
+            return
+        }
+        guard !isColored else { return }
         isColored = true
         colorize()
+        holdStatusBar()
         // This frame is the system's own picture. The ring starts from it, however long it takes to draw.
         LaunchFrame.next { [weak self] in
             guard let self else { return }
@@ -197,17 +221,67 @@ final class LaunchPictureView: UIView {
         }
     }
 
+    /// Clock, signal and battery follow the app's appearance from its first picture on, but the launch color, which is
+    /// the phone's, still lies under them. Until the ring has passed them they stay as they were.
+    private func holdStatusBar() {
+        guard statusBar == nil, !isOpening, !isFading, let scene = window?.windowScene,
+              phone.userInterfaceStyle != traitCollection.userInterfaceStyle else { return }
+        let bar = UIWindow(windowScene: scene)
+        bar.windowLevel = .normal + 1
+        bar.backgroundColor = .clear
+        bar.isUserInteractionEnabled = false
+        bar.accessibilityElementsHidden = true
+        bar.rootViewController = LaunchStatusBarController(
+            style: phone.userInterfaceStyle == .dark ? .lightContent : .darkContent
+        )
+        bar.isHidden = false
+        statusBar = bar
+    }
+
+    private func letStatusBarGo() {
+        statusBar?.isHidden = true
+        statusBar = nil
+    }
+
+    /// `time` is on the clock of the launch.
+    private func letStatusBarGo(at time: Double) {
+        guard statusBar != nil else { return }
+        LaunchMotion.sleep(max(0, time - launch.time)) { [weak self] in self?.letStatusBarGo() }
+    }
+
     // MARK: What `LaunchMotion` says
 
-    func update(show: LaunchShow, cover: LaunchMotion.Cover, flight: LaunchFlight?, waitingIon: LaunchTint?) {
+    func update(show: LaunchShow, cover: LaunchMotion.Cover, flight: LaunchFlight?, waitingIon: LaunchWaitingIon?) {
         self.show = show
-        if !isOpening, let waitingIon {
-            withoutAnimation { ions[0].backgroundColor = Self.color(waitingIon) }
+        if let flight {
+            if isOpening { colorIons(of: flight) } else { open(flight) }
+        } else if !isOpening {
+            showComputer(waitingIon)
         }
-        if !isOpening { withoutAnimation { ions[0].isHidden = waitingIon == nil } }
         startTurning()
-        if let flight, !isOpening { open(flight) }
         if case .fading(let since) = cover, !isFading { fade(since: since) }
+    }
+
+    /// The computer's ion before go.
+    private func showComputer(_ ion: LaunchWaitingIon?) {
+        withoutAnimation {
+            ions[0].isHidden = ion == nil
+            if let ion { ions[0].backgroundColor = color(ion.tint) }
+        }
+        guard let ion, ion.late != late else { return }
+        late = ion.late
+        if isTurning { play(from: 0, to: Self.waitingLength) { growComputer(still, $0) } }
+    }
+
+    private func growComputer(_ ring: LaunchRing, _ move: Move) {
+        let late = late
+        move(ions[0], "transform.scale") { ring.ionScale(0, $0, landsAt: nil, late: late) }
+    }
+
+    private func colorIons(of flight: LaunchFlight) {
+        withoutAnimation {
+            for ion in flight.ions { ions[ion.number].backgroundColor = color(ion.tint) }
+        }
     }
 
     /// Reduce Motion and every other page than Home and Welcome keep the still picture.
@@ -227,7 +301,7 @@ final class LaunchPictureView: UIView {
                 let ion = still.waitingIon(time)
                 return CGPoint(x: middle.x + ion.x, y: middle.y + ion.y)
             }
-            move(ions[0], "transform.scale") { still.ionScale(0, $0, landsAt: nil) }
+            growComputer(still, move)
             move(prompt, "transform.scale") { still.promptScale($0) }
             withoutAnimation { ions[0].opacity = 1 }
         }
@@ -244,13 +318,12 @@ final class LaunchPictureView: UIView {
         withoutAnimation {
             hole.locations = [0, NSNumber(value: clear), NSNumber(value: Self.holeOpaque), 1]
             hole.isHidden = false
-            for (n, layer) in ions.enumerated() {
-                let ion = flight.ions.indices.contains(n) ? flight.ions[n] : nil
-                layer.isHidden = ion == nil
+            for (number, layer) in ions.enumerated() {
+                layer.isHidden = !flight.ions.contains { $0.number == number }
                 layer.opacity = 1
-                if let ion { layer.backgroundColor = Self.color(ion.tint) }
             }
         }
+        colorIons(of: flight)
         play(from: go, to: go + Spec.widen) { move in
             drawRing(flight.ring, move)
             move(hole, "endPoint") { time in
@@ -261,14 +334,20 @@ final class LaunchPictureView: UIView {
             move(words, "opacity") { LaunchPlan.words($0 - go) }
             move(prompt, "opacity") { LaunchPlan.prompt($0 - go) }
             move(prompt, "transform.scale") { flight.ring.promptScale($0) }
-            for (n, ion) in flight.ions.enumerated() {
-                move(ions[n], "position") { time in
-                    let place = flight.ring.ion(n, time, x: ion.x, y: ion.y, landsAt: ion.landsAt)
+            for ion in flight.ions {
+                let layer = ions[ion.number]
+                move(layer, "position") { time in
+                    let place = flight.ring.ion(ion.number, time, x: ion.x, y: ion.y, landsAt: ion.landsAt)
                     return CGPoint(x: middle.x + place.x, y: middle.y + place.y)
                 }
-                move(ions[n], "transform.scale") { flight.ring.ionScale(n, $0, landsAt: ion.landsAt) }
+                move(layer, "transform.scale") {
+                    flight.ring.ionScale(ion.number, $0, landsAt: ion.landsAt, late: ion.late)
+                }
             }
         }
+        // Clock and battery stand about a quarter of the width from the edges.
+        let barHeight = window?.safeAreaInsets.top ?? 0
+        if let passed = flight.ring.landsAt(x: size.width / 4, y: barHeight / 2 - middle.y) { letStatusBarGo(at: passed) }
     }
 
     private func fade(since: Double) {
@@ -276,6 +355,7 @@ final class LaunchPictureView: UIView {
         play(from: since, to: since + Spec.fade) { move in
             move(layer, "opacity") { LaunchPlan.fade($0 - since) }
         }
+        letStatusBarGo(at: since + Spec.fade / 2)
     }
 
     // MARK: Drawing
@@ -331,7 +411,27 @@ final class LaunchPictureView: UIView {
         CATransaction.commit()
     }
 
-    private static func color(_ tint: LaunchTint) -> CGColor {
-        CGColor(srgbRed: tint.red, green: tint.green, blue: tint.blue, alpha: tint.opacity)
+    private func color(_ tint: LaunchTint) -> CGColor {
+        switch tint {
+        case .own(let red, let green, let blue, let opacity):
+            CGColor(srgbRed: red, green: green, blue: blue, alpha: opacity)
+        case .ring:
+            UIColor(AntigravityTheme.brandRingStroke).resolvedColor(with: phone).cgColor
+        }
     }
+}
+
+/// The system asks the window on top how the status bar looks. Nothing else of this one can be seen or touched.
+private final class LaunchStatusBarController: UIViewController {
+    private let style: UIStatusBarStyle
+
+    init(style: UIStatusBarStyle) {
+        self.style = style
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override var preferredStatusBarStyle: UIStatusBarStyle { style }
 }

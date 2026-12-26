@@ -330,7 +330,7 @@ public struct PocketIonGlassHostPillLabel: View {
             let isRing = shown.state == .trying
             PocketIonHostMark(shown: shown, slot: slot)
                 .launchMark(
-                    color: isRing ? AntigravityTheme.brandRingStroke : slot.swatchColor,
+                    color: isRing ? nil : slot.swatchColor,
                     order: 0,
                     kind: isRing ? .icon : .dot
                 )

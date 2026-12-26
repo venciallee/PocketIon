@@ -32,8 +32,8 @@ private final class SetClock {
 @Suite("Launch: when it goes, what it shows, and that nothing stays behind")
 struct LaunchMotionTests {
     private let screen = CGRect(x: 0, y: 0, width: 390, height: 844)
-    private let amber = LaunchTint(red: 0.76, green: 0.48, blue: 0.05)
-    private let green = LaunchTint(red: 0.1, green: 0.53, blue: 0.33)
+    private let amber = LaunchTint.own(red: 0.76, green: 0.48, blue: 0.05, opacity: 1)
+    private let green = LaunchTint.own(red: 0.1, green: 0.53, blue: 0.33, opacity: 1)
 
     private let clock = SetClock()
 
@@ -57,6 +57,14 @@ struct LaunchMotionTests {
             )
         }
         return launch
+    }
+
+    /// The ions whose marks are not there yet.
+    private func onTheirWay(_ launch: LaunchMotion) -> [Int] {
+        guard let flight = launch.flight else { return [] }
+        return flight.ions
+            .filter { flight.markScale(of: $0.owner, sinceGo: launch.time - flight.go) == 0 }
+            .map(\.number)
     }
 
     // MARK: When it goes
@@ -125,7 +133,7 @@ struct LaunchMotionTests {
         #expect(launch.isWaiting)
         clock.move(to: 1.601)
         #expect(!launch.isOverlayShown)
-        expectNothingLeft(launch, rows: 0)
+        expectNothingLeft(launch)
     }
 
     /// A busy phone rings the alarm late and only then draws the picture. The ring still turns once before it goes.
@@ -144,7 +152,7 @@ struct LaunchMotionTests {
         clock.move(to: 3.318)
         #expect(launch.cover == .opening)
         clock.move(to: 4.4)
-        expectNothingLeft(launch, rows: 0)
+        expectNothingLeft(launch)
     }
 
     // MARK: What it shows
@@ -158,23 +166,57 @@ struct LaunchMotionTests {
         launch.dataReady()
         #expect(launch.cover == .fading(since: 0.05))
         #expect(launch.flight == nil)
-        #expect(launch.homeScale == 1)
         clock.move(to: 0.26)
         #expect(!launch.isOverlayShown)
     }
 
+    /// A notification or a link that starts the app opens its page a moment after Home. The same times as in
+    /// `LaunchMotionTest.kt`.
     @Test
-    func aPageThatComesBeforeGoFadesToo() {
+    func aPageThatComesBeforeGoFadesWithTheDataAndNotWithTheRing() {
         let launch = started()
         #expect(launch.show == .open)
         clock.move(to: 0.1)
         launch.dataReady()
         launch.pageChanged(to: .other)
-        clock.move(to: 0.301)
         #expect(launch.show == .fade)
+        #expect(launch.cover == .fading(since: 0.1))
         #expect(launch.flight == nil)
-        clock.move(to: 0.51)
+        #expect(launch.waitingIon == nil)
+        clock.move(to: 0.301)
         #expect(!launch.isOverlayShown)
+        clock.move(to: 1)
+        #expect(!launch.isOverlayShown)
+        expectNothingLeft(launch)
+    }
+
+    /// The same times as in `LaunchMotionTest.kt`.
+    @Test
+    func itOpensAfterAllWhenHomeIsBackBeforeItGoes() {
+        let launch = started()
+        clock.move(to: 0.05)
+        launch.pageChanged(to: .other)
+        #expect(launch.show == .fade)
+        clock.move(to: 0.1)
+        launch.pageChanged(to: .home)
+        launch.dataReady()
+        clock.move(to: 0.299)
+        #expect(launch.isWaiting)
+        #expect(launch.waitingIon?.tint == green)
+        clock.move(to: 0.301)
+        #expect(launch.show == .open)
+        #expect(launch.cover == .opening)
+        #expect(launch.flight?.ions.map(\.number) == [0])
+    }
+
+    @Test
+    func aPictureThatStandsStillFadesWhateverPageComes() {
+        let launch = started(page: .other)
+        clock.move(to: 0.05)
+        launch.pageChanged(to: .home)
+        #expect(launch.show == .fade)
+        launch.dataReady()
+        #expect(launch.cover == .fading(since: 0.05))
     }
 
     @Test
@@ -184,9 +226,7 @@ struct LaunchMotionTests {
         clock.move(to: 0.05)
         launch.dataReady()
         #expect(launch.cover == .fading(since: 0.05))
-        #expect(launch.homeScale == 1)
-        #expect(launch.badgeTurn == 0)
-        #expect((0...3).allSatisfy(launch.hasLanded))
+        #expect(launch.flight == nil)
     }
 
     @Test
@@ -213,6 +253,42 @@ struct LaunchMotionTests {
         #expect(launch.flight == nil)
     }
 
+    /// An answer from the Lock Screen starts the app without a window. It is opened later, and by then it is running.
+    @Test
+    func whoOpensAnAppThatHasWorkedWithoutAWindowSeesHomeAtOnce() {
+        let launch = clock.motion()
+        launch.worksWithoutWindow()
+        #expect(launch.isWaiting)
+        clock.move(to: 40)
+        launch.start(page: .home, startedInBackground: false, reduceMotion: false, isDataReady: true)
+        #expect(launch.show == .nothing)
+        #expect(!launch.isOverlayShown)
+        expectNothingLeft(launch)
+    }
+
+    /// A refresh in the background doesn't read what is stored: the picture stays until that is there, and only fades.
+    @Test
+    func withoutTheDataItFadesInsteadOfShowingAnEmptyHome() {
+        let launch = clock.motion()
+        launch.worksWithoutWindow()
+        launch.start(page: .home, startedInBackground: false, reduceMotion: false, isDataReady: false)
+        #expect(launch.show == .fade)
+        launch.firstPicture()
+        clock.move(to: 0.05)
+        #expect(launch.isWaiting)
+        launch.dataReady()
+        #expect(launch.cover == .fading(since: 0.05))
+    }
+
+    @Test
+    func workInTheBackgroundAfterTheStartChangesNothing() {
+        let launch = started()
+        launch.worksWithoutWindow()
+        launch.dataReady()
+        clock.move(to: 0.301)
+        #expect(launch.cover == .opening)
+    }
+
     @Test
     func verifyShowcaseAndUITestsShowNothingFromTheFirstPicture() {
         #expect(!clock.motion(isStaged: true).isOverlayShown)
@@ -234,10 +310,78 @@ struct LaunchMotionTests {
         launch.dataReady()
         clock.move(to: 0.301)
         let flight = try #require(launch.flight)
-        #expect(flight.ions.map(\.mark.order) == Array(0..<ions))
+        #expect(flight.ions.map(\.number) == Array(0..<ions))
         #expect(flight.ions.first?.tint == green)
+        #expect(onTheirWay(launch) == Array(0..<ions))
         // A row without an ion is there from the start.
-        for order in 0...rows { #expect(launch.hasLanded(order) == (order >= ions)) }
+        #expect(flight.markScale(of: UUID(), sinceGo: 0) == 1)
+    }
+
+    @Test
+    func withoutTheComputerTheRowsStillGetThree() {
+        let launch = clock.motion()
+        launch.measured(screen: screen, origin: .zero, startRadius: 24.6, startLine: 6.6)
+        launch.start(page: .home, startedInBackground: false, reduceMotion: false)
+        launch.firstPicture()
+        for row in 1...5 {
+            launch.report(LaunchMark(order: row, x: 41, y: 200 + 57 * Double(row), kind: .icon), tint: amber, owner: UUID())
+        }
+        launch.dataReady()
+        clock.move(to: 0.301)
+        #expect(launch.flight?.ions.map(\.number) == [1, 2, 3])
+    }
+
+    /// The computer answers while its ion is on the way: the ion takes the color of the dot it turns into.
+    @Test
+    func aMarkKeepsItsIonWhenItChangesItsLookOnTheWay() throws {
+        let launch = clock.motion()
+        launch.measured(screen: screen, origin: .zero, startRadius: 24.6, startLine: 6.6)
+        launch.start(page: .home, startedInBackground: false, reduceMotion: false)
+        launch.firstPicture()
+        let computer = UUID()
+        launch.report(LaunchMark(order: 0, x: 130, y: 78, kind: .icon), tint: .ring, owner: computer)
+        launch.report(LaunchMark(order: 1, x: 41, y: 240, kind: .dot), tint: amber, owner: UUID())
+        launch.dataReady()
+        clock.move(to: 0.34)
+        let before = try #require(launch.flight)
+
+        launch.report(LaunchMark(order: 0, x: 999, y: 999, kind: .dot), tint: green, owner: computer)
+        launch.report(LaunchMark(order: 1, x: 41, y: 200, kind: .dot), tint: green, owner: UUID())
+        let after = try #require(launch.flight)
+        #expect(after.ions.map(\.tint) == [green, amber])
+        #expect(after.ions.map(\.kind) == [.dot, .dot])
+        #expect(after.ions.map(\.owner) == before.ions.map(\.owner))
+        #expect(after.ions.map(\.landsAt) == before.ions.map(\.landsAt))
+        #expect(after.ions.map(\.x) == before.ions.map(\.x))
+    }
+
+    @Test
+    func aComputerThatIsOnlyThereAfterTheDataGrowsFromThenOn() throws {
+        let launch = clock.motion()
+        launch.measured(screen: screen, origin: .zero, startRadius: 24.6, startLine: 6.6)
+        launch.start(page: .home, startedInBackground: false, reduceMotion: false)
+        launch.firstPicture()
+        clock.move(to: 0.29)
+        launch.dataReady()
+        launch.report(LaunchMark(order: 0, x: 130, y: 78, kind: .dot), tint: green, owner: UUID())
+        let late = try #require(launch.waitingIon).late
+        #expect(abs(late - (0.29 - PocketIonSpec.Motion.Launch.ionFrom)) < 0.000_1)
+        clock.move(to: 0.301)
+        let flight = try #require(launch.flight)
+        let ion = try #require(flight.ions.first)
+        #expect(ion.late == late)
+        #expect(flight.ring.ionScale(0, 0.291, landsAt: ion.landsAt, late: late) < 0.1)
+        #expect(flight.ring.ionScale(0, 0.45, landsAt: ion.landsAt, late: late) == 1)
+    }
+
+    @Test
+    func aComputerThatWasThereBeforeTheFirstPictureIsNotLate() {
+        let launch = clock.motion()
+        launch.start(page: .home, startedInBackground: false, reduceMotion: false)
+        clock.move(to: 0.7)
+        launch.report(LaunchMark(order: 0, x: 130, y: 78, kind: .dot), tint: green, owner: UUID())
+        launch.firstPicture()
+        #expect(launch.waitingIon?.late == 0)
     }
 
     @Test
@@ -253,14 +397,14 @@ struct LaunchMotionTests {
     @Test
     func theComputersIonTakesItsColorWhileItWaits() {
         let launch = started()
-        #expect(launch.waitingIon == green)
+        #expect(launch.waitingIon?.tint == green)
         let owner = UUID()
         launch.report(LaunchMark(order: 1, x: 41, y: 240, kind: .dot), tint: amber, owner: owner)
-        #expect(launch.waitingIon == green)
+        #expect(launch.waitingIon?.tint == green)
         launch.withdraw(owner: owner)
         launch.dataReady()
         clock.move(to: 0.301)
-        #expect(launch.flight?.ions.map(\.mark.order) == [0])
+        #expect(launch.flight?.ions.map(\.number) == [0])
         #expect(launch.waitingIon == nil)
     }
 
@@ -309,7 +453,7 @@ struct LaunchMotionTests {
         launch.withdraw(owner: first)
         launch.dataReady()
         clock.move(to: 0.301)
-        #expect(launch.flight?.ions.map(\.mark.order) == [0, 1])
+        #expect(launch.flight?.ions.map(\.number) == [0, 1])
         #expect(launch.flight?.ions.last?.owner == second)
         #expect(launch.flight?.ions.last?.tint == green)
     }
@@ -344,12 +488,10 @@ struct LaunchMotionTests {
 
     // MARK: How it ends
 
-    private func expectNothingLeft(_ launch: LaunchMotion, rows: Int) {
+    /// Without a flight Home has its full size, its badge doesn't turn and every mark is there.
+    private func expectNothingLeft(_ launch: LaunchMotion) {
         #expect(launch.flight == nil)
-        #expect(launch.homeScale == 1)
-        #expect(launch.badgeTurn == 0)
         #expect(launch.waitingIon == nil)
-        #expect((0...rows).allSatisfy(launch.hasLanded))
     }
 
     @Test
@@ -357,16 +499,15 @@ struct LaunchMotionTests {
         let launch = started(rows: 3)
         launch.dataReady()
         clock.move(to: 0.301)
-        #expect(launch.homeScale < 0.91)
-        #expect(!launch.hasLanded(1))
+        #expect(onTheirWay(launch) == [0, 1, 2, 3])
         clock.move(to: 0.99)
         #expect(launch.isOverlayShown)
         clock.move(to: 1.01)
         #expect(!launch.isOverlayShown)
         #expect(launch.flight != nil)
-        #expect((0...3).allSatisfy(launch.hasLanded))
+        #expect(onTheirWay(launch).isEmpty)
         clock.move(to: 1.31)
-        expectNothingLeft(launch, rows: 3)
+        expectNothingLeft(launch)
     }
 
     @Test
@@ -374,9 +515,9 @@ struct LaunchMotionTests {
         let launch = started(rows: 3)
         launch.dataReady()
         clock.move(to: 0.45)
-        #expect(!launch.hasLanded(1))
+        #expect(onTheirWay(launch).contains(1))
         launch.pageChanged(to: .other)
-        expectNothingLeft(launch, rows: 3)
+        expectNothingLeft(launch)
         #expect(launch.cover == .fading(since: 0.45))
         clock.move(to: 0.64)
         #expect(launch.isOverlayShown)
@@ -384,7 +525,7 @@ struct LaunchMotionTests {
         #expect(!launch.isOverlayShown)
         launch.pageChanged(to: .home)
         clock.move(to: 3)
-        expectNothingLeft(launch, rows: 3)
+        expectNothingLeft(launch)
         #expect(!launch.isOverlayShown)
     }
 
@@ -395,10 +536,10 @@ struct LaunchMotionTests {
         clock.move(to: time)
         launch.wentToBackground()
         #expect(!launch.isOverlayShown)
-        expectNothingLeft(launch, rows: 3)
+        expectNothingLeft(launch)
         clock.move(to: 3)
         #expect(!launch.isOverlayShown)
-        expectNothingLeft(launch, rows: 3)
+        expectNothingLeft(launch)
     }
 
     // MARK: Home settles
@@ -676,14 +817,5 @@ struct LaunchDataReadyTests {
         #expect(await cold.hydrateForLaunch() == nil)
         #expect(cold.isLaunchDataReady)
         #expect(!cold.hasPairedBackend)
-    }
-
-    @Test
-    func theBackgroundCallerDoesNotTouchIt() async {
-        let directory = temporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let background = store(secrets: InMemorySecretStore(initialCredentials: credentials), directory: directory)
-        _ = await background.hydrateSavedSessionFromDisk(deferStepWarmup: true)
-        #expect(!background.isLaunchDataReady)
     }
 }

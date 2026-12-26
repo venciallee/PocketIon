@@ -104,19 +104,13 @@ struct LaunchedBadge: View {
 
     var body: some View {
         // One whole round: where it begins and ends it looks the same, so it can stop at any time.
-        let isTurning = launch?.flight != nil
+        let flight = launch?.flight
+        let isTurning = flight != nil
         AntigravityBrandVectorBadge(
             size: size,
             cornerRadius: cornerRadius,
             ringRotation: .degrees(isTurning ? 360 : 0)
         )
-        .animation(isTurning ? Self.turn : nil, value: isTurning)
-    }
-
-    /// `LaunchPlan.badgeTurn` for SwiftUI.
-    private static var turn: Animation {
-        let curve = PocketIonSpec.Motion.Curve.settle
-        return .timingCurve(curve[0], curve[1], curve[2], curve[3], duration: PocketIonSpec.Motion.Launch.badge)
-            .delay(PocketIonSpec.Motion.Launch.badgeAfter)
+        .animation(flight.map(Animation.launchBadge), value: isTurning)
     }
 }
