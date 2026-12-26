@@ -553,16 +553,10 @@ public enum PocketIonRadii {
     public static let groupInSheet: CGFloat = card
     /// Floating popover card (`22pt` per `v2-ds-standard`).
     public static let popover: CGFloat = 22
-    /// Expanded multi-line composer card (`22pt` per Board 001).
-    public static let composer: CGFloat = 22
     /// Context menu container (`24pt` per `v2-ds-standard`).
     public static let menu: CGFloat = 24
-    /// Collapsed single-line `50pt` pill composer (`25pt` per Board 002 & 158).
-    public static let composerPill: CGFloat = 25
     /// Bottom docked approval/action card (`26pt` per `v2-ds-standard`).
     public static let dock: CGFloat = 26
-    /// Concentric expanded composer with `10pt` inner padding (`29pt` per Board 158).
-    public static let composerExpandedConcentric: CGFloat = 29
     /// Floating glass sheet (`v2-ds-standard`).
     public static let sheet: CGFloat = PocketIonSpec.Corner.sheet
     /// Alias for `sheet`.
@@ -596,7 +590,6 @@ public enum PocketIonMetrics {
         public static let badge: CGFloat = PocketIonSpec.Icon.badge
         public static let row: CGFloat = PocketIonSpec.Icon.row
         public static let toolbar: CGFloat = PocketIonSpec.Icon.bar
-        public static let composer: CGFloat = 22
     }
 
     /// `34×28pt` 7-slot Liquid Glass Tinted Capsule Icon Badge (Board 002 & `v2-ds-standard`).
@@ -688,16 +681,23 @@ public enum PocketIonMetrics {
         public static let removeGlyphSize: CGFloat = 11
     }
 
-    /// 3-part floating glass composer (`+ │ text │ one action`) (Board 002 & Board 158).
+    /// The composer: one row that never moves, `+ │ text │ one button` (`v2-ds-composer-model`).
     public enum Composer {
-        public static let pillHeight: CGFloat = 50
-        public static let pillCornerRadius: CGFloat = PocketIonRadii.composerPill
-        public static let expandedCornerRadius: CGFloat = PocketIonRadii.composer
-        public static let expandedConcentricCornerRadius: CGFloat = PocketIonRadii.composerExpandedConcentric
-        public static let expandedInnerPadding: CGFloat = 10
-        public static let plusSlotWidth: CGFloat = 42
-        public static let actionSlotSize: CGFloat = 38
-        public static let stopWellSize: CGFloat = 40
+        public static let pillHeight: CGFloat = PocketIonSpec.Composer.height
+        /// With one line and with more.
+        public static let pillCornerRadius: CGFloat = PocketIonSpec.Composer.corner
+        /// The + and the one button, each.
+        public static let button: CGFloat = PocketIonSpec.Composer.button
+        /// From those two to the sides and the bottom of the box, in every state.
+        public static let inset: CGFloat = PocketIonSpec.Composer.inset
+        /// Between things side by side in the row.
+        public static let gap: CGFloat = PocketIonSpec.Distance.inline
+        /// Where the text and everything above it start when they have the width to themselves.
+        public static let textInset: CGFloat = PocketIonSpec.Distance.inset
+        /// Where the thing next to the + starts. The row takes as much from the bottom of the box.
+        public static let besideButton: CGFloat = inset + button + gap
+        /// Over the first line when the text stands above the row.
+        public static let topPadding: CGFloat = PocketIonSpacing.s10
         public static let stopSquareSize: CGFloat = 12
         public static let stopSquareCornerRadius: CGFloat = PocketIonRadii.stopSquare
         public static let maxVisibleLines: Int = 6

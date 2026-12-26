@@ -2,8 +2,10 @@ package dev.antigravity.android
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -11,12 +13,15 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.unit.dp
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.antigravity.shared.model.UeSpec
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -71,6 +76,18 @@ class AndroidEmulatorE2eTest {
                 "Composer must expose its primary Send/Stop action",
                 primaryActionTags.any { composeRule.onAllNodesWithTag(it).fetchSemanticsNodes().isNotEmpty() },
             )
+        }
+    }
+
+    /** Above the oldest message there is one place, never lower than 44, whatever it says. */
+    @Test
+    fun emulatorTheTopOfAChatKeepsItsPlace() {
+        launchVerifyScene("UE07_CHAT_AND_COMPOSER").use {
+            composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag("chat-history-top-status-slot"))
+            composeRule.onNodeWithTag("chat-history-top-status-slot")
+                .assertIsDisplayed()
+                .assertHeightIsAtLeast(UeSpec.Top.PLACE.dp)
+            composeRule.onNodeWithTag("chat-history-top-loading", useUnmergedTree = true).assertDoesNotExist()
         }
     }
 

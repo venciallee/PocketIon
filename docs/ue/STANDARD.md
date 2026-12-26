@@ -218,8 +218,19 @@ iPhone `AntigravityBrandMark, on its tile AntigravityBrandVectorBadge` · Androi
 |---|---|---|---|
 | One line | 50 | 56 | `Composer.height` |
 | Its corner, with one line and with more | 25 | 28 | `Composer.corner` |
-| Room for + and for send, stop and speak. The circle is as big | 36 | 48 | `Composer.button` |
+| Room for + and for send, stop and speak | 36 | 48 | `Composer.button` |
+| The circle of send and stop in that room | 36 | 40 | `Composer.circle` |
 | From that button to the sides and the bottom | 7 | 4 | `Composer.inset` |
+
+| Top | iPhone | Android | Name |
+|---|---|---|---|
+| Room on top of a conversation, the same in every state | 44 | 44 | `Top.place` |
+| What it says there about earlier messages | 30 | 34 | `Top.capsule` |
+| The ring there, alone or before the words | 14 | 14 | `Top.ring` |
+| The ring of a list that is pulled, with what is around it | 40 | 40 | `Top.refresh` |
+| That ring without what is around it, its line included. Android: Material’s | 22 | the system’s | `Top.arc` |
+| Its line, while it is pulled and while it turns | 2.2 | the system’s | `Top.line` |
+| The page rests this much lower while it refreshes | 60 | 0 | `Top.room` |
 
 | SignIn | iPhone | Android | Name |
 |---|---|---|---|
@@ -234,6 +245,17 @@ iPhone `AntigravityBrandMark, on its tile AntigravityBrandVectorBadge` · Androi
 | The app’s usual ring, under a mark that stands still | 26 | 26 | `SignIn.ring` |
 | The lock before the address. It grows with the text | 11 | 11 | `SignIn.lock` |
 | How far the page has loaded, under the bar | 2 | 2 | `SignIn.line` |
+
+| NewPage | iPhone | Android | Name |
+|---|---|---|---|
+| The tile in the middle of a page nobody has written in yet. It doesn’t grow with the text | 56 | 56 | `NewPage.tile` |
+| Its corner | 16 | 16 | `NewPage.corner` |
+| What stands on it | 28 | 28 | `NewPage.glyph` |
+| From the tile to the title | 16 | 16 | `NewPage.underTile` |
+| From the title to the line under it | 8 | 8 | `NewPage.underTitle` |
+| The words are at most this wide | 310 | 310 | `NewPage.text` |
+| From the line to Retry | 16 | 16 | `NewPage.aboveButton` |
+| Between the two pills, and from them to the composer | 8 | 8 | `NewPage.pills` |
 
 | Computer | iPhone | Android | Name |
 |---|---|---|---|
@@ -269,7 +291,7 @@ iPhone `AntigravityBrandMark, on its tile AntigravityBrandVectorBadge` · Androi
 Allowed distances: 2, 4, 6, 8, 12, 16, 20, 24, 32.
 
 Pinned conversations in the sidebar, then “9 more”. One more than this shows all: 5 (`Limit.pinned`).
-Text size in per cent from which a name in the sidebar has two lines, and its time or its number a line of its own. On iPhone the accessibility sizes: 150 (`Limit.largeText`).
+Text size in per cent from which a name in the sidebar has two lines, its time or its number a line of its own, and the model a line of its own in the composer. On iPhone the accessibility sizes: 150 (`Limit.largeText`).
 Grey rows while a list comes: 5 (`Limit.skeletonRows`).
 
 ## Colours
@@ -390,7 +412,7 @@ That is iPhone. Android has the ripple.
 | Large text | Every page works at 200 %: rows grow, two columns become one, nothing is cut off that isn’t cut off at 100 % |
 | Read aloud | Say the thing, its state, then what a tap does. A picture without meaning is silent. Times are said in full: 5 minutes ago |
 | Colour | Never alone: a word, a glyph or a number says the same. Text 4.5 : 1 |
-| Reduce Motion | Fades of 200 ms, or nothing. Nothing turns, nothing flies |
+| Reduce Motion | Fades of 200 ms, or nothing. Nothing turns, nothing flies. One exception: the ring on top of a list goes on, it says that something works |
 | Touch | 44 on iPhone and Watch, 48 on Android, also when the picture is smaller |
 
 ## Motion
@@ -401,7 +423,7 @@ That is iPhone. Android has the ripple.
 | What moves | Position, size and opacity. No blur, no shadow, no colour that runs |
 | How long | 500 ms at most. Launch is the one exception: 1 s, once |
 | Nothing waits for it | What moves can be tapped, and the next change starts from where it is |
-| Reduce Motion | On iPhone and Watch, and with animations off on Android: a fade of 200 ms, or nothing. Nothing turns, nothing flies, no halo |
+| Reduce Motion | On iPhone and Watch, and with animations off on Android: a fade of 200 ms, or nothing. Nothing turns, nothing flies, no halo. One exception: the ring on top of a list goes on, it says that something works |
 
 | Spring | Response | Damping | Android | Name |
 |---|---|---|---|---|
@@ -492,6 +514,10 @@ That is iPhone. Android has the ripple.
 | An icon that lands springs up from | 35 % | `Motion.Launch.iconScale` |
 | Opened on another page, or Reduce Motion: the launch screen fades | 200 ms | `Motion.Launch.fade` |
 
+| Composer |  | Name |
+|---|---|---|
+| Send stays where it is while nothing can be sent, this strong | 42 % | `Motion.Composer.blocked` |
+
 | SignIn |  | Name |
 |---|---|---|
 | The cover comes and goes | 200 ms | `Motion.SignIn.cover` |
@@ -561,6 +587,25 @@ That is iPhone. Android has the ripple.
 | Your Google sign-in has expired. Sign in again, then retry. | Google 登录已过期。请重新登录，然后重试。 | The computer is reached through Google, and the sign-in on this phone ran out | Sign in again on the computer |
 | Not available | 不可用 | Only read aloud, for a row that can’t be picked. Its second line says why | Disabled |
 | Clear search | 清除搜索内容 | Only read aloud, for the button that empties a search field | Reset |
+| Earlier messages | 更早消息 | On top of a conversation, the button that gets more | Load earlier messages |
+| Getting earlier messages | 正在获取更早消息 | On top of a conversation, while they come, for more than 2 s | Loading earlier messages |
+| Slow connection | 网络较慢 | On top of a conversation, while they come, for more than 10 s | Slow network |
+| Couldn’t load earlier messages | 无法加载更早消息 | On top of a conversation, when they didn’t come. With Retry | Retry loading earlier messages |
+| Beginning | 最早的消息 | On top of a conversation, between two lines, when nothing is older | Reached earliest message |
+| Refreshing | 正在刷新 | Only read aloud, for the ring of a list that was pulled | Loading |
+| Pull to refresh | 下拉刷新 | Only read aloud, for the ring of a list while the finger pulls it | Release to refresh |
+| Couldn’t refresh | 无法刷新 | A list that was pulled got nothing. With Retry | Refresh failed |
+| New automation | 新建自动化 | The bar over an automation that wasn’t sent yet | New Automation, Create automation |
+| New conversation | 新建对话 | The bar over a conversation that wasn’t sent yet | New chat, New session |
+| Say what should run, and when | 说说要做什么、什么时候做 | The middle of a new automation | Create Automation with Prompt |
+| The agent sets up the schedule with you. | Agent 会和你一起定好计划。 | The line under it | Review or edit the prompt below, then tap Send |
+| What should we build? | 要做点什么？ | The middle of a new conversation, without a line under it | Conversation Ready |
+| No internet connection | 无网络连接 | The title when the phone itself has no internet | Offline, You are offline |
+| Your text is kept. Send it when the computer is back. | 文字会保留。等电脑恢复后发送。 | The computer can’t be reached and there is no other one | Cannot send |
+| Your text is kept. Send it when the computer is back, or pick another one below. | 文字会保留。等电脑恢复后发送，或在下方换一台。 | The same with another computer to pick | Switch to an online device below to continue |
+| Your text is kept. Send it when you are back online. | 文字会保留，联网后再发送。 | Under No internet connection | Connect to the internet before sending |
+| Pick another project | 换一个项目 | Only read aloud, for what a tap on the project above the composer does | Select project |
+| Pick another computer | 换一台电脑 | Only read aloud, for what a tap on the computer above the composer does | Target Device, Switch host |
 | Couldn’t {what} | 无法{what} | Something failed. what: open the conversation · 打开对话 | Failed to, Unable to, Could not |
 | {what} is offline | {what} 已离线 | The computer can’t be reached. what: its name | Host offline |
 | {what} didn’t answer. | {what} 没有回应。 | The second line when it is there but nothing came back. what: its name | Host didn’t answer, Request timed out |
@@ -569,6 +614,8 @@ That is iPhone. Android has the ripple.
 | Loading {what} | 正在加载{what} | Only read aloud, while grey bars show. what: artifacts · 产物 | Loading… |
 | No matches for “{what}” | 没有找到“{what}” | A search without results | No results |
 | Connecting to {what} | 正在连接 {what} | Under grey bars or a ring, after 2 s. what: the computer’s name | Loading, Please wait |
+| Project, {what} | 项目，{what} | Only read aloud, for the project above the composer. what: its name, or No Project · 无项目 | The name alone |
+| Computer, {what} | 电脑，{what} | Only read aloud, for the computer above the composer. what: its name | The name alone |
 
 ## Time and numbers
 

@@ -62,6 +62,46 @@ final class AutomationFailureReportingTests: XCTestCase {
         XCTAssertEqual(store.automations.map(\.id), ["auto-a"])
     }
 
+    /// The rows stay, and one toast says that they aren't new.
+    func testAFailedPullSaysSoInAToastWithRetry() async throws {
+        let item = Self.item("auto-a", host: Self.hostA)
+        let engine = AutomationEngineDouble(listOutcomes: [
+            .failure(AntigravityRPCError.httpError(statusCode: 500, body: "internal")),
+            .success(AutomationListResult(items: [item, Self.item("auto-b", host: Self.hostA)])),
+        ])
+        let store = makeStore(engine, automations: [item])
+        store.actionFeedbackAutoDismissEnabled = false
+
+        await store.refreshAutomationsFromPull()
+        XCTAssertEqual(store.currentActionFeedback?.textEn, "Couldn’t refresh")
+        XCTAssertEqual(store.currentActionFeedback?.action?.labelEn, "Retry")
+        XCTAssertNil(store.automationsErrorText, "Not a banner as well")
+        XCTAssertEqual(store.automations.map(\.id), ["auto-a"])
+        XCTAssertFalse(store.isLoadingAutomations)
+
+        store.invokeCurrentActionFeedbackAction()
+        try await waitUntil { store.automations.count == 2 }
+        XCTAssertNil(store.currentActionFeedback)
+    }
+
+    func testAPullOnAnEmptyPageOrWithAnExpiredSignInLeavesTheWordsToThePage() async {
+        let empty = makeStore(AutomationEngineDouble(listOutcomes: [
+            .failure(AntigravityRPCError.httpError(statusCode: 500, body: "internal")),
+        ]))
+        await empty.refreshAutomationsFromPull()
+        XCTAssertNotNil(empty.automationsErrorText)
+        XCTAssertNil(empty.currentActionFeedback)
+
+        let expired = makeStore(
+            AutomationEngineDouble(listOutcomes: [.failure(AntigravityRPCError.unauthorized("Unauthenticated"))]),
+            automations: [Self.item("auto-a", host: Self.hostA)]
+        )
+        await expired.refreshAutomationsFromPull()
+        XCTAssertTrue(expired.isAutomationsAuthExpired)
+        XCTAssertNotNil(expired.automationsErrorText)
+        XCTAssertNil(expired.currentActionFeedback)
+    }
+
     func testAcceptedRunWithoutAReportSaysItIsAwaitingOne() async throws {
         let item = Self.item("auto-a", host: Self.hostA)
         let store = makeStore(

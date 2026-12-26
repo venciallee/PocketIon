@@ -54,6 +54,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -211,11 +212,16 @@ internal fun ComposerModelAssistChip(
     val chipCd = remember(parts, lang) {
         formatComposerModelChipAccessibilityLabel(parts, lang)
     }
+    // At the usual sizes 32; it grows with its text at the largest ones.
+    val chipHeight = with(LocalDensity.current) {
+        maxOf(style.spacing.s32, style.typography.labelLarge.lineHeight.toDp() + style.spacing.s12)
+    }
 
     PocketIonChip(
         onClick = onClick,
         enabled = enabled,
         modifier = modifier
+            .height(chipHeight)
             .animateContentSize(
                 animationSpec = AntigravityMotion.Composer.modelChipWidthSpec(style.reducedMotion),
             )

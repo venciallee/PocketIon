@@ -284,6 +284,14 @@ public final class VoiceInputManager {
             }
         }
 
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["ANTIGRAVITY_UITEST_FAKE_MICROPHONE"] == "1" {
+            // UI tests look at the composer while someone speaks; a simulator may have no microphone.
+            isRecording = true
+            return
+        }
+        #endif
+
         #if canImport(Speech) && canImport(AVFoundation) && os(iOS)
         guard Self.hasRequiredPrivacyDescriptions() else {
             authorizationGranted = false

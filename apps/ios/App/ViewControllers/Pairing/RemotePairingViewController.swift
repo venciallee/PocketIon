@@ -366,14 +366,6 @@ public struct RemotePairingViewController: View {
             .padding(.horizontal, PocketIonSpacing.s16)
             .padding(.top, PocketIonSpacing.s10)
             .padding(.bottom, PocketIonSpacing.s28)
-            .antigravityPullToRefreshStyle()
-        }
-        .antigravityRefreshable {
-            if store.hasPairedBackend && !store.isVerificationMode {
-                await store.refreshAvailableRelayHosts(verifyEndToEnd: true)
-            }
-            await store.reconnectNow(userInitiated: true)
-            await store.refreshPermissionSettings()
         }
         .antigravitySoftTopScrollEdge()
         .safeAreaInset(edge: .top, spacing: 0) {
@@ -801,17 +793,11 @@ public struct RemotePairingViewController: View {
             .padding(.horizontal, PocketIonSpacing.s16)
             .padding(.top, PocketIonSpacing.s4)
             .padding(.bottom, PocketIonSpacing.s28)
-            .antigravityPullToRefreshStyle()
+            .antigravityPullToRefreshStyle(isEnabled: subpage == .hosts)
         }
-        .antigravityRefreshable {
-            if subpage == .hosts {
-                if store.hasPairedBackend && !store.isVerificationMode {
-                    await store.refreshAvailableRelayHosts(verifyEndToEnd: true)
-                }
-                await store.reconnectNow(userInitiated: true)
-            } else if subpage == .permissions {
-                await store.refreshPermissionSettings()
-            }
+        // Only a list can be pulled. The computers are the one list in Settings.
+        .antigravityRefreshable(isEnabled: subpage == .hosts) {
+            await store.refreshHostsFromPull()
         }
         .antigravitySoftTopScrollEdge()
         .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())

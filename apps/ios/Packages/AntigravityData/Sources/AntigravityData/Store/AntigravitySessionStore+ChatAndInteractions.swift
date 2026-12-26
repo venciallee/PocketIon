@@ -105,7 +105,7 @@ extension AntigravitySessionStore {
         stepLoadErrorText = Self.formatSendBannerMessage(message)
     }
 
-    private func isOpenConversation(_ cascadeId: String) -> Bool {
+    internal func isOpenConversation(_ cascadeId: String) -> Bool {
         let open = currentCascadeId(for: activeCascadeId)
         let id = currentCascadeId(for: cascadeId)
         return id == open || AntigravityCloudDetector.matchesCascadeIdentifier(id, open)
@@ -133,6 +133,8 @@ extension AntigravitySessionStore {
         )
     }
 
+    /// - Parameter returnsToComposer: whether a refused message comes back in the composer. Left out, it does when it
+    ///   was sent from there, and not when the composer was only lent for the send.
     @discardableResult
     public func sendCurrentDraft(
         bypassStreamingQueue: Bool = false,
@@ -140,8 +142,10 @@ extension AntigravitySessionStore {
         deliveryStrategyOverride: MessageDeliveryStrategy? = nil,
         clientMessageIdOverride: String? = nil,
         isRetryOfFailedSend: Bool = false,
-        unconfirmedSinceStepIndex: Int? = nil
+        unconfirmedSinceStepIndex: Int? = nil,
+        returnsToComposer: Bool? = nil
     ) -> Bool {
+        let isSentFromComposer = !isApplyingPersistedDraftMutation
         let trimmed = composerDraftText.trimmingCharacters(in: .whitespacesAndNewlines)
         let workflowPrefix = composerWorkflowCommand?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !trimmed.isEmpty || !composerAttachments.isEmpty || !workflowPrefix.isEmpty else { return false }
@@ -169,6 +173,11 @@ extension AntigravitySessionStore {
             }
         }
 
+        // Sent from the composer as it came back, it is the refused message again and not a second one.
+        let refusedMessage: FailedSendSnapshot? = isSentFromComposer && clientMessageIdOverride == nil
+            ? lastFailedSendByCascadeId[activeCascadeId].flatMap { isInComposer($0) ? $0 : nil }
+            : nil
+
         let isActivelyStreamingMidTurn = !activeSteps.isEmpty
             && pendingDraftConversation == nil
             && isMidTurnStreamingForComposer
@@ -178,6 +187,7 @@ extension AntigravitySessionStore {
         if !bypassStreamingQueue && isActivelyStreamingMidTurn && (hasPairedBackend || isLiveBackendConnected) && !isVerificationMode {
             let effectiveMidTurnStrategy = deliveryStrategyOverride ?? appearancePreferences.queuedMessageDeliveryStrategy
             if effectiveMidTurnStrategy == .whenIdle {
+                if refusedMessage != nil { dismissFailedSend(for: activeCascadeId) }
                 enqueueFollowUpMessage(combinedText, attachments: composerAttachments)
                 composerWorkflowCommand = nil
                 composerDraftText = ""
@@ -188,6 +198,7 @@ extension AntigravitySessionStore {
             }
             resolvedDeliveryStrategy = .nextInvocation
         } else if !bypassStreamingQueue && isActivelyStreamingMidTurn && deliveryStrategyOverride == .whenIdle {
+            if refusedMessage != nil { dismissFailedSend(for: activeCascadeId) }
             enqueueFollowUpMessage(combinedText, attachments: composerAttachments)
             composerWorkflowCommand = nil
             composerDraftText = ""
@@ -199,6 +210,17 @@ extension AntigravitySessionStore {
             resolvedDeliveryStrategy = .unspecified
         }
 
+        if let refusedMessage {
+            withdrawFailedSend(refusedMessage, for: activeCascadeId)
+            return sendCurrentDraft(
+                bypassStreamingQueue: true,
+                skipUpgradeWait: skipUpgradeWait,
+                deliveryStrategyOverride: resolvedDeliveryStrategy,
+                clientMessageIdOverride: refusedMessage.clientMessageId,
+                isRetryOfFailedSend: true
+            )
+        }
+
         let pastedTexts = composerAttachments.compactMap(\.decodedPastedText)
         let assembledPrompt = LongText.assemblePrompt(typedText: combinedText, pastedTexts: pastedTexts)
         let messageBody: String = {
@@ -208,7 +230,7 @@ extension AntigravitySessionStore {
             if !combinedText.isEmpty {
                 return combinedText
             }
-            return "Inspect attached context: \(composerAttachments.map(\.label).joined(separator: ", "))"
+            return FailedSendSnapshot.filesOnlyPrompt(composerAttachments)
         }()
         let wireMessageText = assembledPrompt.hasPastedTexts ? assembledPrompt.typedText : messageBody
         let optimisticUserInputItems: [UserInputItem] = assembledPrompt.hasPastedTexts ? assembledPrompt.orderedTextItems : []
@@ -604,6 +626,7 @@ extension AntigravitySessionStore {
         }
 
         let attachmentsSnapshot = composerAttachments
+        let returnsWhenRefused = returnsToComposer ?? isSentFromComposer
         composerWorkflowCommand = nil
         composerDraftText = ""
         composerAttachments.removeAll()
@@ -1017,6 +1040,7 @@ extension AntigravitySessionStore {
                             self.inFlightClientMessageIds.remove(clientMessageId)
                             self.lastFailedSendByCascadeId[targetCascadeId] = failedRecord
                             self.showSendFailure(formatted, in: targetCascadeId)
+                            if returnsWhenRefused { self.putBackInComposer(failedRecord) }
                             if let sumIdx = self.summaries.firstIndex(where: { $0.cascadeId == targetCascadeId }) {
                                 self.summaries[sumIdx].status = .error
                                 self.summaries[sumIdx].statusSubtitle = "Send failed · Tap to retry"
@@ -1475,6 +1499,7 @@ extension AntigravitySessionStore {
                         self.inFlightClientMessageIds.remove(clientMessageId)
                         self.lastFailedSendByCascadeId[targetCascadeId] = failedRecord
                         self.showSendFailure(formatted, in: targetCascadeId)
+                        if returnsWhenRefused { self.putBackInComposer(failedRecord) }
                         if let sumIdx = self.summaries.firstIndex(where: { $0.cascadeId == targetCascadeId }) {
                             self.summaries[sumIdx].status = .error
                             self.summaries[sumIdx].statusSubtitle = "Send failed · Tap to retry"
@@ -1600,25 +1625,11 @@ extension AntigravitySessionStore {
             }
             return
         }
-        kmpTrackedFailedSendCascadeIds.remove(cid)
-        retryingOutboxByCascadeId.removeValue(forKey: cid)
-        let storeRef = projectionStore
-        Task {
-            await storeRef.removeFailedSend(cascadeId: cid)
-        }
-        removeFailedBubble(for: cid, failed)
-        let preservedDraft = composerDraftText
-        let preservedAttachments = composerAttachments
-        let preservedWorkflow = composerWorkflowCommand
-        withSuppressedDraftPersistence {
-            if activeCascadeId != cid {
-                activeCascadeId = cid
-            }
-            stepLoadErrorText = nil
-            composerWorkflowCommand = nil
-            composerDraftText = failed.message
-            composerAttachments = failed.attachments
-            sendCurrentDraft(
+        withdrawFailedSend(failed, for: cid)
+        if activeCascadeId != cid { activeCascadeId = cid }
+        stepLoadErrorText = nil
+        let sendAgain = {
+            _ = self.sendCurrentDraft(
                 bypassStreamingQueue: true,
                 skipUpgradeWait: true,
                 deliveryStrategyOverride: failed.deliveryStrategy == .unspecified ? nil : failed.deliveryStrategy,
@@ -1626,6 +1637,19 @@ extension AntigravitySessionStore {
                 isRetryOfFailedSend: true,
                 unconfirmedSinceStepIndex: failed.isDeliveryOutcomeUnknown ? failed.earliestStepIndex : nil
             )
+        }
+        if isInComposer(failed) {
+            sendAgain()
+            return
+        }
+        let preservedDraft = composerDraftText
+        let preservedAttachments = composerAttachments
+        let preservedWorkflow = composerWorkflowCommand
+        withSuppressedDraftPersistence {
+            composerWorkflowCommand = nil
+            composerDraftText = failed.message
+            composerAttachments = failed.attachments
+            sendAgain()
             composerDraftText = preservedDraft
             composerAttachments = preservedAttachments
             composerWorkflowCommand = preservedWorkflow
@@ -1633,7 +1657,7 @@ extension AntigravitySessionStore {
     }
 
     /// Removes the bubble of a failed message. Another message may have the same text, or the same position.
-    private func removeFailedBubble(for cid: String, _ failed: FailedSendSnapshot) {
+    internal func removeFailedBubble(for cid: String, _ failed: FailedSendSnapshot) {
         prunePendingOptimisticTurn(forCascadeId: cid, matching: failed)
         guard var existing = stepsByCascadeId[cid],
               let bubble = OutboxQueuePolicy.bubbleIndex(
@@ -4415,7 +4439,7 @@ extension AntigravitySessionStore {
                         )
                     }
                     if isRejection && !trimmedFeedback.isEmpty && self.activeCascadeId == cid {
-                        self.sendMessageKeepingDraft(trimmedFeedback, attachments: denialFeedbackAttachments)
+                        self.sendMessageKeepingDraft(trimmedFeedback, attachments: denialFeedbackAttachments, returnsToComposer: true)
                     }
                 }
             }
@@ -4437,14 +4461,15 @@ extension AntigravitySessionStore {
         )
         presentedSheet = nil
         if decision == .reject && !trimmedFeedback.isEmpty {
-            sendMessageKeepingDraft(trimmedFeedback, attachments: denialFeedbackAttachments)
+            sendMessageKeepingDraft(trimmedFeedback, attachments: denialFeedbackAttachments, returnsToComposer: true)
         }
     }
 
     /// Sends `text` without losing what the user is writing in the composer.
     internal func sendMessageKeepingDraft(
         _ text: String,
-        attachments: [ComposerAttachmentChip] = []
+        attachments: [ComposerAttachmentChip] = [],
+        returnsToComposer: Bool = false
     ) {
         let savedDraft = composerDraftText
         let savedAttachments = composerAttachments
@@ -4453,7 +4478,7 @@ extension AntigravitySessionStore {
             composerDraftText = text
             composerAttachments = attachments
             composerWorkflowCommand = nil
-            _ = sendCurrentDraft(bypassStreamingQueue: true)
+            _ = sendCurrentDraft(bypassStreamingQueue: true, returnsToComposer: returnsToComposer)
             if !savedDraft.isEmpty {
                 composerDraftText = savedDraft
             }
