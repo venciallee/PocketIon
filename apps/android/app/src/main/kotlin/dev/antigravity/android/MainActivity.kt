@@ -3,6 +3,7 @@ package dev.antigravity.android
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Color as AndroidColor
 import android.net.Uri
 import android.os.Build
@@ -14,9 +15,13 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
@@ -27,9 +32,18 @@ import dev.antigravity.android.core.platform.AndroidLiveUpdateBuilder
 import dev.antigravity.android.core.platform.AndroidSharePayloadParser
 import dev.antigravity.android.core.platform.AntigravityPerfTrace
 import dev.antigravity.android.core.platform.SharedIncomingPayload
+import dev.antigravity.android.core.ui.motion.prefersReducedMotion
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.ui.AndroidShowcaseScene
 import dev.antigravity.android.ui.AntigravityAppRoot
+import dev.antigravity.android.ui.launch.LaunchClock
+import dev.antigravity.android.ui.launch.LaunchCover
+import dev.antigravity.android.ui.launch.LaunchDataEffect
+import dev.antigravity.android.ui.launch.LaunchMotion
+import dev.antigravity.android.ui.launch.LaunchPageHost
+import dev.antigravity.android.ui.launch.LaunchStart
+import dev.antigravity.android.ui.launch.isLaunchScreenOfSystem
+import dev.antigravity.android.ui.launch.launchPicture
 import dev.antigravity.android.ui.liveprogress.AgentProgressForegroundService
 import dev.antigravity.android.ui.liveprogress.AndroidNotificationDispatcher
 import dev.antigravity.android.ui.liveprogress.AndroidShareIntakeScreen
@@ -40,11 +54,13 @@ import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.ApprovalRequestReference
 import dev.antigravity.shared.model.AppAppearanceMode
 import dev.antigravity.shared.model.EsddVerifySceneCase
+import dev.antigravity.shared.model.LaunchPage
 import dev.antigravity.shared.model.RemoteHostInstance
 import dev.antigravity.shared.protocol.ConnectionPowerPolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -71,41 +87,51 @@ class MainActivity : FragmentActivity() {
     private var pendingBackgroundSuspendJob: Job? = null
     private var backgroundGraceGeneration: Long = 0L
 
+    /** The launch picture over the first page. Null: this start shows none. */
+    private var launchMotion: LaunchMotion? = null
+
+    /** The app's own appearance, once the page has said it. Until then it is the phone's. */
+    private var isAppDark by mutableStateOf<Boolean?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         AntigravityPerfTrace.begin(AntigravityPerfTrace.SECTION_APP_LAUNCH_ACTIVITY)
-        installSplashScreen()
+        val splashScreen = installSplashScreen()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
         applyLaunchIntent(intent)
 
+        val isFromIcon = isFromIcon()
+        val launchClock = LaunchClock()
+        val motion = createLaunchMotion(isFromIcon, launchClock)
+        launchMotion = motion
+        if (motion != null) AppGraph.launchGate.launchBegins()
+
         setContent {
             val coordinator = activeCoordinator ?: AppGraph.coordinator(applicationContext)
             val sharedPayload = pendingSharedPayload
             Box(modifier = Modifier.fillMaxSize()) {
-                AntigravityAppRoot(
-                    coordinator = coordinator,
-                    initialVerifyScene = activeVerifyScene,
-                    initialShowcaseScene = activeShowcaseScene,
-                    darkThemeOverride = darkThemeOverride,
-                    deepLinkCascadeId = deepLinkCascadeId,
-                    deepLinkNavigationNonce = deepLinkNavigationNonce,
-                    onResolvedDarkThemeChanged = { isDark ->
-                        val barStyle = if (isDark) {
-                            SystemBarStyle.dark(AndroidColor.TRANSPARENT)
-                        } else {
-                            SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
-                        }
-                        enableEdgeToEdge(
-                            statusBarStyle = barStyle,
-                            navigationBarStyle = barStyle,
-                        )
-                    },
-                    onBiometricPrompt = { _, onSuccess -> onSuccess() },
-                    onRequestNotificationPermission = { forceFromUserToggle ->
-                        requestNotificationPermissionIfNeeded(forceFromUserToggle = forceFromUserToggle)
-                    },
-                )
+                LaunchPageHost(motion, isAppDark = isAppDark ?: isPhoneDark()) {
+                    AntigravityAppRoot(
+                        coordinator = coordinator,
+                        initialVerifyScene = activeVerifyScene,
+                        initialShowcaseScene = activeShowcaseScene,
+                        darkThemeOverride = darkThemeOverride,
+                        deepLinkCascadeId = deepLinkCascadeId,
+                        deepLinkNavigationNonce = deepLinkNavigationNonce,
+                        onResolvedDarkThemeChanged = { isDark ->
+                            isAppDark = isDark
+                            styleSystemBars()
+                        },
+                        onBiometricPrompt = { _, onSuccess -> onSuccess() },
+                        onRequestNotificationPermission = { forceFromUserToggle ->
+                            requestNotificationPermissionIfNeeded(forceFromUserToggle = forceFromUserToggle)
+                        },
+                        onLaunchPageChanged = { page ->
+                            motion?.pageChanged(if (pendingSharedPayload != null) LaunchPage.OTHER else page)
+                        },
+                    )
+                }
                 if (sharedPayload != null) {
                     val settingsState by coordinator.settingsStore.state.collectAsStateWithLifecycle()
                     val appearance = settingsState.appearance
@@ -131,7 +157,32 @@ class MainActivity : FragmentActivity() {
                             },
                         )
                     }
+                    SideEffect { motion?.pageChanged(LaunchPage.OTHER) }
                 }
+                if (motion != null) {
+                    LaunchDataEffect(motion, coordinator)
+                    LaunchedEffect(motion) {
+                        try {
+                            snapshotFlow { motion.isCovering }.first { !it }
+                            if (isAppDark != isPhoneDark()) styleSystemBars()
+                            snapshotFlow { motion.isOver }.first { it }
+                        } finally {
+                            AppGraph.launchGate.launchIsOver()
+                        }
+                    }
+                    LaunchCover(motion, launchClock, isAppDark = isAppDark ?: isPhoneDark())
+                }
+            }
+        }
+        if (motion != null && isFromIcon) {
+            splashScreen.setOnExitAnimationListener { provider ->
+                motion.start(provider.launchPicture(page = findViewById(android.R.id.content)))
+                // The next drawing already has to have all of it where the system had it. Told with the next frame of the
+                // clock, which can be late now, it would jump there.
+                Snapshot.sendApplyNotifications()
+                provider.remove()
+                // On Android 12 and later that gave the bars the look of the theme.
+                styleSystemBars()
             }
         }
         window?.decorView?.post {
@@ -142,6 +193,43 @@ class MainActivity : FragmentActivity() {
             }
         }
         AntigravityPerfTrace.end()
+    }
+
+    private fun createLaunchMotion(isFromIcon: Boolean, clock: LaunchClock): LaunchMotion? =
+        LaunchMotion.of(
+            start = LaunchStart(
+                isFirst = AppGraph.launchGate.claimFirstPage(),
+                startedInBackground = AppGraph.launchGate.startedInBackground,
+                isStaged = activeVerifyScene != null || activeShowcaseScene != null ||
+                    activeCoordinator?.isVerificationMode == true,
+                isFromIcon = isFromIcon,
+                reduceMotion = prefersReducedMotion(this),
+            ),
+            // Since Android 12 the launch screen has its icon only for sure when the app is opened from its own.
+            showsMark = isFromIcon || !isLaunchScreenOfSystem,
+            showsWords = isFromIcon && isLaunchScreenOfSystem,
+            clock = clock::ms,
+        )
+
+    /** Not from a notification, a link, a share or the widget: they have something of their own to show. */
+    private fun isFromIcon(): Boolean = intent?.action == Intent.ACTION_MAIN && intent.data == null &&
+        pendingSharedPayload == null && deepLinkCascadeId == null
+
+    private fun isPhoneDark(): Boolean =
+        resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+
+    /** The icons of the bars fit what is under them: the launch picture has the phone's appearance, the page the app's. */
+    private fun styleSystemBars() {
+        val isDark = if (launchMotion?.isCovering == true) isPhoneDark() else isAppDark ?: isPhoneDark()
+        val barStyle = if (isDark) {
+            SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+        } else {
+            SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+        }
+        enableEdgeToEdge(
+            statusBarStyle = barStyle,
+            navigationBarStyle = barStyle,
+        )
     }
 
     private fun requestNotificationPermissionIfNeeded(forceFromUserToggle: Boolean) {
@@ -237,6 +325,7 @@ class MainActivity : FragmentActivity() {
         if (isChangingConfigurations) {
             return
         }
+        launchMotion?.wentToBackground()
         AppGraph.isAppInForeground = false
         val coordinator = activeCoordinator ?: return
         coordinator.setAppForeground(false)

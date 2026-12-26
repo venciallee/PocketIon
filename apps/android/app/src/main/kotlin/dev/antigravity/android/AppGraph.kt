@@ -11,6 +11,7 @@ import dev.antigravity.android.core.platform.AndroidProjectionStorage
 import dev.antigravity.android.core.platform.AndroidSecretStore
 import dev.antigravity.android.core.platform.CloudRelayCookieBridge
 import dev.antigravity.android.core.platform.LiveUpdateDismissTracker
+import dev.antigravity.android.ui.launch.LaunchGate
 import dev.antigravity.android.ui.liveprogress.AntigravityAgentsGlanceWidget
 import dev.antigravity.android.ui.pairing.detectAndroidDistributionChannel
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
@@ -23,7 +24,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Pure Kotlin application dependency graph wiring `:shared:core-domain` ([AntigravityCoreCoordinator])
@@ -56,6 +59,9 @@ object AppGraph {
         dev.antigravity.android.core.platform.LiveQueueDismissTracker()
     val liveQueueDecisionTracker: dev.antigravity.android.core.platform.LiveQueueDecisionTracker =
         dev.antigravity.android.core.platform.LiveQueueDecisionTracker()
+
+    /** Outlives every Activity: the launch picture is shown once in the life of the process. */
+    internal val launchGate = LaunchGate()
 
     @Volatile
     var isAppInForeground: Boolean = false
@@ -134,6 +140,8 @@ object AppGraph {
                         // Defer Chromium WebView classloading past Frame 0 Compose inflation;
                         // defaultAndroidChromeUserAgent() already serves initial requests cleanly.
                         delay(1_500L)
+                        // Chromium takes the main thread for 100 ms and more: not while the launch picture opens.
+                        withTimeoutOrNull(5_000L) { launchGate.isMoving.first { !it } }
                         val nativeUa = WebSettings.getDefaultUserAgent(ctx)
                         if (!nativeUa.isNullOrBlank()) {
                             PlatformRelayUserAgentRegistry.overrideUserAgent =
@@ -240,6 +248,10 @@ object AppGraph {
                 throw ce
             } catch (_: Throwable) {
                 // Best-effort off-main startup prewarm; synchronous fallback remains available.
+            } finally {
+                // The coordinator says so itself as soon as it has read the stored data. An error on the way must not
+                // keep the launch picture up.
+                coordinatorInstance?.endLaunchDataWait()
             }
         }
     }

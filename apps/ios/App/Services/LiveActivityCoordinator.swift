@@ -100,7 +100,10 @@ public final class LiveActivityCoordinator {
         guard !store.isVerificationMode else { return }
         attachedStore = store
         isAppInForeground = isForeground
-        publishWidgetSnapshot(from: store, forceReload: false)
+        whenLaunchIsOver { [weak self, weak store] in
+            guard let self, let store else { return }
+            publishWidgetSnapshot(from: store, forceReload: false)
+        }
         if isForeground {
             stopBackgroundLiveSync(markPaused: false, invokeSuspend: false)
             allowedCollapseTask?.cancel()
@@ -261,7 +264,23 @@ public final class LiveActivityCoordinator {
     public func sync(with store: AntigravitySessionStore) {
         guard !store.isVerificationMode else { return }
         attachedStore = store
+        whenLaunchIsOver { [weak self, weak store] in
+            guard let self, let store else { return }
+            syncNow(with: store)
+        }
+    }
 
+    /// The widgets' file is written on the main thread, and in the middle of a launch Home and its marks would stand still
+    /// for as long as the disk takes. At the end the stored lists are there as well, so no widget reads a file without them.
+    private func whenLaunchIsOver(_ work: @escaping @MainActor () -> Void) {
+        guard isAppInForeground, let launch = LaunchMotion.ofThisProcess else {
+            work()
+            return
+        }
+        launch.whenDone(work)
+    }
+
+    private func syncNow(with store: AntigravitySessionStore) {
         // Keep Home/Lock Screen widgets & Share destinations fresh (`WidgetReloadPlan` says when they are drawn again).
         publishWidgetSnapshot(from: store, forceReload: false)
 
@@ -313,6 +332,7 @@ public final class LiveActivityCoordinator {
 
     #if canImport(BackgroundTasks) && os(iOS)
     private func handleBackgroundExpiryRefreshTask(_ task: BGAppRefreshTask) async {
+        LaunchMotion.appWorks()
         task.expirationHandler = {
             task.setTaskCompleted(success: false)
         }
@@ -876,6 +896,7 @@ public final class LiveActivityCoordinator {
     /// immediately from `LiveQueueSnapshotStore` without waiting on the network, then kicks off
     /// a best-effort background refresh.
     public func performNextConversationIntent() async {
+        LaunchMotion.appWorks()
         let now = Date()
         markReadTransitionTask?.cancel()
         markReadTransitionTask = nil
@@ -936,6 +957,7 @@ public final class LiveActivityCoordinator {
         cascadeId: String,
         shownAtEpochMs: Int64?
     ) async {
+        LaunchMotion.appWorks()
         let trimmedId = cascadeId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedId.isEmpty else { return }
         let now = Date()
@@ -1128,6 +1150,7 @@ public final class LiveActivityCoordinator {
         shownAtEpochMs: Int64? = nil,
         action: AntigravityActivityAttributes.UserActionKind
     ) async {
+        LaunchMotion.appWorks()
         let trimmedCascadeId = cascadeId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedCascadeId.isEmpty else { return }
         // The first tap on this request is still on its way; the card already says so.
@@ -1259,6 +1282,8 @@ public final class LiveActivityCoordinator {
         from store: AntigravitySessionStore,
         forceReload: Bool
     ) {
+        // Somebody can leave the app before that. An empty file would take the lists off the widgets.
+        guard store.isLaunchDataReady else { return }
         let now = Date()
         let activeHostName = store.activeHost.hostname.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? "PocketIon"
@@ -1426,7 +1451,7 @@ public final class LiveActivityCoordinator {
             AntigravityApp.attachLiveWebKitCookieBridge(to: store)
             store.prepareFastLaunchSessionState()
         }
-        guard let saved = await store.hydrateSavedSessionFromDisk(deferStepWarmup: true) else {
+        guard let saved = await store.hydrateForLaunch() else {
             return nil
         }
         if saved.channel == .cloudRelay,

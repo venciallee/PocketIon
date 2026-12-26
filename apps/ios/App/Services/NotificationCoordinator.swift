@@ -20,8 +20,17 @@ public final class NotificationCoordinator: NSObject {
         super.init()
     }
 
+    /// While the app is being made. The tap that starts it is only told to a delegate that is there by then, and the page
+    /// it opens has to be on top before the launch goes into Home.
+    public func attachEarly(store: AntigravitySessionStore) {
+        attachedStore = store
+        #if canImport(UserNotifications) && os(iOS)
+        UNUserNotificationCenter.current().delegate = self
+        #endif
+    }
+
     public func attach(store: AntigravitySessionStore) {
-        self.attachedStore = store
+        attachEarly(store: store)
         store.onLocalNotificationEvent = { [weak self, weak store] event in
             guard let self else { return }
             self.deliverIfNeeded(event: event, store: store)
@@ -63,9 +72,7 @@ public final class NotificationCoordinator: NSObject {
             intentIdentifiers: [],
             options: [.customDismissAction]
         )
-        let center = UNUserNotificationCenter.current()
-        center.delegate = self
-        center.setNotificationCategories([approvalCategory])
+        UNUserNotificationCenter.current().setNotificationCategories([approvalCategory])
         #endif
     }
 
@@ -284,6 +291,8 @@ public final class NotificationCoordinator: NSObject {
         requestId: String?,
         userText: String?
     ) async {
+        // Only a tap on the notification itself opens the app.
+        if actionIdentifier != UNNotificationDefaultActionIdentifier { LaunchMotion.appWorks() }
         let isApprovalDecision = actionIdentifier == WatchConnectivityCodec.allowActionIdentifier
             || actionIdentifier == WatchConnectivityCodec.denyActionIdentifier
         if isApprovalDecision {

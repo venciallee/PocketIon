@@ -11,6 +11,8 @@ public struct AntigravityApp: App {
     @State private var activeVerifyCase: ESDDVerifySceneCase?
     @State private var activeShowcaseCase: ShowcaseSceneCase?
     @State private var launchAppearanceOverride: AppAppearanceMode?
+    /// Once in the life of the process, whatever window asks for it.
+    @State private var launch: LaunchMotion
 
     public init() {
         let initSignpost = AntigravityPerfSignpost.begin(AntigravityPerfSignpost.appLaunchInit)
@@ -104,10 +106,17 @@ public struct AntigravityApp: App {
         self._activeVerifyCase = State(initialValue: launchCase)
         self._activeShowcaseCase = State(initialValue: showcaseCase)
         self._launchAppearanceOverride = State(initialValue: appearanceOverride)
+        let launch = LaunchMotion(
+            isStaged: launchCase != nil || showcaseCase != nil || initialStore.isVerificationMode
+                || LaunchMotion.isUITest(ProcessInfo.processInfo.environment)
+        )
+        self._launch = State(initialValue: launch)
+        LaunchMotion.ofThisProcess = launch
         if launchCase == nil && showcaseCase == nil && !isSettingsVerify {
             initialStore.onMarkReadNotificationClear = { cascadeId in
                 NotificationCoordinator.shared.clearDeliveredNotifications(forCascadeId: cascadeId)
             }
+            NotificationCoordinator.shared.attachEarly(store: initialStore)
             LiveActivityCoordinator.shared.attach(store: initialStore)
             LiveActivityCoordinator.shared.registerBackgroundExpiryRefreshTask()
             WatchConnectivityBridge.shared.activateEarly(store: initialStore)
@@ -162,6 +171,10 @@ public struct AntigravityApp: App {
                 activeShowcaseCase: activeShowcaseCase
             )
                 .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
+                #if DEBUG
+                .modifier(LaunchWitness(launch: launch, store: store))
+                #endif
+                .environment(launch)
                 .environment(\.appLanguage, store.appearancePreferences.language)
                 .environment(\.locale, Locale(identifier: store.appearancePreferences.language.localeIdentifier))
                 .preferredColorScheme(resolvedColorScheme)
@@ -216,6 +229,7 @@ public struct AntigravityApp: App {
         defer { AntigravityPerfSignpost.end(AntigravityPerfSignpost.appLaunchTTFD, ttfdSignpost) }
         guard activeVerifyCase == nil && activeShowcaseCase == nil && !store.isVerificationMode else {
             store.isInitialSessionCheckComplete = true
+            store.isLaunchDataReady = true
             return
         }
         defer {
@@ -259,6 +273,8 @@ public struct AntigravityApp: App {
             NotificationCoordinator.shared.attach(store: activeStore)
             WatchConnectivityBridge.shared.attach(store: activeStore)
         }
+        // The launch picture goes with what the phone has stored, before anything is asked of the network.
+        let saved = hasEnvEndpoint ? nil : await store.hydrateForLaunch()
         if let relayURL = env["ANTIGRAVITY_RELAY_URL"], !relayURL.isEmpty {
             let cookie = env["ANTIGRAVITY_RELAY_COOKIE"] ?? ""
             let authUser = env["ANTIGRAVITY_AUTHUSER"]
@@ -287,7 +303,7 @@ public struct AntigravityApp: App {
                 hostName: env["ANTIGRAVITY_HOST_NAME"] ?? "Desktop"
             )
             await store.consumePendingLiveActivityActions()
-        } else if let saved = await store.hydrateSavedSessionFromDisk(deferStepWarmup: true) {
+        } else if let saved {
             takePendingShares()
             let launchCacheState = (!store.summaries.isEmpty || !store.hosts.isEmpty) ? "hit" : "miss"
             _ = store.launchResumeTimeline.beginSession(
@@ -356,6 +372,7 @@ public struct AntigravityApp: App {
                 LiveActivityCoordinator.shared.setAppForeground(false, store: store)
             }
         case .background:
+            launch.wentToBackground()
             store.isAppInForeground = false
             LiveActivityCoordinator.shared.setAppForeground(false, store: store)
             WatchConnectivityBridge.shared.sync(with: store, immediate: true)
@@ -556,6 +573,7 @@ public struct AntigravityApp: App {
                 let liveStore = AntigravitySessionStore.makeLiveStore()
                 Self.attachLiveWebKitCookieBridge(to: liveStore)
                 liveStore.isInitialSessionCheckComplete = true
+                liveStore.isLaunchDataReady = true
                 store = liveStore
             }
             let activeStore = store

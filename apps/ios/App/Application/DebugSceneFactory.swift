@@ -457,3 +457,52 @@ extension ShowcaseSceneCase {
         }
     }
 }
+
+#if DEBUG
+/// `ANTIGRAVITY_UITEST_LAUNCH`: XCTest waits until the app stands still and never sees its launch, so the app says what it
+/// has shown. `page` and `background` cut it off in the middle, as another page or leaving the app does.
+struct LaunchWitness: ViewModifier {
+    let launch: LaunchMotion
+    let store: AntigravitySessionStore
+
+    @State private var seen: String?
+    private let wanted = ProcessInfo.processInfo.environment["ANTIGRAVITY_UITEST_LAUNCH"]
+
+    func body(content: Content) -> some View {
+        content
+            .overlay {
+                if let seen {
+                    Color.clear
+                        .frame(width: 1, height: 1)
+                        .allowsHitTesting(false)
+                        .accessibilityElement()
+                        .accessibilityLabel(seen)
+                        .accessibilityIdentifier("launch-witness")
+                }
+            }
+            .task {
+                if let wanted { seen = await follow(wanted) }
+            }
+    }
+
+    private func follow(_ wanted: String) async -> String {
+        guard await launch.untilGo(), launch.show == .open else { return "nothing" }
+        if wanted == "whole" {
+            await launch.untilDone()
+            return "opened"
+        }
+        // The first marks land a third of a second after go.
+        try? await Task.sleep(for: .milliseconds(200))
+        guard launch.flight != nil else { return "too late" }
+        if wanted == "page" {
+            store.activeRoute = .pairingSettings
+            await launch.untilDone()
+            try? await Task.sleep(for: .milliseconds(500))
+            store.activeRoute = .tabRoot
+        } else {
+            launch.wentToBackground()
+        }
+        return "cut"
+    }
+}
+#endif
