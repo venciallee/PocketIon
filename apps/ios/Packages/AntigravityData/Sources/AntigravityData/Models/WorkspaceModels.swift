@@ -156,7 +156,7 @@ public enum DeviceGroupingHelper {
 
     public static func cleanDeviceLabel(_ rawHostName: String?, fallback: String) -> String {
         var trimmed = (rawHostName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        for prefix in ["Offline · ", "Connecting · ", "离线 · ", "连接中 · "] {
+        for prefix in ["Offline · ", "Connecting · ", "离线 · ", "正在连接 · ", "连接中 · "] {
             if trimmed.hasPrefix(prefix) {
                 trimmed = String(trimmed.dropFirst(prefix.count))
             }
@@ -950,15 +950,16 @@ public enum RemoteFolderPathUtils {
         return trimmed
     }
 
-    public static func validateFolderName(_ rawName: String) -> String? {
+    /// Why a folder can't have this name, `nil` when it can.
+    public static func validateFolderName(_ rawName: String, language: AppLanguage) -> String? {
         let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty { return "Folder name cannot be empty." }
-        if trimmed == "." || trimmed == ".." { return "Folder name cannot be '.' or '..'." }
-        if trimmed.count > 255 { return "Folder name is too long." }
+        if trimmed.isEmpty { return language.t("Give the folder a name", "请输入文件夹名称") }
+        if trimmed == "." || trimmed == ".." { return language.t("A folder can’t be called “.” or “..”", "文件夹名称不能是“.”或“..”") }
+        if trimmed.count > 255 { return language.t("This name is too long", "文件夹名称过长") }
         if trimmed.unicodeScalars.contains(where: { scalar in
             scalar == "/" || scalar == "\\" || scalar.value < 32 || scalar.value == 127
         }) {
-            return "Folder name contains invalid characters."
+            return language.t("A name can’t contain / or \\", "文件夹名称不能包含 / 或 \\")
         }
         return nil
     }

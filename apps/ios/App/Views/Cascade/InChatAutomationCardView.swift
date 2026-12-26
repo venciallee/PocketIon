@@ -139,7 +139,7 @@ struct InChatAutomationCardView: View {
                 .font(.system(size: 12.5, weight: .semibold))
                 .foregroundStyle(AntigravityTheme.inkSecondary)
                 .padding(.horizontal, 9)
-                .frame(height: 24)
+                .frame(minHeight: 24)
                 .background(AntigravityTheme.surfaceElevated)
                 .clipShape(Capsule())
         case .on:
@@ -152,7 +152,7 @@ struct InChatAutomationCardView: View {
             .font(.system(size: 12.5, weight: .semibold))
             .foregroundStyle(Color(red: 0.06, green: 0.73, blue: 0.51))
             .padding(.horizontal, 9)
-            .frame(height: 24)
+            .frame(minHeight: 24)
             .background(Color(red: 0.06, green: 0.73, blue: 0.51).opacity(0.14))
             .clipShape(Capsule())
         case .starting, .running:
@@ -164,7 +164,7 @@ struct InChatAutomationCardView: View {
             .font(.system(size: 12.5, weight: .semibold))
             .foregroundStyle(AntigravityTheme.inkReading)
             .padding(.horizontal, 9)
-            .frame(height: 24)
+            .frame(minHeight: 24)
             .background(AntigravityTheme.surfaceElevated)
             .clipShape(Capsule())
         case .failed:
@@ -172,7 +172,7 @@ struct InChatAutomationCardView: View {
                 .font(.system(size: 12.5, weight: .semibold))
                 .foregroundStyle(Color(red: 0.94, green: 0.34, blue: 0.34))
                 .padding(.horizontal, 9)
-                .frame(height: 24)
+                .frame(minHeight: 24)
                 .background(Color(red: 0.94, green: 0.34, blue: 0.34).opacity(0.14))
                 .clipShape(Capsule())
         }
@@ -191,18 +191,18 @@ struct InChatAutomationCardView: View {
                 .font(.system(size: 13).monospacedDigit())
                 .foregroundStyle(AntigravityTheme.inkSecondary)
         case .starting:
-            Text(PocketIonComputerWords.fill(lang.t("Starting on {name}…", "正在 {name} 上启动…"), store.activeHost.hostname, lang))
+            Text(PocketIonComputerWords.fill(lang.t("Starting on {name}…", "正在 {name} 上启动…"), store.automationComputerName(item), lang))
                 .font(.system(size: 13))
                 .foregroundStyle(AntigravityTheme.inkSecondary)
         case .running:
-            Text(PocketIonComputerWords.fill(lang.t("Running on {name}…", "正在 {name} 上运行…"), store.activeHost.hostname, lang))
+            Text(PocketIonComputerWords.fill(lang.t("Running on {name}…", "正在 {name} 上运行…"), store.automationComputerName(item), lang))
                 .font(.system(size: 13))
                 .foregroundStyle(AntigravityTheme.inkSecondary)
         case .failed:
             Text(item.lastError ?? lang.t("Last run failed", "上次运行失败"))
                 .font(.system(size: 13))
                 .foregroundStyle(Color(red: 0.94, green: 0.34, blue: 0.34))
-                .lineLimit(1)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -250,7 +250,7 @@ struct InChatAutomationCardView: View {
                     HStack(spacing: 6) {
                         Image(systemName: "play.fill")
                             .font(.system(size: 12, weight: .semibold))
-                        Text(lang.t("Run now", "立即运行"))
+                        Text(PocketIonWords.runNow(lang))
                     }
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(AntigravityTheme.inkReading)

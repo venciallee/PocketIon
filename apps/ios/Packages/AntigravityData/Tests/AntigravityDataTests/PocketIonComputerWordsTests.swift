@@ -20,6 +20,20 @@ final class PocketIonComputerWordsTests: XCTestCase {
         XCTAssertEqual(PocketIonComputerWords.label("云端", en), "Cloud")
     }
 
+    func testAConnectingComputerIsStillCalledByItsName() {
+        let line = AppLocalizationFormatter.localizeConnectionStatus("Connecting · MacBook Pro", language: zh)
+        XCTAssertEqual(line, "正在连接 · MacBook Pro")
+        XCTAssertEqual(PocketIonComputerWords.label(line, zh), "MacBook Pro")
+    }
+
+    func testThePermissionNoteUsesTheNamesOfTheRows() {
+        XCTAssertEqual(
+            AgentPermissionPreset.whereAutoRuns(en),
+            "Auto runs only on your own computer. Cloud offers Request Review or Turbo."
+        )
+        XCTAssertEqual(AgentPermissionPreset.whereAutoRuns(zh), "“自动”仅在你自己的电脑上运行。云端提供“请求审核”或“极速”。")
+    }
+
     func testSentencesSayTheNameOrYourComputer() {
         XCTAssertEqual(PocketIonComputerWords.isOffline("MacBook Pro", en), "MacBook Pro is offline")
         XCTAssertEqual(PocketIonComputerWords.isOffline("MacBook Pro", zh), "MacBook Pro 已离线")
@@ -46,6 +60,9 @@ final class PocketIonComputerWordsTests: XCTestCase {
     }
 
     func testThePluginCardNamesWhatIsWrong() {
+        XCTAssertEqual(PocketIonPluginWords.noInternet(en), "No internet connection. Reconnect to see your plugins.")
+        XCTAssertEqual(PocketIonPluginWords.noInternet(zh), "无网络连接，联网后即可查看插件。")
+        XCTAssertEqual(PocketIonPluginWords.signInExpired(zh), PocketIonWords.googleSignInExpired(zh))
         XCTAssertEqual(PocketIonPluginWords.disconnectedTitle("MacBook Pro", en), "MacBook Pro is offline")
         XCTAssertEqual(PocketIonPluginWords.disconnectedTitle(nil, en), "Not connected")
         XCTAssertEqual(PocketIonPluginWords.disconnectedTitle("Cloud", zh), "插件在你的电脑上")

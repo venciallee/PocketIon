@@ -1179,7 +1179,8 @@ extension AntigravitySessionStore {
                     await self.handleLiveCapabilityWriteError(
                         error,
                         capability: .permissionPreset,
-                        couldnt: self.appearancePreferences.language.t("update this conversation’s permissions", "更新当前对话的权限")
+                        couldnt: self.appearancePreferences.language.t("update this conversation’s permissions", "更新当前对话的权限"),
+                        computer: self.conversationComputerName(of: cid)
                     )
                 }
             }
@@ -1538,7 +1539,11 @@ extension AntigravitySessionStore {
             if let artifactsAnswer { applyArtifacts(artifactsAnswer, steps: fallbackSteps) }
             turnDiffLoadFailure = DiffLoadFailure.from(
                 error,
-                unsupportedMessage: activeHostCapabilities.userFacingUnsupportedMessage(for: .turnDiff, language: appearancePreferences.language),
+                unsupportedMessage: activeHostCapabilities.userFacingUnsupportedMessage(
+                    for: .turnDiff,
+                    language: appearancePreferences.language,
+                    computer: openConversationComputerName(appearancePreferences.language)
+                ),
                 computer: openConversationComputerName(appearancePreferences.language),
                 channel: activeHost.channel,
                 language: appearancePreferences.language
@@ -1637,7 +1642,8 @@ extension AntigravitySessionStore {
         let branch = activeSummary?.branchName ?? "main"
         return await performLiveCapabilityWrite(
             capability: .gitVcs,
-            actionLabel: "Git commit",
+            couldnt: appearancePreferences.language.t("commit the changes", "提交更改"),
+            computer: conversationComputerName(of: cid),
             offlineResult: {
                 GitCommitResult(
                     commitSha: String(UUID().uuidString.prefix(7)).lowercased(),
@@ -1667,7 +1673,8 @@ extension AntigravitySessionStore {
         let branch = activeSummary?.branchName ?? "main"
         return await performLiveCapabilityWrite(
             capability: .gitVcs,
-            actionLabel: "Git push",
+            couldnt: appearancePreferences.language.t("push the branch", "推送分支"),
+            computer: conversationComputerName(of: cid),
             offlineResult: { true },
             remote: { client in
                 try await client.gitPushBranch(cascadeId: cid, branchName: branch)
@@ -2448,7 +2455,8 @@ extension AntigravitySessionStore {
                 await self.handleLiveCapabilityWriteError(
                     error,
                     capability: .customizationsCatalog,
-                    couldnt: self.appearancePreferences.language.t("restart the MCP server", "重启 MCP 服务器")
+                    couldnt: self.appearancePreferences.language.t("restart the MCP server", "重启 MCP 服务器"),
+                    computer: self.customizationsHostName
                 )
             }
         }
@@ -2488,7 +2496,8 @@ extension AntigravitySessionStore {
                 await self.handleLiveCapabilityWriteError(
                     error,
                     capability: .customizationsCatalog,
-                    couldnt: self.appearancePreferences.language.t("change this plugin", "更改这个插件")
+                    couldnt: self.appearancePreferences.language.t("change this plugin", "更改这个插件"),
+                    computer: self.customizationsHostName
                 )
             }
         }
@@ -2520,7 +2529,8 @@ extension AntigravitySessionStore {
                 await self.handleLiveCapabilityWriteError(
                     error,
                     capability: .customizationsCatalog,
-                    couldnt: self.appearancePreferences.language.t("install the plugin", "安装插件")
+                    couldnt: self.appearancePreferences.language.t("install the plugin", "安装插件"),
+                    computer: self.customizationsHostName
                 )
             }
         }

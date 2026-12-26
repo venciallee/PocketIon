@@ -1,23 +1,43 @@
 import Foundation
 
+/// The project an automation was given isn't one of the computer it runs on.
+public struct ProjectNotOnComputerError: Error, Equatable {
+    let project: String
+
+    public init(project: String) { self.project = project }
+}
+
 /// Why a computer didn't do what it was asked, in a sentence for the screen: who, what happened, and what helps.
 /// Never a status code. What the computer itself said is passed on as it is, and a refusal is always called one.
 ///
 /// Kotlin twin: `ComputerFailureWords`.
 public enum PocketIonComputerFailureWords: Sendable {
-    /// `computer` is its name, or `nil` when it isn't certain which one was asked.
+    /// `computer` is its name, or `nil` when it isn't certain which one was asked. Cloud always goes by the Google sign-in.
     public static func sentence(
         _ error: Error,
         computer: String?,
         language: AppLanguage,
         isCloudRelay: Bool = false
     ) -> String {
+        if let missing = error as? ProjectNotOnComputerError {
+            let sentence = PocketIonComputerWords.fill(
+                language.t(
+                    "“{project}” isn’t a project on {name}. Refresh, then retry.",
+                    "{name} 上没有项目“{project}”。请刷新，然后重试。"
+                ),
+                computer,
+                language
+            )
+            return sentence.replacingOccurrences(of: "{project}", with: missing.project)
+        }
         guard let rpcError = error as? AntigravityRPCError else {
             return transportSentence(error, computer: computer, language: language)
         }
         switch rpcError {
         case .unauthorized:
-            return isCloudRelay ? PocketIonWords.googleSignInExpired(language) : refusedThisDevice(computer, language)
+            return isCloudRelay || PocketIonComputerWords.isCloud(computer)
+                ? PocketIonWords.googleSignInExpired(language)
+                : refusedThisDevice(computer, language)
         case .invalidEndpoint:
             return cantBeReached(computer, language)
         case .decodingError:
@@ -36,6 +56,23 @@ public enum PocketIonComputerFailureWords: Sendable {
         }
     }
 
+    /// "Couldn’t [what] · why". An action whose answer got lost may have worked, so that one is only told as it is.
+    public static func couldnt(
+        _ what: String,
+        _ error: Error,
+        computer: String?,
+        language: AppLanguage,
+        isCloudRelay: Bool = false
+    ) -> String {
+        let why = sentence(error, computer: computer, language: language, isCloudRelay: isCloudRelay)
+        return couldnt(what, error, why: why, language: language)
+    }
+
+    /// The same for a `why` that is already known.
+    static func couldnt(_ what: String, _ error: Error, why: String, language: AppLanguage) -> String {
+        isUnconfirmedWrite(error) ? why : "\(PocketIonWords.couldnt(what, language)) · \(why)"
+    }
+
     /// What the computer said about a failure, without the code around it. `nil` when it only sent a code.
     public static func computersOwnWords(_ error: Error) -> String? {
         guard let rpcError = error as? AntigravityRPCError else { return nil }
@@ -52,8 +89,14 @@ public enum PocketIonComputerFailureWords: Sendable {
             return nil
         }
         let said = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if said.isEmpty || said.hasPrefix("<") || matches(said, "^(?:\(emptyWords))$") { return nil }
-        return said
+            .replacingOccurrences(of: connectCode, with: "", options: [.regularExpression, .caseInsensitive])
+        let isSentence = !said.isEmpty && !said.hasPrefix("<") && !matches(said, "^(?:\(emptyWords))$")
+        return isSentence && !matches(said, appsOwnNote) && !isJSON(said) ? said : nil
+    }
+
+    private static func isJSON(_ text: String) -> Bool {
+        guard let first = text.first, "{[".contains(first) else { return false }
+        return (try? JSONSerialization.jsonObject(with: Data(text.utf8))) != nil
     }
 
     private static func httpSentence(
@@ -64,6 +107,25 @@ public enum PocketIonComputerFailureWords: Sendable {
         language: AppLanguage
     ) -> String {
         let lower = body.lowercased()
+        if isUnconfirmedWrite(error) {
+            return language.t(
+                "The connection was lost before an answer arrived. Check whether it worked, then retry.",
+                "连接在收到回应前断开。请先确认是否已生效，再重试。"
+            )
+        }
+        if isPhonePathFailure(error) {
+            return language.t(
+                "This phone has no working connection. Check your network, then retry.",
+                "手机目前没有可用的网络连接。请检查网络，然后重试。"
+            )
+        }
+        if matches(body, neverAsked) { return cantBeReached(computer, language) }
+        if matches(body, approvalMoved) {
+            return language.t(
+                "This approval has changed. Refresh the conversation, then retry.",
+                "这项确认已有变化。请刷新对话，然后重试。"
+            )
+        }
         if statusCode == 401 || statusCode == 403 {
             return PocketIonComputerWords.refusedAccess(computer, language)
         }
@@ -75,6 +137,21 @@ public enum PocketIonComputerFailureWords: Sendable {
         }
         if statusCode <= 0 { return cantBeReached(computer, language) }
         return computersOwnWords(error) ?? PocketIonComputerWords.answeredWithError(computer, language)
+    }
+
+    /// Matches KMP `HttpError.isPhonePathFailure`: nothing answered on the phone's own network path.
+    private static func isPhonePathFailure(_ error: Error) -> Bool {
+        guard case let AntigravityRPCError.httpError(statusCode, body) = error else { return false }
+        return statusCode == 504 && body.contains("no answer on the phone network path")
+    }
+
+    /// Matches KMP `HttpError.isUnconfirmedWrite`: an action left the phone and its answer never came.
+    private static func isUnconfirmedWrite(_ error: Error) -> Bool {
+        guard case let AntigravityRPCError.httpError(_, body) = error,
+              isPhonePathFailure(error), !OutboxWaitPolicy.isNotSent(error),
+              let call = body.range(of: "ProxyCommand/") else { return false }
+        let method = String(body[call.upperBound...].prefix { $0 != " " })
+        return !method.isEmpty && ReadRequestPolicy.isMutatingWriteMethod(method)
     }
 
     private static func transportSentence(_ error: Error, computer: String?, language: AppLanguage) -> String {
@@ -120,6 +197,17 @@ public enum PocketIonComputerFailureWords: Sendable {
 
     /// What the app writes in front of a refusal for its log: "HTTP 403 [GetTurnDiff]: ", "ProxyCommand/GetTurnDiff: ".
     private static let ownNote = #"^(HTTP \d{3} \[[^\]]*\]|ProxyCommand/\w+):?"#
+    /// The name of an error that a server writes in front of its sentence: "internal: disk is full".
+    private static let connectCode = #"^(\d+|cancell?ed|unknown|invalid_argument|deadline_exceeded|not_found|already_exists"#
+        + #"|permission_denied|resource_exhausted|failed_precondition|aborted|out_of_range|unimplemented|internal"#
+        + #"|unavailable|data_loss|unauthenticated):\s*"#
+    /// Written by the app itself for a request that never reached a computer.
+    private static let neverAsked = #"^(CIRCUIT_OPEN:|Deferred non-critical|(List|Delete)Instances? |Host not connected"#
+        + #"|No active |No connected |No reachable |Cloud trigger \w+ unavailable|Signed in to Google, but no online)"#
+    private static let approvalMoved = "^Approval (host|owner) changed"
+    /// Any other body the app wrote itself. None of these is the computer's own sentence.
+    private static let appsOwnNote = #"^(Client timeout:|Not sent:|ProxyCommand/|StreamProxyCommand )|"#
+        + neverAsked + "|" + approvalMoved
     private static let emptyWords =
         #"(HTTP )?\d{3}|unknown( error)?\.?|unauthorized( \(401/403\))?\.?|forbidden\.?|error\.?"#
     private static let transport =

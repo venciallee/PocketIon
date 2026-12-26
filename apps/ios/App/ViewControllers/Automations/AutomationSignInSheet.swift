@@ -86,17 +86,4 @@ extension AntigravitySessionStore {
         guard case .localHost(_, let name) = scope else { return nil }
         return name
     }
-
-    /// Where `automation` runs, for a sentence made by `PocketIonComputerWords`.
-    func automationComputerName(_ automation: AutomationItem) -> String {
-        automationHostName(of: automationScope(of: automation)) ?? "Cloud"
-    }
-
-    /// The computer with `originInstanceUuid`, or `nil` when it isn't one of the known ones.
-    func automationHostName(originInstanceUuid: String) -> String? {
-        let relayName = availableRelayInstances.first { $0.uuid == originInstanceUuid }?.name
-        let pairedName = pairedLocalHosts.first { $0.instanceId == originInstanceUuid }?.hostname
-        let activeName = activeHost.instanceId == originInstanceUuid ? activeHost.hostname : nil
-        return [relayName, pairedName, activeName].compactMap { $0 }.first { !$0.isEmpty }
-    }
 }

@@ -449,9 +449,9 @@ public struct CreateProjectSheetView: View {
                                 runsOn = .macBookPro
                             } label: {
                                 if host.instanceId == selectedOnlineHost?.instanceId {
-                                    Label(host.displayName, systemImage: "checkmark")
+                                    Label(PocketIonComputerWords.label(host.displayName, lang), systemImage: "checkmark")
                                 } else {
-                                    Text(host.displayName)
+                                    Text(PocketIonComputerWords.label(host.displayName, lang))
                                 }
                             }
                             .accessibilityIdentifier("host-option-\(host.instanceId)")
@@ -459,7 +459,7 @@ public struct CreateProjectSheetView: View {
                     } label: {
                         PocketIonListRow(
                             leading: .badge(systemName: "laptopcomputer", slot: .neutral),
-                            title: lang.t("Device", "设备"),
+                            title: lang.t("Computer", "电脑"),
                             trailingValue: PocketIonComputerWords.label(hostName, lang)
                         ) {
                             Image(systemName: "chevron.up.chevron.down")
@@ -483,7 +483,7 @@ public struct CreateProjectSheetView: View {
                             ? PocketIonComputerWords.fill(lang.t("Folder on {name}", "{name} 上的文件夹"), hostName, lang)
                             : RemoteFolderPathUtils.basename(of: trimmedFolder),
                         subtitle: trimmedFolder.isEmpty
-                            ? lang.t("Browse directories or create new", "浏览远程目录或新建文件夹")
+                            ? lang.t("Browse folders or create one", "浏览或新建文件夹")
                             : trimmedFolder,
                         subtitleIsMonospaced: !trimmedFolder.isEmpty,
                         showsChevron: true
@@ -497,7 +497,7 @@ public struct CreateProjectSheetView: View {
                 HStack(spacing: PocketIonSpacing.s8) {
                     TextField(
                         PocketIonComputerWords.fill(
-                            lang.t("/path/to/folder on {name}", "{name} 上的目录绝对路径"),
+                            lang.t("/path/to/folder on {name}", "{name} 上的文件夹完整路径"),
                             hostName,
                             lang
                         ),
@@ -523,7 +523,7 @@ public struct CreateProjectSheetView: View {
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel(lang.t("Clear folder path", "清除目录路径"))
+                        .accessibilityLabel(lang.t("Clear folder path", "清除文件夹路径"))
                         .accessibilityIdentifier("btn-clear-local-folder-path")
                     }
                 }
@@ -646,7 +646,8 @@ public struct CreateProjectSheetView: View {
                 .pocketIonGlassNestedSurface(.sheetNestedControl, in: Capsule())
                 .accessibilityIdentifier("repo-search-input")
 
-                let normalizedRepoQuery = repoSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                let repoQuery = repoSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+                let normalizedRepoQuery = repoQuery.lowercased()
                 let visibleRepos = repositories.filter { repo in
                     normalizedRepoQuery.isEmpty || repo.fullName.lowercased().contains(normalizedRepoQuery)
                 }
@@ -654,7 +655,7 @@ public struct CreateProjectSheetView: View {
                 PocketIonSheetNestedCard {
                     LazyVStack(spacing: 0) {
                         if visibleRepos.isEmpty {
-                            Text(PocketIonWords.noMatches(repoSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines), lang))
+                            Text(PocketIonWords.noMatches(repoQuery, lang))
                                 .pocketIonFont(.footnote, maxPointSize: 16)
                                 .foregroundStyle(AntigravityTheme.inkSecondary)
                                 .padding(.horizontal, PocketIonSpacing.s16)
@@ -753,7 +754,7 @@ public struct CreateProjectSheetView: View {
 
     private var pinnedSubmitBar: some View {
         PocketIonCapsuleButton(
-            lang.t("Create Project", "创建项目"),
+            lang.t("Create project", "创建项目"),
             role: .prominent,
             size: .large,
             isFullWidth: true,

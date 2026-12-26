@@ -908,7 +908,7 @@ internal struct MarkdownMermaidCardView: View {
             if didFailCurrent {
                 VStack(alignment: .leading, spacing: 0) {
                     MarkdownCodeBlockCardView(language: "mermaid", code: source)
-                    MarkdownCaption(text: lang.t("This diagram couldn't be drawn", "这张图表无法绘制"))
+                    MarkdownCaption(text: lang.t("This diagram couldn’t be drawn", "这张图表无法绘制"))
                 }
             } else {
                 canvas(diagram, cacheKey: cacheKey)
@@ -1147,8 +1147,8 @@ internal struct MermaidFullScreenModalView: View {
                 .ignoresSafeArea()
                 .onDisappear { try? FileManager.default.removeItem(at: shown.directory) }
         }
-        .alert(lang.t("Couldn't share the diagram", "无法分享这张图表"), isPresented: $didFailToShare) {
-            Button(lang.t("OK", "好"), role: .cancel) {}
+        .alert(PocketIonWords.couldnt(lang.t("share the diagram", "分享这张图表"), lang), isPresented: $didFailToShare) {
+            Button(PocketIonWords.done(lang), role: .cancel) {}
         }
         .antigravityDuoSheetBehavior(disableVerticalBar: true, placement: .centered)
     }
@@ -1301,7 +1301,7 @@ internal struct MermaidFullScreenModalView: View {
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(lang.t("Zoom Out", "缩小"))
+            .accessibilityLabel(lang.t("Zoom out", "缩小"))
 
             Button {
                 AntigravityHaptics.selection()
@@ -1328,7 +1328,7 @@ internal struct MermaidFullScreenModalView: View {
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(lang.t("Zoom In", "放大"))
+            .accessibilityLabel(lang.t("Zoom in", "放大"))
 
             Rectangle()
                 .fill(AntigravityTheme.glassHairline)

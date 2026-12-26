@@ -32,7 +32,7 @@ struct DesktopCompatBannerView: View {
                         Text(subtitle)
                             .font(.system(size: 12.5))
                             .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
                             .monospacedDigit()
                     }
 
@@ -154,7 +154,7 @@ struct DesktopCompatBannerView: View {
     private var subtitleText: String? {
         switch assessment.action {
         case .recommendDesktopUpgrade(_, let missing):
-            let names = missing.prefix(2).map(\.rawValue).joined(separator: " · ")
+            let names = missing.prefix(2).map { $0.title(lang) }.joined(separator: " · ")
             if names.isEmpty {
                 return lang.t(
                     "Update it for the newest features. Conversations keep working.",
@@ -316,7 +316,7 @@ struct DesktopCompatUpdateGuideSheet: View {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: PocketIonSpacing.s8) {
                             ForEach(missing, id: \.self) { cap in
-                                Text(cap.rawValue)
+                                Text(cap.title(lang))
                                     .font(.system(size: 12.5, weight: .medium))
                                     .foregroundStyle(AntigravityTheme.inkReading)
                                     .padding(.horizontal, PocketIonSpacing.s10)

@@ -1465,7 +1465,7 @@ public struct FullScreenImagePreviewSheet: View {
                                         AntigravityHaptics.selection()
                                         showToast(lang.t("Image copied", "已复制图片"))
                                     } label: {
-                                        Label(lang.t("Copy Image", "复制图片"), systemImage: "doc.on.doc")
+                                        Label(lang.t("Copy image", "复制图片"), systemImage: "doc.on.doc")
                                     }
                                 }
                                 #endif
@@ -1476,7 +1476,7 @@ public struct FullScreenImagePreviewSheet: View {
                                         AntigravityHaptics.selection()
                                         showToast(lang.t("Path copied", "已复制路径"))
                                     } label: {
-                                        Label(lang.t("Copy Path", "复制路径"), systemImage: "link")
+                                        Label(lang.t("Copy path", "复制路径"), systemImage: "link")
                                     }
                                 } else if let title = activeItem?.title, !title.isEmpty {
                                     Button {
@@ -1484,7 +1484,7 @@ public struct FullScreenImagePreviewSheet: View {
                                         AntigravityHaptics.selection()
                                         showToast(lang.t("Filename copied", "已复制文件名"))
                                     } label: {
-                                        Label(lang.t("Copy Filename", "复制文件名"), systemImage: "text.cursor")
+                                        Label(lang.t("Copy file name", "复制文件名"), systemImage: "text.cursor")
                                     }
                                 }
                                 Button {
@@ -1523,7 +1523,7 @@ public struct FullScreenImagePreviewSheet: View {
 
                 // Board 048 Bottom Centered Metadata + 7×7 Page Dots
                 VStack(spacing: PocketIonSpacing.s6) {
-                    Text(activeItem?.title.isEmpty == false ? (activeItem?.title ?? "") : lang.t("Image Preview", "图片预览"))
+                    Text(activeItem?.title.isEmpty == false ? (activeItem?.title ?? "") : lang.t("Image preview", "图片预览"))
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(Color.white)
                         .lineLimit(1)

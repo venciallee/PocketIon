@@ -43,7 +43,7 @@ extension AntigravityInteractiveUITests {
         )
 
         app = openWordState("automations-offline", computer: "none", language: "zh-Hans")
-        assertSays(["你的电脑离线，无法读取其自动化任务。"], in: app)
+        assertSays(["你的电脑离线，无法读取其自动化。"], in: app)
     }
 
     @MainActor
@@ -61,10 +61,58 @@ extension AntigravityInteractiveUITests {
         assertNowhere(["主机", "桌面", "你的电脑 "], in: app)
     }
 
+    /// Nobody refused anything when only the Google sign-in of the phone has run out.
+    @MainActor
+    func testAnExpiredGoogleSignInIsNotCalledARefusal() throws {
+        var app = openWordState("changes-old")
+        assertSays(["Couldn’t refresh · Your Google sign-in has expired. Sign in again, then retry."], in: app)
+
+        app = openWordState("changes-none")
+        assertSays(["Couldn’t load changes", "Your Google sign-in has expired. Sign in again, then retry."], in: app)
+    }
+
+    @MainActor
+    func testWaitingForTheLinesOfAFileShowsNoWordAndVoiceOverSaysOne() throws {
+        let app = openWordState("changes-old")
+        let rows = app.descendants(matching: .any)["diff-file-lines-loading"].firstMatch
+        XCTAssertTrue(rows.waitForExistence(timeout: 10))
+        XCTAssertEqual(rows.label, "Loading the changes of this file")
+        assertNowhere(["Loading", "Fetching"], in: app)
+    }
+
+    @MainActor
+    func testPermissionsOfCloudAreCalledCloudAndUseTheNamesOfTheirRows() throws {
+        var app = openWordState("permissions-cloud")
+        assertSays(["Cloud permissions"], in: app)
+        assertNowhere(["Remote"], in: app)
+
+        app = openWordState("permissions-cloud", language: "zh-Hans")
+        assertSays(["云端权限", "极速", "“极速”默认会跳过云端对话的所有命令确认。"], in: app)
+        assertNowhere(["远程", "Turbo"], in: app)
+    }
+
+    /// A text that is cut keeps its whole label, so only its height tells.
+    @MainActor
+    func testSentencesWithALongNameWrapWithTheLargestText() throws {
+        let name = "Alexander’s MacBook Pro"
+        let sentences = [
+            ("automation-run", "Waiting for \(name) to record this run…"),
+            ("automation-card", "\(name) refused this device. Check the pairing token or pair again."),
+            ("changes-old", "Syncing changes from \(name)"),
+        ]
+        for (state, sentence) in sentences {
+            let app = openWordState(state, computer: name, largeText: true)
+            let text = app.staticTexts[sentence].firstMatch
+            XCTAssertTrue(text.waitForExistence(timeout: 10), "Missing: \(sentence)")
+            XCTAssertGreaterThan(text.frame.height, 28, "One line isn’t enough for: \(sentence)")
+        }
+    }
+
     @MainActor
     func testVersionNoticeNamesTheComputerAlsoWithTheLargestText() throws {
         var app = openWordState("versions")
         assertSays(["Studio Mac has Antigravity 2.36.0", "Couldn’t confirm the Antigravity version", "Needs an update"], in: app)
+        assertSays(["Commit and push · Project file search (@) needs a newer Antigravity"], in: app)
 
         app = openWordState("versions", computer: "none", language: "zh-Hans", largeText: true)
         assertSays(["你的电脑当前为 Antigravity 2.36.0"], in: app)

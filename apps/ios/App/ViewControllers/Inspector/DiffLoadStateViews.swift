@@ -143,6 +143,21 @@ struct DiffSkeletonRows: View {
     }
 }
 
+/// The lines of one file are on their way: bars where they will be, and a word only for VoiceOver.
+struct DiffLinesLoadingRows: View {
+    let lang: AppLanguage
+
+    var body: some View {
+        VStack(spacing: 0) {
+            DiffSkeletonRows(rowCount: 4, seed: 2)
+        }
+        .padding(.vertical, PocketIonSpacing.s4)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(PocketIonWords.loading(lang.t("the changes of this file", "此文件的变更"), lang))
+        .accessibilityIdentifier("diff-file-lines-loading")
+    }
+}
+
 // MARK: - 2. Syncing Card (Board 109 — SYNCING)
 
 /// Solid card shown while fresher changes sync behind visible content (`PocketIonRingSpinner`).
@@ -165,7 +180,7 @@ struct DiffSyncStrip: View {
                 ))
                     .pocketIonFont(.footnote, maxPointSize: 16)
                     .foregroundStyle(AntigravityTheme.inkReading)
-                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, PocketIonSpacing.s14)
@@ -241,7 +256,7 @@ struct DiffLoadFailureView: View {
 
     static func defaultTitle(for failure: DiffLoadFailure, computerName: String?, lang: AppLanguage) -> String {
         switch failure.kind {
-        case .auth:
+        case .auth where !needsGoogleSignIn(failure):
             return PocketIonComputerWords.refusedAccess(computerName, lang)
         case .unsupported:
             return PocketIonComputerWords.fill(
@@ -249,15 +264,20 @@ struct DiffLoadFailureView: View {
                 computerName,
                 lang
             )
-        case .other:
+        case .auth, .other:
             return PocketIonWords.couldnt(lang.t("load changes", "加载变更"), lang)
         }
+    }
+
+    /// The Google sign-in has run out, so no computer was asked and none refused anything.
+    static func needsGoogleSignIn(_ failure: DiffLoadFailure) -> Bool {
+        failure.kind == .auth && failure.listFailure?.isHostRefusal == false
     }
 
     static func message(for failure: DiffLoadFailure, computerName: String?, lang: AppLanguage) -> String {
         switch failure.kind {
         case .auth:
-            return failure.listFailure?.isHostRefusal == false
+            return needsGoogleSignIn(failure)
                 ? PocketIonWords.googleSignInExpired(lang)
                 : PocketIonComputerWords.signInAgain(computerName, lang)
         case .unsupported, .other:
@@ -279,6 +299,8 @@ struct DiffRefreshFailedBanner: View {
 
     private var text: String {
         switch failure.kind {
+        case .auth where DiffLoadFailureView.needsGoogleSignIn(failure):
+            return "\(PocketIonWords.couldntRefresh(lang)) · \(PocketIonWords.googleSignInExpired(lang))"
         case .auth:
             return PocketIonComputerWords.fill(
                 lang.t(
@@ -314,7 +336,7 @@ struct DiffRefreshFailedBanner: View {
                         Text(text)
                             .pocketIonFont(.footnote, maxPointSize: 16)
                             .foregroundStyle(AntigravityTheme.inkLabel)
-                            .lineLimit(3)
+                            .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .padding(.horizontal, PocketIonSpacing.s14)
@@ -331,7 +353,7 @@ struct DiffRefreshFailedBanner: View {
                         Text(text)
                             .pocketIonFont(.footnote, maxPointSize: 16)
                             .foregroundStyle(PocketIonAccentSlot.amber.textColor)
-                            .lineLimit(3)
+                            .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
 
                         PocketIonCapsuleButton(

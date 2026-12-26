@@ -107,32 +107,35 @@ public enum HostCapability: String, Codable, Sendable, CaseIterable, Hashable {
     case repoBranches
     case slashCommands
 
-    public var displayTitle: String {
+    /// What a person calls it: a tag in the version notice, and the start of "… needs Antigravity 2.33.0 or later."
+    ///
+    /// Kotlin twin: `HostCapability.title`.
+    public func title(_ language: AppLanguage) -> String {
         switch self {
-        case .jetboxSummaries: return "Real-time Conversation Stream"
-        case .sidecarAutomations: return "Native Sidecar Automations"
-        case .conversationAnnotations: return "Conversation Annotations"
-        case .turnDiff: return "Turn Diff Review"
-        case .gitVcs: return "Git Stage, Commit & Push"
-        case .backgroundTaskList: return "Background Task List"
-        case .conversationOverview: return "Conversation Overview"
-        case .sideQuestion: return "/btw Side Questions"
-        case .revertToStep: return "Revert Conversation to Step"
-        case .permissionPreset: return "Per-Conversation Permission Preset"
-        case .customizationsCatalog: return "Plugins & MCP Controls"
-        case .fullTextSearch: return "Server Full-Text Search"
-        case .backgroundTaskControl: return "Background Task & Subagent Control"
-        case .thinkingEffortExtra: return "Extra Thinking Effort (XHigh)"
-        case .orchestratorModels: return "Orchestrator Models"
-        case .usageQuota: return "Model Usage Quota"
-        case .streamChunking: return "Chunked Relay Streaming"
-        case .agentStatePaging: return "Agent State Step Paging"
-        case .analyticsFeedback: return "Response Feedback Telemetry"
-        case .workspaceFileSearch: return "Workspace File Search (@ Mentions)"
-        case .remoteDirectoryBrowser: return "Remote Folder Browser"
-        case .forkConversation: return "Fork Conversation"
-        case .repoBranches: return "Repository Branches & Worktrees"
-        case .slashCommands: return "Live Slash Commands"
+        case .jetboxSummaries: return language.t("Live conversation list", "实时对话列表")
+        case .sidecarAutomations: return language.t("Automations", "自动化")
+        case .conversationAnnotations: return language.t("Conversation settings", "对话设置")
+        case .turnDiff: return language.t("Changed files", "文件变更")
+        case .gitVcs: return language.t("Commit and push", "提交与推送")
+        case .backgroundTaskList: return language.t("Background tasks", "后台任务")
+        case .conversationOverview: return language.t("Conversation overview", "对话概览")
+        case .sideQuestion: return language.t("Side question", "旁路提问")
+        case .revertToStep: return language.t("Revert conversation", "回退对话")
+        case .permissionPreset: return language.t("Permissions", "权限")
+        case .customizationsCatalog: return language.t("Plugins", "插件")
+        case .fullTextSearch: return language.t("Search in messages", "搜索消息内容")
+        case .backgroundTaskControl: return language.t("Stop background tasks", "停止后台任务")
+        case .thinkingEffortExtra: return language.t("Extra thinking effort", "更高思考强度")
+        case .orchestratorModels: return language.t("Orchestrator models", "编排模型")
+        case .usageQuota: return language.t("Model usage", "模型用量")
+        case .streamChunking: return language.t("Live replies", "实时回复")
+        case .agentStatePaging: return PocketIonWords.earlierMessages(language)
+        case .analyticsFeedback: return language.t("Rate a reply", "评价回复")
+        case .workspaceFileSearch: return language.t("Project file search (@)", "项目文件搜索（@）")
+        case .remoteDirectoryBrowser: return language.t("Folder browser", "文件夹浏览")
+        case .forkConversation: return language.t("Fork conversation", "分叉对话")
+        case .repoBranches: return language.t("Branches", "分支")
+        case .slashCommands: return language.t("Commands (/)", "命令（/）")
         }
     }
 
@@ -701,23 +704,25 @@ public struct HostCapabilityProfile: Codable, Sendable, Equatable {
         return parsed < minVer
     }
 
-    /// Honest user-facing explanation when an older Antigravity rejects a newer mobile feature.
+    /// Honest user-facing explanation when an older Antigravity rejects a newer mobile feature. `computer` is the one
+    /// this profile belongs to.
     public func userFacingUnsupportedMessage(
         for capability: HostCapability,
-        language: AppLanguage = .english
+        language: AppLanguage = .english,
+        computer: String? = nil
     ) -> String {
-        let title = capability.displayTitle
-        // The list of capabilities has English titles only, so the Chinese sentence says what to do without one.
+        let title = capability.title(language)
         let need: String
         if let minimum = capability.minimumRecommendedVersion {
             let needed = Self.withoutLeadingV(minimum.description)
-            need = language.t("\(title) needs Antigravity \(needed) or later.", "需要 Antigravity \(needed) 或更高版本。")
+            need = language.t("\(title) needs Antigravity \(needed) or later.", "\(title)需要 Antigravity \(needed) 或更高版本。")
         } else {
-            need = language.t("\(title) needs a newer Antigravity.", "需要更新版本的 Antigravity。")
+            need = language.t("\(title) needs a newer Antigravity.", "\(title)需要更新版本的 Antigravity。")
         }
         let current = Self.withoutLeadingV(parsedVersion?.description ?? reportedVersion ?? "")
         guard !current.isEmpty else { return need }
-        return need + language.t(" Your computer has \(current).", "你的电脑上是 \(current)。")
+        let has = PocketIonComputerWords.fill(language.t("{name} has \(current).", "{name} 上是 \(current)。"), computer, language)
+        return need + language.t(" ", "") + has
     }
 
     private static func withoutLeadingV(_ version: String) -> String {

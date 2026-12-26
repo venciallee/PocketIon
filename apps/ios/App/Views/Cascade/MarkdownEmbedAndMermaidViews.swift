@@ -221,7 +221,7 @@ internal struct ProgressiveCodePreviewView: View {
 
     private var footerText: String {
         if remoteLoadFailed {
-            return lang.t("Couldn't load the rest", "无法加载其余部分")
+            return PocketIonWords.couldnt(lang.t("load the rest", "加载其余部分"), lang)
         }
         if hasMoreRemoteBytes {
             let size = ByteCountFormatter.string(fromByteCount: max(0, loadedByteCount), countStyle: .file)
@@ -503,7 +503,7 @@ internal struct EmbedFullScreenModalView: View {
         } else {
             notice(MarkdownUnavailableRow(
                 name: title,
-                reason: lang.t("This file can't be shown here", "这个文件无法在这里显示"),
+                reason: lang.t("This file can’t be shown here", "这个文件无法在这里显示"),
                 onRetry: nil
             ))
         }
@@ -854,13 +854,10 @@ internal struct SandboxedVideoPlayerView: View {
             if let player {
                 VideoPlayer(player: player)
             } else {
-                VStack(spacing: 8) {
-                    ProgressView().tint(AntigravityTheme.accentPeriwinkle)
-                    Text(lang.t("Preparing media…", "正在准备媒体…"))
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                ProgressView()
+                    .tint(AntigravityTheme.accentPeriwinkle)
+                    .accessibilityLabel(PocketIonWords.loading(fileNameHint, lang))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .task { await open() }
@@ -940,7 +937,7 @@ internal struct QuickLookDocumentLauncher<Label: View>: View {
             }
             .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 1, pressedOpacity: 0.6))
             if didFail {
-                Text(lang.t("Couldn't open the document", "无法打开文档"))
+                Text(PocketIonWords.couldnt(lang.t("open the document", "打开文档"), lang))
                     .markdownText(.footnote)
                     .foregroundStyle(AntigravityTheme.inkSecondary)
                     .padding(.leading, MarkdownSurfaceMetrics.separatorInset)

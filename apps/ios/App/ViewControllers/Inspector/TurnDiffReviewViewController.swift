@@ -805,20 +805,7 @@ public struct TurnDiffReviewViewController: View {
             .padding(.horizontal, PocketIonSpacing.s12)
         case .linesLoading:
             diffCodeWellRow {
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack(spacing: PocketIonSpacing.s6) {
-                        PocketIonRingSpinner(isLoading: true, size: 12, respectsShowDelay: false)
-                        Text(lang.t("Fetching line changes…", "正在获取逐行变更…"))
-                            .pocketIonFont(.caption1, maxPointSize: 15)
-                            .foregroundStyle(AntigravityTheme.inkMuted)
-                    }
-                    .padding(.horizontal, PocketIonSpacing.s16)
-                    .padding(.top, PocketIonSpacing.s10)
-                    .padding(.bottom, PocketIonSpacing.s4)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityIdentifier("diff-file-lines-loading")
-                    DiffSkeletonRows(rowCount: 4, seed: 2)
-                }
+                DiffLinesLoadingRows(lang: lang)
             }
             .padding(.horizontal, PocketIonSpacing.s12)
         case .linesMissing(_, let showRetry):
@@ -1181,20 +1168,7 @@ public struct TurnDiffReviewViewController: View {
 
         if liveDiff.lines.isEmpty && isLoadingLiveDiffs {
             diffCodeWellRow {
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack(spacing: PocketIonSpacing.s6) {
-                        PocketIonRingSpinner(isLoading: true, size: 12, respectsShowDelay: false)
-                        Text(lang.t("Fetching line changes…", "正在获取逐行变更…"))
-                            .pocketIonFont(.caption1, maxPointSize: 15)
-                            .foregroundStyle(AntigravityTheme.inkMuted)
-                    }
-                    .padding(.horizontal, PocketIonSpacing.s16)
-                    .padding(.top, PocketIonSpacing.s10)
-                    .padding(.bottom, PocketIonSpacing.s4)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityIdentifier("diff-file-lines-loading")
-                    DiffSkeletonRows(rowCount: 4, seed: 2)
-                }
+                DiffLinesLoadingRows(lang: lang)
             }
         } else if liveDiff.lines.isEmpty {
             diffCodeWellRow {

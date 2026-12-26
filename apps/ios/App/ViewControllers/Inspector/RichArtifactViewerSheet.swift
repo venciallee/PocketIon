@@ -549,7 +549,7 @@ public struct RichArtifactViewerSheet: View {
 
     private var headerTitle: String {
         let raw = artifact?.title.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return raw.isEmpty ? lang.t("Artifact Viewer", "产物查看器") : raw
+        return raw.isEmpty ? lang.t("Artifact viewer", "产物查看器") : raw
     }
 
     private var headerSubtitle: String {
@@ -855,7 +855,7 @@ public struct RichArtifactViewerSheet: View {
                     systemImage: "exclamationmark.triangle.fill",
                     slot: .coral,
                     title: PocketIonWords.couldnt(lang.t("open the notebook", "打开 Notebook"), lang),
-                    message: lang.t("The notebook JSON could not be decoded.", "无法解析 Jupyter Notebook JSON。")
+                    message: lang.t("The file isn’t a complete notebook. Open it on your computer.", "这个文件不是完整的 Notebook。请在电脑上打开。")
                 )
                 .padding(.horizontal, PocketIonSpacing.s16)
             }
@@ -1155,7 +1155,7 @@ public struct RichArtifactViewerSheet: View {
 
                     #if canImport(UIKit)
                     PocketIonCapsuleButton(
-                        didCopy ? lang.t("Copied Path", "已复制路径") : lang.t("Copy Artifact Path", "复制产物路径"),
+                        didCopy ? lang.t("Copied path", "已复制路径") : lang.t("Copy artifact path", "复制产物路径"),
                         systemImage: didCopy ? "checkmark" : "doc.on.doc",
                         role: .prominent,
                         size: .regular,

@@ -256,7 +256,7 @@ public struct CustomizationsSettingsView: View {
                 activeHostLabel,
                 lang
             ),
-            confirmTitle: lang.t("Enable Plugin", "启用插件"),
+            confirmTitle: lang.t("Enable plugin", "启用插件"),
             confirmRole: .prominent,
             cancelTitle: PocketIonWords.cancel(lang),
             onConfirm: {

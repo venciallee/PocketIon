@@ -1,7 +1,7 @@
 import SwiftUI
 import AntigravityData
 
-/// The parts New and Edit Automation share (UE `v2-ios-automation-new` / `v2-ios-automation-edit`):
+/// The parts New and Edit automation share (UE `v2-ios-automation-new` / `v2-ios-automation-edit`):
 /// Instructions first, then Schedule, then Options, with one note at the end.
 
 /// The one field that is needed. The section title names it, so the field itself carries no label.
@@ -60,7 +60,7 @@ struct AutomationScheduleSection: View {
     private static let minutesPerHour = 60
 
     var body: some View {
-        PocketIonPageSection(lang.t("Schedule", "时间安排")) {
+        PocketIonPageSection(PocketIonWords.schedule(lang)) {
             PocketIonGroupedCard {
                 VStack(alignment: .leading, spacing: PocketIonSpacing.s12) {
                     HStack(spacing: PocketIonSpacing.s8) {
@@ -246,7 +246,7 @@ struct AutomationNameRow: View {
     }
 }
 
-/// Shows what went wrong when an automation could not be saved, with Sign In when that is what it needs.
+/// Shows what went wrong when an automation could not be saved, with a button to sign in when that is what it needs.
 struct AutomationSaveErrorBanner: View {
     let message: String
     let lang: AppLanguage
@@ -265,7 +265,7 @@ struct AutomationSaveErrorBanner: View {
             Spacer(minLength: PocketIonSpacing.s4)
             if let onSignIn {
                 PocketIonCapsuleButton(
-                    lang.t("Sign In", "重新登录"),
+                    lang.t("Sign in", "重新登录"),
                     role: .prominent,
                     size: .compact,
                     action: onSignIn

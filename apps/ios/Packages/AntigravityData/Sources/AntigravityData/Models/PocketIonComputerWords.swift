@@ -22,7 +22,12 @@ public enum PocketIonComputerWords: Sendable {
     /// Alone, as a title or in a list: the name, Cloud, or "This computer".
     public static func label(_ raw: String?, _ language: AppLanguage) -> String {
         guard let name = name(raw) else { return PocketIonWords.thisComputer(language) }
-        return cloudNames.contains(name.lowercased()) ? PocketIonWords.cloud(language) : name
+        return isCloud(raw) ? PocketIonWords.cloud(language) : name
+    }
+
+    /// Whether a name stands for the cloud, where no computer can be asked and the Google sign-in decides.
+    static func isCloud(_ raw: String?) -> Bool {
+        name(raw).map { cloudNames.contains($0.lowercased()) } ?? false
     }
 
     /// Puts the computer into a sentence that says `{name}`. Without a name it says `PocketIonWords.theComputer`, with
@@ -96,11 +101,11 @@ public enum PocketIonPluginWords: Sendable {
     }
 
     public static func noInternet(_ language: AppLanguage) -> String {
-        language.t("No internet connection. Reconnect to see your plugins.", "网络未连接，联网后即可查看插件。")
+        PocketIonWords.noInternet(language) + language.t(". Reconnect to see your plugins.", "，联网后即可查看插件。")
     }
 
     public static func signInExpired(_ language: AppLanguage) -> String {
-        language.t("Your Google sign-in expired. Sign in again to see your plugins.", "Google 登录已过期，请重新登录后查看插件。")
+        PocketIonWords.googleSignInExpired(language)
     }
 
     public static func computerOffline(_ language: AppLanguage) -> String {

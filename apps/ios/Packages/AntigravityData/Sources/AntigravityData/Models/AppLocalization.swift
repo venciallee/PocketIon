@@ -123,10 +123,21 @@ public extension AgentPermissionPreset {
         }
     }
 
+    /// Why Cloud has one row less, with the names the rows have.
+    static func whereAutoRuns(_ language: AppLanguage) -> String {
+        let auto = AgentPermissionPreset.auto.localizedTitle(for: language)
+        let review = AgentPermissionPreset.requestReview.localizedTitle(for: language)
+        let turbo = AgentPermissionPreset.turbo.localizedTitle(for: language)
+        return language.t(
+            "\(auto) runs only on your own computer. Cloud offers \(review) or \(turbo).",
+            "“\(auto)”仅在你自己的电脑上运行。云端提供“\(review)”或“\(turbo)”。"
+        )
+    }
+
     func localizedSummaryDescription(for language: AppLanguage) -> String {
         switch self {
         case .requestReview, .defaultPolicy:
-            return language.t("Runs in sandbox; asks before sensitive operations.", "沙盒内自动运行，敏感操作前征求确认。")
+            return language.t("Runs in sandbox; asks before sensitive operations.", "沙箱内自动运行，敏感操作前征求确认。")
         case .auto:
             return language.t("Automatically decide if commands run.", "自动判断是否直接执行命令。")
         case .turbo:
@@ -149,7 +160,7 @@ public extension AgentPermissionPreset {
         case .auto:
             return language.t(
                 "Sandboxed by default; safe outside-sandbox commands auto-evaluated.",
-                "默认沙盒运行；沙盒外安全命令自动评估放行。"
+                "默认沙箱运行；沙箱外安全命令自动评估放行。"
             )
         case .turbo:
             return language.t(
@@ -289,7 +300,7 @@ public enum AppLocalizationFormatter: Sendable {
         case "connected":
             return "已连接"
         case "connecting...", "connecting…":
-            return "连接中…"
+            return "\(PocketIonWords.connecting(language))…"
         case "reconnecting...", "reconnecting…":
             return "正在重连…"
         case "offline":
@@ -304,7 +315,7 @@ public enum AppLocalizationFormatter: Sendable {
                 return "已连接 · " + trimmed.dropFirst("Connected · ".count)
             }
             if trimmed.hasPrefix("Connecting · ") {
-                return "连接中 · " + trimmed.dropFirst("Connecting · ".count)
+                return "\(PocketIonWords.connecting(language)) · " + trimmed.dropFirst("Connecting · ".count)
             }
             if trimmed.hasSuffix(" · Offline") {
                 return trimmed.dropLast(" · Offline".count) + " · 离线"

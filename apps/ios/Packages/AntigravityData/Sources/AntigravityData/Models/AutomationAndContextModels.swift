@@ -309,21 +309,25 @@ public struct AutomationSetupIssue: Sendable, Equatable {
     /// The project the computer did not set, `nil` when the project is fine.
     public var missingProject: String?
     public var isNotEnabled: Bool
-    /// What the computer answered. An expired sign-in is reported by the list, which is read right after a create.
+    /// What the computer answered, in English and in Chinese, with `{name}` for the computer. An expired sign-in is
+    /// reported by the list, which is read right after a create.
     public var detail: String
+    public var detailZh: String
 
     public init(
         automationId: String,
         title: String,
         missingProject: String? = nil,
         isNotEnabled: Bool = false,
-        detail: String = ""
+        detail: String = "",
+        detailZh: String = ""
     ) {
         self.automationId = automationId
         self.title = title
         self.missingProject = missingProject
         self.isNotEnabled = isNotEnabled
         self.detail = detail
+        self.detailZh = detailZh.isEmpty ? detail : detailZh
     }
 
     /// What is still missing according to `items`, `nil` when nothing is. A list without the automation says nothing.
@@ -344,29 +348,35 @@ public struct AutomationSetupIssue: Sendable, Equatable {
 
     private var nilIfSettled: AutomationSetupIssue? { missingProject != nil || isNotEnabled ? self : nil }
 
-    /// What is missing and how to get it, then the computer's own words. Parity with `automationSetupMessage` on Android.
-    public func message(in language: AppLanguage) -> String {
+    /// What is missing and how to get it, then why. `computer` is the name of the one it runs on.
+    /// Parity with `automationSetupMessage` on Android.
+    public func message(in language: AppLanguage, computer: String?) -> String {
         let project = missingProject.map {
             $0.caseInsensitiveCompare("All projects") == .orderedSame ? language.t("all projects", "所有项目") : $0
         }
         let summary: String
-        if let project, isNotEnabled {
+        if project != nil, isNotEnabled {
             summary = language.t(
-                "“\(title)” was created, but your computer couldn’t link it to \(project) or turn it on. Edit it to pick the project again, then tap Resume.",
-                "“\(title)”已创建，但你的电脑没能把它关联到“\(project)”，也没能启用它。请编辑它、重新选择项目，再点“恢复”。"
+                "“{title}” was created, but {name} couldn’t link it to {project} or turn it on. Edit it to pick the project again, then tap Resume.",
+                "“{title}”已创建，但 {name} 无法把它关联到“{project}”，也无法启用它。请编辑它、重新选择项目，再点“恢复”。"
             )
-        } else if let project {
+        } else if project != nil {
             summary = language.t(
-                "“\(title)” was created, but your computer couldn’t link it to \(project). Edit it to pick the project again.",
-                "“\(title)”已创建，但你的电脑没能把它关联到“\(project)”。请编辑它，重新选择项目。"
+                "“{title}” was created, but {name} couldn’t link it to {project}. Edit it to pick the project again.",
+                "“{title}”已创建，但 {name} 无法把它关联到“{project}”。请编辑它，重新选择项目。"
             )
         } else {
             summary = language.t(
-                "“\(title)” was created, but your computer couldn’t turn it on, so it won’t run yet. Tap Resume to retry.",
-                "“\(title)”已创建，但你的电脑没能启用它，所以它还不会运行。点“恢复”重试。"
+                "“{title}” was created, but {name} couldn’t turn it on, so it won’t run yet. Tap Resume to retry.",
+                "“{title}”已创建，但 {name} 无法启用它，所以它还不会运行。点“恢复”重试。"
             )
         }
-        return detail.isEmpty ? summary : "\(summary)\n\(detail)"
+        // The computer first: a title may say "{name}" too.
+        let said = PocketIonComputerWords.fill(summary, computer, language)
+            .replacingOccurrences(of: "{project}", with: project ?? "")
+            .replacingOccurrences(of: "{title}", with: title)
+        let why = PocketIonComputerWords.fill(language.isChinese ? detailZh : detail, computer, language)
+        return why.isEmpty ? said : "\(said)\n\(why)"
     }
 }
 

@@ -28,6 +28,8 @@ public enum WordStateScene: String, CaseIterable, Sendable {
     case versionGuide = "version-guide"
     case permissionsComputer = "permissions-computer"
     case permissionsConversation = "permissions-conversation"
+    case permissionsCloud = "permissions-cloud"
+    case automationCard = "automation-card"
     case sideQuestion = "side-question"
     case projectOffline = "project-offline"
     case projectComputer = "project-computer"
@@ -119,6 +121,16 @@ extension AntigravitySessionStore {
                     summaryText: "Waiting for host to record this run…"
                 )
             ]
+        case .permissionsCloud:
+            remotePermissionPreset = .turbo
+        case .automationCard:
+            guard !automations.isEmpty else { return }
+            automations[0].isRunningNow = false
+            automations[0].lastError = PocketIonComputerFailureWords.sentence(
+                AntigravityRPCError.unauthorized(""),
+                computer: computer,
+                language: appearancePreferences.language
+            )
         case .planEmpty:
             showArtifacts([])
         case .planWithoutText:

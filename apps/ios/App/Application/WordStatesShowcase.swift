@@ -66,6 +66,10 @@ struct WordStatesShowcase: View {
             PermissionsSheetView(store: store, isRemoteOverride: false, isGlobalSettings: true)
         case .permissionsConversation:
             PermissionsSheetView(store: store, isRemoteOverride: false, conversationCascadeId: store.activeCascadeId)
+        case .permissionsCloud:
+            PermissionsSheetView(store: store, isRemoteOverride: true, isGlobalSettings: true)
+        case .automationCard:
+            automationCard
         case .sideQuestion:
             SideQuestionSheetView(store: store)
         case .projectOffline, .projectComputer:
@@ -77,6 +81,7 @@ struct WordStatesShowcase: View {
 
     private let failures = [
         DiffLoadFailure(kind: .auth, detail: ""),
+        DiffLoadFailure(kind: .auth, detail: "", listFailure: SheetListFailure(kind: .signIn, isHostRefusal: false)),
         DiffLoadFailure(kind: .unsupported, detail: ""),
         DiffLoadFailure(kind: .other, detail: "")
     ]
@@ -85,10 +90,11 @@ struct WordStatesShowcase: View {
         ScrollView {
             VStack(spacing: PocketIonSpacing.s12) {
                 DiffSyncStrip(computerName: computer, lang: lang)
-                ForEach(failures, id: \.kind) { failure in
+                ForEach(Array(failures.enumerated()), id: \.offset) { _, failure in
                     DiffRefreshFailedBanner(failure: failure, computerName: computer, lang: lang, onRetry: {})
                 }
                 DiffLoadingCard(lang: lang)
+                DiffLinesLoadingRows(lang: lang)
             }
             .padding(PocketIonSpacing.s12)
         }
@@ -97,11 +103,12 @@ struct WordStatesShowcase: View {
     private var noChanges: some View {
         ScrollView {
             VStack(spacing: PocketIonSpacing.s8) {
-                ForEach(failures, id: \.kind) { failure in
+                ForEach(Array(failures.enumerated()), id: \.offset) { _, failure in
                     DiffLoadFailureView(
                         failure: DiffLoadFailure(
                             kind: failure.kind,
-                            detail: failure.kind == .auth ? "" : PocketIonComputerWords.didntAnswer(computer, lang)
+                            detail: failure.kind == .auth ? "" : PocketIonComputerWords.didntAnswer(computer, lang),
+                            listFailure: failure.listFailure
                         ),
                         computerName: computer,
                         lang: lang,
@@ -113,12 +120,24 @@ struct WordStatesShowcase: View {
         }
     }
 
+    // MARK: - Automations
+
+    @ViewBuilder
+    private var automationCard: some View {
+        if let item = store.automations.first {
+            ScrollView {
+                InChatAutomationCardView(item: item, store: store, lang: lang)
+                    .padding(PocketIonSpacing.s12)
+            }
+        }
+    }
+
     // MARK: - Versions
 
     private var assessments: [DesktopCompatibilityAssessment] {
         let actions: [DesktopCompatibilityAction] = [
             .recommendDesktopUpgrade(serverVersion: "2.36.0", missingCapabilities: []),
-            .recommendDesktopUpgrade(serverVersion: nil, missingCapabilities: [.gitVcs]),
+            .recommendDesktopUpgrade(serverVersion: nil, missingCapabilities: [.gitVcs, .workspaceFileSearch]),
             .requireDesktopUpgrade(serverVersion: "2.31.0", minRequiredVersion: "2.34.0"),
             .recommendMobileUpgrade(serverVersion: "2.50.0", latestAppVersion: "0.2.0", triggerError: "unknown field in response"),
             .verifyBothSides(serverVersion: nil, errorSummary: PocketIonComputerWords.didntAnswer(computer, lang))

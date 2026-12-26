@@ -40,6 +40,9 @@ enum KmpModelConverters {
         }
         let nsErr = error as NSError
         if let kotlinThrowable = nsErr.userInfo["KotlinException"] as? KotlinThrowable {
+            if let missing = kotlinThrowable as? AntigravityShared.ProjectNotFoundException {
+                return AntigravityData.ProjectNotOnComputerError(project: missing.project)
+            }
             let tag = KmpBridgeHelpers.shared.errorKindTag(throwable: kotlinThrowable)
             if tag == "cancelled" {
                 return CancellationError()
@@ -1129,7 +1132,8 @@ enum KmpModelConverters {
                     title: issue.title,
                     missingProject: issue.missingProject,
                     isNotEnabled: issue.isNotEnabled,
-                    detail: issue.detail
+                    detail: issue.detail,
+                    detailZh: issue.detailZh
                 )
             }
         )

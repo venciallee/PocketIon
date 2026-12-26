@@ -29,7 +29,7 @@ public struct AutomationDetailView: View {
     }
 
     private var resolvedItem: AutomationItem? {
-        // Never fall back to a different automation: "Run Now" and "Delete" act on what is shown here.
+        // Never fall back to a different automation: "Run now" and "Delete" act on what is shown here.
         if let automationId {
             return store.automations.first(where: { $0.id == automationId })
         }
@@ -167,7 +167,7 @@ public struct AutomationDetailView: View {
                             Button {
                                 store.triggerAutomationNow(item.id)
                             } label: {
-                                Label(lang.t("Run Now", "立即运行"), systemImage: "play")
+                                Label(PocketIonWords.runNow(lang), systemImage: "play")
                             }
                             .accessibilityIdentifier("toolbar-run-automation")
                         }
@@ -239,10 +239,10 @@ public struct AutomationDetailView: View {
                     PocketIonStateCard(
                         systemImage: "clock.badge.exclamationmark",
                         slot: .neutral,
-                        title: lang.t("Automation not found", "未找到该自动化任务"),
+                        title: lang.t("Automation not found", "未找到该自动化"),
                         message: lang.t(
                             "This automation may have been deleted on another device.",
-                            "该自动化任务可能已在其他设备上删除。"
+                            "该自动化可能已在其他设备上删除。"
                         )
                     )
                     .padding(.horizontal, PocketIonSpacing.s16)
@@ -388,7 +388,7 @@ public struct AutomationDetailView: View {
             PocketIonCapsuleButton(
                 item.isRunningNow
                     ? (isStarting ? lang.t("Starting…", "正在启动…") : lang.t("Running…", "运行中…"))
-                    : lang.t("Run Now", "立即运行"),
+                    : PocketIonWords.runNow(lang),
                 systemImage: "play",
                 role: .prominent,
                 size: .regular,
@@ -456,7 +456,7 @@ public struct AutomationDetailView: View {
                     title: displayScheduleTitle(for: item),
                     subtitle: item.section == .alwaysOn
                         ? lang.t("Trigger", "触发方式")
-                        : lang.t("Schedule", "定时计划"),
+                        : PocketIonWords.schedule(lang),
                     showsChevron: true
                 )
             }
@@ -536,7 +536,7 @@ public struct AutomationDetailView: View {
                     PocketIonListRow(
                         leading: .bareSymbol(systemName: "clock", color: AntigravityTheme.inkMuted),
                         title: lang.t("No runs yet", "暂无运行记录"),
-                        subtitle: lang.t("Tap Run Now or wait for the next trigger.", "点击“立即运行”或等待下次触发")
+                        subtitle: lang.t("Tap Run now or wait for the next trigger.", "点击“立即运行”或等待下次触发")
                     )
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("automation-recent-runs-empty")
@@ -583,6 +583,7 @@ public struct AutomationDetailView: View {
             leading: leading,
             title: status,
             subtitle: summaryText,
+            subtitleLineLimit: 3,
             showsChevron: run.status != .failed || hasLinkedConversation
         ) {
             if run.status == .failed && !hasLinkedConversation {
@@ -638,7 +639,7 @@ public struct AutomationDetailView: View {
     }
 }
 
-/// State `UE06C_AUTOMATION_EDIT`: Edit Automation floating Liquid Glass sheet (UE v2 Board `120` / `v2-ios-automation-edit.png`).
+/// State `UE06C_AUTOMATION_EDIT`: Edit automation floating Liquid Glass sheet (UE v2 Board `120` / `v2-ios-automation-edit.png`).
 /// Consumes `PocketIonTitledSheet`, `PocketIonSheetNestedCard`, and Stage 1 tokens (zero hardcoded hexes/radii/springs).
 public struct AutomationEditSheetView: View {
     @Bindable public var store: AntigravitySessionStore
@@ -760,7 +761,7 @@ public struct AutomationEditSheetView: View {
 
     public var body: some View {
         PocketIonTitledSheet(
-            title: lang.t("Edit Automation", "编辑自动化"),
+            title: PocketIonWords.editAutomation(lang),
             isPresentedAsNativeSheet: true,
             contentHorizontalPadding: PocketIonSpacing.s16,
             contentSpacing: PocketIonSpacing.sectionGap,
@@ -878,12 +879,13 @@ public struct AutomationEditSheetView: View {
 
     /// An automation started by events has no time to pick.
     private var eventSection: some View {
-        PocketIonPageSection(lang.t("Schedule", "时间安排")) {
+        PocketIonPageSection(PocketIonWords.schedule(lang)) {
             PocketIonGroupedCard {
                 PocketIonListRow(
                     leading: .badge(systemName: "bolt.fill", slot: .emerald),
-                    title: lang.t("Always on", "常驻运行"),
-                    subtitle: lang.t("Runs on matching events on your computer", "电脑上发生匹配事件时运行")
+                    title: PocketIonWords.alwaysOn(lang),
+                    subtitle: lang.t("Runs on matching events on your computer", "电脑上发生匹配事件时运行"),
+                    subtitleLineLimit: 3
                 )
             }
         }
@@ -966,7 +968,7 @@ public struct AutomationEditSheetView: View {
     private func saveChanges() async {
         guard canSave else { return }
         guard let existing = original else {
-            saveError = lang.t("This automation is no longer on the computer.", "电脑上已没有这个自动化任务。")
+            saveError = lang.t("This automation is no longer on the computer.", "电脑上已没有这个自动化。")
             return
         }
         isSaving = true

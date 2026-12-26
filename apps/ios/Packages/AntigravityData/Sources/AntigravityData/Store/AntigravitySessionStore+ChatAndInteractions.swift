@@ -1155,7 +1155,11 @@ extension AntigravitySessionStore {
                                 await self.handleLiveCapabilityWriteError(
                                     error,
                                     capability: .conversationAnnotations,
-                                    fallbackActionLabel: "Syncing conversation permission preset"
+                                    couldnt: self.appearancePreferences.language.t(
+                                        "update this conversation’s permissions",
+                                        "更新当前对话的权限"
+                                    ),
+                                    computer: self.conversationComputerName(of: targetCascadeId)
                                 )
                             }
                         }
@@ -4860,13 +4864,15 @@ extension AntigravitySessionStore {
                     await self?.refreshHostCapabilitiesFromClient()
                 } catch {
                     if let self {
+                        let computer = self.conversationComputerName(of: cid)
                         await self.handleLiveCapabilityWriteError(
                             error,
                             capability: .sideQuestion,
-                            couldnt: self.appearancePreferences.language.t("ask the side question", "发送旁路提问")
+                            couldnt: self.appearancePreferences.language.t("ask the side question", "发送旁路提问"),
+                            computer: computer
                         )
                         let honestText = self.compatibilityNoticeText
-                            ?? self.failureSentence(error, capability: .sideQuestion)
+                            ?? self.failureSentence(error, capability: .sideQuestion, computer: computer)
                         reply = SideQuestionMessage(isUser: false, text: "⚠️ \(honestText)")
                     } else {
                         reply = SideQuestionMessage(isUser: false, text: "⚠️ Side question failed: \(error.localizedDescription)")

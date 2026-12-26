@@ -51,12 +51,12 @@ public struct ImplementationPlanReviewViewController: View {
 
     private var headerTitle: String {
         if store.isVerificationMode {
-            return lang.t("Implementation Plan", "实施计划")
+            return lang.t("Implementation plan", "实施计划")
         }
         if let plan = livePlanArtifact, !plan.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return plan.title
         }
-        return lang.t("Implementation Plan", "实施计划")
+        return lang.t("Implementation plan", "实施计划")
     }
 
     private var headerSubtitle: String {

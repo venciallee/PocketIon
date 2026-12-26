@@ -46,7 +46,7 @@ public enum HostRemovalFailure: Sendable, Equatable {
     public var reason: (en: String, zh: String) {
         switch self {
         case .hostOnline:
-            return ("Turn off Remote Control on it first", "请先在该电脑上关闭远程控制")
+            return ("Turn off Remote Control on it first", "请先在该电脑上关闭 Remote Control")
         case .hostInUse:
             return ("It’s in use. Sign out & disconnect instead", "正在使用中，请改用“退出登录并断开连接”")
         case .signInExpired:
