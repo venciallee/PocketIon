@@ -101,6 +101,23 @@ public enum PocketIonSpec {
         public static let inset: CGFloat = 7
     }
 
+    public enum Chip {
+        /// Before the glyph of what you add to a message. The chip is as high as Button.chip
+        public static let before: CGFloat = 10
+        /// Between glyph, name and ✕, and after the ✕
+        public static let between: CGFloat = 6
+        /// Its glyph, the only thing with a colour
+        public static let glyph: CGFloat = 16
+        /// Its ✕. The touch is 44, 48 on Android
+        public static let remove: CGFloat = 13
+        /// The room the ✕ stands in the middle of
+        public static let removeRoom: CGFloat = 20
+        /// The glyph in a sent message, in the line of the text. It grows with it
+        public static let inMessage: CGFloat = 15
+        /// From that glyph to the name
+        public static let inMessageGap: CGFloat = 3
+    }
+
     public enum SignIn {
         /// The mark on the cover, its ring across
         public static let mark: CGFloat = 56
@@ -187,6 +204,8 @@ public enum PocketIonSpec {
         public static let largeText: Int = 150
         /// Grey rows while a list comes
         public static let skeletonRows: Int = 5
+        /// A long name on a chip is shortened in the middle and keeps at least this many characters
+        public static let chipName: Int = 12
     }
 
     /// 0xRRGGBB
@@ -586,6 +605,8 @@ public enum PocketIonWords {
     public static func googleSignInExpired(_ language: AppLanguage) -> String { language.t("Your Google sign-in has expired. Sign in again, then retry.", "Google 登录已过期。请重新登录，然后重试。") }
     /// Only read aloud, for a row that can’t be picked. Its second line says why. Not: Disabled
     public static func notAvailable(_ language: AppLanguage) -> String { language.t("Not available", "不可用") }
+    /// Puts a message back into the box. Not: Modify, Re-edit
+    public static func edit(_ language: AppLanguage) -> String { language.t("Edit", "编辑") }
     /// Only read aloud, for the button that empties a search field. Not: Reset
     public static func clearSearch(_ language: AppLanguage) -> String { language.t("Clear search", "清除搜索内容") }
     public static func needYou(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) needs you" : "\(count) need you", "\(count) 项等你处理") }
@@ -611,6 +632,20 @@ public enum PocketIonWords {
     public static func loading(_ what: String, _ language: AppLanguage) -> String { language.t("Loading \(what)", "正在加载\(what)") }
     /// A search without results. Not: No results
     public static func noMatches(_ what: String, _ language: AppLanguage) -> String { language.t("No matches for “\(what)”", "没有找到“\(what)”") }
+    /// The computer doesn’t know a skill any more, under the message that asked for it. what: its name. Not: Unknown skill, Skill not found
+    public static func couldntFind(_ what: String, _ language: AppLanguage) -> String { language.t("Couldn’t find \(what)", "没有找到 \(what)") }
+    /// The ✕ of a chip, only read aloud. what: /automation. Not: Remove workflow, Tap to remove
+    public static func removeWhat(_ what: String, _ language: AppLanguage) -> String { language.t("Remove \(what)", "移除 \(what)") }
+    /// A chip, only read aloud. what: /automation. Not: Workflow
+    public static func command(_ what: String, _ language: AppLanguage) -> String { language.t("\(what), command", "\(what)，命令") }
+    /// A chip, only read aloud. what: its name. Not: Workflow
+    public static func skill(_ what: String, _ language: AppLanguage) -> String { language.t("\(what), skill", "\(what)，技能") }
+    /// A chip, only read aloud. what: its name. Not: Extension
+    public static func plugin(_ what: String, _ language: AppLanguage) -> String { language.t("\(what), plugin", "\(what)，插件") }
+    /// A chip, only read aloud. what: its name. Not: Document
+    public static func file(_ what: String, _ language: AppLanguage) -> String { language.t("\(what), file", "\(what)，文件") }
+    /// A chip, only read aloud. what: its name. Not: Directory
+    public static func folder(_ what: String, _ language: AppLanguage) -> String { language.t("\(what), folder", "\(what)，文件夹") }
     /// Under grey bars or a ring, after 2 s. what: the computer’s name. Not: Loading, Please wait
     public static func connectingTo(_ what: String, _ language: AppLanguage) -> String { language.t("Connecting to \(what)", "正在连接 \(what)") }
     /// 7, 99+
