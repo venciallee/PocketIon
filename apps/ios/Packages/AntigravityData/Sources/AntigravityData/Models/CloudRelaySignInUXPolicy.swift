@@ -147,28 +147,6 @@ public enum CloudRelaySignInUXPolicy {
         }
     }
 
-    /// Controls visibility of the bottom spinning status bar.
-    ///
-    /// Suppresses the bottom progress spinner whenever navigation has stopped with an active
-    /// load error banner so the sheet never displays a contradictory "still loading" spinner
-    /// beneath an offline/failure warning.
-    public static func shouldShowStatusProgressBar(
-        isLoading: Bool,
-        loadErrorText: String?,
-        statusHintText: String?
-    ) -> Bool {
-        guard let hint = statusHintText?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !hint.isEmpty else {
-            return false
-        }
-        if !isLoading,
-           let err = loadErrorText?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !err.isEmpty {
-            return false
-        }
-        return true
-    }
-
     /// Computes the localized transient status hint for `evaluateSessionReadiness`, returning `nil`
     /// whenever Google session cookies are not yet present (e.g. while the user is actively typing
     /// credentials / 2FA on `accounts.google.com` or when a load error is active) so the bottom

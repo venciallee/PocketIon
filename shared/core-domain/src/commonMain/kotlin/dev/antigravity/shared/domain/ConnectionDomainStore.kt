@@ -134,6 +134,11 @@ public data class ConnectionState(
     public val deletingHostIds: Set<String> = emptySet(),
     public val verifyingTargetHostId: String? = null,
     public val targetVerificationState: HostTargetVerificationState? = null,
+    /**
+     * Where an attempt goes, until the computer has told its name. So long [activeHost] can be the computer of an
+     * attempt before. Only for the name that is shown ([connectingComputerName]), and only while [isConnecting].
+     */
+    public val connectingHost: RemoteHostInstance? = null,
 ) {
     /** The Google sign-in has run out: over the relay no computer can be asked before the next one. */
     public val needsGoogleSignIn: Boolean
@@ -356,6 +361,15 @@ public data class ConnectionState(
         return "$scopeKey|$targetSummary"
     }
 
+    /** Computers that are only at different points of a sync aren't a problem. One that is late or refuses the app is. */
+    private fun stateOfAll(states: List<HostBusinessSyncState>): HostBusinessSyncState = when {
+        states.isEmpty() -> HostBusinessSyncState.UNAVAILABLE
+        states.distinct().size == 1 -> states.first()
+        states.any { it == HostBusinessSyncState.STALE || it == HostBusinessSyncState.DEGRADED || it == HostBusinessSyncState.UNAVAILABLE } ->
+            HostBusinessSyncState.DEGRADED
+        else -> HostBusinessSyncState.SYNCING
+    }
+
     /** Presentation only. An empty health tracker does not prove disconnection. */
     public fun displaySyncState(
         scope: AgentsHostFilterScope,
@@ -384,12 +398,7 @@ public data class ConnectionState(
                 knownHosts.ifEmpty { listOfNotNull(activeHost) }.filter { it.isOnline || isReconnecting(it.instanceId) }
                     .map { AgentsHostFilterScope.LocalHost(it.instanceId, it.hostname) }
             }
-            val states = locals.map { displaySyncState(it, health) }
-            return when {
-                states.isEmpty() -> HostBusinessSyncState.UNAVAILABLE
-                states.distinct().size == 1 -> states.first()
-                else -> HostBusinessSyncState.DEGRADED
-            }
+            return stateOfAll(locals.map { displaySyncState(it, health) })
         }
         if (scope !is AgentsHostFilterScope.LocalHost) return HostBusinessSyncState.UNAVAILABLE
         val key = resolveReachableRelayInstance(scope.id, scope.name)?.uuid ?: scope.id
@@ -1079,6 +1088,7 @@ public class ConnectionDomainStore(
                 lifecyclePhase = ConnectionLifecyclePhase.Connecting,
                 activeHost = nextActive,
                 knownHosts = updatedHosts,
+                connectingHost = placeholderHost,
             )
         }
     }
@@ -1145,6 +1155,7 @@ public class ConnectionDomainStore(
                     statusText = "Handshaking with ${hostPart.ifEmpty { trimmed }}...",
                     lifecyclePhase = ConnectionLifecyclePhase.Connecting,
                     connectGeneration = generation,
+                    connectingHost = hostInstance,
                 )
             }
         } else {
@@ -1391,6 +1402,7 @@ public class ConnectionDomainStore(
                     statusText = "Connecting · $cleanInitialHostName...",
                     lifecyclePhase = ConnectionLifecyclePhase.Connecting,
                     connectGeneration = generation,
+                    connectingHost = hostInstance,
                 )
             }
         } else {
@@ -1494,6 +1506,7 @@ public class ConnectionDomainStore(
                             requiresCloudSignIn = false,
                             errorText = null,
                             activeHost = resolvedHost,
+                            connectingHost = null,
                             knownHosts = mergeHostList(
                                 existing = prev.knownHosts.filterNot { it.instanceId == "unpaired" },
                                 incoming = listOf(resolvedHost) + resolvedPeers,

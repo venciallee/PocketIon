@@ -27,6 +27,7 @@ private struct AutomationSignInSheet: View {
         CloudRelaySignInSheet(
             targetRelayURLString: targetURL.isEmpty ? SAPISIDHashGenerator.defaultOrigin : targetURL,
             clearExistingSession: true,
+            hostDisplayName: store.signInComputerName(relayURL: targetURL),
             onAuthenticated: { cookieHeader, finalURL, detectedAuthUser, detectedRelayApiKey in
                 let effectiveURL = RemoteHostInstance.resolveEffectiveRelayTarget(
                     scannedInput: targetURL,

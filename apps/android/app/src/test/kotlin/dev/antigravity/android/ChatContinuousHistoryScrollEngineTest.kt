@@ -1920,13 +1920,13 @@ class ChatContinuousHistoryScrollEngineTest {
         advanceUntilIdle()
         source.value = streamTick2
         advanceUntilIdle()
-        // Zero mid-scroll emissions!
-        assertEquals(emptyList<Long>(), emitted)
+        // Only what was stored when the listening began: zero mid-scroll emissions!
+        assertEquals(listOf(1L), emitted)
 
         // Settling scroll flushes the latest coalesced revision (3L) immediately!
         gate.setScrolling(false)
         advanceUntilIdle()
-        assertEquals(listOf(3L), emitted)
+        assertEquals(listOf(1L, 3L), emitted)
         collector.cancel()
     }
 

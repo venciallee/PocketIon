@@ -193,11 +193,11 @@ import dev.antigravity.shared.domain.HistoryPaginationTopState
 import dev.antigravity.shared.domain.OutboxRetryStatus
 import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AgentsHostFilterScope
-import dev.antigravity.shared.protocol.HostBusinessSyncState
 import dev.antigravity.android.ui.ApprovalCheckButton
 import dev.antigravity.android.ui.connectionLostText
 import dev.antigravity.android.ui.hostStatusSlot
 import dev.antigravity.android.ui.hostStatusText
+import dev.antigravity.android.ui.rememberShownHostStatus
 import dev.antigravity.android.ui.time.LocalPageNow
 import dev.antigravity.shared.model.CascadeTimelineRow
 import dev.antigravity.shared.model.localizedTitle
@@ -205,6 +205,8 @@ import dev.antigravity.shared.model.CascadeDisplayItem
 import dev.antigravity.android.core.ui.motion.antigravityInteractiveScrollDismissIme
 import dev.antigravity.shared.domain.ChatHistoryPagingConstants
 import dev.antigravity.shared.domain.ChatViewportHistory
+import dev.antigravity.shared.domain.HostShown
+import dev.antigravity.shared.domain.HostStatusShown
 import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.ComposerAttachmentChip
@@ -2286,16 +2288,13 @@ fun CascadeChatScreen(
 
                 // Draft Project & Target Device Selector Bar (step aside while @ or / list is open)
                 if (activePendingDraft != null && !isChatAutocompleteVisible) {
-                    val health by coordinator.hostSyncHealthFlow.collectAsStateWithLifecycle()
+                    val shownHostStatus = rememberShownHostStatus(coordinator)
                     DraftTargetSelectorBar(
                         draft = activePendingDraft,
                         selectableProjects = draftSelectableProjects,
                         pairedLocalHosts = pairedLocalHosts,
                         activeHostDisplayName = cleanHostLabel,
-                        isTargetHostOnline = !isPendingDraftSendBlocked,
-                        hostStatus = { id, name ->
-                            connectionState.displaySyncState(AgentsHostFilterScope.LocalHost(id, name), health, coordinator.isVerificationMode)
-                        },
+                        hostStatus = { id, name -> shownHostStatus(AgentsHostFilterScope.LocalHost(id, name)) },
                         fallbackId = connectionState.activeHost?.instanceId.orEmpty(),
                         onSelectProject = { slug -> coordinator.updatePendingDraftProject(slug) },
                         onSelectHost = { host -> coordinator.updatePendingDraftHost(host.instanceId, host.hostname) },
@@ -7055,8 +7054,7 @@ private fun DraftTargetSelectorBar(
     selectableProjects: List<ProjectWorkspace>,
     pairedLocalHosts: List<RemoteHostInstance>,
     activeHostDisplayName: String,
-    isTargetHostOnline: Boolean,
-    hostStatus: (String, String) -> HostBusinessSyncState,
+    hostStatus: (String, String) -> HostStatusShown,
     fallbackId: String,
     onSelectProject: (String) -> Unit,
     onSelectHost: (RemoteHostInstance) -> Unit,
@@ -7148,7 +7146,9 @@ private fun DraftTargetSelectorBar(
         Spacer(modifier = Modifier.weight(1f))
 
         val canSwitchHosts = pairedLocalHosts.size > 1
-        val dotColor = hostStatus(draft.originInstanceUuid ?: fallbackId, activeHostDisplayName).hostStatusSlot().fillColor(colors)
+        val shownHost = hostStatus(draft.originInstanceUuid ?: fallbackId, activeHostDisplayName)
+        val isTargetHostOnline = shownHost.state != HostShown.OFFLINE
+        val dotColor = shownHost.hostStatusSlot().fillColor(colors)
         Box {
             Surface(
                 onClick = {
@@ -7210,7 +7210,7 @@ private fun DraftTargetSelectorBar(
                         val isSelected = draft.originInstanceUuid == host.instanceId ||
                             (draft.originInstanceUuid.isNullOrBlank() && host.hostname == activeHostDisplayName)
                         val status = hostStatus(host.instanceId, host.hostname)
-                        val hostOnline = status != HostBusinessSyncState.UNAVAILABLE
+                        val hostOnline = status.state != HostShown.OFFLINE
                         DropdownMenuItem(
                             text = {
                                 Column {
