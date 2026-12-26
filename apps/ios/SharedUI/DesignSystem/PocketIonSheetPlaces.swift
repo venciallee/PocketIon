@@ -24,7 +24,7 @@ public struct PocketIonSheetWayOut {
 public struct PocketIonSheetHeader {
     enum Place {
         case title(String, subtitle: String?, wayOut: PocketIonSheetWayOut)
-        case search(String, text: Binding<String>)
+        case search(String, text: Binding<String>, wayOut: PocketIonSheetWayOut)
     }
 
     let place: Place
@@ -37,18 +37,24 @@ public struct PocketIonSheetHeader {
         .init(place: .title(title, subtitle: subtitle, wayOut: wayOut))
     }
 
-    public static func search(_ placeholder: String, text: Binding<String>) -> PocketIonSheetHeader {
-        .init(place: .search(placeholder, text: text))
+    /// On a page deeper inside, Back stands at the left of the field.
+    public static func search(
+        _ placeholder: String,
+        text: Binding<String>,
+        wayOut: PocketIonSheetWayOut = .close
+    ) -> PocketIonSheetHeader {
+        .init(place: .search(placeholder, text: text, wayOut: wayOut))
     }
 
     var query: String {
-        if case .search(_, let text) = place { return text.wrappedValue }
+        if case .search(_, let text, _) = place { return text.wrappedValue }
         return ""
     }
 
     var wayOut: PocketIonSheetWayOut {
-        if case .title(_, _, let wayOut) = place { return wayOut }
-        return .close
+        switch place {
+        case .title(_, _, let wayOut), .search(_, _, let wayOut): wayOut
+        }
     }
 }
 

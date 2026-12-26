@@ -2,7 +2,7 @@ import AntigravityData
 import SwiftUI
 
 // The inner layer of a sheet: the header, what scrolls and what stays at the bottom, and the one place that sets how
-// high the sheet is. `PocketIonModalSheet` and `PocketIonTitledSheet` draw through it.
+// high the sheet is. `PocketIonModalSheet` draws through it.
 
 struct PocketIonSheetMeasures: Equatable {
     /// The header with the margin above it.
@@ -235,6 +235,28 @@ struct PocketIonSheetPresentation: ViewModifier {
                 if !isList || height.selection != .large { height.selection = resting }
             }
             .interactiveDismissDisabled(height.isDirty)
+    }
+}
+
+extension View {
+    /// The height of a `.short` sheet for one that keeps a header of its own: as high as its content, and it scrolls when
+    /// that is higher than the screen. Every other sheet uses `PocketIonModalSheet`.
+    func pocketIonShortSheetHeight() -> some View {
+        modifier(PocketIonShortSheetHeight())
+    }
+}
+
+private struct PocketIonShortSheetHeight: ViewModifier {
+    @State private var height = PocketIonSheetHeight(kind: .short)
+
+    func body(content: Content) -> some View {
+        ScrollView {
+            content.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height.fit(to: .content($0)) }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        // The content's own margin clears the home indicator, and it is part of the measured height.
+        .ignoresSafeArea(.container, edges: .bottom)
+        .modifier(PocketIonSheetPresentation(height: height))
     }
 }
 

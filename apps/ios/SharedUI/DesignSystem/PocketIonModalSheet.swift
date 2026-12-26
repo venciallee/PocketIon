@@ -200,14 +200,15 @@ public struct PocketIonModalSheet<Content: View, Pinned: View>: View {
                     identifiers: identifiers,
                     leave: { leave(by: wayOut) }
                 )
-            case .search(let placeholder, let text):
+            case .search(let placeholder, let text, let wayOut):
                 PocketIonSheetSearchHeader(
                     placeholder: placeholder,
                     text: text,
+                    wayOut: wayOut,
                     isFull: height.isFull,
                     identifiers: identifiers,
                     onFocus: { height.openFully() },
-                    close: { leave() }
+                    leave: { leave(by: wayOut) }
                 )
             }
         }

@@ -154,21 +154,6 @@ public struct AntigravityLiquidGlassSheetSurfaceModifier: ViewModifier {
     }
 }
 
-/// Grouped section container designed to sit atop a Liquid Glass sheet (Board 002 / Board 091):
-/// crisp translucent/solid nested fill with hairline border and zero offscreen shadow overhead.
-public struct AntigravityGlassSheetCardModifier: ViewModifier {
-    public var cornerRadius: CGFloat
-
-    public init(cornerRadius: CGFloat = 20) {
-        self.cornerRadius = cornerRadius
-    }
-
-    public func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        content.pocketIonGlassNestedSurface(.sheetNestedGroup, in: shape)
-    }
-}
-
 /// Reusable circular Liquid Glass icon action button (`sidebar.left`, `ellipsis`, `xmark`, `checkmark`, `arrow.clockwise`)
 /// matching Board 002 & iOS 26 HIG floating chrome (`44×44pt` minimum touch target).
 public struct AntigravityGlassIconButton: View {
@@ -675,12 +660,6 @@ public extension View {
     /// Harmonizes native Liquid Glass sheet surfaces for both Dark and Light modes.
     func antigravityLiquidGlassSheetSurface(isNativeSheet: Bool = true) -> some View {
         modifier(AntigravityLiquidGlassSheetSurfaceModifier(isPresentedAsNativeSheet: isNativeSheet))
-    }
-
-    /// Grouped section surface harmonized for Liquid Glass sheets. Goes away with its last callers, the two boxes in
-    /// `AddContextSheetView` (UE PR 22): a box in a sheet is a `PocketIonSheetSection`.
-    func antigravityGlassSheetCard(cornerRadius: CGFloat = 20) -> some View {
-        modifier(AntigravityGlassSheetCardModifier(cornerRadius: cornerRadius))
     }
 
     /// Applies floating Liquid Glass styling for anchored popovers and autocomplete menus.
