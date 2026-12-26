@@ -68,7 +68,7 @@ iPhone `NavigationStack with PocketIonPageBar` · Android `Scaffold with PocketI
 Where you are, and the way back. Left: back, or the sidebar on Home. Title. Right: at most two, the last one is ••• if there is more.
 
 - The title is in the bar, one line, 28 bold on iPhone, 22 on Android
-- Without room the title gets smaller, down to 80%, then it is cut. With very large text it goes under the bar and has up to 3 lines
+- Without room the title gets smaller, down to 80%, then it is cut. With very large text it goes under the bar and has up to 3 lines, a conversation’s name up to 2: the messages need the room
 - The first thing on the page starts 16 under its buttons
 - It is the same bar on Home and in a conversation: the computer’s capsule or the two lines take the title’s place. Two lines don’t get smaller. The capsule stays in the bar
 - An automation’s name can be long: it stands below the bar, 16 from the edge
@@ -222,6 +222,8 @@ iPhone `AntigravityBrandMark, on its tile AntigravityBrandVectorBadge` · Androi
 | Its title gets smaller, down to this many % of its size, before it is cut | 80 | 80 | `Bar.titleLeast` |
 | From a text size of this many % on, its title goes under it. On iPhone these are the accessibility sizes | 165 | 150 | `Bar.titleUnder` |
 | Under the bar its title has at most this many lines | 3 | 3 | `Bar.titleLines` |
+| Under the bar a conversation’s name has at most this many lines | 2 | 2 | `Bar.nameLines` |
+| Under the bar the second line has at most this many lines. On iPhone its size is limited instead | 1 | 2 | `Bar.subtitleLines` |
 
 | Icon | iPhone | Android | Name |
 |---|---|---|---|

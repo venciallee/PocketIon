@@ -78,6 +78,10 @@ public object UeSpec {
         public const val TITLE_UNDER: Int = 150
         /** Under the bar its title has at most this many lines */
         public const val TITLE_LINES: Int = 3
+        /** Under the bar a conversation’s name has at most this many lines */
+        public const val NAME_LINES: Int = 2
+        /** Under the bar the second line has at most this many lines. On iPhone its size is limited instead */
+        public const val SUBTITLE_LINES: Int = 2
     }
 
     public object Icon {

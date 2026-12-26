@@ -79,6 +79,10 @@ public enum PocketIonSpec {
         public static let titleUnder: CGFloat = 165
         /// Under the bar its title has at most this many lines
         public static let titleLines: CGFloat = 3
+        /// Under the bar a conversation’s name has at most this many lines
+        public static let nameLines: CGFloat = 2
+        /// Under the bar the second line has at most this many lines. On iPhone its size is limited instead
+        public static let subtitleLines: CGFloat = 1
     }
 
     public enum Icon {
