@@ -17,20 +17,53 @@ extension AntigravityActivityAttributes.Phase {
 }
 
 extension AntigravityActivityAttributes.Phase {
-    /// What the widgets show of a conversation. Opening it or marking it as read puts the dot out, also after a
-    /// failure, as in the lists (`SidebarTaskStatusHelper`).
+    /// What the widgets and the Watch show of a conversation.
     ///
     /// Mirrors `CascadeSummary.conversationState` in `ConversationState.kt`.
     public init(of summary: CascadeSummary) {
-        if summary.status == .waiting || summary.status == .blocked {
-            self = .waitingApproval
-        } else if summary.isEffectivelyRunning {
-            self = .running
-        } else if summary.isUnread {
-            self = summary.status == .error ? .failed : .unread
-        } else {
-            self = .completed
+        let state = PocketIonConversationState.of(
+            status: summary.status,
+            hasPendingInteraction: summary.hasPendingInteraction,
+            isUnread: summary.isUnread,
+            isBackgroundWorking: summary.isBackgroundWorking,
+            hasRunningSubagents: summary.hasRunningSubagents,
+            isConnected: true
+        )
+        switch state {
+        case .needsYou: self = .waitingApproval
+        case .running: self = .running
+        case .failed: self = .failed
+        case .unread: self = .unread
+        case .read, .notConnected: self = .completed
         }
+    }
+}
+
+extension CascadeSummary {
+    var hasPendingInteraction: Bool {
+        !(pendingInteractionTitle ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+}
+
+extension PocketIonConversationState {
+    /// The one rule for the lists (`SidebarTaskStatusHelper`), the mark, the widgets and the Watch.
+    static func of(
+        status: CortexStepStatus,
+        hasPendingInteraction: Bool,
+        isUnread: Bool,
+        isBackgroundWorking: Bool,
+        hasRunningSubagents: Bool,
+        isConnected: Bool
+    ) -> PocketIonConversationState {
+        of(
+            // An agent that ended can still have a helper that asks or works.
+            needsYou: hasPendingInteraction || status == .waiting || status == .blocked,
+            running: status == .inProgress || status == .pending || isBackgroundWorking || hasRunningSubagents,
+            // Opening it or marking it as read puts the dot out, as it does for every other end.
+            failed: status == .error && isUnread,
+            unread: isUnread,
+            connected: isConnected
+        )
     }
 }
 

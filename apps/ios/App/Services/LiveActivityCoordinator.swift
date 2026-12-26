@@ -1351,8 +1351,11 @@ public final class LiveActivityCoordinator {
             return Array(result.prefix(6))
         }()
 
-        let runningCount = nonArchived.filter { $0.isEffectivelyRunning && store.isHostOnline(for: $0) }.count
-        let waitingCount = nonArchived.filter { ($0.status == .waiting || $0.status == .blocked) && store.isHostOnline(for: $0) }.count
+        let livePhases = nonArchived
+            .filter { store.isHostOnline(for: $0) }
+            .map { AntigravityActivityAttributes.Phase(of: $0) }
+        let runningCount = livePhases.filter { $0 == .running }.count
+        let waitingCount = livePhases.filter { $0 == .waitingApproval }.count
 
         let snapshot = PocketIonWidgetSnapshot(
             generatedAt: now,
