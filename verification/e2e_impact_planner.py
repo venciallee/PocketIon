@@ -139,6 +139,13 @@ ALL_XCUITESTS: list[str] = [
     "testEarlierMessagesSayWhatTheyDoAndWhatCanBeDoneIsAButton",
     "testPullOnHomeSaysOnlyThatItFailed",
     "testArtifactsCanBePulledAndSayInTheLastRowThatItFailed",
+    # PocketIonButtonUITests.swift, an extension of the same class
+    "testButtonGalleryInLightAndDarkAndWithLargeText",
+    "testButtonKeepsItsSizeWhileItWorks",
+    "testButtonGetsSmallerUnderAFingerAndARowDoesNot",
+    "testButtonSaysThatItWorks",
+    "testTheButtonThatWasTappedSaysThatItWorksAndTheOtherIsOff",
+    "testTapOnAWorkingButtonDoesNothingAndDoesNotReachItsRow",
 ]
 
 # Opt-in PR smoke subset (`--ui-smoke`, set by the `ui-smoke` PR label):
@@ -196,6 +203,23 @@ GLOBAL_FULL_ESCALATION_PATTERNS: list[tuple[str, str]] = [
 ]
 
 
+_DESIGN_SYSTEM_XCUITESTS: list[str] = [
+    "testAppearanceModeSwitchingLightAndDarkInSettingsAndChat",
+    "testTopHostSwitcherMenuHorizontalStability",
+    "testCapsuleKeepsItsHeightAndIsAsWideForSyncingAsForDelayed",
+]
+
+# Where the shared buttons and their press are drawn. They add the tests of the gallery.
+_BUTTON_FILES: list[str] = [
+    "AntigravityAdaptiveComponents",
+    "AntigravityLiquidGlassChrome",
+    "PocketIonCardPrimitives",
+    "PocketIonDialogPrimitives",
+    "PocketIonSheetPrimitives",
+    "PocketIonSheetSection",
+    "PocketIonWorkingButton",
+]
+
 # Central app files: many tests could notice a change, so the core tests run, plus what the area adds.
 APP_CORE_PATTERNS: list[tuple[str, str, list[str]]] = [
     ("apps/ios/App/Application/*", "App root changed", ["testWelcomeSheetDismissAndPairingTransitionKeepsHomeInteractive"]),
@@ -204,11 +228,19 @@ APP_CORE_PATTERNS: list[tuple[str, str, list[str]]] = [
         "testHomeMenuTapsSurviveLiveUpdates",
         "testSingleTapBlankAreaDismissesKeyboardOnHomeAndChat",
     ]),
-    ("apps/ios/SharedUI/DesignSystem/*", "Shared Design System affects every screen", [
-        "testAppearanceModeSwitchingLightAndDarkInSettingsAndChat",
-        "testTopHostSwitcherMenuHorizontalStability",
-        "testCapsuleKeepsItsHeightAndIsAsWideForSyncingAsForDelayed",
-    ]),
+    *(
+        (f"apps/ios/SharedUI/DesignSystem/{name}.swift", "Shared buttons are on every screen", [
+            *_DESIGN_SYSTEM_XCUITESTS,
+            "testButtonGalleryInLightAndDarkAndWithLargeText",
+            "testButtonKeepsItsSizeWhileItWorks",
+            "testButtonGetsSmallerUnderAFingerAndARowDoesNot",
+            "testButtonSaysThatItWorks",
+            "testTheButtonThatWasTappedSaysThatItWorksAndTheOtherIsOff",
+            "testTapOnAWorkingButtonDoesNothingAndDoesNotReachItsRow",
+        ])
+        for name in _BUTTON_FILES
+    ),
+    ("apps/ios/SharedUI/DesignSystem/*", "Shared Design System affects every screen", _DESIGN_SYSTEM_XCUITESTS),
     ("apps/ios/SharedUI/Brand/*", "Shared Brand primitives affect the app, its extensions and the Watch", [
         "testWelcomeDrawsTheMarkInItsColours",
         "testSidebarDrawsTheMarkInItsColours",
@@ -1202,6 +1234,7 @@ UITEST_SUITE_FILES = (
     "tests/ios-ui/AntigravityBrandUITests.swift",
     "tests/ios-ui/PocketIonSheetUITests.swift",
     "tests/ios-ui/AntigravityTopOfListUITests.swift",
+    "tests/ios-ui/PocketIonButtonUITests.swift",
 )
 _SWIFT_MEMBER = re.compile(
     r"^    (?:@\w+(?:\([^)]*\))?\s+)*(?:(?:private|fileprivate|internal|public|static|final|override|lazy)\s+)*"
@@ -1925,6 +1958,7 @@ def run_self_tests() -> None:
     store = "apps/ios/Packages/AntigravityData/Sources/AntigravityData/Store/"
     for path, extra in (
         ("apps/ios/SharedUI/DesignSystem/AntigravityTheme.swift", "testAppearanceModeSwitchingLightAndDarkInSettingsAndChat"),
+        ("apps/ios/SharedUI/DesignSystem/PocketIonWorkingButton.swift", "testButtonKeepsItsSizeWhileItWorks"),
         ("apps/ios/App/Navigation/AntigravityShellController.swift", "testHomeMenuTapsSurviveLiveUpdates"),
         ("apps/ios/SharedUI/Brand/AntigravityBrandMark.swift", "testSidebarDrawsTheMarkInItsColours"),
         (store + "AntigravitySessionStore.swift", None),
