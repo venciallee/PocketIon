@@ -476,6 +476,8 @@ struct RemoteFolderPickerPage: View {
             } catch {
                 startPath = "/"
             }
+            // A path was typed in the meantime.
+            guard currentPath.isEmpty else { return }
         }
         await loadDirectory(path: startPath)
     }
@@ -491,10 +493,13 @@ struct RemoteFolderPickerPage: View {
 
         do {
             let loaded = try await store.readRemoteDirectory(path: normalized, targetHostId: targetHostId)
+            // Another folder was opened before this one answered.
+            guard currentPath == normalized else { return }
             entries = loaded
             isReadDirUnsupported = false
             isLoading = false
         } catch {
+            guard currentPath == normalized else { return }
             entries = []
             isLoading = false
             if isUnsupportedCapabilityError(error) {

@@ -2025,6 +2025,7 @@ extension AntigravitySessionStore {
             activeTurnDiffs = []
             turnDiffLoadFailure = nil
             artifactsLoadFailure = nil
+            modelCatalogFailure = nil
             planChanges = []
             planComments = []
             composerAttachments = []
@@ -3569,6 +3570,7 @@ extension AntigravitySessionStore {
         if !repoBranchFailureByKey.isEmpty {
             repoBranchFailureByKey.removeAll()
         }
+        setModelCatalogFailure(nil)
         if lastFailedSendByCascadeId[activeCascadeId] == nil {
             stepLoadErrorText = nil
         }
@@ -4277,7 +4279,10 @@ extension AntigravitySessionStore {
     /// Queries the connected `language_server` / `agy` daemon for live models, disabled/tier-locked models,
     /// dual-pool usage quota, custom agents, and Cloud GitHub repos (KMP-first when attached).
     public func refreshModelCatalog(forceRefresh: Bool = false) async {
-        guard kmpEngine != nil || rpcClient != nil else { return }
+        guard kmpEngine != nil || rpcClient != nil else {
+            if !isVerificationMode { setModelCatalogFailure(failureWithoutClient) }
+            return
+        }
         if !forceRefresh && shouldShedAuxiliaryMetadata(forTarget: activeLocalOriginInstanceUuid) {
             return
         }
@@ -4330,6 +4335,12 @@ extension AntigravitySessionStore {
                     await projectionStore.saveModelCatalog(result)
                 }
             }
+            // Who left before the answer didn't get one, and that is no failure.
+            if resolvedResult?.isFromLiveServer == true || !Task.isCancelled {
+                setModelCatalogFailure(resolvedResult.map(\.failure) ?? failureWithoutClient)
+            }
+        } else {
+            setModelCatalogFailure(failureWithoutClient)
         }
 
         if let client = rpcClient {
@@ -4338,6 +4349,10 @@ extension AntigravitySessionStore {
                 availableGitHubRepos = cloudRepos
             }
         }
+    }
+
+    private func setModelCatalogFailure(_ failure: SheetListFailure?) {
+        if modelCatalogFailure != failure { modelCatalogFailure = failure }
     }
 
     public func applyModelCatalogResult(_ result: AntigravityRPCClient.LiveModelCatalogResult) {
@@ -4618,6 +4633,7 @@ extension AntigravitySessionStore {
             if !repoBranchFailureByKey.isEmpty {
                 repoBranchFailureByKey.removeAll()
             }
+            setModelCatalogFailure(nil)
         }
         let isUnverifiedResponsiveTimeout = !hostOnline && handshake.targetVerificationSource == "unverified"
         if hostOnline {
@@ -5012,6 +5028,7 @@ extension AntigravitySessionStore {
         activeTurnDiffs = []
         turnDiffLoadFailure = nil
         artifactsLoadFailure = nil
+        modelCatalogFailure = nil
         let shouldPreserveActiveComposer = isEditingPendingDraft || (wasAlreadyPaired && isViewingActiveChat)
         if !shouldPreserveActiveComposer {
             pendingDraftConversation = nil

@@ -25,6 +25,7 @@ final class CircuitBreakerAndIosBudgetWiringTests: XCTestCase {
         var onFetchUserDisplayName: (@MainActor () -> Void)? = nil
         var repoBranchesErrorToThrow: Error? = nil
         var repoBranchFailureToReport: SheetListFailure? = nil
+        var repoBranchesToReturn: RepoBranchesSnapshot? = nil
 
         func connectDirectLan(endpointURLString: String, csrfToken: String, certSHA256: String?, hostName: String, isRestoringSavedSession: Bool) async throws -> BackendHandshakeResult {
             throw AntigravityRPCError.invalidEndpoint
@@ -89,12 +90,12 @@ final class CircuitBreakerAndIosBudgetWiringTests: XCTestCase {
         }
 
         func fetchRepoBranches(repoUri: String, instanceUuidOverride: String?, forceRefresh: Bool) async throws -> RepoBranchesSnapshot? {
-            let err: Error? = lock.withLock {
+            let (err, stored) = lock.withLock {
                 repoBranchesCalls += 1
-                return repoBranchesErrorToThrow
+                return (repoBranchesErrorToThrow, repoBranchesToReturn)
             }
             if let err { throw err }
-            return nil // EMPTY_DATA
+            return stored // nil: EMPTY_DATA
         }
 
         func repoBranchFailure(repoUri: String, instanceUuid: String?) -> SheetListFailure? {
@@ -325,6 +326,31 @@ final class CircuitBreakerAndIosBudgetWiringTests: XCTestCase {
         XCTAssertEqual(budgetB.ordinaryReadConcurrency, 3)
         XCTAssertTrue(store.shouldShedAuxiliaryMetadata(forTarget: "demo-mac-a"))
         XCTAssertFalse(store.shouldShedAuxiliaryMetadata(forTarget: "demo-mac-b"))
+    }
+
+    /// After a load that failed the engine answers with the rows it has. The sheet shows them and still says why they
+    /// aren't new.
+    @MainActor
+    func testRowsTheEngineHadAnywayDoNotHideThatTheLoadFailed() async {
+        let engine = MockKmpTelemetryAndFallbackEngine()
+        let store = makeTestStore(kmpEngine: engine)
+        store.isLiveBackendConnected = true
+        let repo = "file:///Users/dev/workspace/demo-repo"
+        engine.repoBranchesToReturn = RepoBranchesSnapshot(
+            repoUri: repo, branches: [RepoBranchInfo(name: "main", isCurrentBranch: true), RepoBranchInfo(name: "feat/a")]
+        )
+        let key = RepoBranchesSnapshot.cacheKey(repoUri: repo, instanceUuid: "demo-mac-a")
+        for kind in [SheetListFailure.Kind.noAnswer, .signIn] {
+            engine.repoBranchFailureToReport = SheetListFailure(kind: kind)
+            let rows = await store.refreshRepoBranches(
+                repoUri: repo, instanceUuidOverride: "demo-mac-a", forceRefresh: true
+            )
+            XCTAssertEqual(rows?.branches.count, 2)
+            XCTAssertEqual(store.repoBranchFailureByKey[key]?.kind, kind)
+        }
+        engine.repoBranchFailureToReport = nil
+        await store.refreshRepoBranches(repoUri: repo, instanceUuidOverride: "demo-mac-a", forceRefresh: true)
+        XCTAssertNil(store.repoBranchFailureByKey[key])
     }
 
     @MainActor

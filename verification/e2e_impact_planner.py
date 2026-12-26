@@ -141,11 +141,14 @@ ALL_XCUITESTS: list[str] = [
     "testEveryBranchIsThereOnceAlsoAfterFastSwipes",
     "testNewWorktreeMakesABranchOfAnotherWorktreeAvailable",
     "testBranchesThatDidNotLoadSayWhyAndNewWorktreeStartsOnMain",
+    "testNewWorktreeCanBeTurnedOffAgainAfterRetry",
     "testBranchSearchNarrowsWhatIsStoredWhileTheComputerIsOffline",
+    "testAPullOnBranchThatBringsNothingSaysWhyAtTheTop",
     "testSearchThatFindsNothingSaysWhereItLooksAndOffersToClear",
     "testProjectIsChosenWithOneTap",
     "testNewProjectAndItsFolderOpenInsideTheProjectSheet",
     "testModelIsChosenWithOneTapAndGoesOnInsideItsSheet",
+    "testARefreshOfTheModelsThatFailsSaysWhy",
     # AntigravityTopOfListUITests.swift, an extension of the same class
     "testEarlierMessagesTakeTheSameRoomInEveryState",
     "testEarlierMessagesSayWhatTheyDoAndWhatCanBeDoneIsAButton",
@@ -836,7 +839,9 @@ def classify_file(path: str) -> dict[str, Any]:
             "testEveryBranchIsThereOnceAlsoAfterFastSwipes",
             "testNewWorktreeMakesABranchOfAnotherWorktreeAvailable",
             "testBranchesThatDidNotLoadSayWhyAndNewWorktreeStartsOnMain",
+            "testNewWorktreeCanBeTurnedOffAgainAfterRetry",
             "testBranchSearchNarrowsWhatIsStoredWhileTheComputerIsOffline",
+            "testAPullOnBranchThatBringsNothingSaysWhyAtTheTop",
             "testSearchThatFindsNothingSaysWhereItLooksAndOffersToClear",
             "testProjectIsChosenWithOneTap",
             "testNewProjectAndItsFolderOpenInsideTheProjectSheet",
@@ -969,6 +974,7 @@ def classify_file(path: str) -> dict[str, Any]:
         res["xcuitests"] = [
             "testComposeFABStartCascadeAndStreamedReply",
             "testModelIsChosenWithOneTapAndGoesOnInsideItsSheet",
+            "testARefreshOfTheModelsThatFailsSaysWhy",
         ]
         res["simulator_screens"] = ["UE09_MODEL_AND_MODE"]
         res["esdd_stages"] = [1, 3, 4]

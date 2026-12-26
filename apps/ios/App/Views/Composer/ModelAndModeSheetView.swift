@@ -1,12 +1,14 @@
-import SwiftUI
+import Accessibility
 import AntigravityData
+import SwiftUI
 
 /// State `UE09_MODEL_AND_MODE`: which model answers and how long it thinks (`v2-ios-sheet-model`). A tap applies at
 /// once and leaves the sheet open, so that a level can follow. The usage and why a model is locked open inside.
 public struct ModelAndModeSheetView: View {
     private enum Page: Hashable {
         case usage
-        case locked(modelId: String)
+        /// The model itself: a refresh may take it out of the list while this page is open.
+        case locked(LockedModel)
     }
 
     @Bindable public var store: AntigravitySessionStore
@@ -34,7 +36,9 @@ public struct ModelAndModeSheetView: View {
         let selected = store.effectiveModelConfig(for: conversationCascadeId)
         self._showMoreModels = State(initialValue: extras.contains { $0.containsModelId(selected.modelId) })
         self._path = State(
-            initialValue: initialShowUsagePage ? [.usage] : initialLockedModelId.map { [.locked(modelId: $0)] } ?? []
+            initialValue: initialShowUsagePage
+                ? [.usage]
+                : catalog.filter { $0.modelId == initialLockedModelId }.map { Page.locked(LockedModel(model: $0)) }
         )
     }
 
@@ -59,12 +63,10 @@ public struct ModelAndModeSheetView: View {
             switch page {
             case .usage:
                 ModelUsagePage(store: store, isLivePairedMode: isLivePairedMode)
-            case .locked(let modelId):
-                if let model = catalog.first(where: { $0.modelId == modelId }) {
-                    LockedModelPage(model: model, language: lang) {
-                        path.removeAll()
-                        Task { await store.refreshModelCatalog(forceRefresh: true) }
-                    }
+            case .locked(let locked):
+                LockedModelPage(model: locked.model, language: lang) {
+                    path.removeAll()
+                    Task { await ModelListNote.refresh(store) }
                 }
             }
         }
@@ -72,7 +74,7 @@ public struct ModelAndModeSheetView: View {
             guard isLivePairedMode else { return }
             if !store.isVerificationMode {
                 // The sheet comes up first: a list that changes on the way makes it stutter.
-                do { try await Task.sleep(for: .milliseconds(450)) } catch { return }
+                do { try await Task.sleep(for: .seconds(PocketIonSpec.Wait.settle)) } catch { return }
             }
             await store.refreshModelCatalog()
             revealExtraModelsIfSelected()
@@ -92,14 +94,12 @@ public struct ModelAndModeSheetView: View {
             .list,
             header: .title(lang.t("Model", "模型")),
             action: isLivePairedMode ? refresh : nil,
-            lastRow: .note(
-                lang.t("Applies from your next message, in this conversation.", "从这个对话的下一条消息开始生效。")
-            ),
+            lastRow: .note(PocketIonWords.modelFromNextMessage(lang)),
             identifiers: .init(close: "btn-close-model", action: "btn-refresh-models"),
             onClose: close
         ) {
             if isLivePairedMode {
-                ModelSyncStatusBanner(store: store)
+                ModelListNote(store: store)
             }
             if !orchestrators.isEmpty {
                 ModelOrchestratorBox(
@@ -119,7 +119,7 @@ public struct ModelAndModeSheetView: View {
                 onSelectEffort: select
             )
             if !locked.isEmpty {
-                LockedModelsSection(models: locked, language: lang) { path.append(.locked(modelId: $0.modelId)) }
+                LockedModelsSection(models: locked, language: lang) { path.append(.locked(LockedModel(model: $0))) }
             }
             ModelQuotaSection(
                 store: store,
@@ -136,7 +136,7 @@ public struct ModelAndModeSheetView: View {
             isLoading: store.isRefreshingModels
         ) {
             Task {
-                await store.refreshModelCatalog(forceRefresh: true)
+                await ModelListNote.refresh(store)
                 revealExtraModelsIfSelected()
             }
         }
@@ -193,32 +193,22 @@ public struct ModelAndModeSheetView: View {
 
 // MARK: - Where the list comes from
 
-/// A view of its own, so that only this changes while the list is on its way.
-private struct ModelSyncStatusBanner: View {
+/// Whose list it is, or why it isn't newer. Nothing when it is the account's own and nothing went wrong. A view of its
+/// own, so that only this changes while the list is on its way.
+struct ModelListNote: View {
     @Environment(\.appLanguage) private var lang
     let store: AntigravitySessionStore
 
     var body: some View {
-        if !store.hasLiveModelCatalog {
-            let isSyncing = store.isRefreshingModels || store.isConnectingToBackend
+        if let text = Self.text(store, lang) {
             PocketIonSheetSection {
                 HStack(spacing: PocketIonSpec.Distance.iconGap) {
-                    if isSyncing {
-                        PocketIonRingSpinner(isLoading: true, size: PocketIonMetrics.Progress.inlineRingSize)
-                    } else {
-                        Image(systemName: "arrow.triangle.2.circlepath")
-                            .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
-                            .accessibilityHidden(true)
-                    }
-                    Text(
-                        isSyncing
-                            ? lang.t("Syncing your account's model list…", "正在同步当前账号的模型列表…")
-                            : lang.t(
-                                "Showing the default list · Connect a computer and tap Refresh to see your models",
-                                "当前为默认列表 · 连接电脑后点击刷新以同步账号模型"
-                            )
-                    )
-                    .pocketIonFont(.footnote)
+                    Image(systemName: "info.circle")
+                        .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
+                        .accessibilityHidden(true)
+                    Text(text)
+                        .pocketIonFont(.footnote)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .foregroundStyle(AntigravityTheme.inkSecondary)
                 .pocketIonSheetRow(lines: 1, hasIcon: false)
@@ -226,5 +216,33 @@ private struct ModelSyncStatusBanner: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("model-sync-status-banner")
         }
+    }
+
+    /// Refresh was tapped. What went wrong is read aloud as well: the line can be far from the button.
+    static func refresh(_ store: AntigravitySessionStore) async {
+        await store.refreshModelCatalog(forceRefresh: true)
+        guard store.modelCatalogFailure != nil, let text = text(store, store.appearancePreferences.language) else { return }
+        AccessibilityNotification.Announcement(text).post()
+    }
+
+    private static func text(_ store: AntigravitySessionStore, _ lang: AppLanguage) -> String? {
+        if !store.hasLiveModelCatalog, store.isRefreshingModels || store.isConnectingToBackend {
+            return lang.t("Syncing your account's model list…", "正在同步当前账号的模型列表…")
+        }
+        if let failure = store.modelCatalogFailure {
+            let isCloud = store.selectedHostScope == .antigravityCloud || store.isCloudOnlyConnected
+            let computer = isCloud
+                ? PocketIonWords.cloud(lang)
+                : store.resolvedHostName(
+                    forInstanceUuid: store.activeHost.instanceId, fallback: store.activeHost.hostname
+                )
+            let why = failure.why(
+                computer: computer,
+                isOffline: store.displaySyncState(for: store.selectedHostScope) == .unavailable,
+                language: lang
+            )
+            return "\(PocketIonWords.couldnt(lang.t("refresh models", "刷新模型"), lang)) · \(why)"
+        }
+        return store.hasLiveModelCatalog ? nil : PocketIonWords.defaultModels(lang)
     }
 }

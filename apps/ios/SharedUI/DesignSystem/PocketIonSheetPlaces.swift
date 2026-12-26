@@ -114,6 +114,19 @@ public enum PocketIonSheetLastRow {
     case loading
     case note(String)
     case failed(String, retry: () -> Void)
+
+    var isLoading: Bool {
+        if case .loading = self { return true }
+        return false
+    }
+
+    /// What it says.
+    var text: String? {
+        switch self {
+        case .loading: nil
+        case .note(let text), .failed(let text, _): text
+        }
+    }
 }
 
 /// The names the UI tests look for. A sheet that had its own before keeps them here.

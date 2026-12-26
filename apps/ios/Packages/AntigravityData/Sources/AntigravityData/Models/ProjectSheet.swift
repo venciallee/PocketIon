@@ -44,6 +44,13 @@ public struct ProjectSheet: Sendable, Equatable {
         )
     }
 
+    /// The projects of a sheet that is open. What syncs in goes to the end of its section, so that the rows above it stay
+    /// under the finger, and none leaves. Android's sheet grows upwards and keeps its rows fixed instead.
+    public static func adding(_ projects: [ProjectWorkspace], to shown: [ProjectWorkspace]) -> [ProjectWorkspace] {
+        let known = Set(shown.map(\.id))
+        return shown + projects.filter { !known.contains($0.id) }
+    }
+
     private static func pathsOfTwins(in projects: [ProjectWorkspace]) -> [String: String] {
         let twins = Dictionary(grouping: projects, by: nameKey).values.filter { $0.count > 1 }
         return twins.reduce(into: [:]) { paths, same in

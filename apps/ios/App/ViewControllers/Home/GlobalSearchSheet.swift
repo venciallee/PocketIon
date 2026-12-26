@@ -28,7 +28,7 @@ struct GlobalSearchSheet: View {
 
         PocketIonModalSheet(
             .list,
-            header: .search(lang.t("Search conversations & projects", "搜索对话与项目"), text: $query),
+            header: .search(PocketIonWords.searchEverything(lang), text: $query),
             state: state(of: results),
             identifiers: .init(
                 close: "btn-close-global-search",
@@ -66,7 +66,7 @@ struct GlobalSearchSheet: View {
         }
         return .empty(
             title: PocketIonWords.noMatches(results.query, lang),
-            message: lang.t("Search looks at titles and project names.", "只搜索标题和项目名。"),
+            message: PocketIonWords.searchLooksAt(lang),
             action: PocketIonSheetAction(PocketIonWords.clearSearch(lang)) { query = "" }
         )
     }
@@ -79,7 +79,6 @@ struct GlobalSearchSheet: View {
             PocketIonSheetSection(lang.t("Projects", "项目")) {
                 ForEach(results.projects) { project in
                     Button {
-                        AntigravityHaptics.selection()
                         onSelectProject(project.id)
                     } label: {
                         PocketIonListRow(title: project.name, subtitle: project.pathDisplay)
@@ -100,7 +99,6 @@ struct GlobalSearchSheet: View {
             ) {
                 ForEach(results.conversations) { summary in
                     Button {
-                        AntigravityHaptics.selection()
                         onSelectConversation(summary.cascadeId)
                     } label: {
                         row(summary, project: results.projectNames[summary.cascadeId])
@@ -154,7 +152,7 @@ struct GlobalSearchSheet: View {
             return
         }
         searchTask = Task {
-            try? await Task.sleep(for: .milliseconds(120))
+            try? await Task.sleep(for: .seconds(PocketIonSpec.Wait.typingHere))
             guard !Task.isCancelled else { return }
             let results = await Task.detached(priority: .userInitiated) { pool.results(for: query) }.value
             guard !Task.isCancelled else { return }

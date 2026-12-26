@@ -54,6 +54,35 @@ final class RepoBranchFailureTests: XCTestCase {
         XCTAssertNil(failure(in: verification))
     }
 
+    func testASignInThatRanOutLaterReplacesTheOldReason() async {
+        let store = makeStore(channel: .cloudRelay)
+        store.hasPairedBackend = true
+        store.rpcClient = nil
+        await store.refreshRepoBranches(repoUri: Self.repo)
+        XCTAssertEqual(failure(in: store)?.kind, .noAnswer)
+        store.isCloudReauthRequired = true
+        await store.refreshRepoBranches(repoUri: Self.repo)
+        XCTAssertEqual(failure(in: store)?.kind, .signIn)
+        store.isCloudReauthRequired = false
+        await store.refreshRepoBranches(repoUri: Self.repo)
+        XCTAssertEqual(failure(in: store)?.kind, .signIn, "What was said first stays")
+    }
+
+    /// Somebody pulled the list or tapped Retry. Without a word the old rows would pass for the new ones.
+    func testNobodyToAskIsSaidOverTheRowsAsWell() async {
+        let store = makeStore()
+        BranchesHost.answer.set(200, Self.repos)
+        await store.refreshRepoBranches(repoUri: Self.repo, instanceUuidOverride: "lan-dev")
+        store.adaptiveNetworkTracker.setTargetTemporarilyUnreachable(targetId: "lan-dev", unreachable: true)
+        await store.refreshRepoBranches(repoUri: Self.repo, instanceUuidOverride: "lan-dev", freshTTL: 0)
+        XCTAssertNil(failure(in: store, instanceUuid: "lan-dev"), "Nobody asked for it")
+        let kept = await store.refreshRepoBranches(
+            repoUri: Self.repo, instanceUuidOverride: "lan-dev", forceRefresh: true
+        )
+        XCTAssertEqual(kept?.branches.count, 2)
+        XCTAssertEqual(failure(in: store, instanceUuid: "lan-dev")?.kind, .noAnswer)
+    }
+
     func testTheFailureStaysUntilTheNextLoadHasEnded() async {
         let store = makeStore()
         BranchesHost.answer.set(200, Self.repos)
@@ -88,14 +117,40 @@ final class RepoBranchFailureTests: XCTestCase {
         store.repoBranchFailureByKey[RepoBranchesSnapshot.cacheKey(repoUri: Self.repo, instanceUuid: instanceUuid)]
     }
 
-    private func makeStore() -> AntigravitySessionStore {
+    /// The models come from the same computer, by other methods: the reason has to get through as well.
+    func testSaysWhyThereAreNoNewModels() async throws {
+        let store = makeStore()
+        func failure(after status: Int, _ body: String = "host error") async throws -> SheetListFailure.Kind? {
+            BranchesHost.answer.set(status, body)
+            let client = try XCTUnwrap(store.rpcClient)
+            let result = await client.fetchModelCatalog(forceRefresh: true)
+            XCTAssertFalse(result.isFromLiveServer)
+            return result.failure?.kind
+        }
+        let timedOut = try await failure(after: 504)
+        XCTAssertEqual(timedOut, .noAnswer)
+        let unauthorized = try await failure(after: 401)
+        XCTAssertEqual(unauthorized, .signIn)
+        let tooOld = try await failure(after: 404, #"{"code":"unimplemented","message":"not implemented"}"#)
+        XCTAssertNil(tooOld)
+
+        BranchesHost.answer.set(401, "host error")
+        await store.refreshModelCatalog(forceRefresh: true)
+        XCTAssertEqual(store.modelCatalogFailure?.kind, .signIn)
+        store.hasPairedBackend = true
+        store.rpcClient = nil
+        await store.refreshModelCatalog(forceRefresh: true)
+        XCTAssertEqual(store.modelCatalogFailure?.kind, .noAnswer)
+    }
+
+    private func makeStore(channel: RemoteConnectionChannel = .directHost) -> AntigravitySessionStore {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [BranchesHost.self]
         let host = RemoteHostInstance(
             instanceId: "lan-dev",
             hostname: "dev-mac",
             version: "v2.38.0",
-            channel: .directHost,
+            channel: channel,
             endpointURL: URL(string: "http://127.0.0.1:9")!,
             certificateFingerprintSHA256: ""
         )
@@ -111,7 +166,7 @@ final class RepoBranchFailureTests: XCTestCase {
     }
 }
 
-/// Answers `GetRepoInfos` as told, at once or when it is let go.
+/// Answers `GetRepoInfos` and what may have the models as told, at once or when it is let go.
 private final class BranchesHost: URLProtocol, @unchecked Sendable {
     final class Answer: @unchecked Sendable {
         private let lock = NSLock()
@@ -161,7 +216,9 @@ private final class BranchesHost: URLProtocol, @unchecked Sendable {
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
-        guard request.url?.lastPathComponent == "GetRepoInfos" else { return send((200, "{}")) }
+        let method = request.url?.lastPathComponent ?? ""
+        let models = ["GetUserStatus", "GetCascadeModelConfigData", "GetCascadeModelConfigs", "GetAvailableModels"]
+        guard method == "GetRepoInfos" || models.contains(method) else { return send((200, "{}")) }
         Self.answer.onRequest?()
         Self.answer.whenFree { [self] in send(Self.answer.get()) }
     }

@@ -138,7 +138,11 @@ final class BranchSheetTests: XCTestCase {
         XCTAssertEqual(last(), .note("All 214 branches"))
         XCTAssertEqual(last(language: .zhHans), .note("共 214 个分支"))
         XCTAssertEqual(last(shown: 200), .loading)
-        XCTAssertEqual(last(shown: 200, failure: noAnswer), .loading, "First the ones that are there")
+        XCTAssertEqual(
+            last(shown: 200, failure: noAnswer), .failed("Couldn’t load more"), "Said at once, not after the last page"
+        )
+        XCTAssertEqual(last(shown: 50, isOffline: true), .note("MacBook Pro is offline"))
+        XCTAssertEqual(last(shown: 200, isRetrying: true, failure: noAnswer), .loading)
         XCTAssertEqual(last(failure: noAnswer), .failed("Couldn’t load more"))
         XCTAssertEqual(last(failure: noAnswer, language: .zhHans), .failed("无法加载更多"))
         XCTAssertEqual(last(failure: signIn), .failed("Sign in again on MacBook Pro, then retry."))
@@ -163,6 +167,72 @@ final class BranchSheetTests: XCTestCase {
             SheetListState(body: .content, lastRow: .loading)
         )
         XCTAssertEqual(sheet(some, query: "payroll").list, SheetListState(body: .empty))
+    }
+
+    func testNothingFitsIsOnlySaidWhenTheComputerWasAsked() {
+        func list(
+            isRetrying: Bool = false,
+            isAsking: Bool = false,
+            isOffline: Bool = false,
+            failure: SheetListFailure? = nil,
+            language: AppLanguage = .english
+        ) -> BranchSheet {
+            sheet(
+                many,
+                query: "payroll",
+                isRetrying: isRetrying,
+                isAskingForQuery: isAsking,
+                isOffline: isOffline,
+                failure: failure,
+                language: language
+            )
+        }
+        func failed(_ message: String) -> SheetListState {
+            SheetListState(body: .failed(title: "Couldn’t load branches", message: message))
+        }
+        XCTAssertEqual(list().list, SheetListState(body: .empty))
+        XCTAssertEqual(list(failure: noAnswer).list, failed("MacBook Pro didn’t answer. You can start on main."))
+        XCTAssertEqual(list(isOffline: true).list, failed("MacBook Pro is offline. You can start on main."))
+        XCTAssertEqual(
+            list(failure: signIn).list,
+            failed("Sign in again on MacBook Pro, then retry. You can start on main.")
+        )
+        XCTAssertEqual(
+            list(failure: noAnswer, language: .zhHans).list,
+            SheetListState(body: .failed(title: "无法加载分支", message: "MacBook Pro 没有回应。可以先从 main 开始。"))
+        )
+        XCTAssertEqual(list(failure: noAnswer).total, 214, "The field keeps counting all")
+
+        let waits = SheetListState(body: .content, lastRow: .loading)
+        XCTAssertEqual(list(isRetrying: true, failure: noAnswer).list, waits, "Retry shows the ring")
+        XCTAssertEqual(list(isAsking: true, failure: noAnswer).list, waits, "An old failure doesn't hide a new question")
+        XCTAssertEqual(
+            sheet(needsNoComputer: true, query: "payroll", failure: noAnswer).list,
+            SheetListState(body: .empty),
+            "Cloud asks nobody"
+        )
+    }
+
+    func testAQueryAsksTheComputerOnlyWhenTheListIsOld() {
+        let now = Date(timeIntervalSince1970: 1_797_422_400)
+        func asks(_ age: TimeInterval?, fits: Bool, hasFailed: Bool = false) -> Bool {
+            BranchSheet.asksForQuery(
+                fitsSomething: fits,
+                fetchedAt: age.map { now.addingTimeInterval(-$0) },
+                hasFailed: hasFailed,
+                now: now
+            )
+        }
+        XCTAssertFalse(asks(29, fits: true))
+        XCTAssertTrue(asks(30, fits: true))
+        XCTAssertFalse(asks(4, fits: false), "Each letter after “no matches” would load the whole list again")
+        XCTAssertTrue(asks(5, fits: false), "The branch may be new")
+        XCTAssertTrue(asks(nil, fits: true))
+        XCTAssertTrue(
+            BranchSheet.asksForQuery(fitsSomething: true, fetchedAt: Date(timeIntervalSince1970: 0), hasFailed: false, now: now),
+            "Remembered, never loaded"
+        )
+        XCTAssertFalse(asks(3600, fits: false, hasFailed: true), "Retry stands there")
     }
 
     func testEveryPageIsAskedForOnce() {

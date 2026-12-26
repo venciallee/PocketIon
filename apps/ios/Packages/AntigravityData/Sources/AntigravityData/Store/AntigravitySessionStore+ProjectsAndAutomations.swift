@@ -3514,7 +3514,7 @@ extension AntigravitySessionStore {
         }
         guard !isVerificationMode else { return cached }
         guard kmpEngine != nil || rpcClient != nil else {
-            if cached == nil { setRepoBranchFailure(repoBranchFailureByKey[key] ?? nobodyAnswers, forKey: key) }
+            if cached == nil || forceRefresh { noteNobodyAnswers(forKey: key) }
             return cached
         }
         let targetForShedding = instanceUuidOverride ?? activeLocalOriginInstanceUuid
@@ -3524,9 +3524,7 @@ extension AntigravitySessionStore {
             forTarget: targetForShedding,
             isScreenVisible: isScreenVisible
         )) {
-            if cached == nil, isScreenVisible {
-                setRepoBranchFailure(repoBranchFailureByKey[key] ?? nobodyAnswers, forKey: key)
-            }
+            if cached == nil || forceRefresh, isScreenVisible { noteNobodyAnswers(forKey: key) }
             return cached
         }
         if let existingTask = inFlightRepoBranchTasks[key] {
@@ -3563,6 +3561,8 @@ extension AntigravitySessionStore {
             do {
                 var fetched: RepoBranchesSnapshot? = nil
                 var allowFallback = (engineRef == nil)
+                // The shared engine catches what went wrong, answers with what it has, and keeps the reason.
+                var engineFailure: SheetListFailure?
                 if let engineRef {
                     do {
                         fetched = try await engineRef.fetchRepoBranches(
@@ -3579,6 +3579,9 @@ extension AntigravitySessionStore {
                             )
                             allowFallback = reason.allowsSwiftRpcFallback
                         }
+                        engineFailure = engineRef.repoBranchFailure(
+                            repoUri: trimmedUri, instanceUuid: instanceUuidOverride
+                        )
                     } catch is CancellationError {
                         throw CancellationError()
                     } catch {
@@ -3599,6 +3602,7 @@ extension AntigravitySessionStore {
                     }
                 }
                 if fetched == nil, allowFallback, let clientRef {
+                    engineFailure = nil
                     let repos = try await clientRef.getRepoInfos(
                         repoUris: [trimmedUri],
                         instanceUuidOverride: instanceUuidOverride
@@ -3621,19 +3625,15 @@ extension AntigravitySessionStore {
                     if self.repoBranchesByKey[key] != normalized {
                         self.repoBranchesByKey[key] = normalized
                     }
-                    self.setRepoBranchFailure(nil, forKey: key)
+                    self.setRepoBranchFailure(engineFailure, forKey: key)
                     self.syncProjectBranchMetadata(from: normalized, instanceUuid: instanceUuidOverride)
                     return normalized
                 }
-                // The shared engine catches what went wrong and keeps it, so ask it why nothing came.
-                let failure: SheetListFailure? = if !allowFallback {
-                    engineRef?.repoBranchFailure(repoUri: trimmedUri, instanceUuid: instanceUuidOverride)
-                } else if clientRef == nil, cached == nil {
-                    self.nobodyAnswers
+                if allowFallback, clientRef == nil, cached == nil || forceRefresh {
+                    self.noteNobodyAnswers(forKey: key)
                 } else {
-                    nil
+                    self.setRepoBranchFailure(allowFallback ? nil : engineFailure, forKey: key)
                 }
-                self.setRepoBranchFailure(failure, forKey: key)
                 return cached
             } catch where SheetListFailure.isCancellation(error) {
                 return cached
@@ -3647,9 +3647,12 @@ extension AntigravitySessionStore {
         return await task.value
     }
 
-    /// Nothing stored and nobody to ask: the sheet has to say so instead of waiting.
-    private var nobodyAnswers: SheetListFailure {
-        failureWithoutClient ?? SheetListFailure(kind: .noAnswer)
+    /// Somebody waits and there is nobody to ask, so say why. A sign-in that has ended is the reason; that nobody
+    /// answers says less than what the last load found out.
+    private func noteNobodyAnswers(forKey key: String) {
+        let known = failureWithoutClient
+        let failure = known?.kind == .signIn ? known : repoBranchFailureByKey[key] ?? known
+        setRepoBranchFailure(failure ?? SheetListFailure(kind: .noAnswer), forKey: key)
     }
 
     private func setRepoBranchFailure(_ failure: SheetListFailure?, forKey key: String) {

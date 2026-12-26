@@ -1,3 +1,4 @@
+import Accessibility
 import AntigravityData
 import SwiftUI
 
@@ -12,10 +13,10 @@ struct HomeBranchPickerSheet: View {
     @Bindable private var store: AntigravitySessionStore
     private let project: ProjectWorkspace
     private let initialSelectedBranch: String
-    private let showcase: Showcase?
     private let onSelect: (String, Bool) -> Void
     private let onDismiss: () -> Void
 
+    @State private var showcase: Showcase?
     @State private var query = ""
     @State private var createsWorktree: Bool
     @State private var shown = RepoBranchesSnapshot.clientPageSize
@@ -23,10 +24,10 @@ struct HomeBranchPickerSheet: View {
     @State private var isRetrying = false
     @State private var isAskingForQuery = false
     @State private var queryTask: Task<Void, Never>?
-
-    /// Long enough for the sheet to come up without a list changing in it.
-    private static let settle: Duration = .milliseconds(450)
-    private static let typingPause: Duration = .milliseconds(250)
+    /// The list was pulled and nothing came. Its last row is far away then, so the top says why.
+    @State private var saysWhyAtTop = false
+    /// The switch was turned while there was no list, and what it said was stored. So is every later turn.
+    @State private var storesSwitchAtOnce = false
 
     init(
         store: AntigravitySessionStore,
@@ -40,9 +41,9 @@ struct HomeBranchPickerSheet: View {
         self.store = store
         self.project = project
         self.initialSelectedBranch = initialSelectedBranch
-        self.showcase = showcase
         self.onSelect = onSelect
         self.onDismiss = onDismiss
+        self._showcase = State(initialValue: showcase)
         self._createsWorktree = State(initialValue: initialCreateNewWorktree)
     }
 
@@ -66,7 +67,7 @@ struct HomeBranchPickerSheet: View {
             } else {
                 PocketIonModalSheet(
                     .list, header: header(sheet), state: state(of: sheet), skeleton: skeleton, lastRow: lastRow(of: sheet),
-                    identifiers: Self.identifiers, onRefresh: canAsk ? { await refresh(force: true) } : nil,
+                    identifiers: Self.identifiers, onRefresh: canAsk ? { await pull() } : nil,
                     onClose: onDismiss
                 ) {
                     rows(of: sheet)
@@ -80,6 +81,9 @@ struct HomeBranchPickerSheet: View {
         .task(id: isOffline) { await load() }
         .onChange(of: query) { askForQuery() }
         .onChange(of: createsWorktree) { applySwitchWithoutRows() }
+        .onChange(of: failure == nil) { _, isFine in
+            if isFine { saysWhyAtTop = false }
+        }
         .onDisappear(perform: close)
         .pageNow()
     }
@@ -102,7 +106,7 @@ struct HomeBranchPickerSheet: View {
 
     private func header(_ sheet: BranchSheet) -> PocketIonSheetHeader {
         .search(
-            sheet.total.map { PocketIonWords.searchBranches($0, lang) } ?? lang.t("Search branches", "搜索分支"),
+            sheet.total.map { PocketIonWords.searchBranches($0, lang) } ?? PocketIonWords.searchBranchNames(lang),
             text: $query
         )
     }
@@ -117,7 +121,14 @@ struct HomeBranchPickerSheet: View {
     }
 
     private func lastRow(of sheet: BranchSheet) -> PocketIonSheetLastRow? {
-        PocketIonSheetLastRow(sheet.list.lastRow, retry: retry)
+        saysWhyAtTop && failure != nil ? nil : PocketIonSheetLastRow(sheet.list.lastRow, retry: retry)
+    }
+
+    private var whyNotRefreshed: String? {
+        failure.map { failure in
+            let why = failure.why(computer: computer, isOffline: isOffline, language: lang)
+            return "\(PocketIonWords.couldntRefresh(lang)) · \(why)"
+        }
     }
 
     private var skeleton: PocketIonSheetSkeleton {
@@ -129,6 +140,14 @@ struct HomeBranchPickerSheet: View {
     @ViewBuilder
     private func rows(of sheet: BranchSheet) -> some View {
         if !sheet.rows.isEmpty {
+            if saysWhyAtTop, let whyNotRefreshed {
+                PocketIonSheetFailedLine(
+                    whyNotRefreshed, isRetrying: isRetrying, identifier: "branch-picker-refresh-retry", retry: retry
+                )
+                .padding(.horizontal, PocketIonSpec.Distance.inset)
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("branch-picker-refresh-failed")
+            }
             PocketIonSheetSection(project.name) {
                 ForEach(Array(sheet.rows.prefix(shown).enumerated()), id: \.element.name) { index, branch in
                     HomeBranchRow(
@@ -156,7 +175,7 @@ struct HomeBranchPickerSheet: View {
                     Text(PocketIonWords.newWorktree(lang))
                         .pocketIonFont(.calloutSemibold)
                         .foregroundStyle(AntigravityTheme.inkReading)
-                    Text(lang.t("Keeps your checkout untouched", "保持当前工作区不变"))
+                    Text(PocketIonWords.keepsCheckout(lang))
                         .pocketIonFont(.footnote)
                         .foregroundStyle(AntigravityTheme.inkSecondary)
                 }
@@ -184,7 +203,7 @@ private extension HomeBranchPickerSheet {
             isAskingForQuery: isAskingForQuery && canAsk,
             isOffline: isOffline,
             failure: failure,
-            computer: store.resolvedHostName(forInstanceUuid: instanceUuid, fallback: project.hostName),
+            computer: computer,
             language: lang,
             isPhoneOffline: !store.isDeviceNetworkReachable
         )
@@ -196,6 +215,10 @@ private extension HomeBranchPickerSheet {
 
     var needsNoComputer: Bool {
         isCloudProject || (store.isVerificationMode && showcase == nil)
+    }
+
+    var computer: String {
+        store.resolvedHostName(forInstanceUuid: instanceUuid, fallback: project.hostName)
     }
 
     var instanceUuid: String? {
@@ -246,7 +269,7 @@ private extension HomeBranchPickerSheet {
             let hasNothing = branchSheet.rows.isEmpty
             firstLoadEnded = false
             if !hasNothing {
-                do { try await Task.sleep(for: Self.settle) } catch { return }
+                do { try await Task.sleep(for: .seconds(PocketIonSpec.Wait.settle)) } catch { return }
             }
             await refresh(force: hasNothing)
             guard !Task.isCancelled else { return }
@@ -262,7 +285,11 @@ private extension HomeBranchPickerSheet {
     }
 
     func retry() {
-        guard !isRetrying, showcase == nil else { return }
+        guard showcase == nil else {
+            showcase = .loaded
+            return
+        }
+        guard !isRetrying else { return }
         isRetrying = true
         Task {
             if isOffline { await store.reconnectNow() }
@@ -271,31 +298,40 @@ private extension HomeBranchPickerSheet {
         }
     }
 
-    /// What is there narrows at once. The computer is asked as well: it may have a branch the phone hasn't heard of.
+    func pull() async {
+        await refresh(force: true)
+        guard !Task.isCancelled else { return }
+        saysWhyAtTop = failure != nil
+        if let whyNotRefreshed { AccessibilityNotification.Announcement(whyNotRefreshed).post() }
+    }
+
+    /// What is there narrows at once. If it is old, the computer is asked as well: it may have a branch the phone hasn't
+    /// heard of.
     func askForQuery() {
         shown = RepoBranchesSnapshot.clientPageSize
         queryTask?.cancel()
-        guard !trimmedQuery.isEmpty, canAsk else {
-            isAskingForQuery = false
-            return
-        }
-        isAskingForQuery = true
+        isAskingForQuery = false
+        let fitsSomething = !branchSheet.rows.isEmpty
+        guard !trimmedQuery.isEmpty, canAsk, BranchSheet.asksForQuery(
+            fitsSomething: fitsSomething, fetchedAt: snapshot?.fetchedAt, hasFailed: failure != nil
+        ) else { return }
+        // Nothing fits yet: "No matches" waits for the answer.
+        isAskingForQuery = !fitsSomething
         queryTask = Task {
-            do { try await Task.sleep(for: Self.typingPause) } catch { return }
-            await refresh(force: branchSheet.rows.isEmpty)
+            do { try await Task.sleep(for: .seconds(PocketIonSpec.Wait.typing)) } catch { return }
+            isAskingForQuery = true
+            await refresh(force: !fitsSomething)
             if !Task.isCancelled { isAskingForQuery = false }
         }
     }
 
     /// Without a list there is no row to tap, so the switch counts at once and the sheet stays open.
     func applySwitchWithoutRows() {
-        switch branchSheet.list.body {
-        case .content, .empty: return
-        case .loading, .failed:
-            store.setHomeBranchSelection(
-                projectId: project.id, branchName: initialSelectedBranch, createNewWorktree: createsWorktree
-            )
-        }
+        if branchSheet.total == nil { storesSwitchAtOnce = true }
+        guard storesSwitchAtOnce else { return }
+        store.setHomeBranchSelection(
+            projectId: project.id, branchName: initialSelectedBranch, createNewWorktree: createsWorktree
+        )
     }
 
     func close() {
@@ -332,7 +368,7 @@ private struct HomeBranchRow: View {
 
     var body: some View {
         Button {
-            AntigravityHaptics.selection()
+            if !isChosen { AntigravityHaptics.selection() }
             onSelect()
         } label: {
             AtPageNow { row(at: $0) }
@@ -358,7 +394,7 @@ private struct HomeBranchRow: View {
 
     private var worktree: String? {
         guard branch.isCheckedOutInAnotherWorktree else { return nil }
-        let words = lang.t("In another worktree", "在另一个 worktree 中")
+        let words = PocketIonWords.inAnotherWorktree(lang)
         return branch.displayWorktreePath.map { "\(words) · \($0)" } ?? words
     }
 

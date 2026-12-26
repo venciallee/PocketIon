@@ -141,6 +141,20 @@ extension AntigravityInteractiveUITests {
         XCTAssertTrue(chipSays("main · new worktree", in: app))
     }
 
+    /// The switch counted at once while there was no row to tap. It goes on doing so when the rows are there.
+    func testNewWorktreeCanBeTurnedOffAgainAfterRetry() throws {
+        let (app, root) = try openSheet(branchSheet("ue21-branch-error"))
+        turn(worktreeSwitch(in: app))
+        app.buttons["branch-picker-retry-button"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["home-branch-option-main"].firstMatch.waitForExistence(timeout: 4))
+        turn(worktreeSwitch(in: app))
+        swipeDown(root, in: app)
+        XCTAssertTrue(waitForNonExistence(root, timeout: 4))
+        XCTAssertTrue(chipSays("main", in: app))
+        let chip = app.descendants(matching: .any)["home-branch-selector"].firstMatch
+        XCTAssertFalse(chip.label.contains("new worktree"), chip.label)
+    }
+
     func testBranchSearchNarrowsWhatIsStoredWhileTheComputerIsOffline() throws {
         let (app, _) = try openSheet(branchSheet("ue21-branch-offline"))
         let field = branchField(in: app)
@@ -152,10 +166,43 @@ extension AntigravityInteractiveUITests {
         XCTAssertEqual(field.placeholderValue, "Search 214 branches")
 
         field.typeText("zz")
-        XCTAssertTrue(app.staticTexts["No matches for “API-errorzz”"].waitForExistence(timeout: 4))
-        app.buttons["btn-clear-search"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["home-branch-option-main"].waitForExistence(timeout: 4), "Clear search brings the list back")
+        XCTAssertTrue(
+            app.staticTexts["Couldn’t load branches"].waitForExistence(timeout: 4), "The computer may know one that fits"
+        )
+        XCTAssertTrue(app.staticTexts["MacBook Pro is offline. You can start on main."].exists)
+        XCTAssertTrue(app.buttons["branch-picker-retry-button"].firstMatch.exists)
+        app.buttons["branch-picker-search-clear"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["home-branch-option-main"].waitForExistence(timeout: 4), "Without a query the list is back")
         XCTAssertTrue(worktreeSwitch(in: app).exists)
+    }
+
+    /// The last row of a long list is far away from the finger that pulled.
+    func testAPullOnBranchThatBringsNothingSaysWhyAtTheTop() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+        server.setBranches(["main", "feat/a", "fix/b"])
+        let app = launchLiveApp(serverPort: server.port)
+        let project = app.descendants(matching: .any)["home-project-selector"].firstMatch
+        XCTAssertTrue(project.waitForExistence(timeout: 15))
+        selectHomeProject("sample_app_ai", selector: project, in: app)
+        app.descendants(matching: .any)["home-branch-selector"].firstMatch.tap()
+        let row = app.buttons["home-branch-option-feat/a"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 15), server.requestLogSnapshot(last: 12))
+        XCTAssertTrue(waitUntilResting(row, for: 0.6, timeout: 6))
+
+        server.setBranches(["main"], areFailing: true)
+        pullDown(from: row.frame.midY / app.frame.height, by: 0.3)
+        let failed = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Couldn’t refresh · '")).firstMatch
+        XCTAssertTrue(failed.waitForExistence(timeout: 20), server.requestLogSnapshot(last: 12))
+        XCTAssertTrue(row.exists, "What was there stays")
+        XCTAssertLessThan(failed.frame.maxY, row.frame.minY)
+        XCTAssertFalse(app.buttons["branch-picker-retry-button"].exists, "Said once")
+        attachScreenshot(named: "Branches_Refresh_Failed")
+
+        server.setBranches(["main", "feat/a", "feat/new"])
+        app.buttons["branch-picker-refresh-retry"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["home-branch-option-feat/new"].waitForExistence(timeout: 20))
+        XCTAssertTrue(waitForNonExistence(failed, timeout: 4), "The next good answer takes the words away")
     }
 
     func testSearchThatFindsNothingSaysWhereItLooksAndOffersToClear() throws {
@@ -242,11 +289,15 @@ extension AntigravityInteractiveUITests {
         other.tap()
         XCTAssertTrue(waitUntilCondition { other.isSelected }, "One tap chooses")
         XCTAssertTrue(app.buttons["effort-chip-low"].firstMatch.waitForExistence(timeout: 4), "And its level can follow")
-        app.buttons["effort-chip-low"].firstMatch.tap()
+        // 32 to look at, 44 to touch.
+        app.buttons["effort-chip-low"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .withOffset(CGVector(dx: 0, dy: -20)).tap()
         XCTAssertTrue(waitUntilCondition { (other.value as? String) == "Thinking, Low" }, "\(other.value ?? "")")
 
         let why = app.buttons["btn-disabled-model-info-marble-5-max"].firstMatch
         scrollUntilHittable(why, in: app)
+        XCTAssertEqual(why.label, "Marble 5 Max", "The row is one button: its name, and why it is grey")
+        XCTAssertEqual(why.value as? String, "Unavailable")
         why.tap()
         let locked = app.descendants(matching: .any)["third-party-subscription-sheet"].firstMatch
         XCTAssertTrue(locked.waitForExistence(timeout: 4), "A locked model says why in the same sheet")
@@ -275,6 +326,43 @@ extension AntigravityInteractiveUITests {
         XCTAssertTrue(close.waitForExistence(timeout: 4))
         close.tap()
         XCTAssertTrue(waitForNonExistence(root, timeout: 4))
+    }
+
+    /// The models that were there stay, and a line says why they aren't newer: in the list, and where the usage has its own
+    /// Refresh.
+    func testARefreshOfTheModelsThatFailsSaysWhy() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+        let app = launchLiveApp(serverPort: server.port)
+        let input = app.descendants(matching: .any)[PocketIonAccessibilityID.Composer.textInput].firstMatch
+        XCTAssertTrue(input.waitForExistence(timeout: 12))
+        focusComposerInput(input, in: app)
+        let chip = app.buttons[PocketIonAccessibilityID.Composer.model].firstMatch
+        XCTAssertTrue(chip.waitForExistence(timeout: 6))
+        chip.tap()
+        let refresh = app.buttons["btn-refresh-models"].firstMatch
+        XCTAssertTrue(refresh.waitForExistence(timeout: 6))
+        let own = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Showing the default list'")).firstMatch
+        let failed = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Couldn’t refresh models · '")).firstMatch
+        XCTAssertTrue(own.waitForExistence(timeout: 15), "This computer has no list of its own")
+
+        server.setModelListFailing(true)
+        refresh.tap()
+        XCTAssertTrue(failed.waitForExistence(timeout: 20), server.requestLogSnapshot(last: 12))
+        XCTAssertTrue(failed.label.hasSuffix("answered with an error."), failed.label)
+        XCTAssertTrue(app.buttons["btn-close-model"].firstMatch.exists, "The sheet stays")
+        attachScreenshot(named: "Models_Refresh_Failed")
+
+        let usage = app.buttons["btn-view-usage"].firstMatch
+        scrollUntilHittable(usage, in: app)
+        usage.tap()
+        XCTAssertTrue(app.buttons["btn-usage-back"].firstMatch.waitForExistence(timeout: 4))
+        XCTAssertTrue(failed.waitForExistence(timeout: 4), "Usage has the same line")
+        server.setModelListFailing(false)
+        let again = app.buttons["btn-usage-refresh"].firstMatch
+        scrollUntilHittable(again, in: app)
+        again.tap()
+        XCTAssertTrue(waitForNonExistence(failed, timeout: 20), "The next good answer takes the words away")
     }
 
     // MARK: Parts

@@ -16,7 +16,7 @@ struct HomeProjectPickerSheet: View {
     @State private var query = ""
     @State private var pickedFolder: String?
     /// The rows stay where they are while the sheet is open: an update from the computer must not move one from under a
-    /// finger. An empty list still fills in.
+    /// finger. What syncs in comes after them.
     @State private var kept: [ProjectWorkspace] = []
 
     private var lang: AppLanguage { store.appearancePreferences.language }
@@ -42,7 +42,7 @@ struct HomeProjectPickerSheet: View {
             }
         }
         .onChange(of: HomeProjectChoice(store: store).projects, initial: true) { _, projects in
-            if kept.isEmpty { kept = projects }
+            kept = ProjectSheet.adding(projects, to: kept)
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("home-project-sheet")
@@ -55,7 +55,12 @@ struct HomeProjectPickerSheet: View {
 
         return PocketIonModalSheet(
             .list,
-            header: .search(PocketIonWords.searchProjects(sheet.total, lang), text: $query),
+            header: .search(
+                sheet.total == 0
+                    ? PocketIonWords.searchProjectNames(lang)
+                    : PocketIonWords.searchProjects(sheet.total, lang),
+                text: $query
+            ),
             state: state(of: sheet),
             identifiers: .init(
                 close: "btn-close-project-picker",
@@ -68,7 +73,9 @@ struct HomeProjectPickerSheet: View {
             if sheet.showsNoProject {
                 PocketIonSheetSection {
                     HomeProjectRow(title: PocketIonWords.noProject(lang), isChosen: choice.showsNoProject) {
-                        select(AntigravityCloudDetector.noProjectDisplayName, workspaceUri: "")
+                        select(
+                            AntigravityCloudDetector.noProjectDisplayName, workspaceUri: "", isNew: !choice.showsNoProject
+                        )
                     }
                     .accessibilityIdentifier("home-project-option-no-project")
                 }
@@ -110,7 +117,7 @@ struct HomeProjectPickerSheet: View {
             PocketIonSheetSection(title) {
                 ForEach(rows) { row in
                     HomeProjectRow(title: row.project.name, path: row.path, isChosen: row.id == chosen) {
-                        select(row.id, workspaceUri: row.project.workspaceUri)
+                        select(row.id, workspaceUri: row.project.workspaceUri, isNew: row.id != chosen)
                     }
                     .pocketIonSheetRowFades()
                     .accessibilityIdentifier("home-project-option-\(row.id)")
@@ -121,8 +128,8 @@ struct HomeProjectPickerSheet: View {
         }
     }
 
-    private func select(_ project: String, workspaceUri: String) {
-        AntigravityHaptics.selection()
+    private func select(_ project: String, workspaceUri: String, isNew: Bool) {
+        if isNew { AntigravityHaptics.selection() }
         store.selectHomeProject(project, workspaceUri: workspaceUri)
         onDismiss()
     }
@@ -167,7 +174,7 @@ private struct HomeNoRepositoriesRow: View {
 
                 if !isSyncing {
                     PocketIonSheetRowButton(
-                        lang.t("Sync Repositories", "同步仓库"), accessibilityIdentifier: "btn-sync-repositories"
+                        lang.t("Sync repositories", "同步仓库"), accessibilityIdentifier: "btn-sync-repositories"
                     ) {
                         Task {
                             _ = await store.refreshConversationsForHostScope(

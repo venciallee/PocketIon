@@ -3,14 +3,6 @@ import SwiftUI
 
 // The models to pick from. Each part looks up the chosen model itself, so that a tap redraws the part and not the sheet.
 
-/// Heights of `v2-ios-sheet-model`.
-private enum ModelRow {
-    static let orchestrator: CGFloat = 62
-    static let model: CGFloat = 48
-    static let level: CGFloat = 32
-    static let badge: CGFloat = 20
-}
-
 /// A model that plans and hands the work to others.
 struct ModelOrchestratorBox: View {
     @Environment(\.appLanguage) private var lang
@@ -36,8 +28,7 @@ struct ModelOrchestratorBox: View {
                         subtitle: shown.orchestratorSubtitle,
                         subtitleLineLimit: 2,
                         showsChevron: !isChosen,
-                        isSelected: isChosen,
-                        minHeight: ModelRow.orchestrator
+                        isSelected: isChosen
                     )
                 }
                 .buttonStyle(.pocketIonRow)
@@ -57,7 +48,7 @@ struct ModelOrchestratorBox: View {
                         }
                     )
                     .padding(.horizontal, PocketIonSpec.Distance.inset)
-                    .padding(.bottom, PocketIonSpacing.s14)
+                    .padding(.bottom, PocketIonSpacing.s12)
                     .transition(.opacity)
                 }
             }
@@ -142,7 +133,6 @@ struct ModelListSection: View {
 
     private var moreRow: some View {
         Button {
-            AntigravityHaptics.selection()
             withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) { showsMore.toggle() }
         } label: {
             HStack(spacing: PocketIonSpec.Distance.iconGap) {
@@ -155,7 +145,7 @@ struct ModelListSection: View {
                     .foregroundStyle(AntigravityTheme.inkMuted)
                     .accessibilityHidden(true)
             }
-            .pocketIonSheetRow(lines: 1, hasIcon: false, minHeight: ModelRow.model)
+            .pocketIonSheetRow(lines: 1, hasIcon: false)
         }
         .buttonStyle(.pocketIonRow)
         .accessibilityIdentifier("btn-more-models")
@@ -209,7 +199,7 @@ private struct ChosenModelCard: View, Equatable {
             if model.supportsEffortAdjustment { levels }
         }
         .padding(.horizontal, PocketIonSpec.Distance.inset)
-        .padding(.vertical, PocketIonSpacing.s14)
+        .padding(.vertical, PocketIonSpacing.s12)
         .background(
             shape
                 .fill(AntigravityTheme.surfaceSheetFloatingCard)
@@ -289,7 +279,7 @@ private struct OtherModelRow: View, Equatable {
                 ModelBadge(model: model, language: language)
                 Spacer(minLength: 0)
             }
-            .pocketIonSheetRow(lines: 1, hasIcon: false, minHeight: ModelRow.model)
+            .pocketIonSheetRow(lines: 1, hasIcon: false)
         }
         .buttonStyle(.pocketIonRow)
         .accessibilityIdentifier(model.pickerRowIdentifier)
@@ -318,7 +308,7 @@ private struct ModelBadge: View {
                 .lineLimit(1)
                 .fixedSize()
                 .padding(.horizontal, PocketIonSpacing.s6)
-                .frame(minHeight: ModelRow.badge)
+                .padding(.vertical, PocketIonSpacing.s2)
                 .background { if !isNew { Capsule().fill(AntigravityTheme.surfaceWell) } }
                 .overlay { if isNew { Capsule().strokeBorder(AntigravityTheme.hairlineStrong, lineWidth: 1) } }
         }
@@ -348,7 +338,7 @@ private struct ModelChoiceBar: View {
             ? AnyLayout(VStackLayout(spacing: PocketIonSpacing.s2))
             : AnyLayout(HStackLayout(spacing: PocketIonSpacing.s2))
         let track = RoundedRectangle(
-            cornerRadius: ModelRow.level / 2 + PocketIonSpacing.s2, style: .continuous
+            cornerRadius: PocketIonSpec.Button.chip / 2 + PocketIonSpacing.s2, style: .continuous
         )
 
         layout {
@@ -367,15 +357,19 @@ private struct ModelChoiceBar: View {
         .background(AntigravityTheme.surfaceEffortTrack, in: track)
     }
 
+    /// 32 to look at, 44 to touch. One under the other they are 44 themselves, so that no two overlap.
     private func label(of choice: Choice) -> some View {
-        Text(choice.title)
+        let height = isStacked ? PocketIonMetrics.minTouchTargetPt : PocketIonSpec.Button.chip
+        let around = (PocketIonMetrics.minTouchTargetPt - height) / 2
+
+        return Text(choice.title)
             .pocketIonFont(.footnote)
             .fontWeight(choice.isChosen ? .semibold : .medium)
             .foregroundStyle(choice.isChosen ? AntigravityTheme.inkReading : AntigravityTheme.inkSecondary)
             .lineLimit(1)
             .minimumScaleFactor(0.8)
             .padding(.horizontal, PocketIonSpacing.s6)
-            .frame(maxWidth: .infinity, minHeight: ModelRow.level)
+            .frame(maxWidth: .infinity, minHeight: height)
             .background {
                 if choice.isChosen {
                     Capsule()
@@ -384,7 +378,9 @@ private struct ModelChoiceBar: View {
                         .matchedGeometryEffect(id: "chosen", in: pill)
                 }
             }
-            .contentShape(Capsule())
+            .padding(.vertical, around)
+            .contentShape(Rectangle())
+            .padding(.vertical, -around)
     }
 }
 

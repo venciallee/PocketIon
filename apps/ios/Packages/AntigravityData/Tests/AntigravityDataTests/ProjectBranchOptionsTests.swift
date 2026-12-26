@@ -76,6 +76,15 @@ final class ProjectBranchOptionsTests: XCTestCase {
         XCTAssertTrue(otherWt.isCheckedOutInAnotherWorktree)
         XCTAssertEqual(otherWt.displayWorktreePath, "~/code/demo-wt/rate-limiter")
 
+        func shownAs(_ path: String) -> String? {
+            RepoBranchInfo(name: "feat/a", worktreePath: path).displayWorktreePath
+        }
+        XCTAssertEqual(shownAs("file:///Users/alex/code/My%20App"), "~/code/My App")
+        XCTAssertEqual(shownAs("/Users/alex/code/100%20"), "~/code/100%20", "Only an address is encoded")
+        XCTAssertEqual(shownAs("/Users/alex"), "~")
+        XCTAssertEqual(shownAs("file:///home/alex/"), "~")
+        XCTAssertEqual(shownAs("file:///srv/code/demo"), "/srv/code/demo")
+
         let snapshot = RepoBranchesSnapshot(
             repoUri: "file:///Users/dev/code/demo",
             repoPath: "/Users/dev/code/demo",

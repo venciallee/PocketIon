@@ -1266,6 +1266,9 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
         forceRefresh: Bool,
         preferCloud: Bool
     ) async -> AntigravityData.AntigravityRPCClient.LiveModelCatalogResult? {
+        let isCloudRelay = coordinator.connectionState.value.activeHost.map {
+            KmpBridgeHelpers.shared.isCloudRelayChannel(channel: $0.channel)
+        } ?? false
         do {
             guard let kmpResult = try await coordinator.refreshModelCatalog(
                 forceRefresh: forceRefresh,
@@ -1273,9 +1276,15 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
             ) else {
                 return nil
             }
-            return KmpModelConverters.toSwiftModelCatalog(kmpResult)
+            return KmpModelConverters.toSwiftModelCatalog(kmpResult, isCloudRelay: isCloudRelay)
         } catch {
-            return nil
+            let mapped = KmpModelConverters.mapKmpError(error)
+            guard !AntigravityData.SheetListFailure.isCancellation(mapped) else { return nil }
+            return AntigravityData.AntigravityRPCClient.LiveModelCatalogResult(
+                models: [],
+                isFromLiveServer: false,
+                failure: AntigravityData.SheetListFailure.from(mapped, channel: isCloudRelay ? .cloudRelay : .directHost)
+            )
         }
     }
 

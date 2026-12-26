@@ -1602,6 +1602,8 @@ private extension String {
 /// Cached repository branch catalog returned by `LanguageServerService/GetRepoInfos`.
 public struct RepoBranchesSnapshot: Codable, Sendable, Equatable {
     public static let defaultCacheFreshTTL: TimeInterval = 30.0
+    /// For a search that finds nothing in the list: the branch may be this new.
+    public static let noMatchFreshTTL: TimeInterval = 5.0
     public static let defaultPeriodicRefreshInterval: TimeInterval = 90.0
     public static let defaultSheetRefreshInterval: TimeInterval = 45.0
     public static let clientPageSize: Int = 50

@@ -35,7 +35,7 @@ extension AntigravityInteractiveUITests {
         // 32 high to look at, 44 to touch: a tap 5 above the pill still opens its menu.
         let middle = app.buttons["draft-project-selector"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         middle.withOffset(CGVector(dx: 0, dy: -21)).tap()
-        XCTAssertTrue(app.buttons["No Project"].waitForExistence(timeout: 5), "The menu of the project must open")
+        XCTAssertTrue(app.buttons["No project"].waitForExistence(timeout: 5), "The menu of the project must open")
     }
 
     @MainActor
