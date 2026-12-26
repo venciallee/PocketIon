@@ -260,7 +260,6 @@ private fun PocketIonCapsuleButtonCore(
     val spacing = style.spacing
     val radii = style.radii
     val interactionSource = remember { MutableInteractionSource() }
-    val isRingInPlace = rememberRingShown(isLoading && ringInPlace)
 
     val visualHeight = when (size) {
         PocketIonButtonSize.MEDIUM_56 -> metrics.buttonMediumHeight
