@@ -20,7 +20,7 @@ import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -103,7 +103,7 @@ class NewProjectSheetTest {
         composeRule.waitUntil("the computer has no project", WAIT_MS) {
             host.coordinator.workspaceStore.state.value.projects.any { it.name == NAME && it.localProjectId != null }
         }
-        assertNull(host.coordinator.workspaceStore.state.value.lastCapabilityError)
+        assertNull(host.coordinator.capabilityErrorBanner.value)
     }
 
     @Test
@@ -111,8 +111,8 @@ class NewProjectSheetTest {
         host.failingMethods["CreateProject"] = HttpStatusCode.InternalServerError
         create()
         host.gate?.complete(Unit)
-        composeRule.waitUntil("it stays in the list", WAIT_MS) { NAME !in projects() }
-        assertNotNull("nobody was told", host.coordinator.workspaceStore.state.value.lastCapabilityError)
+        composeRule.waitUntil("nobody is told", WAIT_MS) { host.coordinator.capabilityErrorBanner.value != null }
+        assertFalse("it stays in the list", NAME in projects())
     }
 
     /** The answer waits for the gate, so the sheet is gone before it comes. */

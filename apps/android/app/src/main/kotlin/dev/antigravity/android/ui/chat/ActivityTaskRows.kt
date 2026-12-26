@@ -87,7 +87,7 @@ internal fun ActivityTaskRow(
         lineTag = lineTag,
         subtitleContent = if (isButtonBelow) {
             {
-                SheetRowLineText(line, Modifier.testTag(lineTag))
+                line?.let { SheetRowLineText(it, Modifier.testTag(lineTag)) }
                 ReviewButton(task, review, onOpen, Modifier.padding(top = LocalPocketIonStyle.current.spacing.s8))
             }
         } else {

@@ -40,7 +40,6 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -200,8 +199,8 @@ class ActivitySheetTest {
         composeRule.onNodeWithTag("btn-activity-back").performClick()
         composeRule.waitForIdle()
         asked.complete(Unit)
-        composeRule.waitUntil("it stays stopped", WAIT_MS) { statusOfTheRaceTest() == CortexStepStatus.IN_PROGRESS }
-        assertNotNull("nobody was told", host.coordinator.orchestrationStore.state.value.lastCapabilityError)
+        composeRule.waitUntil("nobody is told", WAIT_MS) { host.coordinator.capabilityErrorBanner.value != null }
+        assertEquals(CortexStepStatus.IN_PROGRESS, statusOfTheRaceTest())
     }
 
     /** It is known to, once it did. */
