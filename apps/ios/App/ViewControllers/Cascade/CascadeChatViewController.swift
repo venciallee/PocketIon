@@ -4440,7 +4440,7 @@ public struct CascadeChatViewController: View {
                 AntigravityGlassIconButton(
                     systemImage: "sidebar.left",
                     diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                    iconSize: PocketIonMetrics.IconSize.toolbar,
+                    iconSize: PocketIonMetrics.GlassControl.iconGlyphSize,
                     accessibilityLabel: lang.t("Open conversations", "打开会话列表"),
                     accessibilityIdentifier: "btn-back-sessions"
                 ) {
@@ -5461,7 +5461,7 @@ private struct CascadeAutocompleteOverlay: View {
         let isSlashPopupVisible = !chatSlashMatches.isEmpty || isAwaitingChatSlashMatches
         let chatMentionContext = activeChatMentionContext(isSlashPopupVisible: isSlashPopupVisible)
         let isPopupVisible = isSlashPopupVisible || chatMentionContext != nil
-        let effectiveTopChrome = max(topChromeHeight, 56)
+        let effectiveTopChrome = max(topChromeHeight, PocketIonSpec.Bar.height)
         let activeComposerHeight: CGFloat = isPopupVisible
             ? (draftState.isAutocompletePopupVisible ? draftState.composerHeight : draftState.latestComposerHeight)
             : 100

@@ -297,7 +297,7 @@ public struct ImplementationPlanReviewViewController: View {
                 AntigravityGlassIconButton(
                     systemImage: "xmark",
                     diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                    iconSize: PocketIonMetrics.IconSize.toolbar,
+                    iconSize: PocketIonMetrics.GlassControl.iconGlyphSize,
                     accessibilityLabel: lang.t("Close", "关闭"),
                     accessibilityIdentifier: "btn-back-from-plan"
                 ) {

@@ -286,7 +286,7 @@ public struct CustomizationsSettingsView: View {
                 AntigravityGlassIconButton(
                     systemImage: "arrow.clockwise",
                     diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                    iconSize: PocketIonMetrics.IconSize.toolbar,
+                    iconSize: PocketIonMetrics.GlassControl.iconGlyphSize,
                     isLoading: store.isRefreshingCustomizations,
                     accessibilityLabel: lang.t("Refresh plugins", "刷新插件列表"),
                     accessibilityIdentifier: "btn-refresh-customizations"

@@ -193,7 +193,7 @@ public struct PocketIonPageTitle: View {
             .foregroundStyle(AntigravityTheme.inkReading)
             .lineLimit(place == .inBar ? 1 : Int(PocketIonSpec.Bar.titleLines))
             .truncationMode(truncationMode)
-            .minimumScaleFactor(PocketIonSpec.Bar.titleLeast / 100)
+            .minimumScaleFactor(TopBarPolicy.leastTitleScale)
             .fixedSize(horizontal: false, vertical: place == .underBar)
             .accessibilityAddTraits(.isHeader)
             .accessibilityIdentifier(accessibilityIdentifier)
@@ -217,7 +217,7 @@ private struct PocketIonPageSubtitle: View {
             // Under the bar it has the whole width: 17 there cuts no more than 12 between the buttons.
             .pocketIonFont(.caption1, maxPointSize: place == .inBar ? 15 : 17)
             .foregroundStyle(AntigravityTheme.inkSecondary)
-            .lineLimit(1)
+            .lineLimit(place == .inBar ? 1 : Int(PocketIonSpec.Bar.subtitleLines))
             .truncationMode(truncationMode)
             .accessibilityIdentifier("page-bar-subtitle")
     }
@@ -241,7 +241,7 @@ public struct PocketIonPageBarName: View {
         Text(name)
             .pocketIonFont(.calloutSemibold, maxPointSize: isUnderBar ? nil : 19)
             .foregroundStyle(AntigravityTheme.inkReading)
-            .lineLimit(isUnderBar ? 2 : 1)
+            .lineLimit(isUnderBar ? Int(PocketIonSpec.Bar.nameLines) : 1)
             .truncationMode(.tail)
             .fixedSize(horizontal: false, vertical: isUnderBar)
             .accessibilityAddTraits(.isHeader)
@@ -276,7 +276,7 @@ public struct PocketIonPageBarButtonFace: View {
 
     public var body: some View {
         Image(systemName: systemImage)
-            .font(.system(size: PocketIonMetrics.IconSize.toolbar, weight: .semibold))
+            .font(.system(size: PocketIonMetrics.GlassControl.iconGlyphSize, weight: .semibold))
             .foregroundStyle(AntigravityTheme.inkReading)
             .frame(
                 width: PocketIonMetrics.GlassControl.iconButtonSize,

@@ -79,7 +79,7 @@ struct TopBarShowcaseView: View {
     private var twoButtons: some View {
         HStack(spacing: PocketIonSpec.Distance.inline) {
             button("pencil", lang.t("Edit", "编辑"))
-            button("ellipsis", lang.t("More", "更多操作"))
+            button("ellipsis", lang.t("More", "更多"))
         }
     }
 
@@ -87,7 +87,7 @@ struct TopBarShowcaseView: View {
         AntigravityGlassIconButton(
             systemImage: systemImage,
             diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-            iconSize: PocketIonMetrics.IconSize.toolbar,
+            iconSize: PocketIonMetrics.GlassControl.iconGlyphSize,
             accessibilityLabel: label,
             accessibilityIdentifier: "top-bar-\(systemImage)",
             action: {}

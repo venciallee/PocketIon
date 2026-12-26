@@ -402,8 +402,8 @@ public struct TurnDiffReviewViewController: View {
                 AntigravityGlassIconButton(
                     systemImage: "list.bullet",
                     diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                    iconSize: PocketIonMetrics.IconSize.toolbar,
-                    accessibilityLabel: lang.t("Go to file", "跳转文件"),
+                    iconSize: PocketIonMetrics.GlassControl.iconGlyphSize,
+                    accessibilityLabel: lang.t("Go to file", "跳转到文件"),
                     accessibilityIdentifier: "diff-summary-pill"
                 ) {
                     AntigravityHaptics.selection()

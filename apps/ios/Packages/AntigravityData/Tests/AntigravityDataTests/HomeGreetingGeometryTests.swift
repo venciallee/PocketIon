@@ -15,22 +15,22 @@ struct HomeGreetingGeometryTests {
 
     @Test
     func bothEndsStandWhereTheBoardPutsThem() {
-        // Board y minus 106 (the scroll view starts 6 pt under the bar), board x minus 16.
+        // Board y minus 116 (16 under the buttons of the bar, where every page starts), board x minus 16.
         #expect(isClose(board.badgeLeading(at: 0), 153))
-        #expect(isClose(board.badgeTop(at: 0), 21))
+        #expect(isClose(board.badgeTop(at: 0), 11))
         #expect(isClose(board.badgeSide(at: 0), 52))
-        #expect(isClose(board.helloTop(at: 0), 87))
+        #expect(isClose(board.helloTop(at: 0), 77))
         #expect(isClose(board.helloLeading(at: 0) + 147 / 2, 179))
-        #expect(isClose(board.titleTop, 113))
-        #expect(isClose(board.listsTop(at: 0), 197))
+        #expect(isClose(board.titleTop, 103))
+        #expect(isClose(board.listsTop(at: 0), 187))
 
         #expect(isClose(board.badgeLeading(at: 1), 0))
-        #expect(isClose(board.badgeTop(at: 1), 10))
+        #expect(isClose(board.badgeTop(at: 1), 0))
         #expect(isClose(board.badgeSide(at: 1), 40))
         #expect(isClose(board.helloLeading(at: 1), 52))
-        #expect(isClose(board.helloTop(at: 1), 10))
-        #expect(isClose(board.countsTop(at: 1), 30))
-        #expect(isClose(board.listsTop(at: 1), 62))
+        #expect(isClose(board.helloTop(at: 1), 0))
+        #expect(isClose(board.countsTop(at: 1), 20))
+        #expect(isClose(board.listsTop(at: 1), 52))
     }
 
     @Test
@@ -38,8 +38,8 @@ struct HomeGreetingGeometryTests {
         #expect(isClose(board.helloRise, 4))
         for step in 0...20 {
             let p = CGFloat(step) / 20
-            #expect(isClose(board.helloTop(at: p), 87 - 77 * pow(p, 4)))
-            #expect(isClose(board.listsTop(at: p), 197 - 135 * p, 0.05), "lists at \(p)")
+            #expect(isClose(board.helloTop(at: p), 77 - 77 * pow(p, 4)))
+            #expect(isClose(board.listsTop(at: p), 187 - 135 * p, 0.05), "lists at \(p)")
         }
     }
 

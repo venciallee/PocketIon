@@ -732,7 +732,7 @@ public struct AgentsHomeViewController: View {
             AntigravityGlassIconButton(
                 systemImage: "sidebar.left",
                 diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                iconSize: PocketIonMetrics.IconSize.toolbar,
+                iconSize: PocketIonMetrics.GlassControl.iconGlyphSize,
                 accessibilityLabel: lang.t("Open sidebar", "打开侧边栏"),
                 accessibilityIdentifier: PocketIonAccessibilityID.Home.sidebarButton
             ) {
@@ -748,7 +748,7 @@ public struct AgentsHomeViewController: View {
             AntigravityGlassIconButton(
                 systemImage: "magnifyingglass",
                 diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                iconSize: PocketIonMetrics.IconSize.toolbar,
+                iconSize: PocketIonMetrics.GlassControl.iconGlyphSize,
                 accessibilityLabel: lang.t("Search conversations", "搜索对话"),
                 accessibilityIdentifier: "btn-global-search"
             ) {
@@ -866,7 +866,7 @@ public struct AgentsHomeViewController: View {
             if isEmpty {
                 Color.clear
                     .containerRelativeFrame(.vertical) { height, _ in
-                        max(48, (height - 200) * 0.42) - HomeGreetingGeometry.largeTop
+                        max(48, (height - 200) * 0.42) - HomeGreetingGeometry.largeTop - TopBarPolicy.contentTop()
                     }
                     .allowsHitTesting(false)
             }

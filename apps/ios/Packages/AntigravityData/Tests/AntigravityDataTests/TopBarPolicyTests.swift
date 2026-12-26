@@ -1,34 +1,22 @@
 import XCTest
 @testable import AntigravityData
 
-/// The page's top bar (`STANDARD.md`, "Top bar"). Mirrors Kotlin `TopBarPolicyTest` case for case.
+/// The page's top bar (`STANDARD.md`, "Top bar"). The twin of Kotlin `TopBarPolicyTest`.
 final class TopBarPolicyTests: XCTestCase {
-    /// Body is 17 at the normal size and 28 at the first accessibility size.
-    private let firstAccessibilityScale: CGFloat = 28.0 / 17.0
-
-    func testTheTitleStaysInTheBarBelowTheAccessibilitySizes() {
-        for scale: CGFloat in [1, 1.12, 1.24, 1.35] {
-            XCTAssertEqual(TopBarPolicy.titlePlace(textScale: scale), .inBar, "\(scale)")
-        }
-        XCTAssertEqual(TopBarPolicy.titlePlace(isAccessibilitySize: false), .inBar)
-    }
-
     func testVeryLargeTextPutsTheTitleUnderTheBar() {
-        for scale: CGFloat in [firstAccessibilityScale, 1.94, 3.12] {
-            XCTAssertEqual(TopBarPolicy.titlePlace(textScale: scale), .underBar, "\(scale)")
-        }
+        XCTAssertEqual(TopBarPolicy.titlePlace(isAccessibilitySize: false), .inBar)
         XCTAssertEqual(TopBarPolicy.titlePlace(isAccessibilitySize: true), .underBar)
     }
 
-    func testThePlaceChangesExactlyAtTheNumberOfTheStandard() {
-        let limit = PocketIonSpec.Bar.titleUnder / 100
-        XCTAssertEqual(TopBarPolicy.titlePlace(textScale: limit), .underBar)
-        XCTAssertEqual(TopBarPolicy.titlePlace(textScale: limit - 0.01), .inBar)
+    /// The system decides where the accessibility sizes begin, so the standard can only repeat it.
+    func testTheStandardNamesTheFirstAccessibilitySize() {
+        let usualBody: CGFloat = 17
+        let firstAccessibilityBody: CGFloat = 28
+        XCTAssertEqual((firstAccessibilityBody / usualBody * 100).rounded(), PocketIonSpec.Bar.titleUnder)
     }
 
     func testATitleGets80PercentSmallBeforeItIsCut() {
-        XCTAssertEqual(TopBarPolicy.leastTitleSize(28), 22.4, accuracy: 0.001)
-        XCTAssertEqual(TopBarPolicy.leastTitleSize(22), 17.6, accuracy: 0.001)
+        XCTAssertEqual(TopBarPolicy.leastTitleScale, 0.8, accuracy: 0.001)
     }
 
     func testThePageStarts16UnderTheButtonsAndTheBarHas6OfIt() {

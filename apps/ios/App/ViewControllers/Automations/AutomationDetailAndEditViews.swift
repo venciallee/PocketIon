@@ -320,7 +320,7 @@ public struct AutomationDetailView: View {
                 AntigravityGlassIconButton(
                     systemImage: "pencil",
                     diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                    iconSize: PocketIonMetrics.IconSize.toolbar,
+                    iconSize: PocketIonMetrics.GlassControl.iconGlyphSize,
                     accessibilityLabel: lang.t("Edit", "编辑"),
                     accessibilityIdentifier: "btn-edit-automation"
                 ) {
@@ -332,7 +332,7 @@ public struct AutomationDetailView: View {
                 } label: {
                     PocketIonPageBarButtonFace(systemImage: "ellipsis")
                 }
-                .accessibilityLabel(lang.t("More", "更多操作"))
+                .accessibilityLabel(lang.t("More", "更多"))
                 .accessibilityIdentifier("btn-detail-overflow-automation")
             }
         }

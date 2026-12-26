@@ -933,8 +933,8 @@ public struct StructuredQuestionCardView: View {
             AntigravityGlassIconButton(
                 systemImage: "ellipsis",
                 diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                iconSize: PocketIonMetrics.IconSize.toolbar,
-                accessibilityLabel: lang.t("More", "更多操作"),
+                iconSize: PocketIonMetrics.GlassControl.iconGlyphSize,
+                accessibilityLabel: lang.t("More", "更多"),
                 accessibilityIdentifier: "btn-question-more"
             ) {
                 store.presentedSheet = nil
