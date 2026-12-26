@@ -200,6 +200,7 @@ import dev.antigravity.android.core.ui.components.PocketIonConfirmDialog
 import dev.antigravity.android.core.ui.components.KeyboardFriendlyBox
 import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
 import dev.antigravity.android.core.ui.components.keepsEndInView
+import dev.antigravity.android.core.ui.components.tonalFillOnCard
 import dev.antigravity.shared.model.ConversationMenuModel
 import dev.antigravity.shared.model.ConversationMenuSurface
 import dev.antigravity.shared.model.InteractionDecision
@@ -3665,32 +3666,16 @@ fun CascadeChatScreen(
                                         }
                                     }
                                 }
-                                Surface(
+                                PocketIonSecondaryButton(
+                                    text = if (missingSkill != null) UeWords.edit(lang) else tr("Retry Send", "重试发送"),
                                     onClick = if (missingSkill != null) editFailedSend else retryFailedSend,
-                                    shape = CircleShape,
-                                    color = colors.statusError,
-                                    modifier = Modifier
-                                        .defaultMinSize(minHeight = 36.dp)
-                                        .testTag(if (missingSkill != null) "btn-empty-failed-edit" else "btn-empty-failed-retry"),
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = if (missingSkill != null) LineGlyphs.Edit else Icons.Rounded.Refresh,
-                                            contentDescription = null,
-                                            tint = Color.White,
-                                            modifier = Modifier.size(14.dp),
-                                        )
-                                        Text(
-                                            text = if (missingSkill != null) UeWords.edit(lang) else tr("Retry Send", "重试发送"),
-                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                            color = Color.White,
-                                        )
-                                    }
-                                }
+                                    size = PocketIonButtonSize.SMALL_40,
+                                    leadingIcon = if (missingSkill != null) LineGlyphs.Edit else Icons.Rounded.Refresh,
+                                    containerColor = colors.tonalFillOnCard,
+                                    modifier = Modifier.testTag(
+                                        if (missingSkill != null) "btn-empty-failed-edit" else "btn-empty-failed-retry",
+                                    ),
+                                )
                                 PocketIonDestructiveButton(
                                     text = tr("Delete", "删除"),
                                     onClick = {

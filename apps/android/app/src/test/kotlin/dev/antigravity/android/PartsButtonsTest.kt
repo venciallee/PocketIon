@@ -63,10 +63,15 @@ import dev.antigravity.android.core.ui.components.WORKING_RING_TEST_TAG
 import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.ui.ApprovalCheckButton
+import dev.antigravity.android.ui.chat.CascadeChatScreen
 import dev.antigravity.android.ui.chat.DockedAgentQuestionPanel
 import dev.antigravity.android.ui.chat.GenericFallbackInteractionCard
 import dev.antigravity.android.ui.chat.InChatAutomationCard
+import dev.antigravity.android.ui.chat.UserInputStepView
+import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.ApprovalCheckProgress
+import dev.antigravity.shared.domain.FailedSendRequest
+import dev.antigravity.shared.domain.InMemoryProjectionStorage
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.AskQuestionInteractionSpec
 import dev.antigravity.shared.model.AutomationItem
@@ -77,6 +82,7 @@ import dev.antigravity.shared.model.CortexStepType
 import dev.antigravity.shared.model.PermissionInteractionSpec
 import dev.antigravity.shared.model.RequestedInteraction
 import dev.antigravity.shared.model.UeSpec
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -528,6 +534,86 @@ class PartsButtonsTest {
         composeRule.waitForIdle()
         line.assertHeightIsEqualTo(48.dp).assertIsNotEnabled().assertTextEquals("Checking approval…").performClick()
         assertEquals(1, checks)
+    }
+
+    private fun failedSend(cascadeId: String) = FailedSendRequest(
+        cascadeId = cascadeId,
+        stepIndex = 0,
+        message = "Check the nightly build",
+        errorMessage = "MacBook Pro is offline",
+    )
+
+    /** The page says in red what failed. Its buttons are the usual ones: a quiet Retry, and Delete without a fill. */
+    private fun assertUsualButtons(retry: String, delete: String) {
+        val retryPlace = bounds(composeRule.onNodeWithTag(retry))
+        val deletePlace = bounds(composeRule.onNodeWithTag(delete))
+        assertEquals(retryPlace.height.value, deletePlace.height.value, 0.5f)
+        assertEquals(retryPlace.top.value, deletePlace.top.value, 0.5f)
+        assertNotEquals(AntigravityDesignTokens.extendedColors(darkTheme = false).statusError.toArgb(), fillOf(retry))
+    }
+
+    @Test
+    fun aFailedMessageHasTheUsualButtons() {
+        val tapped = mutableListOf<String>()
+        show {
+            UserInputStepView(
+                step = CascadeStep(
+                    cascadeId = "demo-chat",
+                    stepIndex = 0,
+                    type = CortexStepType.USER_INPUT,
+                    status = CortexStepStatus.DONE,
+                    userInput = "Check the nightly build",
+                ),
+                failedSend = failedSend("demo-chat"),
+                onRetryFailedSend = { tapped += "retry" },
+                onDismissFailedSend = { tapped += "delete" },
+            )
+        }
+        assertUsualButtons("btn-user-failed-retry", "btn-user-failed-dismiss")
+        composeRule.onNodeWithTag("btn-user-failed-retry").assertTextEquals("Retry").performClick()
+        composeRule.onNodeWithTag("btn-user-failed-dismiss").assertTextEquals("Delete").performClick()
+        composeRule.runOnIdle { assertEquals(listOf("retry", "delete"), tapped) }
+    }
+
+    @Test
+    fun aFailedMessageOnAnEmptyPageHasTheUsualButtons() {
+        val storage = InMemoryProjectionStorage()
+        val coordinator = AntigravityCoreCoordinator(
+            projectionStorage = storage,
+            autoPreloadConversations = false,
+            enableForegroundHeartbeatLoop = false,
+        )
+        try {
+            coordinator.isVerificationMode = false
+            runBlocking {
+                storage.saveFailedSend(failedSend("demo-chat"))
+                coordinator.hydratePersistedDeliveryState()
+                // The message comes back with a bubble. Without one, on screen or stored, the page has only the card.
+                storage.saveSteps("demo-chat", emptyList())
+            }
+            coordinator.chatStore.setActiveCascade("demo-chat")
+            coordinator.chatStore.seedFixtureSteps(mapOf("demo-chat" to emptyList()), questions = emptyList())
+            show {
+                CascadeChatScreen(
+                    coordinator = coordinator,
+                    onBack = {},
+                    onOpenDiffReview = {},
+                    onOpenPlanReview = {},
+                    onOpenAddContext = {},
+                    onOpenModelAndMode = {},
+                    onOpenOverview = {},
+                    onOpenSideQuestion = {},
+                    onOpenSwarmBoard = {},
+                    onOpenVoiceMode = {},
+                    onBiometricPrompt = { _, _ -> },
+                )
+            }
+            assertUsualButtons("btn-empty-failed-retry", "btn-empty-failed-dismiss")
+            composeRule.onNodeWithTag("btn-empty-failed-retry").assertIsEnabled().assertTextEquals("Retry Send")
+            composeRule.onNodeWithTag("btn-empty-failed-dismiss").assertIsEnabled().assertTextEquals("Delete")
+        } finally {
+            runBlocking { coordinator.close() }
+        }
     }
 
     private fun automation(section: AutomationSectionKind, isRunning: Boolean = false, error: String? = null) = AutomationItem(

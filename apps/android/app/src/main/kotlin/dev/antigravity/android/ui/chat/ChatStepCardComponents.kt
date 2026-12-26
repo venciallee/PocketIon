@@ -1174,37 +1174,13 @@ internal fun UserInputStepView(
                         textOnly = true,
                         modifier = Modifier.testTag("btn-user-failed-dismiss"),
                     )
-                    Surface(
+                    PocketIonSecondaryButton(
+                        text = if (missingSkill != null) UeWords.edit(LocalAppLanguage.current) else tr("Retry", "重试发送"),
                         onClick = if (missingSkill != null) onEditFailedSend else onRetryFailedSend,
-                        shape = CircleShape,
-                        color = colors.statusError,
-                        shadowElevation = 0.dp,
-                        modifier = Modifier
-                            .defaultMinSize(minHeight = 32.dp)
-                            .testTag(if (missingSkill != null) "btn-user-failed-edit" else "btn-user-failed-retry"),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        ) {
-                            Icon(
-                                imageVector = if (missingSkill != null) LineGlyphs.Edit else Icons.Rounded.Refresh,
-                                contentDescription = null,
-                                tint = colors.canvasObsidian,
-                                modifier = Modifier.size(13.dp),
-                            )
-                            Text(
-                                text = if (missingSkill != null) {
-                                    UeWords.edit(LocalAppLanguage.current)
-                                } else {
-                                    tr("Retry", "重试发送")
-                                },
-                                style = style.typography.labelMedium,
-                                color = colors.canvasObsidian,
-                            )
-                        }
-                    }
+                        size = PocketIonButtonSize.SMALL_40,
+                        leadingIcon = if (missingSkill != null) LineGlyphs.Edit else Icons.Rounded.Refresh,
+                        modifier = Modifier.testTag(if (missingSkill != null) "btn-user-failed-edit" else "btn-user-failed-retry"),
+                    )
                 }
             }
         }
