@@ -123,9 +123,15 @@ struct PullToRefreshResultTests {
     @Test
     func aRefreshThatAnotherOneTookOverDidNotFail() async {
         let store = makeStore()
-        store.hostRefreshExecutorOverrideForTesting = { _ in throw CancellationError() }
+        // Runs until it is cancelled, so it cannot be over before the test looks.
+        store.hostRefreshExecutorOverrideForTesting = { _ in
+            try await Task.sleep(for: .seconds(60))
+            throw CancellationError()
+        }
         let pull = Task { @MainActor in await store.refreshFromHomePull() }
-        for _ in 0..<200 where store.inFlightHostRefreshTasks.isEmpty { await Task.yield() }
+        let deadline = ContinuousClock.now + .seconds(10)
+        while store.inFlightHostRefreshTasks.isEmpty, ContinuousClock.now < deadline { await Task.yield() }
+        #expect(!store.inFlightHostRefreshTasks.isEmpty)
         store.inFlightHostRefreshTasks.values.forEach { $0.cancel() }
         await pull.value
         #expect(store.currentActionFeedback == nil)
