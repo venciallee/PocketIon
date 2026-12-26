@@ -11,7 +11,6 @@ struct DesktopCompatBannerView: View {
     let lang: AppLanguage
     let onOpenGuide: () -> Void
     let onRetry: () -> Void
-    let onCopyDiagnostics: () -> Void
     let onDismiss: () -> Void
 
     var body: some View {
@@ -24,10 +23,9 @@ struct DesktopCompatBannerView: View {
             actionTitle: actionTitle,
             actionIdentifier: "btn-compat-banner-action",
             onAction: action,
-            dismissLabel: lang.t("Dismiss version notice", "关闭版本提示"),
             dismissIdentifier: "btn-compat-banner-dismiss",
             onDismiss: onDismiss,
-            extra: diagnostics
+            onOpen: opensOnWords ? onOpenGuide : nil
         )
         .monospacedDigit()
     }
@@ -58,14 +56,9 @@ struct DesktopCompatBannerView: View {
         }
     }
 
-    /// The banner has one button, so this is in the menu of a long press.
-    private var diagnostics: PocketIonBannerExtra? {
-        guard case .verifyBothSides = assessment.action else { return nil }
-        return PocketIonBannerExtra(
-            title: lang.t("Copy diagnostics", "复制诊断信息"),
-            systemImage: "doc.on.doc",
-            action: onCopyDiagnostics
-        )
+    /// Its one button is Retry. The versions and the diagnostics are in the sheet, which the button opens in the other cases.
+    private var opensOnWords: Bool {
+        if case .verifyBothSides = assessment.action { true } else { false }
     }
 
     private var headlineText: String {
@@ -128,6 +121,7 @@ struct DesktopCompatUpdateGuideSheet: View {
     let appVersion: String
     let lang: AppLanguage
     let onRetryCheck: () -> Void
+    let onCopied: () -> Void
     @Environment(\.dismiss) private var dismiss
 
     private var resolvedHost: String {
@@ -260,20 +254,41 @@ struct DesktopCompatUpdateGuideSheet: View {
                 .padding(.horizontal, PocketIonSpacing.s4)
             }
 
-            PocketIonCapsuleButton(
-                lang.t("Done", "完成"),
-                role: .prominent,
-                size: .large,
-                isFullWidth: true,
-                accessibilityIdentifier: "btn-compat-sheet-done"
-            ) {
-                onRetryCheck()
-                dismiss()
+            VStack(spacing: PocketIonSpacing.s8) {
+                PocketIonCapsuleButton(
+                    assessment.settingsStatus == .checkVersions ? PocketIonWords.retry(lang) : lang.t("Done", "完成"),
+                    role: .prominent,
+                    size: .large,
+                    isFullWidth: true,
+                    accessibilityIdentifier: "btn-compat-sheet-done"
+                ) {
+                    onRetryCheck()
+                    dismiss()
+                }
+                if assessment.settingsStatus == .checkVersions {
+                    PocketIonCapsuleButton(
+                        lang.t("Copy diagnostics", "复制诊断信息"),
+                        role: .secondary,
+                        size: .large,
+                        isFullWidth: true,
+                        accessibilityIdentifier: "btn-compat-sheet-copy-diagnostics"
+                    ) {
+                        UIPasteboard.general.string = diagnostics
+                        onCopied()
+                        // The toast that says so waits behind a sheet.
+                        dismiss()
+                    }
+                }
             }
             .padding(.top, PocketIonSpacing.s4)
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("sheet-desktop-version-compat")
+    }
+
+    private var diagnostics: String {
+        "PocketIon iOS \(appVersion) | Host \(hostName) (\(assessment.serverVersion ?? "unknown")) | "
+            + "Error: \(assessment.activeProtocolError ?? "none")"
     }
 
     private var latestAvailableAppVersion: String? {
@@ -371,12 +386,6 @@ struct ChatDesktopCompatBannerSection: View {
                     onRetry: {
                         Task { await store.refreshHostCapabilitiesFromClient() }
                     },
-                    onCopyDiagnostics: {
-                        let appVer = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
-                        let diag = "PocketIon iOS \(appVer) | Host \(store.activeHost.hostname) (\(assessment.serverVersion ?? "unknown")) | Error: \(assessment.activeProtocolError ?? "none")"
-                        UIPasteboard.general.string = diag
-                        store.postActionFeedback(.copied())
-                    },
                     onDismiss: {
                         withAnimation(PocketIonRise.animation) {
                             store.dismissCurrentCompatibilityBanner()
@@ -390,16 +399,20 @@ struct ChatDesktopCompatBannerSection: View {
         }
         .animation(PocketIonRise.animation, value: shouldShow)
         .sheet(isPresented: $showCompatUpdateGuide) {
-            let appVer = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
             DesktopCompatUpdateGuideSheet(
                 assessment: store.desktopVersionCompatibility,
                 hostName: store.activeHost.hostname,
-                appVersion: appVer,
+                appVersion: Self.appVersion,
                 lang: lang,
                 onRetryCheck: {
                     Task { await store.refreshHostCapabilitiesFromClient() }
-                }
+                },
+                onCopied: { store.postActionFeedback(.copied()) }
             )
         }
+    }
+
+    private static var appVersion: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
     }
 }

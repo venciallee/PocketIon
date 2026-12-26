@@ -539,7 +539,8 @@ public struct RemotePairingViewController: View {
                     lang: lang,
                     onRetryCheck: {
                         Task { await store.refreshHostCapabilitiesFromClient() }
-                    }
+                    },
+                    onCopied: { store.postActionFeedback(.copied()) }
                 )
             }
         }

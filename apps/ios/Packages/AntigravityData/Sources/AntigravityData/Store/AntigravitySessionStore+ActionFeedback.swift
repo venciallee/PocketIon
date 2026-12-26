@@ -90,7 +90,16 @@ extension AntigravitySessionStore {
         pendingActionFeedbackTasks.removeValue(forKey: operationKey)?.cancel()
     }
 
-    internal func resolveActionFailureReason(_ error: Error?) -> (en: String, zh: String) {
+    /// - Parameter namesTheAnswer: says that the computer didn't answer, or answered with an error, instead of only
+    ///   "Try again".
+    internal func resolveActionFailureReason(
+        _ error: Error?,
+        namesTheAnswer: Bool = false
+    ) -> (en: String, zh: String) {
+        let hostName = activeHost.hostname.trimmingCharacters(in: .whitespacesAndNewlines)
+        let failure = error.flatMap { SheetListFailure.from($0, channel: activeHost.channel) }
+        // A rejected sign-in makes the computer look offline too, and signing in again is what helps.
+        if let failure, failure.kind == .signIn { return Self.reasons(of: failure, hostName: hostName) }
         let isOfflineError: Bool = {
             guard let error else { return !activeHost.isOnline }
             if ProtocolCompatibilityEngine.isInstanceNotRegisteredError(error) {
@@ -107,11 +116,21 @@ extension AntigravitySessionStore {
                 || lower.contains("timed out")
         }()
         let isUnimplemented = error.map { ProtocolCompatibilityEngine.isMethodUnimplementedError($0) } ?? false
-        let hostName = activeHost.hostname.trimmingCharacters(in: .whitespacesAndNewlines)
         return ActionFeedback.resolveFailureReason(
             hostName: hostName.isEmpty ? nil : hostName,
             isHostOffline: isOfflineError,
-            isMethodUnimplemented: isUnimplemented
+            isMethodUnimplemented: isUnimplemented,
+            otherwise: failure.flatMap { namesTheAnswer ? Self.reasons(of: $0, hostName: hostName) : nil }
+                ?? ActionFeedback.tryAgain
+        )
+    }
+
+    private static func reasons(of failure: SheetListFailure, hostName: String) -> (en: String, zh: String) {
+        // The whole sentence is too long for a toast.
+        if failure.kind == .signIn, !failure.isHostRefusal { return HostRemovalFailure.signInExpired.reason }
+        return (
+            failure.message(computer: hostName, language: .english),
+            failure.message(computer: hostName, language: .zhHans)
         )
     }
 

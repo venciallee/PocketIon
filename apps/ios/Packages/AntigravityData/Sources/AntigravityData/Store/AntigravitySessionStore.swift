@@ -346,7 +346,9 @@ public final class AntigravitySessionStore {
     public var isAwaitingCloudTriggerOAuthReturn: Bool = false
     public var pendingCloudTriggerOAuthOptionId: String? = nil
     public var isRenewingTriggerCredentials: Bool = false
+    /// What didn't work while an account was connected or credentials were refreshed.
     public var cloudTriggerAuthNotice: String? = nil
+    /// Stopping halfway is no error.
     public var cloudTriggerAuthNoticeIsError: Bool = false
     @ObservationIgnored internal var cloudTriggerOAuthPollTask: Task<Void, Never>? = nil
     public var contextCandidates: [ContextCandidateItem]
@@ -1462,7 +1464,7 @@ public final class AntigravitySessionStore {
             }
         }
     }
-    public private(set) var compatibilityNoticeRevision: UInt64 = 0
+    internal private(set) var compatibilityNoticeRevision: UInt64 = 0
     public var lastRecordedErrorCode: String? = nil
     public var lastRecordedErrorTimestamp: Date? = nil
     public var isCloudReauthRequired: Bool = false
@@ -1598,10 +1600,7 @@ public final class AntigravitySessionStore {
         postActionFeedback(.notice(id: noticeFeedbackId(compatibilityNoticeRevision), message: trimmed))
     }
 
-    public func dismissCompatibilityNotice(matchingRevision: UInt64? = nil) {
-        if let matchingRevision, compatibilityNoticeRevision != matchingRevision {
-            return
-        }
+    public func dismissCompatibilityNotice() {
         compatibilityNoticeText = nil
     }
 
@@ -1652,11 +1651,8 @@ public final class AntigravitySessionStore {
         !isVerificationMode && (hasPairedBackend || isLiveBackendConnected)
     }
 
-    internal func handleLiveCapabilityWriteError(
-        _ error: Error,
-        capability: HostCapability,
-        fallbackActionLabel: String
-    ) async {
+    /// What a failed write tells about the computer: what it can't do, and whether it is there at all.
+    internal func noteFailedWrite(_ error: Error) async {
         await refreshHostCapabilitiesFromClient()
         if ProtocolCompatibilityEngine.isInstanceNotRegisteredError(error) {
             markLocalHostOffline(
@@ -1665,23 +1661,44 @@ public final class AntigravitySessionStore {
                 error: error
             )
         }
+    }
+
+    /// A toast that says what couldn't be done and why. A computer that is too old gets a notice: trying again won't help.
+    /// - Parameters:
+    ///   - what: the words after "Couldn’t" and "无法".
+    ///   - retry: does the same again. `nil` only where what failed is on the screen with its own button.
+    internal func handleLiveCapabilityWriteError(
+        _ error: Error,
+        capability: HostCapability,
+        what: (en: String, zh: String),
+        retry: (@MainActor () -> Void)? = nil
+    ) async {
+        await noteFailedWrite(error)
         if ProtocolCompatibilityEngine.isMethodUnimplementedError(error) {
             presentCompatibilityNotice(activeHostCapabilities.userFacingUnsupportedMessage(for: capability))
-        } else {
-            let formatted = ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
-            presentCompatibilityNotice("\(fallbackActionLabel) failed: \(formatted)")
+            return
         }
+        guard !isVerificationMode else { return }
+        let reason = resolveActionFailureReason(error, namesTheAnswer: true)
+        postActionFeedback(
+            .failed(
+                en: "\(PocketIonWords.couldnt(what.en, .english)) \u{00B7} \(reason.en)",
+                zh: "\(PocketIonWords.couldnt(what.zh, .zhHans)) \u{00B7} \(reason.zh)",
+                retryActionId: retry == nil ? nil : "retry_write"
+            ),
+            onAction: retry
+        )
     }
 
     /// Standardized live-backend write transaction template eliminating ad-hoc `try?` fake successes.
     /// - Executes `optimistic()` immediately on `@MainActor`.
     /// - In offline/ESDD verification mode (`!isLiveBackendActive`), returns `offlineResult()` without network I/O.
-    /// - Against a live host, dispatches `remote(client)`; on error, runs `rollback()` and posts an honest
-    ///   compatibility or failure notice via `handleLiveCapabilityWriteError`.
+    /// - Against a live host, dispatches `remote(client)`; on error, runs `rollback()` and says what failed
+    ///   (`handleLiveCapabilityWriteError`).
     @discardableResult
     public func performLiveCapabilityWrite<ResultValue: Sendable>(
         capability: HostCapability,
-        actionLabel: String,
+        what: (en: String, zh: String),
         optimistic: () -> Void = {},
         offlineResult: () -> ResultValue? = { nil },
         remote: @escaping @Sendable (AntigravityRPCClient) async throws -> ResultValue,
@@ -1704,7 +1721,7 @@ public final class AntigravitySessionStore {
             await handleLiveCapabilityWriteError(
                 error,
                 capability: capability,
-                fallbackActionLabel: actionLabel
+                what: what
             )
             return nil
         }
@@ -5558,7 +5575,10 @@ public final class AntigravitySessionStore {
                     await handleLiveCapabilityWriteError(
                         error,
                         capability: .conversationAnnotations,
-                        fallbackActionLabel: "Marking conversation read"
+                        what: ("mark as read", "标为已读"),
+                        retry: { [weak self] in
+                            Task { await self?.markRead(trimmed, instanceUuidOverride: instanceUuidOverride, emitErrors: true) }
+                        }
                     )
                 }
                 return false
@@ -5739,7 +5759,8 @@ public final class AntigravitySessionStore {
             await handleLiveCapabilityWriteError(
                 error,
                 capability: .conversationAnnotations,
-                fallbackActionLabel: "Auto-pinning conversation"
+                what: ("pin the conversation", "置顶对话"),
+                retry: { [weak self] in self?.pinCascade(cascadeId) }
             )
         }
     }

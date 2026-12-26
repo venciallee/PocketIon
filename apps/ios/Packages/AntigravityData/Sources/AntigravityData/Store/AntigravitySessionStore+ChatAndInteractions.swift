@@ -1155,7 +1155,8 @@ extension AntigravitySessionStore {
                                 await self.handleLiveCapabilityWriteError(
                                     error,
                                     capability: .conversationAnnotations,
-                                    fallbackActionLabel: "Syncing conversation permission preset"
+                                    what: ("set the permissions", "设置权限"),
+                                    retry: { [weak self] in self?.setConversationPermissionPreset(draftOverride, for: targetCascadeId) }
                                 )
                             }
                         }
@@ -3120,7 +3121,8 @@ extension AntigravitySessionStore {
                 await self.handleLiveCapabilityWriteError(
                     error,
                     capability: .backgroundTaskControl,
-                    fallbackActionLabel: "Stopping agent"
+                    what: ("stop the agent", "停止 Agent"),
+                    retry: { [weak self] in self?.stopCascadeStreaming(cid) }
                 )
             }
         }
@@ -4794,7 +4796,8 @@ extension AntigravitySessionStore {
                 await self.handleLiveCapabilityWriteError(
                     error,
                     capability: .backgroundTaskControl,
-                    fallbackActionLabel: "Cancelling background task"
+                    what: ("stop the background task", "停止后台任务"),
+                    retry: { [weak self] in self?.cancelBackgroundTask(taskId) }
                 )
             }
         }
@@ -4821,7 +4824,8 @@ extension AntigravitySessionStore {
                 await self.handleLiveCapabilityWriteError(
                     error,
                     capability: .backgroundTaskControl,
-                    fallbackActionLabel: "Stopping subagent"
+                    what: ("stop the subagent", "停止子 Agent"),
+                    retry: { [weak self] in self?.stopSubagent(subagentId) }
                 )
             }
         }
@@ -4837,6 +4841,16 @@ extension AntigravitySessionStore {
         if let initialPrompt, !initialPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             sendSideQuestion(initialPrompt)
         }
+    }
+
+    /// The thread shows it as the answer.
+    private func sideQuestionFailure(_ error: Error) -> String {
+        guard !ProtocolCompatibilityEngine.isMethodUnimplementedError(error) else {
+            return activeHostCapabilities.userFacingUnsupportedMessage(for: .sideQuestion)
+        }
+        let reason = resolveActionFailureReason(error, namesTheAnswer: true)
+        let language = appearancePreferences.language
+        return "\(PocketIonWords.couldnt(language.t("ask this", "提问"), language)) \u{00B7} \(language.t(reason.en, reason.zh))"
     }
 
     public func sendSideQuestion(_ text: String) {
@@ -4860,18 +4874,9 @@ extension AntigravitySessionStore {
                     reply = try await clientRef.sendSideQuestion(cascadeId: cid, question: trimmed, threadId: threadId)
                     await self?.refreshHostCapabilitiesFromClient()
                 } catch {
-                    if let self {
-                        await self.handleLiveCapabilityWriteError(
-                            error,
-                            capability: .sideQuestion,
-                            fallbackActionLabel: "/btw side question"
-                        )
-                        let honestText = self.compatibilityNoticeText
-                            ?? self.activeHostCapabilities.userFacingUnsupportedMessage(for: .sideQuestion)
-                        reply = SideQuestionMessage(isUser: false, text: "⚠️ \(honestText)")
-                    } else {
-                        reply = SideQuestionMessage(isUser: false, text: "⚠️ Side question failed: \(error.localizedDescription)")
-                    }
+                    guard let self else { return }
+                    await self.noteFailedWrite(error)
+                    reply = SideQuestionMessage(isUser: false, text: "⚠️ \(self.sideQuestionFailure(error))")
                 }
             } else {
                 reply = SideQuestionMessage(
@@ -5405,6 +5410,30 @@ extension AntigravitySessionStore {
         )
     }
 
+    /// The same for a question that can't wait: what the phone knows, when the computer doesn't answer at once.
+    public func quickRevertPreview(
+        forUserStepIndex userStepIndex: Int,
+        waitAtMost seconds: Double = PocketIonSpec.Wait.show
+    ) async -> RevertPreviewResult {
+        let onPhone = RevertPreviewResult(
+            files: RevertPreviewResult.deriveLocally(from: activeSteps, targetStepIndex: userStepIndex - 1),
+            isDerivedLocally: true
+        )
+        // Not a task group: that waits for the request to end, and with a busy relay it stands in a queue it can't leave.
+        let (answers, answer) = AsyncStream.makeStream(of: RevertPreviewResult.self)
+        let request = Task { answer.yield(await fetchRevertPreview(forUserStepIndex: userStepIndex)) }
+        let wait = Task {
+            try? await Task.sleep(for: .seconds(seconds))
+            answer.yield(onPhone)
+        }
+        defer {
+            request.cancel()
+            wait.cancel()
+        }
+        for await first in answers { return first }
+        return onPhone
+    }
+
     /// Undoes a delivered user message (`stepIndex - 1`), restores its prompt text into the composer
     /// for edit-and-resend, and rolls back cleanly if the host rejects the revert RPC.
     public func revertUserMessage(
@@ -5568,7 +5597,18 @@ extension AntigravitySessionStore {
                 await self.handleLiveCapabilityWriteError(
                     error,
                     capability: .revertToStep,
-                    fallbackActionLabel: "Reverting conversation"
+                    what: ("revert the conversation", "回退对话"),
+                    retry: { [weak self] in
+                        guard let self else { return }
+                        if self.activeCascadeId != cid { self.selectCascade(cid) }
+                        self.revertConversationToStep(
+                            stepIndex,
+                            conversationOnly: conversationOnly,
+                            restoredDraftText: restoredDraftText,
+                            restoredUserInputItems: restoredUserInputItems,
+                            longTextLimit: longTextLimit
+                        )
+                    }
                 )
             }
         }
@@ -5734,7 +5774,8 @@ extension AntigravitySessionStore {
                 await self.handleLiveCapabilityWriteError(
                     error,
                     capability: .forkConversation,
-                    fallbackActionLabel: "Forking conversation"
+                    what: ("fork the conversation", "分叉对话"),
+                    retry: { [weak self] in self?.forkConversation(fromStep: step, target: target) }
                 )
             }
         }

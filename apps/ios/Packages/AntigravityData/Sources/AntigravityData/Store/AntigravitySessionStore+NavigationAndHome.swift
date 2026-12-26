@@ -4217,6 +4217,11 @@ extension AntigravitySessionStore {
         listedIndex(of: cascadeId).map { summaries[$0] }
     }
 
+    internal func pinCascade(_ cascadeId: String) {
+        guard let listed = listedConversation(cascadeId), !listed.isPinned else { return }
+        setCascadePinned(cascadeId, isPinned: true, known: listed)
+    }
+
     public func togglePinCascade(_ cascadeId: String) {
         guard let listed = listedConversation(cascadeId) else { return }
         setCascadePinned(cascadeId, isPinned: !listed.isPinned, known: listed)
@@ -4332,6 +4337,7 @@ extension AntigravitySessionStore {
         guard !isVerificationMode, !cascadeId.hasPrefix("cas-") else { return }
         let engineRef = kmpEngine
         let clientRef = rpcClient
+        // Without a paired computer there is nothing to tell it, and the phone's own state stands.
         let isLive = isLiveBackendActive
         Task { [weak self] in
             do {
@@ -4349,9 +4355,10 @@ extension AntigravitySessionStore {
                         instanceUuidOverride: existing.originInstanceUuid
                     )
                     await self?.refreshHostCapabilitiesFromClient()
+                } else {
+                    throw Self.hostOfflineError
                 }
             } catch {
-                // Without a computer there is nothing to tell it, and the phone's own state stands.
                 guard let self, isLive else { return }
                 self.applyUnreadBatchLocally(targets: [existing], isUnread: !isUnread)
                 self.clearPendingUnreadOverride(cascadeId: cascadeId)
@@ -4400,6 +4407,8 @@ extension AntigravitySessionStore {
                 } else if let activeClient = self?.rpcClient ?? clientRef {
                     try await activeClient.renameCascade(cascadeId: cascadeId, newTitle: trimmed, instanceUuidOverride: originUuid)
                     await self?.refreshHostCapabilitiesFromClient()
+                } else if !cascadeId.hasPrefix("cas-") {
+                    throw Self.hostOfflineError
                 }
             } catch {
                 guard let self, isLive else { return }
@@ -4411,7 +4420,8 @@ extension AntigravitySessionStore {
                 await self.handleLiveCapabilityWriteError(
                     error,
                     capability: .conversationAnnotations,
-                    fallbackActionLabel: "Renaming conversation"
+                    what: ("rename the conversation", "重命名对话"),
+                    retry: { [weak self] in self?.renameCascade(cascadeId, newTitle: trimmed) }
                 )
             }
         }
@@ -4445,7 +4455,8 @@ extension AntigravitySessionStore {
                 await self.handleLiveCapabilityWriteError(
                     error,
                     capability: .conversationAnnotations,
-                    fallbackActionLabel: "Moving conversation"
+                    what: ("move the conversation", "移动对话"),
+                    retry: { [weak self] in self?.moveCascade(cascadeId, toProject: projectSlug) }
                 )
             }
         }
@@ -4602,6 +4613,8 @@ extension AntigravitySessionStore {
                 } else if let activeClient = self?.rpcClient ?? clientRef {
                     try await activeClient.deleteCascade(cascadeId: cascadeId, instanceUuidOverride: originUuid)
                     await self?.refreshHostCapabilitiesFromClient()
+                } else if !cascadeId.hasPrefix("cas-") {
+                    throw Self.hostOfflineError
                 }
             } catch {
                 guard let self, isLive else { return }
@@ -4616,7 +4629,8 @@ extension AntigravitySessionStore {
                 await self.handleLiveCapabilityWriteError(
                     error,
                     capability: .conversationAnnotations,
-                    fallbackActionLabel: "Deleting conversation"
+                    what: ("delete the conversation", "删除对话"),
+                    retry: { [weak self] in self?.deleteCascade(cascadeId) }
                 )
             }
         }

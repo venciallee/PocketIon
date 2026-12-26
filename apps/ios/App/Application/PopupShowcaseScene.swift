@@ -35,6 +35,8 @@ struct PopupShowcaseScene: View {
     @Environment(\.appLanguage) private var lang
     @State private var asksToDelete = true
     @State private var isFullScreenOpen = false
+    @State private var showsVersions = false
+    @State private var toastGround = PocketIonToastGround()
 
     init(popup: Popup = .fromLaunch(), store: AntigravitySessionStore) {
         self.popup = popup
@@ -153,15 +155,11 @@ struct PopupShowcaseScene: View {
                     isClosable: true
                 )
                 DesktopCompatBannerView(
-                    assessment: DesktopVersionCompatibilityEvaluator.evaluate(
-                        serverVersion: nil,
-                        recentProtocolError: "HTTP 501 UNIMPLEMENTED"
-                    ),
+                    assessment: Self.unknownVersion,
                     hostName: "MacBook Pro",
                     lang: lang,
-                    onOpenGuide: {},
+                    onOpenGuide: { showsVersions = true },
                     onRetry: {},
-                    onCopyDiagnostics: {},
                     onDismiss: {}
                 )
                 banner(
@@ -171,7 +169,24 @@ struct PopupShowcaseScene: View {
             }
             .padding(PocketIonSpec.Distance.edge)
         }
+        .overlay(alignment: .bottom) { PocketIonToastLayer(store: store) }
+        .onAppear { store.actionFeedbackAutoDismissEnabled = false }
+        .sheet(isPresented: $showsVersions) {
+            DesktopCompatUpdateGuideSheet(
+                assessment: Self.unknownVersion,
+                hostName: "MacBook Pro",
+                appVersion: "1.0",
+                lang: lang,
+                onRetryCheck: {},
+                onCopied: { store.postActionFeedback(.copied()) }
+            )
+        }
     }
+
+    private static let unknownVersion = DesktopVersionCompatibilityEvaluator.evaluate(
+        serverVersion: nil,
+        recentProtocolError: "HTTP 501 UNIMPLEMENTED"
+    )
 
     private func banner(
         _ en: String,
@@ -197,10 +212,11 @@ struct PopupShowcaseScene: View {
 
     private func toast(_ feedback: ActionFeedback) -> some View {
         AgentsHomeViewController(store: store)
+            .environment(toastGround)
             .overlay(alignment: .bottom) {
                 PocketIonToast(feedback: feedback, language: lang, showsClose: false, onAction: {}, onDismiss: {})
                     .padding(.horizontal, PocketIonSpec.Distance.edge)
-                    .padding(.bottom, PocketIonToastLayer.restingBottomPadding)
+                    .padding(.bottom, PocketIonToastLayer.bottomPadding(above: toastGround.home))
             }
     }
 

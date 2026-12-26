@@ -31,20 +31,6 @@ public enum PocketIonBannerTone: Sendable, Equatable, CaseIterable {
     }
 }
 
-/// Something else the banner can do, too seldom needed for its one button. It is in the menu of a long press, and
-/// VoiceOver offers it as an action.
-public struct PocketIonBannerExtra {
-    let title: String
-    let systemImage: String
-    let action: () -> Void
-
-    public init(title: String, systemImage: String, action: @escaping () -> Void) {
-        self.title = title
-        self.systemImage = systemImage
-        self.action = action
-    }
-}
-
 /// Says how things are, on the page it is about: it stays until that is no longer so, or until ×. One button at most.
 /// Put it 16 from the edges of the page. Something that is over and done is a toast instead.
 public struct PocketIonStatusBanner: View {
@@ -55,15 +41,15 @@ public struct PocketIonStatusBanner: View {
     private let actionIdentifier: String?
     private let isActionWorking: Bool
     private let onAction: (() -> Void)?
-    private let dismissLabel: String?
     private let dismissIdentifier: String?
     private let onDismiss: (() -> Void)?
-    private let extra: PocketIonBannerExtra?
+    private let onOpen: (() -> Void)?
     private let language: AppLanguage
     private let accessibilityIdentifier: String
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
+    /// - Parameter onOpen: a tap on the words, for more than the one button can do. An arrow behind the title shows it.
     public init(
         title: String,
         tone: PocketIonBannerTone,
@@ -74,10 +60,9 @@ public struct PocketIonStatusBanner: View {
         actionIdentifier: String? = nil,
         isActionWorking: Bool = false,
         onAction: (() -> Void)? = nil,
-        dismissLabel: String? = nil,
         dismissIdentifier: String? = nil,
         onDismiss: (() -> Void)? = nil,
-        extra: PocketIonBannerExtra? = nil
+        onOpen: (() -> Void)? = nil
     ) {
         self.title = title
         self.tone = tone
@@ -88,10 +73,9 @@ public struct PocketIonStatusBanner: View {
         self.actionIdentifier = actionIdentifier
         self.isActionWorking = isActionWorking
         self.onAction = onAction
-        self.dismissLabel = dismissLabel
         self.dismissIdentifier = dismissIdentifier
         self.onDismiss = onDismiss
-        self.extra = extra
+        self.onOpen = onOpen
     }
 
     public var body: some View {
@@ -111,7 +95,6 @@ public struct PocketIonStatusBanner: View {
                 .overlay { shape.fill(tone.accent?.softCarrierFill ?? .clear) }
         }
         .overlay { shape.strokeBorder(border, lineWidth: 1) }
-        .modifier(BannerExtraMenu(extra: extra, shape: shape))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(accessibilityIdentifier)
     }
@@ -138,7 +121,21 @@ public struct PocketIonStatusBanner: View {
         }
     }
 
+    @ViewBuilder
     private func signAndWords(idealWidth: CGFloat?) -> some View {
+        if let onOpen {
+            Button(action: onOpen) {
+                signAndText(idealWidth: idealWidth)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(AntigravityTactileButtonStyle())
+            .accessibilityIdentifier("\(accessibilityIdentifier)-open")
+        } else {
+            signAndText(idealWidth: idealWidth)
+        }
+    }
+
+    private func signAndText(idealWidth: CGFloat?) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: PocketIonSpec.Distance.iconGap) {
             sign
                 .frame(width: PocketIonSpec.Icon.badge)
@@ -146,7 +143,6 @@ public struct PocketIonStatusBanner: View {
                 .frame(idealWidth: idealWidth, maxWidth: .infinity, alignment: .leading)
         }
         .accessibilityElement(children: .combine)
-        .modifier(BannerExtraAccessibilityAction(extra: extra))
     }
 
     private var shape: RoundedRectangle {
@@ -177,7 +173,7 @@ public struct PocketIonStatusBanner: View {
 
     private var words: some View {
         VStack(alignment: .leading, spacing: PocketIonSpec.Distance.lines) {
-            Text(title)
+            titleText
                 .pocketIonFont(.subhead)
                 .foregroundStyle(AntigravityTheme.inkReading)
             if let subtitle, !subtitle.isEmpty {
@@ -187,6 +183,14 @@ public struct PocketIonStatusBanner: View {
             }
         }
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var titleText: Text {
+        guard onOpen != nil else { return Text(title) }
+        let arrow = Text(Image(systemName: "chevron.right"))
+            .font(.system(size: PocketIonSpec.Icon.inline, weight: .semibold))
+            .foregroundStyle(AntigravityTheme.inkMuted)
+        return Text("\(title) \(arrow)")
     }
 
     @ViewBuilder
@@ -216,40 +220,9 @@ public struct PocketIonStatusBanner: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(AntigravityTactileButtonStyle())
-            .accessibilityLabel(dismissLabel ?? PocketIonWords.close(language))
+            .accessibilityLabel(PocketIonWords.close(language))
             .accessibilityIdentifier(dismissIdentifier ?? "\(accessibilityIdentifier)-close")
             .padding(-PocketIonSpec.Distance.iconGap)
-        }
-    }
-}
-
-private struct BannerExtraMenu<Outline: Shape>: ViewModifier {
-    let extra: PocketIonBannerExtra?
-    let shape: Outline
-
-    func body(content: Content) -> some View {
-        if let extra {
-            content
-                .contentShape(.contextMenuPreview, shape)
-                .contextMenu {
-                    Button(action: extra.action) {
-                        Label(extra.title, systemImage: extra.systemImage)
-                    }
-                }
-        } else {
-            content
-        }
-    }
-}
-
-private struct BannerExtraAccessibilityAction: ViewModifier {
-    let extra: PocketIonBannerExtra?
-
-    func body(content: Content) -> some View {
-        if let extra {
-            content.accessibilityAction(named: extra.title, extra.action)
-        } else {
-            content
         }
     }
 }

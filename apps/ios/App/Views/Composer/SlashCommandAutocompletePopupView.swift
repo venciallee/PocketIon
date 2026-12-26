@@ -55,7 +55,7 @@ public struct SlashCommandAutocompletePopupView: View {
 
     private var emptyLine: PocketIonSuggestionEmptyLine {
         isLoading
-            ? .init(text: language.t("Loading skills…", "正在加载技能…"), identifier: "composer-slash-awaiting")
+            ? .init(text: language.t("Looking for skills…", "正在查找技能…"), identifier: "composer-slash-awaiting")
             : .init(text: PocketIonWords.noMatches(query, language), identifier: "composer-slash-empty")
     }
 

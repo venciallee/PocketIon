@@ -69,14 +69,40 @@ struct AlertWordsTests {
     }
 
     @Test func message() {
-        #expect(AlertWords.revertConversation(en) == AlertWords(
+        #expect(AlertWords.revertConversation(en, files: nil) == AlertWords(
             title: "Revert conversation to this message?",
             message: "This message and everything after it will be removed, and its text goes back to the composer.",
             action: "Revert"
         ))
-        #expect(AlertWords.revertConversation(zh) == AlertWords(
+        #expect(AlertWords.revertConversation(zh, files: nil) == AlertWords(
             title: "回退对话到此消息？", message: "此消息及之后的内容将被移除，它的文字会回到输入框。", action: "回退"
         ))
+    }
+
+    /// The files change with the conversation, so the question says so.
+    @Test(arguments: [
+        (
+            [],
+            "This message, everything after it and the file changes made since will be removed, "
+                + "and its text goes back to the composer.",
+            "此消息、之后的内容和文件更改将被移除，它的文字会回到输入框。"
+        ),
+        (
+            ["app/Cart.swift"],
+            "This message, everything after it and the changes to Cart.swift will be removed, "
+                + "and its text goes back to the composer.",
+            "此消息、之后的内容以及对 Cart.swift 的更改将被移除，它的文字会回到输入框。"
+        ),
+        (
+            ["Cart.swift", "Order.swift", "Price.swift"],
+            "This message, everything after it and the changes to Cart.swift and 2 more will be removed, "
+                + "and its text goes back to the composer.",
+            "此消息、之后的内容以及对 Cart.swift 等 3 个文件的更改将被移除，它的文字会回到输入框。"
+        ),
+    ])
+    func messageWithFiles(files: [String], english: String, chinese: String) {
+        #expect(AlertWords.revertConversation(en, files: files).message == english)
+        #expect(AlertWords.revertConversation(zh, files: files).message == chinese)
     }
 
     @Test func everyTitleAsksAndEveryMessageIsOneSentence() {
@@ -87,7 +113,9 @@ struct AlertWordsTests {
                 AlertWords.removeComputer(name: "Studio", isPaired: true, language: language),
                 AlertWords.removeComputer(name: "Studio", isPaired: false, language: language),
                 AlertWords.revertFile(path: "limiter", language: language),
-                AlertWords.revertConversation(language),
+                AlertWords.revertConversation(language, files: nil),
+                AlertWords.revertConversation(language, files: []),
+                AlertWords.revertConversation(language, files: ["limiter", "window"]),
             ]
             for words in all {
                 #expect(words.title.hasSuffix(language == zh ? "？" : "?"), "\(words.title)")

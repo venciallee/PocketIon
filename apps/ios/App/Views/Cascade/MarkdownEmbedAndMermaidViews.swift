@@ -312,6 +312,13 @@ internal struct EmbedFullScreenModalView: View {
         return (resource.isHTML || resource.isSVG) && resource.textContent != nil
     }
 
+    /// A page has things of its own to drag, swipe and draw with one finger.
+    private var isWebPageShown: Bool {
+        guard let resource, !showsSource else { return false }
+        if isPage { return true }
+        return resource.source == .directNetwork && !resource.isVideo && !resource.isAudio
+    }
+
     /// "HTML · MacBook Pro"
     private var subtitle: String {
         if src.isWebAddress { return URL(string: src)?.host() ?? "" }
@@ -339,6 +346,7 @@ internal struct EmbedFullScreenModalView: View {
             PocketIonFullScreenFrame(
                 title: title,
                 subtitle: subtitle,
+                swipeToClose: isWebPageShown ? .bar : .everywhere,
                 closeIdentifier: "embed-fullscreen-done",
                 shareIdentifier: "embed-fullscreen-share",
                 onShare: resource == nil ? nil : { share() },
@@ -385,9 +393,9 @@ internal struct EmbedFullScreenModalView: View {
             }
         } label: {
             Image(systemName: "ellipsis")
-                .font(.system(size: 17, weight: .semibold))
+                .font(.system(size: PocketIonSpec.Icon.bar, weight: .semibold))
                 .foregroundStyle(AntigravityTheme.inkReading)
-                .frame(width: 44, height: 44)
+                .frame(width: PocketIonSpec.Button.bar, height: PocketIonSpec.Button.bar)
                 .antigravityLiquidGlass(in: Circle(), isInteractive: true)
                 .contentShape(Circle())
         }
@@ -577,8 +585,29 @@ internal struct EmbedFullScreenModalView: View {
     }
 }
 
+extension View {
+    /// Shows the file that a link in the conversation names. It opens over the whole screen, like everything you look at
+    /// closely, and not in a sheet: a toast waits behind a sheet.
+    func remoteArtifactCover(uri: Binding<String?>, store: AntigravitySessionStore?) -> some View {
+        fullScreenCover(
+            item: Binding(
+                get: { uri.wrappedValue.map(RemoteArtifact.init) },
+                set: { uri.wrappedValue = $0?.id }
+            )
+        ) { artifact in
+            RemoteArtifactView(uri: artifact.id, store: store)
+        }
+        .pocketIonCoverFadesUnderReduceMotion(value: uri.wrappedValue)
+    }
+}
+
+private struct RemoteArtifact: Identifiable {
+    /// Where the file is.
+    let id: String
+}
+
 /// A file named in the conversation, opened from a link.
-internal struct RemoteArtifactPreviewSheet: View {
+private struct RemoteArtifactView: View {
     let uri: String
     let store: AntigravitySessionStore?
 

@@ -80,6 +80,9 @@ public struct AboutPocketIonView: View {
     @State private var isShowingLicensesLocal: Bool = false
     @State private var activeModalSheet: AboutModalSheet? = nil
     @State private var didPerformManualCheck: Bool = false
+    @State private var isOpen = true
+    /// Its Retry checks from this page, so it goes with the page.
+    @State private var failedCheckToast: String?
 
     public init(
         store: AntigravitySessionStore,
@@ -134,6 +137,11 @@ public struct AboutPocketIonView: View {
         .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
         .safeAreaInset(edge: .top, spacing: 0) {
             aboutCenteredTopBar
+        }
+        .onAppear { isOpen = true }
+        .onDisappear {
+            isOpen = false
+            if let failedCheckToast { store.dismissActionFeedback(id: failedCheckToast) }
         }
         .toolbar(.hidden, for: .navigationBar)
         .navigationBarBackButtonHidden(true)
@@ -421,16 +429,20 @@ public struct AboutPocketIonView: View {
                     )
                 )
             case .failed:
-                store.postActionFeedback(
-                    .failed(
-                        en: "Unable to check for updates. Check your connection.",
-                        zh: "检查更新失败，请检查网络连接后重试",
-                        retryActionId: "retry_update_check"
-                    ),
-                    onAction: handleUpdateCheckTap
-                )
+                sayThatUpdateCheckFailed()
             }
         }
+    }
+
+    private func sayThatUpdateCheckFailed() {
+        guard isOpen else { return }
+        let toast = ActionFeedback.failed(
+            en: PocketIonWords.couldnt("check for updates", .english) + ". Check your connection.",
+            zh: PocketIonWords.couldnt("检查更新", .zhHans) + "，请检查网络连接",
+            retryActionId: "retry_update_check"
+        )
+        failedCheckToast = toast.id
+        store.postActionFeedback(toast, onAction: handleUpdateCheckTap)
     }
 
     private func updateAvailableSheet(for result: AppUpdateCheckResult) -> some View {

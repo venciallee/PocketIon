@@ -2404,17 +2404,15 @@ private struct ShellActionFeedbackOverlay: View {
     let store: AntigravitySessionStore
     let ground: PocketIonToastGround
 
-    private var isInChat: Bool {
-        if case .cascadeChat = store.activeRoute { return true }
-        return false
-    }
-
-    /// In a chat it stands above the composer, also when that has more lines, chips or a question on it.
+    /// It stands above the composer, also when that has more lines, chips or a question on it.
     private var bottomPadding: CGFloat {
-        guard isInChat else { return PocketIonToastLayer.restingBottomPadding }
         // Without a toast nobody needs to know how the composer grows.
-        guard store.currentActionFeedback != nil else { return 84 }
-        return max(84, ground.height + PocketIonSpec.Distance.inline)
+        guard store.currentActionFeedback != nil else { return PocketIonToastLayer.restingBottomPadding }
+        switch store.activeRoute {
+        case .cascadeChat: return max(84, PocketIonToastLayer.bottomPadding(above: ground.chat))
+        case .tabRoot where store.selectedTab == .agents: return PocketIonToastLayer.bottomPadding(above: ground.home)
+        default: return PocketIonToastLayer.restingBottomPadding
+        }
     }
 
     var body: some View {

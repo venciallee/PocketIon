@@ -149,10 +149,14 @@ public struct ActionFeedback: Sendable, Equatable, Hashable, Identifiable {
         }
     }
 
+    /// The reason when nothing better is known.
+    public static let tryAgain: (en: String, zh: String) = ("Try again", "请重试")
+
     public static func resolveFailureReason(
         hostName: String?,
         isHostOffline: Bool,
-        isMethodUnimplemented: Bool
+        isMethodUnimplemented: Bool,
+        otherwise: (en: String, zh: String) = tryAgain
     ) -> (en: String, zh: String) {
         if isHostOffline {
             let trimmed = hostName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -164,7 +168,7 @@ public struct ActionFeedback: Sendable, Equatable, Hashable, Identifiable {
         if isMethodUnimplemented {
             return ("Needs a newer Antigravity", "需要更新版 Antigravity")
         }
-        return ("Try again", "请重试")
+        return otherwise
     }
 
     public static func pendingPin(id: String = UUID().uuidString, isPinning: Bool) -> ActionFeedback {
@@ -359,23 +363,27 @@ public struct ActionFeedback: Sendable, Equatable, Hashable, Identifiable {
     }
 
     /// Something failed that isn't on the screen, so no row can say it. Its button does the same again.
+    /// - Parameter retryActionId: `nil` where what failed has its own button. Then it stays as long as a notice.
     public static func failed(
         id: String = UUID().uuidString,
         en: String,
         zh: String,
-        retryActionId: String
+        retryActionId: String?
     ) -> ActionFeedback {
         ActionFeedback(
             id: id,
             kind: .general,
             textEn: en,
             textZh: zh,
-            action: ActionFeedbackAction(
-                id: retryActionId,
-                labelEn: PocketIonWords.retry(.english),
-                labelZh: PocketIonWords.retry(.zhHans)
-            ),
-            tone: .error
+            action: retryActionId.map {
+                ActionFeedbackAction(
+                    id: $0,
+                    labelEn: PocketIonWords.retry(.english),
+                    labelZh: PocketIonWords.retry(.zhHans)
+                )
+            },
+            tone: .error,
+            autoDismissMilliseconds: retryActionId == nil ? autoDismissNoticeMilliseconds : nil
         )
     }
 
