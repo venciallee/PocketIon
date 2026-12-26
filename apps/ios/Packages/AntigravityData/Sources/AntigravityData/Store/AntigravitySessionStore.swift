@@ -1752,6 +1752,7 @@ public final class AntigravitySessionStore {
     @ObservationIgnored public var onMarkReadNotificationClear: (@MainActor (String) -> Void)? = nil
     @ObservationIgnored internal var unreadBatchWriteGeneration: Int = 0
     internal var kmpSummaryStreamTask: Task<Void, Never>? = nil
+    internal var kmpWorkspaceStreamTask: Task<Void, Never>? = nil
     internal var kmpLiveChatStreamTask: Task<Void, Never>? = nil
     internal var kmpConnectionStateTask: Task<Void, Never>? = nil
     @ObservationIgnored internal var kmpFailedListTask: Task<Void, Never>? = nil
@@ -3029,6 +3030,8 @@ public final class AntigravitySessionStore {
         activeSummaryStreamTargetKey = nil
         kmpSummaryStreamTask?.cancel()
         kmpSummaryStreamTask = nil
+        kmpWorkspaceStreamTask?.cancel()
+        kmpWorkspaceStreamTask = nil
         deferredKmpSummaryFlushTask?.cancel()
         deferredKmpSummaryFlushTask = nil
         deferredKmpSummaryUpdatesById.removeAll()
@@ -4310,11 +4313,20 @@ public final class AntigravitySessionStore {
         startKmpConnectionStateSubscriptionIfNeeded()
         startKmpLiveChatSubscriptionIfNeeded()
         kmpSummaryStreamTask?.cancel()
+        kmpWorkspaceStreamTask?.cancel()
         deferredKmpSummaryFlushTask?.cancel()
         deferredKmpSummaryFlushTask = nil
         deferredKmpSummaryUpdatesById.removeAll()
         scrollSummaryCooldownUntil = .distantPast
         let generation = summaryStreamGeneration
+        let workspaceStream = engine.workspaceUpdatesStream()
+        kmpWorkspaceStreamTask = Task { [weak self] in
+            for await updatedWorkspaces in workspaceStream {
+                guard let self, !Task.isCancelled, self.summaryStreamGeneration == generation else { break }
+                guard !updatedWorkspaces.isEmpty else { continue }
+                self.applyKmpWorkspaceUpdates(updatedWorkspaces, generation: generation)
+            }
+        }
         let stream = engine.summaryUpdatesStream()
         kmpSummaryStreamTask = Task { [weak self] in
             for await updatedSummaries in stream {
@@ -4723,6 +4735,94 @@ public final class AntigravitySessionStore {
                 if !newlyUnreadCascadeIds.isEmpty {
                     self.scheduleConversationPreload(priorityCascadeIds: newlyUnreadCascadeIds)
                 }
+    }
+
+    internal func applyKmpWorkspaceUpdates(
+        _ incomingWorkspaces: [WorkspaceInfo],
+        generation: UInt64
+    ) {
+        guard !Task.isCancelled, self.summaryStreamGeneration == generation, !incomingWorkspaces.isEmpty else { return }
+
+        func workspaceHostKey(_ ws: WorkspaceInfo) -> String {
+            if ws.isCloud { return "cloud" }
+            if let uuid = ws.originInstanceUuid?.trimmingCharacters(in: .whitespacesAndNewlines), !uuid.isEmpty {
+                return "host:\(uuid)"
+            }
+            if let host = ws.originHostName?.trimmingCharacters(in: .whitespacesAndNewlines), !host.isEmpty {
+                return "host:\(host)"
+            }
+            let fallbackId = activeHost.instanceId.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !fallbackId.isEmpty && fallbackId != "unpaired" {
+                return "host:\(fallbackId)"
+            }
+            return "host:\(activeHost.hostname)"
+        }
+
+        func normalizeUri(_ uri: String) -> String {
+            uri.trimmingCharacters(in: .whitespacesAndNewlines)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                .lowercased()
+        }
+
+        let updatedHostKeys = Set(incomingWorkspaces.map(workspaceHostKey))
+        var nextWorkspaces: [WorkspaceInfo] = []
+        var seenLocalIds = Set<String>()
+        var seenUris = Set<String>()
+
+        func appendDeduped(_ ws: WorkspaceInfo) {
+            let hk = workspaceHostKey(ws)
+            if !ws.isCloud,
+               let lid = ws.localProjectId?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+               !lid.isEmpty,
+               !seenLocalIds.insert("\(hk)|\(lid)").inserted {
+                return
+            }
+            let normUri = normalizeUri(ws.workspaceUri)
+            if !normUri.isEmpty && !seenUris.insert("\(hk)|\(normUri)").inserted {
+                return
+            }
+            nextWorkspaces.append(ws)
+        }
+
+        for ws in incomingWorkspaces {
+            appendDeduped(ws)
+        }
+        // Keep untouched hosts' cached workspaces intact while replacing updated hosts cleanly.
+        for existing in self.workspaces where !updatedHostKeys.contains(workspaceHostKey(existing)) {
+            appendDeduped(existing)
+        }
+
+        var nextSummaries = self.summaries
+        let existingCloudProjects = self.projects.filter { $0.runtime == .cloud && !$0.isNoProject }
+        let nextProjects = Self.reconcileLiveProjects(
+            workspaces: nextWorkspaces,
+            summaries: &nextSummaries,
+            existingProjects: self.projects,
+            hostName: self.activeHost.hostname,
+            cloudProjects: existingCloudProjects
+        )
+
+        let workspacesChanged = nextWorkspaces != self.workspaces
+        let projectsChanged = nextProjects != self.projects
+        let summariesChanged = nextSummaries != self.summaries
+        guard workspacesChanged || projectsChanged || summariesChanged else { return }
+
+        if workspacesChanged {
+            self.workspaces = nextWorkspaces
+        }
+        if projectsChanged {
+            self.projects = nextProjects
+        }
+        if summariesChanged {
+            self.summaries = nextSummaries
+        }
+        reconcileSelectedProjectForCurrentHostScope()
+        if !updatedHostKeys.isEmpty {
+            let keysSnapshot = updatedHostKeys
+            Task { [weak self] in
+                await self?.persistHostProjections(refreshedHostKeys: keysSnapshot)
+            }
+        }
     }
 
     public var isLowPowerModeEnabled: Bool {

@@ -928,6 +928,26 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
         }
     }
 
+    public func workspaceUpdatesStream() -> AsyncStream<[AntigravityData.WorkspaceInfo]> {
+        return AsyncStream { continuation in
+            let task = Task.detached(priority: .userInitiated) { [self] in
+                var lastYieldedWorkspaces: [AntigravityData.WorkspaceInfo]? = nil
+                for await syncState in self.coordinator.syncState {
+                    if Task.isCancelled { break }
+                    let mapped = syncState.workspaces.map(KmpModelConverters.toSwiftWorkspace)
+                    if !mapped.isEmpty && mapped != lastYieldedWorkspaces {
+                        lastYieldedWorkspaces = mapped
+                        continuation.yield(mapped)
+                    }
+                }
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in
+                task.cancel()
+            }
+        }
+    }
+
     public var failedConversationListHostKeys: Set<String> {
         Set(coordinator.syncState.value.failedListStartedAtByHostKey.keys)
     }
@@ -2055,6 +2075,7 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
     public func deleteRelayInstance(instanceUuid: String) async throws {}
     public func syncSelectedHostScope(_ scope: AntigravityData.AgentsHostFilterScope) {}
     public func summaryUpdatesStream() -> AsyncStream<[AntigravityData.CascadeSummary]> { AsyncStream { $0.finish() } }
+    public func workspaceUpdatesStream() -> AsyncStream<[AntigravityData.WorkspaceInfo]> { AsyncStream { $0.finish() } }
     public func onBackground() {}
     public func onForeground() async {}
     public func ensureSummaryStreamRunning(forceRestart: Bool) async -> Bool { false }
