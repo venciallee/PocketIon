@@ -1852,11 +1852,14 @@ class AndroidInteractiveE2eTest {
             }
         }
 
-        composeRule.onNodeWithTag("chat-step-load-error-card").assertIsDisplayed()
-        composeRule.onNodeWithText("Could not load trajectory steps").assertIsDisplayed()
-        composeRule.onNodeWithTag("btn-chat-retry-steps").performClick()
+        composeRule.onNodeWithTag("chat-load-failed").assertIsDisplayed()
+        composeRule.onNodeWithText("Couldn’t load the conversation").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-chat-load-retry").performClick()
         assertEquals(1, retryTapped)
         assertEquals(null, coordinator.chatState.value.stepLoadErrorText)
+        // While it is tried again the card stays, and only its button shows that.
+        composeRule.onNodeWithTag("chat-load-failed").assertIsDisplayed()
+        composeRule.onNodeWithTag("chat-loading-steps").assertDoesNotExist()
     }
 
     @Test
