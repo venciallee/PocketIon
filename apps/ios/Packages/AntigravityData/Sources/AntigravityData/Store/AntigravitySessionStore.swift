@@ -5022,7 +5022,11 @@ public final class AntigravitySessionStore {
 
     internal func persistActiveConversationDraftIfNeeded(_ text: String) {
         guard pendingDraftConversation == nil else { return }
-        let key = Self.canonicalDraftCascadeKey(activeCascadeId)
+        saveDraft(text, forCascadeId: activeCascadeId)
+    }
+
+    internal func saveDraft(_ text: String, forCascadeId cascadeId: String) {
+        let key = Self.canonicalDraftCascadeKey(cascadeId)
         guard !key.isEmpty else { return }
         let normalized = Self.normalizePersistedDraft(text)
         let didChange: Bool

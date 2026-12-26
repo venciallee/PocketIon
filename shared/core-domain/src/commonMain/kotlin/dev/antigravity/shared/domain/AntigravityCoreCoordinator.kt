@@ -3751,9 +3751,10 @@ public class AntigravityCoreCoordinator(
         val pastedTexts = attachments.mapNotNull { it.decodedPastedText() }
         val assembledPrompt = LongText.assemblePrompt(typedText = combinedText, pastedTexts = pastedTexts)
         val messageBody = when {
-            assembledPrompt.hasPastedTexts -> assembledPrompt.fullPromptText
+            // The pasted texts travel as attachments, and the send puts them in front of the words.
+            assembledPrompt.hasPastedTexts -> assembledPrompt.typedText
             combinedText.isNotEmpty() -> combinedText
-            else -> "Inspect attached context: ${attachments.joinToString(", ") { it.label }}"
+            else -> filesOnlyPrompt(attachments)
         }
         val isDefaultGuided = trimmed == draft.defaultGuidedPrompt
         val effectiveTitle = if (trimmed.isNotEmpty() && !isDefaultGuided && draft.title == "New Automation") {
@@ -8695,6 +8696,18 @@ public class AntigravityCoreCoordinator(
         )
         if (enqueued != null) {
             notifyUserTaskDispatched()
+            // Queued from the composer as it came back, the refused message is in the queue and no longer failed.
+            if (refusedInComposer.matching(effectiveCid, text, attachments) != null) {
+                scope.launch {
+                    try {
+                        dismissFailedSendInternal(effectiveCid)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        connectionStore.recordDiagnosticEvent("dismiss-queued-failed-send", e.message ?: "unknown")
+                    }
+                }
+            }
         }
         return enqueued
     }
@@ -8853,6 +8866,10 @@ public class AntigravityCoreCoordinator(
     public fun isEditingQueuedMessage(cascadeId: String = chatStore.state.value.activeCascadeId): Boolean =
         orchestrationStore.isEditingQueuedMessage(cascadeId = cascadeId)
 
+    private val refusedInComposer by lazy {
+        RefusedMessageInComposer(chatStore, workspaceStore, orchestrationStore::isEditingQueuedMessage)
+    }
+
     private fun optimisticSendWindowMs(isCloud: Boolean): Long =
         if (isCloud) 150_000L else 90_000L
 
@@ -8879,6 +8896,8 @@ public class AntigravityCoreCoordinator(
         createNewWorktree: Boolean = false,
     ): SendMessageOutcome {
         val streamEpochAtSend = liveChatStreamEpoch.value
+        // Sent from the composer as it came back, it is the refused message again and not a second one.
+        val refusedMessage = if (preserveDraftInput) null else refusedInComposer.matching(cascadeId, message, attachments)
         if (cascadeId.isNotBlank()) {
             clearNotificationStateForCascade(cascadeId)
         }
@@ -9089,7 +9108,7 @@ public class AntigravityCoreCoordinator(
                     )
                 }
             },
-            clientMessageId = clientMessageId,
+            clientMessageId = clientMessageId ?: refusedMessage?.clientMessageId,
             createWorktreeBaseBranch = if (!isVerificationMode && immediateClient != null) resolvedWorktreeBaseBranch else null,
             onWorktreeCreated = { createdWorktree ->
                 allocatedWorktreeDirUri = createdWorktree.worktreeDirUri
@@ -9136,6 +9155,7 @@ public class AntigravityCoreCoordinator(
                 draftPermissionOverrideToSync = pendingDraftPermissionOverride,
             )
         }
+        if (!preserveDraftInput && outcome.wasRefused) refusedInComposer.putBack(outcome.resolvedCascadeId)
         return outcome
     }
 
@@ -9383,6 +9403,8 @@ public class AntigravityCoreCoordinator(
             optimisticSendActiveUntilMsByCascadeId.update { it + (effectiveCid to (currentTimeMillis() + retryWindowMs)) }
             conversationSyncStore.protectSummaryTemporarily(effectiveCid, ttlMs = retryWindowMs)
         }
+        val isInComposer = refusedInComposer.isUnchanged(effectiveCid)
+        if (isInComposer) refusedInComposer.take(effectiveCid)
         val client = awaitActiveClientIfConnecting()
         val isReachable = connectionStore.state.value.isDeviceNetworkReachable
         val outcome = chatStore.retryLastFailedSend(
@@ -9408,6 +9430,7 @@ public class AntigravityCoreCoordinator(
             isCloud = failed.isCloud,
             instanceUuidOverride = failed.instanceUuidOverride,
         )
+        if (isInComposer && outcome.wasRefused) refusedInComposer.putBack(outcome.resolvedCascadeId)
         return outcome
     }
 

@@ -4131,7 +4131,7 @@ public struct CascadeChatViewController: View {
                             .font(.system(size: 10, weight: .bold))
                             .foregroundStyle(.white)
                     }
-                    Text(lang.t("Message failed to send\(retrySuffix)", "消息发送失败\(retrySuffix)"))
+                    Text(lang.t("Couldn’t send\(retrySuffix)", "发送失败\(retrySuffix)"))
                         .font(.system(size: 14.5, weight: .semibold))
                         .foregroundStyle(AntigravityTheme.inkReading)
                 }

@@ -6,6 +6,7 @@ import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.AutomationSectionKind
 import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.CascadeSummary
+import dev.antigravity.shared.model.ComposerAttachmentChip
 import dev.antigravity.shared.model.ConversationNotificationEvent
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
@@ -6456,9 +6457,12 @@ class CoreDomainStoreTest {
             coordinator.updatePendingDraftHost(onlineHostId, "MacBook Pro")
             coordinator.updatePendingDraftProject("mbp-repo")
             assertTrue(coordinator.isPendingDraftTargetHostOnline())
-            val materialized = coordinator.materializePendingDraftForSend("Summarize PRs daily at 9am")
+            val materialized = coordinator.materializePendingDraftForSend(
+                "Summarize PRs daily at 9am",
+                attachments = listOf(ComposerAttachmentChip.pastedText(id = "paste-1", text = "A long text")),
+            )
             assertNotNull(materialized)
-            assertEquals("/automation Summarize PRs daily at 9am", materialized.messageBody)
+            assertEquals("/automation Summarize PRs daily at 9am", materialized.messageBody, "the pasted text travels as a file")
             assertEquals(onlineHostId, materialized.originInstanceUuid)
             assertEquals("lp-mbp-2", materialized.localProjectId)
             assertNull(coordinator.chatState.value.pendingDraftConversation)
