@@ -75,6 +75,7 @@ internal fun ChatLocationSheet(
                     item(key = PATH) {
                         CopyRow(
                             key = PATH,
+                            valueTag = "chat-host-popover-path",
                             icon = SolidGlyphs.Folder,
                             title = location.project.ifBlank { path },
                             what = path,
@@ -93,6 +94,7 @@ internal fun ChatLocationSheet(
                     item(key = BRANCH) {
                         CopyRow(
                             key = BRANCH,
+                            valueTag = "chat-host-popover-branch",
                             icon = ChatGlyphs.Branch,
                             title = branch,
                             what = branch,
@@ -176,6 +178,7 @@ internal fun ConnectionState.lastSeenAt(
 @Composable
 private fun CopyRow(
     key: String,
+    valueTag: String,
     icon: ImageVector,
     title: String,
     what: String,
@@ -196,7 +199,7 @@ private fun CopyRow(
                 text = breakable,
                 style = style.typography.mono14.wholeLines(),
                 color = style.colors.inkSecondary,
-                modifier = Modifier.testTag("chat-host-popover-$key").spokenAs(breakable, value),
+                modifier = Modifier.testTag(valueTag).spokenAs(breakable, value),
             )
         },
         onClick = { copied.copy(key, value) },
