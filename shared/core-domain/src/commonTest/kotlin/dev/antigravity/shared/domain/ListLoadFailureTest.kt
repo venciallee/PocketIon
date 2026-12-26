@@ -57,7 +57,7 @@ class ListLoadFailureTest {
             lists.fetchRepoBranches(relay, REPO, forceRefresh = true)
             assertEquals(SIGN_IN to false, lists.state.value.repoBranchFailureByKey[key].told())
 
-            lists.refreshAutomations(relay)
+            lists.refreshAutomations(relay, targetInstanceUuid = COMPUTER)
             assertEquals(SIGN_IN to false, lists.state.value.automationsLoadFailure.told())
             lists.refreshAutomations(direct)
             assertEquals(SIGN_IN to true, lists.state.value.automationsLoadFailure.told())
@@ -136,5 +136,6 @@ class ListLoadFailureTest {
 
     private companion object {
         const val REPO = "file:///Users/dev/workspace/sample-svc"
+        const val COMPUTER = "7f3a9c1e-0b52-4d7e-9a44-2c6f1e8d5b30"
     }
 }
