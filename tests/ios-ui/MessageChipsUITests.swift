@@ -81,6 +81,8 @@ extension AntigravityInteractiveUITests {
         XCTAssertTrue(waitUntilResting(plain, for: 0.4, timeout: 6))
         XCTAssertTrue(withCommand.exists, "It has the same name once the computer has the message")
         XCTAssertEqual(withCommand.frame.height, plain.frame.height, accuracy: 0.5, "A command never makes a line higher")
+        let name = ("/browser" as NSString).size(withAttributes: [.font: UIFont.systemFont(ofSize: 17, weight: .medium)])
+        XCTAssertEqual(withCommand.frame.width, 15 + 3 + name.width, accuracy: 1, "The glyph, a gap of 3 and the name")
         attachScreenshot(named: "Chips_In_Sent_Message")
     }
 

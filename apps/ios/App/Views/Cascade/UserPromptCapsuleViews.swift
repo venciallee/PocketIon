@@ -125,7 +125,7 @@ internal struct PromptCapsulePillView: View {
 }
 
 #if canImport(UIKit)
-/// The glyphs that stand in the line of a sent message, drawn once for each size and look.
+/// The glyphs that stand in the line of a sent message, each with the gap behind it, drawn once for each size and look.
 @MainActor
 private enum InlinePromptGlyphs {
     private static let images: NSCache<NSString, UIImage> = {
@@ -136,10 +136,11 @@ private enum InlinePromptGlyphs {
 
     static func image(
         for capsule: PromptCapsule,
-        size: CGFloat,
+        scale: CGFloat,
         colorScheme: ColorScheme,
         displayScale: CGFloat
     ) -> UIImage? {
+        let size = PocketIonSpec.Chip.inMessage * scale
         // The icon of a file depends on its name, every other glyph only on its kind.
         let what = capsule.glyph == .file ? capsule.rawToken : ""
         let look = "\(Int(size * 10))|\(colorScheme == .dark)|\(displayScale)"
@@ -147,6 +148,7 @@ private enum InlinePromptGlyphs {
         if let drawn = images.object(forKey: key) { return drawn }
         let renderer = ImageRenderer(
             content: PromptCapsuleGlyphView(capsule: capsule, size: size)
+                .padding(.trailing, PocketIonSpec.Chip.inMessageGap * scale)
                 .environment(\.colorScheme, colorScheme)
         )
         renderer.scale = displayScale
@@ -227,21 +229,20 @@ internal struct UserPromptInlineTextView: View {
         return Self.mergeTextFragments(fragments)
     }
 
-    /// The glyph and the small gap behind it. It grows with the text and never makes the line higher: each has a font
+    /// The glyph with the small gap behind it. It grows with the text and never makes the line higher: each has a font
     /// of its own, because without one it takes the room of the system's body text, moved down by the offset.
     private func glyph(of capsule: PromptCapsule, metrics: MarkdownTextMetrics) -> [Text] {
         #if canImport(UIKit)
-        let size = PocketIonSpec.Chip.inMessage * metrics.scale
         guard let image = InlinePromptGlyphs.image(
             for: capsule,
-            size: size,
+            scale: metrics.scale,
             colorScheme: colorScheme,
             displayScale: displayScale
         ) else { return [] }
         return [
             Text(Image(uiImage: image)).font(Self.noRoomOfItsOwn).baselineOffset(-Self.glyphDrop * metrics.scale),
-            // A gap that no line can break, so the glyph stays with its name.
-            Text("\u{2060}").font(metrics.font(weight: .regular)).kerning(PocketIonSpec.Chip.inMessageGap * metrics.scale),
+            // No line breaks here, so the glyph stays with its name.
+            Text("\u{2060}").font(metrics.font(weight: .regular)),
         ]
         #else
         return []
