@@ -57,7 +57,7 @@ struct ApprovalCheckButton: View {
             Task { await store.requestApprovalCheck(cascadeId) }
         } label: {
             HStack(spacing: PocketIonSpacing.s8) {
-                if isChecking { PocketIonRingSpinner(size: PocketIonSpec.Ring.inline) }
+                if isChecking { PocketIonRingSpinner(size: PocketIonSpec.Ring.row) }
                 Text(title(connectionLost: connectionLost, progress: progress))
                     .pocketIonFont(.footnoteSemibold, maxPointSize: 18)
                     .multilineTextAlignment(.center)

@@ -101,25 +101,30 @@ struct DiffSkeletonRows: View {
     }
 }
 
-/// The lines of one open file are still being fetched: what is going on, over the grey bars.
+/// Grey bars while the lines of one open file are fetched. The lines are rows of their own and wait for `isShowing`.
 struct DiffLinesLoadingRows: View {
+    let isLoading: Bool
+    let computer: String
     let lang: AppLanguage
+    @Binding var isShowing: Bool
+    let onRetry: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: PocketIonSpacing.s6) {
-                PocketIonRingSpinner(size: PocketIonSpec.Ring.inline)
-                Text(lang.t("Fetching line changes…", "正在获取逐行变更…"))
-                    .pocketIonFont(.caption1, maxPointSize: 15)
-                    .foregroundStyle(AntigravityTheme.inkMuted)
-            }
-            .padding(.horizontal, PocketIonSpacing.s16)
-            .padding(.top, PocketIonSpacing.s10)
-            .padding(.bottom, PocketIonSpacing.s4)
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("diff-file-lines-loading")
+        PocketIonLoadingContent(
+            isLoading: isLoading,
+            says: PocketIonWords.connectingTo(computer, lang),
+            wayOut: (PocketIonWords.retry(lang), onRetry),
+            isShowing: $isShowing
+        ) {
             DiffSkeletonRows()
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(PocketIonWords.loading(lang.t("line changes", "逐行变更"), lang))
+                .accessibilityAddTraits(.updatesFrequently)
+                .accessibilityIdentifier("diff-file-lines-loading")
+        } content: {
+            EmptyView()
         }
+        .padding(.vertical, PocketIonSpacing.s8)
     }
 }
 
@@ -152,35 +157,47 @@ struct DiffSyncStrip: View {
 
 /// Why the changes are not here. A host that can't do it at all gets no Retry: it would fail the same way again.
 struct DiffLoadFailureView: View {
-    let failure: DiffLoadFailure
+    let store: AntigravitySessionStore
+    /// `nil`: the computer can't be reached.
+    let failure: DiffLoadFailure?
     let computer: String
     let lang: AppLanguage
-    var title: String? = nil
+    /// “load this file’s changes”
+    var what: String? = nil
     var place: PocketIonStateCardPlace = .page
     var isWorking: Bool = false
     let onRetry: () -> Void
 
     var body: some View {
-        PocketIonStateCard(
-            systemImage: failure.kind == .auth ? "lock.fill" : "exclamationmark.triangle.fill",
-            slot: failure.kind == .unsupported ? .neutral : .coral,
-            title: failure.kind == .other ? (title ?? Self.title(failure, computer, lang)) : Self.title(failure, computer, lang),
-            message: failure.reason(computer, lang),
-            actionTitle: failure.kind == .unsupported ? nil : PocketIonWords.retry(lang),
-            place: place,
-            isWorking: isWorking,
-            actionIdentifier: "btn-diff-retry",
-            onAction: onRetry
-        )
+        Group {
+            if let failure, failure.kind == .unsupported {
+                PocketIonStateCard(
+                    systemImage: "exclamationmark.triangle.fill",
+                    slot: .neutral,
+                    title: lang.t("This computer can’t load changes", "这台电脑不支持加载变更"),
+                    message: failure.detail,
+                    place: place
+                )
+            } else {
+                LoadFailedCard(
+                    store: store,
+                    content: content,
+                    computer: computer,
+                    what: what ?? lang.t("load changes", "加载变更"),
+                    failure: failure?.listFailure,
+                    place: place,
+                    isWorking: isWorking,
+                    retryIdentifier: "btn-diff-retry",
+                    onRetry: onRetry
+                )
+            }
+        }
         .accessibilityIdentifier("diff-load-failed")
     }
 
-    private static func title(_ failure: DiffLoadFailure, _ computer: String, _ lang: AppLanguage) -> String {
-        switch failure.kind {
-        case .auth: return PocketIonWords.refusedAccess(computer, lang)
-        case .unsupported: return lang.t("This computer can’t load changes", "这台电脑不支持加载变更")
-        case .other: return PocketIonWords.couldnt(lang.t("load changes", "加载变更"), lang)
-        }
+    private var content: PageContent {
+        guard let failure else { return .offline }
+        return failure.isRefusal ? .refused : .failed
     }
 }
 
@@ -191,20 +208,25 @@ struct DiffLoadFailureView: View {
 /// - `.auth` / `.other` renders Board 109's **STALE · REFRESH FAILED** amber-washed card with compact Retry pill.
 struct DiffRefreshFailedBanner: View {
     let failure: DiffLoadFailure
+    let computer: String
     let lang: AppLanguage
+    var isWorking = false
     let onRetry: () -> Void
 
     private var text: String {
         switch failure.kind {
+        case .auth where !failure.isRefusal:
+            return PocketIonWords.googleSignInExpired(lang)
         case .auth:
+            let refused = PocketIonWords.refusedAccess(computer, lang)
             return lang.t(
-                "Host rejected access · these may not be the latest changes",
-                "主机拒绝了访问，当前显示的可能不是最新变更"
+                "\(refused) · these may not be the latest changes",
+                "\(refused)，当前显示的可能不是最新变更"
             )
         case .unsupported:
             return lang.t(
                 "Full diff unavailable · showing edits recorded in this conversation",
-                "主机不支持完整对比，以下是对话中记录的编辑"
+                "这台电脑不支持完整对比，以下是对话中记录的编辑"
             )
         case .other:
             return lang.t(
@@ -234,7 +256,12 @@ struct DiffRefreshFailedBanner: View {
                     .padding(.vertical, PocketIonSpacing.s12)
                 }
             } else {
-                LoadFailedLine(text: text, retryIdentifier: "btn-diff-banner-retry", onRetry: onRetry)
+                LoadFailedLine(
+                    text: text,
+                    isWorking: isWorking,
+                    retryIdentifier: "btn-diff-banner-retry",
+                    onRetry: onRetry
+                )
             }
         }
         .accessibilityElement(children: .contain)

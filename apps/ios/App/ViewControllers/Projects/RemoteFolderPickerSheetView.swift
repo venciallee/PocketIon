@@ -22,6 +22,8 @@ public struct RemoteFolderPickerSheetView: View {
 
     @State private var currentPath: String = ""
     @State private var entries: [RemoteDirectoryEntry] = []
+    /// The folder `entries` came from. Until the open one was read nobody can say that nothing is in it.
+    @State private var entriesPath: String? = nil
     @State private var isLoading: Bool = true
     /// Why the folder could not be read. It stays while the same folder is read again.
     @State private var loadFailure: DiffLoadFailure? = nil
@@ -228,7 +230,7 @@ public struct RemoteFolderPickerSheetView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(lang.t("Go", "前往"))
-                    .accessibilityValue(isResolvingManualPath ? PocketIonWords.loading(lang.t("the folder", "文件夹"), lang) : "")
+                    .accessibilityValue(isResolvingManualPath ? PocketIonWords.working(lang) : "")
                     .disabled(manualPathInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isResolvingManualPath)
                     .accessibilityIdentifier("btn-folder-picker-go")
 
@@ -383,25 +385,43 @@ public struct RemoteFolderPickerSheetView: View {
     }
 
     private func failedCard(_ failure: DiffLoadFailure) -> some View {
-        PocketIonStateCard(
-            title: failure.kind == .auth
-                ? PocketIonWords.refusedAccess(resolvedHostName, lang)
-                : PocketIonWords.couldnt(lang.t("open this folder", "打开这个文件夹"), lang),
-            message: failure.reason(resolvedHostName, lang),
-            actionTitle: failure.kind == .unsupported
-                ? lang.t("Enter path manually", "手动输入路径")
-                : PocketIonWords.retry(lang),
-            place: .sheet,
-            isWorking: isLoading
-        ) {
+        let what = lang.t("open this folder", "打开这个文件夹")
+        return Group {
             if failure.kind == .unsupported {
-                manualPathInput = currentPath
-                isEditingPathManually = true
+                PocketIonStateCard(
+                    title: PocketIonWords.couldnt(what, lang),
+                    message: failure.detail,
+                    actionTitle: lang.t("Enter path manually", "手动输入路径"),
+                    place: .sheet
+                ) {
+                    manualPathInput = currentPath
+                    isEditingPathManually = true
+                }
             } else {
-                readFolderAgain()
+                LoadFailedCard(
+                    store: store,
+                    content: PageContent.of(
+                        hasContent: false,
+                        answered: false,
+                        offline: isComputerOffline,
+                        failure: failure.listFailure ?? SheetListFailure(kind: .noAnswer)
+                    ),
+                    computer: resolvedHostName,
+                    what: what,
+                    failure: failure.listFailure,
+                    place: .sheet,
+                    isWorking: isLoading,
+                    onRetry: readFolderAgain
+                )
             }
         }
         .accessibilityIdentifier("folder-picker-error-state")
+    }
+
+    private var isComputerOffline: Bool {
+        store.hasPairedBackend
+            && !store.isConnectingNow
+            && !store.isLocalHostOnline(instanceId: targetHostId, hostname: targetHostName)
     }
 
     private var folderList: some View {
@@ -429,7 +449,7 @@ public struct RemoteFolderPickerSheetView: View {
                         }
 
                         if visibleEntries.isEmpty {
-                            noFoldersCard
+                            if entriesPath == currentPath { noFoldersCard }
                         } else {
                             ForEach(Array(visibleEntries.enumerated()), id: \.element.id) { index, entry in
                                 Button {
@@ -490,7 +510,7 @@ public struct RemoteFolderPickerSheetView: View {
             title: lang.t("No subfolders here", "这里没有子文件夹"),
             message: hiddenCount > 0
                 ? lang.t("\(hiddenCount) hidden in this folder", "当前文件夹中有 \(hiddenCount) 个隐藏项")
-                : nil,
+                : PocketIonWords.folderItselfCanBeUsed(lang),
             actionTitle: hiddenCount > 0 ? lang.t("Show hidden folders", "显示隐藏文件夹") : nil,
             place: .sheet
         ) {
@@ -582,6 +602,7 @@ public struct RemoteFolderPickerSheetView: View {
             // Another folder was opened in the meantime: its own answer counts.
             guard normalized == currentPath else { return }
             entries = loaded
+            entriesPath = normalized
             loadFailure = nil
             isReadDirUnsupported = false
             hasReadAFolder = true
@@ -589,6 +610,7 @@ public struct RemoteFolderPickerSheetView: View {
         } catch {
             guard normalized == currentPath else { return }
             entries = []
+            entriesPath = nil
             isLoading = false
             if isUnsupportedCapabilityError(error) {
                 isReadDirUnsupported = true
@@ -601,14 +623,22 @@ public struct RemoteFolderPickerSheetView: View {
                     )
                 )
             } else {
-                loadFailure = DiffLoadFailure.from(error, unsupportedMessage: "", channel: store.activeHost.channel)
+                loadFailure = DiffLoadFailure.from(error, unsupportedMessage: "", channel: store.connectionChannel(of: targetHostId))
             }
         }
     }
 
     private func readFolderAgain() {
-        store.askAgainNow(instanceId: targetHostId)
-        Task { await loadDirectory(path: currentPath.isEmpty ? "/" : currentPath) }
+        isLoading = true
+        Task {
+            store.askAgainNow(instanceId: targetHostId)
+            if isComputerOffline { await store.reconnectNow(userInitiated: true) }
+            if currentPath.isEmpty {
+                await loadInitialDirectory()
+            } else {
+                await loadDirectory(path: currentPath)
+            }
+        }
     }
 
     @MainActor

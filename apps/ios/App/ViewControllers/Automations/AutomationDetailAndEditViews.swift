@@ -864,7 +864,7 @@ public struct AutomationEditSheetView: View {
                 )
             )
         }
-        .automationSignInSheet(isPresented: $isShowingSignIn, store: store) { saveError = nil }
+        .googleSignInSheet(isPresented: $isShowingSignIn, store: store) { saveError = nil }
     }
 
     /// An automation started by events has no time to pick.

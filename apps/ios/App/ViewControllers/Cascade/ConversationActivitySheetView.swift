@@ -56,7 +56,14 @@ public struct ConversationActivitySheetView: View {
     private var lang: AppLanguage { store.appearancePreferences.language }
 
     @State private var runningTasks: [BackgroundTaskItem]?
-    @State private var tasksUnavailable = false
+    @State private var hasReadTasks = false
+    @State private var tasksFailure: SheetListFailure?
+    /// This computer has no list of running tasks: what is on the page comes from the messages alone.
+    @State private var isTaskListUnsupported = false
+    /// Retry in the line above tasks that are on the page.
+    @State private var isRetryingTasks = false
+    /// The grey rows have the room: what came in the meantime waits with them.
+    @State private var isShowingBars = false
 
     private var snapshot: ConversationActivitySnapshot {
         store.currentConversationActivitySnapshot(preferredSwarmStepIndex: preferredSwarmStepIndex, runningTasks: runningTasks)
@@ -100,7 +107,9 @@ public struct ConversationActivitySheetView: View {
                     }
                 }
         }
-        .task(id: "\(store.activeCascadeId)|\(initialTab == .swarm)|\(selectedTab == .swarm)") {
+        .task(
+            id: "\(store.activeCascadeId)|\(initialTab == .swarm)|\(selectedTab == .swarm)|\(store.canAskConversationComputer)"
+        ) {
             guard !store.isVerificationMode else { return }
             let shouldLazyLoadSwarm = initialTab == .swarm || selectedTab == .swarm || !snapshot.hasTasks
             guard shouldLazyLoadSwarm else { return }
@@ -112,19 +121,44 @@ public struct ConversationActivitySheetView: View {
         .antigravityLiquidGlassSheetSurface(isNativeSheet: true)
         .accessibilityIdentifier(rootAccessibilityId)
         .pageNow()
-        .task(id: store.activeCascadeId) {
+        .onChange(of: store.activeCascadeId) {
             runningTasks = nil
-            tasksUnavailable = false
-            guard !store.isVerificationMode, store.activeSummary?.isCloud == false else { return }
-            do {
-                try await Task.sleep(for: .milliseconds(450))
-                let tasks = try await store.listRunningTasks()
-                try Task.checkCancellation()
-                runningTasks = tasks
-            } catch {
-                if !Task.isCancelled { tasksUnavailable = true }
-            }
+            hasReadTasks = false
+            tasksFailure = nil
+            isTaskListUnsupported = false
         }
+        .task(id: "\(store.activeCascadeId)|\(store.canAskConversationComputer)") {
+            try? await Task.sleep(for: .milliseconds(450))
+            guard !Task.isCancelled else { return }
+            await readTasks()
+        }
+    }
+
+    /// Only a computer has such a list; without a way to it nobody answers.
+    private var asksForTasks: Bool {
+        !store.isVerificationMode && store.activeSummary?.isCloud == false
+    }
+
+    private func readTasks() async {
+        guard asksForTasks, store.canAskConversationComputer else { return }
+        do {
+            let tasks = try await store.listRunningTasks()
+            try Task.checkCancellation()
+            runningTasks = tasks
+            tasksFailure = nil
+            hasReadTasks = true
+        } catch {
+            guard !Task.isCancelled else { return }
+            let channel = store.connectionChannel(of: store.activeSummary?.originInstanceUuid)
+            tasksFailure = SheetListFailure.from(error, channel: channel)
+            isTaskListUnsupported = tasksFailure == nil
+            hasReadTasks = isTaskListUnsupported
+        }
+    }
+
+    private func retryTasks() async {
+        await store.reachConversationComputer()
+        await readTasks()
     }
 
     // MARK: - Root List View (Boards 096 & 097)
@@ -139,7 +173,7 @@ public struct ConversationActivitySheetView: View {
             } trailing: {
                 HStack(spacing: PocketIonSpacing.s8) {
                     if effectiveTab == .swarm || initialTab == .swarm {
-                        SwarmSheetRefreshLeafButton(store: store, lang: lang)
+                        SwarmSheetRefreshLeafButton(store: store, lang: lang, hasBoard: snapshot.swarmBoard != nil)
                     }
                     PocketIonSheetNestedIconButton(
                         systemImage: "xmark",
@@ -155,9 +189,7 @@ public struct ConversationActivitySheetView: View {
             .padding(.top, PocketIonSpacing.s14)
             .padding(.bottom, PocketIonSpacing.s10)
 
-            if tasksUnavailable {
-                Text(lang.t("Background tasks unavailable", "暂时无法读取后台任务")).font(.footnote)
-            }
+            if snapshot.hasAnyActivity && !isShowingBars { failureLine }
             if snapshot.showsTabSwitcher {
                 AntigravitySegmentedPill(
                     options: [ConversationActivityTab.tasks, ConversationActivityTab.swarm],
@@ -184,11 +216,16 @@ public struct ConversationActivitySheetView: View {
                 .padding(.bottom, PocketIonSpacing.s14)
             }
 
-            if !snapshot.hasAnyActivity {
+            if !snapshot.hasAnyActivity || isShowingBars {
                 NothingInActivity(
                     store: store,
                     lang: lang,
-                    isSwarmFocused: effectiveTab == .swarm || initialTab == .swarm
+                    isSwarmFocused: effectiveTab == .swarm || initialTab == .swarm,
+                    hasActivity: snapshot.hasAnyActivity,
+                    hasReadTasks: hasReadTasks || !asksForTasks,
+                    tasksFailure: tasksFailure,
+                    isShowingBars: $isShowingBars,
+                    retryTasks: retryTasks
                 )
             } else {
                 ScrollView {
@@ -205,6 +242,30 @@ public struct ConversationActivitySheetView: View {
                 }
                 .antigravitySoftVerticalScrollEdges()
             }
+        }
+    }
+
+    /// What is on the page stays, and one line says that it may be old.
+    @ViewBuilder
+    private var failureLine: some View {
+        if effectiveTab == .swarm {
+            SwarmFailureLine(store: store, lang: lang)
+        } else if tasksFailure != nil {
+            LoadFailedLine(
+                text: PocketIonWords.couldnt(ActivityWords.loadTasks(lang), lang),
+                isWorking: isRetryingTasks,
+                retryIdentifier: "btn-activity-tasks-retry"
+            ) {
+                isRetryingTasks = true
+                Task {
+                    await retryTasks()
+                    isRetryingTasks = false
+                }
+            }
+            .padding(.horizontal, PocketIonSpacing.s16)
+            .padding(.bottom, PocketIonSpacing.s10)
+        } else if isTaskListUnsupported {
+            Text(lang.t("Background tasks unavailable", "暂时无法读取后台任务")).font(.footnote)
         }
     }
 
@@ -1389,8 +1450,11 @@ internal struct ChatHeaderActivityToolbarButton: View {
 private struct SwarmSheetRefreshLeafButton: View {
     @Bindable var store: AntigravitySessionStore
     let lang: AppLanguage
+    /// Without one the grey rows or the card's own button already show that it works.
+    let hasBoard: Bool
 
     var body: some View {
+        let isWorking = hasBoard && store.isRefreshingSwarmBoard
         Button {
             AntigravityHaptics.selection()
             Task { @MainActor in
@@ -1398,71 +1462,159 @@ private struct SwarmSheetRefreshLeafButton: View {
             }
         } label: {
             Group {
-                if store.isRefreshingSwarmBoard {
+                if isWorking {
                     PocketIonRingSpinner(size: PocketIonSpec.Ring.row)
                 } else {
                     Image(systemName: "arrow.clockwise")
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkReading)
+                        .foregroundStyle(hasBoard ? AntigravityTheme.inkReading : AntigravityTheme.inkMuted)
                 }
             }
             .frame(width: 40, height: 40)
             .background(AntigravityTheme.surfaceWell, in: Circle())
         }
         .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.94, pressedOpacity: 0.85))
-        .disabled(store.isRefreshingSwarmBoard)
+        .disabled(!hasBoard || store.isRefreshingSwarmBoard)
         .accessibilityLabel(lang.t("Refresh Swarm", "刷新 Swarm"))
-        .accessibilityValue(store.isRefreshingSwarmBoard ? PocketIonWords.loading("Swarm", lang) : "")
+        .accessibilityValue(isWorking ? PocketIonWords.working(lang) : "")
         .accessibilityIdentifier("btn-swarm-refresh")
     }
 }
 
-/// Nothing to show in the sheet. A view of its own, so that `isRefreshingSwarmBoard` redraws only this.
+private enum ActivityWords {
+    static func loadTasks(_ lang: AppLanguage) -> String { lang.t("load background tasks", "加载后台任务") }
+    static func loadSwarm(_ lang: AppLanguage) -> String { lang.t("load the Swarm", "加载 Swarm") }
+}
+
+/// The board stays, and one line says that it could not be brought up to date.
+private struct SwarmFailureLine: View {
+    let store: AntigravitySessionStore
+    let lang: AppLanguage
+    @State private var isRetrying = false
+
+    var body: some View {
+        if store.swarmBoardFailureByCascadeId[store.activeCascadeId] != nil {
+            LoadFailedLine(
+                text: PocketIonWords.couldnt(ActivityWords.loadSwarm(lang), lang),
+                isWorking: isRetrying,
+                retryIdentifier: "btn-activity-swarm-retry"
+            ) {
+                isRetrying = true
+                Task {
+                    await store.reachConversationComputer()
+                    await store.refreshSwarmBoard(forceRefresh: true)
+                    isRetrying = false
+                }
+            }
+            .padding(.horizontal, PocketIonSpacing.s16)
+            .padding(.bottom, PocketIonSpacing.s10)
+        }
+    }
+}
+
+/// Nothing to show in the sheet yet. A view of its own, so that a new state of the Swarm redraws only this.
 private struct NothingInActivity: View {
     @Bindable var store: AntigravitySessionStore
     let lang: AppLanguage
     let isSwarmFocused: Bool
-    /// Refresh was tapped on the card: it stays, with a ring in its button.
-    @State private var isRefreshing = false
+    let hasActivity: Bool
+    let hasReadTasks: Bool
+    let tasksFailure: SheetListFailure?
+    @Binding var isShowingBars: Bool
+    let retryTasks: () async -> Void
+    /// The card whose button runs: it stays, with a ring in that button.
+    @State private var retriedContent: PageContent?
 
     var body: some View {
+        let content = pageContent
         PocketIonLoadingContent(
-            isLoading: isSwarmFocused && store.isRefreshingSwarmBoard && !isRefreshing,
+            isLoading: content == .bars,
             atOnce: true,
             says: PocketIonWords.connectingTo(store.conversationComputerName(lang), lang),
-            wayOut: (PocketIonWords.retry(lang), refresh)
+            wayOut: (PocketIonWords.retry(lang), retry),
+            isShowing: $isShowingBars
         ) {
-            PocketIonSkeletonListCard(label: "Swarm", lines: 2, hasLead: true)
-                .padding(.horizontal, PocketIonSpacing.s16)
+            PocketIonSkeletonListCard(
+                label: isSwarmFocused ? "Swarm" : lang.t("background tasks", "后台任务"),
+                lines: 2,
+                hasLead: true,
+                identifier: "activity-loading"
+            )
+            .padding(.horizontal, PocketIonSpacing.s16)
         } content: {
-            if isSwarmFocused {
-                PocketIonStateCard(
-                    title: lang.t("No Swarm yet", "暂无 Swarm"),
-                    message: lang.t("Type /swarm to start one.", "输入 /swarm 即可开始。"),
-                    actionTitle: lang.t("Refresh", "刷新"),
-                    place: .sheet,
-                    isWorking: isRefreshing,
-                    actionIdentifier: "btn-swarm-empty-refresh",
-                    onAction: refresh
-                )
-                .accessibilityIdentifier("activity-empty-state")
-            } else {
-                PocketIonStateCard(
-                    title: lang.t("No background tasks yet", "暂无后台任务"),
-                    message: lang.t("Commands show up here while they run.", "命令运行时会显示在这里。"),
-                    place: .sheet
-                )
-                .accessibilityIdentifier("activity-empty-state")
-            }
+            stateCard(content)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
-    private func refresh() {
-        isRefreshing = true
+    private var failure: SheetListFailure? {
+        isSwarmFocused ? store.swarmBoardFailureByCascadeId[store.activeCascadeId] : tasksFailure
+    }
+
+    /// “None yet” is an answer: before the computer gave one, it is a wait or a failure.
+    private var pageContent: PageContent {
+        let hasSwarmAnswer = store.isVerificationMode
+            || store.activeCascadeId.isEmpty
+            || store.answeredSwarmBoardCascadeIds.contains(store.activeCascadeId)
+        let answered = isSwarmFocused ? hasSwarmAnswer : hasReadTasks
+        return PageContent.of(
+            hasContent: hasActivity,
+            answered: answered,
+            offline: !answered && store.isConversationComputerOffline,
+            failure: failure
+        ).orStays(retriedContent)
+    }
+
+    @ViewBuilder
+    private func stateCard(_ content: PageContent) -> some View {
+        switch content {
+        case .refused, .offline, .failed:
+            LoadFailedCard(
+                store: store,
+                content: content,
+                computer: store.conversationComputerName(lang),
+                what: isSwarmFocused ? ActivityWords.loadSwarm(lang) : ActivityWords.loadTasks(lang),
+                failure: failure,
+                place: .sheet,
+                isWorking: retriedContent != nil,
+                retryIdentifier: "btn-activity-retry",
+                onRetry: retry
+            )
+            .accessibilityIdentifier("activity-load-failed")
+        case .empty where isSwarmFocused:
+            PocketIonStateCard(
+                title: lang.t("No Swarm yet", "还没有 Swarm"),
+                message: lang.t("Type /swarm to start one.", "输入 /swarm 即可开始。"),
+                actionTitle: lang.t("Refresh", "刷新"),
+                place: .sheet,
+                isWorking: retriedContent != nil,
+                actionIdentifier: "btn-swarm-empty-refresh",
+                onAction: retry
+            )
+            .accessibilityIdentifier("activity-empty-state")
+        case .empty:
+            PocketIonStateCard(
+                title: lang.t("No background tasks yet", "还没有后台任务"),
+                message: lang.t("Commands show up here while they run.", "命令运行时会显示在这里。"),
+                place: .sheet
+            )
+            .accessibilityIdentifier("activity-empty-state")
+        case .content, .noMatches, .bars:
+            EmptyView()
+        }
+    }
+
+    private func retry() {
+        let content = pageContent
+        retriedContent = content == .bars ? nil : content
         Task { @MainActor in
-            await store.refreshSwarmBoard(forceRefresh: true)
-            isRefreshing = false
+            if isSwarmFocused {
+                await store.reachConversationComputer()
+                await store.refreshSwarmBoard(forceRefresh: true)
+            } else {
+                await retryTasks()
+            }
+            retriedContent = nil
         }
     }
 }

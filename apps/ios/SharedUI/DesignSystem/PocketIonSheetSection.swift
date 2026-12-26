@@ -325,7 +325,7 @@ struct PocketIonSheetInkButton: View {
         .disabled(isLoading)
         // VoiceOver leaves out words that are transparent.
         .accessibilityLabel(title)
-        .accessibilityValue(isLoading ? PocketIonWords.loading(title, lang) : "")
+        .accessibilityValue(isLoading ? PocketIonWords.whileItWorks(title, lang) : "")
         .modifier(OptionalAccessibilityIdentifierModifier(identifier: identifier))
     }
 

@@ -1993,6 +1993,7 @@ extension AntigravitySessionStore {
                 || (pendingHostName != nil && customizationsHostName != pendingHostName)
             if scopeOrHostChanged {
                 customizations = .empty
+                customizationsFailure = nil
             }
             customizationsLoadPhase = .loading
             customizationsErrorMessage = nil
@@ -2004,6 +2005,9 @@ extension AntigravitySessionStore {
             return
 
         case .offline(let offlineHostName, let message, _):
+            if customizationsScopeKey != scopeKey || customizationsHostName != offlineHostName {
+                customizationsFailure = nil
+            }
             customizations = .empty
             customizationsLoadPhase = .disconnected
             customizationsHostName = offlineHostName
@@ -2020,6 +2024,7 @@ extension AntigravitySessionStore {
         let scopeOrHostChanged = customizationsScopeKey != scopeKey || customizationsHostName != targetHostName
         if scopeOrHostChanged {
             customizations = .empty
+            customizationsFailure = nil
         }
         customizationsLoadPhase = .loading
         customizationsErrorMessage = nil
@@ -2057,6 +2062,7 @@ extension AntigravitySessionStore {
             customizations = fetched
             customizationsLoadPhase = .loaded
             customizationsErrorMessage = nil
+            customizationsFailure = nil
             isRefreshingCustomizations = false
             hasLiveCustomizationsCatalog = true
             await refreshHostCapabilitiesFromClient()
@@ -2066,7 +2072,7 @@ extension AntigravitySessionStore {
             guard mayShow() else { return }
             let isUnimplemented = ProtocolCompatibilityEngine.isMethodUnimplementedError(error)
             customizations = .empty
-            wereCustomizationsRefused = DiffLoadFailure.from(error, unsupportedMessage: "").kind == .auth
+            customizationsFailure = SheetListFailure.from(error, channel: connectionChannel(of: targetInstanceUuid))
             customizationsLoadPhase = isUnimplemented ? .unsupported : .error
             customizationsErrorMessage = isUnimplemented
                 ? "Remote plugin inventory is not supported by \(targetHostName)."

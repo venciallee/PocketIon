@@ -19,6 +19,12 @@ extension AntigravitySessionStore {
         adaptiveNetworkTracker.setTargetTemporarilyUnreachable(targetId: target, unreachable: false)
     }
 
+    /// How a computer is reached, for `SheetListFailure.from`. Without `instanceId` it is the connected one.
+    public func connectionChannel(of instanceId: String?) -> RemoteConnectionChannel {
+        guard let instanceId, instanceId != activeHost.instanceId else { return activeHost.channel }
+        return hosts.first { $0.instanceId == instanceId }?.channel ?? activeHost.channel
+    }
+
     /// Whether the computer (or Cloud) that owns `project` can take work right now.
     public func isProjectHostReachable(_ project: ProjectWorkspace) -> Bool {
         guard hasPairedBackend else { return true }

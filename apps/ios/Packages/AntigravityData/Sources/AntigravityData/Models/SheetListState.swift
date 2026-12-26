@@ -23,6 +23,9 @@ public struct SheetListFailure: Sendable, Equatable {
         self.isHostRefusal = isHostRefusal
     }
 
+    /// The computer itself turned this phone down. An expired Google sign-in is something else: `message` says so.
+    public var isRefusal: Bool { kind == .signIn && isHostRefusal }
+
     /// The sentence under the title.
     public func message(computer: String, language: AppLanguage) -> String {
         let name = SheetListState.name(of: computer, language)
@@ -46,6 +49,7 @@ public struct SheetListFailure: Sendable, Equatable {
     ///
     /// `channel`: how the computer is reached. Through the relay a rejected sign-in is the Google one.
     public static func from(_ error: any Error, channel: RemoteConnectionChannel? = nil) -> SheetListFailure? {
+        if let recorded = error as? RecordedListFailure { return recorded.failure }
         let detail = error.localizedDescription
         guard let rpcError = error as? AntigravityRPCError else {
             return SheetListFailure(kind: .noAnswer, detail: detail)
@@ -62,12 +66,28 @@ public struct SheetListFailure: Sendable, Equatable {
         }
     }
 
+    /// For a list every computer should have: one without this request has answered, too, with an error.
+    public static func toShow(_ error: any Error, channel: RemoteConnectionChannel? = nil) -> SheetListFailure {
+        from(error, channel: channel) ?? SheetListFailure(kind: .other, detail: error.localizedDescription)
+    }
+
     public static func isCancellation(_ error: any Error) -> Bool {
         error is CancellationError || (error as? URLError)?.code == .cancelled
     }
 
     /// -1: the connection broke.
     private static let noAnswerCodes: Set<Int> = [-1, 408, 502, 503, 504]
+}
+
+/// The shared engine writes a failed read into its state and returns what it had. The bridge throws this in its place.
+public struct RecordedListFailure: LocalizedError, Sendable {
+    public let failure: SheetListFailure
+
+    public init(_ failure: SheetListFailure) {
+        self.failure = failure
+    }
+
+    public var errorDescription: String? { failure.detail }
 }
 
 /// What a sheet with a list shows, the same for every list (`v2-ds-sheets`). Kotlin has the same rules in

@@ -2,9 +2,11 @@ import AntigravityData
 import SwiftUI
 
 /// What is on the page stays, and one line says that it could not be brought up to date.
-/// Where nothing is on the page `PocketIonStateCard` says it.
+/// Where nothing is on the page `LoadFailedCard` says it.
 struct LoadFailedLine: View {
     let text: String
+    /// It is tried again: a ring takes the place of the button's word.
+    var isWorking = false
     let retryIdentifier: String
     let onRetry: () -> Void
 
@@ -28,6 +30,7 @@ struct LoadFailedLine: View {
                     PocketIonWords.retry(lang),
                     role: .secondary,
                     size: .compact,
+                    isLoading: isWorking,
                     accessibilityIdentifier: retryIdentifier,
                     action: onRetry
                 )

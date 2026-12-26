@@ -572,38 +572,99 @@ public struct PocketIonSkeletonBar: View {
 }
 
 /// One row of grey bars, as high as the row it stands for. `index` picks how wide its bars are.
+///
+/// Without `fixedHeight` that row is a `PocketIonListRow`: the same lines of text, unseen, give it its height, so it
+/// grows with the text exactly as far as the real one, on a page and in a sheet.
 public struct PocketIonSkeletonRow: View {
-    /// 1 at the normal text size. The row grows with the text, as the one it stands for.
+    @Environment(\.pocketIonIsSheetRow) private var isSheetRow
+    @Environment(\.pocketIonLargestText) private var largestText
+    /// 1 at the normal text size.
     @ScaledMetric(relativeTo: .callout) private var textScale: CGFloat = 1
 
     public var index: Int
     public var lines: Int
     public var hasLead: Bool
+    public var minHeight: CGFloat?
+    /// For rows whose text doesn't grow either.
+    public var fixedHeight: CGFloat?
 
-    public init(index: Int = 0, lines: Int = 2, hasLead: Bool = true) {
+    public init(
+        index: Int = 0,
+        lines: Int = 2,
+        hasLead: Bool = true,
+        minHeight: CGFloat? = nil,
+        fixedHeight: CGFloat? = nil
+    ) {
         self.index = index
         self.lines = lines
         self.hasLead = hasLead
+        self.minHeight = minHeight
+        self.fixedHeight = fixedHeight
     }
 
     public var body: some View {
-        let scale = max(1, textScale)
         HStack(spacing: PocketIonSpec.Distance.iconGap) {
             if hasLead {
                 PocketIonSkeletonBar(width: PocketIonSpec.Row.slot, height: PocketIonSpec.Icon.state)
             }
-            if lines > 1 {
-                VStack(alignment: .leading, spacing: PocketIonSpec.Bars.gap * scale) {
-                    bar(PocketIonSpec.Bars.titleWidths, height: PocketIonSpec.Bars.title * scale)
-                    bar(PocketIonSpec.Bars.lineWidths, height: PocketIonSpec.Bars.line * scale)
-                }
+            if let fixedHeight {
+                bars(scale: 1)
+                    .frame(height: fixedHeight)
             } else {
-                bar(PocketIonSpec.Bars.oneWidths, height: PocketIonSpec.Bars.title * scale)
+                texts
+                    .hidden()
+                    .overlay(alignment: .leading) { bars(scale: barScale) }
+                    .padding(.vertical, verticalPadding)
+                    .frame(minHeight: minHeight ?? (lines > 1 ? PocketIonSpec.Row.two : PocketIonSpec.Row.one))
             }
         }
         .padding(.horizontal, PocketIonSpec.Distance.inset)
-        .frame(minHeight: (lines > 1 ? PocketIonSpec.Row.two : PocketIonSpec.Row.one) * scale)
         .accessibilityHidden(true)
+    }
+
+    private var verticalPadding: CGFloat {
+        if isSheetRow { return PocketIonSpacing.s10 }
+        return lines > 1 ? PocketIonSpacing.s8 : PocketIonSpacing.s6
+    }
+
+    private var titleLimit: CGFloat? {
+        isSheetRow ? nil : PocketIonTypography.Style.callout.largestPointSize(largestText, otherwise: PocketIonRowText.title)
+    }
+
+    private var texts: some View {
+        VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
+            Text(verbatim: " ")
+                .pocketIonFont(.callout, maxPointSize: titleLimit)
+            if lines > 1 {
+                Text(verbatim: " ")
+                    .pocketIonFont(
+                        .footnote,
+                        maxPointSize: isSheetRow
+                            ? nil
+                            : PocketIonTypography.Style.footnote
+                                .largestPointSize(largestText, otherwise: PocketIonRowText.subtitle)
+                    )
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// The bars grow with the title they stand for.
+    private var barScale: CGFloat {
+        let limit = titleLimit.map { $0 / PocketIonTypography.Style.callout.basePointSize } ?? .infinity
+        return max(1, min(textScale, limit))
+    }
+
+    @ViewBuilder
+    private func bars(scale: CGFloat) -> some View {
+        if lines > 1 {
+            VStack(alignment: .leading, spacing: PocketIonSpec.Bars.gap * scale) {
+                bar(PocketIonSpec.Bars.titleWidths, height: PocketIonSpec.Bars.title * scale)
+                bar(PocketIonSpec.Bars.lineWidths, height: PocketIonSpec.Bars.line * scale)
+            }
+        } else {
+            bar(PocketIonSpec.Bars.oneWidths, height: PocketIonSpec.Bars.title * scale)
+        }
     }
 
     private func bar(_ widths: [CGFloat], height: CGFloat) -> some View {
@@ -616,6 +677,7 @@ public struct PocketIonSkeletonRow: View {
 /// Takes all the width there is and gives its one child a share of it.
 internal struct WidthShareLayout: Layout {
     var share: CGFloat
+    var isTrailing = false
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         guard let child = subviews.first else { return .zero }
@@ -625,9 +687,10 @@ internal struct WidthShareLayout: Layout {
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let width = bounds.width * share
         subviews.first?.place(
-            at: bounds.origin,
-            proposal: ProposedViewSize(width: bounds.width * share, height: bounds.height)
+            at: CGPoint(x: isTrailing ? bounds.maxX - width : bounds.minX, y: bounds.minY),
+            proposal: ProposedViewSize(width: width, height: bounds.height)
         )
     }
 }

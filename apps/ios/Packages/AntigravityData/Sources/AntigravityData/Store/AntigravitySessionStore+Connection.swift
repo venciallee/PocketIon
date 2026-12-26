@@ -3570,7 +3570,7 @@ extension AntigravitySessionStore {
         if !repoBranchErrorByKey.isEmpty {
             repoBranchErrorByKey.removeAll()
         }
-        if !repoBranchRefusedKeys.isEmpty { repoBranchRefusedKeys.removeAll() }
+        if !repoBranchFailureByKey.isEmpty { repoBranchFailureByKey.removeAll() }
         if lastFailedSendByCascadeId[activeCascadeId] == nil {
             stepLoadErrorText = nil
         }
@@ -4620,7 +4620,7 @@ extension AntigravitySessionStore {
             if !repoBranchErrorByKey.isEmpty {
                 repoBranchErrorByKey.removeAll()
             }
-            if !repoBranchRefusedKeys.isEmpty { repoBranchRefusedKeys.removeAll() }
+            if !repoBranchFailureByKey.isEmpty { repoBranchFailureByKey.removeAll() }
         }
         let isUnverifiedResponsiveTimeout = !hostOnline && handshake.targetVerificationSource == "unverified"
         if hostOnline {
@@ -5011,7 +5011,8 @@ extension AntigravitySessionStore {
         conversationOverview = ConversationOverviewSnapshot()
         liveSwarmBoardByCascadeId = [:]
         isRefreshingSwarmBoard = false
-        lastSwarmBoardError = nil
+        answeredSwarmBoardCascadeIds = []
+        swarmBoardFailureByCascadeId = [:]
         activeTurnDiffs = []
         turnDiffLoadFailure = nil
         artifactsLoadFailure = nil

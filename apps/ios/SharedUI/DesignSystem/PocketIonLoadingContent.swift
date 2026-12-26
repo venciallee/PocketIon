@@ -11,14 +11,19 @@ public struct PocketIonSkeletonListCard: View {
     public var hasLead: Bool
     /// false where the real rows lie on the sheet itself.
     public var isInBox: Bool
+    public var minHeight: CGFloat?
+    public var fixedHeight: CGFloat?
     public var cornerRadius: CGFloat
     public var identifier: String
 
+    /// `minHeight` and `fixedHeight`: for rows that aren't a `PocketIonListRow`, see `PocketIonSkeletonRow`.
     public init(
         label: String,
         lines: Int,
         hasLead: Bool,
         isInBox: Bool = true,
+        minHeight: CGFloat? = nil,
+        fixedHeight: CGFloat? = nil,
         cornerRadius: CGFloat = PocketIonRadii.card,
         identifier: String = "loading-bars"
     ) {
@@ -26,6 +31,8 @@ public struct PocketIonSkeletonListCard: View {
         self.lines = lines
         self.hasLead = hasLead
         self.isInBox = isInBox
+        self.minHeight = minHeight
+        self.fixedHeight = fixedHeight
         self.cornerRadius = cornerRadius
         self.identifier = identifier
     }
@@ -46,7 +53,13 @@ public struct PocketIonSkeletonListCard: View {
 
     private var rows: some View {
         ForEach(0..<PocketIonSpec.Limit.skeletonRows, id: \.self) { index in
-            PocketIonSkeletonRow(index: index, lines: lines, hasLead: hasLead)
+            PocketIonSkeletonRow(
+                index: index,
+                lines: lines,
+                hasLead: hasLead,
+                minHeight: minHeight,
+                fixedHeight: fixedHeight
+            )
             if isInBox && index < PocketIonSpec.Limit.skeletonRows - 1 {
                 PocketIonInsetDivider(
                     leadingInset: hasLead ? PocketIonSpacing.rowDividerInset : PocketIonSpec.Distance.inset
@@ -168,8 +181,8 @@ public struct PocketIonLoadingContent<Placeholder: View, Content: View>: View {
     private func followWait() async {
         let clock = ContinuousClock()
         let start = clock.now
-        // After a tap on the way out what shows stays: going blank would look as if the tap broke something.
-        let showsAtOnce = atOnce || attempt > 0
+        // What still shows from the wait before stays, after a tap on the way out too: it doesn't go and come back.
+        let showsAtOnce = atOnce || (phase ?? .nothing) != .nothing
         while !Task.isCancelled {
             let waited = start.duration(to: clock.now)
             let next = LoadingPhase.at(waited: waited / .seconds(1), atOnce: showsAtOnce)

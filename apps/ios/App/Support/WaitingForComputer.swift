@@ -38,39 +38,41 @@ extension AntigravitySessionStore {
     func artifactsPageContent(hasContent: Bool) -> PageContent {
         let hasComputer = hasPairedBackend || isLiveBackendConnected
         let answered = hasReadArtifacts || isVerificationMode || !hasComputer
-        // An expired sign-in makes the computer look offline too, and signing in again is what helps.
-        let asksForSignIn = artifactsLoadFailure?.kind == .signIn
         // The store calls it a failure when there is no way to the computer yet. While the app still connects it is a wait.
+        let isStillConnecting = isConnectingNow && artifactsLoadFailure?.kind != .signIn
         return PageContent.of(
             hasContent: hasContent,
             answered: answered,
-            refused: artifactsLoadFailure?.isRefusal == true,
-            offline: !answered && isConversationComputerOffline && !asksForSignIn,
-            failed: artifactsLoadFailure != nil && (asksForSignIn || !isConnectingNow)
+            offline: !answered && isConversationComputerOffline,
+            failure: isStillConnecting ? nil : artifactsLoadFailure
         )
     }
 }
 
-extension PageContent {
-    /// A card that is tried again stays, with a ring in its button, until the try ends. It never turns into grey bars.
-    func orStays(_ retried: PageContent?) -> PageContent {
-        self == .bars ? (retried ?? self) : self
+extension DiffLoadFailure {
+    /// The computer itself turned this phone down.
+    var isRefusal: Bool { listFailure?.isRefusal ?? (kind == .auth) }
+}
+
+extension EmbedSignInRefusal {
+    var listFailure: SheetListFailure {
+        SheetListFailure(kind: .signIn, detail: "HTTP 401", isHostRefusal: self == .host)
     }
 }
 
-extension SheetListFailure {
-    /// The computer itself turned this phone down. An expired Google sign-in is something else: `message` says so.
-    var isRefusal: Bool { kind == .signIn && isHostRefusal }
-}
-
-extension DiffLoadFailure {
-    /// The one line under a title. What the host said can be English or a status code: that stays in the log.
-    func reason(_ computer: String, _ lang: AppLanguage) -> String {
-        switch kind {
-        case .auth where listFailure?.isHostRefusal == false: return PocketIonWords.googleSignInExpired(lang)
-        case .auth: return PocketIonWords.signInAgain(computer, lang)
-        case .unsupported: return detail
-        case .other: return PocketIonWords.didntAnswer(computer, lang)
+extension AntigravitySessionStore {
+    /// A file of the computer. Without one, `failure` says whose sign-in was refused, or that nothing came.
+    /// Both `nil`: the read was called off, so what is shown stays.
+    func readFile(_ uri: String) async -> (file: ResolvedEmbedResource?, failure: SheetListFailure?) {
+        do {
+            if let file = try await loadEmbedResource(uri: uri) { return (file, nil) }
+            return (nil, SheetListFailure(kind: .noAnswer))
+        } catch let refusal as EmbedSignInRefusal {
+            return (nil, refusal.listFailure)
+        } catch where SheetListFailure.isCancellation(error) {
+            return (nil, nil)
+        } catch {
+            return (nil, SheetListFailure.toShow(error, channel: activeHost.channel))
         }
     }
 }

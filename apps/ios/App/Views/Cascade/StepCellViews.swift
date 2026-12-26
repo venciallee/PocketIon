@@ -654,10 +654,14 @@ private struct AssistantMessageFooterRow: View {
 
                 if !forkTargets.isEmpty {
                     if isForking {
-                        PocketIonRingSpinner(size: PocketIonSpec.Ring.inline, tint: AntigravityTheme.inkSecondary, respectsShowDelay: false)
-                            .frame(width: Self.hitWidth, height: Self.buttonSize)
-                            .accessibilityLabel(lang.t("Creating Fork...", "正在分叉对话…"))
-                            .accessibilityIdentifier("btn-assistant-fork-\(stepIndex)")
+                        PocketIonRingSpinner(
+                            size: PocketIonSpec.Ring.inline,
+                            tint: AntigravityTheme.inkSecondary,
+                            respectsShowDelay: false,
+                            label: lang.t("Creating Fork...", "正在分叉对话…")
+                        )
+                        .frame(width: Self.hitWidth, height: Self.buttonSize)
+                        .accessibilityIdentifier("btn-assistant-fork-\(stepIndex)")
                     } else {
                         Menu {
                             ForEach(forkTargets, id: \.self) { target in

@@ -41,4 +41,28 @@ public enum PageContent: CaseIterable, Sendable {
         if failed { return .failed }
         return answered ? .empty : .bars
     }
+
+    /// The same with the reason of the last failure. A sign-in that ran out makes the computer look offline too, and then
+    /// signing in again is what helps.
+    public static func of(
+        hasContent: Bool,
+        answered: Bool,
+        isSearching: Bool = false,
+        offline: Bool = false,
+        failure: SheetListFailure?
+    ) -> PageContent {
+        of(
+            hasContent: hasContent,
+            answered: answered,
+            isSearching: isSearching,
+            refused: failure?.isRefusal == true,
+            offline: offline && failure?.kind != .signIn,
+            failed: failure != nil
+        )
+    }
+
+    /// A card that is tried again stays, with a ring in its button, until the try ends. It never turns into grey bars.
+    public func orStays(_ retried: PageContent?) -> PageContent {
+        self == .bars ? (retried ?? self) : self
+    }
 }

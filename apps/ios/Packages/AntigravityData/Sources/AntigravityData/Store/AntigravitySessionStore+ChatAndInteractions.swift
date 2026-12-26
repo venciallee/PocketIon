@@ -4734,26 +4734,34 @@ extension AntigravitySessionStore {
         if (!hadCached || forceRefresh) && !isRefreshingSwarmBoard {
             isRefreshingSwarmBoard = true
         }
-        if lastSwarmBoardError != nil {
-            lastSwarmBoardError = nil
-        }
         defer {
             if isRefreshingSwarmBoard {
                 isRefreshingSwarmBoard = false
             }
         }
-        let fetched = await kmpEngine?.refreshSwarmBoard(cascadeId: cid, forceRefresh: forceRefresh)
-        guard activeCascadeId.trimmingCharacters(in: .whitespacesAndNewlines) == cid else { return }
-        if let fetched {
-            if liveSwarmBoardByCascadeId[cid] != fetched {
+        do {
+            let fetched = try await kmpEngine?.refreshSwarmBoard(cascadeId: cid, forceRefresh: forceRefresh)
+            swarmBoardFailureByCascadeId.removeValue(forKey: cid)
+            answeredSwarmBoardCascadeIds.insert(cid)
+            if let fetched, liveSwarmBoardByCascadeId[cid] != fetched {
                 liveSwarmBoardByCascadeId[cid] = fetched
-                if liveSwarmBoardByCascadeId.count > 12 {
-                    let dropKey = liveSwarmBoardByCascadeId.keys.first { $0 != cid }
-                    if let dropKey {
-                        liveSwarmBoardByCascadeId.removeValue(forKey: dropKey)
-                    }
+                if liveSwarmBoardByCascadeId.count > 12,
+                   let dropKey = liveSwarmBoardByCascadeId.keys.first(where: { $0 != cid }) {
+                    liveSwarmBoardByCascadeId.removeValue(forKey: dropKey)
+                    answeredSwarmBoardCascadeIds.remove(dropKey)
                 }
             }
+        } catch where SheetListFailure.isCancellation(error) {
+            return
+        } catch {
+            let channel = connectionChannel(of: activeSummary?.originInstanceUuid)
+            guard let failure = SheetListFailure.from(error, channel: channel) else {
+                // The computer is too old for boards, so there is none.
+                swarmBoardFailureByCascadeId.removeValue(forKey: cid)
+                answeredSwarmBoardCascadeIds.insert(cid)
+                return
+            }
+            swarmBoardFailureByCascadeId[cid] = failure
         }
     }
 

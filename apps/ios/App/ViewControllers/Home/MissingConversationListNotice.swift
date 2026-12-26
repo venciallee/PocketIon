@@ -32,7 +32,7 @@ struct MissingConversationListNotice: View {
             .buttonStyle(.plain)
             .allowsHitTesting(!isWorking)
             .accessibilityLabel(PocketIonWords.retry(lang))
-            .accessibilityValue(isWorking ? PocketIonWords.loading(lang.t("conversations", "对话"), lang) : "")
+            .accessibilityValue(isWorking ? PocketIonWords.retrying(lang) : "")
             .accessibilityIdentifier("btn-missing-conversation-list-retry")
         }
         .padding(.leading, PocketIonSpacing.s14)

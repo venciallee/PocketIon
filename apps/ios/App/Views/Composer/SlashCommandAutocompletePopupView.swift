@@ -23,7 +23,6 @@ public struct SlashCommandAutocompletePopupView: View {
     public var onDismiss: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
-    @ScaledMetric(relativeTo: .callout) private var textScale: CGFloat = 1
     @State private var measuredChromeHeight: CGFloat = 0
     @State private var measuredContentHeight: CGFloat = 0
     @State private var hasTriggeredOverscrollDismiss: Bool = false
@@ -67,8 +66,11 @@ public struct SlashCommandAutocompletePopupView: View {
 
     private var estimatedChromeHeight: CGFloat { 36 }
 
+    /// The texts of a row don't grow, so neither does the row.
+    private static let rowHeight: CGFloat = 48
+
     private func estimatedContentHeight(rowCount: Int) -> CGFloat {
-        max(56, PocketIonSpacing.s6 + CGFloat(rowCount) * 48)
+        max(56, PocketIonSpacing.s6 + CGFloat(rowCount) * Self.rowHeight)
     }
 
     private func resolvedScrollHeight(rowCount: Int) -> CGFloat {
@@ -81,8 +83,8 @@ public struct SlashCommandAutocompletePopupView: View {
     /// Five rows, or as many as fit above the keyboard.
     private var skeletonHeight: CGFloat {
         let chromeHeight = measuredChromeHeight > 1 ? measuredChromeHeight : estimatedChromeHeight
-        let rows = CGFloat(PocketIonSpec.Limit.skeletonRows) * PocketIonSpec.Row.one * max(1, textScale)
-        return min(rows, max(PocketIonSpec.Row.one, maxHeight - chromeHeight))
+        let rows = CGFloat(PocketIonSpec.Limit.skeletonRows) * Self.rowHeight
+        return min(rows, max(Self.rowHeight, maxHeight - chromeHeight))
     }
 
     private var highlightedRowFill: Color {
@@ -146,9 +148,10 @@ public struct SlashCommandAutocompletePopupView: View {
             if items.isEmpty {
                 PocketIonSkeletonListCard(
                     label: language.t("skills", "技能"),
-                    lines: 1,
-                    hasLead: false,
+                    lines: 2,
+                    hasLead: true,
                     isInBox: false,
+                    fixedHeight: Self.rowHeight,
                     identifier: "composer-slash-awaiting"
                 )
                 .frame(height: skeletonHeight, alignment: .top)
@@ -239,7 +242,7 @@ public struct SlashCommandAutocompletePopupView: View {
             }
             .padding(.horizontal, PocketIonSpacing.s10)
             .padding(.vertical, 5)
-            .frame(minHeight: 48, alignment: .leading)
+            .frame(minHeight: Self.rowHeight, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
                     .fill(isHighlighted ? highlightedRowFill : Color.clear)

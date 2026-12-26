@@ -523,10 +523,10 @@ public struct RichArtifactViewerSheet: View {
     @State private var dragStart: CGPoint? = nil
     @State private var imageCanvasSize: CGSize = CGSize(width: 340, height: 300)
     @State private var resolvedResource: ResolvedEmbedResource? = nil
-    /// `false` until the first read has ended: until then nobody can say that it failed.
-    @State private var hasTriedResource: Bool = false
-    /// Retry runs: its card stays, with a ring in the button.
-    @State private var isRetrying: Bool = false
+    /// Why nothing of the artifact can be shown, if that is so. `nil` until a read of the computer has ended.
+    @State private var readFailure: SheetListFailure? = nil
+    /// The card whose Retry runs.
+    @State private var retriedContent: PageContent? = nil
     @State private var didCopy: Bool = false
 
     @Environment(\.dismiss) private var dismiss
@@ -612,7 +612,8 @@ public struct RichArtifactViewerSheet: View {
             viewerContent
         }
         .pageNow()
-        .task(id: artifactPath) {
+        // Without a computer to ask the read ends at once and says nothing: it runs again when there is one.
+        .task(id: "\(artifactPath)#\(store.canAskConversationComputer)") {
             await loadResource()
         }
     }
@@ -623,28 +624,43 @@ public struct RichArtifactViewerSheet: View {
             || art.kind == .imageAsset
             || art.kind == .videoAsset
             || art.kind == .pdfDocument
-        if needsRemote, let resolved = await store.resolveEmbedResource(uri: art.artifactPath) {
-            resolvedResource = resolved
-        }
+        guard needsRemote else { return }
+        // Without a computer to ask, what the phone has stored can still come. That nothing came then says nothing.
+        let asksComputer = store.canAskConversationComputer
+        readFailure = nil
+        let (file, failure) = await store.readFile(art.artifactPath)
         guard !Task.isCancelled else { return }
-        hasTriedResource = true
+        if let file { resolvedResource = file }
+        if asksComputer {
+            readFailure = failure ?? SheetListFailure(kind: file == nil ? .noAnswer : .other)
+        }
     }
 
     private func retryLoad() {
-        isRetrying = hasTriedResource
+        let card = missingContent
+        retriedContent = card == .bars ? nil : card
         Task {
             await store.reachConversationComputer()
             await loadResource()
-            isRetrying = false
+            retriedContent = nil
         }
+    }
+
+    private var missingContent: PageContent {
+        PageContent.of(
+            hasContent: false,
+            answered: false,
+            offline: store.isConversationComputerOffline,
+            failure: readFailure
+        ).orStays(retriedContent)
     }
 
     /// Stands where the artifact will be: a ring while it is fetched, then why it isn't there.
     private var waitForResource: some View {
         let computer = store.conversationComputerName(lang)
-        let isOffline = store.isConversationComputerOffline
+        let content = missingContent
         return PocketIonLoadingContent(
-            isLoading: !hasTriedResource,
+            isLoading: content == .bars,
             atOnce: true,
             says: PocketIonWords.connectingTo(computer, lang),
             wayOut: (PocketIonWords.retry(lang), retryLoad)
@@ -654,16 +670,16 @@ public struct RichArtifactViewerSheet: View {
                 label: PocketIonWords.loading(lang.t("the artifact", "产物"), lang)
             )
         } content: {
-            PocketIonStateCard(
-                title: PocketIonWords.couldnt(lang.t("load the artifact", "加载产物"), lang),
-                message: isOffline
-                    ? PocketIonWords.isOffline(computer, lang)
-                    : PocketIonWords.didntAnswer(computer, lang),
-                actionTitle: PocketIonWords.retry(lang),
+            LoadFailedCard(
+                store: store,
+                content: content,
+                computer: computer,
+                what: lang.t("load the artifact", "加载产物"),
+                failure: readFailure,
                 place: .sheet,
-                isWorking: isRetrying,
-                actionIdentifier: "btn-artifact-retry",
-                onAction: retryLoad
+                isWorking: retriedContent != nil,
+                retryIdentifier: "btn-artifact-retry",
+                onRetry: retryLoad
             )
             .accessibilityIdentifier("artifact-load-failed")
         }

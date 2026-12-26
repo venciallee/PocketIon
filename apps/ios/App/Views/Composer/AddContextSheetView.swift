@@ -126,9 +126,14 @@ public struct AddContextSheetView: View {
     @State private var isExpandedToPicker: Bool
     @State private var liveWorkspaceDrilldown: LiveWorkspaceDrilldown? = nil
     @State private var liveSearchResult: WorkspaceFileSearchResult = .empty
-    @State private var isSearchingWorkspace: Bool = false
+    /// The search that ended last. Only its result says that nothing is there.
+    @State private var endedSearchKey: String? = nil
     @State private var searchRetryNonce: Int = 0
-    @State private var isWorkspaceRingShowing: Bool = false
+    /// The card whose Retry runs, and why it is there: the first files of the new search come without a reason.
+    @State private var retriedContent: PageContent? = nil
+    @State private var retriedFailure: SheetListFailure? = nil
+    /// The grey rows have the room: files that came in the meantime wait with them.
+    @State private var isShowingBars: Bool = false
     @State private var consumedRetryNonce: Int = 0
     @State private var activeBrowseRootUri: String = ""
     @State private var currentBrowsePath: String = ""
@@ -483,7 +488,6 @@ public struct AddContextSheetView: View {
             currentBrowsePath = nextPath
             directoryEntries = []
             liveSearchResult = .empty
-            isSearchingWorkspace = true
         }
     }
 
@@ -508,7 +512,36 @@ public struct AddContextSheetView: View {
 
     private var liveWorkspaceSearchTaskKey: String {
         guard let drilldown = liveWorkspaceDrilldown else { return "idle" }
-        return "\(drilldown.rawValue)|\(workspaceUri)|\(activeBrowseRootUri)|\(currentBrowsePath)|\(instanceUuidOverride ?? "")|\(searchQuery)|\(searchRetryNonce)"
+        return "\(drilldown.rawValue)|\(workspaceUri)|\(activeBrowseRootUri)|\(currentBrowsePath)|\(instanceUuidOverride ?? "")|\(searchQuery)|\(searchRetryNonce)|\(isComputerOffline)"
+    }
+
+    private var isComputerOffline: Bool {
+        store.hasPairedBackend
+            && !store.isConnectingNow
+            && !store.isLocalHostOnline(
+                instanceId: instanceUuidOverride ?? store.activeHost.instanceId,
+                hostname: store.activeHost.hostname
+            )
+    }
+
+    private func workspacePageContent(hasItems: Bool) -> PageContent {
+        PageContent.of(
+            hasContent: hasItems,
+            answered: endedSearchKey == liveWorkspaceSearchTaskKey && !isComputerOffline,
+            isSearching: !isSearchQueryEmpty,
+            offline: isComputerOffline,
+            failure: liveSearchResult.failure
+        ).orStays(retriedContent)
+    }
+
+    private func searchWorkspaceAgain(_ content: PageContent) {
+        retriedContent = content == .bars ? nil : content
+        retriedFailure = liveSearchResult.failure
+        Task {
+            store.askAgainNow(instanceId: instanceUuidOverride)
+            if isComputerOffline { await store.reconnectNow(userInitiated: true) }
+            searchRetryNonce += 1
+        }
     }
 
     public var body: some View {
@@ -642,12 +675,17 @@ public struct AddContextSheetView: View {
             )
         }
         .task(id: liveWorkspaceSearchTaskKey) {
-            guard liveWorkspaceDrilldown != nil, !isCloudSession else {
-                isSearchingWorkspace = false
-                return
+            guard liveWorkspaceDrilldown != nil, !isCloudSession else { return }
+            let key = liveWorkspaceSearchTaskKey
+            defer {
+                if !Task.isCancelled {
+                    endedSearchKey = key
+                    if searchRetryNonce == consumedRetryNonce {
+                        retriedContent = nil
+                        retriedFailure = nil
+                    }
+                }
             }
-            isSearchingWorkspace = true
-            defer { if !Task.isCancelled { isSearchingWorkspace = false } }
             let trimmedQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
             let forceRefresh = searchRetryNonce != consumedRetryNonce
             consumedRetryNonce = searchRetryNonce
@@ -927,6 +965,35 @@ public struct AddContextSheetView: View {
         .accessibilityIdentifier(testId)
     }
 
+    @ViewBuilder
+    private func nothingInWorkspace(
+        _ content: PageContent,
+        whatLoads: String,
+        failure: SheetListFailure?
+    ) -> some View {
+        switch content {
+        case .refused, .offline, .failed:
+            LoadFailedCard(
+                store: store,
+                content: content,
+                computer: hostDisplayName,
+                what: whatLoads,
+                failure: failure,
+                place: .sheet,
+                isWorking: retriedContent != nil,
+                retryIdentifier: "btn-ctx-workspace-retry"
+            ) {
+                searchWorkspaceAgain(content)
+            }
+            .accessibilityIdentifier("ctx-workspace-error-card")
+        case .empty, .noMatches:
+            // The banner above says that this computer can't list its files, which is not the same as nothing there.
+            if (liveSearchResult.unsupportedMessage ?? "").isEmpty { nothingInWorkspaceCard }
+        case .content, .bars:
+            EmptyView()
+        }
+    }
+
     /// Nothing fits the search, or nothing is in the folder.
     @ViewBuilder
     private var nothingInWorkspaceCard: some View {
@@ -946,6 +1013,7 @@ public struct AddContextSheetView: View {
                 let isSelected = folder.map { liveSelectedIds.contains($0.id) } == true
                 PocketIonStateCard(
                     title: lang.t("No subfolders here", "这里没有子文件夹"),
+                    message: folder == nil ? nil : PocketIonWords.folderItselfCanBeUsed(lang),
                     actionTitle: folder == nil
                         ? nil
                         : (isSelected
@@ -957,7 +1025,11 @@ public struct AddContextSheetView: View {
                     if let folder { toggleCandidateSelection(folder) }
                 }
             } else {
-                PocketIonStateCard(title: lang.t("This folder is empty", "此文件夹为空"), place: .sheet)
+                PocketIonStateCard(
+                    title: lang.t("This folder is empty", "此文件夹为空"),
+                    message: workspaceBreadcrumbs.isEmpty ? nil : PocketIonWords.pickAnotherFolderAbove(lang),
+                    place: .sheet
+                )
             }
         }
         .accessibilityIdentifier("ctx-workspace-empty-state")
@@ -975,6 +1047,9 @@ public struct AddContextSheetView: View {
         let hasItems = browsingDir
             ? (!browseFolders.isEmpty || !browseFiles.isEmpty)
             : !candidates.isEmpty
+        let content = workspacePageContent(hasItems: hasItems)
+        let failure = liveSearchResult.failure ?? retriedFailure
+        let whatLoads = lang.t("load files", "加载文件")
         let crumbs = workspaceBreadcrumbs
 
         return VStack(spacing: 0) {
@@ -1068,38 +1143,16 @@ public struct AddContextSheetView: View {
                 .padding(.horizontal, 16)
                 .padding(.top, 10)
                 .accessibilityIdentifier("ctx-workspace-unsupported-banner")
-            } else if let errorMsg = liveSearchResult.errorMessage, !errorMsg.isEmpty {
-                HStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.circle")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.statusError)
-                    Text(errorMsg)
-                        .font(.system(size: 12))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .lineLimit(2)
-                    Spacer(minLength: 4)
-                    Button {
-                        AntigravityHaptics.selection()
-                        liveSearchResult = WorkspaceFileSearchResult(files: liveSearchResult.files)
-                        searchRetryNonce += 1
-                    } label: {
-                        Text(lang.t("Retry", "重试"))
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(AntigravityTheme.statusError)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(AntigravityTheme.statusError.opacity(0.14), in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(isSearchingWorkspace)
-                    .accessibilityIdentifier("btn-ctx-workspace-retry")
+            } else if hasItems && !isShowingBars && failure != nil {
+                LoadFailedLine(
+                    text: PocketIonWords.couldnt(whatLoads, lang),
+                    isWorking: retriedContent != nil,
+                    retryIdentifier: "btn-ctx-workspace-retry"
+                ) {
+                    searchWorkspaceAgain(content)
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(AntigravityTheme.statusError.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .padding(.horizontal, 16)
-                .padding(.top, 10)
+                .padding(.horizontal, PocketIonSpacing.s16)
+                .padding(.top, PocketIonSpacing.s10)
                 .accessibilityIdentifier("ctx-workspace-error-banner")
             }
 
@@ -1147,30 +1200,29 @@ public struct AddContextSheetView: View {
                 .padding(.vertical, PocketIonSpacing.s12)
             }
             .antigravitySoftVerticalScrollEdges()
-            // Files that come while the ring has to stay wait with it.
-            .opacity(isWorkspaceRingShowing ? 0 : 1)
-            .overlay {
-                if !hasItems || isWorkspaceRingShowing {
+            .opacity(isShowingBars ? 0 : 1)
+            .overlay(alignment: .top) {
+                if !hasItems || isShowingBars {
                     PocketIonLoadingContent(
-                        isLoading: isSearchingWorkspace && !hasItems,
+                        isLoading: content == .bars,
                         says: PocketIonWords.connectingTo(hostDisplayName, lang),
-                        isShowing: $isWorkspaceRingShowing
+                        wayOut: (PocketIonWords.retry(lang), { searchWorkspaceAgain(content) }),
+                        isShowing: $isShowingBars
                     ) {
-                        PocketIonRingSpinner(
-                            size: PocketIonSpec.Ring.alone,
-                            label: PocketIonWords.loading(
-                                browsingDir ? lang.t("the folder", "文件夹") : lang.t("files", "文件"),
-                                lang
+                        PocketIonSheetNestedCard(cornerRadius: PocketIonRadii.groupInSheet) {
+                            PocketIonSkeletonListCard(
+                                label: drilldown == .folder ? lang.t("folders", "文件夹") : lang.t("files", "文件"),
+                                lines: 2,
+                                hasLead: true,
+                                isInBox: false,
+                                identifier: "ctx-workspace-loading"
                             )
-                        )
-                    } content: {
-                        // The banner above says why nothing came, which is not the same as nothing there.
-                        if !hasItems,
-                           (liveSearchResult.errorMessage ?? "").isEmpty,
-                           (liveSearchResult.unsupportedMessage ?? "").isEmpty {
-                            nothingInWorkspaceCard
                         }
+                    } content: {
+                        nothingInWorkspace(content, whatLoads: whatLoads, failure: failure)
                     }
+                    .padding(.horizontal, PocketIonSpacing.s16)
+                    .padding(.vertical, PocketIonSpacing.s12)
                 }
             }
 

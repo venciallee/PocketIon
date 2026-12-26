@@ -57,6 +57,10 @@ public struct CustomizationsSettingsView: View {
     @State private var selectedTab: CustomizationTab = .skills
     /// The card whose Retry runs.
     @State private var retriedPhase: CustomizationsLoadPhase? = nil
+    /// Why the skills are missing, while they are tried again: their card stays though the plugins came once more.
+    @State private var retriedSkillFailure: SheetListFailure?
+    /// The grey rows have the room: plugins that came in the meantime wait with them.
+    @State private var isShowingBars = false
     @State private var searchQuery: String = ""
     @State private var debouncedSearchQuery: String = ""
     @State private var searchDebounceTask: Task<Void, Never>? = nil
@@ -323,7 +327,7 @@ public struct CustomizationsSettingsView: View {
             globalSearchBar
         }
 
-        if isShowingLiveStateCard {
+        if isShowingLiveStateCard || isShowingBars {
             liveStateCard
         } else {
             let userInstalled = filteredPlugins.filter { !$0.isBuiltIn }
@@ -331,7 +335,7 @@ public struct CustomizationsSettingsView: View {
 
             if userInstalled.isEmpty && builtIn.isEmpty && filteredCustomAgents.isEmpty {
                 if normalizedQuery.isEmpty {
-                    nothingInTabCard("puzzlepiece.extension.fill", lang.t("No plugins yet", "暂无插件"))
+                    nothingInTabCard("puzzlepiece.extension.fill", lang.t("No plugins yet", "还没有插件"))
                 } else {
                     noMatchesCard
                 }
@@ -403,13 +407,13 @@ public struct CustomizationsSettingsView: View {
             tokenBudgetCard
         }
 
-        if isShowingLiveStateCard {
+        if isShowingLiveStateCard || isShowingBars {
             liveStateCard
         } else {
             segmentedTabsBar
             if selectedTab == .plugins {
                 if catalog.plugins.isEmpty {
-                    nothingInTabCard("puzzlepiece.extension.fill", lang.t("No plugins yet", "暂无插件"))
+                    nothingInTabCard("puzzlepiece.extension.fill", lang.t("No plugins yet", "还没有插件"))
                 } else {
                     pluginsInProjectSection
                 }
@@ -429,9 +433,10 @@ public struct CustomizationsSettingsView: View {
         let isWaiting = store.customizationsLoadPhase == .idle || store.customizationsLoadPhase == .loading
         let phase = isWaiting ? (retriedPhase ?? .loading) : store.customizationsLoadPhase
         return PocketIonLoadingContent(
-            isLoading: phase == .loading,
+            isLoading: phase == .loading && isShowingLiveStateCard,
             says: PocketIonWords.connectingTo(computer, lang),
-            wayOut: (PocketIonWords.retry(lang), retryLoad)
+            wayOut: (PocketIonWords.retry(lang), retryLoad),
+            isShowing: $isShowingBars
         ) {
             PocketIonSkeletonListCard(
                 label: lang.t("plugins", "插件"),
@@ -440,7 +445,7 @@ public struct CustomizationsSettingsView: View {
                 identifier: "customizations-loading-card"
             )
         } content: {
-            stateCard(phase)
+            if isShowingLiveStateCard { stateCard(phase) }
         }
     }
 
@@ -455,9 +460,11 @@ public struct CustomizationsSettingsView: View {
 
     private func retryLoad() {
         retriedPhase = store.customizationsLoadPhase == .loading ? nil : store.customizationsLoadPhase
+        retriedSkillFailure = catalog.skillFailure
         Task {
             await store.refreshCustomizations(scope: scope, probeIfOffline: true)
             retriedPhase = nil
+            retriedSkillFailure = nil
         }
     }
 
@@ -472,9 +479,6 @@ public struct CustomizationsSettingsView: View {
             )
             .accessibilityIdentifier("customizations-status-card")
 
-        case .disconnected:
-            failedCard("wifi.slash", .neutral, PocketIonWords.isOffline(computer, lang), nil)
-
         case .unsupported:
             // It would be the same the next time, so there is no Retry.
             PocketIonStateCard(
@@ -484,48 +488,36 @@ public struct CustomizationsSettingsView: View {
             )
             .accessibilityIdentifier("customizations-status-card")
 
-        case .error:
-            if store.wereCustomizationsRefused {
-                failedCard(
-                    "lock.fill", .coral,
-                    PocketIonWords.refusedAccess(computer, lang),
-                    PocketIonWords.signInAgain(computer, lang)
-                )
-            } else {
-                failedCard(
-                    "exclamationmark.triangle.fill", .coral,
-                    PocketIonWords.couldnt(lang.t("load plugins", "加载插件"), lang),
-                    PocketIonWords.didntAnswer(computer, lang)
-                )
-            }
+        case .disconnected, .error:
+            failedCard(
+                what: lang.t("load plugins", "加载插件"),
+                isOffline: phase == .disconnected,
+                failure: store.customizationsFailure
+            )
 
         case .loaded:
-            PocketIonStateCard(
-                systemImage: "puzzlepiece.extension.fill",
-                title: lang.t("No plugins yet", "暂无插件"),
-                message: lang.t("Add them in Antigravity on \(computer).", "请在 \(computer) 的 Antigravity 中添加。")
-            )
-            .accessibilityIdentifier("customizations-empty-card")
+            nothingInTabCard("puzzlepiece.extension.fill", lang.t("No plugins yet", "还没有插件"))
+                .accessibilityIdentifier("customizations-empty-card")
 
         case .idle, .loading:
             EmptyView()
         }
     }
 
-    private func failedCard(
-        _ systemImage: String,
-        _ slot: PocketIonAccentSlot,
-        _ title: String,
-        _ message: String?
-    ) -> some View {
-        PocketIonStateCard(
-            systemImage: systemImage,
-            slot: slot,
-            title: title,
-            message: message,
-            actionTitle: PocketIonWords.retry(lang),
+    private func failedCard(what: String, isOffline: Bool = false, failure: SheetListFailure?) -> some View {
+        LoadFailedCard(
+            store: store,
+            content: PageContent.of(
+                hasContent: false,
+                answered: false,
+                offline: isOffline,
+                failure: failure ?? SheetListFailure(kind: .noAnswer)
+            ),
+            computer: computer,
+            what: what,
+            failure: failure,
             isWorking: retriedPhase != nil,
-            onAction: retryLoad
+            onRetry: retryLoad
         )
         .accessibilityIdentifier("customizations-status-card")
     }
@@ -544,17 +536,26 @@ public struct CustomizationsSettingsView: View {
 
     /// The plugins came and the skills didn't. The skills that are there stay under it.
     @ViewBuilder
-    private var skillsFailure: some View {
-        let title = PocketIonWords.couldnt(lang.t("load skills", "加载技能"), lang)
+    private func skillsMissing(_ failure: SheetListFailure) -> some View {
+        let what = lang.t("load skills", "加载技能")
         if catalog.skills.isEmpty {
-            failedCard("exclamationmark.triangle.fill", .coral, title, PocketIonWords.didntAnswer(computer, lang))
+            failedCard(what: what, failure: failure)
         } else {
-            LoadFailedLine(text: title, retryIdentifier: "btn-skills-retry", onRetry: retryLoad)
+            LoadFailedLine(
+                text: PocketIonWords.couldnt(what, lang),
+                isWorking: retriedPhase != nil,
+                retryIdentifier: "btn-skills-retry",
+                onRetry: retryLoad
+            )
         }
     }
 
     private func nothingInTabCard(_ systemImage: String, _ title: String) -> some View {
-        PocketIonStateCard(systemImage: systemImage, title: title)
+        PocketIonStateCard(
+            systemImage: systemImage,
+            title: title,
+            message: PocketIonWords.addInAntigravity(computer, lang)
+        )
     }
 
     // MARK: - Token Budget Card (Board 128: Violet / Cyan / Ion Blue — Zero GeometryReader)
@@ -634,47 +635,32 @@ public struct CustomizationsSettingsView: View {
     private var activeListCard: some View {
         switch selectedTab {
         case .skills:
-            if catalog.hasSkillFailure && !store.isRefreshingCustomizations {
-                skillsFailure
-            } else if catalog.skills.isEmpty && store.isRefreshingCustomizations {
+            let failure = catalog.skillFailure ?? retriedSkillFailure
+            PocketIonLoadingContent(
+                isLoading: catalog.skills.isEmpty && failure == nil && store.isRefreshingCustomizations,
+                says: PocketIonWords.connectingTo(computer, lang),
+                wayOut: (PocketIonWords.retry(lang), retryLoad)
+            ) {
                 PocketIonSkeletonListCard(
                     label: lang.t("skills", "技能"),
                     lines: 2,
                     hasLead: true,
                     identifier: "skills-loading"
                 )
-            } else if catalog.skills.isEmpty {
-                nothingInTabCard("sparkles", lang.t("No skills yet", "暂无技能"))
-            }
-            if !catalog.skills.isEmpty {
-                PocketIonGroupedCard {
-                    ForEach(Array(catalog.skills.enumerated()), id: \.element.id) { idx, skill in
-                        let isPluginSkill = skill.scope.caseInsensitiveCompare("Plugin") == .orderedSame
-                        PocketIonListRow(
-                            leading: .badge(
-                                systemName: isPluginSkill ? "puzzlepiece.extension.fill" : "sparkles",
-                                slot: .cyan
-                            ),
-                            title: skill.name,
-                            subtitle: skill.description
-                        ) {
-                            if skill.scope.caseInsensitiveCompare("Global") == .orderedSame
-                                || isPluginSkill {
-                                scopePill(skill.scope)
-                            }
-                        }
-                        .accessibilityIdentifier("skill-row-\(skill.name)")
-
-                        if idx < catalog.skills.count - 1 {
-                            PocketIonInsetDivider()
-                        }
+            } content: {
+                VStack(alignment: .leading, spacing: PocketIonSpacing.sectionGap) {
+                    if let failure {
+                        skillsMissing(failure)
+                    } else if catalog.skills.isEmpty {
+                        nothingInTabCard("sparkles", lang.t("No skills yet", "还没有技能"))
                     }
+                    if !catalog.skills.isEmpty { skillsCard }
                 }
             }
 
         case .rules:
             if catalog.rules.isEmpty {
-                nothingInTabCard("doc.text.fill", lang.t("No rules yet", "暂无规则"))
+                nothingInTabCard("doc.text.fill", lang.t("No rules yet", "还没有规则"))
             } else {
                 PocketIonGroupedCard {
                     ForEach(Array(catalog.rules.enumerated()), id: \.element.id) { idx, rule in
@@ -699,9 +685,35 @@ public struct CustomizationsSettingsView: View {
 
         case .agents:
             if catalog.customAgents.isEmpty {
-                nothingInTabCard("cpu", lang.t("No custom agents yet", "暂无自定义 Agent"))
+                nothingInTabCard("cpu", lang.t("No custom agents yet", "还没有自定义 Agent"))
             } else {
                 customAgentsCard(catalog.customAgents)
+            }
+        }
+    }
+
+    private var skillsCard: some View {
+        PocketIonGroupedCard {
+            ForEach(Array(catalog.skills.enumerated()), id: \.element.id) { idx, skill in
+                let isPluginSkill = skill.scope.caseInsensitiveCompare("Plugin") == .orderedSame
+                PocketIonListRow(
+                    leading: .badge(
+                        systemName: isPluginSkill ? "puzzlepiece.extension.fill" : "sparkles",
+                        slot: .cyan
+                    ),
+                    title: skill.name,
+                    subtitle: skill.description
+                ) {
+                    if skill.scope.caseInsensitiveCompare("Global") == .orderedSame
+                        || isPluginSkill {
+                        scopePill(skill.scope)
+                    }
+                }
+                .accessibilityIdentifier("skill-row-\(skill.name)")
+
+                if idx < catalog.skills.count - 1 {
+                    PocketIonInsetDivider()
+                }
             }
         }
     }

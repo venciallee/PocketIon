@@ -78,6 +78,19 @@ public extension View {
     }
 }
 
+/// On a page the two lines of a row grow with the text size up to here.
+enum PocketIonRowText {
+    static let title: CGFloat = 20
+    static let subtitle: CGFloat = 16
+}
+
+extension PocketIonWords {
+    /// What a button says that shows a ring in place of its words. It keeps its name; this is its value.
+    static func whileItWorks(_ title: String, _ language: AppLanguage) -> String {
+        title == retry(language) ? retrying(language) : working(language)
+    }
+}
+
 /// The title of a section grows with the text size up to here.
 enum PocketIonSectionEyebrowSize {
     static let max: CGFloat = 16
@@ -321,7 +334,7 @@ public struct PocketIonListRow<Trailing: View>: View {
             }
             .pocketIonFont(
                 titleStyle,
-                maxPointSize: isSheetRow ? nil : titleStyle.largestPointSize(largestText, otherwise: 20)
+                maxPointSize: isSheetRow ? nil : titleStyle.largestPointSize(largestText, otherwise: PocketIonRowText.title)
             )
             .foregroundStyle(cannotBePicked ? AntigravityTheme.inkMuted : titleColor)
             .lineLimit(isStacked ? nil : titleLines)
@@ -340,7 +353,7 @@ public struct PocketIonListRow<Trailing: View>: View {
                     }
                     .pocketIonFont(
                         subtitleStyle,
-                        maxPointSize: isSheetRow ? nil : subtitleStyle.largestPointSize(largestText, otherwise: 16)
+                        maxPointSize: isSheetRow ? nil : subtitleStyle.largestPointSize(largestText, otherwise: PocketIonRowText.subtitle)
                     )
                     .foregroundStyle(subtitleColor)
                     .lineSpacing(PocketIonSpacing.s2)
@@ -641,7 +654,7 @@ public struct PocketIonCapsuleButton: View {
         .allowsHitTesting(!isLoading)
         // VoiceOver leaves out words that are transparent.
         .accessibilityLabel(title)
-        .accessibilityValue(isLoading ? PocketIonWords.loading(title, lang) : "")
+        .accessibilityValue(isLoading ? PocketIonWords.whileItWorks(title, lang) : "")
         .opacity(isEnabled ? 1.0 : 0.45)
         .modifier(OptionalAccessibilityIdentifierModifier(identifier: accessibilityIdentifier))
     }

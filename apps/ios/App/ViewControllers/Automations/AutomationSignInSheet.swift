@@ -2,20 +2,20 @@ import SwiftUI
 import AntigravityData
 
 extension View {
-    /// Sign In for the automations pages. It opens on top of whatever asked for it, so a half written automation is
-    /// still there afterwards.
-    func automationSignInSheet(
+    /// The Google sign-in of this phone, for a page that got nothing because it ran out. It opens on top of whatever asked
+    /// for it, so a half written automation is still there afterwards.
+    func googleSignInSheet(
         isPresented: Binding<Bool>,
         store: AntigravitySessionStore,
         onSignedIn: @escaping () -> Void = {}
     ) -> some View {
         sheet(isPresented: isPresented) {
-            AutomationSignInSheet(store: store, isPresented: isPresented, onSignedIn: onSignedIn)
+            GoogleSignInSheet(store: store, isPresented: isPresented, onSignedIn: onSignedIn)
         }
     }
 }
 
-private struct AutomationSignInSheet: View {
+private struct GoogleSignInSheet: View {
     let store: AntigravitySessionStore
     @Binding var isPresented: Bool
     let onSignedIn: () -> Void

@@ -78,8 +78,8 @@ struct HomeBranchPickerSheet: View {
         !isCloudProject && store.refreshingRepoBranchKeys.contains(cacheKey)
     }
 
-    private var branchLoadError: String? {
-        isCloudProject ? nil : store.repoBranchErrorByKey[cacheKey]
+    private var branchFailure: SheetListFailure? {
+        isCloudProject ? nil : store.repoBranchFailureByKey[cacheKey]
     }
 
     private var allOrderedBranches: [RepoBranchInfo] {
@@ -123,9 +123,8 @@ struct HomeBranchPickerSheet: View {
             hasContent: !filtered.isEmpty,
             answered: answered,
             isSearching: !query.isEmpty && !all.isEmpty,
-            refused: store.repoBranchRefusedKeys.contains(cacheKey),
             offline: !answered && !store.isConnectingNow && !store.isProjectHostReachable(project),
-            failed: branchLoadError != nil
+            failure: branchFailure
         ).orStays(retriedContent)
     }
 
@@ -235,13 +234,13 @@ struct HomeBranchPickerSheet: View {
                                 .onAppear {
                                     scheduleNextChunkReveal(totalFilteredCount: filteredBranches.count)
                                 }
+                            } else if branchFailure != nil {
+                                inlineRetryRow
                             } else if isRefreshingInBackground && !trimmedQuery.isEmpty {
                                 inlineStatusSpinnerRow(
-                                    text: lang.t("Searching all \(totalCount) branches", "正在搜索全部 \(totalCount) 个分支"),
+                                    text: PocketIonWords.searchingBranches(totalCount, lang),
                                     identifier: "branch-picker-searching-all"
                                 )
-                            } else if branchLoadError != nil {
-                                inlineRetryRow
                             } else if trimmedQuery.isEmpty && totalCount > 0 {
                                 Text(lang.t("All \(totalCount) branches", "共 \(totalCount) 个分支"))
                                     .pocketIonFont(.caption, maxPointSize: 13)
@@ -395,18 +394,24 @@ struct HomeBranchPickerSheet: View {
     @ViewBuilder
     private func stateCard(_ content: PageContent, query: String) -> some View {
         switch content {
-        case .refused:
-            failedCard(content, PocketIonWords.refusedAccess(computer, lang), PocketIonWords.signInAgain(computer, lang))
-        case .offline:
-            failedCard(content, PocketIonWords.isOffline(computer, lang), startOnDefaultBranch)
-        case .failed:
-            failedCard(
-                content,
-                PocketIonWords.couldnt(lang.t("load branches", "加载分支"), lang),
-                [PocketIonWords.didntAnswer(computer, lang), startOnDefaultBranch]
+        case .refused, .offline, .failed:
+            LoadFailedCard(
+                store: store,
+                content: content,
+                computer: computer,
+                what: lang.t("load branches", "加载分支"),
+                failure: branchFailure,
+                failedLine: [branchFailure?.message(computer: computer, language: lang), startOnDefaultBranch]
                     .compactMap { $0 }
-                    .joined(separator: lang.t(" ", ""))
-            )
+                    .joined(separator: lang.t(" ", "")),
+                offlineLine: startOnDefaultBranch,
+                place: .sheet,
+                isWorking: retriedContent != nil,
+                retryIdentifier: "branch-picker-retry-button"
+            ) {
+                retryLoad(content)
+            }
+            .accessibilityIdentifier("branch-picker-error-row")
         case .noMatches:
             PocketIonStateCard(
                 title: PocketIonWords.noMatches(query, lang),
@@ -418,8 +423,12 @@ struct HomeBranchPickerSheet: View {
             }
             .accessibilityIdentifier("branch-picker-empty-state")
         case .empty:
-            PocketIonStateCard(title: lang.t("No branches yet", "暂无分支"), place: .sheet)
-                .accessibilityIdentifier("branch-picker-empty-state")
+            PocketIonStateCard(
+                title: lang.t("No branches yet", "还没有分支"),
+                message: PocketIonWords.startsOnCurrentBranch(lang),
+                place: .sheet
+            )
+            .accessibilityIdentifier("branch-picker-empty-state")
         case .content, .bars:
             EmptyView()
         }
@@ -430,20 +439,6 @@ struct HomeBranchPickerSheet: View {
         let branch = project.defaultBranchName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !branch.isEmpty else { return nil }
         return lang.t("You can start on \(branch).", "可以先从 \(branch) 开始。")
-    }
-
-    private func failedCard(_ content: PageContent, _ title: String, _ message: String?) -> some View {
-        PocketIonStateCard(
-            title: title,
-            message: message,
-            actionTitle: PocketIonWords.retry(lang),
-            place: .sheet,
-            isWorking: retriedContent != nil,
-            actionIdentifier: "branch-picker-retry-button"
-        ) {
-            retryLoad(content)
-        }
-        .accessibilityIdentifier("branch-picker-error-row")
     }
 
     /// `text` nil: the next rows come by themselves, so only the ring shows.
@@ -468,7 +463,8 @@ struct HomeBranchPickerSheet: View {
 
     /// The branches stay, and one line at their end says that they may be old.
     private var inlineRetryRow: some View {
-        HStack(spacing: PocketIonSpacing.s8) {
+        let isWorking = retriedContent != nil
+        return HStack(spacing: PocketIonSpacing.s8) {
             Text(PocketIonWords.couldnt(lang.t("load branches", "加载分支"), lang))
                 .pocketIonFont(.footnote, maxPointSize: 14)
                 .foregroundStyle(AntigravityTheme.inkSecondary)
@@ -481,15 +477,22 @@ struct HomeBranchPickerSheet: View {
                 Text(PocketIonWords.retry(lang))
                     .pocketIonFont(.footnoteSemibold, maxPointSize: 14)
                     .foregroundStyle(PocketIonAccentSlot.ionBlue.textColor)
+                    .opacity(isWorking ? 0 : 1)
+                    .overlay {
+                        if isWorking { PocketIonRingSpinner(size: PocketIonSpec.Ring.inline) }
+                    }
                     .padding(.horizontal, PocketIonSpacing.s10)
                     .padding(.vertical, PocketIonSpacing.s6)
             }
             .buttonStyle(.plain)
+            .disabled(isWorking)
+            .accessibilityLabel(PocketIonWords.retry(lang))
+            .accessibilityValue(isWorking ? PocketIonWords.retrying(lang) : "")
             .accessibilityIdentifier("branch-picker-retry-button")
         }
         .padding(.horizontal, PocketIonSpacing.s16)
         .padding(.vertical, PocketIonSpacing.s12)
-        .accessibilityHint(PocketIonWords.didntAnswer(computer, lang))
+        .accessibilityHint(branchFailure?.message(computer: computer, language: lang) ?? "")
         .accessibilityIdentifier("branch-picker-error-row")
     }
 
@@ -528,7 +531,7 @@ struct HomeBranchPickerSheet: View {
     }
 
     private func retryLoad(_ content: PageContent) {
-        retriedContent = content == .bars || content == .content ? nil : content
+        retriedContent = content == .bars ? nil : content
         Task { @MainActor in
             store.askAgainNow(instanceId: instanceUuid)
             if !store.isProjectHostReachable(project) {

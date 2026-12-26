@@ -147,6 +147,10 @@ public struct CascadeChatViewController: View {
     @State private var isPullRefreshing: Bool = false
     /// Why the card is there whose Retry runs: the store forgets it when the new try starts.
     @State private var retriedLoad: (cascadeId: String, failure: SheetListFailure?, text: String?)? = nil
+    /// The conversation whose “is offline” card is tried again.
+    @State private var reconnectingCascadeId: String? = nil
+    /// The conversation whose grey bars have the room: messages that came in the meantime wait with them.
+    @State private var messageBarsCascadeId: String? = nil
     @State private var isTimelineContentScrollable: Bool = true
     @State private var hasSettledInitialScroll: Bool = false
     @State private var idlePreloadedCascadeId: String? = nil
@@ -442,7 +446,8 @@ public struct CascadeChatViewController: View {
                 || store.activeHistoryPaginationTopState.shouldShowTopLoading) {
             return nil
         }
-        guard isShowingHistoryLoadPill else { return nil }
+        // Without a message the page itself waits, with grey bars.
+        guard isShowingHistoryLoadPill, !store.displayItems.isEmpty else { return nil }
         if isActivelyConnectingForChat {
             let cleanHost = effectiveHeaderHostLabel
                 .replacingOccurrences(of: "Connecting · ", with: "")
@@ -456,18 +461,6 @@ public struct CascadeChatViewController: View {
             return (
                 lang.t("Syncing latest messages...", "正在同步最新消息..."),
                 "chat-syncing-latest-pill"
-            )
-        }
-        if store.displayItems.isEmpty {
-            if store.isFirstOpenSlowHintVisible(for: store.activeCascadeId) {
-                return (
-                    lang.t("Taking longer than usual...", "响应较慢，仍在加载..."),
-                    "chat-loading-steps"
-                )
-            }
-            return (
-                lang.t("Loading conversation...", "正在加载对话..."),
-                "chat-loading-steps"
             )
         }
         if isAwaitingHistoricalPrefix {
@@ -2804,13 +2797,13 @@ public struct CascadeChatViewController: View {
                 AntigravityDuoFoldedOverlayContainer {
                     ScrollViewReader { scrollProxy in
                 ZStack(alignment: .top) {
-                    if !isStaticESDDFixtureView && allDisplayItems.isEmpty {
+                    if !isStaticESDDFixtureView && (allDisplayItems.isEmpty || areMessageBarsShowing) {
                         // Around the scroll view alone: the composer below keeps following the keyboard by itself.
                         GeometryReader { room in
                             ScrollView {
                                 VStack(alignment: .leading, spacing: 9) {
                                     middleWithoutMessages(
-                                        isFloatingPillActive: activeFloatingPillModel != nil,
+                                        isWaiting: allDisplayItems.isEmpty && isShowingHistoryLoadPill && !isHeaderOffline,
                                         middleHeight: room.size.height - effectiveTopInset - PocketIonSpacing.s4 - PocketIonSpacing.s8
                                     )
                                 }
@@ -3897,18 +3890,15 @@ public struct CascadeChatViewController: View {
     private var loadFailedCard: some View {
         let failure = isRetryingLoad ? retriedLoad?.failure : store.stepLoadFailure
         let text = isRetryingLoad ? retriedLoad?.text : store.stepLoadErrorText
-        let isRefusal = failure?.isRefusal == true
-        let computer = store.conversationComputerName(lang)
-        return PocketIonStateCard(
-            systemImage: isRefusal ? "lock.fill" : "exclamationmark.triangle.fill",
-            slot: .coral,
-            title: isRefusal
-                ? PocketIonWords.refusedAccess(computer, lang)
-                : PocketIonWords.couldnt(lang.t("load the conversation", "加载对话"), lang),
-            message: failure?.message(computer: computer, language: lang) ?? text,
-            actionTitle: PocketIonWords.retry(lang),
+        return LoadFailedCard(
+            store: store,
+            content: failure?.isRefusal == true ? .refused : .failed,
+            computer: store.conversationComputerName(lang),
+            what: lang.t("load the conversation", "加载对话"),
+            failure: failure,
+            failedLine: failure == nil ? text : nil,
             isWorking: isRetryingLoad,
-            actionIdentifier: "btn-chat-load-retry"
+            retryIdentifier: "btn-chat-load-retry"
         ) {
             let cascadeId = store.activeCascadeId
             retriedLoad = (cascadeId, failure, text)
@@ -3921,10 +3911,69 @@ public struct CascadeChatViewController: View {
         .accessibilityIdentifier("chat-load-failed")
     }
 
+    /// No message is stored and the computer or this phone is offline. Where some are stored a quiet line says it.
+    private func offlineCard(isNoInternet: Bool) -> some View {
+        let isWorking = reconnectingCascadeId == store.activeCascadeId
+        return Group {
+            if isNoInternet {
+                PocketIonStateCard(
+                    systemImage: "wifi.slash",
+                    slot: .neutral,
+                    title: PocketIonWords.noInternet(lang),
+                    actionTitle: PocketIonWords.retry(lang),
+                    isWorking: isWorking,
+                    actionIdentifier: "btn-chat-load-retry",
+                    onAction: retryOfflineConversation
+                )
+            } else {
+                LoadFailedCard(
+                    store: store,
+                    content: .offline,
+                    computer: store.conversationComputerName(lang),
+                    what: lang.t("load the conversation", "加载对话"),
+                    isWorking: isWorking,
+                    retryIdentifier: "btn-chat-load-retry",
+                    onRetry: retryOfflineConversation
+                )
+            }
+        }
+        .padding(.top, PocketIonSpacing.s12)
+        .accessibilityIdentifier("chat-offline-card")
+    }
+
+    private var areMessageBarsShowing: Bool {
+        messageBarsCascadeId != nil && messageBarsCascadeId == store.activeCascadeId
+    }
+
+    private func messageBarsShowing(of cascadeId: String) -> Binding<Bool> {
+        Binding {
+            messageBarsCascadeId == cascadeId
+        } set: { isShowing in
+            if isShowing {
+                messageBarsCascadeId = cascadeId
+            } else if messageBarsCascadeId == cascadeId {
+                messageBarsCascadeId = nil
+            }
+        }
+    }
+
+    private func retryOfflineConversation() {
+        let cascadeId = store.activeCascadeId
+        reconnectingCascadeId = cascadeId
+        Task {
+            await reconnectConversation()
+            if store.activeCascadeId == cascadeId, store.isDeviceNetworkReachable, isActiveSessionHostOnline {
+                await store.refreshStepsForCascade(cascadeId)
+            }
+            if reconnectingCascadeId == cascadeId { reconnectingCascadeId = nil }
+        }
+    }
+
     /// What fills a conversation that shows no messages: its draft, why they are missing, or that there are none.
     /// `middleHeight` is the room between the bar and the composer. What is taller scrolls.
     @ViewBuilder
-    private func middleWithoutMessages(isFloatingPillActive: Bool, middleHeight: CGFloat) -> some View {
+    private func middleWithoutMessages(isWaiting: Bool, middleHeight: CGFloat) -> some View {
+        let isNoInternet = store.hasPairedBackend && !store.isDeviceNetworkReachable
         if let draft = unsentPage {
             let status = unsentPageHostStatus
             NewConversationPage(
@@ -3941,9 +3990,24 @@ public struct CascadeChatViewController: View {
             )
             .frame(minHeight: max(0, middleHeight))
             .accessibilityIdentifier(activePendingDraft == nil ? "chat-empty-ready-card" : "chat-pending-draft-card")
-        } else if isFloatingPillActive {
-            // The floating top loading pill owns the loading indicator; never render an inline duplicate.
-            EmptyView()
+        } else if reconnectingCascadeId == store.activeCascadeId && !areMessageBarsShowing {
+            offlineCard(isNoInternet: isNoInternet)
+        } else if (isWaiting && !isRetryingLoad) || areMessageBarsShowing {
+            PocketIonLoadingContent(
+                isLoading: isWaiting && !isRetryingLoad,
+                says: PocketIonWords.connectingTo(store.conversationComputerName(lang), lang),
+                wayOut: (PocketIonWords.retry(lang), {
+                    store.askAgainNow()
+                    triggerRetryOrReconnect()
+                }),
+                isShowing: messageBarsShowing(of: store.activeCascadeId)
+            ) {
+                MessagesLoadingBars()
+            } content: {
+                EmptyView()
+            }
+            .padding(.top, PocketIonSpacing.s12)
+            .id(store.activeCascadeId)
         } else if let failed = store.activeFailedSend {
             let missingSkill = MissingSkill.name(in: failed.errorMessage)
             let trimmedReason = missingSkill.map { PocketIonWords.couldntFind($0, lang) }
@@ -4034,17 +4098,18 @@ public struct CascadeChatViewController: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("chat-empty-failed-send-card")
         } else {
-            let isNoInternet = store.hasPairedBackend && !store.isDeviceNetworkReachable
             let isOfflinePaired = (!isActiveSessionCloud && store.hasPairedBackend && !isActiveSessionHostOnline)
             let isHeaderOffline = store.hasPairedBackend && (!store.isDeviceNetworkReachable || !isActiveSessionHostOnline)
             let isBrandNewEmpty = store.isBrandNewEmptyCascade(store.activeCascadeId)
-            if isHeaderOffline || isNoInternet || isOfflinePaired {
+            if (isHeaderOffline || isOfflinePaired) && !isBrandNewEmpty && store.activeSteps.isEmpty {
+                offlineCard(isNoInternet: isNoInternet)
+            } else if isHeaderOffline || isOfflinePaired {
                 ChatOfflineReconnectingLiveLine(
                     isNoInternet: isNoInternet,
                     hostDisplayName: activeHostDisplayName,
                     lastUpdatedAt: resolvedOfflineLastUpdatedAt,
                     pendingOutboxCount: store.pendingOutboxCount,
-                    isUncachedEmpty: !isBrandNewEmpty && store.activeSteps.isEmpty,
+                    isUncachedEmpty: false,
                     shouldAnimateLive: shouldAnimateLive,
                     lang: lang
                 )
@@ -4147,36 +4212,38 @@ public struct CascadeChatViewController: View {
             return
         }
         if !store.isDeviceNetworkReachable || !isActiveSessionHostOnline {
-            Task {
-                if !isActiveSessionCloud && store.activeHost.channel == .cloudRelay && store.isDeviceNetworkReachable {
-                    // Run a fast `ListInstances` check first so woken/rotated Macs heal without stale roster lockouts.
-                    await store.refreshAvailableRelayHosts(verifyEndToEnd: false)
-                    if store.isSummaryHostOnline(store.activeSummary) {
-                        store.syncStepsForCascade(store.activeCascadeId, pollUntilIdle: true, forceRefresh: true)
-                        return
-                    }
-                }
-                if !isActiveSessionCloud,
-                   let originId = store.activeSummary?.originInstanceUuid ?? activeProjectWorkspace?.originInstanceUuid,
-                   !originId.isEmpty {
-                    let hostLabel = store.resolvedHostName(
-                        forInstanceUuid: originId,
-                        fallback: store.activeSummary?.originHostName ?? activeProjectWorkspace?.hostName
-                    )
-                    let hostReachable = await store.refreshConversationsForHostScope(
-                        .localHost(id: originId, name: hostLabel),
-                        forceFullSync: true,
-                        isUserInitiated: true
-                    )
-                    if hostReachable {
-                        store.syncStepsForCascade(store.activeCascadeId, pollUntilIdle: true, forceRefresh: true)
-                    }
-                } else {
-                    await store.reconnectNow(userInitiated: true)
-                }
-            }
+            Task { await reconnectConversation() }
         } else {
             store.syncStepsForCascade(store.activeCascadeId, pollUntilIdle: true, forceRefresh: true)
+        }
+    }
+
+    private func reconnectConversation() async {
+        if !isActiveSessionCloud && store.activeHost.channel == .cloudRelay && store.isDeviceNetworkReachable {
+            // Run a fast `ListInstances` check first so woken/rotated Macs heal without stale roster lockouts.
+            await store.refreshAvailableRelayHosts(verifyEndToEnd: false)
+            if store.isSummaryHostOnline(store.activeSummary) {
+                store.syncStepsForCascade(store.activeCascadeId, pollUntilIdle: true, forceRefresh: true)
+                return
+            }
+        }
+        if !isActiveSessionCloud,
+           let originId = store.activeSummary?.originInstanceUuid ?? activeProjectWorkspace?.originInstanceUuid,
+           !originId.isEmpty {
+            let hostLabel = store.resolvedHostName(
+                forInstanceUuid: originId,
+                fallback: store.activeSummary?.originHostName ?? activeProjectWorkspace?.hostName
+            )
+            let hostReachable = await store.refreshConversationsForHostScope(
+                .localHost(id: originId, name: hostLabel),
+                forceFullSync: true,
+                isUserInitiated: true
+            )
+            if hostReachable {
+                store.syncStepsForCascade(store.activeCascadeId, pollUntilIdle: true, forceRefresh: true)
+            }
+        } else {
+            await store.reconnectNow(userInitiated: true)
         }
     }
 

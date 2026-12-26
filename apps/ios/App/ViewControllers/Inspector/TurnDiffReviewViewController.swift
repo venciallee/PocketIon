@@ -98,6 +98,9 @@ public struct TurnDiffReviewViewController: View {
     /// The card whose Retry runs, and why it was there: the store forgets that when the new try starts.
     @State private var retriedContent: PageContent? = nil
     @State private var retriedFailure: DiffLoadFailure? = nil
+    /// The grey rows have the room: files that came in the meantime wait with them.
+    @State private var isShowingBars = false
+    @State private var filesShowingLineBars: Set<String> = []
 
     private let verificationFiles: [DiffFilePageSpec] = [
         DiffFilePageSpec(
@@ -241,8 +244,8 @@ public struct TurnDiffReviewViewController: View {
         return PageContent.of(
             hasContent: !files.isEmpty,
             answered: answered,
-            refused: failure?.kind == .auth,
-            offline: !answered && store.isConversationComputerOffline,
+            refused: failure?.isRefusal == true,
+            offline: !answered && store.isConversationComputerOffline && failure?.kind != .auth,
             failed: failure != nil
         ).orStays(retriedContent)
     }
@@ -253,12 +256,14 @@ public struct TurnDiffReviewViewController: View {
             PocketIonLoadingContent(
                 isLoading: content == .bars,
                 says: PocketIonWords.connectingTo(computer, lang),
-                wayOut: (PocketIonWords.retry(lang), retryLiveLoad)
+                wayOut: (PocketIonWords.retry(lang), retryLiveLoad),
+                isShowing: $isShowingBars
             ) {
                 PocketIonSkeletonListCard(
                     label: lang.t("changed files", "变更文件"),
                     lines: 2,
                     hasLead: true,
+                    fixedHeight: PocketIonSpacing.listRowHeightSingle,
                     identifier: "diff-loading-skeleton"
                 )
             } content: {
@@ -272,33 +277,26 @@ public struct TurnDiffReviewViewController: View {
 
     @ViewBuilder
     private func stateCard(_ content: PageContent) -> some View {
-        if content == .offline {
-            PocketIonStateCard(
-                systemImage: "wifi.slash",
-                slot: .neutral,
-                title: PocketIonWords.isOffline(computer, lang),
-                actionTitle: PocketIonWords.retry(lang),
-                isWorking: retriedContent != nil,
-                actionIdentifier: "btn-diff-retry",
-                onAction: retryLiveLoad
-            )
-            .accessibilityIdentifier("diff-load-failed")
-        } else if let failure = liveLoadFailure ?? retriedFailure {
+        switch content {
+        case .refused, .offline, .failed:
             DiffLoadFailureView(
-                failure: failure,
+                store: store,
+                failure: content == .offline ? nil : liveLoadFailure ?? retriedFailure,
                 computer: computer,
                 lang: lang,
                 isWorking: retriedContent != nil,
                 onRetry: retryLiveLoad
             )
-        } else if content == .empty {
+        case .empty:
             PocketIonStateCard(
                 systemImage: "doc.text.fill",
                 slot: .neutral,
-                title: lang.t("No changed files yet", "暂无变更文件"),
+                title: lang.t("No changed files yet", "还没有变更文件"),
                 message: lang.t("Edits show up here as the agent makes them.", "Agent 修改文件后会显示在这里。")
             )
             .accessibilityIdentifier("diff-empty-state")
+        case .content, .noMatches, .bars:
+            EmptyView()
         }
     }
 
@@ -308,7 +306,7 @@ public struct TurnDiffReviewViewController: View {
             AntigravityTheme.canvasObsidian.ignoresSafeArea()
 
             VStack(spacing: 0) {
-                if !files.isEmpty {
+                if !files.isEmpty && !isShowingBars {
                     continuousDiffScroll(files)
                 } else {
                     nothingToReview(pageContent(files))
@@ -441,6 +439,35 @@ public struct TurnDiffReviewViewController: View {
             } else {
                 expandedFileIds.insert(fileId)
             }
+        }
+    }
+
+    private func failureBanner(_ failure: DiffLoadFailure, isWorking: Bool) -> some View {
+        DiffRefreshFailedBanner(
+            failure: failure,
+            computer: computer,
+            lang: lang,
+            isWorking: isWorking,
+            onRetry: retryLiveLoad
+        )
+    }
+
+    private func linesLoadingRow(fileId: String, isLoading: Bool) -> some View {
+        diffCodeWellRow {
+            DiffLinesLoadingRows(
+                isLoading: isLoading,
+                computer: computer,
+                lang: lang,
+                isShowing: Binding(
+                    get: { filesShowingLineBars.contains(fileId) },
+                    set: { isShowing in
+                        filesShowingLineBars = isShowing
+                            ? filesShowingLineBars.union([fileId])
+                            : filesShowingLineBars.subtracting([fileId])
+                    }
+                ),
+                onRetry: retryLiveLoad
+            )
         }
     }
 
@@ -579,7 +606,7 @@ public struct TurnDiffReviewViewController: View {
 
         case summaryHeader(fileCount: Int, additions: Int, deletions: Int)
         case syncBanner
-        case failureBanner(DiffLoadFailure)
+        case failureBanner(DiffLoadFailure, isWorking: Bool)
         case fileHeader(file: DiffFileItem, index: Int, isExpanded: Bool)
         case hunkGap(
             id: String,
@@ -589,7 +616,7 @@ public struct TurnDiffReviewViewController: View {
             gapKey: String?,
             sourcePath: String?
         )
-        case linesLoading(fileId: String)
+        case linesLoading(fileId: String, isLoading: Bool)
         case linesMissing(fileId: String, showRetry: Bool)
         case codeLine(CodeLinePayload)
         case cardBottomCap(fileId: String)
@@ -602,7 +629,7 @@ public struct TurnDiffReviewViewController: View {
             case .failureBanner: return "failure-banner"
             case .fileHeader(let file, _, _): return "file-header:\(file.id)"
             case .hunkGap(let id, _, _, _, _, _): return id
-            case .linesLoading(let fileId): return "lines-loading:\(fileId)"
+            case .linesLoading(let fileId, _): return "lines-loading:\(fileId)"
             case .linesMissing(let fileId, _): return "lines-missing:\(fileId)"
             case .codeLine(let payload): return payload.id
             case .cardBottomCap(let fileId): return "bottom-cap:\(fileId)"
@@ -627,10 +654,11 @@ public struct TurnDiffReviewViewController: View {
                 hasher.combine(del)
             case .syncBanner:
                 hasher.combine(1)
-            case .failureBanner(let failure):
+            case .failureBanner(let failure, let isWorking):
                 hasher.combine(2)
                 hasher.combine(failure.kind)
                 hasher.combine(failure.detail)
+                hasher.combine(isWorking)
             case .fileHeader(let file, let index, let isExpanded):
                 hasher.combine(3)
                 hasher.combine(file.id)
@@ -646,9 +674,10 @@ public struct TurnDiffReviewViewController: View {
                 hasher.combine(hiddenCount)
                 hasher.combine(isExpanding)
                 hasher.combine(gapKey)
-            case .linesLoading(let fileId):
+            case .linesLoading(let fileId, let isLoading):
                 hasher.combine(5)
                 hasher.combine(fileId)
+                hasher.combine(isLoading)
             case .linesMissing(let fileId, let showRetry):
                 hasher.combine(6)
                 hasher.combine(fileId)
@@ -679,10 +708,10 @@ public struct TurnDiffReviewViewController: View {
         rows.reserveCapacity(max(32, files.count * 24))
 
         rows.append(.summaryHeader(fileCount: files.count, additions: totalAdd, deletions: totalDel))
-        if isLoadingLiveDiffs {
+        if let failure = liveLoadFailure ?? retriedFailure {
+            rows.append(.failureBanner(failure, isWorking: retriedFailure != nil))
+        } else if isLoadingLiveDiffs {
             rows.append(.syncBanner)
-        } else if let failure = liveLoadFailure {
-            rows.append(.failureBanner(failure))
         }
 
         for (index, file) in files.enumerated() {
@@ -743,8 +772,9 @@ public struct TurnDiffReviewViewController: View {
                     )
                 )
             }
-            if liveDiff.lines.isEmpty && isLoadingLiveDiffs {
-                rows.append(.linesLoading(fileId: file.id))
+            let isLoadingLines = liveDiff.lines.isEmpty && isLoadingLiveDiffs
+            if isLoadingLines || filesShowingLineBars.contains(file.id) {
+                rows.append(.linesLoading(fileId: file.id, isLoading: isLoadingLines))
             } else if liveDiff.lines.isEmpty {
                 rows.append(.linesMissing(fileId: file.id, showRetry: liveLoadFailure == nil && !isVerify))
             } else {
@@ -836,8 +866,8 @@ public struct TurnDiffReviewViewController: View {
             DiffSyncStrip(computer: computer, lang: lang)
                 .padding(.horizontal, PocketIonSpacing.s12)
                 .padding(.bottom, PocketIonSpacing.s10)
-        case .failureBanner(let failure):
-            DiffRefreshFailedBanner(failure: failure, lang: lang, onRetry: retryLiveLoad)
+        case .failureBanner(let failure, let isWorking):
+            failureBanner(failure, isWorking: isWorking)
                 .padding(.horizontal, PocketIonSpacing.s12)
                 .padding(.bottom, PocketIonSpacing.s10)
         case .fileHeader(let file, let index, let isExpanded):
@@ -856,11 +886,9 @@ public struct TurnDiffReviewViewController: View {
                 )
             }
             .padding(.horizontal, PocketIonSpacing.s12)
-        case .linesLoading:
-            diffCodeWellRow {
-                DiffLinesLoadingRows(lang: lang)
-            }
-            .padding(.horizontal, PocketIonSpacing.s12)
+        case .linesLoading(let fileId, let isLoading):
+            linesLoadingRow(fileId: fileId, isLoading: isLoading)
+                .padding(.horizontal, PocketIonSpacing.s12)
         case .linesMissing(_, let showRetry):
             diffCodeWellRow {
                 VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
@@ -928,11 +956,11 @@ public struct TurnDiffReviewViewController: View {
                     summaryHeaderStrip(fileCount: files.count, additions: totalAdd, deletions: totalDel)
                         .padding(.bottom, PocketIonSpacing.s10)
 
-                    if isLoadingLiveDiffs {
-                        DiffSyncStrip(computer: computer, lang: lang)
+                    if let failure = liveLoadFailure ?? retriedFailure {
+                        failureBanner(failure, isWorking: retriedFailure != nil)
                             .padding(.bottom, PocketIonSpacing.s10)
-                    } else if let failure = liveLoadFailure {
-                        DiffRefreshFailedBanner(failure: failure, lang: lang, onRetry: retryLiveLoad)
+                    } else if isLoadingLiveDiffs {
+                        DiffSyncStrip(computer: computer, lang: lang)
                             .padding(.bottom, PocketIonSpacing.s10)
                     }
 
@@ -1219,10 +1247,9 @@ public struct TurnDiffReviewViewController: View {
             }
         }
 
-        if liveDiff.lines.isEmpty && isLoadingLiveDiffs {
-            diffCodeWellRow {
-                DiffLinesLoadingRows(lang: lang)
-            }
+        let isLoadingLines = liveDiff.lines.isEmpty && isLoadingLiveDiffs
+        if isLoadingLines || filesShowingLineBars.contains(file.id) {
+            linesLoadingRow(fileId: file.id, isLoading: isLoadingLines)
         } else if liveDiff.lines.isEmpty {
             diffCodeWellRow {
                 VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {

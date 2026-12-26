@@ -5120,11 +5120,14 @@ private struct DrawerWithoutRowsView<StateCard: View>: View {
         ) {
             PocketIonSkeletonListCard(
                 label: lang.t("conversations", "对话"),
-                lines: 2,
+                lines: 1,
                 hasLead: false,
                 isInBox: false,
+                minHeight: PocketIonSpec.Row.conversation,
                 identifier: "sidebar-loading-state"
             )
+            // The titles of the sidebar grow without a limit.
+            .environment(\.pocketIonLargestText, .infinity)
         } content: {
             stateCard()
         }
@@ -5377,7 +5380,11 @@ private struct GlobalConversationSearchSheet: View {
             if results.isEmpty && projectResults.isEmpty {
                 Group {
                     if trimmedQuery.isEmpty {
-                        PocketIonStateCard(title: lang.t("No recent chats", "暂无最近对话"), place: .sheet)
+                        PocketIonStateCard(
+                            title: PocketIonWords.noRecentConversations(lang),
+                            message: PocketIonWords.newConversationsShowHere(lang),
+                            place: .sheet
+                        )
                     } else {
                         PocketIonStateCard(
                             title: PocketIonWords.noMatches(trimmedQuery, lang),

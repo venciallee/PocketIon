@@ -45,6 +45,8 @@ public struct AutomationsViewController: View {
     @State private var isPausedResumed: Bool = false
     @State private var isShowingEditorSheet: Bool = false
     @State private var isShowingGoogleSignIn: Bool = false
+    /// The grey rows have the room: automations that came in the meantime wait with them.
+    @State private var isShowingBars = false
     @State private var sectionFilter: AutomationSectionFilter = .all
     @State private var deletingAutomation: AutomationItem? = nil
     /// The card whose Retry runs.
@@ -266,7 +268,7 @@ public struct AutomationsViewController: View {
             )
             .pocketIonModalSheetPresentation(preset: .largeOnly)
         }
-        .automationSignInSheet(isPresented: $isShowingGoogleSignIn, store: store)
+        .googleSignInSheet(isPresented: $isShowingGoogleSignIn, store: store)
         .alert(
             lang.t("Delete Task", "删除任务"),
             isPresented: Binding(
@@ -566,7 +568,7 @@ public struct AutomationsViewController: View {
             }
         }
 
-        if store.automations.isEmpty {
+        if store.automations.isEmpty || isShowingBars {
             if !store.hasPairedBackend && !store.isLiveBackendConnected {
                 PocketIonStateCard(
                     systemImage: "desktopcomputer",
@@ -589,7 +591,8 @@ public struct AutomationsViewController: View {
                 PocketIonLoadingContent(
                     isLoading: content == .bars,
                     says: PocketIonWords.connectingTo(computers([]), lang),
-                    wayOut: (PocketIonWords.retry(lang), retryLoad)
+                    wayOut: (PocketIonWords.retry(lang), retryLoad),
+                    isShowing: $isShowingBars
                 ) {
                     PocketIonSkeletonListCard(
                         label: lang.t("automations", "自动化"),
@@ -681,12 +684,18 @@ public struct AutomationsViewController: View {
         return PageContent.of(
             hasContent: !store.automations.isEmpty,
             answered: store.hasCompleteAutomationList,
-            refused: !store.signInRequiredAutomationHostNames.isEmpty
-                || store.isAutomationsAuthExpired
-                || store.wereAutomationsRefused,
             offline: !store.offlineAutomationHostNames.isEmpty || hasNoWay,
-            failed: store.didLastAutomationsReadFail || !store.unavailableAutomationHostNames.isEmpty
+            failure: loadFailure
         ).orStays(retriedContent)
+    }
+
+    private var loadFailure: SheetListFailure? {
+        if !store.signInRequiredAutomationHostNames.isEmpty || store.isAutomationsAuthExpired {
+            return SheetListFailure(kind: .signIn, isHostRefusal: store.activeHost.channel != .cloudRelay)
+        }
+        if let failure = store.automationsLoadFailure { return failure }
+        let hasSilentHost = store.didLastAutomationsReadFail || !store.unavailableAutomationHostNames.isEmpty
+        return hasSilentHost ? SheetListFailure(kind: .noAnswer) : nil
     }
 
     private func retryLoad() {
@@ -713,24 +722,38 @@ public struct AutomationsViewController: View {
     @ViewBuilder
     private func stateCard(_ content: PageContent) -> some View {
         switch content {
-        case .refused:
-            refusedCard
-        case .offline:
-            let names = store.offlineAutomationHostNames
-            failedCard(
+        case .offline where store.offlineAutomationHostNames.count > 1:
+            let names = computers(store.offlineAutomationHostNames)
+            PocketIonStateCard(
                 systemImage: "wifi.slash",
                 slot: .neutral,
-                title: names.count > 1 ? couldntLoad : PocketIonWords.isOffline(computers(names), lang),
-                message: names.count > 1 ? lang.t("\(computers(names)) are offline.", "\(computers(names)) 已离线。") : nil,
-                identifier: "automations-hosts-offline"
+                title: PocketIonWords.couldnt(whatLoads, lang),
+                message: lang.t("\(names) are offline.", "\(names) 已离线。"),
+                actionTitle: PocketIonWords.retry(lang),
+                isWorking: retriedContent != nil,
+                onAction: retryLoad
             )
-        case .failed:
-            failedCard(
-                systemImage: "exclamationmark.triangle.fill",
-                slot: .coral,
-                title: couldntLoad,
-                message: PocketIonWords.didntAnswer(computers(store.unavailableAutomationHostNames), lang),
-                identifier: "automations-not-loaded"
+            .accessibilityIdentifier("automations-hosts-offline")
+        case .refused, .offline, .failed:
+            let isSignIn = loadFailure?.kind == .signIn
+            let names = if content == .offline {
+                store.offlineAutomationHostNames
+            } else {
+                isSignIn ? store.signInRequiredAutomationHostNames : store.unavailableAutomationHostNames
+            }
+            LoadFailedCard(
+                store: store,
+                content: content,
+                computer: computers(names),
+                what: whatLoads,
+                failure: loadFailure,
+                isWorking: retriedContent != nil,
+                onRetry: retryLoad
+            )
+            .accessibilityIdentifier(
+                content == .offline
+                    ? "automations-hosts-offline"
+                    : isSignIn ? "automations-refused-card" : "automations-not-loaded"
             )
         case .empty:
             PocketIonStateCard(
@@ -748,51 +771,7 @@ public struct AutomationsViewController: View {
         }
     }
 
-    private var couldntLoad: String {
-        PocketIonWords.couldnt(lang.t("load automations", "加载自动化"), lang)
-    }
-
-    /// Over the relay it is this phone's own Google sign-in that ran out, so the way back is here and not on the computer.
-    private var refusedCard: some View {
-        let signsInHere = store.activeHost.channel == .cloudRelay
-        let refusing = computers(store.signInRequiredAutomationHostNames)
-        return PocketIonStateCard(
-            systemImage: "lock.fill",
-            slot: .coral,
-            title: PocketIonWords.refusedAccess(refusing, lang),
-            message: signsInHere
-                ? lang.t("Sign in to Google again to load automations.", "请重新登录 Google 以加载自动化。")
-                : PocketIonWords.signInAgain(refusing, lang),
-            actionTitle: signsInHere ? lang.t("Sign in to Google", "重新登录 Google") : PocketIonWords.retry(lang),
-            isWorking: retriedContent != nil
-        ) {
-            if signsInHere {
-                isShowingGoogleSignIn = true
-            } else {
-                retryLoad()
-            }
-        }
-        .accessibilityIdentifier("automations-refused-card")
-    }
-
-    private func failedCard(
-        systemImage: String,
-        slot: PocketIonAccentSlot,
-        title: String,
-        message: String?,
-        identifier: String
-    ) -> some View {
-        PocketIonStateCard(
-            systemImage: systemImage,
-            slot: slot,
-            title: title,
-            message: message,
-            actionTitle: PocketIonWords.retry(lang),
-            isWorking: retriedContent != nil,
-            onAction: retryLoad
-        )
-        .accessibilityIdentifier(identifier)
-    }
+    private var whatLoads: String { lang.t("load automations", "加载自动化") }
 
     private func compactScheduleSubtitle(for item: AutomationItem) -> TimedText {
         if item.needsReview, item.section != .scheduled, !item.lastRunText.isEmpty {

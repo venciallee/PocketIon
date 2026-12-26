@@ -16,9 +16,10 @@ public struct ImplementationPlanReviewViewController: View {
     private let isEmbeddedInNavigationStack: Bool
 
     @Environment(\.dismiss) private var dismiss
-    @State private var resolvedLiveContent: String? = nil
-    /// The words of the plan come with a second read. Until that one has ended nobody can say that it failed.
-    @State private var hasTriedContent: Bool = false
+    /// The words of a plan can take a read of their own. They stay on the page until there is another plan or version.
+    @State private var readText: (planKey: String, text: String)? = nil
+    /// How that read ended. `nil` while it runs, and as long as there was no computer to ask.
+    @State private var readFailure: SheetListFailure? = nil
     /// The card whose Retry runs.
     @State private var retriedContent: PageContent? = nil
 
@@ -90,9 +91,7 @@ public struct ImplementationPlanReviewViewController: View {
         if store.isVerificationMode {
             return Self.verificationPlanMarkdown
         }
-        guard let livePlan = livePlanArtifact else { return "" }
-        let trimmed = livePlan.content.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? (resolvedLiveContent ?? "") : livePlan.content
+        return planMarkdown
     }
 
     public var body: some View {
@@ -115,27 +114,38 @@ public struct ImplementationPlanReviewViewController: View {
         // Without a computer to ask the read ends at once and says nothing: it runs again when there is one.
         .task(id: "\(store.activeCascadeId)#\(store.canAskConversationComputer)") {
             guard !store.isVerificationMode else { return }
-            resolvedLiveContent = nil
-            hasTriedContent = false
-            await loadPlan()
+            await store.loadLiveArtifactsAndDiffs()
+        }
+        .task(id: "\(planKey ?? "")#\(store.canAskConversationComputer)") {
+            await readPlanText()
         }
     }
 
-    private func loadPlan() async {
-        await store.loadLiveArtifactsAndDiffs()
-        if let plan = livePlanArtifact,
-           plan.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            resolvedLiveContent = await store.resolveEmbedResource(uri: plan.artifactPath)?.textContent
-        }
+    private var planKey: String? {
+        livePlanArtifact.map { "\(store.activeCascadeId)#\($0.artifactPath)#\($0.version)" }
+    }
+
+    private func readPlanText() async {
+        guard let plan = livePlanArtifact, let key = planKey,
+              plan.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        // Without a computer to ask, what the phone has stored can still come. That nothing came then says nothing.
+        let asksComputer = store.canAskConversationComputer
+        readFailure = nil
+        let (file, failure) = await store.readFile(plan.artifactPath)
         guard !Task.isCancelled else { return }
-        hasTriedContent = true
+        if let text = file?.textContent, !text.isEmpty {
+            readText = (key, text)
+        } else if asksComputer {
+            readFailure = failure ?? SheetListFailure(kind: .noAnswer)
+        }
     }
 
     private func retryLoad() {
         retriedContent = pageContent == .bars ? nil : pageContent
         Task {
             await store.reachConversationComputer()
-            await loadPlan()
+            await store.loadLiveArtifactsAndDiffs()
+            await readPlanText()
             retriedContent = nil
         }
     }
@@ -144,8 +154,8 @@ public struct ImplementationPlanReviewViewController: View {
 
     private var planMarkdown: String {
         guard let plan = livePlanArtifact else { return "" }
-        let isEmpty = plan.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        return isEmpty ? (resolvedLiveContent ?? "") : plan.content
+        guard plan.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return plan.content }
+        return readText?.planKey == planKey ? (readText?.text ?? "") : ""
     }
 
     private var pageContent: PageContent {
@@ -156,9 +166,8 @@ public struct ImplementationPlanReviewViewController: View {
         return PageContent.of(
             hasContent: !planMarkdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
             answered: false,
-            refused: store.artifactsLoadFailure?.isRefusal == true,
             offline: store.isConversationComputerOffline,
-            failed: hasTriedContent
+            failure: readFailure
         ).orStays(retriedContent)
     }
 
@@ -166,21 +175,24 @@ public struct ImplementationPlanReviewViewController: View {
     @ViewBuilder
     private func stateCard(_ content: PageContent) -> some View {
         switch content {
-        case .refused:
-            failedCard("lock.fill", PocketIonWords.refusedAccess(computer, lang), PocketIonWords.signInAgain(computer, lang))
-        case .offline:
-            failedCard("wifi.slash", PocketIonWords.isOffline(computer, lang), nil)
-        case .failed:
-            failedCard(
-                "exclamationmark.triangle.fill",
-                PocketIonWords.couldnt(lang.t("load the plan", "加载计划"), lang),
-                store.artifactsLoadFailure?.message(computer: computer, language: lang) ?? PocketIonWords.didntAnswer(computer, lang)
+        case .refused, .offline, .failed:
+            LoadFailedCard(
+                store: store,
+                content: content,
+                computer: computer,
+                what: lang.t("load the plan", "加载计划"),
+                failure: livePlanArtifact == nil ? store.artifactsLoadFailure : readFailure,
+                place: isEmbeddedInNavigationStack ? .sheet : .page,
+                isWorking: retriedContent != nil,
+                retryIdentifier: "btn-plan-retry",
+                onRetry: retryLoad
             )
+            .accessibilityIdentifier("plan-load-failed")
         case .empty:
             PocketIonStateCard(
                 systemImage: "doc.text.fill",
                 slot: .violet,
-                title: lang.t("No plan yet", "暂无计划"),
+                title: lang.t("No plan yet", "还没有计划"),
                 message: lang.t("When the agent writes one, it shows up here.", "Agent 写好计划后会显示在这里。"),
                 place: isEmbeddedInNavigationStack ? .sheet : .page
             )
@@ -188,21 +200,6 @@ public struct ImplementationPlanReviewViewController: View {
         case .content, .noMatches, .bars:
             EmptyView()
         }
-    }
-
-    private func failedCard(_ systemImage: String, _ title: String, _ message: String?) -> some View {
-        PocketIonStateCard(
-            systemImage: systemImage,
-            slot: .coral,
-            title: title,
-            message: message,
-            actionTitle: PocketIonWords.retry(lang),
-            place: isEmbeddedInNavigationStack ? .sheet : .page,
-            isWorking: retriedContent != nil,
-            actionIdentifier: "btn-plan-retry",
-            onAction: retryLoad
-        )
-        .accessibilityIdentifier("plan-load-failed")
     }
 
     // MARK: - Main Scrollable Content
@@ -251,6 +248,8 @@ public struct ImplementationPlanReviewViewController: View {
             } content: {
                 if content == .content, let livePlan = livePlanArtifact {
                     planDocument(livePlan)
+                } else if let livePlan = livePlanArtifact {
+                    planWithoutText(livePlan, content)
                 } else {
                     stateCard(content)
                         .padding(.horizontal, isEmbeddedInNavigationStack ? 0 : PocketIonSpacing.s16)
@@ -259,6 +258,25 @@ public struct ImplementationPlanReviewViewController: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    /// What is known of the plan stays readable around the card that says why its words aren't here.
+    private func planWithoutText(_ livePlan: ArtifactSnapshot, _ content: PageContent) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
+                versionLine(for: livePlan)
+                    .padding(.horizontal, PocketIonSpacing.s20)
+                stateCard(content)
+                    .padding(.horizontal, isEmbeddedInNavigationStack ? 0 : PocketIonSpacing.s16)
+                if !store.planComments.isEmpty {
+                    planCommentsSection
+                        .padding(.horizontal, PocketIonSpacing.s20)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 70)
+            .padding(.bottom, isAwaitingLiveReview ? 140 : PocketIonSpacing.s32)
         }
     }
 

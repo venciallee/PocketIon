@@ -1227,7 +1227,7 @@ public struct RemotePairingViewController: View {
                     if isDeletingThisHost || isRefreshingThisHost {
                         PocketIonRingSpinner(
                             isLoading: true,
-                            size: PocketIonSpec.Ring.inline,
+                            size: PocketIonSpec.Ring.row,
                             tint: AntigravityTheme.brandRingStroke
                         )
                     } else if isSelected {

@@ -267,8 +267,8 @@ public final class AntigravitySessionStore {
     public var loadingRepoBranchKeys: Set<String> = []
     public var refreshingRepoBranchKeys: Set<String> = []
     public var repoBranchErrorByKey: [String: String] = [:]
-    /// The keys of `repoBranchErrorByKey` whose computer answered with 401 or 403.
-    public internal(set) var repoBranchRefusedKeys: Set<String> = []
+    /// Why, for the keys of `repoBranchErrorByKey`.
+    public internal(set) var repoBranchFailureByKey: [String: SheetListFailure] = [:]
     public var homeBranchSelectionByProjectId: [String: HomeBranchSelection] = [:]
     @ObservationIgnored internal var pendingWorktreeBaseBranchByCascadeId: [String: String] = [:]
     @ObservationIgnored internal var inFlightRepoBranchTasks: [String: Task<RepoBranchesSnapshot?, Never>] = [:]
@@ -321,11 +321,11 @@ public final class AntigravitySessionStore {
     public internal(set) var isUnavailableAutomationsNoticeDismissed = false
     /// Stays set after the user dismisses the message, because the list is still not up to date.
     public internal(set) var didLastAutomationsReadFail = false {
-        didSet { if !didLastAutomationsReadFail { wereAutomationsRefused = false } }
+        didSet { if !didLastAutomationsReadFail { automationsLoadFailure = nil } }
     }
-    /// That read was answered with 401 or 403. Unlike `isAutomationsAuthExpired` it outlives a new connection, which
-    /// says nothing about this list. Kotlin has the same field.
-    public internal(set) var wereAutomationsRefused = false
+    /// Why that read failed. Unlike `isAutomationsAuthExpired` it outlives a new connection, which says nothing about
+    /// this list.
+    public internal(set) var automationsLoadFailure: SheetListFailure?
     /// Changes with the set of hosts to read, so that an answer about the previous set is dropped.
     @ObservationIgnored internal var automationsReadGeneration = 0
     /// Hosts that failed to answer, as opposed to `offlineAutomationHostNames`.
@@ -917,7 +917,10 @@ public final class AntigravitySessionStore {
     public var conversationOverview: ConversationOverviewSnapshot = ConversationOverviewSnapshot()
     public var liveSwarmBoardByCascadeId: [String: SwarmBoardPayload] = [:]
     public var isRefreshingSwarmBoard: Bool = false
-    public var lastSwarmBoardError: String? = nil
+    /// The conversations whose computer said what is on their board, or that there is none. Of the others nobody knows.
+    public internal(set) var answeredSwarmBoardCascadeIds: Set<String> = []
+    /// Why the last read of a conversation's board failed, until the next one has ended.
+    public internal(set) var swarmBoardFailureByCascadeId: [String: SheetListFailure] = [:]
     public var resolvedPullRequestsByKey: [String: GitHubPullRequestInfo] = [:]
     internal var externallyOpenedPullRequestKeys: Set<String> = []
     public var latestAppUpdateResult: AppUpdateCheckResult? = nil
@@ -947,8 +950,8 @@ public final class AntigravitySessionStore {
     @ObservationIgnored internal var startedPluginsPageReads = 0
     @ObservationIgnored internal var runningPluginsPageReads = 0
     public var customizationsErrorMessage: String? = nil
-    /// The last failed read of the plugins ended with 401 or 403.
-    public internal(set) var wereCustomizationsRefused = false
+    /// Why the last read of the plugins failed, until one succeeds.
+    public internal(set) var customizationsFailure: SheetListFailure?
     public var customizationsHostName: String? = nil
     public var customizationsScopeKey: String? = nil
     public var customizationsPresentationScope: CustomizationsPresentationScope = .global

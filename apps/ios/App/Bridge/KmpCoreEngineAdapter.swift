@@ -5,12 +5,6 @@ import AntigravityData
 @preconcurrency import AntigravityShared
 #endif
 
-/// A failed read of branches as the shared store wrote it down: already worded, so it is passed on as it is.
-private struct RecordedBranchFailure: LocalizedError {
-    let message: String
-    var errorDescription: String? { message }
-}
-
 /// Main-app bridge connecting `AntigravitySessionStore` to the Kotlin Multiplatform
 /// `AntigravityShared.xcframework` (`Ktor Darwin` + `SKIE` + `AntigravityCoreCoordinator`).
 ///
@@ -1737,7 +1731,8 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
             },
             isHostUnsupported: result.isHostUnsupported,
             unsupportedMessage: result.unsupportedMessage,
-            errorMessage: result.errorMessage
+            errorMessage: result.errorMessage,
+            failure: result.failure.map(KmpModelConverters.toSwiftListFailure)
         )
     }
 
@@ -1862,11 +1857,8 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
     private func throwRecordedBranchFailure(repoUri: String, instanceUuid: String?) throws {
         let state = coordinator.workspaceStore.state.value
         let key = AntigravityShared.RepoBranchesSnapshot.companion.cacheKey(repoUri: repoUri, instanceUuid: instanceUuid)
-        guard let message = state.repoBranchErrorByKey[key] else { return }
-        if state.repoBranchRefusedKeys.contains(key) {
-            throw AntigravityData.AntigravityRPCError.unauthorized(message)
-        }
-        throw RecordedBranchFailure(message: message)
+        guard let failure = state.repoBranchFailureByKey[key] else { return }
+        throw RecordedListFailure(KmpModelConverters.toSwiftListFailure(failure))
     }
 
     public func createWorktree(
@@ -1993,14 +1985,17 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
     public func refreshSwarmBoard(
         cascadeId: String,
         forceRefresh: Bool
-    ) async -> AntigravityData.SwarmBoardPayload? {
-        guard let kmp = try? await coordinator.refreshSwarmBoard(
-            cascadeId: cascadeId,
-            forceRefresh: forceRefresh
-        ) else {
-            return nil
+    ) async throws -> AntigravityData.SwarmBoardPayload? {
+        do {
+            let board = try await coordinator.refreshSwarmBoard(cascadeId: cascadeId, forceRefresh: forceRefresh)
+            let state = coordinator.orchestrationStore.state.value
+            if state.swarmBoardCascadeId == cascadeId, let failure = state.swarmBoardFailure {
+                throw RecordedListFailure(KmpModelConverters.toSwiftListFailure(failure))
+            }
+            return board.map { KmpModelConverters.convertSwarmBoard($0) }
+        } catch {
+            throw KmpModelConverters.mapKmpError(error)
         }
-        return KmpModelConverters.convertSwarmBoard(kmp)
     }
 
     public func activateSwarmForConversation(cascadeId: String) async {
@@ -2043,7 +2038,7 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
     public var hasActiveBackendClient: Bool { false }
     public func resolveEmbedResource(uri: String, cascadeId: String?) async throws -> AntigravityData.ResolvedEmbedResource? { nil }
     public func fetchEmbedResourceChunk(uri: String, offset: Int64, cascadeId: String?) async -> AntigravityData.ResolvedEmbedResource? { nil }
-    public func refreshSwarmBoard(cascadeId: String, forceRefresh: Bool) async -> AntigravityData.SwarmBoardPayload? { nil }
+    public func refreshSwarmBoard(cascadeId: String, forceRefresh: Bool) async throws -> AntigravityData.SwarmBoardPayload? { nil }
     public func activateSwarmForConversation(cascadeId: String) async {}
     public var lastHandshakeDiagnostic: String { "" }
     public func cancelPendingConnectionAttempt() {}

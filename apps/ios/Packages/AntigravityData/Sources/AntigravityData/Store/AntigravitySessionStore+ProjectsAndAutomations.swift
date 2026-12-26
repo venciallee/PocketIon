@@ -2058,7 +2058,7 @@ extension AntigravitySessionStore {
                 onFailureBesideList?()
             }
             if didLastAutomationsReadFail {
-                wereAutomationsRefused = SheetListFailure.from(error, channel: activeHost.channel)?.kind == .signIn
+                automationsLoadFailure = SheetListFailure.toShow(error, channel: activeHost.channel)
             }
         }
     }
@@ -3473,7 +3473,7 @@ extension AntigravitySessionStore {
 
     private func clearRepoBranchFailure(forKey key: String) {
         if repoBranchErrorByKey[key] != nil { repoBranchErrorByKey.removeValue(forKey: key) }
-        if repoBranchRefusedKeys.contains(key) { repoBranchRefusedKeys.remove(key) }
+        if repoBranchFailureByKey[key] != nil { repoBranchFailureByKey.removeValue(forKey: key) }
     }
 
     public func invalidateRepoBranches(forRepoUri repoUri: String, instanceUuid: String? = nil) {
@@ -3494,7 +3494,7 @@ extension AntigravitySessionStore {
         if !loadingRepoBranchKeys.isEmpty { loadingRepoBranchKeys.removeAll() }
         if !refreshingRepoBranchKeys.isEmpty { refreshingRepoBranchKeys.removeAll() }
         if !repoBranchErrorByKey.isEmpty { repoBranchErrorByKey.removeAll() }
-        if !repoBranchRefusedKeys.isEmpty { repoBranchRefusedKeys.removeAll() }
+        if !repoBranchFailureByKey.isEmpty { repoBranchFailureByKey.removeAll() }
         if !homeBranchSelectionByProjectId.isEmpty { homeBranchSelectionByProjectId.removeAll() }
         pendingWorktreeBaseBranchByCascadeId.removeAll()
     }
@@ -3549,7 +3549,6 @@ extension AntigravitySessionStore {
                 loadingRepoBranchKeys.insert(key)
             }
         }
-        clearRepoBranchFailure(forKey: key)
 
         let engineRef = kmpEngine
         let clientRef = rpcClient
@@ -3644,11 +3643,9 @@ extension AntigravitySessionStore {
                 if self.repoBranchErrorByKey[key] != effectiveMsg {
                     self.repoBranchErrorByKey[key] = effectiveMsg
                 }
-                let isRefused = DiffLoadFailure.from(error, unsupportedMessage: "").kind == .auth
-                if isRefused, !self.repoBranchRefusedKeys.contains(key) {
-                    self.repoBranchRefusedKeys.insert(key)
-                } else if !isRefused, self.repoBranchRefusedKeys.contains(key) {
-                    self.repoBranchRefusedKeys.remove(key)
+                let failure = SheetListFailure.toShow(error, channel: self.connectionChannel(of: instanceUuidOverride))
+                if self.repoBranchFailureByKey[key] != failure {
+                    self.repoBranchFailureByKey[key] = failure
                 }
                 return cached
             }

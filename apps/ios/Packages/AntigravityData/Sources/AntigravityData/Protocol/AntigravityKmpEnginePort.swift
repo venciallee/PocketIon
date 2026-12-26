@@ -763,10 +763,11 @@ public protocol AntigravityKmpEnginePort: Sendable {
     ) async -> ResolvedEmbedResource?
 
     /// Strictly lazy-loaded `/swarm` board refresh backed by KMP's bounded LRU + monotonic-TTL cache.
+    /// `nil`: the computer said that there is none. It throws when nobody could say.
     func refreshSwarmBoard(
         cascadeId: String,
         forceRefresh: Bool
-    ) async -> SwarmBoardPayload?
+    ) async throws -> SwarmBoardPayload?
 
     /// Zero-network L1 projection when activating a conversation's cached Swarm board.
     func activateSwarmForConversation(cascadeId: String) async
@@ -1712,7 +1713,7 @@ public extension AntigravityKmpEnginePort {
         nil
     }
 
-    func refreshSwarmBoard(cascadeId: String, forceRefresh: Bool) async -> SwarmBoardPayload? {
+    func refreshSwarmBoard(cascadeId: String, forceRefresh: Bool) async throws -> SwarmBoardPayload? {
         nil
     }
 
