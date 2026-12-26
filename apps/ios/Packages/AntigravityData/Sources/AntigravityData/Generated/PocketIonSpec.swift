@@ -29,6 +29,8 @@ public enum PocketIonSpec {
         public static let one: CGFloat = 52
         /// Row, two lines
         public static let two: CGFloat = 60
+        /// Height of the tinted badge in that room
+        public static let badge: CGFloat = 28
         /// A conversation in the sidebar
         public static let conversation: CGFloat = 44
         /// The dot in front of a row’s second line
@@ -234,6 +236,8 @@ public enum PocketIonSpec {
         public static let greyTitle: CGFloat = 92
         /// A list opens as high as its rows up to here, else half. Android: half, from Material
         public static let fittedMax: CGFloat = 440
+        /// Tabs over its list: one track, on Android filter chips
+        public static let tabs: CGFloat = 36
     }
 
     /// The only distances there are.
@@ -696,13 +700,29 @@ public enum PocketIonWords {
     public static func connecting(_ language: AppLanguage) -> String { language.t("Connecting", "正在连接") }
     /// It was there a moment ago, the app tries again. Not: Connecting again
     public static func reconnecting(_ language: AppLanguage) -> String { language.t("Reconnecting", "正在重连") }
+    /// A list of conversations that has none. Not: No recent chats
+    public static func noConversations(_ language: AppLanguage) -> String { language.t("No conversations yet", "还没有对话") }
+    /// A conversation that belongs to none. Not: No Project, Outside of project
+    public static func noProject(_ language: AppLanguage) -> String { language.t("No project", "无项目") }
+    /// Makes one, pinned under the list. Not: New Project…
+    public static func newProject(_ language: AppLanguage) -> String { language.t("New project", "新建项目") }
+    /// The next conversation gets its own checkout. Not: Create worktree
+    public static func newWorktree(_ language: AppLanguage) -> String { language.t("New worktree", "新建 Worktree") }
+    /// What runs on your computers, over their projects. Not: Desktop
+    public static func local(_ language: AppLanguage) -> String { language.t("Local", "本地") }
+    /// Empties the search field: the button under “No matches for …”, and read aloud for the one in the field. Not: Reset, Clear
+    public static func clearSearch(_ language: AppLanguage) -> String { language.t("Clear search", "清除搜索") }
+    /// The button under a computer that can’t be reached. Not: Connect again, Retry
+    public static func reconnect(_ language: AppLanguage) -> String { language.t("Reconnect", "重新连接") }
+    /// An artifact that waits for you to read it, in amber. Not: Draft ready, Review needed
+    public static func needsReview(_ language: AppLanguage) -> String { language.t("Needs review", "待审查") }
     /// The phone itself has no network. In place of the name. Not: No internet, Offline
     public static func noNetwork(_ language: AppLanguage) -> String { language.t("No Network", "无网络") }
     /// The computer is there, but the sign-in for it has ended. Not: Session expired, Unauthorized
     public static func signInNeeded(_ language: AppLanguage) -> String { language.t("Sign in needed", "需要重新登录") }
     /// What a tap on “9 more” does, read aloud. Not: Expand, Load more
     public static func showAll(_ language: AppLanguage) -> String { language.t("Show them all", "全部显示") }
-    /// The name of the computer in the cloud. Not: Antigravity, Remote, VM
+    /// The name of the computer in the cloud, and what runs without one of yours. Not: Antigravity Cloud, Remote, VM
     public static func cloud(_ language: AppLanguage) -> String { language.t("Cloud", "云端") }
     /// Alone, in a list or as a title: a computer whose name isn’t known. Not: Desktop, This Mac/PC, Host
     public static func thisComputer(_ language: AppLanguage) -> String { language.t("This computer", "这台电脑") }
@@ -720,8 +740,6 @@ public enum PocketIonWords {
     public static func notAvailable(_ language: AppLanguage) -> String { language.t("Not available", "不可用") }
     /// Puts a message back into the box. Not: Modify, Re-edit
     public static func edit(_ language: AppLanguage) -> String { language.t("Edit", "编辑") }
-    /// Only read aloud, for the button that empties a search field. Not: Reset
-    public static func clearSearch(_ language: AppLanguage) -> String { language.t("Clear search", "清除搜索内容") }
     /// On top of a conversation, the button that gets more. Not: Load earlier messages
     public static func earlierMessages(_ language: AppLanguage) -> String { language.t("Earlier messages", "更早消息") }
     /// On top of a conversation, while they come, for more than 2 s. Not: Loading earlier messages
@@ -773,6 +791,9 @@ public enum PocketIonWords {
     public static func needYou(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) needs you" : "\(count) need you", "\(count) 项等你处理") }
     public static func unread(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) unread", "\(count) 项未读") }
     public static func running(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) running", "\(count) 项运行中") }
+    public static func searchBranches(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "Search \(count) branch" : "Search \(count) branches", "搜索 \(count) 个分支") }
+    public static func searchProjects(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "Search \(count) project" : "Search \(count) projects", "搜索 \(count) 个项目") }
+    public static func allBranches(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) branch" : "All \(count) branches", "共 \(count) 个分支") }
     public static func more(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) more", "还有 \(count) 条") }
     public static func morePinned(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) more pinned conversation" : "\(count) more pinned conversations", "还有 \(count) 条已置顶对话") }
     public static func conversationsNeedYou(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) needs you" : "\(count) need you", "\(count) 条等你处理") }
@@ -795,6 +816,12 @@ public enum PocketIonWords {
     public static func signInAgain(_ what: String, _ language: AppLanguage) -> String { language.t("Sign in again on \(what), then retry.", "请在 \(what) 上重新登录，然后重试。") }
     /// Only read aloud, while grey bars show. what: artifacts · 产物. Not: Loading…
     public static func loading(_ what: String, _ language: AppLanguage) -> String { language.t("Loading \(what)", "正在加载\(what)") }
+    /// After why the branches didn’t load. what: the default branch. Not: Use {what} for now
+    public static func startOn(_ what: String, _ language: AppLanguage) -> String { language.t("You can start on \(what).", "可以先从 \(what) 开始。") }
+    /// After Offline, when we know it. what: a time in a line with other words, 2h ago · 2 小时前. Not: Last online, Last active
+    public static func lastSeen(_ what: String, _ language: AppLanguage) -> String { language.t("Last seen \(what)", "\(what)在线") }
+    /// The toast after a tap that copies. what: Path · 路径. Not: Copied to clipboard
+    public static func copied(_ what: String, _ language: AppLanguage) -> String { language.t("\(what) copied", "已复制\(what)") }
     /// Under grey bars or a ring, after 2 s. what: the computer’s name. Not: Loading, Please wait
     public static func connectingTo(_ what: String, _ language: AppLanguage) -> String { language.t("Connecting to \(what)", "正在连接 \(what)") }
     /// The computer doesn’t know a skill any more, under the message that asked for it. what: its name. Not: Unknown skill, Skill not found

@@ -241,8 +241,7 @@ struct AutomationNameRow: View {
                 .accessibilityLabel(lang.t("Name", "名称"))
                 .accessibilityIdentifier(accessibilityIdentifier)
         }
-        .padding(.horizontal, PocketIonSpacing.s16)
-        .frame(minHeight: PocketIonSpacing.streamCardMinHeight)
+        .pocketIonSheetRow(lines: 1)
     }
 }
 

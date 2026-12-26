@@ -126,8 +126,14 @@ final class AntigravityPerformanceUITests: XCTestCase {
             let searchButton = app.buttons["btn-global-search"]
             if searchButton.waitForExistence(timeout: 3.0) {
                 searchButton.tap()
-                RunLoop.current.run(until: Date().addingTimeInterval(0.35))
-                app.swipeDown()
+                let sheet = app.descendants(matching: .any)["global-search-sheet"].firstMatch
+                if sheet.waitForExistence(timeout: 3.0) {
+                    RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+                    // Half open, it has no Close. Pulled down at its top it goes.
+                    let top = app.coordinate(withNormalizedOffset: .zero)
+                        .withOffset(CGVector(dx: app.frame.midX, dy: sheet.frame.minY + 20))
+                    top.press(forDuration: 0.02, thenDragTo: top.withOffset(CGVector(dx: 0, dy: app.frame.height * 0.45)))
+                }
             }
         }
     }

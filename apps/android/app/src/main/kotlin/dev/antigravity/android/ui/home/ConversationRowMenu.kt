@@ -20,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -70,6 +71,8 @@ internal class ConversationRowMenuState {
     fun askDelete(summary: CascadeSummary) {
         deleting = summary
     }
+
+    fun asksAbout(cascadeId: String): Boolean = renaming?.cascadeId == cascadeId || deleting?.cascadeId == cascadeId
 
     fun closeQuestion() {
         renaming = null
@@ -122,14 +125,18 @@ internal fun ConversationRowMenu(
 private val HomeRowMenuOffset = DpOffset(x = 40.dp, y = (-16).dp)
 private const val OPEN_ROW_TINT_ALPHA = 0.16f
 
-/** The card of a conversation on Home and in the sheets that list more. While its menu is open it stands out. */
+/**
+ * The card of a conversation on Home and in the sheets that list more. While its menu is open it stands out.
+ *
+ * @param segmentPosition `null` in a sheet: there the box around the rows is the sheet's.
+ */
 @Composable
 internal fun HomeConversationCard(
     coordinator: AntigravityCoreCoordinator,
     menu: ConversationRowMenuState,
     rowKey: String,
     summary: CascadeSummary,
-    segmentPosition: PocketIonSegmentedPosition,
+    segmentPosition: PocketIonSegmentedPosition?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     content: @Composable RowScope.() -> Unit,
@@ -138,15 +145,19 @@ internal fun HomeConversationCard(
     val colors = style.colors
     val spacing = style.spacing
     val isMenuOpen = menu.isOpen(rowKey)
-    val shape = pocketIonSegmentedShape(if (isMenuOpen) PocketIonSegmentedPosition.SINGLE else segmentPosition)
+    val shape = when {
+        isMenuOpen -> pocketIonSegmentedShape(PocketIonSegmentedPosition.SINGLE)
+        segmentPosition != null -> pocketIonSegmentedShape(segmentPosition)
+        else -> RectangleShape
+    }
     val tint = if (isMenuOpen) colors.slotIonBlue.copy(alpha = OPEN_ROW_TINT_ALPHA) else Color.Transparent
     Box {
         Row(
             modifier = modifier
                 .fillMaxWidth()
-                .defaultMinSize(minHeight = HomeRowMinHeight)
+                .defaultMinSize(minHeight = if (segmentPosition != null) HomeRowMinHeight else spacing.androidRowTwoLineHeight)
                 .clip(shape)
-                .background(colors.surfaceElevated)
+                .background(if (segmentPosition != null) colors.surfaceElevated else Color.Transparent)
                 .background(tint)
                 .combinedClickable(
                     role = Role.Button,

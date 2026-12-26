@@ -211,7 +211,6 @@ public struct AutomationDetailView: View {
                             navigateBack()
                         }
                     )
-                    .pocketIonModalSheetPresentation(preset: .largeOnly)
                 }
                 .pocketIonAlert(
                     .deleteAutomation(name: item.title, language: lang),
@@ -630,8 +629,7 @@ public struct AutomationDetailView: View {
     }
 }
 
-/// State `UE06C_AUTOMATION_EDIT`: Edit automation floating Liquid Glass sheet (UE v2 Board `120` / `v2-ios-automation-edit.png`).
-/// Consumes `PocketIonTitledSheet`, `PocketIonSheetNestedCard`, and Stage 1 tokens (zero hardcoded hexes/radii/springs).
+/// Edit automation (`v2-ios-automation-edit`).
 public struct AutomationEditSheetView: View {
     @Bindable public var store: AntigravitySessionStore
     public var automationId: String?
@@ -719,6 +717,11 @@ public struct AutomationEditSheetView: View {
         !isSaving && !isEventAutomation && !promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
+    /// Something typed would be lost.
+    private var isDirty: Bool {
+        nameText != (original?.title ?? "") || promptText != (original?.prompt ?? "")
+    }
+
     private static func isNoProject(_ slug: String) -> Bool {
         slug.isEmpty || AutomationListPresentation.namesNoProject(slug)
     }
@@ -751,100 +754,77 @@ public struct AutomationEditSheetView: View {
     }
 
     public var body: some View {
-        PocketIonTitledSheet(
-            title: PocketIonWords.editAutomation(lang),
-            isPresentedAsNativeSheet: true,
-            contentHorizontalPadding: PocketIonSpacing.s16,
-            contentSpacing: PocketIonSpacing.sectionGap,
-            isPage: true,
-            leading: {
-                PocketIonSheetNestedPillButton(
-                    PocketIonWords.cancel(lang),
-                    horizontalPadding: PocketIonSpacing.s16,
-                    height: 40,
-                    accessibilityIdentifier: "btn-cancel-automation-edit"
-                ) {
-                    closeSheet()
-                }
+        PocketIonModalSheet(
+            .form,
+            header: .title(PocketIonWords.editAutomation(lang), wayOut: .cancel),
+            action: .init(isSaving ? lang.t("Saving…", "保存中…") : lang.t("Save", "保存"), isEnabled: canSave) {
+                Task { await saveChanges() }
             },
-            trailing: {
-                PocketIonSheetNestedPillButton(
-                    isSaving ? lang.t("Saving…", "保存中…") : lang.t("Save", "保存"),
-                    foregroundColor: canSave ? AntigravityTheme.monochromeCTAForeground : AntigravityTheme.inkMuted,
-                    isProminent: canSave,
-                    horizontalPadding: PocketIonSpacing.s16,
-                    height: 40,
-                    accessibilityIdentifier: "btn-save-automation-edit"
-                ) {
-                    Task { await saveChanges() }
-                }
-                .disabled(!canSave)
-            },
-            content: {
-                if let saveError {
-                    AutomationSaveErrorBanner(
-                        message: saveError,
+            isDirty: isDirty,
+            identifiers: .init(cancel: "btn-cancel-automation-edit", action: "btn-save-automation-edit"),
+            onClose: {
+                store.presentedSheet = nil
+                onDismiss?()
+            }
+        ) {
+            if let saveError {
+                AutomationSaveErrorBanner(
+                    message: saveError,
+                    lang: lang,
+                    onSignIn: store.automationsNeedSignIn ? { isShowingSignIn = true } : nil
+                )
+            }
+
+            AutomationInstructionsSection(
+                lang: lang,
+                text: $promptText,
+                isFocused: $isInstructionsFocused,
+                accessibilityIdentifier: "field-automation-prompt"
+            )
+            .disabled(isEventAutomation)
+
+            if isEventAutomation {
+                eventSection
+            } else {
+                AutomationScheduleSection(
+                    lang: lang,
+                    schedule: $schedule,
+                    customLabel: original?.repeatsLabel ?? "",
+                    repeatIdentifier: "picker-automation-repeat",
+                    timeIdentifier: "picker-automation-time"
+                )
+            }
+
+            VStack(alignment: .leading, spacing: PocketIonPopupSpec.underTitle) {
+                PocketIonSheetSection(lang.t("Options", "选项")) {
+                    // The cloud picks the model itself, and an automation started by events has none to show.
+                    if !isCloudAutomation && !isEventAutomation { modelMenu }
+                    projectMenu
+                    AutomationNameRow(
                         lang: lang,
-                        onSignIn: store.automationsNeedSignIn ? { isShowingSignIn = true } : nil
+                        text: $nameText,
+                        accessibilityIdentifier: "field-automation-name"
                     )
                 }
-
-                AutomationInstructionsSection(
-                    lang: lang,
-                    text: $promptText,
-                    isFocused: $isInstructionsFocused,
-                    accessibilityIdentifier: "field-automation-prompt"
-                )
                 .disabled(isEventAutomation)
 
-                if isEventAutomation {
-                    eventSection
-                } else {
-                    AutomationScheduleSection(
-                        lang: lang,
-                        schedule: $schedule,
-                        customLabel: original?.repeatsLabel ?? "",
-                        repeatIdentifier: "picker-automation-repeat",
-                        timeIdentifier: "picker-automation-time"
-                    )
-                }
+                PocketIonPageNote(
+                    isEventAutomation
+                        ? AutomationFormText.eventNote(lang: lang)
+                        : AutomationFormText.runNote(host: store.automationHostName(of: runsIn), lang: lang)
+                )
+            }
 
-                PocketIonPageSection(lang.t("Options", "选项")) {
-                    PocketIonGroupedCard {
-                        // The cloud picks the model itself, and an automation started by events has none to show.
-                        if !isCloudAutomation && !isEventAutomation {
-                            modelMenu
-                            PocketIonInsetDivider()
-                        }
-                        projectMenu
-                        PocketIonInsetDivider()
-                        AutomationNameRow(
-                            lang: lang,
-                            text: $nameText,
-                            accessibilityIdentifier: "field-automation-name"
-                        )
-                    }
-                    .disabled(isEventAutomation)
-
-                    PocketIonPageNote(
-                        isEventAutomation
-                            ? AutomationFormText.eventNote(lang: lang)
-                            : AutomationFormText.runNote(host: store.automationHostName(of: runsIn), lang: lang)
-                    )
-                }
-
-                PocketIonCapsuleButton(
-                    lang.t("Delete automation", "删除自动化"),
-                    role: .destructive,
-                    size: .regular,
-                    isFullWidth: true,
-                    accessibilityIdentifier: "btn-delete-automation"
-                ) {
-                    isShowingDeleteConfirm = true
-                }
-            },
-            footer: { EmptyView() }
-        )
+            PocketIonCapsuleButton(
+                lang.t("Delete automation", "删除自动化"),
+                role: .destructive,
+                size: .regular,
+                isFullWidth: true,
+                accessibilityIdentifier: "btn-delete-automation"
+            ) {
+                isShowingDeleteConfirm = true
+            }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("automation-edit-sheet")
         .pocketIonAlert(

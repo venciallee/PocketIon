@@ -195,7 +195,6 @@ extension AntigravityInteractiveUITests {
         let views: [(popup: String, close: String, share: String)] = [
             ("table", "markdown-table-close", "markdown-table-share"),
             ("long-text", "btn-long-text-close", "btn-long-text-share"),
-            ("command-output", "btn-command-output-close", "btn-command-output-share"),
             ("picture", "image-preview-close", "image-preview-share"),
         ]
         for view in views {

@@ -22,6 +22,7 @@ import dev.antigravity.shared.model.RemoteFolderPathUtils
 import dev.antigravity.shared.model.RemotePathStat
 import dev.antigravity.shared.model.RepoBranchInfo
 import dev.antigravity.shared.model.RepoBranchesSnapshot
+import dev.antigravity.shared.model.SheetListFailure
 import dev.antigravity.shared.model.UnavailableAutomationHost
 import dev.antigravity.shared.platform.InMemoryPreferencesStore
 import dev.antigravity.shared.platform.KeyValuePreferencesStore
@@ -99,7 +100,8 @@ public data class WorkspaceAndAutomationState(
     public val repoBranchesByKey: Map<String, RepoBranchesSnapshot> = emptyMap(),
     public val loadingRepoBranchKeys: Set<String> = emptySet(),
     public val refreshingRepoBranchKeys: Set<String> = emptySet(),
-    public val repoBranchErrorByKey: Map<String, String> = emptyMap(),
+    /** Why the last load of a repository's branches brought nothing. Stays until the next load has ended. */
+    public val repoBranchFailureByKey: Map<String, SheetListFailure> = emptyMap(),
     public val homeBranchSelectionByProjectId: Map<String, HomeBranchSelection> = emptyMap(),
 ) {
     /** Hosts that failed to answer, as opposed to [offlineAutomationHostNames]. */
@@ -1783,7 +1785,7 @@ public class WorkspaceAndAutomationStore(
         _state.update { prev ->
             if (prev.lastCapabilityError == null &&
                 prev.automationsLoadError == null &&
-                prev.repoBranchErrorByKey.isEmpty()
+                prev.repoBranchFailureByKey.isEmpty()
             ) {
                 prev
             } else {
@@ -1792,7 +1794,7 @@ public class WorkspaceAndAutomationStore(
                     // The host is back, but the list has still not been read.
                     hasLoadedAutomations = prev.hasLoadedAutomations && prev.automationsLoadError == null,
                     automationsLoadError = null,
-                    repoBranchErrorByKey = emptyMap(),
+                    repoBranchFailureByKey = emptyMap(),
                 )
             }
         }
@@ -1854,6 +1856,10 @@ public class WorkspaceAndAutomationStore(
         return null
     }
 
+    /** For the iPhone's bridge, which gets the branches as a return value and would miss why there are none. */
+    public fun repoBranchFailure(repoUri: String, instanceUuid: String? = null): SheetListFailure? =
+        _state.value.repoBranchFailureByKey[RepoBranchesSnapshot.cacheKey(repoUri.trim(), instanceUuid)]
+
     public fun seedRepoBranchesForFixture(
         snapshot: RepoBranchesSnapshot,
         instanceUuid: String? = null,
@@ -1862,7 +1868,7 @@ public class WorkspaceAndAutomationStore(
         _state.update { prev ->
             prev.copy(
                 repoBranchesByKey = prev.repoBranchesByKey + (key to snapshot),
-                repoBranchErrorByKey = prev.repoBranchErrorByKey - key,
+                repoBranchFailureByKey = prev.repoBranchFailureByKey - key,
             )
         }
     }
@@ -1882,7 +1888,7 @@ public class WorkspaceAndAutomationStore(
             if (prev.repoBranchesByKey.isEmpty() &&
                 prev.loadingRepoBranchKeys.isEmpty() &&
                 prev.refreshingRepoBranchKeys.isEmpty() &&
-                prev.repoBranchErrorByKey.isEmpty() &&
+                prev.repoBranchFailureByKey.isEmpty() &&
                 prev.homeBranchSelectionByProjectId.isEmpty()
             ) {
                 prev
@@ -1891,7 +1897,7 @@ public class WorkspaceAndAutomationStore(
                     repoBranchesByKey = emptyMap(),
                     loadingRepoBranchKeys = emptySet(),
                     refreshingRepoBranchKeys = emptySet(),
-                    repoBranchErrorByKey = emptyMap(),
+                    repoBranchFailureByKey = emptyMap(),
                     homeBranchSelectionByProjectId = emptyMap(),
                 )
             }
@@ -1914,6 +1920,7 @@ public class WorkspaceAndAutomationStore(
         isVerificationMode: Boolean = false,
         isScreenVisible: Boolean = true,
         isUnderPressure: Boolean = false,
+        failureWithoutClient: SheetListFailure? = null,
     ): RepoBranchesSnapshot? {
         val trimmedUri = repoUri.trim()
         if (trimmedUri.isEmpty() || AntigravityCloudDetector.isCloudWorkspaceUri(trimmedUri)) {
@@ -1925,7 +1932,11 @@ public class WorkspaceAndAutomationStore(
         if (!forceRefresh && cached != null && cached.fetchedAtEpochMs > 0L && (nowMs - cached.fetchedAtEpochMs) < freshTtlMs) {
             return cached
         }
-        if (isVerificationMode || client == null) {
+        if (isVerificationMode) {
+            return cached
+        }
+        if (client == null) {
+            if (cached == null) markRepoBranchesUnanswered(key, failureWithoutClient)
             return cached
         }
         val targetHostKey = instanceUuidOverride?.trim()?.takeIf { it.isNotEmpty() } ?: client.host.instanceId
@@ -1938,6 +1949,7 @@ public class WorkspaceAndAutomationStore(
                 isUnderPressure = pressureOrShedding,
             ))
         ) {
+            if (cached == null && isScreenVisible) markRepoBranchesUnanswered(key, failureWithoutClient)
             return cached
         }
 
@@ -1960,7 +1972,6 @@ public class WorkspaceAndAutomationStore(
             prev.copy(
                 loadingRepoBranchKeys = if (hasCached) prev.loadingRepoBranchKeys else prev.loadingRepoBranchKeys + key,
                 refreshingRepoBranchKeys = if (hasCached) prev.refreshingRepoBranchKeys + key else prev.refreshingRepoBranchKeys,
-                repoBranchErrorByKey = prev.repoBranchErrorByKey - key,
             )
         }
 
@@ -1995,7 +2006,7 @@ public class WorkspaceAndAutomationStore(
                         repoBranchesByKey = nextMap,
                         loadingRepoBranchKeys = prev.loadingRepoBranchKeys - key,
                         refreshingRepoBranchKeys = prev.refreshingRepoBranchKeys - key,
-                        repoBranchErrorByKey = prev.repoBranchErrorByKey - key,
+                        repoBranchFailureByKey = prev.repoBranchFailureByKey - key,
                     )
                 }
                 deferred.complete(normalizedSnapshot)
@@ -2011,7 +2022,7 @@ public class WorkspaceAndAutomationStore(
                         repoBranchesByKey = if (cached != null) prev.repoBranchesByKey + (key to fallbackSnapshot) else prev.repoBranchesByKey,
                         loadingRepoBranchKeys = prev.loadingRepoBranchKeys - key,
                         refreshingRepoBranchKeys = prev.refreshingRepoBranchKeys - key,
-                        repoBranchErrorByKey = prev.repoBranchErrorByKey - key,
+                        repoBranchFailureByKey = prev.repoBranchFailureByKey - key,
                     )
                 }
                 deferred.complete(cached)
@@ -2027,13 +2038,13 @@ public class WorkspaceAndAutomationStore(
             deferred.cancel(e)
             throw e
         } catch (e: Throwable) {
-            val message = ProtocolCompatibilityEngine.formatUserFacingRpcError(e)
-                .ifBlank { e.message ?: "Couldn't load branches" }
+            // A computer that can't list branches at all has just its default one, which isn't a failure.
+            val failure = SheetListFailure.from(e, client.host.channel)
             _state.update { prev ->
                 prev.copy(
                     loadingRepoBranchKeys = prev.loadingRepoBranchKeys - key,
                     refreshingRepoBranchKeys = prev.refreshingRepoBranchKeys - key,
-                    repoBranchErrorByKey = prev.repoBranchErrorByKey + (key to message),
+                    repoBranchFailureByKey = if (failure == null) prev.repoBranchFailureByKey - key else prev.repoBranchFailureByKey + (key to failure),
                 )
             }
             deferred.complete(cached)
@@ -2044,6 +2055,14 @@ public class WorkspaceAndAutomationStore(
                     inFlightBranchFetches.remove(key)
                 }
             }
+        }
+    }
+
+    /** Nothing stored and nobody to ask: the sheet has to say so instead of waiting. */
+    private fun markRepoBranchesUnanswered(key: String, why: SheetListFailure?) {
+        _state.update { prev ->
+            if (key in prev.repoBranchFailureByKey) prev
+            else prev.copy(repoBranchFailureByKey = prev.repoBranchFailureByKey + (key to (why ?: SheetListFailure(SheetListFailure.Kind.NO_ANSWER))))
         }
     }
 

@@ -367,7 +367,7 @@ class ComputerWordsUiTest {
     fun `the permissions of Cloud are readable in full with the largest text`() {
         showCloudPermissions(AppLanguage.ENGLISH)
         assertShown("Cloud permissions")
-        assertNotCut("Every command requires approval")
+        assertNotCut("Every command requires approval.")
         assertNotCut(
             "Default for new Cloud conversations. Syncs with Settings › Permissions. " +
                 "Auto runs only on your own computer. Cloud offers Request Review or Turbo.",
@@ -378,7 +378,7 @@ class ComputerWordsUiTest {
     fun `the permissions of Cloud have the names of the list in Chinese too`() {
         showCloudPermissions(AppLanguage.ZH_HANS)
         assertShown("云端权限")
-        assertNotCut("每条命令都需要你的审批")
+        assertNotCut("每条命令都需要你的确认。")
         assertNotCut("新云端对话的默认权限，与“设置 › 权限”同步。“自动”仅在你自己的电脑上运行。云端提供“请求审核”或“极速”。")
     }
 

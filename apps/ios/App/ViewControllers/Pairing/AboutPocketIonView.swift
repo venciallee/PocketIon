@@ -153,7 +153,6 @@ public struct AboutPocketIonView: View {
             switch sheet {
             case .updateAvailable(let result):
                 updateAvailableSheet(for: result)
-                    .pocketIonModalSheetPresentation(preset: .mediumLarge)
             }
         }
         .accessibilityElement(children: .contain)
@@ -445,69 +444,50 @@ public struct AboutPocketIonView: View {
             return lang.t("Open release on GitHub", "前往 GitHub 查看新版")
         }()
 
-        return PocketIonTitledSheet(
-            title: lang.t("Update available", "发现新版本"),
-            onClose: { activeModalSheet = nil }
+        return PocketIonModalSheet(
+            .short,
+            header: .title(lang.t("Update available", "发现新版本"))
         ) {
-            HStack(spacing: PocketIonSpacing.s14) {
-                AntigravityBrandAppIconView(size: 52, cornerRadius: 13)
-                VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
-                    Text(lang.t("PocketIon v\(result.latestVersion ?? "")", "PocketIon v\(result.latestVersion ?? "")"))
-                        .pocketIonFont(.headline, maxPointSize: 20)
-                        .foregroundStyle(AntigravityTheme.inkReading)
-
-                    let dateSuffix = result.releaseDate.map { " · \($0)" } ?? ""
-                    Text(lang.t("Current v\(result.currentVersion)\(dateSuffix)", "当前版本 v\(result.currentVersion)\(dateSuffix)"))
-                        .pocketIonFont(.footnote, maxPointSize: 15)
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
+            PocketIonSheetSection {
+                HStack(spacing: PocketIonSpacing.s14) {
+                    AntigravityBrandAppIconView(size: 52, cornerRadius: 13)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
+                        Text("PocketIon v\(result.latestVersion ?? "")")
+                            .pocketIonFont(.calloutSemibold)
+                            .foregroundStyle(AntigravityTheme.inkReading)
+                        let released = result.releaseDate.map { " · \($0)" } ?? ""
+                        Text(lang.t("Current v\(result.currentVersion)\(released)", "当前版本 v\(result.currentVersion)\(released)"))
+                            .pocketIonFont(.footnote)
+                            .foregroundStyle(AntigravityTheme.inkSecondary)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
                 }
+                .pocketIonSheetRow(hasIcon: false)
+                .accessibilityElement(children: .combine)
             }
-
             if !result.releaseHighlights.isEmpty {
-                PocketIonSectionEyebrow(lang.t("Release highlights", "本次更新内容"))
-                PocketIonSheetNestedCard {
-                    VStack(alignment: .leading, spacing: PocketIonSpacing.s6) {
-                        ForEach(result.releaseHighlights, id: \.self) { item in
-                            HStack(alignment: .top, spacing: PocketIonSpacing.s8) {
-                                Text("•")
-                                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                                Text(item)
-                                    .pocketIonFont(.footnote, maxPointSize: 16)
-                                    .foregroundStyle(AntigravityTheme.inkReading)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
+                PocketIonSheetSection(lang.t("Release highlights", "本次更新内容")) {
+                    ForEach(Array(result.releaseHighlights.enumerated()), id: \.offset) { _, item in
+                        Text(item)
+                            .pocketIonFont(.subhead)
+                            .foregroundStyle(AntigravityTheme.inkReading)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .pocketIonSheetRow(lines: 1, hasIcon: false)
                     }
-                    .padding(PocketIonSpacing.s14)
-                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
-
-            VStack(spacing: PocketIonSpacing.s10) {
-                PocketIonCapsuleButton(
-                    ctaTitle,
-                    role: .prominent,
-                    size: .large,
-                    isFullWidth: true,
-                    accessibilityIdentifier: "btn-about-open-update"
-                ) {
-                    activeModalSheet = nil
-                    if let url = URL(string: targetURLString) {
-                        openURL(url)
-                    }
-                }
-
-                PocketIonCapsuleButton(
-                    lang.t("Later", "暂不更新"),
-                    role: .secondary,
-                    size: .regular,
-                    isFullWidth: true,
-                    accessibilityIdentifier: "btn-about-dismiss-update"
-                ) {
-                    activeModalSheet = nil
+        } pinned: {
+            PocketIonSheetPinnedButton(ctaTitle, isFilled: true, accessibilityIdentifier: "btn-about-open-update") {
+                activeModalSheet = nil
+                if let url = URL(string: targetURLString) {
+                    openURL(url)
                 }
             }
         }
+        .accessibilityIdentifier("sheet-app-update")
     }
 }
 
@@ -754,7 +734,6 @@ public struct OpenSourceLicensesView: View {
         }
         .sheet(item: $selectedNotice) { notice in
             licenseDetailSheet(for: notice)
-                .pocketIonModalSheetPresentation(preset: .mediumLarge)
         }
         .toolbar(.hidden, for: .navigationBar)
         .navigationBarBackButtonHidden(true)
@@ -770,56 +749,30 @@ public struct OpenSourceLicensesView: View {
             return notice.licenseKind.spdxId
         }()
 
-        return PocketIonTitledSheet(
-            title: notice.name,
-            subtitle: metadataLine,
-            onClose: { selectedNotice = nil }
-        ) {
-            PocketIonSheetNestedCard {
+        return PocketIonModalSheet(.list, header: .title(notice.name, subtitle: metadataLine)) {
+            PocketIonSheetSection {
                 VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
-                    Text(notice.localizedSummary(for: lang))
-                        .pocketIonFont(.footnote, maxPointSize: 16)
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    Text(notice.copyrightHolder)
-                        .pocketIonFont(.caption1, maxPointSize: 14)
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    licenseText(notice.localizedSummary(for: lang), color: AntigravityTheme.inkReading)
+                    licenseText(notice.copyrightHolder, color: AntigravityTheme.inkSecondary)
                 }
-                .padding(PocketIonSpacing.s14)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .pocketIonSheetRow(hasIcon: false)
             }
 
             if let bundled = notice.localizedBundledNotices(for: lang), !bundled.isEmpty {
-                PocketIonSectionEyebrow(lang.t("Bundled sub-packages", "内置子依赖声明"))
-                PocketIonSheetNestedCard {
-                    Text(bundled)
-                        .pocketIonFont(.footnote, maxPointSize: 15)
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(PocketIonSpacing.s14)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                PocketIonSheetSection(lang.t("Bundled sub-packages", "内置子依赖声明")) {
+                    licenseText(bundled, color: AntigravityTheme.inkSecondary)
+                        .pocketIonSheetRow(hasIcon: false)
                 }
             }
 
-            PocketIonSectionEyebrow(lang.t("License text", "许可证全文"))
-            PocketIonSheetNestedCard {
-                Text(notice.fullLicenseText())
-                    .pocketIonFont(.monoSmall, maxPointSize: 13)
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
+            PocketIonSheetSection(lang.t("License text", "许可证全文")) {
+                licenseText(notice.fullLicenseText(), style: .monoRegular, color: AntigravityTheme.inkSecondary)
                     .textSelection(.enabled)
-                    .padding(PocketIonSpacing.s14)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .pocketIonSheetRow(hasIcon: false)
             }
-
-            PocketIonCapsuleButton(
+        } pinned: {
+            PocketIonSheetPinnedButton(
                 lang.t("Open project website", "访问项目主页"),
-                systemImage: "arrow.up.right",
-                role: .secondary,
-                size: .regular,
-                isFullWidth: true,
                 accessibilityIdentifier: "btn-license-homepage"
             ) {
                 if let url = URL(string: notice.homepageURLString) {
@@ -827,5 +780,18 @@ public struct OpenSourceLicensesView: View {
                 }
             }
         }
+        .accessibilityIdentifier("sheet-license")
+    }
+
+    private func licenseText(
+        _ text: String,
+        style: PocketIonTypography.Style = .footnote,
+        color: Color
+    ) -> some View {
+        Text(text)
+            .pocketIonFont(style)
+            .foregroundStyle(color)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

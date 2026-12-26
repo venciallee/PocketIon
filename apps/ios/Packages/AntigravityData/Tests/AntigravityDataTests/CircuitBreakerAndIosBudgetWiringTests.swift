@@ -24,6 +24,7 @@ final class CircuitBreakerAndIosBudgetWiringTests: XCTestCase {
         var userDisplayNames: [String?] = []
         var onFetchUserDisplayName: (@MainActor () -> Void)? = nil
         var repoBranchesErrorToThrow: Error? = nil
+        var repoBranchFailureToReport: SheetListFailure? = nil
 
         func connectDirectLan(endpointURLString: String, csrfToken: String, certSHA256: String?, hostName: String, isRestoringSavedSession: Bool) async throws -> BackendHandshakeResult {
             throw AntigravityRPCError.invalidEndpoint
@@ -94,6 +95,10 @@ final class CircuitBreakerAndIosBudgetWiringTests: XCTestCase {
             }
             if let err { throw err }
             return nil // EMPTY_DATA
+        }
+
+        func repoBranchFailure(repoUri: String, instanceUuid: String?) -> SheetListFailure? {
+            lock.withLock { repoBranchFailureToReport }
         }
 
         func fetchModelCatalog(forceRefresh: Bool, preferCloud: Bool) async -> AntigravityRPCClient.LiveModelCatalogResult? {
@@ -356,6 +361,17 @@ final class CircuitBreakerAndIosBudgetWiringTests: XCTestCase {
         )
         XCTAssertEqual(mockEngine.repoBranchesCalls, 1)
         XCTAssertEqual(CountingURLProtocol.currentCount(), 0, "EMPTY_DATA from KMP must NOT trigger duplicate Swift GetRepoInfos RPC")
+        let branchKey = RepoBranchesSnapshot.cacheKey(repoUri: "file:///Users/dev/workspace/demo-repo", instanceUuid: "demo-mac-a")
+        XCTAssertNil(store.repoBranchFailureByKey[branchKey], "A folder without a repository isn't a failure")
+
+        // The engine swallows a refused session and answers nothing: the sheet still has to hear about it.
+        mockEngine.repoBranchFailureToReport = SheetListFailure(kind: .signIn)
+        _ = await store.refreshRepoBranches(
+            repoUri: "file:///Users/dev/workspace/demo-repo",
+            instanceUuidOverride: "demo-mac-a",
+            forceRefresh: true
+        )
+        XCTAssertEqual(store.repoBranchFailureByKey[branchKey]?.kind, .signIn)
 
         // 2. KMP throws TEMPORARY_FAILURE (504 timeout) -> ZERO duplicate Swift RPCs & host stays online!
         mockEngine.repoBranchesErrorToThrow = AntigravityRPCError.httpError(statusCode: 504, body: "Gateway Timeout")
@@ -364,7 +380,8 @@ final class CircuitBreakerAndIosBudgetWiringTests: XCTestCase {
             instanceUuidOverride: "demo-mac-a",
             forceRefresh: true
         )
-        XCTAssertEqual(mockEngine.repoBranchesCalls, 2)
+        XCTAssertEqual(mockEngine.repoBranchesCalls, 3)
+        XCTAssertEqual(store.repoBranchFailureByKey[branchKey]?.kind, .noAnswer)
         XCTAssertEqual(CountingURLProtocol.currentCount(), 0, "TEMPORARY_FAILURE from KMP must NOT trigger duplicate Swift GetRepoInfos RPC")
         XCTAssertTrue(store.isLiveBackendConnected, "GetRepoInfos timeout must NEVER vote host offline")
 
@@ -479,7 +496,7 @@ final class CircuitBreakerAndIosBudgetWiringTests: XCTestCase {
         XCTAssertTrue(store.isLocalHostOnline(instanceId: "demo-mac-a", hostname: "Demo Mac A"))
 
         // Current single-host failure marks ONLY Host A offline (Host B stays online) and updates running copy.
-        store.repoBranchErrorByKey["demo-mac-a|demo-repo"] = "Timed out"
+        store.repoBranchFailureByKey["demo-mac-a|demo-repo"] = SheetListFailure(kind: .noAnswer)
         store.markLocalHostOffline(
             instanceUuid: "demo-mac-a",
             hostname: "Demo Mac A",
@@ -499,7 +516,7 @@ final class CircuitBreakerAndIosBudgetWiringTests: XCTestCase {
         store.markBackendReconnected()
         XCTAssertNil(store.connectionErrorText)
         XCTAssertNil(store.automationsErrorText)
-        XCTAssertTrue(store.repoBranchErrorByKey.isEmpty)
+        XCTAssertTrue(store.repoBranchFailureByKey.isEmpty)
         XCTAssertFalse(store.adaptiveNetworkTracker.isTargetTemporarilyUnreachable(targetId: "demo-mac-a"))
     }
 

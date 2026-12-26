@@ -22,8 +22,8 @@ public enum PocketIonSwipeToClose: Sendable {
     case never
 }
 
-/// The one frame for looking at one thing closely: a table, a diagram, a page, a picture, a long text, the output of a
-/// command. Close at the left, what it is in the middle, Share at the right.
+/// The one frame for looking at one thing closely: a table, a diagram, a page, a picture, a long text. Close at the left,
+/// what it is in the middle, Share at the right.
 ///
 /// It covers the app, so it shows the app's toast itself.
 public struct PocketIonFullScreenFrame<Extra: View, BottomBar: View, Content: View>: View {

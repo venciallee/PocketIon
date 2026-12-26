@@ -3566,8 +3566,8 @@ extension AntigravitySessionStore {
             adaptiveNetworkTracker.setTargetTemporarilyUnreachable(targetId: updatedHost.instanceId, unreachable: false)
         }
         automationsErrorText = nil
-        if !repoBranchErrorByKey.isEmpty {
-            repoBranchErrorByKey.removeAll()
+        if !repoBranchFailureByKey.isEmpty {
+            repoBranchFailureByKey.removeAll()
         }
         if lastFailedSendByCascadeId[activeCascadeId] == nil {
             stepLoadErrorText = nil
@@ -4615,8 +4615,8 @@ extension AntigravitySessionStore {
                     adaptiveNetworkTracker.setTargetTemporarilyUnreachable(targetId: inst.uuid, unreachable: false)
                 }
             }
-            if !repoBranchErrorByKey.isEmpty {
-                repoBranchErrorByKey.removeAll()
+            if !repoBranchFailureByKey.isEmpty {
+                repoBranchFailureByKey.removeAll()
             }
         }
         let isUnverifiedResponsiveTimeout = !hostOnline && handshake.targetVerificationSource == "unverified"

@@ -29,7 +29,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.motion.antigravityTactilePress
 import dev.antigravity.android.core.ui.theme.LocalAntigravityColors
@@ -222,52 +221,7 @@ fun PocketIonModalSheet(
 }
 
 /**
- * Reusable floating popup menu surface (Board 057 Running Send Menu, overflow & sort menus)
- * rendered on [AntigravityMaterialElevatedPopupSurface] with optional section caption header.
- */
-@Composable
-fun PocketIonFloatingMenu(
-    modifier: Modifier = Modifier,
-    headerTitle: String? = null,
-    cornerRadius: Dp = LocalPocketIonStyle.current.radii.lg16,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val spacing = style.spacing
-
-    AntigravityMaterialElevatedPopupSurface(
-        modifier = modifier,
-        cornerRadius = cornerRadius,
-        containerColor = colors.surfaceMenu,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = spacing.s8),
-        ) {
-            if (!headerTitle.isNullOrBlank()) {
-                Text(
-                    text = headerTitle,
-                    style = style.typography.secondary,
-                    color = colors.inkSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(
-                        start = spacing.s16,
-                        end = spacing.s16,
-                        top = spacing.s4,
-                        bottom = spacing.s8,
-                    ),
-                )
-            }
-            content()
-        }
-    }
-}
-
-/**
- * Standardized `56dp` row inside [PocketIonFloatingMenu] (Board 057: leading `22dp` icon, title +
+ * Standardized `56dp` row of a floating menu (Board 057: leading `22dp` icon, title +
  * optional subtitle, active selection highlight, trailing checkmark, or destructive coral styling).
  */
 @Composable

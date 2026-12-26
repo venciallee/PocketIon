@@ -13126,6 +13126,7 @@ public class AntigravityCoreCoordinator(
         forceRefresh = forceRefresh,
         freshTtlMs = freshTtlMs,
         isVerificationMode = isVerificationMode,
+        failureWithoutClient = connectionStore.state.value.failureWithoutClient,
     )?.also { snapshot ->
         conversationSyncStore.syncProjectBranchMetadataFromSnapshot(
             snapshot = snapshot,
@@ -13179,7 +13180,7 @@ public class AntigravityCoreCoordinator(
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Throwable) {
-                // Errors are captured in workspaceStore.state.repoBranchErrorByKey.
+                // Errors are captured in workspaceStore.state.repoBranchFailureByKey.
             }
             while (isActive) {
                 delay(intervalMs)

@@ -1581,16 +1581,19 @@ public struct RepoBranchInfo: Codable, Sendable, Equatable, Hashable, Identifiab
         guard let raw = worktreePath?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
             return nil
         }
-        let unprefixed = raw.hasPrefix("file://")
-            ? (URL(string: raw)?.path ?? String(raw.dropFirst("file://".count)))
-            : raw
-        let parts = unprefixed.split(separator: "/", omittingEmptySubsequences: true)
-        if parts.count >= 2, (parts[0] == "Users" || parts[0] == "home") {
-            let tail = parts.dropFirst(2).joined(separator: "/")
-            return tail.isEmpty ? "~" : "~/\(tail)"
-        }
-        return unprefixed
+        return homeRelativePath(raw)
     }
+}
+
+/// `file:///Users/alex/code/ledger-svc` → `~/code/ledger-svc`
+func homeRelativePath(_ raw: String) -> String {
+    let path = raw.hasPrefix("file://")
+        ? (URL(string: raw)?.path ?? String(raw.dropFirst("file://".count)))
+        : raw
+    let parts = path.split(separator: "/", omittingEmptySubsequences: true)
+    guard parts.count >= 2, path.hasPrefix("/"), parts[0] == "Users" || parts[0] == "home" else { return path }
+    let tail = parts.dropFirst(2).joined(separator: "/")
+    return tail.isEmpty ? "~" : "~/\(tail)"
 }
 
 private extension String {

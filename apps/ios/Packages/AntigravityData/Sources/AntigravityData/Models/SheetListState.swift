@@ -58,6 +58,20 @@ public struct SheetListFailure: Sendable, Equatable {
         }
     }
 
+    /// Where only the words of an error came through (`WorkspaceFileSearchResult.errorMessage`). `nil`: none came.
+    public static func from(message: String?, needsGoogleSignIn: Bool = false) -> SheetListFailure? {
+        let detail = message?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !detail.isEmpty else { return nil }
+        if needsGoogleSignIn { return SheetListFailure(kind: .signIn, detail: detail, isHostRefusal: false) }
+        let words = detail.lowercased()
+        func says(_ parts: [String]) -> Bool { parts.contains { words.contains($0) } }
+        if says(["unauthorized", "401", "403"]) { return SheetListFailure(kind: .signIn, detail: detail) }
+        if says(["timed out", "offline", "disconnected", "connection", "408", "502", "503", "504"]) {
+            return SheetListFailure(kind: .noAnswer, detail: detail)
+        }
+        return SheetListFailure(kind: .other, detail: detail)
+    }
+
     public static func isCancellation(_ error: any Error) -> Bool {
         error is CancellationError || (error as? URLError)?.code == .cancelled
     }

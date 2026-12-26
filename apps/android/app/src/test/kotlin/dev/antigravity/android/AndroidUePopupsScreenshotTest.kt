@@ -33,8 +33,6 @@ import dev.antigravity.android.core.ui.components.PocketIonStatusBanner
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.ui.AntigravityAppRoot
-import dev.antigravity.android.ui.chat.CommandOutputFullScreenDialog
-import dev.antigravity.android.ui.chat.CommandOutputFullScreenPreview
 import dev.antigravity.android.ui.chat.LongTextViewerOverlay
 import dev.antigravity.android.ui.chat.LongTextViewerPresentation
 import dev.antigravity.android.ui.chat.MentionAutocompletePopup
@@ -332,24 +330,6 @@ class AndroidUePopupsScreenshotTest(private val look: Look) {
         )
         show { LongTextViewerOverlay(LongTextViewerPresentation(sourceId = "picture", card = card), onDismiss = {}, onEdit = {}) }
         capture("FULL_LONG_TEXT")
-    }
-
-    @Test
-    fun commandOutputFullScreen() {
-        show {
-            CommandOutputFullScreenDialog(
-                preview = CommandOutputFullScreenPreview(
-                    commandLine = "go test -race ./internal/limiter/...",
-                    output = (1..24).joinToString("\n") { "ok  \tledger-svc/internal/limiter/case$it\t0.${it}12s" },
-                    exitCode = 0,
-                    durationMs = 4_200,
-                    hostLabel = "MacBook Pro",
-                    isRunning = false,
-                ),
-                onDismiss = {},
-            )
-        }
-        capture("FULL_COMMAND")
     }
 
     // endregion

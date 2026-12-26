@@ -12419,7 +12419,7 @@ class CoreDomainStoreTest {
                     repoUri = "file:///Users/dev/code/demo-svc",
                     instanceUuid = null,
                 )
-                assertNotNull(coordinator.workspaceStore.state.value.repoBranchErrorByKey[cacheKey])
+                assertNotNull(coordinator.workspaceStore.state.value.repoBranchFailureByKey[cacheKey])
 
                 // Sending with selectedBranchName != currentBranch dispatches CreateWorktree then StartCascade(worktreeDirUri)
                 val outcome = coordinator.sendMessage(

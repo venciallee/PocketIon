@@ -1850,6 +1850,20 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
         }
     }
 
+    public func repoBranchFailure(repoUri: String, instanceUuid: String?) -> AntigravityData.SheetListFailure? {
+        guard let failure = coordinator.workspaceStore.repoBranchFailure(repoUri: repoUri, instanceUuid: instanceUuid) else {
+            return nil
+        }
+        let kind: AntigravityData.SheetListFailure.Kind = switch failure.kind {
+        case .noAnswer: .noAnswer
+        case .signIn: .signIn
+        default: .other
+        }
+        return AntigravityData.SheetListFailure(
+            kind: kind, detail: failure.detail, isHostRefusal: failure.isHostRefusal
+        )
+    }
+
     public func createWorktree(
         repoUri: String,
         baseBranchName: String,

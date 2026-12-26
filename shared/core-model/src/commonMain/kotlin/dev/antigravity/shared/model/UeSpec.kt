@@ -28,6 +28,8 @@ public object UeSpec {
         public const val ONE: Int = 56
         /** Row, two lines */
         public const val TWO: Int = 72
+        /** Height of the tinted badge in that room */
+        public const val BADGE: Int = 40
         /** A conversation in the sidebar */
         public const val CONVERSATION: Int = 48
         /** The dot in front of a row’s second line */
@@ -236,6 +238,8 @@ public object UeSpec {
         public const val PINNED_FADE: Int = 28
         /** A grey section title while a list comes, its length */
         public const val GREY_TITLE: Int = 92
+        /** Tabs over its list: one track, on Android filter chips */
+        public const val TABS: Int = 32
     }
 
     /** The only distances there are. */
@@ -678,13 +682,29 @@ public object UeWords {
     public fun connecting(language: AppLanguage): String = language.t("Connecting", "正在连接")
     /** It was there a moment ago, the app tries again. Not: Connecting again */
     public fun reconnecting(language: AppLanguage): String = language.t("Reconnecting", "正在重连")
+    /** A list of conversations that has none. Not: No recent chats */
+    public fun noConversations(language: AppLanguage): String = language.t("No conversations yet", "还没有对话")
+    /** A conversation that belongs to none. Not: No Project, Outside of project */
+    public fun noProject(language: AppLanguage): String = language.t("No project", "无项目")
+    /** Makes one, pinned under the list. Not: New Project… */
+    public fun newProject(language: AppLanguage): String = language.t("New project", "新建项目")
+    /** The next conversation gets its own checkout. Not: Create worktree */
+    public fun newWorktree(language: AppLanguage): String = language.t("New worktree", "新建 Worktree")
+    /** What runs on your computers, over their projects. Not: Desktop */
+    public fun local(language: AppLanguage): String = language.t("Local", "本地")
+    /** Empties the search field: the button under “No matches for …”, and read aloud for the one in the field. Not: Reset, Clear */
+    public fun clearSearch(language: AppLanguage): String = language.t("Clear search", "清除搜索")
+    /** The button under a computer that can’t be reached. Not: Connect again, Retry */
+    public fun reconnect(language: AppLanguage): String = language.t("Reconnect", "重新连接")
+    /** An artifact that waits for you to read it, in amber. Not: Draft ready, Review needed */
+    public fun needsReview(language: AppLanguage): String = language.t("Needs review", "待审查")
     /** The phone itself has no network. In place of the name. Not: No internet, Offline */
     public fun noNetwork(language: AppLanguage): String = language.t("No Network", "无网络")
     /** The computer is there, but the sign-in for it has ended. Not: Session expired, Unauthorized */
     public fun signInNeeded(language: AppLanguage): String = language.t("Sign in needed", "需要重新登录")
     /** What a tap on “9 more” does, read aloud. Not: Expand, Load more */
     public fun showAll(language: AppLanguage): String = language.t("Show them all", "全部显示")
-    /** The name of the computer in the cloud. Not: Antigravity, Remote, VM */
+    /** The name of the computer in the cloud, and what runs without one of yours. Not: Antigravity Cloud, Remote, VM */
     public fun cloud(language: AppLanguage): String = language.t("Cloud", "云端")
     /** Alone, in a list or as a title: a computer whose name isn’t known. Not: Desktop, This Mac/PC, Host */
     public fun thisComputer(language: AppLanguage): String = language.t("This computer", "这台电脑")
@@ -702,8 +722,6 @@ public object UeWords {
     public fun notAvailable(language: AppLanguage): String = language.t("Not available", "不可用")
     /** Puts a message back into the box. Not: Modify, Re-edit */
     public fun edit(language: AppLanguage): String = language.t("Edit", "编辑")
-    /** Only read aloud, for the button that empties a search field. Not: Reset */
-    public fun clearSearch(language: AppLanguage): String = language.t("Clear search", "清除搜索内容")
     /** On top of a conversation, the button that gets more. Not: Load earlier messages */
     public fun earlierMessages(language: AppLanguage): String = language.t("Earlier messages", "更早消息")
     /** On top of a conversation, while they come, for more than 2 s. Not: Loading earlier messages */
@@ -755,6 +773,9 @@ public object UeWords {
     public fun needYou(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count needs you" else "$count need you", "$count 项等你处理")
     public fun unread(count: Int, language: AppLanguage): String = language.t("$count unread", "$count 项未读")
     public fun running(count: Int, language: AppLanguage): String = language.t("$count running", "$count 项运行中")
+    public fun searchBranches(count: Int, language: AppLanguage): String = language.t(if (count == 1) "Search $count branch" else "Search $count branches", "搜索 $count 个分支")
+    public fun searchProjects(count: Int, language: AppLanguage): String = language.t(if (count == 1) "Search $count project" else "Search $count projects", "搜索 $count 个项目")
+    public fun allBranches(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count branch" else "All $count branches", "共 $count 个分支")
     public fun more(count: Int, language: AppLanguage): String = language.t("$count more", "还有 $count 条")
     public fun morePinned(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count more pinned conversation" else "$count more pinned conversations", "还有 $count 条已置顶对话")
     public fun conversationsNeedYou(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count needs you" else "$count need you", "$count 条等你处理")
@@ -777,6 +798,12 @@ public object UeWords {
     public fun signInAgain(what: String, language: AppLanguage): String = language.t("Sign in again on ${what}, then retry.", "请在 ${what} 上重新登录，然后重试。")
     /** Only read aloud, while grey bars show. what: artifacts · 产物. Not: Loading… */
     public fun loading(what: String, language: AppLanguage): String = language.t("Loading ${what}", "正在加载${what}")
+    /** After why the branches didn’t load. what: the default branch. Not: Use {what} for now */
+    public fun startOn(what: String, language: AppLanguage): String = language.t("You can start on ${what}.", "可以先从 ${what} 开始。")
+    /** After Offline, when we know it. what: a time in a line with other words, 2h ago · 2 小时前. Not: Last online, Last active */
+    public fun lastSeen(what: String, language: AppLanguage): String = language.t("Last seen ${what}", "${what}在线")
+    /** The toast after a tap that copies. what: Path · 路径. Not: Copied to clipboard */
+    public fun copied(what: String, language: AppLanguage): String = language.t("${what} copied", "已复制${what}")
     /** Under grey bars or a ring, after 2 s. what: the computer’s name. Not: Loading, Please wait */
     public fun connectingTo(what: String, language: AppLanguage): String = language.t("Connecting to ${what}", "正在连接 ${what}")
     /** The computer doesn’t know a skill any more, under the message that asked for it. what: its name. Not: Unknown skill, Skill not found */

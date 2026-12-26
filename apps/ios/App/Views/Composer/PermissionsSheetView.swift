@@ -1,39 +1,86 @@
 import SwiftUI
 import AntigravityData
 
-/// Reusable PocketIon v2 Local & Remote Permissions preset card (Boards `094`, `095`).
-/// Presents `Request Review` (Emerald), `Auto` (Ion Blue), and `Turbo` (Amber) locally,
-/// and `Request Review` / `Turbo` on remote Cloud sessions with monochrome check circles.
-public struct PermissionsPresetListCard: View {
+/// One permission preset, the same in the sheet and in Settings. What it allows stands in the second line.
+struct PermissionPresetRow: View {
+    @Environment(\.appLanguage) private var lang
+
+    let preset: AgentPermissionPreset
+    let isSelected: Bool
+    /// The one that new conversations start with, or in a conversation the one it would have without a choice of its own.
+    let isDefault: Bool
+
+    private static let height: CGFloat = 70
+
+    var body: some View {
+        PocketIonListRow(
+            leading: .badge(systemName: preset.semanticIcon.sfSymbolName, slot: Self.slot(for: preset)),
+            title: preset.localizedTitle(for: lang),
+            titleWeight: .regular,
+            subtitleLineLimit: 2,
+            line: line,
+            isSelected: isSelected,
+            minHeight: Self.height
+        )
+    }
+
+    private var line: SheetRowLine {
+        var parts: [SheetRowLine.Part] = []
+        if isDefault { parts.append(.init(lang.t("Default", "默认"), tone: .quiet)) }
+        if preset == .turbo { parts.append(.init(lang.t("Unrestricted", "无限制"), tone: .needsYou)) }
+        parts.append(.init(summary, tone: .quiet))
+        return SheetRowLine(parts)
+    }
+
+    private var summary: String {
+        switch preset {
+        case .requestReview: lang.t("Every command requires approval.", "每条命令都需要你的确认。")
+        case .auto: lang.t("Sandboxed, agent decides the rest.", "沙箱隔离，其余由 Agent 判断。")
+        case .turbo: lang.t("Run all commands without restrictions.", "直接运行所有命令。")
+        case .defaultPolicy, .inheritGlobal: preset.localizedSummaryDescription(for: lang)
+        }
+    }
+
+    /// The more it may do on its own, the warmer.
+    static func slot(for preset: AgentPermissionPreset) -> PocketIonAccentSlot {
+        switch preset {
+        case .requestReview, .defaultPolicy: .emerald
+        case .auto: .ionBlue
+        case .turbo: .amber
+        case .inheritGlobal: .neutral
+        }
+    }
+}
+
+/// What the agent may do without asking (`v2-ios-sheet-permissions`). A tap applies at once and closes the sheet. If the
+/// computer doesn't take it, the old choice comes back and the sheet stays and says why.
+public struct PermissionsSheetView: View {
     @Bindable public var store: AntigravitySessionStore
     public var isRemoteOverride: Bool?
     public var isGlobalSettings: Bool
     public var conversationCascadeId: String?
-    public var accessibilityIdPrefix: String
-    public var footerTextOverride: String?
-    public var isInsideGlassSheet: Bool
-    public var onSelectPreset: ((AgentPermissionPreset) -> Void)?
+    public var onDismiss: (() -> Void)?
+    /// Set when it opens inside another sheet: Back goes there.
+    private let backIdentifier: String?
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dismiss) private var dismiss
+    /// The choice that couldn't be saved.
+    @State private var failed: AgentPermissionPreset?
 
     public init(
         store: AntigravitySessionStore,
         isRemoteOverride: Bool? = nil,
         isGlobalSettings: Bool = false,
         conversationCascadeId: String? = nil,
-        accessibilityIdPrefix: String = "permission-row",
-        footerTextOverride: String? = nil,
-        isInsideGlassSheet: Bool = false,
-        onSelectPreset: ((AgentPermissionPreset) -> Void)? = nil
+        backIdentifier: String? = nil,
+        onDismiss: (() -> Void)? = nil
     ) {
         self.store = store
         self.isRemoteOverride = isRemoteOverride
         self.isGlobalSettings = isGlobalSettings
         self.conversationCascadeId = conversationCascadeId
-        self.accessibilityIdPrefix = accessibilityIdPrefix
-        self.footerTextOverride = footerTextOverride
-        self.isInsideGlassSheet = isInsideGlassSheet
-        self.onSelectPreset = onSelectPreset
+        self.backIdentifier = backIdentifier
+        self.onDismiss = onDismiss
     }
 
     private var lang: AppLanguage { store.appearancePreferences.language }
@@ -42,858 +89,135 @@ public struct PermissionsPresetListCard: View {
         isRemoteOverride ?? store.isActiveSessionCloud
     }
 
-    private var globalSettingsPreset: AgentPermissionPreset {
+    private var cascadeId: String {
+        if let conversationCascadeId { return conversationCascadeId }
+        return store.activeRoute == .tabRoot ? "" : store.activeCascadeId
+    }
+
+    private var globalPreset: AgentPermissionPreset {
         store.permissionPreset(isRemote: isRemote)
     }
 
     private var selectedPreset: AgentPermissionPreset {
-        if isGlobalSettings {
-            return globalSettingsPreset
-        }
-        return store.effectivePermissionPreset(
-            for: conversationCascadeId,
-            isRemoteOverride: isRemote
-        )
-    }
-
-    private var presets: [AgentPermissionPreset] {
-        AgentPermissionPreset.availablePresets(isRemote: isRemote)
+        isGlobalSettings ? globalPreset : store.effectivePermissionPreset(for: cascadeId, isRemoteOverride: isRemote)
     }
 
     private var defaultPreset: AgentPermissionPreset {
-        AgentPermissionPreset.defaultPreset(isRemote: isRemote)
+        isGlobalSettings ? AgentPermissionPreset.defaultPreset(isRemote: isRemote) : globalPreset
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
-            Group {
-                if isInsideGlassSheet {
-                    PocketIonSheetNestedCard(cornerRadius: PocketIonRadii.groupInSheet) {
-                        presetListStack
-                    }
-                } else {
-                    PocketIonGroupedCard(cornerRadius: PocketIonRadii.card) {
-                        presetListStack
-                    }
-                }
-            }
-
-            if isGlobalSettings, let syncError = store.permissionSyncError, !syncError.isEmpty {
-                HStack(alignment: .top, spacing: PocketIonSpacing.s8) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: PocketIonMetrics.IconSize.inline))
-                        .foregroundStyle(PocketIonAccentSlot.amber.glyphColor)
-                        .padding(.top, 1)
-                    Text(syncError)
-                        .pocketIonFont(.caption1, maxPointSize: 15)
-                        .foregroundStyle(PocketIonAccentSlot.amber.textColor)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(.horizontal, PocketIonSpacing.s12)
-                .padding(.vertical, PocketIonSpacing.s10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous)
-                        .fill(PocketIonAccentSlot.amber.softCarrierFill)
-                )
-                .accessibilityIdentifier("permissions-sheet-sync-error")
-            }
-
-            if selectedPreset == .turbo && footerTextOverride == nil {
-                HStack(alignment: .top, spacing: PocketIonSpacing.s8) {
-                    Image(systemName: "exclamationmark.shield.fill")
-                        .font(.system(size: PocketIonMetrics.IconSize.badge, weight: .semibold))
-                        .padding(.top, 1)
-                    Text(
-                        isGlobalSettings
-                            ? (
-                                isRemote
-                                    ? lang.t("Turbo skips command confirmations for Cloud conversations by default.", "“极速”默认会跳过云端对话的所有命令确认。")
-                                    : lang.t("Turbo skips command confirmations for every conversation on this computer.", "“极速”会跳过这台电脑上所有对话的命令确认。")
-                            )
-                            : lang.t("Turbo skips command confirmations for this conversation only. The settings on your computer stay unchanged.", "“极速”只会跳过当前对话的命令确认，不会更改电脑上的设置。")
-                    )
-                    .pocketIonFont(.footnote, maxPointSize: 16)
-                    .fixedSize(horizontal: false, vertical: true)
-                }
-                .foregroundStyle(PocketIonAccentSlot.amber.textColor)
-                .padding(.horizontal, PocketIonSpacing.s14)
-                .padding(.vertical, PocketIonSpacing.s10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
-                        .fill(AntigravityTheme.statusWaiting.opacity(0.10))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
-                        .strokeBorder(AntigravityTheme.statusWaiting.opacity(0.24), lineWidth: 1)
-                )
-            } else {
-                HStack(alignment: .top, spacing: PocketIonSpacing.s8) {
-                    Image(systemName: "info.circle.fill")
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(AntigravityTheme.inkMuted)
-                        .padding(.top, 1)
-                    Text(
-                        footerTextOverride ?? (
-                            isGlobalSettings
-                                ? (
-                                    isRemote
-                                        ? lang.t(
-                                            "Default for new Cloud conversations. Syncs with Settings › Permissions.",
-                                            "新云端对话的默认权限，将与「设置 › 权限」同步。"
-                                        )
-                                        : lang.t(
-                                            "Default for new conversations on this computer. Syncs with Settings › Permissions and Antigravity.",
-                                            "这台电脑上新对话的默认权限，会与「设置 › 权限」和 Antigravity 同步。"
-                                        )
-                                )
-                                : (
-                                    isRemote
-                                        ? lang.t("Applies to this conversation. ", "仅作用于当前对话。")
-                                        : lang.t(
-                                            "Applies to this conversation without changing the settings on your computer. ",
-                                            "仅作用于当前对话，不会更改电脑上的设置。"
-                                        )
-                                ) + AgentPermissionPreset.whereAutoRuns(lang)
-                        )
-                    )
-                    .font(.system(size: 13))
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .lineSpacing(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(.horizontal, PocketIonSpacing.s6)
-            }
-        }
-    }
-
-    private var presetListStack: some View {
-        VStack(spacing: 0) {
-            ForEach(Array(presets.enumerated()), id: \.element.id) { idx, preset in
-                let isSelected = (selectedPreset == preset)
-                let nextIsSelected = (idx + 1 < presets.count) && (selectedPreset == presets[idx + 1])
-                let showsDefaultBadge = isGlobalSettings ? (preset == defaultPreset) : (preset == globalSettingsPreset)
-                PermissionsPresetRowView(
-                    preset: preset,
-                    isSelected: isSelected,
-                    showsDefaultBadge: showsDefaultBadge,
-                    isGlobalSettings: isGlobalSettings,
-                    lang: lang,
-                    accessibilityId: "\(accessibilityIdPrefix)-\(preset.rawValue)",
-                    onSelect: { selectPreset(preset) }
-                )
-                .equatable()
-
-                if idx < presets.count - 1 {
-                    PocketIonInsetDivider(isHidden: isSelected || nextIsSelected)
-                }
-            }
-        }
-        .animation(AntigravityMotion.selectionPill(reduceMotion: reduceMotion), value: selectedPreset)
-    }
-
-    private func selectPreset(_ preset: AgentPermissionPreset) {
-        if selectedPreset != preset {
-            AntigravityHaptics.selection()
-        }
-        Task {
-            if isGlobalSettings {
-                _ = await store.updateGlobalPermissionPreset(preset, isRemote: isRemote)
-            } else {
-                _ = await store.updateConversationPermissionPreset(
-                    preset,
-                    for: conversationCascadeId,
-                    isRemoteOverride: isRemote
-                )
-            }
-        }
-        onSelectPreset?(preset)
-    }
-
-    /// Closed 7-slot semantic Risk Ramp (Board 001 / Boards 094 & 095):
-    /// Request Review = Emerald, Auto = Ion Blue, Turbo = Amber.
-    static func semanticSlot(for preset: AgentPermissionPreset) -> PocketIonAccentSlot {
-        switch preset {
-        case .requestReview:
-            return .emerald
-        case .defaultPolicy:
-            return .violet
-        case .auto:
-            return .ionBlue
-        case .turbo:
-            return .amber
-        case .inheritGlobal:
-            return .neutral
-        }
-    }
-
-    static func localizedSubtitle(for preset: AgentPermissionPreset, language: AppLanguage) -> String {
-        switch preset {
-        case .auto:
-            return language.t(
-                "Sandboxed, agent decides the rest.",
-                "沙箱隔离，由 Agent 判断其余命令。"
-            )
-        default:
-            return preset.localizedSummaryDescription(for: language)
-        }
-    }
-}
-
-/// Equatable permission preset row conforming to Board 005 (`16 | 34 | 12 | x=62`) and Boards 094/095
-/// monochrome `26×26pt` solid selection circle.
-private struct PermissionsPresetRowView: View, Equatable {
-    let preset: AgentPermissionPreset
-    let isSelected: Bool
-    let showsDefaultBadge: Bool
-    let isGlobalSettings: Bool
-    let lang: AppLanguage
-    let accessibilityId: String
-    let onSelect: () -> Void
-
-    nonisolated static func == (lhs: PermissionsPresetRowView, rhs: PermissionsPresetRowView) -> Bool {
-        lhs.preset == rhs.preset
-            && lhs.isSelected == rhs.isSelected
-            && lhs.showsDefaultBadge == rhs.showsDefaultBadge
-            && lhs.isGlobalSettings == rhs.isGlobalSettings
-            && lhs.lang == rhs.lang
-            && lhs.accessibilityId == rhs.accessibilityId
-    }
-
-    var body: some View {
-        let slot = PermissionsPresetListCard.semanticSlot(for: preset)
-
-        Button(action: onSelect) {
-            HStack(alignment: .center, spacing: PocketIonSpacing.rowLeadToTextGap) {
-                AntigravityIconBadge(
-                    systemName: preset.semanticIcon.sfSymbolName,
-                    slot: slot
-                )
-
-                VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
-                    HStack(spacing: PocketIonSpacing.s8) {
-                        Text(preset.localizedTitle(for: lang))
-                            .font(.system(size: 17, weight: .bold))
-                            .foregroundStyle(AntigravityTheme.inkReading)
-                            .lineLimit(1)
-
-                        if showsDefaultBadge {
-                            HStack(spacing: 3) {
-                                Text(lang.t("Default", "默认"))
-                                if isGlobalSettings {
-                                    Image(systemName: "info.circle")
-                                        .font(.system(size: 10, weight: .medium))
-                                }
-                            }
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                            .padding(.horizontal, PocketIonSpacing.s8)
-                            .frame(minHeight: 22)
-                            .background(AntigravityTheme.surfaceWell, in: Capsule())
-                        }
-
-                        if preset == .turbo {
-                            Text(lang.t("Unrestricted", "无限制"))
-                                .font(.system(size: 12, weight: .bold))
-                                .foregroundStyle(PocketIonAccentSlot.amber.textColor)
-                                .lineLimit(1)
-                                .fixedSize(horizontal: true, vertical: false)
-                                .padding(.horizontal, PocketIonSpacing.s8)
-                                .frame(minHeight: 22)
-                                .background(AntigravityTheme.statusWaiting.opacity(0.14), in: Capsule())
-                        }
-                    }
-
-                    Text(PermissionsPresetListCard.localizedSubtitle(for: preset, language: lang))
-                        .font(.system(size: 13))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                        .lineSpacing(2)
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                ZStack {
-                    if isSelected {
-                        Circle()
-                            .fill(AntigravityTheme.monochromeCTABackground)
-                            .frame(width: 26, height: 26)
-                            .overlay {
-                                Image(systemName: "checkmark")
-                                    .font(.system(size: 12.5, weight: .bold))
-                                    .foregroundStyle(AntigravityTheme.monochromeCTAForeground)
-                            }
-                    }
-                }
-                .frame(width: 26, height: 26)
-            }
-            .padding(.leading, PocketIonSpacing.rowLeadingInset)
-            .padding(.trailing, PocketIonSpacing.rowTrailingInset)
-            .padding(.vertical, PocketIonSpacing.s8)
-            .frame(maxWidth: .infinity, minHeight: 70, alignment: .leading)
-            .pocketIonSelectableRowBackground(
-                isSelected: isSelected,
-                tintSlot: preset == .turbo ? .amber : nil
-            )
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier(accessibilityId)
-        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
-        .accessibilityValue(isSelected ? "selected" : "unselected")
-    }
-}
-
-/// Native iOS sheet for selecting `Permissions` / `Cloud permissions` (Boards `094`, `095`).
-public struct PermissionsSheetView: View {
-    @Bindable public var store: AntigravitySessionStore
-    public var isRemoteOverride: Bool?
-    public var isGlobalSettings: Bool
-    public var conversationCascadeId: String?
-    public var onDismiss: (() -> Void)?
-
-    public static let sheetSurfaceColor = AntigravityTheme.surfaceSheet
-
-    public init(
-        store: AntigravitySessionStore,
-        isRemoteOverride: Bool? = nil,
-        isGlobalSettings: Bool = false,
-        conversationCascadeId: String? = nil,
-        onDismiss: (() -> Void)? = nil
-    ) {
-        self.store = store
-        self.isRemoteOverride = isRemoteOverride
-        self.isGlobalSettings = isGlobalSettings
-        self.conversationCascadeId = conversationCascadeId
-        self.onDismiss = onDismiss
-    }
-
-    private var lang: AppLanguage { store.appearancePreferences.language }
-
-    private var resolvedIsRemote: Bool {
-        isRemoteOverride ?? store.isActiveSessionCloud
-    }
-
-    private var resolvedCascadeId: String {
-        if let conversationCascadeId {
-            return conversationCascadeId
-        }
-        if store.activeRoute == .tabRoot {
-            return ""
-        }
-        return store.activeCascadeId
-    }
-
-    private var headerTitle: String {
-        if resolvedIsRemote {
-            return PocketIonWords.cloudPermissions(lang)
-        }
-        return lang.t("Permissions", "权限设置")
-    }
-
-    public var body: some View {
-        VStack(spacing: 0) {
-            PocketIonSheetHeaderBar(
-                title: headerTitle,
-                horizontalPadding: PocketIonSpacing.s16
-            ) {
-                EmptyView()
-            } trailing: {
-                PocketIonSheetNestedPillButton(
-                    PocketIonWords.done(lang),
-                    foregroundColor: AntigravityTheme.inkReading,
-                    height: 40,
-                    accessibilityIdentifier: "btn-permissions-done"
-                ) {
-                    onDismiss?()
-                }
-            }
-            .padding(.top, PocketIonSpacing.s14)
-            .padding(.bottom, PocketIonSpacing.s10)
-
-            ScrollView(.vertical, showsIndicators: false) {
-                PermissionsPresetListCard(
-                    store: store,
-                    isRemoteOverride: resolvedIsRemote,
-                    isGlobalSettings: isGlobalSettings,
-                    conversationCascadeId: isGlobalSettings ? nil : resolvedCascadeId,
-                    isInsideGlassSheet: true
-                )
-                .padding(.horizontal, PocketIonSpacing.s16)
-                .padding(.top, PocketIonSpacing.s4)
-                .padding(.bottom, PocketIonSpacing.s24)
-            }
-            .antigravitySoftVerticalScrollEdges()
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .antigravityLiquidGlassSheetSurface(isNativeSheet: true)
-    }
-}
-
-/// State `UE07B_PERMISSIONS_PRESET`: Anchored composer Permissions Preset popover (`docs/ue/ios/ios-preset.png`).
-public struct PermissionsPresetPopoverView: View {
-    @Bindable public var store: AntigravitySessionStore
-    public var isRemoteOverride: Bool?
-    public var showHomeBackdrop: Bool
-    public var onDismiss: (() -> Void)?
-    public var onOpenSettings: (() -> Void)?
-
-    public init(
-        store: AntigravitySessionStore,
-        isRemoteOverride: Bool? = nil,
-        showHomeBackdrop: Bool = true,
-        onDismiss: (() -> Void)? = nil,
-        onOpenSettings: (() -> Void)? = nil
-    ) {
-        self.store = store
-        self.isRemoteOverride = isRemoteOverride
-        self.showHomeBackdrop = showHomeBackdrop
-        self.onDismiss = onDismiss
-        self.onOpenSettings = onOpenSettings
-    }
-
-    private var lang: AppLanguage { store.appearancePreferences.language }
-
-    private var resolvedIsRemote: Bool {
-        isRemoteOverride ?? store.isActiveSessionCloud
-    }
-
-    private var presets: [AgentPermissionPreset] {
-        AgentPermissionPreset.availablePresets(isRemote: resolvedIsRemote)
-    }
-
-    private var isGlobalScope: Bool {
-        showHomeBackdrop || store.activeRoute == .tabRoot
-    }
-
-    private var targetCascadeId: String {
-        if isGlobalScope {
-            return ""
-        }
-        return store.activeCascadeId
-    }
-
-    private var globalPreset: AgentPermissionPreset {
-        store.permissionPreset(isRemote: resolvedIsRemote)
-    }
-
-    private var selectedPreset: AgentPermissionPreset {
-        if isGlobalScope {
-            return globalPreset
-        }
-        return store.effectivePermissionPreset(
-            for: targetCascadeId,
-            isRemoteOverride: resolvedIsRemote
-        )
-    }
-
-    public var body: some View {
-        ZStack(alignment: .bottom) {
-            Group {
-                if showHomeBackdrop {
-                    VStack {
-                        Spacer()
-                        Text(store.homeCompactBackdropGreetingText)
-                            .font(.system(size: 30, weight: .bold))
-                            .foregroundStyle(AntigravityTheme.textPrimary.opacity(0.32))
-                            .padding(.bottom, 120)
-                        Spacer()
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
-                } else {
-                    AntigravityTheme.sheetScrimOverlay.ignoresSafeArea()
-                }
-            }
-            .contentShape(Rectangle())
-            .onTapGesture {
-                onDismiss?()
-            }
-
-            VStack(spacing: PocketIonSpacing.s12) {
-                VStack(alignment: .leading, spacing: PocketIonSpacing.s6) {
-                    Text(
-                        resolvedIsRemote
-                            ? PocketIonWords.cloudPermissions(lang)
-                            : (
-                                isGlobalScope
-                                    ? lang.t("Default permissions", "默认权限")
-                                    : lang.t("Permissions for this conversation", "当前对话权限")
-                            )
-                    )
-                    .pocketIonFont(.footnoteSemibold, maxPointSize: 16)
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .padding(.horizontal, PocketIonSpacing.s16)
-                    .padding(.top, PocketIonSpacing.s14)
-                    .padding(.bottom, PocketIonSpacing.s4)
-
-                    ForEach(presets) { preset in
-                        let isSelected = (selectedPreset == preset)
-                        let isDefault = isGlobalScope
-                            ? (preset == AgentPermissionPreset.defaultPreset(isRemote: resolvedIsRemote))
-                            : (preset == globalPreset)
-                        let slot = PermissionsPresetListCard.semanticSlot(for: preset)
+        PocketIonModalSheet(
+            .short,
+            header: .title(
+                isRemote ? PocketIonWords.cloudPermissions(lang) : lang.t("Permissions", "权限"),
+                wayOut: backIdentifier == nil ? .close : .back
+            ),
+            lastRow: failure,
+            identifiers: .init(
+                close: "btn-permissions-done",
+                back: backIdentifier ?? "btn-sheet-back",
+                lastRow: "permissions-sheet-sync-error"
+            ),
+            onClose: onDismiss
+        ) {
+            VStack(alignment: .leading, spacing: PocketIonPopupSpec.underTitle) {
+                PocketIonSheetSection {
+                    ForEach(AgentPermissionPreset.availablePresets(isRemote: isRemote)) { preset in
                         Button {
                             AntigravityHaptics.selection()
-                            Task {
-                                if isGlobalScope {
-                                    _ = await store.updateGlobalPermissionPreset(
-                                        preset,
-                                        isRemote: resolvedIsRemote
-                                    )
-                                } else {
-                                    _ = await store.updateConversationPermissionPreset(
-                                        preset,
-                                        for: targetCascadeId,
-                                        isRemoteOverride: resolvedIsRemote
-                                    )
-                                }
-                            }
-                            onDismiss?()
+                            pick(preset)
                         } label: {
-                            HStack(alignment: .center, spacing: PocketIonSpacing.s12) {
-                                AntigravityIconBadge(
-                                    systemName: preset.semanticIcon.sfSymbolName,
-                                    slot: slot
-                                )
-
-                                VStack(alignment: .leading, spacing: 3) {
-                                    HStack(spacing: PocketIonSpacing.s6) {
-                                        Text(preset.localizedTitle(for: lang))
-                                            .font(.system(size: 16, weight: .semibold))
-                                            .foregroundStyle(AntigravityTheme.inkReading)
-                                        if isDefault {
-                                            Text(lang.t("Default", "默认"))
-                                                .font(.system(size: 10.5, weight: .semibold))
-                                                .foregroundStyle(AntigravityTheme.inkSecondary)
-                                                .padding(.horizontal, PocketIonSpacing.s6)
-                                                .padding(.vertical, 2)
-                                                .background(AntigravityTheme.surfaceWell, in: Capsule())
-                                        }
-                                        if preset == .turbo {
-                                            Text(lang.t("Unrestricted", "无限制"))
-                                                .font(.system(size: 10.5, weight: .semibold))
-                                                .foregroundStyle(PocketIonAccentSlot.amber.textColor)
-                                                .padding(.horizontal, PocketIonSpacing.s6)
-                                                .padding(.vertical, 2)
-                                                .background(AntigravityTheme.statusWaiting.opacity(0.14), in: Capsule())
-                                        }
-                                    }
-                                    Text(PermissionsPresetListCard.localizedSubtitle(for: preset, language: lang))
-                                        .font(.system(size: 13))
-                                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-
-                                if isSelected {
-                                    Circle()
-                                        .fill(AntigravityTheme.monochromeCTABackground)
-                                        .frame(width: 24, height: 24)
-                                        .overlay {
-                                            Image(systemName: "checkmark")
-                                                .font(.system(size: 11.5, weight: .bold))
-                                                .foregroundStyle(AntigravityTheme.monochromeCTAForeground)
-                                        }
-                                }
-                            }
-                            .padding(.horizontal, PocketIonSpacing.s14)
-                            .padding(.vertical, PocketIonSpacing.s12)
-                            .background(
-                                RoundedRectangle(cornerRadius: PocketIonRadii.iconBadge, style: .continuous)
-                                    .fill(
-                                        isSelected
-                                            ? (preset == .turbo
-                                                ? AntigravityTheme.statusWaiting.opacity(0.10)
-                                                : AntigravityTheme.surfaceBubble)
-                                            : Color.clear
-                                    )
+                            PermissionPresetRow(
+                                preset: preset,
+                                isSelected: preset == selectedPreset,
+                                isDefault: preset == defaultPreset
                             )
-                            .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
-                        .padding(.horizontal, PocketIonSpacing.s8)
+                        .buttonStyle(.pocketIonRow)
                         .accessibilityIdentifier("preset-option-\(preset.rawValue)")
                     }
-
-                    PocketIonInsetDivider(leadingInset: 0)
-                        .padding(.top, PocketIonSpacing.s4)
-
-                    Button {
-                        AntigravityHaptics.selection()
-                        if let onOpenSettings {
-                            onOpenSettings()
-                        } else {
-                            store.activeRoute = .pairingSettings
-                        }
-                        onDismiss?()
-                    } label: {
-                        HStack {
-                            Text(lang.t("Default for new turns: Settings › Permissions", "新对话默认权限：设置 › 权限"))
-                                .font(.system(size: 13.5, weight: .regular))
-                                .foregroundStyle(AntigravityTheme.inkSecondary)
-                                .multilineTextAlignment(.leading)
-                            Spacer()
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(AntigravityTheme.inkMuted)
-                        }
-                        .padding(.horizontal, PocketIonSpacing.s16)
-                        .padding(.vertical, PocketIonSpacing.s12)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("preset-settings-footer")
                 }
-                .frame(maxWidth: PocketIonSpacing.drawerWidthPt)
-                .antigravityLiquidGlassPopover()
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .padding(.horizontal, PocketIonSpacing.s14)
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("permissions-preset-popover")
-
-                if showHomeBackdrop {
-                    dockedBackdropComposerBar(language: lang)
-                        .padding(.horizontal, PocketIonSpacing.s14)
-                        .padding(.bottom, PocketIonSpacing.s10)
-                }
-            }
-        }
-        .background((showHomeBackdrop ? AntigravityTheme.canvasObsidian : Color.clear).ignoresSafeArea())
-    }
-}
-
-/// State `UE08B_SLASH_MENU`: Categorized Slash Actions & Skills menu (`docs/ue/ios/ios-slash.png`).
-public struct SlashCommandMenuOverlayView: View {
-    @Bindable public var store: AntigravitySessionStore
-    public var showHomeBackdrop: Bool
-    public var onSelectCommand: ((String) -> Void)?
-    public var onDismiss: (() -> Void)?
-
-    public init(
-        store: AntigravitySessionStore,
-        showHomeBackdrop: Bool = true,
-        onSelectCommand: ((String) -> Void)? = nil,
-        onDismiss: (() -> Void)? = nil
-    ) {
-        self.store = store
-        self.showHomeBackdrop = showHomeBackdrop
-        self.onSelectCommand = onSelectCommand
-        self.onDismiss = onDismiss
-    }
-
-    private var lang: AppLanguage { store.appearancePreferences.language }
-
-    private var actionItems: [(cmd: String, desc: String)] {
-        if store.isVerificationMode {
-            var items: [(String, String)] = [
-                ("/plan", lang.t("Explore first, then draft a reviewable plan", "先探索代码库，再起草可审查的方案")),
-                ("/goal", lang.t("Keep working until the goal is verified", "持续执行直至目标验证通过")),
-                ("/schedule", lang.t("Wake this conversation later", "稍后自动唤醒此对话")),
-                ("/automation", lang.t("Set up a recurring automation", "配置定时循环自动化"))
-            ]
-            if store.includeSideQuestionInSlashMenu {
-                items.append(("/btw", lang.t("Side question in a read-only fork", "在只读分支中提出临时旁路问题")))
-            }
-            return items
-        }
-        let isRemote = store.activeRoute == .tabRoot
-            ? store.isHomeSelectedProjectCloud
-            : store.isActiveSessionCloud
-        return SlashCommandItem.commands(
-            isRemoteAgent: isRemote,
-            customSkills: store.effectiveCustomSkillsForSlashMenu,
-            isNewConversation: store.activeRoute == .tabRoot,
-            liveCommands: (isRemote || store.isVerificationMode) ? nil : store.liveSlashCommands
-        )
-        .filter { !$0.isSkillSection }
-        .map { ($0.command, $0.summary) }
-    }
-
-    private var skillItems: [(cmd: String, desc: String)] {
-        if store.isVerificationMode {
-            return [
-                ("/go-testing", lang.t("Table-driven tests with -race", "带 -race 检测的表驱动测试")),
-                ("/api-review", lang.t("Check handlers against API rules", "按 API 规范检查接口处理器"))
-            ]
-        }
-        let isRemote = store.activeRoute == .tabRoot
-            ? store.isHomeSelectedProjectCloud
-            : store.isActiveSessionCloud
-        return SlashCommandItem.commands(
-            isRemoteAgent: isRemote,
-            customSkills: store.effectiveCustomSkillsForSlashMenu,
-            isNewConversation: store.activeRoute == .tabRoot,
-            liveCommands: (isRemote || store.isVerificationMode) ? nil : store.liveSlashCommands
-        )
-        .filter { $0.isSkillSection }
-        .map { ($0.command, $0.summary) }
-    }
-
-    public var body: some View {
-        ZStack(alignment: .bottom) {
-            Group {
-                if showHomeBackdrop {
-                    AntigravityTheme.canvasObsidian.ignoresSafeArea()
-                } else {
-                    AntigravityTheme.sheetScrimOverlay.ignoresSafeArea()
-                }
-            }
-            .contentShape(Rectangle())
-            .onTapGesture {
-                onDismiss?()
-            }
-
-            VStack(spacing: PocketIonSpacing.s12) {
-                Group {
-                    if store.isVerificationMode {
-                        slashMenuCardContent
-                    } else {
-                        ScrollView(.vertical, showsIndicators: true) {
-                            slashMenuCardContent
-                        }
-                        .frame(maxHeight: 460)
-                    }
-                }
-                .antigravityLiquidGlassPopover()
-                .padding(.horizontal, PocketIonSpacing.s14)
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("slash-menu-card")
-
-                if showHomeBackdrop {
-                    dockedBackdropComposerBar(draftText: "/", language: lang)
-                        .padding(.horizontal, PocketIonSpacing.s14)
-                        .padding(.bottom, PocketIonSpacing.s10)
-                }
-            }
-        }
-        .background((showHomeBackdrop ? AntigravityTheme.canvasObsidian : Color.clear).ignoresSafeArea())
-    }
-
-    private func useAsDraft(_ command: String) {
-        let isOnHome = store.activeRoute == .tabRoot
-        store.setPickedCommands([command], onHome: isOnHome)
-        if isOnHome {
-            store.homeDraftText = "\(command) "
-        } else {
-            store.composerDraftText = "\(command) "
-        }
-    }
-
-    private var slashMenuCardContent: some View {
-        VStack(alignment: .leading, spacing: PocketIonSpacing.s6) {
-            Text(lang.t("Actions", "快捷指令"))
-                .pocketIonFont(.footnoteSemibold, maxPointSize: 16)
-                .foregroundStyle(AntigravityTheme.inkSecondary)
-                .padding(.horizontal, PocketIonSpacing.s16)
-                .padding(.top, PocketIonSpacing.s14)
-
-            ForEach(Array(actionItems.enumerated()), id: \.element.cmd) { idx, item in
-                let isHighlighted = (idx == 0)
-                Button {
-                    AntigravityHaptics.selection()
-                    if let onSelectCommand {
-                        onSelectCommand(item.cmd)
-                    } else {
-                        useAsDraft(item.cmd)
-                    }
-                    onDismiss?()
-                } label: {
-                    HStack(spacing: PocketIonSpacing.s12) {
-                        AntigravityIconBadge(
-                            systemName: "slash.circle",
-                            slot: isHighlighted ? .ionBlue : .neutral
-                        )
-                        VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
-                            Text(item.cmd)
-                                .font(.system(size: 15.5, weight: .semibold, design: .monospaced))
-                                .foregroundStyle(AntigravityTheme.inkReading)
-                            Text(item.desc)
-                                .font(.system(size: 13))
-                                .foregroundStyle(AntigravityTheme.inkSecondary)
-                                .lineLimit(1)
-                        }
-                        Spacer()
-                    }
-                    .padding(.horizontal, PocketIonSpacing.s12)
-                    .padding(.vertical, 9)
-                    .background(
-                        RoundedRectangle(cornerRadius: PocketIonRadii.iconBadge, style: .continuous)
-                            .fill(isHighlighted ? AntigravityTheme.surfaceBubble : Color.clear)
+                Text(selectedPreset == .turbo ? turboWarning : note)
+                    .pocketIonFont(.footnote)
+                    .foregroundStyle(
+                        selectedPreset == .turbo ? PocketIonAccentSlot.amber.textColor : AntigravityTheme.inkSecondary
                     )
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .padding(.horizontal, PocketIonSpacing.s8)
-                .accessibilityIdentifier("slash-item-\(item.cmd.dropFirst())")
-            }
-
-            if !skillItems.isEmpty {
-                Text(lang.t("Skills", "技能"))
-                    .pocketIonFont(.footnoteSemibold, maxPointSize: 16)
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .padding(.horizontal, PocketIonSpacing.s16)
-                    .padding(.top, PocketIonSpacing.s6)
-
-                ForEach(skillItems, id: \.cmd) { item in
-                    Button {
-                        AntigravityHaptics.selection()
-                        if let onSelectCommand {
-                            onSelectCommand(item.cmd)
-                        } else {
-                            useAsDraft(item.cmd)
-                        }
-                        onDismiss?()
-                    } label: {
-                        HStack(spacing: PocketIonSpacing.s12) {
-                            AntigravityIconBadge(
-                                systemName: "cube",
-                                slot: .cyan
-                            )
-                            VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
-                                Text(item.cmd)
-                                    .font(.system(size: 15.5, weight: .semibold, design: .monospaced))
-                                    .foregroundStyle(AntigravityTheme.inkReading)
-                                Text(item.desc)
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                                    .lineLimit(1)
-                            }
-                            Spacer()
-                        }
-                        .padding(.horizontal, PocketIonSpacing.s12)
-                        .padding(.vertical, 9)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.horizontal, PocketIonSpacing.s8)
-                    .accessibilityIdentifier("slash-skill-\(item.cmd.dropFirst())")
-                }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, PocketIonSpec.Distance.inset)
+                    .accessibilityIdentifier("permissions-note")
             }
         }
-        .padding(.bottom, PocketIonSpacing.s10)
+        .accessibilityIdentifier("permissions-preset-popover")
     }
-}
 
-/// The composer as it stands under the menus of the fixture scenes (`UE07B`, `UE08`, `UE08B`). Only to look at.
-@MainActor
-func dockedBackdropComposerBar(draftText: String? = nil, language: AppLanguage) -> some View {
-    PocketIonComposerChromeContainer(
-        isExpanded: draftText != nil,
-        content: {
-            Text(draftText ?? language.t("Ask anything…", "输入任何问题…"))
-                .pocketIonFont(.callout)
-                .foregroundStyle(draftText == nil ? AntigravityTheme.inkMuted : AntigravityTheme.inkReading)
-                .frame(minHeight: draftText == nil ? PocketIonMetrics.Composer.pillHeight : PocketIonSpacing.s28)
-                .padding(.horizontal, draftText == nil ? PocketIonMetrics.Composer.besideButton : PocketIonMetrics.Composer.textInset)
-        },
-        leading: { PocketIonComposerPlusButton {} },
-        middle: { EmptyView() },
-        trailing: { PocketIonComposerActionButton(mode: draftText == nil ? .mic : .send) {} }
-    )
-    .allowsHitTesting(false)
-    .accessibilityHidden(true)
+    // MARK: - Picking
+
+    private func pick(_ preset: AgentPermissionPreset) {
+        failed = nil
+        guard preset != selectedPreset else { return close() }
+        Task {
+            if await save(preset) { close() } else { failed = preset }
+        }
+    }
+
+    private func save(_ preset: AgentPermissionPreset) async -> Bool {
+        if isGlobalSettings {
+            return await store.updateGlobalPermissionPreset(preset, isRemote: isRemote)
+        }
+        return await store.updateConversationPermissionPreset(preset, for: cascadeId, isRemoteOverride: isRemote)
+    }
+
+    private func close() {
+        if let onDismiss { onDismiss() } else { dismiss() }
+    }
+
+    private var failure: PocketIonSheetLastRow? {
+        guard let failed else { return nil }
+        let reason = store.permissionSyncError ?? ""
+        let couldnt = PocketIonWords.couldnt(lang.t("save the permission", "保存权限"), lang)
+        return .failed(reason.isEmpty ? couldnt : reason) { pick(failed) }
+    }
+
+    // MARK: - Words
+
+    private var turboWarning: String {
+        if !isGlobalSettings {
+            return lang.t(
+                "Turbo skips command confirmations for this conversation only. The settings on your computer stay unchanged.",
+                "“极速”只会跳过当前对话的命令确认，不会更改电脑上的设置。"
+            )
+        }
+        return isRemote
+            ? lang.t(
+                "Turbo skips command confirmations for Cloud conversations by default.",
+                "“极速”默认会跳过云端对话的所有命令确认。"
+            )
+            : lang.t(
+                "Turbo skips command confirmations for every conversation on this computer.",
+                "“极速”会跳过这台电脑上所有对话的命令确认。"
+            )
+    }
+
+    private var note: String {
+        switch (isGlobalSettings, isRemote) {
+        case (true, true):
+            lang.t(
+                "Default for new Cloud conversations. Syncs with Settings › Permissions.",
+                "新云端对话的默认权限，与「设置 › 权限」同步。"
+            )
+        case (true, false):
+            lang.t(
+                "Default for new conversations on this computer. Syncs with Settings › Permissions and Antigravity.",
+                "这台电脑上新对话的默认权限，会与「设置 › 权限」和 Antigravity 同步。"
+            )
+        case (false, true):
+            lang.t("Applies to this conversation. ", "仅作用于当前对话。") + AgentPermissionPreset.whereAutoRuns(lang)
+        case (false, false):
+            lang.t(
+                "Applies to this conversation without changing the settings on your computer. ",
+                "仅作用于当前对话，不会更改电脑上的设置。"
+            ) + AgentPermissionPreset.whereAutoRuns(lang)
+        }
+    }
 }

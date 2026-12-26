@@ -21,7 +21,6 @@ struct PopupShowcaseScene: View {
         case mentionOffline = "mention-offline"
         case table, picture, diagram
         case longText = "long-text"
-        case commandOutput = "command-output"
 
         static func fromLaunch(_ arguments: [String] = ProcessInfo.processInfo.arguments) -> Popup {
             guard let flag = arguments.firstIndex(of: "--ui-popup"), flag + 1 < arguments.count else { return .banners }
@@ -81,7 +80,7 @@ struct PopupShowcaseScene: View {
             aboveComposer { slashList }
         case .mention, .mentionEmpty, .mentionLoading, .mentionOffline:
             aboveComposer { mentionList }
-        case .table, .picture, .diagram, .longText, .commandOutput:
+        case .table, .picture, .diagram, .longText:
             // Opened the way the app does, so Close and the swipe have something to lead back to.
             Text(verbatim: "Closed")
                 .foregroundStyle(AntigravityTheme.inkSecondary)
@@ -113,23 +112,12 @@ struct PopupShowcaseScene: View {
                 cachedDiagram: nil,
                 showsSource: true
             )
-        case .longText:
+        default:
             LongTextViewerView(
                 card: Self.longText,
                 store: store,
                 onClose: { isFullScreenOpen = false },
                 onEdit: {}
-            )
-        default:
-            CommandOutputFullScreenSheetView(
-                commandLine: "swift test --package-path Packages/Sample --filter RateLimiterTests",
-                output: (1...60).map { "Test case \($0) passed (0.0\($0 % 9 + 1) seconds)" }.joined(separator: "\n"),
-                exitCode: 0,
-                durationMs: 4_200,
-                hostLabel: "MacBook Pro",
-                isRunning: false,
-                lang: lang,
-                onDismiss: { isFullScreenOpen = false }
             )
         }
     }
@@ -149,7 +137,7 @@ struct PopupShowcaseScene: View {
                 banner(
                     "MacBook Pro runs an older version", "MacBook Pro 的版本较旧", tone: .warning,
                     subtitle: lang.t("Some actions may not work until it is updated.", "更新之前，部分操作可能无法使用。"),
-                    action: lang.t("How to update", "查看升级步骤"),
+                    action: lang.t("How to update", "查看更新步骤"),
                     isClosable: true
                 )
                 DesktopCompatBannerView(
@@ -166,7 +154,7 @@ struct PopupShowcaseScene: View {
                 )
                 banner(
                     "Couldn’t save the automation, sign in again", "无法保存自动化，请重新登录", tone: .error,
-                    action: lang.t("Sign In", "重新登录")
+                    action: lang.t("Sign in", "重新登录")
                 )
             }
             .padding(PocketIonSpec.Distance.edge)

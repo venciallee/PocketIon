@@ -1,7 +1,7 @@
 import SwiftUI
 import AntigravityData
 
-/// New Automation (UE `v2-ios-automation-new`): Instructions first with the cursor waiting, then Schedule, then
+/// New automation (UE `v2-ios-automation-new`): Instructions first with the cursor waiting, then Schedule, then
 /// Options. Only the instructions are needed to create one.
 struct AutomationEditorSheetView: View {
     @Bindable var store: AntigravitySessionStore
@@ -82,81 +82,61 @@ struct AutomationEditorSheetView: View {
         !isSubmitting && hasValidPrompt
     }
 
+    /// Something typed would be lost.
+    private var isDirty: Bool {
+        hasValidPrompt || !displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     var body: some View {
-        PocketIonTitledSheet(
-            title: PocketIonWords.newAutomation(lang),
-            isPresentedAsNativeSheet: true,
-            contentHorizontalPadding: PocketIonSpacing.s16,
-            contentSpacing: PocketIonSpacing.sectionGap,
-            isPage: true,
-            leading: {
-                PocketIonSheetNestedPillButton(
-                    PocketIonWords.cancel(lang),
-                    horizontalPadding: PocketIonSpacing.s16,
-                    height: 40
-                ) {
-                    onDismiss()
-                }
+        PocketIonModalSheet(
+            .form,
+            header: .title(PocketIonWords.newAutomation(lang), wayOut: .cancel),
+            action: .init(
+                isSubmitting ? lang.t("Saving…", "保存中…") : lang.t("Create", "创建"),
+                isEnabled: canSubmit
+            ) {
+                Task { await submit() }
             },
-            trailing: {
-                PocketIonSheetNestedPillButton(
-                    isSubmitting
-                        ? lang.t("Saving…", "保存中…")
-                        : lang.t("Create", "创建"),
-                    foregroundColor: canSubmit ? AntigravityTheme.monochromeCTAForeground : AntigravityTheme.inkMuted,
-                    isProminent: canSubmit,
-                    horizontalPadding: PocketIonSpacing.s16,
-                    height: 40,
-                    accessibilityIdentifier: "btn-automation-editor-submit"
-                ) {
-                    Task { await submit() }
-                }
-                .disabled(!canSubmit)
-            },
-            content: {
-                if let err = submitError, !err.isEmpty {
-                    AutomationSaveErrorBanner(
-                        message: err,
+            isDirty: isDirty,
+            identifiers: .init(action: "btn-automation-editor-submit"),
+            onClose: onDismiss
+        ) {
+            if let err = submitError, !err.isEmpty {
+                AutomationSaveErrorBanner(
+                    message: err,
+                    lang: lang,
+                    onSignIn: store.automationsNeedSignIn ? { isShowingSignIn = true } : nil
+                )
+            }
+
+            AutomationInstructionsSection(
+                lang: lang,
+                text: $promptText,
+                isFocused: $isInstructionsFocused,
+                accessibilityIdentifier: "field-automation-editor-prompt"
+            )
+
+            AutomationScheduleSection(
+                lang: lang,
+                schedule: $schedule,
+                customLabel: AutomationScheduleCodec.humanReadableSchedule(from: promptCron),
+                repeatIdentifier: "picker-automation-editor-repeat",
+                timeIdentifier: "picker-automation-editor-time"
+            )
+
+            VStack(alignment: .leading, spacing: PocketIonPopupSpec.underTitle) {
+                PocketIonSheetSection(lang.t("Options", "选项")) {
+                    if !runsInCloud { modelMenu }
+                    projectMenu
+                    AutomationNameRow(
                         lang: lang,
-                        onSignIn: store.automationsNeedSignIn ? { isShowingSignIn = true } : nil
+                        text: $displayName,
+                        accessibilityIdentifier: "field-automation-editor-name"
                     )
                 }
-
-                AutomationInstructionsSection(
-                    lang: lang,
-                    text: $promptText,
-                    isFocused: $isInstructionsFocused,
-                    accessibilityIdentifier: "field-automation-editor-prompt"
-                )
-
-                AutomationScheduleSection(
-                    lang: lang,
-                    schedule: $schedule,
-                    customLabel: AutomationScheduleCodec.humanReadableSchedule(from: promptCron),
-                    repeatIdentifier: "picker-automation-editor-repeat",
-                    timeIdentifier: "picker-automation-editor-time"
-                )
-
-                PocketIonPageSection(lang.t("Options", "选项")) {
-                    PocketIonGroupedCard {
-                        if !runsInCloud {
-                            modelMenu
-                            PocketIonInsetDivider()
-                        }
-                        projectMenu
-                        PocketIonInsetDivider()
-                        AutomationNameRow(
-                            lang: lang,
-                            text: $displayName,
-                            accessibilityIdentifier: "field-automation-editor-name"
-                        )
-                    }
-
-                    PocketIonPageNote(AutomationFormText.runNote(host: store.automationHostName(of: runsIn), lang: lang))
-                }
-            },
-            footer: { EmptyView() }
-        )
+                PocketIonPageNote(AutomationFormText.runNote(host: store.automationHostName(of: runsIn), lang: lang))
+            }
+        }
         .task {
             // The one field that is needed has the cursor; a prompt that came along is left alone to read.
             if promptText.isEmpty { isInstructionsFocused = true }

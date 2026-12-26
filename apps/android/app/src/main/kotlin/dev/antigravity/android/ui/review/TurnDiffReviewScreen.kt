@@ -17,13 +17,11 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -83,11 +81,7 @@ import dev.antigravity.android.core.ui.components.PocketIonFrameButton
 import dev.antigravity.android.core.ui.components.PocketIonFrameCopyButton
 import dev.antigravity.android.core.ui.components.PocketIonFullScreenFrame
 import dev.antigravity.android.core.ui.components.PocketIonGroupedCard
-import dev.antigravity.android.core.ui.components.PocketIonListRow
 import dev.antigravity.android.core.ui.components.PocketIonMenuItem
-import dev.antigravity.android.core.ui.components.PocketIonModalSheet
-import dev.antigravity.android.core.ui.components.PocketIonRowRhythm
-import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
 import dev.antigravity.android.core.ui.components.PocketIonStatusBanner
 import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
 import dev.antigravity.android.core.ui.components.PocketIonToast
@@ -1025,71 +1019,6 @@ private fun DiffCollapsibleFileHeader(
                 thickness = style.metrics.dividerThickness,
                 color = colors.cardBorder,
             )
-        }
-    }
-}
-
-/** Go-to-file modal sheet opened from the top-bar list icon (`PocketIonModalSheet` + segmented rows). */
-@Composable
-private fun GoToFileSheet(
-    diffs: List<FilePatchDiff>,
-    onSelect: (Int) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val spacing = style.spacing
-
-    PocketIonModalSheet(
-        title = tr("Go to file", "跳转到文件"),
-        subtitle = if (diffs.size == 1) tr("1 file", "1 个文件") else tr("${diffs.size} files", "${diffs.size} 个文件"),
-        onDismiss = onDismiss,
-        sheetModifier = Modifier.testTag("diff-file-switcher"),
-    ) {
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(max = 520.dp),
-            verticalArrangement = Arrangement.spacedBy(spacing.androidSegmentedRowGap),
-            contentPadding = PaddingValues(bottom = spacing.s8),
-        ) {
-            itemsIndexed(diffs, key = { index, diff -> "$index:${diff.filePath}" }) { index, diff ->
-                val displayPath = FilePatchDiff.cleanDisplayFilePath(diff.filePath)
-                val fileName = displayPath.substringAfterLast('/').ifBlank { displayPath }
-                val directory = displayPath.substringBeforeLast('/', missingDelimiterValue = "").let {
-                    if (it.isEmpty()) null else "$it/"
-                }
-                PocketIonListRow(
-                    title = fileName,
-                    subtitle = directory,
-                    rhythm = PocketIonRowRhythm.ANDROID_M3,
-                    segmentPosition = PocketIonSegmentedPosition.forIndex(index, diffs.size),
-                    onClick = { onSelect(index) },
-                    modifier = Modifier.testTag("diff-file-row-$index"),
-                    leadingContent = {
-                        AntigravityFileIcon(
-                            path = displayPath,
-                            container = AntigravityFileIconContainer.ANDROID_ROW_BOX,
-                        )
-                    },
-                    trailingContent = {
-                        if (diff.additions > 0 || diff.deletions > 0) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(spacing.s4)) {
-                                Text(
-                                    text = "+${diff.additions}",
-                                    style = style.typography.mono12.copy(fontWeight = FontWeight.SemiBold),
-                                    color = colors.diffAdditionText,
-                                )
-                                Text(
-                                    text = "−${diff.deletions}",
-                                    style = style.typography.mono12.copy(fontWeight = FontWeight.SemiBold),
-                                    color = colors.diffDeletionText,
-                                )
-                            }
-                        }
-                    },
-                )
-            }
         }
     }
 }

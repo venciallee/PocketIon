@@ -1,5 +1,6 @@
 package dev.antigravity.android.ui.automations
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxSize
@@ -29,6 +30,7 @@ import dev.antigravity.android.core.ui.components.PocketIonSegmentedGroup
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
+import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.ConnectionState
@@ -132,7 +134,7 @@ fun AutomationNewScreen(
         }
     }
 
-    Box(modifier = modifier.fillMaxSize()) {
+    Box(modifier = modifier.fillMaxSize().background(LocalPocketIonStyle.current.colors.canvasObsidian)) {
         AutomationFormSheet(
             title = UeWords.newAutomation(lang),
             submitLabel = tr("Create", "创建"),
@@ -242,7 +244,7 @@ fun AutomationEditScreen(
         }
     }
 
-    Box(modifier = modifier.fillMaxSize()) {
+    Box(modifier = modifier.fillMaxSize().background(LocalPocketIonStyle.current.colors.canvasObsidian)) {
         AutomationFormSheet(
             title = UeWords.editAutomation(lang),
             submitLabel = tr("Save", "保存"),

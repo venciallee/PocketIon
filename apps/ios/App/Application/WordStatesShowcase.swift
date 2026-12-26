@@ -73,7 +73,7 @@ struct WordStatesShowcase: View {
         case .sideQuestion:
             SideQuestionSheetView(store: store)
         case .projectOffline, .projectComputer:
-            CreateProjectSheetView(store: store, isPresentedAsNativeSheet: true)
+            CreateProjectSheetView(store: store)
         }
     }
 
@@ -169,7 +169,6 @@ struct WordStatesShowcase: View {
                         onDismiss: {}
                     )
                 }
-                FeatureNeedsPCUpdatePill(lang: lang)
             }
             .padding(PocketIonSpacing.s12)
         }

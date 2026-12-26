@@ -7,6 +7,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.test.espresso.Espresso
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.ui.chat.DesktopCompatUpdateGuideSheet
 import dev.antigravity.shared.model.AppLanguage
@@ -58,15 +59,16 @@ class DesktopCompatUpdateGuideSheetTest {
 
         composeRule.onNodeWithTag("sheet-desktop-version-compat").assertIsDisplayed()
         composeRule.onNodeWithText("版本兼容正常").assertIsDisplayed()
-        composeRule.onNodeWithTag("btn-compat-sheet-close").assertIsDisplayed()
-        composeRule.onNodeWithTag("btn-compat-sheet-done").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-sheet-action").assertIsDisplayed()
+        composeRule.onAllNodesWithText("完成").assertCountEquals(0)
 
         // No redundant "Copy steps" action and no irrelevant desktop update steps when compatible.
         composeRule.onAllNodesWithText("复制步骤", substring = true).assertCountEquals(0)
         composeRule.onAllNodesWithText("Copy steps", substring = true).assertCountEquals(0)
         composeRule.onAllNodesWithText("检查更新", substring = true).assertCountEquals(0)
 
-        composeRule.onNodeWithTag("btn-compat-sheet-close").performClick()
+        Espresso.pressBack()
+        composeRule.waitForIdle()
         assertEquals(1, dismissCount)
         assertEquals(0, retryCount)
     }
@@ -103,7 +105,7 @@ class DesktopCompatUpdateGuideSheetTest {
         composeRule.onNodeWithText("Side question").assertIsDisplayed()
         composeRule.onAllNodesWithText("Copy steps", substring = true).assertCountEquals(0)
 
-        composeRule.onNodeWithTag("btn-compat-sheet-done").performClick()
+        composeRule.onNodeWithTag("btn-sheet-action").performClick()
         assertEquals(1, retryCount)
         assertEquals(1, dismissCount)
     }

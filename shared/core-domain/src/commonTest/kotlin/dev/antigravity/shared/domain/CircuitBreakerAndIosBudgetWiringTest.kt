@@ -726,7 +726,7 @@ class CircuitBreakerAndIosBudgetWiringTest {
             assertEquals(null, syncStore.state.value.errorText)
             workspaceStore.clearStaleErrorsOnRecovery()
             assertEquals(null, workspaceStore.state.value.lastCapabilityError)
-            assertTrue(workspaceStore.state.value.repoBranchErrorByKey.isEmpty())
+            assertTrue(workspaceStore.state.value.repoBranchFailureByKey.isEmpty())
         }
     }
 }

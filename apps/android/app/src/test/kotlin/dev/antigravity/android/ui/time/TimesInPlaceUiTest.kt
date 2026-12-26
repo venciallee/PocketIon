@@ -18,8 +18,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
+import dev.antigravity.android.ui.chat.ApprovalCommandDetailBottomSheet
+import dev.antigravity.android.ui.chat.ApprovalCommandDetailPreview
 import dev.antigravity.android.ui.chat.CascadeStepItemView
-import dev.antigravity.android.ui.chat.CommandOutputFullScreenDialog
 import dev.antigravity.android.ui.chat.CommandOutputFullScreenPreview
 import dev.antigravity.android.ui.chat.ContextCandidateSubtitle
 import dev.antigravity.android.ui.chat.OfflineReconnectingLiveLine
@@ -126,16 +127,16 @@ class TimesInPlaceUiTest {
                 commandLine = "go test ./...", output = "ok", exitCode = 0, durationMs = 42_000, hostLabel = null, isRunning = false,
             ),
         )
-        show { CommandOutputFullScreenDialog(preview = command, onDismiss = {}) }
-        composeRule.onNodeWithText("exit 0 · 42s", substring = true).assertIsDisplayed()
+        show { ApprovalCommandDetailBottomSheet(ApprovalCommandDetailPreview.fromCommandOutput(command), onDismiss = {}) }
+        composeRule.onNodeWithText("Finished in 42s").assertIsDisplayed()
 
         command = command.copy(durationMs = 372_000)
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("exit 0 · 6m", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Finished in 6m").assertIsDisplayed()
 
         command = command.copy(exitCode = null, isRunning = true)
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("running", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Running…").assertIsDisplayed()
         composeRule.onNodeWithText("6:12", substring = true).assertDoesNotExist()
 
         command = command.copy(exitCode = 0, durationMs = null, isRunning = false)

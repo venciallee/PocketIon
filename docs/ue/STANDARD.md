@@ -187,6 +187,7 @@ iPhone `AntigravityBrandMark, on its tile AntigravityBrandVectorBadge` · Androi
 | Room for a row’s icon | 34 | 40 | `Row.slot` |
 | Row, one line | 52 | 56 | `Row.one` |
 | Row, two lines | 60 | 72 | `Row.two` |
+| Height of the tinted badge in that room | 28 | 40 | `Row.badge` |
 | A conversation in the sidebar | 44 | 48 | `Row.conversation` |
 | The dot in front of a row’s second line | 7 | 7 | `Row.dot` |
 
@@ -318,6 +319,7 @@ iPhone `AntigravityBrandMark, on its tile AntigravityBrandVectorBadge` · Androi
 | The list fades out above it over | 28 | 28 | `Sheet.pinnedFade` |
 | A grey section title while a list comes, its length | 92 | 92 | `Sheet.greyTitle` |
 | A list opens as high as its rows up to here, else half. Android: half, from Material | 440 | the system’s | `Sheet.fittedMax` |
+| Tabs over its list: one track, on Android filter chips | 36 | 32 | `Sheet.tabs` |
 
 Allowed distances: 2, 4, 6, 8, 12, 16, 20, 24, 32.
 
@@ -626,10 +628,18 @@ That is iPhone. Android has the ripple.
 | Delayed | 同步延迟 | Behind for 10 s, and the last check failed | Sync delayed, Degraded, Stale |
 | Connecting | 正在连接 | Read aloud while the ring turns for the first time | Loading |
 | Reconnecting | 正在重连 | It was there a moment ago, the app tries again | Connecting again |
+| No conversations yet | 还没有对话 | A list of conversations that has none | No recent chats |
+| No project | 无项目 | A conversation that belongs to none | No Project, Outside of project |
+| New project | 新建项目 | Makes one, pinned under the list | New Project… |
+| New worktree | 新建 Worktree | The next conversation gets its own checkout | Create worktree |
+| Local | 本地 | What runs on your computers, over their projects | Desktop |
+| Clear search | 清除搜索 | Empties the search field: the button under “No matches for …”, and read aloud for the one in the field | Reset, Clear |
+| Reconnect | 重新连接 | The button under a computer that can’t be reached | Connect again, Retry |
+| Needs review | 待审查 | An artifact that waits for you to read it, in amber | Draft ready, Review needed |
 | No Network | 无网络 | The phone itself has no network. In place of the name | No internet, Offline |
 | Sign in needed | 需要重新登录 | The computer is there, but the sign-in for it has ended | Session expired, Unauthorized |
 | Show them all | 全部显示 | What a tap on “9 more” does, read aloud | Expand, Load more |
-| Cloud | 云端 | The name of the computer in the cloud | Antigravity, Remote, VM |
+| Cloud | 云端 | The name of the computer in the cloud, and what runs without one of yours | Antigravity Cloud, Remote, VM |
 | This computer | 这台电脑 | Alone, in a list or as a title: a computer whose name isn’t known | Desktop, This Mac/PC, Host |
 | Your computer | 你的电脑 | In a sentence about a computer without a name. Inside the sentence without its capital | The computer, The host |
 | All computers | 全部电脑 | The choice that shows every computer | All hosts |
@@ -638,7 +648,6 @@ That is iPhone. Android has the ripple.
 | Update | 更新 | Shows how to update Antigravity or this app | Update PC, Upgrade |
 | Not available | 不可用 | Only read aloud, for a row that can’t be picked. Its second line says why | Disabled |
 | Edit | 编辑 | Puts a message back into the box | Modify, Re-edit |
-| Clear search | 清除搜索内容 | Only read aloud, for the button that empties a search field | Reset |
 | Earlier messages | 更早消息 | On top of a conversation, the button that gets more | Load earlier messages |
 | Getting earlier messages | 正在获取更早消息 | On top of a conversation, while they come, for more than 2 s | Loading earlier messages |
 | Slow connection | 网络较慢 | On top of a conversation, while they come, for more than 10 s | Slow network |
@@ -671,6 +680,9 @@ That is iPhone. Android has the ripple.
 | {what} refused access | {what} 拒绝了访问 | The title when the computer said no to this phone. what: its name | Host rejected access, 401, 403 |
 | Sign in again on {what}, then retry. | 请在 {what} 上重新登录，然后重试。 | The computer rejected this phone. what: its name | Unauthorized, HTTP 401 |
 | Loading {what} | 正在加载{what} | Only read aloud, while grey bars show. what: artifacts · 产物 | Loading… |
+| You can start on {what}. | 可以先从 {what} 开始。 | After why the branches didn’t load. what: the default branch | Use {what} for now |
+| Last seen {what} | {what}在线 | After Offline, when we know it. what: a time in a line with other words, 2h ago · 2 小时前 | Last online, Last active |
+| {what} copied | 已复制{what} | The toast after a tap that copies. what: Path · 路径 | Copied to clipboard |
 | Connecting to {what} | 正在连接 {what} | Under grey bars or a ring, after 2 s. what: the computer’s name | Loading, Please wait |
 | Couldn’t find {what} | 没有找到 {what} | The computer doesn’t know a skill any more, under the message that asked for it. what: its name | Unknown skill, Skill not found |
 | Remove {what} | 移除 {what} | The ✕ of a chip, only read aloud. what: /automation | Remove workflow, Tap to remove |

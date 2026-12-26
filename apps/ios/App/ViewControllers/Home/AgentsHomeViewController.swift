@@ -39,7 +39,6 @@ public struct AgentsHomeViewController: View {
     public var onSelectTab: ((ShellTab) -> Void)?
     public var onOpenSidebar: (() -> Void)?
     public var onOpenDisplayOptions: (() -> Void)?
-    public var onOpenNewProject: (() -> Void)?
     public var onOpenContextMenuPreview: (() -> Void)?
     public var onOpenConversation: ((String) -> Void)?
     public var onOpenSettings: (() -> Void)?
@@ -50,7 +49,6 @@ public struct AgentsHomeViewController: View {
     @Environment(LaunchMotion.self) private var launch: LaunchMotion?
     private let initialShowGlobalSearch: Bool
     @State private var homeListOrder: [String] = []
-    @State private var listContentHeight: CGFloat = 0
     @State private var activeHomeSheet: HomeModalSheet?
     @State private var conversationDialog: HomeConversationDialog?
     @State private var pendingOpenConversationId: String? = nil
@@ -89,13 +87,13 @@ public struct AgentsHomeViewController: View {
     private enum HomeModalSheet: String, Identifiable {
         case globalSearch
         case displayOptions
-        case newProject
         case contextMenu
         case googleSignIn
         case pendingApprovals
         case unreadConversations
         case runningConversations
         case branchPicker
+        case projectPicker
 
         var id: String { rawValue }
     }
@@ -112,7 +110,6 @@ public struct AgentsHomeViewController: View {
         onSelectTab: ((ShellTab) -> Void)? = nil,
         onOpenSidebar: (() -> Void)? = nil,
         onOpenDisplayOptions: (() -> Void)? = nil,
-        onOpenNewProject: (() -> Void)? = nil,
         onOpenContextMenuPreview: (() -> Void)? = nil,
         onOpenConversation: ((String) -> Void)? = nil,
         onOpenSettings: (() -> Void)? = nil
@@ -122,7 +119,6 @@ public struct AgentsHomeViewController: View {
         self.onSelectTab = onSelectTab
         self.onOpenSidebar = onOpenSidebar
         self.onOpenDisplayOptions = onOpenDisplayOptions
-        self.onOpenNewProject = onOpenNewProject
         self.onOpenContextMenuPreview = onOpenContextMenuPreview
         self.onOpenConversation = onOpenConversation
         self.onOpenSettings = onOpenSettings
@@ -265,69 +261,24 @@ public struct AgentsHomeViewController: View {
         }
     }
 
+    private var projectChoice: HomeProjectChoice {
+        HomeProjectChoice(store: store)
+    }
+
     private var selectableProjects: [ProjectWorkspace] {
-        let scoped = store.projects.filter { proj in
-            !proj.isNoProject && store.projectMatchesHostScope(proj)
-        }
-        if usesLiveStoreData {
-            return scoped
-        }
-        if !scoped.isEmpty { return scoped }
-        let fallbackFixtures = [
-            ProjectWorkspace(
-                id: "ledger-svc",
-                name: "ledger-svc",
-                pathDisplay: "~/code/ledger-svc",
-                workspaceUri: "file:///Users/alex/code/ledger-svc",
-                runtime: .macBookPro,
-                hostName: "MacBook Pro",
-                activeBranch: "main"
-            ),
-            ProjectWorkspace(
-                id: "web-console",
-                name: "acme/web-console",
-                pathDisplay: "Cloud · acme/web-console",
-                workspaceUri: "cloud://acme/web-console",
-                runtime: .cloud,
-                hostName: "Antigravity Cloud",
-                activeBranch: "main"
-            )
-        ]
-        let scopedFallback = fallbackFixtures.filter { store.projectMatchesHostScope($0) }
-        return scopedFallback.isEmpty ? fallbackFixtures : scopedFallback
+        projectChoice.projects
     }
 
     private var isExplicitNoProjectSelected: Bool {
-        AntigravityCloudDetector.isExplicitNoProjectSelection(store.selectedProjectId)
+        projectChoice.isNoProjectPicked
     }
 
     private var resolvedSelectedProject: ProjectWorkspace? {
-        if isExplicitNoProjectSelected {
-            return nil
-        }
-        let currentId = store.selectedProjectId.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !currentId.isEmpty {
-            if let match = selectableProjects.first(where: { $0.id == currentId }) {
-                return match
-            }
-            if let match = selectableProjects.first(where: { $0.name == currentId }) {
-                return match
-            }
-        }
-        if usesLiveStoreData {
-            return store.defaultProject(in: selectableProjects)
-        }
-        if selectedHost == .antigravityCloud {
-            return selectableProjects.first(where: { $0.runtime == .cloud })
-        }
-        return selectableProjects.first(where: { $0.runtime != .cloud }) ?? selectableProjects.first
+        projectChoice.selected
     }
 
     private var isSelectedProjectCloud: Bool {
-        if let project = resolvedSelectedProject {
-            return project.runtime == .cloud
-        }
-        return selectedHost == .antigravityCloud || (selectedHost == .allHosts && store.isCloudOnlyConnected)
+        projectChoice.isCloud
     }
 
     private func syncSelectedProjectWithLiveStore() {
@@ -505,12 +456,9 @@ public struct AgentsHomeViewController: View {
                 if !isAutocompleteOpen {
                     HomeComposerProjectSelectorBarView(
                         store: store,
-                        onOpenNewProject: {
-                            if let onOpenNewProject {
-                                onOpenNewProject()
-                            } else {
-                                activeHomeSheet = .newProject
-                            }
+                        onOpenProjectPicker: {
+                            dismissHomeKeyboard()
+                            activeHomeSheet = .projectPicker
                         },
                         onOpenBranchPicker: {
                             dismissHomeKeyboard()
@@ -603,7 +551,7 @@ public struct AgentsHomeViewController: View {
         }) { modal in
             switch modal {
             case .globalSearch:
-                GlobalConversationSearchSheet(
+                GlobalSearchSheet(
                     store: store,
                     onSelectConversation: { cid in
                         pendingOpenConversationId = cid
@@ -619,24 +567,13 @@ public struct AgentsHomeViewController: View {
                 )
 
             case .displayOptions:
-                DisplayOptionsSheetView(
-                    store: store,
-                    isPresentedAsNativeSheet: true,
-                    onDismiss: { activeHomeSheet = nil }
-                )
-                .pocketIonModalSheetPresentation(preset: .custom([.fraction(0.72), .large]))
+                DisplayOptionsSheetView(store: store, onDismiss: { activeHomeSheet = nil })
 
-            case .newProject:
-                CreateProjectSheetView(
-                    store: store,
-                    isPresentedAsNativeSheet: true,
-                    onDismiss: { activeHomeSheet = nil }
-                )
-                .pocketIonModalSheetPresentation(preset: .largeOnly)
+            case .projectPicker:
+                HomeProjectPickerSheet(store: store, onDismiss: { activeHomeSheet = nil })
 
             case .contextMenu:
                 ConversationContextPreviewMenu(store: store, onDismiss: { activeHomeSheet = nil })
-                    .pocketIonModalSheetPresentation(preset: .mediumLarge)
 
             case .googleSignIn:
                 let targetURL = store.lastScannedRelayURL.isEmpty
@@ -1419,7 +1356,6 @@ public struct AgentsHomeViewController: View {
         return Button {
             AntigravityHaptics.selection()
             dismissHomeKeyboard()
-            listContentHeight = 0
             homeListOrder = order.map(\.cascadeId)
             activeHomeSheet = targetSheet
         } label: {
@@ -1458,7 +1394,7 @@ public struct AgentsHomeViewController: View {
         let rows = source.sorted { (ranks[$0.cascadeId] ?? Int.max) < (ranks[$1.cascadeId] ?? Int.max) }
         let ids = rows.map(\.cascadeId)
         let title: String = switch section {
-        case .waiting: lang.t("Needs you", "待你处理")
+        case .waiting: lang.t("Needs you", "需要确认")
         case .unread: lang.t("Unread", "未读")
         case .running: lang.t("Running", "运行中")
         }
@@ -1472,72 +1408,24 @@ public struct AgentsHomeViewController: View {
         case .unread: "home-unread-sheet"
         case .running: "home-running-sheet"
         }
-        let showsApprove = section == .waiting
-            && ((isCurrentHostOnline && approvableCount(in: live) >= 1) || presentation.isBatchOnScreen)
-        // Header 14 + 44 + 10; footer 44 + 16.
-        let headerChromeHeight: CGFloat = 68
-        let footerChromeHeight: CGFloat = showsApprove ? 60 : 0
-        let estimatedContentHeight = listContentHeight > 0
-            ? listContentHeight
-            : CGFloat(max(rows.count, 1)) * HomeListMetrics.rowHeight + (showsApprove ? 18 : 20)
-        let preferredSheetHeight = estimatedContentHeight + headerChromeHeight + footerChromeHeight
 
-        return VStack(spacing: 0) {
-            PocketIonSheetHeaderBar(
-                title: "\(title) · \(live.count)",
-                closeAccessibilityLabel: lang.t("Close", "关闭"),
-                closeAccessibilityIdentifier: closeId,
-                horizontalPadding: PocketIonSpacing.s16,
-                onClose: { activeHomeSheet = nil }
-            )
-            .padding(.top, PocketIonSpacing.s14)
-            .padding(.bottom, PocketIonSpacing.s10)
+        let header = PocketIonSheetHeader.title("\(title) · \(live.count)")
+        let identifiers = PocketIonSheetIdentifiers(close: closeId)
+        let close = { activeHomeSheet = nil }
 
-            ScrollView(.vertical, showsIndicators: true) {
-                PocketIonSheetNestedCard {
-                    LazyVStack(spacing: 0) {
-                        ForEach(rows, id: \.cascadeId) { summary in
-                            Group {
-                                switch section {
-                                case .waiting:
-                                    homeNeedsYouRow(summary, isFirst: false, isAnimated: !store.isVerificationMode)
-                                case .unread:
-                                    homeUnreadRow(summary, inSheet: true)
-                                case .running:
-                                    homeRunningRow(summary, isAnimated: !store.isVerificationMode)
-                                }
-                            }
-                            .transition(homeListTransition)
-                            if summary.cascadeId != ids.last {
-                                homeRowDivider.transition(homeListTransition)
-                            }
-                        }
-                    }
-                    .animation(
-                        reduceMotion || store.isVerificationMode
-                            ? nil
-                            : HomeListMotion.fold(afterLeave: presentation.isLeaving),
-                        value: ids
-                    )
+        return Group {
+            if section == .waiting {
+                PocketIonModalSheet(.list, header: header, identifiers: identifiers, onClose: close) {
+                    homeListRows(rows, section: section)
+                } pinned: {
+                    homeApproveButton(live: live, isWide: true)
                 }
-                .padding(.horizontal, PocketIonSpacing.s16)
-                .padding(.top, PocketIonSpacing.s4)
-                .padding(.bottom, showsApprove ? PocketIonSpacing.s14 : PocketIonSpacing.s16)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                    if height > 0 && abs(height - listContentHeight) > 1 { listContentHeight = height }
+            } else {
+                PocketIonModalSheet(.list, header: header, identifiers: identifiers, onClose: close) {
+                    homeListRows(rows, section: section)
                 }
-            }
-            .antigravitySoftVerticalScrollEdges()
-
-            if showsApprove {
-                homeApproveButton(live: live, isWide: true)
-                    .padding(.horizontal, PocketIonSpacing.s16)
-                    .padding(.bottom, PocketIonSpacing.s16)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .antigravityLiquidGlassSheetSurface(isNativeSheet: true)
-        .accessibilityElement(children: .contain)
         .accessibilityIdentifier(sheetId)
         .modifier(HomeConversationDialogs(store: store, dialog: $conversationDialog))
         .onChange(of: ids, initial: true) { _, new in
@@ -1545,7 +1433,34 @@ public struct AgentsHomeViewController: View {
             else if new != homeListOrder { homeListOrder = new }
         }
         .pageNow()
-        .pocketIonModalSheetPresentation(preset: .custom([.height(preferredSheetHeight), .large]))
+    }
+
+    private func homeListRows(_ rows: [CascadeSummary], section: HomeListSection) -> some View {
+        let ids = rows.map(\.cascadeId)
+        return PocketIonSheetSection {
+            ForEach(rows, id: \.cascadeId) { summary in
+                Group {
+                    switch section {
+                    case .waiting:
+                        homeNeedsYouRow(summary, isFirst: false, isAnimated: !store.isVerificationMode)
+                    case .unread:
+                        homeUnreadRow(summary, inSheet: true)
+                    case .running:
+                        homeRunningRow(summary, isAnimated: !store.isVerificationMode)
+                    }
+                }
+                .transition(homeListTransition)
+                if summary.cascadeId != ids.last {
+                    homeRowDivider.transition(homeListTransition)
+                }
+            }
+        }
+        .animation(
+            reduceMotion || store.isVerificationMode
+                ? nil
+                : HomeListMotion.fold(afterLeave: presentation.isLeaving),
+            value: ids
+        )
     }
 
     // MARK: - Isolated Home Composer & Autocomplete Subviews (kept out of root `body`)
@@ -1647,48 +1562,15 @@ public struct AgentsHomeViewController: View {
     }
 }
 
-/// Isolated project + branch bar above `ChatComposerView`, so selecting a project or branch never
-/// destroys the `Menu` anchor mid-collapse or rebuilds the entire `AgentsHomeViewController` +
-/// `ChatComposerView` tree on the collapse frame. Home updates still re-evaluate this view (its
-/// closures are new each time); `HomeProjectMenuContent` is what keeps them out of the open menu.
+/// Isolated project + branch bar above `ChatComposerView`, so that picking one of them doesn't rebuild the whole
+/// `AgentsHomeViewController` + `ChatComposerView` tree.
 private struct HomeComposerProjectSelectorBarView: View {
     @Bindable var store: AntigravitySessionStore
-    var onOpenNewProject: () -> Void
+    var onOpenProjectPicker: () -> Void
     var onOpenBranchPicker: () -> Void
-
-    @State private var deferredProjectSelectTask: Task<Void, Never>?
 
     private var lang: AppLanguage {
         store.appearancePreferences.language
-    }
-
-    private var selectedHost: AgentsHostFilterScope {
-        store.selectedHostScope
-    }
-
-    private var usesLiveStoreData: Bool {
-        !store.isVerificationMode || store.hasPairedBackend || store.isLiveBackendConnected
-    }
-
-    private var isHomePullToRefreshEnabled: Bool {
-        usesLiveStoreData && store.hasPairedBackend
-    }
-
-    private var selectedHostDisplayName: String {
-        switch selectedHost {
-        case .antigravityCloud:
-            return "Antigravity Cloud"
-        case .localHost(let id, let name):
-            return store.resolvedHostName(forInstanceUuid: id, fallback: name)
-        case .allHosts:
-            if store.hasPairedBackend {
-                if store.isCloudOnlyConnected {
-                    return "Antigravity Cloud"
-                }
-                return store.pairedLocalHosts.count > 1 ? lang.t("All Hosts", "全部主机") : store.activeHost.hostname
-            }
-            return store.isVerificationMode ? store.activeHost.hostname : lang.t("Desktop", "桌面设备")
-        }
     }
 
     private func resolvedBranchChipTitle(for project: ProjectWorkspace) -> String {
@@ -1710,180 +1592,28 @@ private struct HomeComposerProjectSelectorBarView: View {
         return project.defaultBranchName
     }
 
-    private var selectableProjects: [ProjectWorkspace] {
-        let scoped = store.projects.filter { proj in
-            !proj.isNoProject && store.projectMatchesHostScope(proj)
-        }
-        if usesLiveStoreData {
-            return scoped
-        }
-        if !scoped.isEmpty { return scoped }
-        let fallbackFixtures = [
-            ProjectWorkspace(
-                id: "ledger-svc",
-                name: "ledger-svc",
-                pathDisplay: "~/code/ledger-svc",
-                workspaceUri: "file:///Users/alex/code/ledger-svc",
-                runtime: .macBookPro,
-                hostName: "MacBook Pro",
-                activeBranch: "main"
-            ),
-            ProjectWorkspace(
-                id: "web-console",
-                name: "acme/web-console",
-                pathDisplay: "Cloud · acme/web-console",
-                workspaceUri: "cloud://acme/web-console",
-                runtime: .cloud,
-                hostName: "Antigravity Cloud",
-                activeBranch: "main"
-            )
-        ]
-        let scopedFallback = fallbackFixtures.filter { store.projectMatchesHostScope($0) }
-        return scopedFallback.isEmpty ? fallbackFixtures : scopedFallback
-    }
-
-    private var isExplicitNoProjectSelected: Bool {
-        AntigravityCloudDetector.isExplicitNoProjectSelection(store.selectedProjectId)
-    }
-
-    private var resolvedSelectedProject: ProjectWorkspace? {
-        if isExplicitNoProjectSelected {
-            return nil
-        }
-        let currentId = store.selectedProjectId.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !currentId.isEmpty {
-            if let match = selectableProjects.first(where: { $0.id == currentId }) {
-                return match
-            }
-            if let match = selectableProjects.first(where: { $0.name == currentId }) {
-                return match
-            }
-        }
-        if usesLiveStoreData {
-            return store.defaultProject(in: selectableProjects)
-        }
-        if selectedHost == .antigravityCloud {
-            return selectableProjects.first(where: { $0.runtime == .cloud })
-        }
-        return selectableProjects.first(where: { $0.runtime != .cloud }) ?? selectableProjects.first
-    }
-
-    private var isShowingProjectLoadingPlaceholder: Bool {
-        guard resolvedSelectedProject == nil, !isExplicitNoProjectSelected, usesLiveStoreData else {
-            return false
-        }
-        if store.isSwitchingHost {
-            return true
-        }
-        let isCloudScoped = (selectedHost == .antigravityCloud)
-            || (selectedHost == .allHosts && store.isCloudOnlyConnected)
-        if isCloudScoped && store.hasCompletedCloudSync {
-            return false
-        }
-        return store.isRefreshingSelectedHost
-    }
-
-    private var resolvedSelectedProjectTitle: String {
-        if isExplicitNoProjectSelected {
-            return lang.t("No Project", "无项目")
-        }
-        if let project = resolvedSelectedProject {
-            return project.name
-        }
-        if store.isVerificationMode {
-            return "ledger-svc"
-        }
-        if usesLiveStoreData && isShowingProjectLoadingPlaceholder {
-            return lang.t("Loading...", "加载中...")
-        }
-        return lang.t("No Project", "无项目")
-    }
-
-    private var isSelectedProjectCloud: Bool {
-        if let project = resolvedSelectedProject {
-            return project.runtime == .cloud
-        }
-        return selectedHost == .antigravityCloud || (selectedHost == .allHosts && store.isCloudOnlyConnected)
-    }
-
-    /// Defers live project selection past UIKit's `UIMenu` collapse morph so the anchor label does
-    /// not resize/re-layout or run synchronous `UserDefaults` + JSON encoding mid-collapse.
-    private func selectHomeProjectAfterMenuCollapse(_ projectSlug: String, workspaceUri: String) {
-        deferredProjectSelectTask?.cancel()
-        if store.isVerificationMode {
-            store.selectHomeProject(projectSlug, workspaceUri: workspaceUri)
-            return
-        }
-        deferredProjectSelectTask = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(140))
-            guard !Task.isCancelled else { return }
-            store.selectHomeProject(projectSlug, workspaceUri: workspaceUri)
-        }
-    }
-
-    private var projectMenuSnapshot: HomeProjectMenuSnapshot {
-        let projects = selectableProjects
-        let selectedId = resolvedSelectedProject?.id
-        let localProjects = projects.filter { $0.runtime != .cloud }
-        let duplicateLocalNames = DeviceGroupingHelper.duplicateLocalProjectNames(in: localProjects)
-        let emptyMessage: String? = {
-            guard projects.isEmpty, usesLiveStoreData else { return nil }
-            return (store.isSwitchingHost || store.isRefreshingSelectedHost)
-                ? lang.t("Syncing repositories...", "正在同步仓库...")
-                : lang.t("No repositories on \(selectedHostDisplayName)", "\(selectedHostDisplayName) 上暂无仓库")
-        }()
-        return HomeProjectMenuSnapshot(
-            localProjects: localProjects.map { project in
-                let isDuplicate = duplicateLocalNames.contains(
-                    project.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                )
-                let hostSuffix = isDuplicate ? DeviceGroupingHelper.cleanDeviceLabel(project.hostName, fallback: "") : ""
-                return .init(
-                    id: project.id,
-                    workspaceUri: project.workspaceUri,
-                    title: hostSuffix.isEmpty ? project.name : "\(project.name) · \(hostSuffix)",
-                    isSelected: project.id == selectedId
-                )
-            },
-            cloudProjects: projects.filter { $0.runtime == .cloud }.map { project in
-                .init(
-                    id: project.id,
-                    workspaceUri: project.workspaceUri,
-                    title: project.name,
-                    isSelected: project.id == selectedId
-                )
-            },
-            isNoProjectSelected: isExplicitNoProjectSelected
-                || (selectedId == nil && usesLiveStoreData && !isShowingProjectLoadingPlaceholder),
-            emptyMessage: emptyMessage,
-            language: lang
-        )
+    private func projectTitle(_ choice: HomeProjectChoice) -> String {
+        if let project = choice.selected { return project.name }
+        if choice.isNoProjectPicked { return PocketIonWords.noProject(lang) }
+        if store.isVerificationMode { return "ledger-svc" }
+        return choice.isStillLoading ? lang.t("Loading...", "加载中...") : PocketIonWords.noProject(lang)
     }
 
     var body: some View {
-        let selectedProject = resolvedSelectedProject
-        let isCloud = isSelectedProjectCloud
+        let choice = HomeProjectChoice(store: store)
+        let selectedProject = choice.selected
+        let isCloud = choice.isCloud
 
         HomeSelectorPillRowLayout(spacing: PocketIonSpacing.s8) {
-            Menu {
-                HomeProjectMenuContent(
-                    snapshot: projectMenuSnapshot,
-                    onSelect: { projectId, workspaceUri in
-                        selectHomeProjectAfterMenuCollapse(projectId, workspaceUri: workspaceUri)
-                    },
-                    onSync: {
-                        Task {
-                            _ = await store.refreshConversationsForHostScope(selectedHost, forceFullSync: true, isUserInitiated: true)
-                        }
-                    },
-                    onNewProject: onOpenNewProject
-                )
-                .equatable()
+            Button {
+                AntigravityHaptics.selection()
+                onOpenProjectPicker()
             } label: {
-                ComposerTargetPill(title: resolvedSelectedProjectTitle) {
+                ComposerTargetPill(title: projectTitle(choice)) {
                     ComposerProjectMark(hasProject: selectedProject != nil, isCloud: isCloud)
                 }
             }
+            .buttonStyle(.plain)
             .accessibilityValue(isCloud ? "cloud" : "local")
             .accessibilityIdentifier("home-project-selector")
 
@@ -1903,10 +1633,6 @@ private struct HomeComposerProjectSelectorBarView: View {
             }
         }
         .composerTargetRow()
-        .onDisappear {
-            deferredProjectSelectTask?.cancel()
-            deferredProjectSelectTask = nil
-        }
     }
 }
 
@@ -5135,416 +4861,6 @@ private struct DrawerFooterHostStatusView: View {
     }
 }
 
-// MARK: - Global Conversation Search Sheet (Board 021)
-
-private struct GlobalConversationSearchSheet: View {
-    @Bindable var store: AntigravitySessionStore
-    var onSelectConversation: (String) -> Void
-    var onSelectProject: (String) -> Void
-    var onDismiss: () -> Void
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var query: String = ""
-    @State private var debouncedMatches: [CascadeSummary] = []
-    @State private var debouncedProjectMatches: [ProjectWorkspace] = []
-    @State private var resolvedProjectNamesById: [String: String] = [:]
-    @State private var hasComputedInitialMatches: Bool = false
-    @State private var searchTask: Task<Void, Never>? = nil
-    @State private var preloadCoalescer = DrawerScrollPreloadCoalescer()
-    @State private var isTyping: Bool = false
-    @State private var listHeight: CGFloat = 0
-
-    /// Field and its margins above the list: 16 + 44 + 12.
-    private static let headerHeight = PocketIonSpacing.s16 + PocketIonMetrics.GlassControl.iconButtonSize + PocketIonSpacing.s12
-    private static let emptyStateHeight: CGFloat = 220
-
-    /// A short list makes a short sheet. Typing takes the full height, so the field stays put while results change.
-    private var sheetPresentation: PocketIonFittedSheetPresentation {
-        PocketIonFittedSheetPresentation(
-            contentHeight: Self.headerHeight + (listHeight > 0 ? listHeight : Self.emptyStateHeight),
-            expandedDetents: isTyping || !trimmedQuery.isEmpty ? [.large] : nil,
-            fullHeight: SheetRoom.fullHeight
-        )
-    }
-
-    private var lang: AppLanguage {
-        store.appearancePreferences.language
-    }
-
-    private var trimmedQuery: String {
-        query.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private func baseSearchPool() -> (
-        summaries: [CascadeSummary],
-        titlesById: [String: String],
-        projectNamesById: [String: String],
-        projects: [ProjectWorkspace]
-    ) {
-        let isLive = !store.isVerificationMode || store.hasPairedBackend || store.isLiveBackendConnected
-        let projects = store.projects.filter { proj in
-            !proj.isNoProject && (!isLive || store.projectMatchesHostScope(proj))
-        }
-        var seenIds = Set<String>()
-        var pool: [CascadeSummary] = []
-        pool.reserveCapacity(store.summaries.count)
-        var titles: [String: String] = [:]
-        titles.reserveCapacity(store.summaries.count)
-        var projectNames: [String: String] = [:]
-        projectNames.reserveCapacity(store.summaries.count)
-        for s in store.summaries {
-            guard !s.isArchived,
-                  !store.isUnsentLocalNewConversation(s.cascadeId),
-                  (!isLive || store.summaryMatchesHostScope(s)),
-                  seenIds.insert(s.id).inserted else {
-                continue
-            }
-            pool.append(s)
-            titles[s.cascadeId] = store.displayTitle(for: s)
-            if let resolved = ConversationSearchMatcher.resolveProjectDisplayName(for: s, projects: projects) {
-                projectNames[s.cascadeId] = resolved
-            }
-        }
-        return (pool, titles, projectNames, projects)
-    }
-
-    private nonisolated static func filterAndRankGlobalSearch(
-        pool: [CascadeSummary],
-        titlesById: [String: String],
-        projectNamesById: [String: String],
-        projects: [ProjectWorkspace],
-        query: String
-    ) -> (chats: [CascadeSummary], projects: [ProjectWorkspace]) {
-        let tokens = ConversationSearchMatcher.tokenize(query)
-        guard !tokens.isEmpty else {
-            return (Array(pool.prefix(12)), [])
-        }
-        let normalizedQuery = tokens.joined(separator: " ")
-        let chatMatches = pool.compactMap { s -> (summary: CascadeSummary, score: Int)? in
-            let title = titlesById[s.cascadeId] ?? s.title
-            guard let score = ConversationSearchMatcher.scoreConversationTokens(
-                title: title,
-                projectDisplayName: projectNamesById[s.cascadeId],
-                normalizedQuery: normalizedQuery,
-                tokens: tokens
-            ) else {
-                return nil
-            }
-            return (s, score)
-        }
-        .sorted { lhs, rhs in
-            if lhs.score != rhs.score { return lhs.score > rhs.score }
-            if lhs.summary.updatedAt != rhs.summary.updatedAt {
-                return lhs.summary.updatedAt > rhs.summary.updatedAt
-            }
-            return lhs.summary.cascadeId < rhs.summary.cascadeId
-        }
-        .map(\.summary)
-
-        let projectMatches = projects.compactMap { proj -> (project: ProjectWorkspace, score: Int)? in
-            guard let score = ConversationSearchMatcher.scoreProjectTokens(
-                name: proj.name,
-                normalizedQuery: normalizedQuery,
-                tokens: tokens
-            ) else {
-                return nil
-            }
-            return (proj, score)
-        }
-        .sorted { lhs, rhs in
-            if lhs.score != rhs.score { return lhs.score > rhs.score }
-            let cmp = lhs.project.name.localizedCaseInsensitiveCompare(rhs.project.name)
-            return cmp == .orderedSame ? (lhs.project.id < rhs.project.id) : (cmp == .orderedAscending)
-        }
-        .map(\.project)
-
-        return (chatMatches, projectMatches)
-    }
-
-    private func scheduleOffMainSearch(immediate: Bool) {
-        searchTask?.cancel()
-        let currentQuery = trimmedQuery
-        let (pool, titlesById, projectNamesById, projects) = baseSearchPool()
-        resolvedProjectNamesById = projectNamesById
-        if currentQuery.isEmpty {
-            debouncedMatches = Array(pool.prefix(12))
-            debouncedProjectMatches = []
-            hasComputedInitialMatches = true
-            return
-        }
-        if immediate || store.isVerificationMode {
-            let result = Self.filterAndRankGlobalSearch(
-                pool: pool,
-                titlesById: titlesById,
-                projectNamesById: projectNamesById,
-                projects: projects,
-                query: currentQuery
-            )
-            debouncedMatches = result.chats
-            debouncedProjectMatches = result.projects
-            hasComputedInitialMatches = true
-            return
-        }
-        searchTask = Task {
-            try? await Task.sleep(for: .milliseconds(120))
-            guard !Task.isCancelled else { return }
-            let result = await Task.detached(priority: .userInitiated) {
-                Self.filterAndRankGlobalSearch(
-                    pool: pool,
-                    titlesById: titlesById,
-                    projectNamesById: projectNamesById,
-                    projects: projects,
-                    query: currentQuery
-                )
-            }.value
-            guard !Task.isCancelled else { return }
-            await MainActor.run {
-                debouncedMatches = result.chats
-                debouncedProjectMatches = result.projects
-                hasComputedInitialMatches = true
-            }
-        }
-    }
-
-    var body: some View {
-        let results = hasComputedInitialMatches ? debouncedMatches : Array(baseSearchPool().summaries.prefix(12))
-        let projectResults = trimmedQuery.isEmpty ? [] : debouncedProjectMatches
-
-        VStack(spacing: 0) {
-            AntigravityLiquidGlassSearchField(
-                text: $query,
-                placeholder: lang.t("Search chats & projects", "搜索对话与项目"),
-                isOnPage: true,
-                inputAccessibilityIdentifier: "global-search-input",
-                clearAccessibilityLabel: lang.t("Clear search", "清除搜索内容"),
-                dismissAccessibilityLabel: lang.t("Close search", "关闭搜索"),
-                dismissAccessibilityIdentifier: "btn-close-global-search",
-                onFocusChange: { isTyping = $0 },
-                onDismiss: onDismiss
-            )
-            .padding(.horizontal, PocketIonSpacing.s16)
-            .padding(.top, PocketIonSpacing.s16)
-            .padding(.bottom, PocketIonSpacing.s12)
-            .onAppear {
-                scheduleOffMainSearch(immediate: true)
-            }
-            .onChange(of: query) { _, _ in
-                scheduleOffMainSearch(immediate: false)
-            }
-            .onChange(of: store.summaries.count) { _, _ in
-                scheduleOffMainSearch(immediate: trimmedQuery.isEmpty)
-            }
-            .onDisappear {
-                searchTask?.cancel()
-                searchTask = nil
-            }
-
-            if results.isEmpty && projectResults.isEmpty {
-                VStack(spacing: PocketIonSpacing.s10) {
-                    Spacer(minLength: PocketIonSpacing.s28)
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 28, weight: .light))
-                        .foregroundStyle(AntigravityTheme.inkMuted)
-                    Text(
-                        trimmedQuery.isEmpty
-                            ? lang.t("No recent chats", "暂无最近对话")
-                            : lang.t("No results for \"\(trimmedQuery)\"", "未找到与“\(trimmedQuery)”匹配的内容")
-                    )
-                    .pocketIonFont(.subheadSemibold, maxPointSize: 18)
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .multilineTextAlignment(.center)
-                    Spacer()
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(.horizontal, PocketIonSpacing.s28)
-                .onAppear { listHeight = 0 }
-            } else {
-                ScrollView(.vertical, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: PocketIonSpacing.sectionGap) {
-                        if !projectResults.isEmpty {
-                            VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
-                                PocketIonSectionEyebrow(lang.t("Projects", "项目"))
-
-                                PocketIonGroupedCard {
-                                    LazyVStack(spacing: 0) {
-                                        ForEach(Array(projectResults.enumerated()), id: \.element.id) { index, proj in
-                                            Button {
-                                                AntigravityHaptics.selection()
-                                                onSelectProject(proj.id)
-                                            } label: {
-                                                PocketIonListRow(
-                                                    leading: .badge(
-                                                        systemName: proj.runtime == .cloud ? "cloud.fill" : "folder.fill",
-                                                        slot: .neutral
-                                                    ),
-                                                    title: proj.name,
-                                                    subtitle: proj.pathDisplay,
-                                                    showsChevron: true
-                                                )
-                                            }
-                                            .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.84))
-                                            .accessibilityIdentifier("search-project-\(proj.id)")
-
-                                            if index < projectResults.count - 1 {
-                                                PocketIonInsetDivider()
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        if !results.isEmpty {
-                            VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
-                                PocketIonSectionEyebrow(
-                                    trimmedQuery.isEmpty
-                                        ? lang.t("Recent", "最近")
-                                        : lang.t("Chats (\(results.count))", "对话（\(results.count)）")
-                                )
-
-                                PocketIonGroupedCard {
-                                    LazyVStack(spacing: 0) {
-                                        ForEach(Array(results.enumerated()), id: \.element.id) { index, summary in
-                                            searchResultRow(summary, showsDivider: index < results.count - 1)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    .padding(.horizontal, PocketIonSpacing.s16)
-                    .padding(.top, PocketIonSpacing.s4)
-                    .padding(.bottom, PocketIonSpacing.s20)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { listHeight = $0 }
-                }
-                .scrollBounceBehavior(.basedOnSize)
-                .ignoresSafeArea(.container, edges: .bottom)
-                .antigravitySoftVerticalScrollEdges()
-                .onScrollPhaseChange { _, newPhase in
-                    preloadCoalescer.setScrolling(newPhase != .idle) { ids in
-                        for id in ids {
-                            store.requestPreloadForVisibleConversation(id)
-                        }
-                    }
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .modifier(PocketIonSheetSurface(isPage: true))
-        .modifier(sheetPresentation)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("global-search-sheet")
-        .pageNow()
-    }
-
-    /// Title and project start on one line; the time and, only when something is going on, its mark end the row.
-    private func searchResultRow(_ summary: CascadeSummary, showsDivider: Bool) -> some View {
-        let displayProject = resolvedProjectNamesById[summary.cascadeId]
-            ?? AntigravityCloudDetector.displayProjectLabel(
-                summary.projectSlug,
-                fallback: lang.t(AntigravityCloudDetector.noProjectDisplayName, "最近")
-            )
-        let activity = ConversationRowActivity.of(
-            summary,
-            hasFailedSend: store.hasFailedSend(for: summary.cascadeId),
-            isRetryingSend: store.isRetryingSend(for: summary.cascadeId)
-        )
-
-        return VStack(spacing: 0) {
-            Button {
-                AntigravityHaptics.selection()
-                onSelectConversation(summary.cascadeId)
-            } label: {
-                // Without a time the mark is alone at the end of the row and stands in its middle.
-                HStack(alignment: PocketIonTime.isKnown(summary.updatedAt) ? .top : .center, spacing: PocketIonSpacing.s12) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(store.displayTitle(for: summary))
-                            .pocketIonFont(.calloutSemibold, maxPointSize: 20)
-                            .foregroundStyle(AntigravityTheme.inkReading)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                            .frame(minHeight: 21)
-
-                        searchSubtitle(project: displayProject, activity: activity)
-                            .pocketIonFont(.footnote, maxPointSize: 16)
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                            .frame(minHeight: 18)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                    VStack(alignment: .trailing, spacing: 1) {
-                        RowTime(id: summary.cascadeId, at: summary.updatedAt, language: lang)
-                            .frame(minHeight: 21)
-
-                        if let activity {
-                            searchActivityMark(activity)
-                                .frame(minHeight: 18)
-                                // The words beside the project already say it.
-                                .accessibilityHidden(true)
-                        }
-                    }
-                    .fixedSize(horizontal: true, vertical: false)
-                }
-                .padding(.horizontal, PocketIonSpacing.s16)
-                .padding(.vertical, PocketIonSpacing.s10)
-                .frame(minHeight: PocketIonSpacing.listRowHeightSubtitle)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.84))
-            .onAppear {
-                preloadCoalescer.handleVisible(id: summary.cascadeId) { id in
-                    store.requestPreloadForVisibleConversation(id)
-                }
-            }
-
-            if showsDivider {
-                PocketIonInsetDivider(leadingInset: PocketIonSpacing.s16)
-            }
-        }
-    }
-
-    /// `ledger-svc · New reply`. Only what waits for the person or went wrong is coloured.
-    private func searchSubtitle(project: String, activity: ConversationRowActivity?) -> Text {
-        guard let activity else { return Text(project) }
-        let words = Text(activity.localizedLabel(isChinese: lang == .zhHans))
-        switch activity {
-        case .needsApproval:
-            return Text("\(project) · \(words.foregroundStyle(PocketIonAccentSlot.amber.textColor))")
-        case .sendFailed, .failed:
-            return Text("\(project) · \(words.foregroundStyle(PocketIonAccentSlot.coral.textColor))")
-        case .retryingSend, .backgroundTask, .running, .newReply:
-            return Text("\(project) · \(words)")
-        }
-    }
-
-    @ViewBuilder
-    private func searchActivityMark(_ activity: ConversationRowActivity) -> some View {
-        let isAnimated = !store.isVerificationMode || store.isLiveBackendConnected
-        switch activity {
-        case .sendFailed, .failed:
-            PocketIonStatusDot(slot: .coral, diameter: 9)
-        case .needsApproval:
-            PocketIonStatusDot(slot: .amber, diameter: 9)
-        case .newReply:
-            PocketIonStatusDot(slot: .emerald, diameter: 9)
-        case .retryingSend:
-            AntigravityRunningArcIndicatorView(
-                isAnimated: isAnimated,
-                size: 14,
-                tint: PocketIonAccentSlot.amber.swatchColor
-            )
-        case .running:
-            AntigravityRunningArcIndicatorView(isAnimated: isAnimated, size: 14)
-        case .backgroundTask:
-            Image(systemName: "terminal")
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(AntigravityTheme.inkSecondary)
-        }
-    }
-}
-
 #if canImport(UIKit)
 @MainActor
 internal enum DeviceStatusMenuIconRenderer {
@@ -6062,21 +5378,6 @@ private struct HomeComposerDockSection: View {
                     store.homeDraftText = updated
                 }
                 draftState.isMentionPopupDismissed = false
-            },
-            onRequestOpenActions: {
-                draftState.isMentionPopupDismissed = true
-                if store.isSlashPopupDismissedManually {
-                    store.isSlashPopupDismissedManually = false
-                }
-                if let prepared = MentionAutocompleteEngine.prepareSlashTriggerDraft(forDraft: draftState.draftText) {
-                    draftState.draftText = prepared
-                    if store.homeDraftText != prepared {
-                        store.homeDraftText = prepared
-                    }
-                    draftState.isSlashPopupForced = false
-                } else {
-                    draftState.isSlashPopupForced = true
-                }
             },
             onSubmitDraft: { promptText in
                 draftSyncTask?.cancel()

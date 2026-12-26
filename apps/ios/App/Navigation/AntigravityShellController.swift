@@ -544,7 +544,6 @@ public struct AntigravityRootContainerView: View {
         .overlay(alignment: .bottom) {
             ShellActionFeedbackOverlay(store: store, ground: toastGround)
         }
-        .background { ShellFullScreenCover(store: store) }
         .environment(toastGround)
         .onAppear {
             var transaction = Transaction()
@@ -622,7 +621,7 @@ public struct AntigravityRootContainerView: View {
         .background {
             Color.clear
                 .frame(width: 0, height: 0)
-                .sheet(item: store.presentation(coveringTheScreen: false)) { modal in
+                .sheet(item: $store.presentedSheet) { modal in
                     switch modal {
                     case .conversationOverview:
                         ConversationOverviewSheetView(store: store)
@@ -630,21 +629,34 @@ public struct AntigravityRootContainerView: View {
                         SideQuestionSheetView(store: store)
                     case .swarmBoard(let stepIndex):
                         SwarmBoardSheetView(store: store, stepIndex: stepIndex)
-                            .antigravityLiquidGlassSheet(detents: [.medium, .large], dragIndicator: .visible)
                     case .activityCenter(let initialTab, let initialTaskId):
                         ConversationActivitySheetView(
                             store: store,
                             initialTab: initialTab,
                             initialTaskId: initialTaskId
                         )
-                        .antigravityLiquidGlassSheet(detents: [.medium, .large], dragIndicator: .visible)
                     case .richArtifactViewer(let artifactPath):
                         RichArtifactViewerSheet(store: store, artifactPath: artifactPath)
                     case .fileDiffPreview(let filePath, let stepIndex):
                         SingleFileDiffSheetView(store: store, filePath: filePath, stepIndex: stepIndex)
-                    case .commandOutput:
-                        // `ShellFullScreenCover` shows it.
-                        EmptyView()
+                    case .commandOutput(
+                        let commandLine,
+                        let output,
+                        let exitCode,
+                        let durationMs,
+                        let hostLabel,
+                        let isRunning
+                    ):
+                        CommandOutputFullScreenSheetView(
+                            commandLine: commandLine,
+                            output: output,
+                            exitCode: exitCode,
+                            durationMs: durationMs,
+                            hostLabel: hostLabel,
+                            isRunning: isRunning,
+                            lang: store.appearancePreferences.language,
+                            onDismiss: { store.presentedSheet = nil }
+                        )
                     case .customizationsSettings:
                         CustomizationsSettingsView(store: store, scope: .global)
                     case .feedbackIssue(let initialTitle):
@@ -673,14 +685,12 @@ public struct AntigravityRootContainerView: View {
                             },
                             onClose: { store.presentedSheet = nil }
                         )
-                        .pocketIonModalSheetPresentation(preset: .largeOnly)
                     case .automationEdit(let automationId):
                         AutomationEditSheetView(
                             store: store,
                             automationId: automationId,
                             onDismiss: { store.presentedSheet = nil }
                         )
-                        .pocketIonModalSheetPresentation(preset: .largeOnly)
                     case .permissionsPreset:
                         PermissionsSheetView(
                             store: store,
@@ -691,28 +701,24 @@ public struct AntigravityRootContainerView: View {
                             conversationCascadeId: store.activeRoute == .tabRoot ? "" : store.activeCascadeId,
                             onDismiss: { store.presentedSheet = nil }
                         )
-                        .antigravityLiquidGlassSheet(detents: [.medium, .large], dragIndicator: .visible)
                     case .slashMenu:
-                        SlashCommandMenuOverlayView(
+                        SlashCommandsSheet(
                             store: store,
-                            showHomeBackdrop: false,
+                            isCloudSession: store.activeSummary?.isCloud ?? (store.selectedHostScope == .antigravityCloud),
+                            isNewConversation: store.activeRoute == .tabRoot,
+                            workspaceUri: store.activeSummary?.workspaceUri ?? store.selectedWorkspaceUri,
+                            instanceUuidOverride: store.activeSummary?.originInstanceUuid,
                             onDismiss: { store.presentedSheet = nil }
                         )
-                        .antigravityLiquidGlassSheet(detents: [.medium, .large], dragIndicator: .visible)
                     case .modelAndMode, .modelConfigPicker:
                         ModelAndModeSheetView(
                             store: store,
-                            isPresentedAsNativeSheet: true,
                             conversationCascadeId: store.activeRoute == .tabRoot ? nil : store.activeCascadeId,
                             onDismiss: { store.presentedSheet = nil }
                         )
-                        .antigravityLiquidGlassSheet(detents: [.fraction(0.80), .large], dragIndicator: .visible)
                     case .addContext, .fileMentionPicker:
                         AddContextSheetView(
                             store: store,
-                            startExpanded: true,
-                            showHomeBackdrop: false,
-                            isPresentedAsNativeSheet: true,
                             isCloudSession: store.activeSummary?.isCloud ?? (store.selectedHostScope == .antigravityCloud),
                             isNewConversationContext: store.activeRoute == .tabRoot,
                             workspaceUri: store.activeSummary?.workspaceUri ?? store.selectedWorkspaceUri,
@@ -720,41 +726,26 @@ public struct AntigravityRootContainerView: View {
                             onDismiss: { store.presentedSheet = nil }
                         )
                     case .displayOptions:
-                        DisplayOptionsSheetView(
-                            store: store,
-                            isPresentedAsNativeSheet: true,
-                            onDismiss: { store.presentedSheet = nil }
-                        )
-                        .pocketIonModalSheetPresentation(preset: .custom([.fraction(0.72), .large]))
+                        DisplayOptionsSheetView(store: store, onDismiss: { store.presentedSheet = nil })
                     case .createProject:
-                        CreateProjectSheetView(
-                            store: store,
-                            isPresentedAsNativeSheet: true,
-                            onDismiss: { store.presentedSheet = nil }
-                        )
-                        .pocketIonModalSheetPresentation(preset: .largeOnly)
+                        CreateProjectSheetView(store: store, onDismiss: { store.presentedSheet = nil })
                     case .contextMenuPreview(let cid):
                         ConversationContextPreviewMenu(
                             store: store,
                             targetCascadeId: cid.isEmpty ? "cas-flaky-settlement" : cid,
                             onDismiss: { store.presentedSheet = nil }
                         )
-                        .pocketIonModalSheetPresentation(preset: .mediumLarge)
                     case .permissionGate(let stepIndex):
-                        InteractionGateSheetController(store: store, mode: .permissionGate, stepIndex: stepIndex)
-                    case .askQuestion(let stepIndex):
-                        StructuredQuestionCardView(
+                        InteractionGateSheetController(
                             store: store,
+                            mode: .permissionGate,
                             stepIndex: stepIndex,
-                            isPresentedAsNativeSheet: true
+                            isDockedInline: false
                         )
-                        .antigravityLiquidGlassSheet(detents: [.medium, .large], dragIndicator: .visible)
+                    case .askQuestion(let stepIndex):
+                        StructuredQuestionCardView(store: store, stepIndex: stepIndex, sheetKind: .list)
                     case .newCascadeSheet:
-                        StructuredQuestionCardView(
-                            store: store,
-                            isPresentedAsNativeSheet: true
-                        )
-                        .antigravityLiquidGlassSheet(detents: [.medium, .large], dragIndicator: .visible)
+                        StructuredQuestionCardView(store: store, sheetKind: .form)
                     }
                 }
         }
@@ -795,25 +786,14 @@ public struct AntigravityRootContainerView: View {
         .sheet(item: $activeModalSheet) { sheet in
             switch sheet {
             case .displayOptions:
-                DisplayOptionsSheetView(
-                    store: store,
-                    isPresentedAsNativeSheet: true,
-                    onDismiss: { activeModalSheet = nil }
-                )
-                .pocketIonModalSheetPresentation(preset: .custom([.fraction(0.72), .large]))
+                DisplayOptionsSheetView(store: store, onDismiss: { activeModalSheet = nil })
             case .createProject:
-                CreateProjectSheetView(
-                    store: store,
-                    isPresentedAsNativeSheet: true,
-                    onDismiss: { activeModalSheet = nil }
-                )
-                .pocketIonModalSheetPresentation(preset: .largeOnly)
+                CreateProjectSheetView(store: store, onDismiss: { activeModalSheet = nil })
             case .contextMenuPreview:
                 ConversationContextPreviewMenu(
                     store: store,
                     onDismiss: { activeModalSheet = nil }
                 )
-                .pocketIonModalSheetPresentation(preset: .mediumLarge)
             }
         }
     }
@@ -1206,7 +1186,6 @@ public struct AntigravityRootContainerView: View {
                     openSidebarDrawer()
                 },
                 onOpenDisplayOptions: { activeModalSheet = .displayOptions },
-                onOpenNewProject: { activeModalSheet = .createProject },
                 onOpenContextMenuPreview: { activeModalSheet = .contextMenuPreview },
                 onOpenConversation: { convId in
                     openOrCreateConversation(convId, defaultProjectSlug: store.selectedProjectId)
@@ -1527,25 +1506,31 @@ public struct AntigravityRootContainerView: View {
         case .sidebarDrawer:
             AgentsSidebarDrawerView(store: store, showWelcomeBackdrop: true)
         case .displayOptions:
-            DisplayOptionsSheetView(store: store)
+            SheetShowcaseScene(store: store, isOverHome: true) { DisplayOptionsSheetView(store: store) }
         case .contextMenuPin:
-            ConversationContextPreviewMenu(store: store)
+            SheetShowcaseScene(store: store, isOverHome: true) { ConversationContextPreviewMenu(store: store) }
         case .createProject:
-            CreateProjectSheetView(store: store)
+            SheetShowcaseScene(store: store, isOverHome: true) { CreateProjectSheetView(store: store) }
         case .automations:
             AutomationsViewController(store: store)
         case .automationDetail:
             AutomationDetailView(store: store)
         case .automationEdit:
-            AutomationEditSheetView(store: store)
+            SheetShowcaseScene(store: store, isOverHome: true) { AutomationEditSheetView(store: store) }
         case .chatAndComposer:
             CascadeChatViewController(store: store)
         case .permissionsPreset:
-            PermissionsPresetPopoverView(store: store, showHomeBackdrop: true)
+            SheetShowcaseScene(store: store, isOverHome: true) {
+                PermissionsSheetView(store: store, isGlobalSettings: true)
+            }
         case .addContext:
-            AddContextSheetView(store: store, startExpanded: false, showHomeBackdrop: true)
+            SheetShowcaseScene(store: store, isOverHome: true) {
+                AddContextSheetView(store: store, isNewConversationContext: true, onPickPhotos: {}, onPickDeviceFile: {})
+            }
         case .slashMenu:
-            SlashCommandMenuOverlayView(store: store, showHomeBackdrop: true)
+            SheetShowcaseScene(store: store, isOverHome: true) {
+                SlashCommandsSheet(store: store, isCloudSession: false, isNewConversation: true)
+            }
         case .modelAndMode:
             ModelAndModeSheetView(store: store)
         case .structuredQuestion:
@@ -1615,6 +1600,17 @@ public struct AntigravityRootContainerView: View {
             SheetShowcaseScene(store: store) { SheetShowcaseShort(hasPinned: false) }
         case .sheetShortPinned:
             SheetShowcaseScene(store: store) { SheetShowcaseShort(hasPinned: true) }
+        case .pickHome, .pickSearchNoMatches, .pickSearchNothing, .pickBranch, .pickBranchLoading, .pickBranchFailed,
+             .pickBranchOffline, .pickProject, .pickModel, .pickModelLocked:
+            PickSheetShowcaseScene(store: store, showcaseCase: showcaseCase)
+        case .activity, .activityOffline, .location, .locationOffline, .locationLong, .addContext, .permissions,
+             .displayOptions, .compat, .sideQuestion, .agentQuestion, .newQuestion, .feedback, .commandOutput,
+             .fileChanges:
+            ConversationSheetShowcase(store: store, showcaseCase: showcaseCase)
+        case .licences:
+            OpenSourceLicensesView(store: store)
+        case .appUpdate:
+            AboutPocketIonView(store: store)
         case .modelUsage:
             ModelAndModeSheetView(store: store, initialShowUsagePage: true)
         case .liveActivityLive:
@@ -2351,51 +2347,6 @@ private struct SidebarDrawerPresentationObserverView: View {
             .frame(width: 0, height: 0)
             .onChange(of: store.isSidebarPresented) { _, isPresented in
                 onPresentedChanged(isPresented)
-            }
-    }
-}
-
-private extension AntigravityModalSheet {
-    /// To look at one thing closely, which a sheet is too small for.
-    var coversTheScreen: Bool {
-        if case .commandOutput = self { return true }
-        return false
-    }
-}
-
-private extension AntigravitySessionStore {
-    /// `presentedSheet` for the sheet or for the cover. Each sees only what it shows, and closing one leaves alone what the
-    /// other has just opened.
-    func presentation(coveringTheScreen covers: Bool) -> Binding<AntigravityModalSheet?> {
-        Binding(
-            get: { [self] in presentedSheet.flatMap { $0.coversTheScreen == covers ? $0 : nil } },
-            set: { [self] shown in
-                if shown != nil || presentedSheet?.coversTheScreen == covers { presentedSheet = shown }
-            }
-        )
-    }
-}
-
-/// What `presentedSheet` opens over the whole screen.
-private struct ShellFullScreenCover: View {
-    let store: AntigravitySessionStore
-
-    var body: some View {
-        Color.clear
-            .frame(width: 0, height: 0)
-            .fullScreenCover(item: store.presentation(coveringTheScreen: true)) { modal in
-                if case .commandOutput(let commandLine, let output, let exitCode, let durationMs, let hostLabel, let isRunning) = modal {
-                    CommandOutputFullScreenSheetView(
-                        commandLine: commandLine,
-                        output: output,
-                        exitCode: exitCode,
-                        durationMs: durationMs,
-                        hostLabel: hostLabel,
-                        isRunning: isRunning,
-                        lang: store.appearancePreferences.language,
-                        onDismiss: { store.presentedSheet = nil }
-                    )
-                }
             }
     }
 }
