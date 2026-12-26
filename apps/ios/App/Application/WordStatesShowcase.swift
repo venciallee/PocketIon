@@ -13,7 +13,11 @@ struct WordStatesShowcase: View {
         let computer = Self.value(after: "--word-computer", in: arguments) ?? "Studio Mac"
         self.scene = scene
         self.computer = computer == "none" ? "" : computer
-        _store = State(initialValue: .makeWordStatesStore(scene, computer: computer == "none" ? "" : computer))
+        _store = State(initialValue: .makeWordStatesStore(
+            scene,
+            computer: computer == "none" ? "" : computer,
+            language: DebugSceneFactory.launchLanguageOverride(arguments: arguments)
+        ))
     }
 
     private static func value(after name: String, in arguments: [String]) -> String? {

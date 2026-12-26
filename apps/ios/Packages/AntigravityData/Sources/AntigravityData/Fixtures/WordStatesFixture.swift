@@ -36,9 +36,15 @@ public enum WordStateScene: String, CaseIterable, Sendable {
 }
 
 extension AntigravitySessionStore {
-    /// `computer` is empty for a computer whose name isn't known.
-    public static func makeWordStatesStore(_ scene: WordStateScene, computer: String) -> AntigravitySessionStore {
+    /// `computer` is empty for a computer whose name isn't known. The scene has its own preferences, so it is told
+    /// the language: without one it is in English.
+    public static func makeWordStatesStore(
+        _ scene: WordStateScene,
+        computer: String,
+        language: AppLanguage? = nil
+    ) -> AntigravitySessionStore {
         let store = makeESDDVerificationStore()
+        if let language { store.appearancePreferences.language = language }
         store.rpcClient = nil
         store.activeHost.hostname = computer
         store.hosts = [store.activeHost]
