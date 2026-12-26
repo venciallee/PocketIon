@@ -2260,8 +2260,9 @@ public struct CascadeChatViewController: View {
                     scrollBookkeeping.timelineController?.holdTappedRow(entry.id)
                     store.toggleTerminalOutputExpanded(for: step)
                 },
-                onOpenFullScreenCommand: { cmd, isRunning in
+                onOpenFullScreenCommand: { cmd, sentence, isRunning in
                     store.presentedSheet = .commandOutput(
+                        sentence: sentence,
                         commandLine: cmd.commandLine,
                         output: cmd.outputPreview ?? "",
                         exitCode: cmd.exitCode,
@@ -2446,7 +2447,7 @@ public struct CascadeChatViewController: View {
         guard !isStaticESDDFixtureView else { return nil }
         let trailingEvidenceHeaderRendersLiveLine: Bool = {
             guard let lastRow = renderedRows.last(where: { if case .evidenceGroupHeader = $0 { return true }; return false }),
-                  case .evidenceGroupHeader(_, _, let hasActiveStep, let metadata, let currentStep, let isExpanded, let isTrailingItem) = lastRow else {
+                  case .evidenceGroupHeader(_, _, let hasActiveStep, let metadata, let currentStep, _, let isTrailingItem) = lastRow else {
                 return false
             }
             guard isTrailingItem && store.isCascadeStreamingForDisplay else { return false }
@@ -3844,8 +3845,8 @@ public struct CascadeChatViewController: View {
                         Text(kind.alertMessage(language: lang))
                     }
             }
-            .alert(lang.t("Rename Conversation", "重命名会话"), isPresented: $isRenameAlertPresented) {
-                TextField(lang.t("Conversation name", "会话名称"), text: $renameDraftTitle)
+            .alert(lang.t("Rename Conversation", "重命名对话"), isPresented: $isRenameAlertPresented) {
+                TextField(lang.t("Conversation name", "对话名称"), text: $renameDraftTitle)
                 Button(lang.t("Cancel", "取消"), role: .cancel) {}
                 Button(lang.t("Save", "保存")) {
                     let trimmed = renameDraftTitle.trimmingCharacters(in: .whitespacesAndNewlines)

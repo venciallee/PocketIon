@@ -64,7 +64,9 @@ public enum AntigravityModalSheet: Identifiable, Sendable, Equatable {
     case activityCenter(initialTab: ConversationActivityTab?, initialTaskId: String?)
     case richArtifactViewer(artifactPath: String)
     case fileDiffPreview(filePath: String, stepIndex: Int?)
+    /// `sentence`: what the step says of itself, "Ran the load test".
     case commandOutput(
+        sentence: String,
         commandLine: String,
         output: String,
         exitCode: Int?,
@@ -97,7 +99,7 @@ public enum AntigravityModalSheet: Identifiable, Sendable, Equatable {
             return "activity-center-\(tab?.rawValue ?? "auto")-\(taskId ?? "list")"
         case .richArtifactViewer(let path): return "rich-artifact-\(path)"
         case .fileDiffPreview(let path, let stepIndex): return "file-diff-\(path)-\(stepIndex ?? -1)"
-        case .commandOutput(let commandLine, _, let exitCode, _, _, _):
+        case .commandOutput(_, let commandLine, _, let exitCode, _, _, _):
             return "command-output-\(commandLine.hashValue)-\(exitCode ?? -1)"
         case .customizationsSettings: return "customizations-settings"
         case .feedbackIssue(let initialTitle): return "feedback-issue-\(initialTitle ?? "")"

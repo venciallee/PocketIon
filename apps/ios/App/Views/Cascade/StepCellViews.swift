@@ -2338,6 +2338,7 @@ private struct ExecutedCommandExpandableView: View {
 /// The whole output of a command (`v2-ios-command-detail`), from "Full screen" under a command that was opened. Nothing is
 /// typed here, so it has Close.
 public struct CommandOutputFullScreenSheetView: View {
+    public let sentence: String
     public let commandLine: String
     public let output: String
     public let exitCode: Int?
@@ -2345,13 +2346,13 @@ public struct CommandOutputFullScreenSheetView: View {
     public let hostLabel: String?
     public let isRunning: Bool
     public let lang: AppLanguage
-    public let stepSentence: String?
     public let onDismiss: () -> Void
 
     @State private var didCopy: Bool = false
     @State private var copyResetTask: Task<Void, Never>? = nil
 
     public init(
+        sentence: String,
         commandLine: String,
         output: String,
         exitCode: Int? = nil,
@@ -2359,9 +2360,9 @@ public struct CommandOutputFullScreenSheetView: View {
         hostLabel: String? = nil,
         isRunning: Bool = false,
         lang: AppLanguage,
-        stepSentence: String? = nil,
         onDismiss: @escaping () -> Void
     ) {
+        self.sentence = sentence
         self.commandLine = commandLine
         self.output = output
         self.exitCode = exitCode
@@ -2369,7 +2370,6 @@ public struct CommandOutputFullScreenSheetView: View {
         self.hostLabel = hostLabel
         self.isRunning = isRunning
         self.lang = lang
-        self.stepSentence = stepSentence
         self.onDismiss = onDismiss
     }
 
@@ -2377,35 +2377,15 @@ public struct CommandOutputFullScreenSheetView: View {
         RunCommandPayload.splitOutputLines(output)
     }
 
-    private var resolvedTitle: String {
-        if let sentence = stepSentence?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !sentence.isEmpty {
-            return sentence
-        }
-        return isRunning
-            ? lang.t("Running command", "正在运行命令")
-            : lang.t("Ran a command", "运行了命令")
-    }
-
-    private var resolvedSubtitle: String? {
-        // The sheet shows the command as it was when it opened, so a clock here would stand still.
-        if isRunning { return lang.t("Running…", "运行中…") }
-        if let durationLabel = PocketIonTime.tookOrNil(milliseconds: durationMs, lang) {
-            if let code = exitCode, code != 0 {
-                return lang.t("Finished in \(durationLabel) · exit \(code)", "用时 \(durationLabel) · 退出码 \(code)")
-            }
-            return lang.t("Finished in \(durationLabel)", "用时 \(durationLabel)")
-        }
-        if let code = exitCode, code != 0 {
-            return lang.t("Failed · exit \(code)", "失败 · 退出码 \(code)")
-        }
-        return lang.t("Finished", "已完成")
-    }
-
     public var body: some View {
         PocketIonModalSheet(
             .form,
-            header: .title(resolvedTitle, subtitle: resolvedSubtitle),
+            header: .title(
+                CommandOutputWords.title(sentence: sentence, commandLine: commandLine, language: lang),
+                subtitle: CommandOutputWords.howItEnded(
+                    exitCode: exitCode, durationMs: durationMs, isRunning: isRunning, language: lang
+                )
+            ),
             action: .init(
                 didCopy ? lang.t("Copied", "已复制") : lang.t("Copy", "复制"),
                 systemImage: didCopy ? "checkmark" : "doc.on.doc",
@@ -2902,7 +2882,7 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
     public let onOpenCodeAction: (CodeActionPayload, Int) -> Void
     public let onOpenViewFile: (ViewFilePayload, Int) -> Void
     public let onToggleTerminalOutput: (String) -> Void
-    public let onOpenFullScreenCommand: ((RunCommandPayload, Bool) -> Void)?
+    public let onOpenFullScreenCommand: ((RunCommandPayload, String, Bool) -> Void)?
     /// Called before the row opens or closes its own detail, so the list can keep the row where it is.
     public let onWillToggleInlineDetail: () -> Void
 
@@ -2937,7 +2917,7 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
         onOpenCodeAction: @escaping (CodeActionPayload, Int) -> Void,
         onOpenViewFile: @escaping (ViewFilePayload, Int) -> Void,
         onToggleTerminalOutput: @escaping (String) -> Void,
-        onOpenFullScreenCommand: ((RunCommandPayload, Bool) -> Void)? = nil,
+        onOpenFullScreenCommand: ((RunCommandPayload, String, Bool) -> Void)? = nil,
         onWillToggleInlineDetail: @escaping () -> Void = {}
     ) {
         self.groupId = groupId
@@ -3006,7 +2986,7 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
                 lang: lang,
                 onToggleExpanded: { onToggleTerminalOutput(step.id) },
                 onOpenFullScreen: onOpenFullScreenCommand.map { handler in
-                    { handler(cmd, isCmdRunning) }
+                    { handler(cmd, sentence.text, isCmdRunning) }
                 }
             )
         } else if let ca = step.codeAction {
@@ -3461,6 +3441,7 @@ public struct CascadeStepCellView: View {
                         },
                         onOpenFullScreen: {
                             store.presentedSheet = .commandOutput(
+                                sentence: cmdSentence.text,
                                 commandLine: cmd.commandLine,
                                 output: cmd.outputPreview ?? "",
                                 exitCode: cmd.exitCode,
