@@ -18,10 +18,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
-import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
@@ -126,7 +126,8 @@ class PopupPartsUiTest {
         composeRule.onNodeWithTag("alert-confirm")
             .assertIsDisplayed()
             .assertIsNotEnabled()
-            .assertContentDescriptionEquals("Delete")
+            .assertTextEquals("Delete")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Working"))
             .performTouchInput { down(center); up() }
         assertEquals(0, confirmed)
     }
