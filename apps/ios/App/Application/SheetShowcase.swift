@@ -37,14 +37,21 @@ extension ShowcaseSceneCase {
 
 struct SheetShowcaseScene<Sheet: View>: View {
     let store: AntigravitySessionStore
+    var isOverHome = false
     @ViewBuilder let sheet: () -> Sheet
 
     @State private var isPresented = false
 
     var body: some View {
-        CascadeChatViewController(store: store)
-            .sheet(isPresented: $isPresented, content: sheet)
-            .task { isPresented = true }
+        Group {
+            if isOverHome {
+                AgentsHomeViewController(store: store)
+            } else {
+                CascadeChatViewController(store: store)
+            }
+        }
+        .sheet(isPresented: $isPresented, content: sheet)
+        .task { isPresented = true }
     }
 }
 

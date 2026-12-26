@@ -1,0 +1,148 @@
+import AntigravityData
+import SwiftUI
+
+// The sheets of a conversation for pictures and UI tests (UE PR 22), with made-up data.
+
+extension ShowcaseSceneCase {
+    var isConversationSheet: Bool {
+        switch self {
+        case .activity, .activityOffline, .location, .locationOffline, .locationLong, .addContext, .permissions,
+             .displayOptions, .compat:
+            true
+        default:
+            false
+        }
+    }
+
+    /// One waits, one runs, five are over.
+    @MainActor
+    func setUpActivity(in store: AntigravitySessionStore) {
+        guard self == .activity || self == .activityOffline else { return }
+        store.conversationOverview = ConversationOverviewSnapshot()
+        store.activeSteps = ActivityShowcase.steps(of: store.activeCascadeId, now: AntigravitySessionStore.verificationNow)
+    }
+}
+
+private enum ActivityShowcase {
+    private struct Command {
+        let title: String
+        let line: String
+        let minutesAgo: Double
+        var exitCode = 0
+    }
+
+    private static let folder = "/Users/dev/code/ledger-svc"
+
+    private static let finished = [
+        Command(title: "Sync the local branch", line: "git pull --ff-only origin main", minutesAgo: 4),
+        Command(title: "Build with bundle analysis", line: "npm run build -- --analyze", minutesAgo: 9, exitCode: 1),
+        Command(title: "Add the limits table", line: "psql -f migrations/0042_limits_per_account.sql", minutesAgo: 12),
+        Command(title: "Load test staging", line: "vegeta attack -rate=2000 -duration=60s", minutesAgo: 26),
+        Command(title: "Format the changed files", line: "gofmt -w internal/limit", minutesAgo: 41),
+    ]
+
+    static func steps(of cascadeId: String, now: Date) -> [CascadeStep] {
+        let done = finished.reversed().enumerated().map { index, command in
+            step(
+                cascadeId, index, command.title, command.line,
+                status: command.exitCode == 0 ? .done : .error,
+                startedAt: now.addingTimeInterval(-command.minutesAgo * 60 - 30),
+                completedAt: now.addingTimeInterval(-command.minutesAgo * 60),
+                exitCode: command.exitCode
+            )
+        }
+        let running = step(
+            cascadeId, done.count, "Run the race tests", "go test ./... -race -count=20",
+            status: .inProgress, startedAt: now.addingTimeInterval(-161)
+        )
+        let waiting = CascadeStep(
+            cascadeId: cascadeId, stepIndex: done.count + 1, type: .subagentInvocation, status: .waiting,
+            createdAt: now.addingTimeInterval(-90),
+            subagent: SubagentPayload(
+                subagentId: "limits-docs", role: "Write the limits guide", modelLabel: "", status: .waiting,
+                waitingApprovalTitle: "Allow git push?"
+            )
+        )
+        return done + [running, waiting]
+    }
+
+    private static func step(
+        _ cascadeId: String,
+        _ index: Int,
+        _ title: String,
+        _ line: String,
+        status: CortexStepStatus,
+        startedAt: Date,
+        completedAt: Date? = nil,
+        exitCode: Int? = nil
+    ) -> CascadeStep {
+        CascadeStep(
+            cascadeId: cascadeId, stepIndex: index, type: .runCommand, status: status, createdAt: startedAt,
+            runCommand: RunCommandPayload(commandId: "showcase-\(index)", commandLine: line, cwd: folder, exitCode: exitCode),
+            completedAt: completedAt,
+            fallbackSummary: title
+        )
+    }
+}
+
+/// The sheet itself, over a chat or over Home.
+struct ConversationSheetShowcase: View {
+    let store: AntigravitySessionStore
+    let showcaseCase: ShowcaseSceneCase
+
+    /// 60 characters: it must be there in full, at any text size.
+    private static let longBranch = "feature/payments-ledger-rate-limiter-with-token-bucket-retry"
+    private static let twoHours: TimeInterval = 7_200
+
+    var body: some View {
+        SheetShowcaseScene(store: store, isOverHome: showcaseCase == .displayOptions) {
+            switch showcaseCase {
+            case .activityOffline:
+                ConversationActivitySheetView(store: store, showcase: .offline)
+            case .location:
+                location(.online, branch: "feat/transfer-rate-limiter")
+            case .locationOffline:
+                location(.offline, branch: "feat/transfer-rate-limiter")
+            case .locationLong:
+                location(.online, branch: Self.longBranch)
+            case .addContext:
+                AddContextSheetView(
+                    store: store, isNewConversationContext: false, workspaceUri: "file:///Users/dev/code/ledger-svc",
+                    onPickPhotos: {}, onPickDeviceFile: {}
+                )
+            case .permissions:
+                PermissionsSheetView(store: store, isRemoteOverride: false, conversationCascadeId: store.activeCascadeId)
+            case .displayOptions:
+                DisplayOptionsSheetView(store: store)
+            case .compat:
+                DesktopCompatUpdateGuideSheet(
+                    assessment: DesktopCompatibilityAssessment(
+                        action: .recommendDesktopUpgrade(
+                            serverVersion: "2.31.2", missingCapabilities: [.backgroundTaskList, .sideQuestion]
+                        ),
+                        serverVersion: "2.31.2", range: .current, dismissKey: nil
+                    ),
+                    hostName: "MacBook Pro", appVersion: "1.0", lang: store.appearancePreferences.language,
+                    onRetryCheck: {}
+                )
+            default:
+                ConversationActivitySheetView(store: store)
+            }
+        }
+    }
+
+    private func location(_ state: ConversationPlace.State, branch: String) -> some View {
+        ChatLocationSheet(
+            computer: "MacBook Pro",
+            place: ConversationPlace(
+                state: state, isCloud: false,
+                lastSeen: AntigravitySessionStore.verificationNow.addingTimeInterval(-Self.twoHours)
+            ),
+            project: "ledger-svc",
+            path: "/Users/dev/code/ledger-svc",
+            branch: branch,
+            onReconnect: {},
+            onClose: {}
+        )
+    }
+}
