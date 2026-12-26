@@ -216,7 +216,7 @@ internal struct UserPromptInlineTextView: View {
                         .foregroundStyle(AntigravityTheme.inkReading)
                 )
             case .capsule(let capsule):
-                fragments.append(contentsOf: glyph(of: capsule, scale: metrics.scale))
+                fragments.append(contentsOf: glyph(of: capsule, metrics: metrics))
                 fragments.append(
                     Text(capsule.label)
                         .font(metrics.font(weight: .medium))
@@ -227,10 +227,11 @@ internal struct UserPromptInlineTextView: View {
         return Self.mergeTextFragments(fragments)
     }
 
-    /// The glyph and the small gap behind it. It grows with the text and never makes the line higher.
-    private func glyph(of capsule: PromptCapsule, scale: CGFloat) -> [Text] {
+    /// The glyph and the small gap behind it. It grows with the text and never makes the line higher: each has a font
+    /// of its own, because without one it takes the room of the system's body text, moved down by the offset.
+    private func glyph(of capsule: PromptCapsule, metrics: MarkdownTextMetrics) -> [Text] {
         #if canImport(UIKit)
-        let size = PocketIonSpec.Chip.inMessage * scale
+        let size = PocketIonSpec.Chip.inMessage * metrics.scale
         guard let image = InlinePromptGlyphs.image(
             for: capsule,
             size: size,
@@ -238,9 +239,9 @@ internal struct UserPromptInlineTextView: View {
             displayScale: displayScale
         ) else { return [] }
         return [
-            Text(Image(uiImage: image)).baselineOffset(-Self.glyphDrop * scale),
+            Text(Image(uiImage: image)).font(Self.noRoomOfItsOwn).baselineOffset(-Self.glyphDrop * metrics.scale),
             // A gap that no line can break, so the glyph stays with its name.
-            Text("\u{2060}").kerning(PocketIonSpec.Chip.inMessageGap * scale),
+            Text("\u{2060}").font(metrics.font(weight: .regular)).kerning(PocketIonSpec.Chip.inMessageGap * metrics.scale),
         ]
         #else
         return []
@@ -249,6 +250,8 @@ internal struct UserPromptInlineTextView: View {
 
     /// How far the glyph stands below the baseline, so that it is in the middle of the letters.
     private static let glyphDrop: CGFloat = 2
+    /// The picture keeps its size, only the room for letters around it goes.
+    private static let noRoomOfItsOwn = Font.system(size: 1)
 
     private static func mergeTextFragments(_ fragments: [Text]) -> Text {
         guard !fragments.isEmpty else { return Text("") }

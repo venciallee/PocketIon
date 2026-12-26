@@ -2158,6 +2158,7 @@ fun CascadeChatScreen(
                     chatState.approvalFailureMessage(activeCascadeId, waitingForDock) != null
                 if (displayItems.isNotEmpty() && !hasInlineFailedBubble && !hideDuplicateApprovalBanner && !chatState.stepLoadErrorText.isNullOrBlank()) {
                     val hasFailedSend = activeFailedSend != null
+                    val missingSkill = MissingSkill.nameIn(activeFailedSend?.errorMessage)
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -2181,7 +2182,8 @@ fun CascadeChatScreen(
                                     .background(colors.statusError),
                             )
                             Text(
-                                text = chatState.stepLoadErrorText.orEmpty(),
+                                text = missingSkill?.let { UeWords.couldntFind(it, lang) }
+                                    ?: chatState.stepLoadErrorText.orEmpty(),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = colors.statusError,
                                 maxLines = 4,
@@ -2190,7 +2192,9 @@ fun CascadeChatScreen(
                             )
                             TextButton(
                                 onClick = {
-                                    if (hasFailedSend) {
+                                    if (missingSkill != null) {
+                                        editFailedSend()
+                                    } else if (hasFailedSend) {
                                         isAutoScrollPinnedToBottom = true
                                         userSendScrollNonce += 1
                                         scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -2211,10 +2215,12 @@ fun CascadeChatScreen(
                                     }
                                 },
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                modifier = Modifier.testTag("chat-inline-error-retry"),
+                                modifier = Modifier.testTag(
+                                    if (missingSkill != null) "chat-inline-error-edit" else "chat-inline-error-retry",
+                                ),
                             ) {
                                 Text(
-                                    text = tr("Retry", "重试"),
+                                    text = if (missingSkill != null) UeWords.edit(lang) else tr("Retry", "重试"),
                                     style = MaterialTheme.typography.labelMedium,
                                     color = colors.accentPeriwinkle,
                                 )

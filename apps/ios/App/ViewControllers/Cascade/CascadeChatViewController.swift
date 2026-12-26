@@ -3360,19 +3360,22 @@ public struct CascadeChatViewController: View {
                 let shouldHideDuplicateApprovalBanner = hasInlineDockedApprovalFailure
                     && (store.stepLoadErrorText?.hasPrefix("Approval failed:") == true)
                 if !allDisplayItems.isEmpty, !hasInlineFailedBubble, !shouldHideDuplicateApprovalBanner, let errText = store.stepLoadErrorText {
+                    let missingSkill = MissingSkill.name(in: store.activeFailedSend?.errorMessage)
                     HStack(alignment: .center, spacing: 8) {
                         Circle()
                             .fill(AntigravityTheme.statusError)
                             .frame(width: 7, height: 7)
-                        Text(errText)
+                        Text(missingSkill.map { PocketIonWords.couldntFind($0, lang) } ?? errText)
                             .font(.system(size: 12.5, weight: .medium))
                             .foregroundStyle(AntigravityTheme.statusError)
                             .lineLimit(4)
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 4)
                         HStack(spacing: 10) {
-                            Button(lang.t("Retry", "重试")) {
-                                if store.activeFailedSend != nil {
+                            Button(missingSkill == nil ? lang.t("Retry", "重试") : PocketIonWords.edit(lang)) {
+                                if missingSkill != nil {
+                                    store.editFailedSend()
+                                } else if store.activeFailedSend != nil {
                                     store.retryLastFailedSend()
                                 } else {
                                     store.stepLoadErrorText = nil
@@ -3387,7 +3390,7 @@ public struct CascadeChatViewController: View {
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(AntigravityTheme.accentPeriwinkle)
                             .buttonStyle(.plain)
-                            .accessibilityIdentifier("chat-inline-error-retry")
+                            .accessibilityIdentifier(missingSkill == nil ? "chat-inline-error-retry" : "chat-inline-error-edit")
 
                             Button(lang.t("Dismiss", "关闭")) {
                                 if store.activeFailedSend != nil {

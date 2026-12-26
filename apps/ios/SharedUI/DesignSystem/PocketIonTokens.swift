@@ -672,7 +672,7 @@ public enum PocketIonMetrics {
         public static let lightShadowY: CGFloat = 3
     }
 
-    /// Glass-on-glass attachment chip inside composer (`30pt` per Board 002 & `v2-ds-standard`).
+    /// The quiet chip of what is added to a message, for parts that the app and its extensions share.
     public enum AttachmentChip {
         public static let height: CGFloat = PocketIonSpec.Button.chip
         public static let sidePadding: CGFloat = PocketIonSpec.Chip.before

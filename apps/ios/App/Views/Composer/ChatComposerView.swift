@@ -1140,6 +1140,10 @@ public struct ChatComposerView: View {
                 .opacity(isVoiceActive ? 0.0 : 1.0)
                 .allowsHitTesting(!isVoiceActive)
                 .accessibilityIdentifier(PocketIonAccessibilityID.Composer.textInput)
+                #if canImport(UIKit)
+                // After the identifier: only the field may have it, or a test finds this view first.
+                .background(TypedTokenColor(text: currentDraftText).allowsHitTesting(false).accessibilityHidden(true))
+                #endif
 
             if isVoiceActive {
                 voiceLiveTranscriptRow
@@ -1206,9 +1210,6 @@ public struct ChatComposerView: View {
         .lineLimit(1...PocketIonMetrics.Composer.maxVisibleLines)
         .pocketIonFont(.callout)
         .foregroundStyle(AntigravityTheme.inkReading)
-        #if canImport(UIKit)
-        .background(TypedTokenColor(text: currentDraftText).accessibilityHidden(true))
-        #endif
         .focused($isInputFocused)
         .onChange(of: currentDraftText) { _, newValue in
             voiceManager.handleDraftTextChanged(newValue)
