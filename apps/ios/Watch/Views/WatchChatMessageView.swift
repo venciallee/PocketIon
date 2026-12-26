@@ -236,6 +236,8 @@ struct WatchOwnMessageView: View {
                 .watchBoardLines(.glance)
                 .lineLimit(1)
         }
+        // The clock is taller than the words. Without this the page is a point too long and opens scrolled.
+        .padding(.bottom, -1)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("watch.chat.queuedTail")
     }
