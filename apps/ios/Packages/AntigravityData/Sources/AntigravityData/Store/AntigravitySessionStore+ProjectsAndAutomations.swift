@@ -1889,6 +1889,16 @@ extension AntigravitySessionStore {
     /// ONLY when KMP does not support native automations), querying Cloud Direct `ListTriggers` plus
     /// local `GetSidecars` + `GetSidecarEvents` across online hosts.
     public func refreshAutomations(silent: Bool = false, isScreenVisible: Bool? = nil) async {
+        await readAutomations(silent: silent, isScreenVisible: isScreenVisible)
+    }
+
+    /// - Parameter onFailureBesideList: for a list that was pulled. It got nothing new, and the rows it has stay without a
+    ///   banner. The page itself still says that the sign-in has expired, and why it is empty.
+    private func readAutomations(
+        silent: Bool,
+        isScreenVisible: Bool?,
+        onFailureBesideList: (() -> Void)? = nil
+    ) async {
         if isVerificationMode && !isLiveBackendConnected {
             return
         }
@@ -1896,6 +1906,7 @@ extension AntigravitySessionStore {
             return
         }
         guard (kmpEngine != nil || rpcClient != nil), (hasPairedBackend || isLiveBackendConnected) else {
+            onFailureBesideList?()
             return
         }
         let includeAllOnlineHosts: Bool = {
@@ -1994,7 +2005,11 @@ extension AntigravitySessionStore {
                 return nil
             }()
 
-            guard let result = try await automationsTask, readGeneration == automationsReadGeneration else {
+            guard let result = try await automationsTask else {
+                onFailureBesideList?()
+                return
+            }
+            guard readGeneration == automationsReadGeneration else {
                 return
             }
             // Commit automations and clear the loading spinner immediately once the list arrives,
@@ -2033,30 +2048,48 @@ extension AntigravitySessionStore {
             if Task.isCancelled || readGeneration != automationsReadGeneration {
                 return
             }
-            recordAutomationError(error, silent: silent)
-            if automationsErrorText != nil { didLastAutomationsReadFail = true }
+            let isSaidBesideList = onFailureBesideList != nil && !automations.isEmpty
+            recordAutomationError(error, silent: silent || isSaidBesideList)
+            if automationsErrorText != nil {
+                didLastAutomationsReadFail = true
+            } else if isSaidBesideList {
+                didLastAutomationsReadFail = true
+                onFailureBesideList?()
+            }
         }
     }
 
     /// Handles pull-to-refresh on the Automations tab inside an unstructured `Task` so SwiftUI
     /// `.refreshable` gesture cancellation never aborts an in-flight fetch or surfaces `CancellationError`.
-    /// Only triggers `reconnectNow` when disconnected or the active host is offline (matching Android).
+    /// A list on the page stays, and a toast says that it isn't new. An empty page, or one that needs a new sign-in, says
+    /// itself what is wrong. Kotlin twin: `refreshAutomationsFromPull`.
     public func refreshAutomationsFromPull() async {
         if isVerificationMode && !isLiveBackendConnected {
             return
         }
-        // The page says that the computer is offline. The ring goes back at once, the phone goes on looking for it.
-        let isOffline = hasPairedBackend && (!isDeviceNetworkReachable || !isLiveBackendConnected || !activeHost.isOnline)
-        let needsReconnect = isOffline && isDeviceNetworkReachable
-        let task = Task { @MainActor [weak self] in
-            guard let self else { return }
-            if needsReconnect {
-                await self.reconnectNow(userInitiated: true, includeAutomations: false)
+        guard hasPairedBackend || isLiveBackendConnected else { return }
+        let scope = selectedHostScope
+        guard !isPulledWhileOffline(displaySyncState(for: scope)) else {
+            let reconnect = reconnectForPull()
+            guard automationsAfterReconnect == nil else { return }
+            automationsAfterReconnect = Task { @MainActor [weak self] in
+                await reconnect.value
+                guard let self else { return }
+                if displaySyncState(for: selectedHostScope) != .unavailable {
+                    await refreshAutomations(silent: true, isScreenVisible: true)
+                }
+                automationsAfterReconnect = nil
             }
-            await self.refreshAutomations(silent: false, isScreenVisible: true)
+            return
         }
-        if isOffline { return }
-        await task.value
+        await Task { @MainActor [weak self] in
+            var isToldByToast = false
+            await self?.readAutomations(silent: false, isScreenVisible: true) { isToldByToast = true }
+            guard let self, isToldByToast, selectedHostScope == scope, displaySyncState(for: scope) != .unavailable else {
+                return
+            }
+            postFailedRefresh { await $0.refreshAutomationsFromPull() }
+        }.value
     }
 
     private static func fetchKmpCloudTriggerAuthStateBestEffort(

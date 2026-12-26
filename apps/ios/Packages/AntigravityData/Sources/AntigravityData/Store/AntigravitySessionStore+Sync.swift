@@ -5187,7 +5187,7 @@ extension AntigravitySessionStore {
             networkTier: budget.tier,
             adjacentPagePrefetchDepth: budget.adjacentPagePrefetchDepth,
             recommendedRemotePageSteps: recommendedSteps,
-            isNetworkReachable: isDeviceNetworkReachable && !isNetworkingSuspended,
+            isNetworkReachable: canAskForEarlierMessages(of: cascadeId),
             isLowPowerMode: isLowPowerModeEnabled,
             isThermalThrottled: isThermalThrottled,
             isMemoryUnderPressure: isMemoryUnderPressure,

@@ -465,17 +465,21 @@ public struct AntigravityRunningArcIndicatorView: View {
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     public var isAnimated: Bool
     public var size: CGFloat
+    /// nil: it goes with the size.
+    public var lineWidth: CGFloat?
     public var tint: Color?
     public var keepsTurning: Bool
 
     public init(
         isAnimated: Bool = false,
         size: CGFloat = PocketIonMetrics.Progress.inlineRingSize,
+        lineWidth: CGFloat? = nil,
         tint: Color? = nil,
         keepsTurning: Bool = false
     ) {
         self.isAnimated = isAnimated
         self.size = size
+        self.lineWidth = lineWidth
         self.tint = tint
         self.keepsTurning = keepsTurning
     }
@@ -490,7 +494,7 @@ public struct AntigravityRunningArcIndicatorView: View {
     public var body: some View {
         let resolvedStroke = tint ?? AntigravityTheme.brandRingStroke
         let resolvedTrack = tint.map { $0.opacity(0.16) } ?? AntigravityTheme.brandRingTrack
-        let strokeWidth = Self.lineWidth(size: size)
+        let strokeWidth = lineWidth ?? Self.lineWidth(size: size)
 
         if isAnimated && !reduceMotion {
             AnimatedArcRing(

@@ -33,10 +33,14 @@ extension AntigravityInteractiveUITests {
             XCTAssertTrue(button.waitForExistence(timeout: 10), "“\(words)” must be a button")
             XCTAssertGreaterThanOrEqual(button.frame.height, 44, "“\(words)” is too small to touch: \(button.frame)")
         }
+        // XCTest also lists the text inside a row, without an identifier. VoiceOver reads the row only.
+        func rows(saying words: String) -> Int {
+            app.descendants(matching: .any).matching(NSPredicate(format: "identifier != '' AND label == %@", words)).count
+        }
         // The ring alone says the same as the ring with its words.
-        XCTAssertEqual(app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Getting earlier messages")).count, 2)
+        XCTAssertEqual(rows(saying: "Getting earlier messages"), 2)
         for words in ["Slow connection", "MacBook Pro is offline", "Beginning"] {
-            XCTAssertEqual(app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", words)).count, 1, "“\(words)” must be said once")
+            XCTAssertEqual(rows(saying: words), 1, "“\(words)” must be said once")
             XCTAssertFalse(app.buttons[words].exists, "“\(words)” can’t be tapped")
         }
     }

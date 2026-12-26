@@ -510,56 +510,20 @@ public struct CascadeChatViewController: View {
                 localExpandStartedAtMonotonicMs: storedState.localExpandStartedAtMonotonicMs
             )
         }
-        if let failure = activeEarlierHistoryFailure {
-            return HistoryPaginationTopState(
-                phase: .retryableError,
-                isAtTopBoundary: storedState.isAtTopBoundary,
-                failedBeforeStepIndex: failure.beforeStepIndex,
-                errorMessage: failure.message
+        return HistoryPaginationTopState.atRest(
+            stored: storedState,
+            failure: activeEarlierHistoryFailure,
+            isOffline: !store.canAskForEarlierMessages(of: cid),
+            saysBeginning: allDisplayItemCount > ChatTailWindowPolicy.defaultPageSize && !store.isAutoScrollPinnedToBottom,
+            steps: store.evaluateStepWindowMetrics(
+                for: cid,
+                hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix
+            ),
+            localWindow: LocalDisplayWindowMetrics(
+                totalLocalDisplayItemCount: allDisplayItemCount,
+                hiddenLocalPrefixItemCount: hiddenPrefixCount,
+                estimatedHiddenPrefixHeightPts: 0
             )
-        }
-        if storedState.phase == .retryableError {
-            return storedState
-        }
-        let stepMetrics = store.evaluateStepWindowMetrics(
-            for: cid,
-            hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix
-        )
-        let localWindow = LocalDisplayWindowMetrics(
-            totalLocalDisplayItemCount: allDisplayItemCount,
-            hiddenLocalPrefixItemCount: hiddenPrefixCount,
-            estimatedHiddenPrefixHeightPts: 0
-        )
-        let canExhaust = HistoryPaginationTopState.canEmitExhaustedEarliest(
-            steps: stepMetrics,
-            localWindow: localWindow,
-            failedBoundary: activeEarlierHistoryFailure?.beforeStepIndex
-        )
-        if (!store.isDeviceNetworkReachable || store.isNetworkingSuspended) && !canExhaust {
-            if hasUnloadedServerHistoryPrefix
-                || !stepMetrics.missingGaps.isEmpty
-                || (stepMetrics.loadedStepsNotEmpty && !stepMetrics.hasConfirmedBeginningOfHistory) {
-                return HistoryPaginationTopState(
-                    phase: .offlineCachedOnly,
-                    isAtTopBoundary: storedState.isAtTopBoundary
-                )
-            }
-        }
-        if storedState.phase == .offlineCachedOnly && (!store.isDeviceNetworkReachable || store.isNetworkingSuspended) {
-            return storedState
-        }
-        if canExhaust
-            && allDisplayItemCount > ChatTailWindowPolicy.defaultPageSize
-            && !store.isAutoScrollPinnedToBottom {
-            return HistoryPaginationTopState(
-                phase: .exhaustedEarliest,
-                isAtTopBoundary: storedState.isAtTopBoundary
-            )
-        }
-        return HistoryPaginationTopState(
-            phase: .idle,
-            isAtTopBoundary: storedState.isAtTopBoundary,
-            isSilentPrefetchInFlight: storedState.isSilentPrefetchInFlight
         )
     }
 
@@ -3477,28 +3441,11 @@ public struct CascadeChatViewController: View {
                         showLatestSyncIndicator: store.isSyncingLatestSteps
                     )
                     store.flushNextQueuedMessageIfIdle()
-                    if !wasConnected,
-                       !store.isAutoScrollPinnedToBottom,
-                       hasUnloadedServerHistoryPrefix {
-                        let phase = store.activeHistoryPaginationTopState.phase
-                        if phase == .retryableError || phase == .offlineCachedOnly {
-                            store.clearHistoryPagingFailureBoundary(for: store.activeCascadeId)
-                            dispatchExplicitEarlierHistoryReveal(cascadeId: store.activeCascadeId)
-                        }
-                    }
+                    if !wasConnected { askAgainForEarlierMessages() }
                 }
             }
             .onChange(of: store.isDeviceNetworkReachable) { wasReachable, nowReachable in
-                if !wasReachable && nowReachable,
-                   !store.activeCascadeId.isEmpty,
-                   !store.isAutoScrollPinnedToBottom,
-                   hasUnloadedServerHistoryPrefix {
-                    let phase = store.activeHistoryPaginationTopState.phase
-                    if phase == .retryableError || phase == .offlineCachedOnly {
-                        store.clearHistoryPagingFailureBoundary(for: store.activeCascadeId)
-                        dispatchExplicitEarlierHistoryReveal(cascadeId: store.activeCascadeId)
-                    }
-                }
+                if !wasReachable && nowReachable { askAgainForEarlierMessages() }
             }
             .onChange(of: isActiveSessionHostOnline) { wasOnline, nowOnline in
                 if !wasOnline && nowOnline && !store.activeCascadeId.isEmpty {
@@ -3512,6 +3459,7 @@ public struct CascadeChatViewController: View {
                         )
                     }
                     store.flushNextQueuedMessageIfIdle()
+                    askAgainForEarlierMessages()
                 }
             }
             .onChange(of: store.activeCascadeId) { _, newCid in
@@ -3534,6 +3482,16 @@ public struct CascadeChatViewController: View {
             .onDisappear {
                 handleChatDisappear()
             }
+    }
+
+    /// The network or the computer is back, and the reader is still at the top: what didn't come then comes now.
+    private func askAgainForEarlierMessages() {
+        guard !store.activeCascadeId.isEmpty, !store.isAutoScrollPinnedToBottom, hasUnloadedServerHistoryPrefix,
+              store.canAskForEarlierMessages(of: store.activeCascadeId) else { return }
+        let phase = store.activeHistoryPaginationTopState.phase
+        guard phase == .retryableError || phase == .offlineCachedOnly else { return }
+        store.clearHistoryPagingFailureBoundary(for: store.activeCascadeId)
+        dispatchExplicitEarlierHistoryReveal(cascadeId: store.activeCascadeId)
     }
 
     @MainActor
@@ -4178,49 +4136,9 @@ public struct CascadeChatViewController: View {
     private func performPullToRefresh(hiddenPrefixCount: Int) async {
         let policy = currentPullToRefreshPolicy(hiddenPrefixCount: hiddenPrefixCount)
         guard policy.canStartRefresh else { return }
-        let targetCascadeId = store.activeCascadeId
         isPullRefreshing = true
         defer { isPullRefreshing = false }
-
-        if store.lastFailedSendByCascadeId[targetCascadeId] == nil {
-            store.stepLoadErrorText = nil
-        }
-
-        if !store.isDeviceNetworkReachable || !isActiveSessionHostOnline {
-            if !isActiveSessionCloud && store.activeHost.channel == .cloudRelay && store.isDeviceNetworkReachable {
-                await store.refreshAvailableRelayHosts(verifyEndToEnd: false)
-                guard !Task.isCancelled, store.activeCascadeId == targetCascadeId else { return }
-                if store.isSummaryHostOnline(store.activeSummary) {
-                    await store.refreshStepsForCascade(targetCascadeId)
-                    return
-                }
-            }
-            if !isActiveSessionCloud,
-               let originId = store.activeSummary?.originInstanceUuid ?? activeProjectWorkspace?.originInstanceUuid,
-               !originId.isEmpty {
-                let hostLabel = store.resolvedHostName(
-                    forInstanceUuid: originId,
-                    fallback: store.activeSummary?.originHostName ?? activeProjectWorkspace?.hostName
-                )
-                let hostReachable = await store.refreshConversationsForHostScope(
-                    .localHost(id: originId, name: hostLabel),
-                    forceFullSync: true,
-                    isUserInitiated: true
-                )
-                guard !Task.isCancelled, store.activeCascadeId == targetCascadeId else { return }
-                if hostReachable {
-                    await store.refreshStepsForCascade(targetCascadeId)
-                }
-            } else {
-                await store.reconnectNow(userInitiated: true)
-                guard !Task.isCancelled, store.activeCascadeId == targetCascadeId else { return }
-                if isActiveSessionHostOnline {
-                    await store.refreshStepsForCascade(targetCascadeId)
-                }
-            }
-        } else {
-            await store.refreshStepsForCascade(targetCascadeId)
-        }
+        await store.refreshConversationFromPull()
     }
 
     private func triggerRetryOrReconnect() {

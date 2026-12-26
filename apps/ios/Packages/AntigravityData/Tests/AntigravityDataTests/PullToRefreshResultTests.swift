@@ -75,6 +75,47 @@ struct PullToRefreshResultTests {
         #expect(store.currentActionFeedback == nil)
     }
 
+    /// The ring is gone at once, so the next pull can come at once.
+    @Test
+    func pullsWhileOfflineShareOneSearch() async {
+        let store = makeStore(isOnline: false)
+        await store.refreshFromHomePull()
+        let first = store.pulledReconnect
+        await store.refreshFromDrawerPull()
+        await store.refreshArtifactsFromPull()
+        #expect(first != nil)
+        #expect(store.pulledReconnect == first)
+        let report = store.refreshJournal.report()
+        #expect(report.components(separatedBy: "reconnect-start").count == 2, "One search: \(report)")
+        #expect(report.contains("reconnect-join"), "\(report)")
+        await first?.value
+        #expect(store.pulledReconnect == nil, "The next pull can search again")
+        #expect(store.currentActionFeedback == nil)
+    }
+
+    @Test
+    func aConversationOfAnOfflineComputerEndsThePullAtOnce() async {
+        let store = makeStore(isOnline: false)
+        store.activeCascadeId = "cas-1"
+        var searches = 0
+        store.hostRefreshExecutorOverrideForTesting = { _ in
+            searches += 1
+            throw AntigravityRPCError.httpError(statusCode: 503, body: "")
+        }
+        store.summaries = [CascadeSummary(
+            cascadeId: "cas-1", title: "Demo", workspaceUri: "file:///demo", status: .done, stepCount: 2,
+            originInstanceUuid: "demo-host", originHostName: "MacBook Pro"
+        )]
+        #expect(store.isOpenConversationOffline)
+        await store.refreshConversationFromPull()
+        await store.refreshConversationFromPull()
+        #expect(searches == 0, "The pull must not wait for the computer")
+        #expect(store.conversationsWaitingForComputer == ["cas-1"])
+        for _ in 0..<500 where !store.conversationsWaitingForComputer.isEmpty { await Task.yield() }
+        #expect(searches == 1)
+        #expect(store.conversationsWaitingForComputer.isEmpty)
+    }
+
     @Test
     func aRefreshThatAnotherOneTookOverDidNotFail() async {
         let store = makeStore()

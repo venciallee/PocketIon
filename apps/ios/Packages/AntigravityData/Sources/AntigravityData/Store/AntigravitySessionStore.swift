@@ -1839,6 +1839,13 @@ public final class AntigravitySessionStore {
     @ObservationIgnored internal var refreshJournal = DrawerRefreshJournal.shared
     @ObservationIgnored internal var hostRefreshStartedByKey: [String: TimeInterval] = [:]
     @ObservationIgnored internal var inFlightHostRefreshTasks: [String: Task<Bool, Never>] = [:]
+    /// Scopes whose last refresh got an answer from the cloud only, although a computer is online.
+    @ObservationIgnored internal var scopesWithSilentComputers: Set<String> = []
+    /// The search for an offline computer that a pull has started.
+    @ObservationIgnored internal var pulledReconnect: Task<Void, Never>?
+    @ObservationIgnored internal var automationsAfterReconnect: Task<Void, Never>?
+    /// Conversations that were pulled while their computer was offline, until it has been looked for.
+    @ObservationIgnored internal var conversationsWaitingForComputer: Set<String> = []
     @ObservationIgnored internal var inFlightHostRefreshForceFullByKey: [String: Bool] = [:]
     @ObservationIgnored internal var inFlightHostRefreshTokenByKey: [String: UInt64] = [:]
     @ObservationIgnored internal var nextHostRefreshToken: UInt64 = 0

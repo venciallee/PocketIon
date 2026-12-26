@@ -28,6 +28,7 @@ import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.ConversationSyncState
 import dev.antigravity.shared.domain.ReviewAndVcsState
+import dev.antigravity.shared.domain.conversationComputerName
 import dev.antigravity.shared.domain.from
 import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.AppLanguage
@@ -40,7 +41,6 @@ import dev.antigravity.shared.model.FilePatchDiff
 import dev.antigravity.shared.model.GitHubPullRequestInfo
 import dev.antigravity.shared.model.SheetListFailure
 import dev.antigravity.shared.model.SheetListState
-import dev.antigravity.shared.model.UeWords
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -413,13 +413,12 @@ private fun rememberArtifactsLoad(
         // The changed files come with another request. Without a row its failure counts too: "No artifacts yet" would be a guess.
         else -> review.artifactsLoadFailure ?: review.turnDiffLoadFailure?.listFailure.takeIf { !hasRows } ?: thrown
     }
-    val computer = if (coordinator.isSummaryCloudRuntime(cascadeId, summary)) {
-        UeWords.cloud(lang)
-    } else {
-        (summary?.originHostName ?: connection.activeHost?.hostname).orEmpty()
-            .removePrefix("Offline · ")
-            .removePrefix("Connecting · ")
-    }
+    val computer = connection.conversationComputerName(
+        isInCloud = coordinator.isSummaryCloudRuntime(cascadeId, summary),
+        originInstanceUuid = summary?.originInstanceUuid,
+        originHostName = summary?.originHostName,
+        language = lang,
+    )
     return ArtifactsLoad(
         state = SheetListState.of(
             hasRows = hasRows,

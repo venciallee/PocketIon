@@ -35,9 +35,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.theme.AndroidDesignLanguage
+import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
-import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.model.UeSpec
+import dev.antigravity.shared.model.UeWords
 
 /**
  * Pure geometry and motion helpers for [AntigravityPullToRefreshIndicator],
@@ -126,11 +127,7 @@ fun AntigravityPullToRefreshIndicator(
         }
     }
 
-    val containerSize = when (profile.designLanguage) {
-        AndroidDesignLanguage.ANDROID_16_EXPRESSIVE -> UeSpec.Top.REFRESH.dp
-        AndroidDesignLanguage.ANDROID_12_MATERIAL_YOU -> metrics.androidIconBoxSize + spacing.s2
-        AndroidDesignLanguage.ANDROID_10_LEGACY_FALLBACK -> metrics.androidIconBoxSize
-    }
+    val containerSize = UeSpec.Top.REFRESH.dp
 
     val targetScale = if (reducedMotion) {
         1f
@@ -199,11 +196,8 @@ fun AntigravityPullToRefreshIndicator(
     val effectiveFraction = if (isRefreshing) 1f else rawFraction.coerceIn(0f, 1.25f)
     val translationYPx = (effectiveFraction * thresholdPx - sizePx * 0.5f).coerceAtLeast(topMarginPx * effectiveFraction)
 
-    val description = if (isRefreshing) {
-        tr("Refreshing", "正在刷新")
-    } else {
-        tr("Pull to refresh", "下拉刷新")
-    }
+    val language = LocalAppLanguage.current
+    val description = if (isRefreshing) UeWords.refreshing(language) else UeWords.pullToRefresh(language)
 
     Surface(
         modifier = modifier

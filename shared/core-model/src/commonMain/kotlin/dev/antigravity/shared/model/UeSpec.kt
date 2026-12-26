@@ -127,7 +127,7 @@ public object UeSpec {
         /** The ring there, alone or before the words */
         public const val RING: Int = 14
         /** The ring of a list that is pulled, with what is around it */
-        public const val REFRESH: Int = 44
+        public const val REFRESH: Int = 40
         /** The page rests this much lower while it refreshes */
         public const val ROOM: Int = 0
     }

@@ -803,14 +803,7 @@ fun SettingsAndCustomizationsScreen(
                         scope.launch {
                             isPullRefreshingHosts = true
                             try {
-                                if (!coordinator.isVerificationMode) {
-                                    coordinator.refreshAvailableRelayHosts(verifyEndToEnd = true)
-                                    coordinator.refreshWorkspacesAndSummaries(skipRelayListRefresh = true, userInitiated = true)
-                                }
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (_: Throwable) {
-                                // Surfaced cleanly in connectionState
+                                coordinator.refreshHostsFromPull()
                             } finally {
                                 isPullRefreshingHosts = false
                             }

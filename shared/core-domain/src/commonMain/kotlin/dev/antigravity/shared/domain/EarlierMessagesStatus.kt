@@ -35,12 +35,12 @@ public enum class EarlierMessagesStatus {
     /** What it says next to its glyph. null: no word. [computer] is the one the conversation is on. */
     public fun words(computer: String, language: AppLanguage): String? = when (this) {
         NOTHING, RING -> null
-        GETTING -> language.t("Getting earlier messages", "正在获取更早消息")
-        SLOW -> language.t("Slow connection", "网络较慢")
-        MORE -> language.t("Earlier messages", "更早消息")
-        FAILED -> UeWords.couldnt(language.t("load earlier messages", "加载更早消息"), language)
+        GETTING -> UeWords.gettingEarlier(language)
+        SLOW -> UeWords.slowConnection(language)
+        MORE -> UeWords.earlierMessages(language)
+        FAILED -> UeWords.couldntLoadEarlier(language)
         OFFLINE -> computer.trim().let { if (it.isEmpty()) UeWords.offline(language) else UeWords.isOffline(it, language) }
-        BEGINNING -> language.t("Beginning", "最早的消息")
+        BEGINNING -> UeWords.beginning(language)
     }
 
     /** What is read aloud. The ring alone says what it does. */

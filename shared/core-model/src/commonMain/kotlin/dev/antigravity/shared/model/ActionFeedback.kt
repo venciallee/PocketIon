@@ -232,8 +232,8 @@ public data class ActionFeedback(
         ): ActionFeedback = ActionFeedback(
             id = id,
             kind = ActionFeedbackKind.SYNC,
-            textEn = UeWords.couldnt("refresh", AppLanguage.ENGLISH),
-            textZh = UeWords.couldnt("刷新", AppLanguage.ZH_HANS),
+            textEn = UeWords.couldntRefresh(AppLanguage.ENGLISH),
+            textZh = UeWords.couldntRefresh(AppLanguage.ZH_HANS),
             action = ActionFeedbackAction(
                 id = retryActionId,
                 labelEn = UeWords.retry(AppLanguage.ENGLISH),

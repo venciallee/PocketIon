@@ -180,6 +180,7 @@ import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.FailedSendRequest
 import dev.antigravity.shared.domain.HistoryPaginationPhase
 import dev.antigravity.shared.domain.OutboxRetryStatus
+import dev.antigravity.shared.domain.conversationComputerName
 import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.android.ui.ApprovalCheckButton
@@ -756,11 +757,12 @@ fun CascadeChatScreen(
         )
     }
     // The name alone. The header says in front of it that it is offline.
-    val computerName = when {
-        !resolvedIsCloud -> cleanHostLabel
-        connectionState.hasPairedBackend || connectionState.isConnected -> "Antigravity"
-        else -> tr("Cloud", "云端")
-    }
+    val computerName = connectionState.conversationComputerName(
+        isInCloud = resolvedIsCloud,
+        originInstanceUuid = activePendingDraft?.originInstanceUuid ?: activeSummary?.originInstanceUuid,
+        originHostName = activePendingDraft?.originHostName ?: activeSummary?.originHostName,
+        language = LocalAppLanguage.current,
+    )
     val effectiveHeaderHostLabel = when {
         resolvedIsCloud -> {
             val base = if (connectionState.hasPairedBackend || connectionState.isConnected) "Antigravity" else "Cloud"
@@ -3278,42 +3280,11 @@ fun CascadeChatScreen(
             failedEarlierServerHistoryBeforeStepIndex = null
             earlierServerHistoryErrorMessage = null
             manualDataVersionOffset += 1L
-            val targetCascadeId = activeCascadeId
             val initialStepCount = coordinator.chatState.value.activeSteps.size
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 isPullRefreshing = true
                 try {
-                    if (coordinator.chatState.value.lastFailedSendByCascadeId[targetCascadeId] == null) {
-                        coordinator.chatStore.clearStepLoadError()
-                    }
-                    val connNow = coordinator.connectionState.value
-                    val summaryNow = coordinator.routingSummary(targetCascadeId)
-                    val isCloudNow = coordinator.isSummaryCloudRuntime(targetCascadeId, summaryNow)
-                    val hostOnlineNow = if (isCloudNow) {
-                        connNow.isHostScopeOnline(AgentsHostFilterScope.AntigravityCloud)
-                    } else {
-                        coordinator.isHostOnlineForSummary(summaryNow)
-                    }
-                    if (!isCloudNow && !hostOnlineNow && connNow.hasPairedBackend) {
-                        val probed = if (connNow.activeHost?.channel == dev.antigravity.shared.model.RemoteConnectionChannel.CLOUD_RELAY &&
-                            connNow.isDeviceNetworkReachable
-                        ) {
-                            runCatching { coordinator.refreshAvailableRelayHosts(verifyEndToEnd = false) }.getOrNull()
-                        } else {
-                            null
-                        }
-                        if (probed == null) {
-                            runCatching { coordinator.reconnectNow() }
-                        }
-                    } else if (isCloudNow && !hostOnlineNow && connNow.hasPairedBackend) {
-                        runCatching { coordinator.reconnectNow() }
-                    }
-                    coordinator.refreshLatestSteps(
-                        cascadeId = targetCascadeId,
-                        knownStepCount = summaryNow?.stepCount ?: 0,
-                        isCloud = isCloudNow,
-                        instanceUuidOverride = summaryNow?.originInstanceUuid,
-                    )
+                    coordinator.refreshConversationFromPull(activeCascadeId)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Throwable) {
@@ -5040,7 +5011,7 @@ fun CascadeChatScreen(
                     isSilentIdlePreloadingEarlierHistory,
                 ) {
                     // A list that fits on the screen is always at its top: without this it would fetch page after page.
-                    // "Load earlier messages" is shown there instead.
+                    // "Earlier messages" is shown there instead.
                     if (coordinator.isVerificationMode ||
                         !isTimelineContentScrollable ||
                         !hasSettledInitialScroll ||
