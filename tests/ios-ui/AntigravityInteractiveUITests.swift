@@ -5279,6 +5279,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
     private static let topBarEdge: CGFloat = 16
     private static let topBarGap: CGFloat = 12
     private static let topBarButton: CGFloat = 44
+    private static let topBarUnderButtons: CGFloat = 16
 
     /// Domain: Top bar (`UE18`) — every kind of bar, light and dark, at the usual and at very large text.
     func testTopBarLooksRightAtNormalAndLargeText() throws {
@@ -5298,17 +5299,34 @@ final class AntigravityInteractiveUITests: XCTestCase {
 
                 let first = app.descendants(matching: .any)["top-bar-sample-1"].firstMatch
                 XCTAssertTrue(first.waitForExistence(timeout: 10), "The scene must show its bars")
-                let shot = XCTAttachment(screenshot: app.screenshot())
-                shot.name = "UE18_TOP_BAR_\(appearance.uppercased())_\(percent)"
-                shot.lifetime = .keepAlways
-                add(shot)
+                attachScreenshot(named: "UE18_TOP_BAR_\(appearance.uppercased())_\(percent)")
 
                 for number in 1...8 {
                     checkTopBarSample(number, isLargeText: percent == 200, in: app)
                 }
+                if percent == 100 {
+                    checkTopBarTitleGetsSmallerBeforeItIsCut(in: app)
+                } else {
+                    // The bars of the conversation are below the first screen.
+                    let last = app.descendants(matching: .any)["top-bar-sample-8"].firstMatch
+                    for _ in 0..<6 where last.frame.maxY > app.frame.maxY { app.swipeUp() }
+                    XCTAssertTrue(waitUntilResting(last, for: 0.6), "The scene must come to rest")
+                    XCTAssertLessThanOrEqual(last.frame.maxY, app.frame.maxY, "The scene must show its last bar")
+                    attachScreenshot(named: "UE18_TOP_BAR_\(appearance.uppercased())_\(percent)_END")
+                }
                 app.terminate()
             }
         }
+    }
+
+    /// Bar 1 has room for its title. That of bar 2 is too long even at the smallest size.
+    private func checkTopBarTitleGetsSmallerBeforeItIsCut(in app: XCUIApplication) {
+        let heights = [1, 2].map { number in
+            app.descendants(matching: .any)["top-bar-sample-\(number)"].firstMatch
+                .staticTexts["page-bar-title"].firstMatch.frame.height
+        }
+        XCTAssertGreaterThan(heights[0], 0)
+        XCTAssertEqual(heights[1] / heights[0], 0.8, accuracy: 0.03, "A long title is 80% of a short one: \(heights)")
     }
 
     private func checkTopBarSample(_ number: Int, isLargeText: Bool, in app: XCUIApplication) {
@@ -5347,16 +5365,23 @@ final class AntigravityInteractiveUITests: XCTestCase {
         }
     }
 
-    /// Domain: Top bar (`UE18`) — going from page to page, the button at the left never moves.
+    /// Domain: Top bar (`UE18`) — going from page to page, the button at the left never moves, and what a page shows
+    /// first is always as far under it.
     func testEveryPageHasTheSameTopBar() throws {
         let app = XCUIApplication()
         app.launchEnvironment["ANTIGRAVITY_UITEST_SKIP_TCC_PROMPT"] = "1"
         var places: [(page: String, frame: CGRect)] = []
 
-        func open(_ scene: String) {
+        func open(_ scene: String, as kind: String = "--ui-verify") {
             app.terminate()
-            app.launchArguments = ["--ui-verify", scene, "--ui-appearance", "light"]
+            app.launchArguments = [kind, scene, "--ui-appearance", "light"]
             app.launch()
+        }
+        func checkStart(of first: XCUIElement, on page: String) throws {
+            XCTAssertTrue(first.waitForExistence(timeout: 10), "\(page) must show what comes first")
+            XCTAssertTrue(waitUntilResting(first, for: 0.6), "\(page) must come to rest")
+            let button = try XCTUnwrap(places.last).frame
+            XCTAssertEqual(first.frame.minY - button.maxY, Self.topBarUnderButtons, accuracy: 1, "\(page): its first thing")
         }
         func note(_ page: String, _ identifier: String) {
             let button = app.buttons[identifier].firstMatch
@@ -5401,7 +5426,15 @@ final class AntigravityInteractiveUITests: XCTestCase {
         ] {
             open(scene)
             note(page, back)
+            if page == "Home" {
+                // The lists make the greeting small. Its text is as high as the mark beside it.
+                try checkStart(of: app.staticTexts[PocketIonAccessibilityID.Home.heroSubtitle].firstMatch, on: page)
+            }
         }
+
+        open("UE18B_ARTIFACT_PAGE", as: "--ui-showcase")
+        note("Artifact", "btn-artifact-viewer-close")
+        try checkStart(of: app.webViews.firstMatch, on: "Artifact")
 
         let first = try XCTUnwrap(places.first).frame
         XCTAssertEqual(first.width, Self.topBarButton, accuracy: 1)
