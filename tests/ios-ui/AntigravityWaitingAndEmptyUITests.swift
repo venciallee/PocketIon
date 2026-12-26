@@ -36,18 +36,21 @@ extension AntigravityInteractiveUITests {
 
     /// Five rows, as high as the rows they stand for, and one thing for VoiceOver.
     private func assertBars(in app: XCUIApplication, isNormalText: Bool, _ name: String) {
-        for (identifier, row, label) in [("one", 52.0, "Loading branches"), ("two", 60.0, "Loading automations")] {
+        for (identifier, height, label) in [("one", 52.0, "Loading branches"), ("two", 60.0, "Loading automations")] {
             let bars = part("showcase-bars-\(identifier)", in: app)
             XCTAssertTrue(bars.waitForExistence(timeout: 5), "\(name): the bars \(identifier)")
             XCTAssertEqual(bars.label, label, name)
             // XCTest lists the shapes too. Only what has a name of its own would be read.
             let named = bars.descendants(matching: .any).matching(NSPredicate(format: "label != ''"))
             XCTAssertEqual(named.count, 0, "\(name): the bars must be read as one thing")
-            if isNormalText {
-                XCTAssertEqual(bars.frame.height, 5 * row + 2, accuracy: 2, "\(name): five rows of \(row)")
+            let row = part("showcase-row-\(identifier)", in: app).frame.height
+            // One large line still has room in the lowest row, two don't.
+            if isNormalText || identifier == "one" {
+                XCTAssertEqual(row, height, accuracy: 0.5, "\(name): the row \(identifier)")
             } else {
-                XCTAssertGreaterThan(bars.frame.height, 5 * row + 4, "\(name): the rows must grow with the text")
+                XCTAssertGreaterThan(row, height + 1, "\(name): the row must grow with its text")
             }
+            XCTAssertEqual(bars.frame.height, 5 * row + 2, accuracy: 3, "\(name): five rows as high as the real one")
         }
     }
 
@@ -60,7 +63,7 @@ extension AntigravityInteractiveUITests {
 
         XCTAssertEqual(retry.label, "Retry", name)
         XCTAssertEqual(working.label, "Retry", "\(name): it keeps its name while it works")
-        XCTAssertEqual(working.value as? String, "Loading Retry", name)
+        XCTAssertEqual(working.value as? String, "Retrying", name)
         XCTAssertEqual(working.frame.width, retry.frame.width, accuracy: 0.5, "\(name): the ring must not change the button")
         XCTAssertEqual(working.frame.height, retry.frame.height, accuracy: 0.5, "\(name): the ring must not change the button")
         XCTAssertEqual(retrying.frame.height, failed.frame.height, accuracy: 0.5, "\(name): the card stays as it is")
@@ -157,7 +160,8 @@ extension AntigravityInteractiveUITests {
         XCTAssertTrue(failed.waitForExistence(timeout: 30), server.requestLogSnapshot(last: 12))
         let new = app.buttons["btn-empty-new-automation"].firstMatch
         XCTAssertFalse(new.exists, "A failed answer is not an empty list")
-        XCTAssertTrue(text(beginningWith: "Couldn’t load automations", in: failed).exists)
+        let words = text(beginningWith: "Couldn’t load automations", in: failed)
+        XCTAssertTrue(words.label.contains("MacBook-Pro-Live answered with an error."), words.label)
         attachScreenshot(named: "Automations_Failed")
 
         server.setAnswer(to: "GetSidecars", "ListAutomations", status: 403)
@@ -175,7 +179,7 @@ extension AntigravityInteractiveUITests {
         let place = retry.frame
         tapOnScreen(retry.frame)
         XCTAssertTrue(
-            waitUntilCondition(timeout: 3) { retry.exists && (retry.value as? String) == "Loading Retry" },
+            waitUntilCondition(timeout: 3) { retry.exists && (retry.value as? String) == "Retrying" },
             "The button must say that it works"
         )
         XCTAssertTrue(refused.exists, "The card stays while it is tried again")
@@ -219,7 +223,8 @@ extension AntigravityInteractiveUITests {
 
         let card = part("chat-load-failed", in: app)
         XCTAssertTrue(card.waitForExistence(timeout: 30), server.requestLogSnapshot(last: 12))
-        XCTAssertTrue(text(beginningWith: "Couldn’t load the conversation", in: card).exists)
+        let words = text(beginningWith: "Couldn’t load the conversation", in: card)
+        XCTAssertTrue(words.exists)
         XCTAssertFalse(part("chat-empty-ready-card", in: app).exists, "It isn’t a new conversation")
         XCTAssertFalse(part("chat-empty-history-card", in: app).exists, "A failed answer is not an empty one")
         attachScreenshot(named: "Conversation_Failed")
@@ -231,7 +236,7 @@ extension AntigravityInteractiveUITests {
             waitUntilCondition(timeout: 30) {
                 guard let button = try? retry.snapshot(), button.label == "Retry" else { return false }
                 tapOnScreen(button.frame)
-                return waitUntilCondition(timeout: 1.5) { (try? retry.snapshot())?.value as? String == "Loading Retry" }
+                return waitUntilCondition(timeout: 1.5) { (try? retry.snapshot())?.value as? String == "Retrying" }
             },
             "The card stays while it is tried again, and its button says so"
         )
@@ -251,6 +256,184 @@ extension AntigravityInteractiveUITests {
         )
         XCTAssertFalse(card.exists)
         XCTAssertFalse(part("chat-empty-history-card", in: app).exists)
+    }
+
+    /// Grey bars in the shape of messages, and what the page waits for. Never the bars and the messages.
+    func testAConversationThatIsReadForTheFirstTimeShowsGreyBars() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+        let reads = ["GetCascadeTrajectory", "StreamAgentStateUpdates"]
+        reads.forEach { server.setAnswer(to: $0, status: 500) }
+        let app = launchLiveApp(serverPort: server.port)
+        XCTAssertTrue(app.buttons["home-unread-cid-sample-review"].firstMatch.waitForExistence(timeout: 45))
+        reads.forEach { server.setAnswer(to: $0, status: 200, after: 5) }
+        XCTAssertTrue(openSampleReviewFromHome(in: app))
+
+        let bars = part("chat-loading-messages", in: app)
+        XCTAssertTrue(bars.waitForExistence(timeout: 10), server.requestLogSnapshot(last: 12))
+        XCTAssertEqual(bars.label, "Loading messages")
+        XCTAssertFalse(part("chat-loading-steps", in: app).exists, "The page waits, so no capsule says it once more")
+        attachScreenshot(named: "Conversation_Loading")
+        XCTAssertTrue(part("step-user-0", in: app).waitForExistence(timeout: 40), server.requestLogSnapshot(last: 12))
+        XCTAssertFalse(bars.exists)
+    }
+
+    func testAConversationOfAComputerThatIsGoneSaysThatItIsOffline() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+        let reads = ["GetCascadeTrajectory", "StreamAgentStateUpdates"]
+        reads.forEach { server.setAnswer(to: $0, status: 500) }
+        let app = launchLiveApp(serverPort: server.port)
+        let hostPill = app.buttons["host-switcher-pill"].firstMatch
+        XCTAssertTrue(app.buttons["home-unread-cid-sample-review"].firstMatch.waitForExistence(timeout: 45))
+        server.setSimulatedOffline(true)
+        XCTAssertTrue(waitUntilCondition(timeout: 70) { (hostPill.value as? String) == "Offline" })
+        XCTAssertTrue(openSampleReviewFromHome(in: app))
+
+        let card = part("chat-offline-card", in: app)
+        XCTAssertTrue(card.waitForExistence(timeout: 15), server.requestLogSnapshot(last: 12))
+        XCTAssertTrue(text(beginningWith: "MacBook-Pro-Live is offline", in: card).exists)
+        XCTAssertFalse(part("chat-offline-reconnecting-line", in: app).exists, "Once is enough")
+        XCTAssertFalse(part("chat-empty-history-card", in: app).exists, "Nobody knows whether it is empty")
+        attachScreenshot(named: "Conversation_Offline")
+
+        server.setSimulatedOffline(false)
+        reads.forEach { server.setAnswer(to: $0, status: 200) }
+        // The app also looks for the computer by itself and may be faster than the tap.
+        if let button = try? app.buttons["btn-chat-load-retry"].firstMatch.snapshot() { tapOnScreen(button.frame) }
+        XCTAssertTrue(part("step-user-0", in: app).waitForExistence(timeout: 60), server.requestLogSnapshot(last: 12))
+        XCTAssertFalse(card.exists)
+    }
+
+    func testBranchesThatFailedSayWhyAndAreTriedAgain() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+        server.setAnswer(to: "GetRepoInfos", status: 500)
+        let app = launchLiveApp(serverPort: server.port)
+        let project = part("home-project-selector", in: app)
+        XCTAssertTrue(project.waitForExistence(timeout: 30))
+        // No computer is asked about a cloud project.
+        selectHomeProject("sample_app_ai", selector: project, in: app)
+        let branch = part("home-branch-selector", in: app)
+        XCTAssertTrue(branch.waitForExistence(timeout: 5))
+        XCTAssertTrue(waitUntilResting(branch))
+        branch.tap()
+        assertCardStaysUntilTheAnswer(FailedPage(
+            requests: ["GetRepoInfos"],
+            card: "branch-picker-error-row",
+            says: "Couldn’t load branches",
+            retry: "branch-picker-retry-button",
+            comes: "branch-picker-empty-state"
+        ), server: server, in: app)
+    }
+
+    func testPluginsThatFailedSayWhyAndAreTriedAgain() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+        server.setAnswer(to: "GetAllPlugins", "GetCustomizationsCatalog", status: 500)
+        let app = launchLiveApp(serverPort: server.port)
+        let sidebar = app.buttons[PocketIonAccessibilityID.Home.sidebarButton]
+        XCTAssertTrue(sidebar.waitForExistence(timeout: 20))
+        sidebar.tap()
+        let plugins = app.buttons["drawer-nav-customizations"]
+        XCTAssertTrue(plugins.waitForExistence(timeout: 5))
+        plugins.tap()
+        assertCardStaysUntilTheAnswer(FailedPage(
+            requests: ["GetAllPlugins", "GetCustomizationsCatalog"],
+            card: "customizations-status-card",
+            says: "Couldn’t load plugins",
+            comes: "plugin-row-plugin-github"
+        ), server: server, in: app)
+    }
+
+    func testFoldersThatFailedSayWhyAndAreTriedAgain() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+        server.setAnswer(to: "ReadDir", status: 500)
+        let app = launchLiveApp(serverPort: server.port)
+        XCTAssertTrue(app.buttons["home-unread-cid-sample-review"].firstMatch.waitForExistence(timeout: 45))
+        app.buttons[PocketIonAccessibilityID.Home.sidebarButton].tap()
+        let newProject = app.buttons["btn-new-project"].firstMatch
+        XCTAssertTrue(newProject.waitForExistence(timeout: 5))
+        newProject.tap()
+        let browse = app.buttons["btn-browse-folder"].firstMatch
+        XCTAssertTrue(browse.waitForExistence(timeout: 10))
+        browse.tap()
+        assertCardStaysUntilTheAnswer(FailedPage(
+            requests: ["ReadDir"],
+            card: "folder-picker-error-state",
+            says: "Couldn’t",
+            comes: "folder-picker-empty-state"
+        ), server: server, in: app)
+    }
+
+    func testChangesThatFailedSayWhyAndAreTriedAgain() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+        server.setAnswer(to: "GetTrajectoryFileDiffs", "GetTurnDiff", status: 500)
+        let app = launchLiveApp(serverPort: server.port)
+        XCTAssertTrue(openSampleReviewFromHome(in: app))
+        try openLink("pocketion://changes/cid-sample-review")
+        assertCardStaysUntilTheAnswer(FailedPage(
+            requests: ["GetTrajectoryFileDiffs", "GetTurnDiff"],
+            card: "diff-load-failed",
+            says: "Couldn’t load",
+            retry: "btn-diff-retry",
+            comes: "diff-empty-state"
+        ), server: server, in: app)
+    }
+
+    /// Once its text is on the page, a plan stays readable without the computer.
+    func testAPlanThatFailedIsTriedAgainAndItsTextStaysWithoutTheComputer() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+        let reads = ["ReadFile", "ReadArtifactFile", "GetRevisionArtifact"]
+        server.setArtifacts(["implementation_plan.md"])
+        server.addFile(
+            Data("# Ledger plan\n\nMove the balances first.".utf8), uri: "file:///demo/brain/implementation_plan.md"
+        )
+        reads.forEach { server.setAnswer(to: $0, status: 500) }
+        let app = launchLiveApp(serverPort: server.port)
+        XCTAssertTrue(openSampleReviewFromHome(in: app))
+        try openLink("pocketion://plan/cid-sample-review")
+
+        let card = part("plan-load-failed", in: app)
+        XCTAssertTrue(card.waitForExistence(timeout: 30), server.requestLogSnapshot(last: 12))
+        XCTAssertTrue(text(beginningWith: "Couldn’t load the plan", in: card).exists)
+        attachScreenshot(named: "Plan_Failed")
+        reads.forEach { server.setAnswer(to: $0, status: 200, after: 2) }
+        tapRetryAndSeeItWork("btn-plan-retry", in: app)
+        XCTAssertTrue(card.exists, "The card stays while it is tried again")
+        XCTAssertTrue(
+            waitForTextContaining("Move the balances first.", in: app, timeout: 30), server.requestLogSnapshot(last: 12)
+        )
+        XCTAssertFalse(card.exists)
+
+        server.setSimulatedOffline(true)
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertFalse(card.waitForExistence(timeout: 20), "What is on the page stays")
+        XCTAssertTrue(waitForTextContaining("Move the balances first.", in: app, timeout: 5))
+        attachScreenshot(named: "Plan_Offline")
+    }
+
+    func testBackgroundTasksThatFailedAreNotCalledEmpty() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+        server.setAnswer(to: "ListBackgroundTasks", status: 500)
+        let app = launchLiveApp(serverPort: server.port)
+        XCTAssertTrue(openSampleReviewFromHome(in: app))
+        app.buttons[PocketIonAccessibilityID.ChatMenu.moreButton].firstMatch.tap()
+        let entry = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Background tasks")).firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout: 5))
+        entry.tap()
+        assertCardStaysUntilTheAnswer(FailedPage(
+            requests: ["ListBackgroundTasks"],
+            card: "activity-load-failed",
+            says: "Couldn’t load background tasks",
+            retry: "btn-activity-retry",
+            comes: "activity-empty-state"
+        ), server: server, in: app)
     }
 
     func testArtifactsThatWereRefusedAreNotCalledEmpty() throws {
@@ -300,6 +483,53 @@ extension AntigravityInteractiveUITests {
     }
 
     // MARK: Helpers
+
+    private struct FailedPage {
+        /// What it asks the computer for. All of it fails at first.
+        let requests: [String]
+        let card: String
+        let says: String
+        var retry = "btn-state-action"
+        /// What an answer brings.
+        let comes: String
+    }
+
+    /// The card says why, stays with a ring in its button while it is tried again, and goes when the answer is there.
+    private func assertCardStaysUntilTheAnswer(
+        _ page: FailedPage, server: EmbeddedDesktopMockServer, in app: XCUIApplication
+    ) {
+        let card = part(page.card, in: app)
+        XCTAssertTrue(card.waitForExistence(timeout: 30), server.requestLogSnapshot(last: 12))
+        let words = text(beginningWith: page.says, in: card)
+        XCTAssertTrue(words.exists, page.says)
+        XCTAssertTrue(words.label.contains("MacBook-Pro-Live answered with an error."), words.label)
+        let answer = part(page.comes, in: app)
+        XCTAssertFalse(answer.exists, "A failed answer is not an empty one")
+        attachScreenshot(named: "Failed_\(page.card)")
+
+        page.requests.forEach { server.setAnswer(to: $0, status: 200, after: 3) }
+        tapRetryAndSeeItWork(page.retry, in: app)
+        XCTAssertTrue(card.exists, "The card stays while it is tried again")
+        XCTAssertTrue(answer.waitForExistence(timeout: 30), server.requestLogSnapshot(last: 12))
+        XCTAssertFalse(card.exists)
+        attachScreenshot(named: "Answered_\(page.card)")
+    }
+
+    private func tapRetryAndSeeItWork(_ identifier: String, in app: XCUIApplication) {
+        let retry = app.buttons[identifier].firstMatch
+        XCTAssertEqual(retry.label, "Retry")
+        XCTAssertTrue(waitUntilResting(retry, for: 0.6))
+        tapOnScreen(retry.frame)
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 2.5) { (try? retry.snapshot())?.value as? String == "Retrying" },
+            "The button must say that it works"
+        )
+    }
+
+    /// As a widget or the Live Activity does it: the app that runs gets the link.
+    private func openLink(_ link: String) throws {
+        XCUIDevice.shared.system.open(try XCTUnwrap(URL(string: link)))
+    }
 
     private func part(_ identifier: String, in app: XCUIApplication) -> XCUIElement {
         app.descendants(matching: .any)[identifier].firstMatch

@@ -192,7 +192,7 @@ public struct ImplementationPlanReviewViewController: View {
             PocketIonStateCard(
                 systemImage: "doc.text.fill",
                 slot: .violet,
-                title: lang.t("No plan yet", "还没有计划"),
+                title: PocketIonWords.noneYet(lang.t("plan", "计划"), lang),
                 message: lang.t("When the agent writes one, it shows up here.", "Agent 写好计划后会显示在这里。"),
                 place: isEmbeddedInNavigationStack ? .sheet : .page
             )

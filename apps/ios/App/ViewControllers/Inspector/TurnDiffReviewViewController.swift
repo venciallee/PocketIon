@@ -291,7 +291,7 @@ public struct TurnDiffReviewViewController: View {
             PocketIonStateCard(
                 systemImage: "doc.text.fill",
                 slot: .neutral,
-                title: lang.t("No changed files yet", "还没有变更文件"),
+                title: PocketIonWords.noneYet(lang.t("changed files", "变更文件"), lang),
                 message: lang.t("Edits show up here as the agent makes them.", "Agent 修改文件后会显示在这里。")
             )
             .accessibilityIdentifier("diff-empty-state")

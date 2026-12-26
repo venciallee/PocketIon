@@ -573,7 +573,7 @@ public struct AutomationsViewController: View {
                 PocketIonStateCard(
                     systemImage: "desktopcomputer",
                     slot: .neutral,
-                    title: lang.t("No computer yet", "还没有电脑"),
+                    title: PocketIonWords.noneYet(lang.t("computer", "电脑"), lang),
                     message: lang.t(
                         "Connect one to see and start automations.",
                         "连接电脑后即可查看和启动自动化。"
@@ -759,7 +759,7 @@ public struct AutomationsViewController: View {
             PocketIonStateCard(
                 systemImage: "clock.fill",
                 slot: .violet,
-                title: lang.t("No automations yet", "还没有自动化"),
+                title: PocketIonWords.noneYet(lang.t("automations", "自动化"), lang),
                 message: lang.t("Say what should run, and when.", "说说要做什么、什么时候做。"),
                 actionTitle: lang.t("New automation", "新建自动化"),
                 actionIdentifier: "btn-empty-new-automation"

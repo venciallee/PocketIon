@@ -424,7 +424,7 @@ struct HomeBranchPickerSheet: View {
             .accessibilityIdentifier("branch-picker-empty-state")
         case .empty:
             PocketIonStateCard(
-                title: lang.t("No branches yet", "还没有分支"),
+                title: PocketIonWords.noneYet(lang.t("branches", "分支"), lang),
                 message: PocketIonWords.startsOnCurrentBranch(lang),
                 place: .sheet
             )

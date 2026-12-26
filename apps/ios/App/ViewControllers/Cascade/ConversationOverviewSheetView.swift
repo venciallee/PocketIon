@@ -273,7 +273,7 @@ public struct ConversationOverviewSheetView: View {
             state: PocketIonSheetState(
                 listState.body,
                 empty: (
-                    lang.t("No artifacts yet", "暂无产物"),
+                    PocketIonWords.noneYet(lang.t("artifacts", "产物"), lang),
                     lang.t("Plans, files and recordings show up here.", "计划、文件和录屏会出现在这里。")
                 ),
                 retry: retry

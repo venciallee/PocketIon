@@ -1583,7 +1583,7 @@ private struct NothingInActivity: View {
             .accessibilityIdentifier("activity-load-failed")
         case .empty where isSwarmFocused:
             PocketIonStateCard(
-                title: lang.t("No Swarm yet", "还没有 Swarm"),
+                title: PocketIonWords.noneYet(lang.t("Swarm", " Swarm"), lang),
                 message: lang.t("Type /swarm to start one.", "输入 /swarm 即可开始。"),
                 actionTitle: lang.t("Refresh", "刷新"),
                 place: .sheet,
@@ -1594,7 +1594,7 @@ private struct NothingInActivity: View {
             .accessibilityIdentifier("activity-empty-state")
         case .empty:
             PocketIonStateCard(
-                title: lang.t("No background tasks yet", "还没有后台任务"),
+                title: PocketIonWords.noneYet(lang.t("background tasks", "后台任务"), lang),
                 message: lang.t("Commands show up here while they run.", "命令运行时会显示在这里。"),
                 place: .sheet
             )

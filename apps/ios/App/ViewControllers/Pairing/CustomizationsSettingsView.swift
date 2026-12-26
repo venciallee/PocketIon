@@ -335,7 +335,7 @@ public struct CustomizationsSettingsView: View {
 
             if userInstalled.isEmpty && builtIn.isEmpty && filteredCustomAgents.isEmpty {
                 if normalizedQuery.isEmpty {
-                    nothingInTabCard("puzzlepiece.extension.fill", lang.t("No plugins yet", "还没有插件"))
+                    nothingInTabCard("puzzlepiece.extension.fill", PocketIonWords.noneYet(lang.t("plugins", "插件"), lang))
                 } else {
                     noMatchesCard
                 }
@@ -413,7 +413,7 @@ public struct CustomizationsSettingsView: View {
             segmentedTabsBar
             if selectedTab == .plugins {
                 if catalog.plugins.isEmpty {
-                    nothingInTabCard("puzzlepiece.extension.fill", lang.t("No plugins yet", "还没有插件"))
+                    nothingInTabCard("puzzlepiece.extension.fill", PocketIonWords.noneYet(lang.t("plugins", "插件"), lang))
                 } else {
                     pluginsInProjectSection
                 }
@@ -496,7 +496,7 @@ public struct CustomizationsSettingsView: View {
             )
 
         case .loaded:
-            nothingInTabCard("puzzlepiece.extension.fill", lang.t("No plugins yet", "还没有插件"))
+            nothingInTabCard("puzzlepiece.extension.fill", PocketIonWords.noneYet(lang.t("plugins", "插件"), lang))
                 .accessibilityIdentifier("customizations-empty-card")
 
         case .idle, .loading:
@@ -652,7 +652,7 @@ public struct CustomizationsSettingsView: View {
                     if let failure {
                         skillsMissing(failure)
                     } else if catalog.skills.isEmpty {
-                        nothingInTabCard("sparkles", lang.t("No skills yet", "还没有技能"))
+                        nothingInTabCard("sparkles", PocketIonWords.noneYet(lang.t("skills", "技能"), lang))
                     }
                     if !catalog.skills.isEmpty { skillsCard }
                 }
@@ -660,7 +660,7 @@ public struct CustomizationsSettingsView: View {
 
         case .rules:
             if catalog.rules.isEmpty {
-                nothingInTabCard("doc.text.fill", lang.t("No rules yet", "还没有规则"))
+                nothingInTabCard("doc.text.fill", PocketIonWords.noneYet(lang.t("rules", "规则"), lang))
             } else {
                 PocketIonGroupedCard {
                     ForEach(Array(catalog.rules.enumerated()), id: \.element.id) { idx, rule in
@@ -685,7 +685,7 @@ public struct CustomizationsSettingsView: View {
 
         case .agents:
             if catalog.customAgents.isEmpty {
-                nothingInTabCard("cpu", lang.t("No custom agents yet", "还没有自定义 Agent"))
+                nothingInTabCard("cpu", PocketIonWords.noneYet(lang.t("custom agents", "自定义 Agent"), lang))
             } else {
                 customAgentsCard(catalog.customAgents)
             }

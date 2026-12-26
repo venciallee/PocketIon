@@ -23,6 +23,7 @@ struct WaitingAndEmptyShowcase: View {
                 PocketIonSkeletonListCard(
                     label: lang.t("automations", "自动化"), lines: 2, hasLead: true, identifier: "showcase-bars-two"
                 )
+                rows
                 failed(isWorking: false).accessibilityIdentifier("showcase-card-failed")
                 failed(isWorking: true).accessibilityIdentifier("showcase-card-retrying")
                 empty.accessibilityIdentifier("showcase-card-empty")
@@ -84,6 +85,18 @@ struct WaitingAndEmptyShowcase: View {
         .accessibilityIdentifier(identifier)
     }
 
+    /// What the grey rows stand for, to compare their heights.
+    private var rows: some View {
+        PocketIonGroupedCard {
+            PocketIonListRow(title: "ledger-svc")
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("showcase-row-one")
+            PocketIonListRow(title: "ledger-svc", subtitle: "main")
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("showcase-row-two")
+        }
+    }
+
     private func failed(isWorking: Bool) -> some View {
         PocketIonStateCard(
             systemImage: "exclamationmark.triangle.fill",
@@ -100,7 +113,7 @@ struct WaitingAndEmptyShowcase: View {
         PocketIonStateCard(
             systemImage: "clock.fill",
             slot: .violet,
-            title: lang.t("No automations yet", "还没有自动化"),
+            title: PocketIonWords.noneYet(lang.t("automations", "自动化"), lang),
             message: lang.t("Say what should run, and when.", "说说要做什么、什么时候做。"),
             actionTitle: lang.t("New automation", "新建自动化"),
             actionIdentifier: "showcase-btn-new"

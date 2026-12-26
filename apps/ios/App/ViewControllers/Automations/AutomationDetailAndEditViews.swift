@@ -530,7 +530,7 @@ public struct AutomationDetailView: View {
                 if runs.isEmpty {
                     PocketIonListRow(
                         leading: .bareSymbol(systemName: "clock", color: AntigravityTheme.inkMuted),
-                        title: lang.t("No runs yet", "暂无运行记录"),
+                        title: PocketIonWords.noneYet(lang.t("runs", "运行记录"), lang),
                         subtitle: lang.t("Tap Run Now or wait for the next trigger.", "点击“立即运行”或等待下次触发")
                     )
                     .accessibilityElement(children: .combine)
