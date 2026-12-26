@@ -9,10 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import dev.antigravity.android.core.ui.theme.LocalAppLanguage
-import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.model.LoadingPhase
-import dev.antigravity.shared.model.UeWords
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -68,14 +65,3 @@ internal class ChatPillWait(private val scope: CoroutineScope) {
 
 internal val AndroidChatFloatingPillKind.testTag: String
     get() = if (this == AndroidChatFloatingPillKind.SYNCING_LATEST) "chat-syncing-latest-pill" else "chat-loading-steps"
-
-/** What is going on, with the name of the computer where it is about the computer. */
-@Composable
-internal fun AndroidChatFloatingPillKind.words(computer: String, isSlow: Boolean): String? = when (this) {
-    AndroidChatFloatingPillKind.NONE -> null
-    AndroidChatFloatingPillKind.CONNECTING -> UeWords.connectingTo(computer, LocalAppLanguage.current)
-    AndroidChatFloatingPillKind.SYNCING_LATEST -> tr("Syncing latest messages...", "正在同步最新消息...")
-    AndroidChatFloatingPillKind.LOADING_INITIAL_CONVERSATION ->
-        if (isSlow) tr("Taking longer than usual...", "响应较慢，仍在加载...") else tr("Loading conversation...", "正在加载对话...")
-    AndroidChatFloatingPillKind.AWAITING_HISTORICAL_PREFIX -> tr("Loading older messages...", "正在加载历史消息...")
-}

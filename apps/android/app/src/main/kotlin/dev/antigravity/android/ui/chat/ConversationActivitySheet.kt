@@ -94,6 +94,7 @@ import dev.antigravity.android.core.ui.components.PocketIonStateCard
 import dev.antigravity.android.core.ui.components.PocketIonStatusPill
 import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
 import dev.antigravity.android.core.ui.components.pocketIonSegmentedShape
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
@@ -1306,6 +1307,7 @@ private fun ActivityTaskDetailContent(
     onStop: (ConversationActivityTask) -> Unit,
 ) {
     val style = LocalPocketIonStyle.current
+    val haptics = rememberAntigravityHaptics()
     val colors = style.colors
     val spacing = style.spacing
     val seconds = rememberPageSeconds()

@@ -2846,7 +2846,13 @@ public class AntigravityCoreCoordinator(
                 }
                 pendingActionFeedbackJobs.remove(operationKey)
                 postActionFeedback(feedback)
-                pendingActionFeedbackHold = scope.launch { kotlinx.coroutines.delay(ActionFeedback.PENDING_SPINNER_HOLD_MS) }
+                val hold = CompletableDeferred<Unit>()
+                pendingActionFeedbackHold = hold
+                try {
+                    kotlinx.coroutines.delay(ActionFeedback.PENDING_SPINNER_HOLD_MS)
+                } finally {
+                    hold.complete(Unit)
+                }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (_: Throwable) {

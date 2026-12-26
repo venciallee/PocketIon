@@ -236,6 +236,7 @@ import dev.antigravity.shared.model.SlashCommandItem
 import dev.antigravity.shared.model.StepDisplayPathFormatter
 import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeTime
+import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.model.availableForkTargets
 import dev.antigravity.shared.model.canForkAssistantStep
 import dev.antigravity.shared.protocol.ConnectionPowerPolicy
@@ -8198,4 +8199,15 @@ private fun ChatHistoryTopStatusSlot(
             }
         }
     }
+}
+
+/** What is going on, with the name of the computer where it is about the computer. */
+@Composable
+private fun AndroidChatFloatingPillKind.words(computer: String, isSlow: Boolean): String? = when (this) {
+    AndroidChatFloatingPillKind.NONE -> null
+    AndroidChatFloatingPillKind.CONNECTING -> UeWords.connectingTo(computer, LocalAppLanguage.current)
+    AndroidChatFloatingPillKind.SYNCING_LATEST -> tr("Syncing latest messages...", "正在同步最新消息...")
+    AndroidChatFloatingPillKind.LOADING_INITIAL_CONVERSATION ->
+        if (isSlow) tr("Taking longer than usual...", "响应较慢，仍在加载...") else tr("Loading conversation...", "正在加载对话...")
+    AndroidChatFloatingPillKind.AWAITING_HISTORICAL_PREFIX -> tr("Loading older messages...", "正在加载历史消息...")
 }
