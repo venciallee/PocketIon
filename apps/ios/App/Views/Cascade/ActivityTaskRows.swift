@@ -84,6 +84,7 @@ struct ActivityTaskRow: View {
                 ActivityTaskTime(task: task, isOffline: isOffline)
             }
         }
+        .trailingBelowLargeText(task.isWaiting)
     }
 }
 

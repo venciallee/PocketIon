@@ -176,6 +176,7 @@ struct DesktopCompatUpdateGuideSheet: View {
     let appVersion: String
     let lang: AppLanguage
     let onRetryCheck: () -> Void
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.dismiss) private var dismiss
 
     private var resolvedHost: String {
@@ -194,10 +195,7 @@ struct DesktopCompatUpdateGuideSheet: View {
         PocketIonModalSheet(
             .short,
             header: .title(sheetTitle, subtitle: sheetSubtitle),
-            action: .init(lang.t("Check again", "重新检查")) {
-                onRetryCheck()
-                dismiss()
-            },
+            action: checkAgain,
             identifiers: .init(close: "btn-compat-sheet-done")
         ) {
             versions
@@ -209,6 +207,18 @@ struct DesktopCompatUpdateGuideSheet: View {
             }
         }
         .accessibilityIdentifier("sheet-desktop-version-compat")
+    }
+
+    private var checkAgain: PocketIonSheetAction {
+        let title = lang.t("Check again", "重新检查")
+        let run = {
+            onRetryCheck()
+            dismiss()
+        }
+        // With the largest text the words would leave the title no room.
+        return dynamicTypeSize.isAccessibilitySize
+            ? .init(title, systemImage: "arrow.clockwise", run: run)
+            : .init(title, run: run)
     }
 
     private var versions: some View {
@@ -284,6 +294,7 @@ struct DesktopCompatUpdateGuideSheet: View {
             .foregroundStyle(AntigravityTheme.inkSecondary)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, PocketIonSpec.Distance.inset)
+            .accessibilityIdentifier("compat-sheet-advice")
     }
 
     private var latestAvailableAppVersion: String? {
@@ -333,21 +344,6 @@ struct DesktopCompatUpdateGuideSheet: View {
                 .foregroundStyle(color)
         }
         .accessibilityElement(children: .combine)
-    }
-}
-
-/// Reusable amber pill for in-place feature rows that require a newer Desktop version (`A · In place`).
-struct FeatureNeedsPCUpdatePill: View {
-    let lang: AppLanguage
-
-    var body: some View {
-        Text(lang.t("Needs PC update", "需升级电脑端"))
-            .font(.system(size: 11.5, weight: .semibold))
-            .foregroundStyle(Color(red: 0.96, green: 0.62, blue: 0.04))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(Color(red: 0.96, green: 0.62, blue: 0.04).opacity(0.14))
-            .clipShape(Capsule())
     }
 }
 

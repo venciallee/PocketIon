@@ -135,11 +135,16 @@ struct ChatLocationSheet: View {
             copy(what, says: copiedTitle)
         } label: {
             row(icon) {
-                // Both are there all the time, so that nothing moves when the words change.
-                ZStack(alignment: .topLeading) {
-                    title(name).opacity(isCopied ? 0 : 1)
-                    title(copiedTitle).opacity(isCopied ? 1 : 0)
-                }
+                // On top of the name and on one line, so that nothing moves when the words change.
+                title(name)
+                    .opacity(isCopied ? 0 : 1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .overlay(alignment: .topLeading) {
+                        title(copiedTitle)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.5)
+                            .opacity(isCopied ? 1 : 0)
+                    }
                 Text(ConversationPlace.breakable(shown))
                     .pocketIonFont(.monoRegular)
                     .foregroundStyle(AntigravityTheme.inkSecondary)

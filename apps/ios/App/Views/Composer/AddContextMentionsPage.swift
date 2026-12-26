@@ -5,6 +5,7 @@ import AntigravityData
 struct AddContextMentionsPage: View {
     @Bindable var store: AntigravitySessionStore
     let isCloudSession: Bool
+    let isNewConversation: Bool
     let workspaceUri: String
     @Binding var picks: [ContextCandidateItem]
     let onAdd: () -> Void
@@ -38,6 +39,8 @@ struct AddContextMentionsPage: View {
                 for: query,
                 isCloudSession: isCloudSession,
                 workspaceUri: workspaceUri,
+                // The open conversation can't mention itself. A new one can mention all of them.
+                activeCascadeId: isNewConversation ? "" : store.activeCascadeId,
                 maxPerSection: Self.limit
             ),
             by: \.category

@@ -69,6 +69,7 @@ public struct AddContextSheetView: View {
                 AddContextMentionsPage(
                     store: store,
                     isCloudSession: isCloudSession,
+                    isNewConversation: isNewConversationContext,
                     workspaceUri: workspaceUri,
                     picks: $picks,
                     onAdd: addPicks

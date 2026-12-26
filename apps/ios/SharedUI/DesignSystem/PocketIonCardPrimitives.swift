@@ -193,6 +193,7 @@ public struct PocketIonListRow<Trailing: View>: View {
     private var timedTitle: TimedText?
     private var timedSubtitle: TimedText?
     private var stateColor: Color?
+    private var isTrailingWide = false
     private let trailing: Trailing
 
     @Environment(\.pocketIonLargestText) private var largestText
@@ -293,10 +294,10 @@ public struct PocketIonListRow<Trailing: View>: View {
                     texts
                     trailingValueText
                     // A row that opens something has only a label here. A switch stays at the right.
-                    if showsChevron { trailing }
+                    if showsChevron || isTrailingWide { trailing }
                 }
                 HStack(spacing: PocketIonSpacing.s6) {
-                    if !showsChevron { trailing }
+                    if !showsChevron && !isTrailingWide { trailing }
                     accessories
                 }
                 .padding(.leading, PocketIonSpacing.rowTextToTrailingGap)
@@ -443,6 +444,13 @@ public extension PocketIonListRow {
     func subtitle(_ text: TimedText) -> Self {
         var row = self
         row.timedSubtitle = text
+        return row
+    }
+
+    /// For a button at the right with words of its own: at large text sizes it goes below, so that it doesn't break the title.
+    func trailingBelowLargeText(_ isWide: Bool) -> Self {
+        var row = self
+        row.isTrailingWide = isWide
         return row
     }
 
