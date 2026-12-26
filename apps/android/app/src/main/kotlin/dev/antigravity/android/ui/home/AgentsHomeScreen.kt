@@ -139,7 +139,6 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -171,6 +170,9 @@ import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
 import dev.antigravity.android.core.ui.components.PocketIonListRow
 import dev.antigravity.android.core.ui.components.PocketIonRowRhythm
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
+import dev.antigravity.android.core.ui.components.SheetKind
+import dev.antigravity.android.core.ui.components.SheetHeader
+import dev.antigravity.android.core.ui.components.PocketIonModalSheet
 import dev.antigravity.android.core.ui.components.PocketIonStateCard
 import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
 import dev.antigravity.android.core.ui.components.StatusDot
@@ -316,6 +318,7 @@ fun AgentsHomeScreen(
     onOpenSlashMenu: () -> Unit = {},
     onOpenVoiceMode: () -> Unit = {},
     onOpenCustomizations: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
     onOpenReSignIn: () -> Unit = {},
     onExitDemoMode: () -> Unit = {},
     composerDraftOverride: String? = null,
@@ -1084,7 +1087,7 @@ fun AgentsHomeScreen(
 
     val rowMenu = rememberConversationRowMenuState()
 
-    val renderWaiting: @Composable (CascadeSummary, PocketIonSegmentedPosition, Int, Boolean) -> Unit = { summary, pos, idx, inSheet ->
+    val renderWaiting: @Composable (CascadeSummary, PocketIonSegmentedPosition?, Int, Boolean) -> Unit = { summary, pos, idx, inSheet ->
         val now = LocalPageNow.current
         val isQuestionOnly = coordinator.isWaitingConversationQuestionOnly(summary)
         val request = coordinator.buildBatchApprovalItems(listOf(summary)).firstOrNull()
@@ -1161,7 +1164,7 @@ fun AgentsHomeScreen(
     fun runningRowState(summary: CascadeSummary) =
         connectionState.displaySyncState(summary, hostSyncHealthMap, coordinator.isVerificationMode).homeRunningRowState()
 
-    val renderRunning: @Composable (CascadeSummary, PocketIonSegmentedPosition, Boolean) -> Unit = { summary, pos, inSheet ->
+    val renderRunning: @Composable (CascadeSummary, PocketIonSegmentedPosition?, Boolean) -> Unit = { summary, pos, inSheet ->
         val activity by remember(coordinator, summary.cascadeId) {
             coordinator.chatState.map { state ->
                 val steps = state.stepsByCascadeId[summary.cascadeId].orEmpty()
@@ -1202,7 +1205,7 @@ fun AgentsHomeScreen(
         )
     }
 
-    val renderUnread: @Composable (CascadeSummary, PocketIonSegmentedPosition, Modifier, Int?) -> Unit = { summary, pos, dotModifier, launchOrder ->
+    val renderUnread: @Composable (CascadeSummary, PocketIonSegmentedPosition?, Modifier, Int?) -> Unit = { summary, pos, dotModifier, launchOrder ->
         // A row on Home has its place among the marks of the launch, one in a sheet has none.
         val inSheet = launchOrder == null
         val isError = summary.status == CortexStepStatus.ERROR
@@ -1244,7 +1247,7 @@ fun AgentsHomeScreen(
         )
     }
 
-    val approveButton: @Composable (Modifier) -> Unit = { buttonModifier ->
+    val approveButton: @Composable (Modifier, Boolean) -> Unit = { buttonModifier, isPinned ->
         HomeApproveButton(
             state = { approvals.button },
             approvable = approvableCount,
@@ -1255,6 +1258,7 @@ fun AgentsHomeScreen(
                 launchBatchApprovals(targetSummaries = waitingApprovalSummaries, isSingleRetry = false)
             },
             modifier = buttonModifier,
+            fillsWidth = isPinned,
         )
     }
 
@@ -1348,7 +1352,7 @@ fun AgentsHomeScreen(
                                 fadeOut(tween(HomeListTiming.changeOutMs(homeMotion)))
                             },
                         ) {
-                            approveButton(Modifier.testTag("btn-approve-all-home"))
+                            approveButton(Modifier.testTag("btn-approve-all-home"), false)
                         }
                     },
                 )
@@ -2933,19 +2937,20 @@ fun AgentsHomeScreen(
                     HomeList.RUNNING -> runningSummaries.size
                 },
                 // Mark all read stays on Home; only Needs you has its button here too.
-                action = if (section == HomeList.WAITING && showApproveButton) {
-                    { approveButton(Modifier.testTag("btn-approve-all-sheet")) }
+                pinned = if (section == HomeList.WAITING && showApproveButton) {
+                    { approveButton(Modifier.fillMaxWidth().testTag("btn-approve-all-sheet"), true) }
                 } else {
                     null
                 },
                 onDismiss = { openList = null },
-                questions = { ConversationRowMenuDialogs(coordinator, rowMenu) },
-            ) { summary, position, index ->
+            ) { summary, index ->
                 when (section) {
-                    HomeList.WAITING -> renderWaiting(summary, position, index, true)
-                    HomeList.UNREAD -> renderUnread(summary, position, Modifier, null)
-                    HomeList.RUNNING -> renderRunning(summary, position, true)
+                    HomeList.WAITING -> renderWaiting(summary, null, index, true)
+                    HomeList.UNREAD -> renderUnread(summary, null, Modifier, null)
+                    HomeList.RUNNING -> renderRunning(summary, null, true)
                 }
+                // Inside the sheet's window, or it would open behind it.
+                if (rowMenu.asksAbout(summary.cascadeId)) ConversationRowMenuDialogs(coordinator, rowMenu)
             }
         }
         if (openList == null) ConversationRowMenuDialogs(coordinator, rowMenu)
@@ -3007,14 +3012,8 @@ fun AgentsHomeScreen(
                     coordinator.chatStore.setComposerWorkflowCommand("/browser")
                 },
                 onOpenDriveSetup = onOpenCustomizations,
-                onOpenModelSheet = {
-                    isAddContextOverlayOpen = false
-                    onOpenModelPicker()
-                },
-                onOpenPermissionsSheet = {
-                    isAddContextOverlayOpen = false
-                    onOpenPermissionsPreset(isSelectedProjectCloud)
-                },
+                onOpenSettings = onOpenSettings,
+                actionScope = effectiveSendScope,
             )
         }
 
@@ -3204,7 +3203,7 @@ private fun HomeNeedsYouSegmentedRow(
     isWaiting: Boolean,
     waitingIcon: androidx.compose.ui.graphics.vector.ImageVector,
     motion: HomeMotion,
-    segmentPosition: PocketIonSegmentedPosition,
+    segmentPosition: PocketIonSegmentedPosition?,
     onClick: () -> Unit,
     /** Only for a subtitle with a time in it. */
     spokenSubtitle: String? = null,
@@ -3365,7 +3364,7 @@ private fun HomeUnreadSegmentedRow(
     title: String,
     subtitle: String,
     isError: Boolean,
-    segmentPosition: PocketIonSegmentedPosition,
+    segmentPosition: PocketIonSegmentedPosition?,
     onClick: () -> Unit,
     launchOrder: Int? = null,
     dotModifier: Modifier = Modifier,
@@ -3463,20 +3462,17 @@ private fun homeCountsLine(waiting: Int, unread: Int, running: Int, lang: AppLan
 private fun homeRowKey(summary: CascadeSummary, inSheet: Boolean): String =
     if (inSheet) "sheet-${summary.cascadeId}" else "home-${summary.cascadeId}"
 
-/** All rows of one list. As high as its rows, up to the screen; the title starts where the cards do. */
+/** All rows of one list. It closes by itself when nothing is left. */
 @Composable
 private fun HomeSectionSheet(
     section: HomeList,
     summaries: List<CascadeSummary>,
     count: Int,
-    action: (@Composable () -> Unit)?,
+    pinned: (@Composable () -> Unit)?,
     onDismiss: () -> Unit,
-    /** What a row's menu asks. Over the sheet, so composed in it. */
-    questions: @Composable () -> Unit,
-    row: @Composable (CascadeSummary, PocketIonSegmentedPosition, Int) -> Unit,
+    row: @Composable (CascadeSummary, Int) -> Unit,
 ) {
-    val style = LocalPocketIonStyle.current
-    val spacing = style.spacing
+    val language = LocalAppLanguage.current
     var order by remember(section) { mutableStateOf(summaries.map { it.cascadeId }) }
     val sorted = remember(order, summaries) {
         val ranks = order.withIndex().associate { it.value to it.index }
@@ -3485,67 +3481,20 @@ private fun HomeSectionSheet(
     LaunchedEffect(sorted) {
         if (sorted.isEmpty()) onDismiss() else order = sorted.map { it.cascadeId }
     }
-    val sheetTitle = when (section) {
-        HomeList.WAITING -> tr("Needs you", "待你处理")
-        HomeList.UNREAD -> tr("Unread", "未读")
-        HomeList.RUNNING -> tr("Running", "运行中")
+    val (title, tag) = when (section) {
+        HomeList.WAITING -> language.t("Needs you", "需要确认") to "home-pending-approvals-sheet"
+        HomeList.UNREAD -> language.t("Unread", "未读") to "home-unread-sheet"
+        HomeList.RUNNING -> language.t("Running", "运行中") to "home-running-sheet"
     }
-    val closeTag = when (section) {
-        HomeList.WAITING -> "btn-close-approvals-sheet"
-        HomeList.UNREAD -> "btn-close-unread-sheet"
-        HomeList.RUNNING -> "btn-close-running-sheet"
-    }
-    val sheetTag = when (section) {
-        HomeList.WAITING -> "home-pending-approvals-sheet"
-        HomeList.UNREAD -> "home-unread-sheet"
-        HomeList.RUNNING -> "home-running-sheet"
-    }
-    AntigravityMaterialSheetContainer(
+    PocketIonModalSheet(
+        kind = SheetKind.List,
+        header = SheetHeader.Title("$title · $count"),
         onDismiss = onDismiss,
-        sheetModifier = Modifier.testTag(sheetTag),
+        modifier = Modifier.testTag(tag),
+        pinned = pinned,
     ) {
-        questions()
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = HomeGreetingMetrics.Edge, end = HomeGreetingMetrics.Edge, bottom = spacing.s20),
-            verticalArrangement = Arrangement.spacedBy(spacing.s14),
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = style.metrics.minTouchTarget),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(spacing.s8),
-            ) {
-                Text(
-                    text = "$sheetTitle · $count",
-                    style = style.typography.titleLarge,
-                    color = style.colors.inkReading,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .weight(1f)
-                        .semantics { heading() },
-                )
-                action?.invoke()
-                PocketIonTopBarIconButton(
-                    icon = Icons.Rounded.Close,
-                    contentDescription = tr("Close", "关闭"),
-                    onClick = onDismiss,
-                    modifier = Modifier.testTag(closeTag),
-                )
-            }
-            LazyColumn(
-                modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
-                verticalArrangement = Arrangement.spacedBy(spacing.androidSegmentedRowGap),
-            ) {
-                itemsIndexed(sorted, key = { _, item -> item.cascadeId }) { index, summary ->
-                    Box(Modifier.animateItem()) {
-                        row(summary, PocketIonSegmentedPosition.forIndex(index, sorted.size), index)
-                    }
-                }
-            }
+        section(key = "conversations", movesRows = true) {
+            items(sorted.withIndex().toList(), key = { it.value.cascadeId }) { (index, summary) -> row(summary, index) }
         }
     }
 }
