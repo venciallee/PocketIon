@@ -217,7 +217,7 @@ private struct ModelUsageRefreshRow: View {
                 }
                 .pocketIonSheetRow(lines: 1, hasIcon: false)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.pocketIonRow)
             .disabled(store.isRefreshingModels)
             .accessibilityIdentifier("btn-usage-refresh")
         }

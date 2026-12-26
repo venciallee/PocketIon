@@ -279,6 +279,16 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
     case sheetFewLoads = "UE20_SHEET_FEW_LOADS"
     case sheetShort = "UE20_SHEET_SHORT"
     case sheetShortPinned = "UE20_SHEET_SHORT_PINNED"
+    case pickHome = "UE21_HOME"
+    case pickSearchNoMatches = "UE21_SEARCH_EMPTY"
+    case pickSearchNothing = "UE21_SEARCH_NOTHING"
+    case pickBranch = "UE21_BRANCH"
+    case pickBranchLoading = "UE21_BRANCH_LOADING"
+    case pickBranchFailed = "UE21_BRANCH_ERROR"
+    case pickBranchOffline = "UE21_BRANCH_OFFLINE"
+    case pickProject = "UE21_PROJECT"
+    case pickModel = "UE21_MODEL"
+    case pickModelLocked = "UE21_MODEL_LOCKED"
     case modelUsage = "UE09B_MODEL_USAGE"
     case liveActivityLive = "UE13B_LIVE_ACTIVITY_LIVE"
     case richMediaStress = "UE07D_RICH_MEDIA_STRESS"
@@ -367,6 +377,26 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
             return .sheetShort
         case "ue20-short-pinned", "sheet-short-pinned":
             return .sheetShortPinned
+        case "ue21-home":
+            return .pickHome
+        case "ue21-search-empty":
+            return .pickSearchNoMatches
+        case "ue21-search-nothing":
+            return .pickSearchNothing
+        case "ue21-branch":
+            return .pickBranch
+        case "ue21-branch-loading":
+            return .pickBranchLoading
+        case "ue21-branch-error":
+            return .pickBranchFailed
+        case "ue21-branch-offline":
+            return .pickBranchOffline
+        case "ue21-project":
+            return .pickProject
+        case "ue21-model":
+            return .pickModel
+        case "ue21-model-locked":
+            return .pickModelLocked
         case "ue09b", "model-usage", "usage":
             return .modelUsage
         case "ue13b", "live-activity-live", "dynamic-island":
@@ -399,6 +429,7 @@ extension ShowcaseSceneCase {
     /// What a scene needs of the store besides its data.
     @MainActor
     func prepare(_ store: AntigravitySessionStore) {
+        setUpPickSheets(in: store)
         guard self == .welcomeConnecting else { return }
         store.isConnectingToBackend = true
         // The long way of saying it, which must not be on screen.

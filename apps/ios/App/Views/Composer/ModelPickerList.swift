@@ -40,7 +40,7 @@ struct ModelOrchestratorBox: View {
                         minHeight: ModelRow.orchestrator
                     )
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.pocketIonRow)
                 .accessibilityIdentifier("model-row-orchestrator")
 
                 if isChosen && orchestrators.count > 1 {
@@ -157,7 +157,7 @@ struct ModelListSection: View {
             }
             .pocketIonSheetRow(lines: 1, hasIcon: false, minHeight: ModelRow.model)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.pocketIonRow)
         .accessibilityIdentifier("btn-more-models")
     }
 }
@@ -291,7 +291,7 @@ private struct OtherModelRow: View, Equatable {
             }
             .pocketIonSheetRow(lines: 1, hasIcon: false, minHeight: ModelRow.model)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.pocketIonRow)
         .accessibilityIdentifier(model.pickerRowIdentifier)
     }
 }

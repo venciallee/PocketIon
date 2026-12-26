@@ -20,6 +20,7 @@ public struct ModelAndModeSheetView: View {
     public init(
         store: AntigravitySessionStore,
         initialShowUsagePage: Bool = false,
+        initialLockedModelId: String? = nil,
         conversationCascadeId: String? = nil,
         onSelectConfiguration: ((String, String, String) -> Void)? = nil,
         onDismiss: (() -> Void)? = nil
@@ -32,7 +33,9 @@ public struct ModelAndModeSheetView: View {
         let extras = CascadeModelConfig.partitionPrimaryAndExtraModels(catalog).extra
         let selected = store.effectiveModelConfig(for: conversationCascadeId)
         self._showMoreModels = State(initialValue: extras.contains { $0.containsModelId(selected.modelId) })
-        self._path = State(initialValue: initialShowUsagePage ? [.usage] : [])
+        self._path = State(
+            initialValue: initialShowUsagePage ? [.usage] : initialLockedModelId.map { [.locked(modelId: $0)] } ?? []
+        )
     }
 
     private var lang: AppLanguage { store.appearancePreferences.language }

@@ -4,9 +4,9 @@ import SwiftUI
 /// Which branch the next conversation starts on, and whether it gets its own worktree (`v2-ios-branch-picker`). What it
 /// shows is decided in `BranchSheet`; here is how it is drawn and when the computer is asked.
 struct HomeBranchPickerSheet: View {
-    /// States a picture needs a computer for.
+    /// States a picture or a test needs a computer for. `loaded`: it has just answered.
     enum Showcase: Sendable, Equatable {
-        case loading, failed, offline
+        case loaded, loading, failed, offline
     }
 
     @Bindable private var store: AntigravitySessionStore
@@ -215,7 +215,7 @@ private extension HomeBranchPickerSheet {
     }
 
     var isOffline: Bool {
-        if showcase == .offline { return true }
+        if let showcase { return showcase == .offline }
         guard !needsNoComputer else { return false }
         // To the store a computer that rejects the session is offline too. Here the sheet knows better.
         if failure?.kind == .signIn && store.isDeviceNetworkReachable { return false }

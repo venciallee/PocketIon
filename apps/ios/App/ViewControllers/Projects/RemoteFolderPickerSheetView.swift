@@ -63,7 +63,7 @@ struct RemoteFolderPickerPage: View {
     }
 
     private var resolvedHostName: String {
-        request.hostName.isEmpty ? lang.t("Desktop", "桌面设备") : request.hostName
+        request.hostName.isEmpty ? lang.t("Computer", "电脑") : request.hostName
     }
 
     var body: some View {
@@ -501,8 +501,8 @@ struct RemoteFolderPickerPage: View {
                 isReadDirUnsupported = true
                 isEditingPathManually = true
                 errorMessage = lang.t(
-                    "Folder browsing is not supported on this host version. Enter a folder path manually above.",
-                    "当前桌面主机版本暂不支持目录浏览，请在上方手动输入目录路径。"
+                    "This computer can’t show its folders yet. Enter a folder path above.",
+                    "这台电脑暂不支持浏览文件夹，请在上方输入路径。"
                 )
             } else {
                 errorMessage = ProtocolCompatibilityEngine.formatUserFacingRpcError(error)

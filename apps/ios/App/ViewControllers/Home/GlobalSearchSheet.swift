@@ -5,6 +5,8 @@ import SwiftUI
 /// the phone, so it never waits, and being offline changes nothing.
 struct GlobalSearchSheet: View {
     @Bindable var store: AntigravitySessionStore
+    /// For a picture of a search.
+    var showcaseQuery = ""
     let onSelectConversation: (String) -> Void
     let onSelectProject: (String) -> Void
     let onDismiss: () -> Void
@@ -43,7 +45,10 @@ struct GlobalSearchSheet: View {
                 ids.forEach { store.requestPreloadForVisibleConversation($0) }
             }
         }
-        .onAppear { search(immediately: true) }
+        .onAppear {
+            if !showcaseQuery.isEmpty { query = showcaseQuery }
+            search(immediately: true)
+        }
         .onChange(of: query) { search(immediately: false) }
         .onChange(of: store.summaries.count) { search(immediately: trimmedQuery.isEmpty) }
         .onDisappear {

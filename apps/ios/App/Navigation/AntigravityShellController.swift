@@ -1613,6 +1613,9 @@ public struct AntigravityRootContainerView: View {
             SheetShowcaseScene(store: store) { SheetShowcaseShort(hasPinned: false) }
         case .sheetShortPinned:
             SheetShowcaseScene(store: store) { SheetShowcaseShort(hasPinned: true) }
+        case .pickHome, .pickSearchNoMatches, .pickSearchNothing, .pickBranch, .pickBranchLoading, .pickBranchFailed,
+             .pickBranchOffline, .pickProject, .pickModel, .pickModelLocked:
+            PickSheetShowcaseScene(store: store, showcaseCase: showcaseCase)
         case .modelUsage:
             ModelAndModeSheetView(store: store, initialShowUsagePage: true)
         case .liveActivityLive:
