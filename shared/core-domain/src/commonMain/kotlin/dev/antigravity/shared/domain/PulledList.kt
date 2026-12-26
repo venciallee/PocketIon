@@ -18,5 +18,9 @@ internal fun FederatedWorkspaceSyncResult.hasReached(
     AgentsHostFilterScope.AllHosts ->
         activeHost?.channel != RemoteConnectionChannel.CLOUD_RELAY ||
             succeededInstanceUuids.isNotEmpty() ||
-            cloudSucceeded
+            (cloudSucceeded && !isMissingAComputer)
 }
+
+/** A computer is online and gave no answer. The cloud can't answer for it: its list on the phone is still the old one. */
+private val FederatedWorkspaceSyncResult.isMissingAComputer: Boolean
+    get() = availableRelayInstances.any { it.status.isReachable && it.uuid !in backgroundSyncInstanceUuids }

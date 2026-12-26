@@ -10,6 +10,8 @@ import dev.antigravity.shared.platform.NetworkReachabilityStatus
 import dev.antigravity.shared.platform.SavedBackendCredentials
 import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
 import dev.antigravity.shared.protocol.FederatedWorkspaceSyncResult
+import dev.antigravity.shared.protocol.RelayInstanceInfo
+import dev.antigravity.shared.protocol.RelayInstanceStatus
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -33,8 +35,9 @@ import kotlin.test.assertTrue
 class PullToRefreshResultTest {
 
     private class Computer {
-        /** Neither the computer nor the cloud answers; the relay still lists the computer. */
+        /** The relay still lists it, but it answers with an error. */
         var fails = false
+        var cloudFails = false
         var calls = 0
 
         val engine = MockEngine { request ->
@@ -52,7 +55,7 @@ class PullToRefreshResultTest {
                         respond(content = """["e30=",[["content-type","application/json"]]]""", headers = json)
                     }
                 }
-                fails -> respond(content = "server error", status = HttpStatusCode.InternalServerError)
+                cloudFails -> respond(content = "server error", status = HttpStatusCode.InternalServerError)
                 else -> respond(content = "{}")
             }
         }
@@ -107,14 +110,15 @@ class PullToRefreshResultTest {
     @Test
     fun aFailedPullSaysSoOnceAndRetryPullsAgain() = runTest {
         withContext(Dispatchers.Default) {
-            for (list in PulledList.entries) for (scope in SCOPES) {
+            for (list in PulledList.entries) for (scope in SCOPES) for (cloudFails in listOf(false, true)) {
                 val computer = Computer()
                 val coordinator = coordinatorFor(computer)
                 coordinator.syncSelectedHostScope(scope)
                 computer.fails = true
+                computer.cloudFails = cloudFails
                 coordinator.refreshFromPull(list)
 
-                val toast = assertNotNull(coordinator.currentActionFeedback.value, coordinator.seen(list))
+                val toast = assertNotNull(coordinator.currentActionFeedback.value, "cloud fails: $cloudFails, ${coordinator.seen(list)}")
                 assertEquals("Couldn’t refresh", toast.textEn)
                 assertEquals("无法刷新", toast.textZh)
                 assertEquals("Retry", toast.action?.labelEn)
@@ -122,6 +126,7 @@ class PullToRefreshResultTest {
                 assertEquals(ActionFeedbackTone.ERROR, toast.tone)
 
                 computer.fails = false
+                computer.cloudFails = false
                 val callsBefore = computer.calls
                 coordinator.invokeCurrentActionFeedbackAction()
                 waitUntil { computer.calls > callsBefore }
@@ -186,6 +191,12 @@ class PullToRefreshResultTest {
         assertTrue(local.hasReached(AgentsHostFilterScope.AllHosts, relay))
         assertTrue(cloud.hasReached(AgentsHostFilterScope.AllHosts, relay))
         assertFalse(nothing.hasReached(AgentsHostFilterScope.AllHosts, relay))
+        val listed = RelayInstanceInfo(uuid = "a", name = "demo-mac", status = RelayInstanceStatus.CONNECTED)
+        val silentMac = cloud.copy(availableRelayInstances = listOf(listed))
+        assertFalse(silentMac.hasReached(AgentsHostFilterScope.AllHosts, relay), "the cloud can't answer for the computer")
+        assertTrue(silentMac.copy(backgroundSyncInstanceUuids = listOf("a")).hasReached(AgentsHostFilterScope.AllHosts, relay))
+        val offlineMac = cloud.copy(availableRelayInstances = listOf(listed.copy(status = RelayInstanceStatus.DISCONNECTED)))
+        assertTrue(offlineMac.hasReached(AgentsHostFilterScope.AllHosts, relay))
         val direct = relay.copy(channel = RemoteConnectionChannel.DIRECT_HOST)
         assertTrue(nothing.hasReached(AgentsHostFilterScope.AllHosts, direct))
     }
