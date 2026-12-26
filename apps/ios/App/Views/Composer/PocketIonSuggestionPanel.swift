@@ -41,6 +41,7 @@ struct PocketIonSuggestionPanel<Rows: View>: View {
     let onDismiss: () -> Void
     @ViewBuilder let rows: Rows
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var measuredChromeHeight: CGFloat = 0
     @State private var measuredContentHeight: CGFloat = 0
     @State private var hasPulledPastTop = false
@@ -96,8 +97,9 @@ struct PocketIonSuggestionPanel<Rows: View>: View {
             Text(hint)
                 .pocketIonFont(.footnote)
                 .foregroundStyle(AntigravityTheme.inkSecondary)
-                .lineLimit(1)
+                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
                 .truncationMode(.tail)
+                .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityIdentifier(hintIdentifier)
             switch trailing {

@@ -40,21 +40,14 @@ public struct PocketIonToast: View {
     private var isChinese: Bool { language == .zhHans }
 
     public var body: some View {
-        HStack(spacing: PocketIonSpec.Distance.inline) {
-            sign
-            Text(feedback.localizedText(isChinese: isChinese))
-                .pocketIonFont(.chrome, maxPointSize: Self.largestText)
-                .foregroundStyle(AntigravityTheme.inkReading)
-                .lineLimit(lineLimit)
-                .truncationMode(.tail)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.vertical, PocketIonSpacing.s10)
-
-            if let action = feedback.action {
-                button(action)
-            }
-            if showsClose {
-                closeButton
+        Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                ViewThatFits(in: .horizontal) {
+                    inOneRow
+                    buttonsUnderWords
+                }
+            } else {
+                inOneRow
             }
         }
         .padding(.leading, PocketIonSpacing.s14)
@@ -68,6 +61,49 @@ public struct PocketIonToast: View {
         .accessibilityElement(children: .contain)
         .accessibilityAction(.escape, onDismiss)
         .accessibilityIdentifier("pocketion-action-toast")
+    }
+
+    private var inOneRow: some View {
+        HStack(spacing: PocketIonSpec.Distance.inline) {
+            sign
+            words
+            if let action = feedback.action {
+                HStack(spacing: PocketIonSpec.Distance.inline) {
+                    Rectangle()
+                        .fill(AntigravityTheme.glassHairline)
+                        .frame(width: 1, height: 18)
+                        .accessibilityHidden(true)
+                    button(action)
+                }
+            }
+            if showsClose { closeButton }
+        }
+    }
+
+    /// Large text: words that don't fit on one line beside the buttons get the whole width.
+    private var buttonsUnderWords: some View {
+        VStack(alignment: .trailing, spacing: 0) {
+            HStack(spacing: PocketIonSpec.Distance.inline) {
+                sign
+                words.frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.trailing, showsClose ? PocketIonSpacing.s14 : 0)
+            HStack(spacing: PocketIonSpec.Distance.inline) {
+                if let action = feedback.action { button(action) }
+                if showsClose { closeButton }
+            }
+            .padding(.bottom, feedback.action == nil && !showsClose ? 0 : PocketIonSpacing.s4)
+        }
+    }
+
+    private var words: some View {
+        Text(feedback.localizedText(isChinese: isChinese))
+            .pocketIonFont(.chrome, maxPointSize: Self.largestText)
+            .foregroundStyle(AntigravityTheme.inkReading)
+            .lineLimit(lineLimit)
+            .truncationMode(.tail)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.vertical, PocketIonSpacing.s10)
     }
 
     /// One line is this high, and the corner of a box is a little more than half of it.
@@ -95,24 +131,18 @@ public struct PocketIonToast: View {
     }
 
     private func button(_ action: ActionFeedbackAction) -> some View {
-        HStack(spacing: PocketIonSpec.Distance.inline) {
-            Rectangle()
-                .fill(AntigravityTheme.glassHairline)
-                .frame(width: 1, height: 18)
-                .accessibilityHidden(true)
-            Button(action: onAction) {
-                Text(action.localizedLabel(isChinese: isChinese))
-                    .pocketIonFont(.chrome, maxPointSize: Self.largestText)
-                    .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                    .lineLimit(1)
-                    .fixedSize()
-                    .frame(minHeight: PocketIonSpec.Button.row)
-                    // Its own height stays; the finger may miss it by a little above and below.
-                    .contentShape(Rectangle().inset(by: (PocketIonSpec.Button.row - PocketIonSpec.Button.bar) / 2))
-            }
-            .buttonStyle(AntigravityTactileButtonStyle())
-            .accessibilityIdentifier("pocketion-action-toast-button")
+        Button(action: onAction) {
+            Text(action.localizedLabel(isChinese: isChinese))
+                .pocketIonFont(.chrome, maxPointSize: Self.largestText)
+                .foregroundStyle(AntigravityTheme.accentPeriwinkle)
+                .lineLimit(1)
+                .fixedSize()
+                .frame(minHeight: PocketIonSpec.Button.row)
+                // Its own height stays; the finger may miss it by a little above and below.
+                .contentShape(Rectangle().inset(by: (PocketIonSpec.Button.row - PocketIonSpec.Button.bar) / 2))
         }
+        .buttonStyle(AntigravityTactileButtonStyle())
+        .accessibilityIdentifier("pocketion-action-toast-button")
     }
 
     private var closeButton: some View {

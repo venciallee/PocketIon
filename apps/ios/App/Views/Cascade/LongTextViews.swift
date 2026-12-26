@@ -326,6 +326,8 @@ public struct LongTextViewerView: View {
     public let onEdit: (() -> Void)?
 
     @Environment(\.appLanguage) private var lang
+    @ScaledMetric(relativeTo: .callout) private var proseSize: CGFloat = 16
+    @ScaledMetric(relativeTo: .footnote) private var monoSize: CGFloat = 13
     @State private var didCopy: Bool = false
     @State private var sharedText: String?
     @State private var copyResetTask: Task<Void, Never>? = nil
@@ -396,7 +398,7 @@ public struct LongTextViewerView: View {
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(chunks) { chunk in
                     Text(chunk.text)
-                        .font(.system(size: 13, weight: .regular, design: .monospaced))
+                        .font(.system(size: monoSize, weight: .regular, design: .monospaced))
                         .foregroundStyle(AntigravityTheme.inkReading)
                         .lineSpacing(6)
                         .multilineTextAlignment(.leading)
@@ -413,7 +415,7 @@ public struct LongTextViewerView: View {
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(chunks) { chunk in
                     Text(chunk.text)
-                        .font(.system(size: 16, weight: .regular))
+                        .font(.system(size: proseSize, weight: .regular))
                         .foregroundStyle(AntigravityTheme.inkReading)
                         .lineSpacing(8)
                         .multilineTextAlignment(.leading)
