@@ -1816,6 +1816,7 @@ extension AntigravitySessionStore {
             migratedCascadeIdByDraftId[oldId] = newId
         }
         migratePendingPinOverride(from: oldId, to: newId)
+        migratePendingArchiveOverride(from: oldId, to: newId)
         if let migratedPreset = conversationPermissionPresets.removeValue(forKey: oldId) {
             conversationPermissionPresets[newId] = migratedPreset
         }

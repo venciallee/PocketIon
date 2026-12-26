@@ -1457,6 +1457,8 @@ public final class AntigravitySessionStore {
             if let text = compatibilityNoticeText,
                !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 compatibilityNoticeRevision &+= 1
+            } else if oldValue != nil {
+                dismissActionFeedback(id: noticeFeedbackId(compatibilityNoticeRevision))
             }
         }
     }
@@ -1592,6 +1594,8 @@ public final class AntigravitySessionStore {
         let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         compatibilityNoticeText = trimmed
+        guard !isVerificationMode else { return }
+        postActionFeedback(.notice(id: noticeFeedbackId(compatibilityNoticeRevision), message: trimmed))
     }
 
     public func dismissCompatibilityNotice(matchingRevision: UInt64? = nil) {
@@ -1778,6 +1782,11 @@ public final class AntigravitySessionStore {
         let expiresAt: Date
     }
 
+    internal struct PendingArchiveOverride: Sendable {
+        let isArchived: Bool
+        let expiresAt: Date
+    }
+
     internal struct PendingUnreadOverride: Sendable {
         let isUnread: Bool
         let expiresAt: Date
@@ -1809,9 +1818,14 @@ public final class AntigravitySessionStore {
     @ObservationIgnored internal var actionFeedbackDismissTask: Task<Void, Never>? = nil
     @ObservationIgnored internal var pendingActionFeedbackTasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored internal var actionFeedbackPendingDelayNanoseconds: UInt64 = ActionFeedback.pendingSpinnerDelayMilliseconds * 1_000_000
-    @ObservationIgnored internal var actionFeedbackAutoDismissEnabled: Bool = true
+    @ObservationIgnored public var actionFeedbackAutoDismissEnabled: Bool = true
+    /// Observed, because the toast shows its Close button with it.
+    public internal(set) var isScreenReaderOn: Bool = false
+    /// Observed, because a toast that waits for a sheet to close isn't drawn.
+    public internal(set) var isActionFeedbackHeld: Bool = false
     @ObservationIgnored internal var lastProactiveCloudRenewalCheckAt: Date = .distantPast
     internal var pendingPinOverrideByCascadeId: [String: PendingPinOverride] = [:]
+    internal var pendingArchiveOverrideByCascadeId: [String: PendingArchiveOverride] = [:]
     internal var pendingUnreadOverrideByCascadeId: [String: PendingUnreadOverride] = [:]
     internal var pendingMarkReadByCascadeId: [String: PendingMarkReadRecord] = [:]
     @ObservationIgnored public var onMarkReadNotificationClear: (@MainActor (String) -> Void)? = nil
@@ -3000,7 +3014,7 @@ public final class AntigravitySessionStore {
         return pending.contains { $0.step.stepIndex == step.stepIndex }
     }
 
-    /// Returns `true` when a user step is eligible for the Revert ("Confirm Undo") action.
+    /// Returns `true` when a user step is eligible for Revert.
     /// Blocks unconfirmed optimistic turns so tapping Undo immediately after sending never hits
     /// `GetRevertPreview` / `RevertToCascadeStep` with an out-of-bounds local `stepIndex`.
     public func isStepRevertible(
@@ -4503,8 +4517,10 @@ public final class AntigravitySessionStore {
                             now: now
                         )
                         merged.isArchived = self.resolveMergedArchiveState(
+                            cascadeId: preferredCid,
                             existingArchived: existing.isArchived,
-                            incoming: incoming
+                            incoming: incoming,
+                            now: now
                         )
                         merged.permissionPreset = self.resolveMergedPermissionPreset(
                             existingPreset: existing.permissionPreset,
@@ -5285,11 +5301,49 @@ public final class AntigravitySessionStore {
         return incoming.hasAuthoritativeAnnotations ? incoming.isPinned : existingPinned
     }
 
+    internal func recordPendingArchiveOverride(
+        cascadeId: String,
+        isArchived: Bool,
+        ttl: TimeInterval = 15.0
+    ) {
+        guard !cascadeId.isEmpty else { return }
+        pendingArchiveOverrideByCascadeId[cascadeId] = PendingArchiveOverride(
+            isArchived: isArchived,
+            expiresAt: Date().addingTimeInterval(ttl)
+        )
+    }
+
+    internal func clearPendingArchiveOverride(cascadeId: String) {
+        guard !cascadeId.isEmpty else { return }
+        pendingArchiveOverrideByCascadeId = pendingArchiveOverrideByCascadeId.filter { key, _ in
+            !AntigravityCloudDetector.matchesCascadeIdentifier(key, cascadeId)
+        }
+    }
+
+    internal func migratePendingArchiveOverride(from oldId: String, to newId: String) {
+        guard !oldId.isEmpty, !newId.isEmpty, oldId != newId else { return }
+        if let existing = pendingArchiveOverrideByCascadeId.removeValue(forKey: oldId) {
+            pendingArchiveOverrideByCascadeId[newId] = existing
+        }
+    }
+
+    /// Right after Archive or Undo a list can still be on its way that the computer made before it knew.
     internal func resolveMergedArchiveState(
+        cascadeId: String,
         existingArchived: Bool,
-        incoming: CascadeSummary
+        incoming: CascadeSummary,
+        now: Date = Date()
     ) -> Bool {
-        incoming.hasAuthoritativeAnnotations ? incoming.isArchived : (existingArchived || incoming.isArchived)
+        if let (key, override) = pendingArchiveOverrideByCascadeId.first(where: {
+            AntigravityCloudDetector.matchesCascadeIdentifier($0.key, cascadeId)
+        }) {
+            let isSettled = incoming.hasAuthoritativeAnnotations && incoming.isArchived == override.isArchived
+            if override.expiresAt > now, !isSettled {
+                return override.isArchived
+            }
+            pendingArchiveOverrideByCascadeId.removeValue(forKey: key)
+        }
+        return incoming.hasAuthoritativeAnnotations ? incoming.isArchived : (existingArchived || incoming.isArchived)
     }
 
     internal func recordPendingUnreadOverride(

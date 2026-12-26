@@ -4,64 +4,28 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Archive
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.PushPin
-import androidx.compose.material.icons.rounded.Unarchive
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
-import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.sp
 import kotlin.math.abs
-import kotlin.math.roundToInt
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -100,18 +64,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.platform.CloudRelayCookieBridge
-import dev.antigravity.android.core.ui.components.AntigravityTopNoticeBanner
-import dev.antigravity.android.core.ui.components.DEFAULT_TOP_NOTICE_AUTO_DISMISS_MS
-import dev.antigravity.android.core.ui.components.DefaultTopBarNoticeClearance
-import dev.antigravity.android.core.ui.components.LocalOpenSheets
-import dev.antigravity.android.core.ui.components.OpenSheets
+import dev.antigravity.android.core.ui.components.LocalPocketIonToast
+import dev.antigravity.android.core.ui.components.PocketIonSnackbarHost
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.motion.rememberInteractiveImeScrubber
 import dev.antigravity.android.core.ui.theme.AntigravityDesignProfile
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.core.ui.theme.LocalAntigravityColors
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
-import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.ui.automations.AutomationDetailScreen
 import dev.antigravity.android.ui.automations.AutomationEditScreen
 import dev.antigravity.android.ui.automations.AutomationNewScreen
@@ -153,10 +113,6 @@ import dev.antigravity.android.ui.review.SingleFileDiffSheet
 import dev.antigravity.android.ui.review.TurnDiffReviewScreen
 import dev.antigravity.android.ui.time.ProvidePageNow
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
-import dev.antigravity.shared.domain.CapabilityNoticeEvent
-import dev.antigravity.shared.model.ActionFeedback
-import dev.antigravity.shared.model.ActionFeedbackKind
-import dev.antigravity.shared.model.ActionFeedbackTone
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.domain.EsddVerificationFixtures
 import dev.antigravity.shared.domain.connectingComputerName
@@ -171,6 +127,7 @@ import dev.antigravity.shared.model.ProjectRuntimeTarget
 import dev.antigravity.shared.model.ProjectWorkspace
 import dev.antigravity.shared.model.RemoteHostInstance
 import dev.antigravity.shared.model.RepoBranchesSnapshot
+import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.protocol.SapisidHashGenerator
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -254,6 +211,9 @@ enum class AndroidShowcaseScene(val rawValue: String) {
     STEPS_RAIL_WAITING("UE07H_STEPS_RAIL_WAITING"),
 }
 
+/** How far up a toast stands in a conversation, so the composer stays free. */
+private val ToastOverComposer = 84.dp
+
 /**
  * Root Jetpack Compose application shell routing across all 20 aligned UE states (`UE01`..`UE15`),
  * New Conversation Home + Interactive Left Modal Navigation Drawer (with left-to-right swipe open
@@ -267,7 +227,6 @@ fun AntigravityAppRoot(
     darkThemeOverride: Boolean? = null,
     deepLinkCascadeId: String? = null,
     deepLinkNavigationNonce: Int = 0,
-    noticeAutoDismissMs: Long = DEFAULT_TOP_NOTICE_AUTO_DISMISS_MS,
     onResolvedDarkThemeChanged: (Boolean) -> Unit = {},
     onBiometricPrompt: (title: String, onSuccess: () -> Unit) -> Unit = { _, onSuccess -> onSuccess() },
     onRequestNotificationPermission: (forceFromUserToggle: Boolean) -> Unit = {},
@@ -277,7 +236,7 @@ fun AntigravityAppRoot(
         coordinator.settingsStore.state.map { coordinator.knownCommands() }.distinctUntilChanged()
     }.collectAsStateWithLifecycle(initialValue = remember(coordinator) { coordinator.knownCommands() })
     CompositionLocalProvider(
-        LocalOpenSheets provides remember { OpenSheets() },
+        LocalPocketIonToast provides rememberPocketIonToast(coordinator),
         LocalKnownCommands provides knownCommands,
     ) {
         AntigravityAppShell(
@@ -287,7 +246,6 @@ fun AntigravityAppRoot(
             darkThemeOverride = darkThemeOverride,
             deepLinkCascadeId = deepLinkCascadeId,
             deepLinkNavigationNonce = deepLinkNavigationNonce,
-            noticeAutoDismissMs = noticeAutoDismissMs,
             onResolvedDarkThemeChanged = onResolvedDarkThemeChanged,
             onBiometricPrompt = onBiometricPrompt,
             onRequestNotificationPermission = onRequestNotificationPermission,
@@ -304,7 +262,6 @@ private fun AntigravityAppShell(
     darkThemeOverride: Boolean?,
     deepLinkCascadeId: String?,
     deepLinkNavigationNonce: Int,
-    noticeAutoDismissMs: Long,
     onResolvedDarkThemeChanged: (Boolean) -> Unit,
     onBiometricPrompt: (title: String, onSuccess: () -> Unit) -> Unit,
     onRequestNotificationPermission: (forceFromUserToggle: Boolean) -> Unit,
@@ -359,9 +316,6 @@ private fun AntigravityAppShell(
         coordinator.syncState.map { it.projects }.distinctUntilChanged()
     }.collectAsStateWithLifecycle(initialValue = remember(coordinator) { coordinator.syncState.value.projects })
     val workspaceState by coordinator.workspaceStore.state.collectAsStateWithLifecycle()
-    val capabilityNotice by coordinator.capabilityNotice.collectAsStateWithLifecycle()
-    val currentActionFeedback by coordinator.currentActionFeedback.collectAsStateWithLifecycle()
-    val actionSnackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
@@ -2085,182 +2039,14 @@ private fun AntigravityAppShell(
                     }
                 }
 
-                // A sheet is a window over the page: what the page says under it waits until it is closed, with its whole time.
-                val isUnderSheet = LocalOpenSheets.current.isAnyOpen
-                DisposableEffect(coordinator, isUnderSheet) {
-                    coordinator.setActionFeedbackHeld(isUnderSheet)
-                    onDispose { coordinator.setActionFeedbackHeld(false) }
-                }
-
-                // Auto-dismissing floating notice toast positioned cleanly below top navigation bars
-                val visibleNotice = capabilityNotice?.takeIf {
-                    !isUnderSheet && !coordinator.isVerificationMode && it.message.isNotBlank()
-                }
-                var lastRenderedNotice by remember { mutableStateOf<CapabilityNoticeEvent?>(null) }
-                if (visibleNotice != null) {
-                    lastRenderedNotice = visibleNotice
-                }
-                AnimatedVisibility(
-                    visible = visibleNotice != null,
-                    enter = slideInVertically(
-                        initialOffsetY = { -it / 2 },
-                        animationSpec = tween(durationMillis = if (designProfile.usesExpressiveMotion) 240 else 190),
-                    ) + fadeIn(animationSpec = tween(durationMillis = 180)),
-                    exit = slideOutVertically(
-                        targetOffsetY = { -it / 2 },
-                        animationSpec = tween(durationMillis = if (designProfile.usesExpressiveMotion) 200 else 160),
-                    ) + fadeOut(animationSpec = tween(durationMillis = 150)),
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                        .padding(top = DefaultTopBarNoticeClearance, start = 14.dp, end = 14.dp),
-                ) {
-                    val rendered = visibleNotice ?: lastRenderedNotice
-                    if (rendered != null) {
-                        AntigravityTopNoticeBanner(
-                            message = rendered.message,
-                            revision = rendered.revision,
-                            autoDismissMs = noticeAutoDismissMs,
-                            dismissContentDescription = tr("Dismiss notice", "关闭提示"),
-                            onDismiss = { coordinator.dismissCapabilityError() },
-                            onAutoDismiss = { finishedRevision ->
-                                coordinator.dismissCapabilityErrorIfRevision(finishedRevision)
-                            },
-                        )
-                    }
-                }
-
-                val isChineseLocale = settingsState.appearance.language.isChinese
-                LaunchedEffect(currentActionFeedback?.id, isChineseLocale, isUnderSheet) {
-                    val feedback = currentActionFeedback?.takeIf { !isUnderSheet }
-                    if (feedback == null) {
-                        actionSnackbarHostState.currentSnackbarData?.dismiss()
-                        return@LaunchedEffect
-                    }
-                    actionSnackbarHostState.currentSnackbarData?.dismiss()
-                    val result = actionSnackbarHostState.showSnackbar(
-                        message = feedback.localizedText(isChineseLocale),
-                        actionLabel = feedback.action?.localizedLabel(isChineseLocale),
-                        duration = SnackbarDuration.Indefinite,
-                    )
-                    if (result == SnackbarResult.ActionPerformed) {
-                        coordinator.invokeCurrentActionFeedbackAction()
-                    } else if (result == SnackbarResult.Dismissed && coordinator.currentActionFeedback.value?.id == feedback.id) {
-                        coordinator.dismissActionFeedback(id = feedback.id)
-                    }
-                }
-
-                val snackbarBottomOffset = if (currentRoute is AppRoute.CascadeChat) 84.dp else 16.dp
-                SnackbarHost(
-                    hostState = actionSnackbarHostState,
+                PocketIonSnackbarHost(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .navigationBarsPadding()
                         .imePadding()
-                        .padding(horizontal = 16.dp)
-                        .padding(bottom = snackbarBottomOffset)
-                        .semantics { liveRegion = LiveRegionMode.Polite },
-                ) { snackbarData ->
-                    val feedback = currentActionFeedback
-                    var dragOffsetX by remember(snackbarData) { mutableFloatStateOf(0f) }
-                    val style = LocalPocketIonStyle.current
-                    val colors = style.colors
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = colors.surfacePopover,
-                        border = BorderStroke(1.dp, colors.cardBorder),
-                        shadowElevation = 8.dp,
-                        modifier = Modifier
-                            .offset { IntOffset(dragOffsetX.roundToInt(), 0) }
-                            .pointerInput(snackbarData) {
-                                detectHorizontalDragGestures(
-                                    onDragEnd = {
-                                        if (abs(dragOffsetX) > 72f) {
-                                            snackbarData.dismiss()
-                                            coordinator.dismissActionFeedback(id = feedback?.id)
-                                        }
-                                        dragOffsetX = 0f
-                                    },
-                                    onDragCancel = { dragOffsetX = 0f },
-                                ) { _, dragAmount ->
-                                    dragOffsetX += dragAmount
-                                }
-                            }
-                            .testTag("action-feedback-snackbar"),
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.padding(
-                                start = 14.dp,
-                                end = if (snackbarData.visuals.actionLabel != null) 6.dp else 14.dp,
-                                top = 8.dp,
-                                bottom = 8.dp,
-                            ),
-                        ) {
-                            when (feedback?.tone) {
-                                ActionFeedbackTone.PROGRESS -> {
-                                    CircularProgressIndicator(
-                                        strokeWidth = 2.dp,
-                                        color = colors.inkReading,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                }
-                                ActionFeedbackTone.ERROR -> {
-                                    Icon(
-                                        imageVector = Icons.Rounded.ErrorOutline,
-                                        contentDescription = null,
-                                        tint = colors.destructiveForeground,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
-                                else -> {
-                                    val icon = when (feedback?.kind) {
-                                        ActionFeedbackKind.PIN, ActionFeedbackKind.UNPIN -> Icons.Rounded.PushPin
-                                        ActionFeedbackKind.ARCHIVE -> Icons.Rounded.Archive
-                                        ActionFeedbackKind.UNARCHIVE -> Icons.Rounded.Unarchive
-                                        ActionFeedbackKind.COPY_ID -> Icons.Rounded.ContentCopy
-                                        else -> Icons.Rounded.CheckCircle
-                                    }
-                                    Icon(
-                                        imageVector = icon,
-                                        contentDescription = null,
-                                        tint = colors.inkReading,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
-                            }
-                            Text(
-                                text = snackbarData.visuals.message,
-                                style = style.typography.rowTitle.copy(
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                ),
-                                color = colors.inkReading,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false),
-                            )
-                            snackbarData.visuals.actionLabel?.let { actionLabel ->
-                                TextButton(
-                                    onClick = { snackbarData.performAction() },
-                                    modifier = Modifier.testTag("action-feedback-snackbar-action"),
-                                ) {
-                                    Text(
-                                        text = actionLabel,
-                                        style = style.typography.rowTitle.copy(
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                        ),
-                                        color = colors.accentPeriwinkle,
-                                        maxLines = 1,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
+                        .padding(horizontal = UeSpec.Distance.EDGE.dp)
+                        .padding(bottom = if (currentRoute is AppRoute.CascadeChat) ToastOverComposer else UeSpec.Distance.EDGE.dp),
+                )
 
                 if (showRemoteLinkDialog) {
                     // After signing out nothing watches the network any more, and the scanner has to know.

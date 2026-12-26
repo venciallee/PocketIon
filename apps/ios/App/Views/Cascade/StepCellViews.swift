@@ -190,27 +190,15 @@ public struct UserPromptContextBubbleView: View {
             base
         } else {
             base
-                .alert(
-                    lang.t("Revert conversation to this message?", "回退对话到此消息？"),
-                    isPresented: $isConfirmingRevert
-                ) {
-                    Button(lang.t("Cancel", "取消"), role: .cancel) {}
-                    Button(lang.t("Revert", "回退"), role: .destructive) {
-                        if let stepIndex {
-                            store?.revertConversationToStep(
-                                stepIndex - 1,
-                                conversationOnly: false,
-                                restoredDraftText: promptText,
-                                restoredUserInputItems: userInputItems,
-                                longTextLimit: LongTextDeviceThreshold.lineLimit
-                            )
-                        }
-                    }
-                } message: {
-                    Text(lang.t(
-                        "This message and subsequent steps will be removed, and its text will return to the composer.",
-                        "此消息及之后的步骤将被移除，原消息会回填到输入框以便重新编辑。"
-                    ))
+                .pocketIonAlert(.revertConversation(lang), isPresented: $isConfirmingRevert, language: lang) {
+                    guard let stepIndex else { return }
+                    store?.revertConversationToStep(
+                        stepIndex - 1,
+                        conversationOnly: false,
+                        restoredDraftText: promptText,
+                        restoredUserInputItems: userInputItems,
+                        longTextLimit: LongTextDeviceThreshold.lineLimit
+                    )
                 }
                 .background {
                     // Isolate fullScreenCover/image-preview modal host onto a dedicated sibling anchor
@@ -2356,9 +2344,8 @@ private struct ExecutedCommandExpandableView: View {
     }
 }
 
-/// Read-only full-screen command detail sheet (`v2-ios-command-detail`, UE v3 Simple).
-/// Opened from an expanded ran command's "Full screen" button: step sentence + duration subtitle,
-/// full wrapped command well, scrollable output, and a single full-width tonal `Copy` action.
+/// The whole output of a command (UE `v2-ios-command-detail`), from "Full screen" under a command that was opened: what it
+/// did and how long it took in the bar, the whole command, then every line of its output.
 public struct CommandOutputFullScreenSheetView: View {
     public let commandLine: String
     public let output: String
@@ -2371,6 +2358,8 @@ public struct CommandOutputFullScreenSheetView: View {
     public let onDismiss: () -> Void
 
     @State private var didCopy: Bool = false
+    @State private var sharedText: String?
+    @ScaledMetric(relativeTo: .caption2) private var outputSize: CGFloat = 11
     @State private var copyResetTask: Task<Void, Never>? = nil
 
     public init(
@@ -2424,128 +2413,101 @@ public struct CommandOutputFullScreenSheetView: View {
         return lang.t("Finished", "已完成")
     }
 
+    /// What Copy and Share take along.
+    private var wholeText: String {
+        output.isEmpty ? commandLine : "\(commandLine)\n\n\(output)"
+    }
+
     public var body: some View {
-        let allLines = lines
-
-        VStack(alignment: .leading, spacing: 14) {
-            // Header: step sentence (`17pt semibold`), subtitle (`Finished in <dur>`), + close `✕` glass button
-            HStack(alignment: .top, spacing: PocketIonSpacing.s12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(resolvedTitle)
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .lineSpacing(3)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityAddTraits(.isHeader)
-
-                    if let subtitle = resolvedSubtitle {
-                        Text(subtitle)
-                            .font(.system(size: 13))
-                            .monospacedDigit()
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .lineLimit(1)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                PocketIonSheetNestedIconButton(
-                    systemImage: "xmark",
-                    diameter: 36,
-                    iconSize: 14,
-                    iconWeight: .bold,
-                    accessibilityLabel: lang.t("Close", "关闭"),
-                    accessibilityIdentifier: "btn-command-output-close",
-                    action: onDismiss
-                )
-            }
-            .padding(.horizontal, 18)
-            .padding(.top, PocketIonSpacing.s14)
-
-            // Scrollable command code well (wrapped, never truncated) + command output below
-            ScrollView(.vertical, showsIndicators: true) {
+        PocketIonFullScreenFrame(
+            title: resolvedTitle,
+            subtitle: resolvedSubtitle ?? "",
+            closeIdentifier: "btn-command-output-close",
+            shareIdentifier: "btn-command-output-share",
+            accessibilityIdentifier: "sheet-command-output-fullscreen",
+            onClose: onDismiss,
+            onShare: { sharedText = output.isEmpty ? commandLine : output },
+            bottomBar: { copyButton }
+        ) {
+            ScrollView(.vertical) {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    Text(commandLine)
-                        .font(.system(size: 12, design: .monospaced))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .lineSpacing(4)
-                        .lineLimit(nil)
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(AntigravityTheme.surfaceCodeBlock)
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .padding(.bottom, 14)
-
-                    if !allLines.isEmpty {
-                        ForEach(allLines.indices, id: \.self) { idx in
-                            let line = allLines[idx]
-                            Text(line.isEmpty ? " " : line)
-                                .font(.system(size: 11, design: .monospaced))
-                                .foregroundStyle(AntigravityTheme.inkSecondary)
-                                .lineSpacing(4)
-                                .lineLimit(nil)
-                                .multilineTextAlignment(.leading)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .textSelection(.enabled)
-                                .padding(.horizontal, 2)
-                                .padding(.vertical, 1)
-                                .id(idx)
-                        }
-                    }
+                    commandText
+                    outputLines
                 }
-                .padding(.horizontal, 18)
-                .padding(.vertical, PocketIonSpacing.s4)
+                .padding(.horizontal, PocketIonSpec.Distance.edge)
+                .padding(.vertical, PocketIonSpacing.s8)
             }
-            .antigravitySoftVerticalScrollEdges()
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-            // Single full-width bottom tonal button: `Copy` (`复制`), 50pt height
-            Button {
-                AntigravityHaptics.selection()
-                let textToCopy = output.isEmpty ? commandLine : "\(commandLine)\n\n\(output)"
-                MarkdownClipboardHelper.copyText(textToCopy)
-                didCopy = true
-                copyResetTask?.cancel()
-                copyResetTask = Task { @MainActor in
-                    try? await Task.sleep(nanoseconds: 1_500_000_000)
-                    guard !Task.isCancelled else { return }
-                    didCopy = false
-                }
-            } label: {
-                HStack(spacing: PocketIonSpacing.s6) {
-                    if didCopy {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 14, weight: .semibold))
-                    }
-                    Text(didCopy ? lang.t("Copied", "已复制") : lang.t("Copy", "复制"))
-                        .font(.system(size: 15, weight: .semibold))
-                }
-                .foregroundStyle(
-                    didCopy
-                        ? PocketIonAccentSlot.emerald.textColor
-                        : AntigravityTheme.inkReading
-                )
-                .frame(maxWidth: .infinity)
-                .frame(height: PocketIonMetrics.Button.largeHeight)
-                .pocketIonGlassNestedSurface(.sheetNestedControl, in: Capsule())
-                .contentShape(Capsule())
-            }
-            .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.97, pressedOpacity: 0.86))
-            .accessibilityLabel(didCopy ? lang.t("Copied", "已复制") : lang.t("Copy", "复制"))
-            .accessibilityIdentifier("btn-command-output-copy")
-            .padding(.horizontal, 18)
-            .padding(.bottom, PocketIonSpacing.s16)
         }
-        .antigravityLiquidGlassSheetSurface(isNativeSheet: true)
+        .sharesText($sharedText)
         .onDisappear {
             copyResetTask?.cancel()
             copyResetTask = nil
         }
-        .accessibilityIdentifier("sheet-command-output-fullscreen")
+    }
+
+    private var commandText: some View {
+        Text(commandLine)
+            .pocketIonFont(.monoSmall)
+            .foregroundStyle(AntigravityTheme.inkReading)
+            .lineSpacing(4)
+            .fixedSize(horizontal: false, vertical: true)
+            .textSelection(.enabled)
+            .padding(.horizontal, PocketIonSpacing.s12)
+            .padding(.vertical, PocketIonSpacing.s10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                AntigravityTheme.surfaceCodeBlock,
+                in: RoundedRectangle(cornerRadius: PocketIonSpec.Corner.content, style: .continuous)
+            )
+            .padding(.bottom, PocketIonSpacing.s14)
+    }
+
+    private var outputLines: some View {
+        let allLines = lines
+        return ForEach(allLines.indices, id: \.self) { index in
+            Text(allLines[index].isEmpty ? " " : allLines[index])
+                .font(.system(size: outputSize, design: .monospaced))
+                .foregroundStyle(AntigravityTheme.inkSecondary)
+                .lineSpacing(4)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .textSelection(.enabled)
+                .padding(.horizontal, PocketIonSpacing.s2)
+                .padding(.vertical, 1)
+        }
+    }
+
+    private var copyButton: some View {
+        Button {
+            AntigravityHaptics.selection()
+            MarkdownClipboardHelper.copyText(wholeText)
+            didCopy = true
+            copyResetTask?.cancel()
+            copyResetTask = Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(Int(PocketIonSpec.Toast.plain)))
+                guard !Task.isCancelled else { return }
+                didCopy = false
+            }
+        } label: {
+            HStack(spacing: PocketIonSpacing.s6) {
+                if didCopy {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 14, weight: .semibold))
+                }
+                Text(didCopy ? lang.t("Copied", "已复制") : lang.t("Copy", "复制"))
+                    .pocketIonFont(.subheadSemibold, maxPointSize: 24)
+            }
+            .foregroundStyle(didCopy ? PocketIonAccentSlot.emerald.textColor : AntigravityTheme.inkReading)
+            .frame(maxWidth: .infinity)
+            .frame(height: PocketIonSpec.Button.full)
+            // It floats over the output that scrolls under it.
+            .antigravityLiquidGlass(in: Capsule(), isInteractive: true)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(AntigravityTactileButtonStyle())
+        .accessibilityIdentifier("btn-command-output-copy")
+        .padding(.horizontal, PocketIonSpec.Distance.edge)
+        .padding(.bottom, PocketIonSpacing.s8)
     }
 }
 

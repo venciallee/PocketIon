@@ -4052,31 +4052,12 @@ public struct AgentsSidebarDrawerPanelView: View {
             }
             .disabled(renameDraftTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
-        .alert(
-            lang.t("Delete Conversation?", "删除此会话？"),
-            isPresented: Binding(
-                get: { deleteTargetRow != nil },
-                set: { presented in
-                    if !presented { deleteTargetRow = nil }
-                }
-            ),
-            presenting: deleteTargetRow
-        ) { target in
-            Button(lang.t("Cancel", "取消"), role: .cancel) {
-                deleteTargetRow = nil
-            }
-            Button(lang.t("Delete", "删除"), role: .destructive) {
-                store.deleteCascade(target.id)
-                deleteTargetRow = nil
-            }
-        } message: { target in
-            Text(
-                lang.t(
-                    "\"\(target.title)\" will be permanently deleted.",
-                    "“\(target.title)”将被永久删除，无法恢复。"
-                )
-            )
-        }
+        .pocketIonAlert(
+            $deleteTargetRow,
+            language: lang,
+            words: { _ in .deleteConversation(lang) },
+            onConfirm: { store.deleteCascade($0.id) }
+        )
         // The drawer stays in memory while it is closed.
         .pageNow(isShown: isVisible)
         .onAppear {
@@ -5852,12 +5833,10 @@ private struct HomeAutocompleteOverlay: View {
         )
     }
 
-    private var isAwaitingHomeSlashMatches: Bool {
-        !store.isSlashPopupDismissedManually && store.isAwaitingSlashMatches(
-            draft: draftState.draftText,
-            hasMatches: false,
-            isRemoteAgent: isSelectedProjectCloud
-        )
+    /// The letters after the `/`. The list stays as long as a command is being typed, also when nothing matches.
+    private var typedSlashQuery: String? {
+        guard !store.isSlashPopupDismissedManually else { return nil }
+        return draftState.isSlashPopupForced ? "" : SlashCommandItem.typedQuery(in: draftState.draftText)
     }
 
     private func activeHomeMentionContext(isSlashPopupVisible: Bool) -> MentionMatchContext? {
@@ -5902,7 +5881,7 @@ private struct HomeAutocompleteOverlay: View {
 
     var body: some View {
         let slashMatches = activeHomeSlashCommands
-        let isSlashPopupVisible = !slashMatches.isEmpty || isAwaitingHomeSlashMatches
+        let isSlashPopupVisible = typedSlashQuery != nil
         let mentionContext = activeHomeMentionContext(isSlashPopupVisible: isSlashPopupVisible)
         let isPopupVisible = isSlashPopupVisible || mentionContext != nil
         // Anchor 8pt above the composer (6pt popup bottom + 2pt dock top) and grow upward to 8pt under the top bar.
@@ -5928,15 +5907,13 @@ private struct HomeAutocompleteOverlay: View {
             }
 
             if isSlashPopupVisible {
-                let hasActiveSlashQuery = !draftState.isSlashPopupForced
-                    && !(SlashCommandItem.activeSlashContext(in: draftState.draftText)?.query.isEmpty ?? true)
                 let showSlashRetry = !isSelectedProjectCloud && store.canRetrySlashCommandsDiscovery
                 let wsUrisForRetry = mentionWorkspaceUri.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? [] : [mentionWorkspaceUri]
                 SlashCommandAutocompletePopupView(
                     commands: slashMatches,
+                    query: typedSlashQuery ?? "",
                     language: language,
                     maxHeight: popupMaxHeight,
-                    hasActiveQuery: hasActiveSlashQuery,
                     isLoading: !isSelectedProjectCloud && store.isRefreshingSlashCommands,
                     onRetry: showSlashRetry ? {
                         Task { @MainActor in
@@ -5969,7 +5946,7 @@ private struct HomeAutocompleteOverlay: View {
                 .padding(.horizontal, HomeListMetrics.edge)
                 // Keep the popup 6pt off the dock's 2pt top edge (8pt visual gap, avoiding ScrollView safe-area bleed).
                 .padding(.bottom, PocketIonSpacing.s6)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .transition(PocketIonRise.transition(reduceMotion: reduceMotion))
             } else if let mentionContext {
                 ComposerMentionAutocompleteHostView(
                     store: store,
@@ -6014,12 +5991,12 @@ private struct HomeAutocompleteOverlay: View {
                 )
                 .padding(.horizontal, HomeListMetrics.edge)
                 .padding(.bottom, PocketIonSpacing.s6)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .transition(PocketIonRise.transition(reduceMotion: reduceMotion))
             }
         }
         // Only animate popup show/hide; animating per filtered match ID forces frame-by-frame
         // Liquid Glass material re-resolution on every keystroke.
-        .animation(AntigravityMotion.fade(0.16, reduceMotion: reduceMotion), value: isPopupVisible)
+        .animation(PocketIonRise.animation, value: isPopupVisible)
         .onChange(of: isPopupVisible, initial: true) { _, visible in
             if visible, abs(draftState.canvasHeight - draftState.latestCanvasHeight) > 1 {
                 draftState.canvasHeight = draftState.latestCanvasHeight

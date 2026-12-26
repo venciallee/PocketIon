@@ -17,7 +17,6 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -31,7 +30,6 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -41,7 +39,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
@@ -75,11 +72,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import dev.antigravity.android.core.ui.icons.LineGlyphs
-import dev.antigravity.android.core.ui.icons.ReplyGlyphs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
@@ -887,7 +881,7 @@ private fun MermaidFullScreenDialog(
     val scope = rememberCoroutineScope()
     val picture = remember { MermaidPicture() }
     val kindLabel = metadata.kind.localizedLabel(isChinese = LocalAppLanguage.current == AppLanguage.ZH_HANS)
-    val shareFailed = tr("Couldn’t share the diagram", "无法分享这张图表")
+    val toast = LocalPocketIonToast.current
 
     var isSharing by remember { mutableStateOf(false) }
     var showCode by remember { mutableStateOf(showsSource) }
@@ -907,220 +901,199 @@ private fun MermaidFullScreenDialog(
         zoomCommand = AndroidMermaidZoomCommand(commandSeq, action)
     }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false,
-        ),
-    ) {
-        PocketIonFullScreenZoomContainer(
-            transitionKey = source.hashCode(),
-            onDismiss = onDismiss,
-        ) { dismissWithTransition ->
-            PocketIonDocumentViewerFrame(
-                title = tr("Diagram", "图表"),
-                subtitle = kindLabel,
-                onDismiss = dismissWithTransition,
-                containerColor = canvasColor,
-                containerTestTag = "mermaid-fullscreen-dialog",
-                closeTestTag = "mermaid-fullscreen-close",
-                topBarActions = {
-                    if (renderError == null) {
-                        PocketIonTextActionButton(
-                            text = if (showCode) tr("Diagram", "图表") else tr("Code", "源码"),
-                            onClick = { showCode = !showCode },
-                            size = PocketIonButtonSize.SMALL_40,
-                            tint = colors.inkReading,
+    fun share() {
+        if (isSharing) return
+        toast.attempt(whatEn = "share the diagram", whatZh = "分享这张图表") {
+            isSharing = true
+            try {
+                shareMermaidPicture(context, picture.png(canvasColor), kindLabel)
+            } finally {
+                isSharing = false
+            }
+        }
+    }
+
+    PocketIonFullScreenFrame(
+        title = tr("Diagram", "图表"),
+        subtitle = kindLabel,
+        onClose = onDismiss,
+        closeTag = "mermaid-fullscreen-close",
+        containerTag = "mermaid-fullscreen-dialog",
+        containerColor = canvasColor,
+        onShare = if (!showCode && renderError == null && !activeCached?.svg.isNullOrEmpty()) ::share else null,
+        shareTag = "mermaid-fullscreen-share",
+        actions = {
+            if (renderError == null) {
+                PocketIonTextActionButton(
+                    text = if (showCode) tr("Diagram", "图表") else tr("Code", "源码"),
+                    onClick = { showCode = !showCode },
+                    size = PocketIonButtonSize.SMALL_40,
+                    tint = colors.inkReading,
+                )
+            }
+            if (showCode || renderError != null) {
+                PocketIonFrameCopyButton(
+                    didCopy = didCopy,
+                    onClick = {
+                        clipboard.setText(AnnotatedString(source))
+                        didCopy = true
+                        scope.launch {
+                            delay(1500L)
+                            didCopy = false
+                        }
+                    },
+                )
+            }
+        },
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+        ) {
+            // Subtle 18dp canvas dot grid (Board 080)
+            if (!showCode && renderError == null) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val stepPx = 18.dp.toPx()
+                    val dotRadius = 1.dp.toPx()
+                    var y = stepPx / 2f
+                    while (y < size.height) {
+                        var x = stepPx / 2f
+                        while (x < size.width) {
+                            drawCircle(
+                                color = dotColor,
+                                radius = dotRadius,
+                                center = Offset(x, y),
+                            )
+                            x += stepPx
+                        }
+                        y += stepPx
+                    }
+                }
+            }
+
+            if (showCode || renderError != null) {
+                SelectionContainer {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .horizontalScroll(rememberScrollState())
+                            .padding(spacing.s16),
+                    ) {
+                        Text(
+                            text = source,
+                            style = style.typography.mono,
+                            color = colors.inkBody,
                         )
                     }
-                    if (showCode || renderError != null) {
-                        ReplyBarButton(
-                            icon = if (didCopy) ReplyGlyphs.Check else ReplyGlyphs.Copy,
-                            label = if (didCopy) tr("Copied", "已复制") else tr("Copy", "复制"),
-                            onClick = {
-                                clipboard.setText(AnnotatedString(source))
-                                didCopy = true
-                                scope.launch {
-                                    delay(1500L)
-                                    didCopy = false
-                                }
-                            },
-                        )
-                    } else if (!activeCached?.svg.isNullOrEmpty()) {
-                        ReplyBarButton(
-                            icon = ReplyGlyphs.Share,
-                            label = tr("Share", "分享"),
-                            onClick = {
-                                if (!isSharing) {
-                                    isSharing = true
-                                    scope.launch {
-                                        try {
-                                            if (!shareMermaidPicture(context, picture.png(canvasColor), kindLabel)) {
-                                                Toast.makeText(context, shareFailed, Toast.LENGTH_SHORT).show()
-                                            }
-                                        } finally {
-                                            isSharing = false
-                                        }
-                                    }
-                                }
-                            },
-                            modifier = Modifier.testTag("mermaid-fullscreen-share"),
-                        )
-                    }
-                },
-            ) { innerPadding ->
-                Box(
+                }
+            } else {
+                MermaidInteractiveWebView(
+                    source = source,
+                    isDarkMode = isDarkMode,
+                    canvasColor = canvasColor,
+                    transparentBackground = true,
+                    mode = MermaidRenderMode.FULLSCREEN_INTERACTIVE,
+                    cachedDiagram = activeCached,
+                    zoomCommand = zoomCommand,
+                    picture = picture,
+                    onReady = { rendered ->
+                        if (rendered.svg.isNotEmpty()) {
+                            RenderedMermaidSvgCache.put(source, isDarkMode, rendered)
+                            activeCached = rendered
+                        }
+                    },
+                    onScrollEdgeChange = { _, _ -> },
+                    onZoomChange = { z -> currentZoom = z },
+                    onError = { err -> renderError = err },
+                    modifier = Modifier.fillMaxSize(),
+                )
+
+                // Floating 48dp Bottom Zoom Pill (Board 080: − | 125% | + | divider | Fit)
+                Surface(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding)
-                        .background(canvasColor),
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = spacing.s24),
+                    shape = CircleShape,
+                    color = colors.tonalButtonBackground,
+                    border = BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
                 ) {
-                    // Subtle 18dp canvas dot grid (Board 080)
-                    if (!showCode && renderError == null) {
-                        Canvas(modifier = Modifier.fillMaxSize()) {
-                            val stepPx = 18.dp.toPx()
-                            val dotRadius = 1.dp.toPx()
-                            var y = stepPx / 2f
-                            while (y < size.height) {
-                                var x = stepPx / 2f
-                                while (x < size.width) {
-                                    drawCircle(
-                                        color = dotColor,
-                                        radius = dotRadius,
-                                        center = Offset(x, y),
-                                    )
-                                    x += stepPx
-                                }
-                                y += stepPx
-                            }
+                    Row(
+                        modifier = Modifier
+                            .height(style.metrics.minTouchTarget)
+                            .padding(horizontal = spacing.s6),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(spacing.s2),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(style.metrics.buttonSmallHeight)
+                                .clip(CircleShape)
+                                .clickable { dispatchZoom(AndroidMermaidZoomAction.ZOOM_OUT) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Remove,
+                                contentDescription = tr("Zoom out", "缩小"),
+                                tint = colors.inkReading,
+                                modifier = Modifier.size(style.iconSizes.row),
+                            )
                         }
-                    }
 
-                    if (showCode || renderError != null) {
-                        SelectionContainer {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .verticalScroll(rememberScrollState())
-                                    .horizontalScroll(rememberScrollState())
-                                    .padding(spacing.s16),
-                            ) {
-                                Text(
-                                    text = source,
-                                    style = style.typography.mono,
-                                    color = colors.inkBody,
-                                )
-                            }
+                        Box(
+                            modifier = Modifier
+                                .widthIn(min = 52.dp)
+                                .defaultMinSize(minHeight = style.metrics.buttonSmallHeight)
+                                .clip(CircleShape)
+                                .clickable { dispatchZoom(AndroidMermaidZoomAction.RESET_100) }
+                                .padding(horizontal = spacing.s6),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = zoomPercentText,
+                                style = style.typography.mono,
+                                color = colors.inkReading,
+                                textAlign = TextAlign.Center,
+                            )
                         }
-                    } else {
-                        MermaidInteractiveWebView(
-                            source = source,
-                            isDarkMode = isDarkMode,
-                            canvasColor = canvasColor,
-                            transparentBackground = true,
-                            mode = MermaidRenderMode.FULLSCREEN_INTERACTIVE,
-                            cachedDiagram = activeCached,
-                            zoomCommand = zoomCommand,
-                            picture = picture,
-                            onReady = { rendered ->
-                                if (rendered.svg.isNotEmpty()) {
-                                    RenderedMermaidSvgCache.put(source, isDarkMode, rendered)
-                                    activeCached = rendered
-                                }
-                            },
-                            onScrollEdgeChange = { _, _ -> },
-                            onZoomChange = { z -> currentZoom = z },
-                            onError = { err -> renderError = err },
-                            modifier = Modifier.fillMaxSize(),
+
+                        Box(
+                            modifier = Modifier
+                                .size(style.metrics.buttonSmallHeight)
+                                .clip(CircleShape)
+                                .clickable { dispatchZoom(AndroidMermaidZoomAction.ZOOM_IN) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = LineGlyphs.Plus,
+                                contentDescription = tr("Zoom in", "放大"),
+                                tint = colors.inkReading,
+                                modifier = Modifier.size(style.iconSizes.row),
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .padding(horizontal = spacing.s4)
+                                .width(style.metrics.dividerThickness)
+                                .height(22.dp)
+                                .background(colors.cardBorder),
                         )
 
-                        // Floating 48dp Bottom Zoom Pill (Board 080: − | 125% | + | divider | Fit)
-                        Surface(
+                        Box(
                             modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .padding(bottom = spacing.s24),
-                            shape = CircleShape,
-                            color = colors.tonalButtonBackground,
-                            border = BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
+                                .height(style.metrics.toolbarPillHeight)
+                                .clip(CircleShape)
+                                .clickable { dispatchZoom(AndroidMermaidZoomAction.FIT) }
+                                .padding(horizontal = spacing.s14),
+                            contentAlignment = Alignment.Center,
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .height(style.metrics.minTouchTarget)
-                                    .padding(horizontal = spacing.s6),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(spacing.s2),
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(style.metrics.buttonSmallHeight)
-                                        .clip(CircleShape)
-                                        .clickable { dispatchZoom(AndroidMermaidZoomAction.ZOOM_OUT) },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Remove,
-                                        contentDescription = tr("Zoom out", "缩小"),
-                                        tint = colors.inkReading,
-                                        modifier = Modifier.size(style.iconSizes.row),
-                                    )
-                                }
-
-                                Box(
-                                    modifier = Modifier
-                                        .widthIn(min = 52.dp)
-                                        .defaultMinSize(minHeight = style.metrics.buttonSmallHeight)
-                                        .clip(CircleShape)
-                                        .clickable { dispatchZoom(AndroidMermaidZoomAction.RESET_100) }
-                                        .padding(horizontal = spacing.s6),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = zoomPercentText,
-                                        style = style.typography.mono,
-                                        color = colors.inkReading,
-                                        textAlign = TextAlign.Center,
-                                    )
-                                }
-
-                                Box(
-                                    modifier = Modifier
-                                        .size(style.metrics.buttonSmallHeight)
-                                        .clip(CircleShape)
-                                        .clickable { dispatchZoom(AndroidMermaidZoomAction.ZOOM_IN) },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(
-                                        imageVector = LineGlyphs.Plus,
-                                        contentDescription = tr("Zoom in", "放大"),
-                                        tint = colors.inkReading,
-                                        modifier = Modifier.size(style.iconSizes.row),
-                                    )
-                                }
-
-                                Box(
-                                    modifier = Modifier
-                                        .padding(horizontal = spacing.s4)
-                                        .width(style.metrics.dividerThickness)
-                                        .height(22.dp)
-                                        .background(colors.cardBorder),
-                                )
-
-                                Box(
-                                    modifier = Modifier
-                                        .height(style.metrics.toolbarPillHeight)
-                                        .clip(CircleShape)
-                                        .clickable { dispatchZoom(AndroidMermaidZoomAction.FIT) }
-                                        .padding(horizontal = spacing.s14),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = tr("Fit", "适配"),
-                                        style = style.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                        color = colors.inkReading,
-                                    )
-                                }
-                            }
+                            Text(
+                                text = tr("Fit", "适配"),
+                                style = style.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = colors.inkReading,
+                            )
                         }
                     }
                 }

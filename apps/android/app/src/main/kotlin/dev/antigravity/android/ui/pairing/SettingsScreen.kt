@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.Info
 import dev.antigravity.android.core.ui.components.PocketIonSwitch
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.components.PocketIonChoiceMenuItem
+import dev.antigravity.android.core.ui.components.PocketIonConfirmDialog
 import dev.antigravity.android.core.ui.components.PocketIonDropdownMenu
 import dev.antigravity.android.core.ui.components.PocketIonPageSection
 import dev.antigravity.android.ui.chat.DesktopCompatUpdateGuideSheet
@@ -51,14 +52,12 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.rounded.WifiOff
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
@@ -134,6 +133,7 @@ import dev.antigravity.shared.domain.HostStatusReason
 import dev.antigravity.shared.domain.HostStatusShown
 import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AgentsHostFilterScope
+import dev.antigravity.shared.model.AlertWords
 import dev.antigravity.shared.model.AppAppearanceMode
 import dev.antigravity.shared.model.AppAppearancePreferences
 import dev.antigravity.shared.model.AppDistributionChannel
@@ -1201,65 +1201,28 @@ fun SettingsAndCustomizationsScreen(
                             }
 
                             pendingDeleteHost?.let { target ->
-                                AlertDialog(
-                                    onDismissRequest = { pendingDeleteHost = null },
-                                    title = {
-                                        Text(
-                                            text = ComputerWords.label(target.hostname, lang).let { tr("Remove “$it”?", "移除“$it”？") },
-                                            style = style.typography.titleMedium,
-                                            color = colors.inkReading,
-                                        )
-                                    },
-                                    text = {
-                                        Text(
-                                            text = if (target.channel == RemoteConnectionChannel.DIRECT_HOST) {
-                                                tr(
-                                                    "Removes this computer and its cached conversations from this device. To add it back, scan its QR code again.",
-                                                    "将从这台设备上移除该电脑及其缓存的对话。如需重新添加，请再次扫描它的二维码。",
-                                                )
-                                            } else {
-                                                tr(
-                                                    "Removes this offline computer from your account’s Remote Control list. It will reappear automatically if you turn Remote Control back on.",
-                                                    "将从账号的 Remote Control 列表中移除这台离线电脑。如果之后在该电脑上重新打开 Remote Control，它会自动重新出现。",
-                                                )
-                                            },
-                                            style = style.typography.bodyMedium,
-                                            color = colors.inkSecondary,
-                                        )
-                                    },
-                                    confirmButton = {
-                                        TextButton(
-                                            onClick = {
-                                                val uuidToDelete = target.instanceId
-                                                pendingDeleteHost = null
-                                                scope.launch {
-                                                    try {
-                                                        coordinator.deleteOfflineHost(uuidToDelete)
-                                                    } catch (e: CancellationException) {
-                                                        throw e
-                                                    } catch (_: Throwable) {
-                                                        // The coordinator already told the user why.
-                                                    }
-                                                }
-                                            },
-                                            modifier = Modifier.testTag("btn-confirm-delete-host"),
-                                        ) {
-                                            Text(
-                                                text = UeWords.remove(lang),
-                                                color = colors.slotCoral,
-                                                fontWeight = FontWeight.SemiBold,
-                                            )
+                                PocketIonConfirmDialog(
+                                    words = AlertWords.removeComputer(
+                                        name = ComputerWords.name(target.hostname).orEmpty(),
+                                        isPaired = target.channel == RemoteConnectionChannel.DIRECT_HOST,
+                                        language = lang,
+                                    ),
+                                    dialogTestTag = "dialog-delete-host",
+                                    confirmTestTag = "btn-confirm-delete-host",
+                                    onDismiss = { pendingDeleteHost = null },
+                                    onConfirm = {
+                                        val uuidToDelete = target.instanceId
+                                        pendingDeleteHost = null
+                                        scope.launch {
+                                            try {
+                                                coordinator.deleteOfflineHost(uuidToDelete)
+                                            } catch (e: CancellationException) {
+                                                throw e
+                                            } catch (_: Throwable) {
+                                                // The coordinator already told the user why.
+                                            }
                                         }
                                     },
-                                    dismissButton = {
-                                        TextButton(onClick = { pendingDeleteHost = null }) {
-                                            Text(
-                                                text = UeWords.cancel(lang),
-                                                color = colors.inkSecondary,
-                                            )
-                                        }
-                                    },
-                                    containerColor = colors.surfaceSheet,
                                 )
                             }
 

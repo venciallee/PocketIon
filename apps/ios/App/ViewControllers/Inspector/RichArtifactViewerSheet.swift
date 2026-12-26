@@ -100,416 +100,10 @@ public extension View {
     }
 }
 
-// MARK: - Unified Full-Screen Document / Embed / Table / Diagram Viewer Frame
-
-/// Controls whether content scrolls underneath the floating glass top bar (long-form documents)
-/// or starts cleanly below it (interactive WebViews, pinned-header tables, zoomable canvases).
-public enum PocketIonDocumentTopBarPlacement: Sendable, Equatable {
-    case floatingOverlay
-    case dockedAboveContent
-}
-
-/// Trailing Share control style for `PocketIonDocumentViewerFrame`.
-public enum PocketIonDocumentShareAction {
-    case none
-    case text(String)
-    case action(() -> Void)
-
-    var hasButton: Bool {
-        switch self {
-        case .none:
-            return false
-        case .text(let value):
-            return !value.isEmpty
-        case .action:
-            return true
-        }
-    }
-}
-
-/// Shared reusable full-screen viewer container used across every document, long-text message,
-/// HTML/SVG/PDF/video/code embed, wide table, and Mermaid diagram viewer:
-/// obsidian canvas, Liquid Glass top bar (`✕` / `<`, centered title + subtitle, optional trailing
-/// actions + Share button), and optional bottom-right floating glass Edit/Copy capsule.
-public struct PocketIonDocumentViewerFrame<TrailingExtra: View, Content: View>: View {
-    public let title: String
-    public let subtitle: String
-    public let titleTruncationMode: Text.TruncationMode
-    public let closeSystemImage: String
-    public let closeIconSize: CGFloat
-    public let closeAccessibilityLabel: String
-    public let closeAccessibilityIdentifier: String
-    public let onClose: (() -> Void)?
-    public let shareAction: PocketIonDocumentShareAction
-    public let shareAccessibilityLabel: String
-    public let shareAccessibilityIdentifier: String
-    public let showsCopyDock: Bool
-    public let didCopy: Bool
-    public let copyAccessibilityLabel: String
-    public let copyAccessibilityIdentifier: String
-    public let onCopy: () -> Void
-    public let editAccessibilityLabel: String
-    public let editAccessibilityIdentifier: String
-    public let onEdit: (() -> Void)?
-    public let topBarPlacement: PocketIonDocumentTopBarPlacement
-    public let usesSymmetricOverlayTitle: Bool
-    public let canvasColor: Color
-    public let containerAccessibilityIdentifier: String?
-    @ViewBuilder public let trailingExtra: () -> TrailingExtra
-    @ViewBuilder public let content: () -> Content
-
-    @Environment(\.dismiss) private var dismiss
-
-    public init(
-        title: String,
-        subtitle: String,
-        titleTruncationMode: Text.TruncationMode = .tail,
-        closeSystemImage: String = "xmark",
-        closeIconSize: CGFloat = 16,
-        closeAccessibilityLabel: String,
-        closeAccessibilityIdentifier: String,
-        onClose: (() -> Void)? = nil,
-        shareAction: PocketIonDocumentShareAction = .none,
-        shareAccessibilityLabel: String = "Share",
-        shareAccessibilityIdentifier: String = "btn-document-viewer-share",
-        showsCopyDock: Bool = false,
-        didCopy: Bool = false,
-        copyAccessibilityLabel: String = "Copy",
-        copyAccessibilityIdentifier: String = "btn-document-viewer-copy",
-        onCopy: @escaping () -> Void = {},
-        editAccessibilityLabel: String = "Edit",
-        editAccessibilityIdentifier: String = "btn-long-text-edit",
-        onEdit: (() -> Void)? = nil,
-        topBarPlacement: PocketIonDocumentTopBarPlacement = .floatingOverlay,
-        usesSymmetricOverlayTitle: Bool = TrailingExtra.self != EmptyView.self,
-        canvasColor: Color = AntigravityTheme.canvasObsidian,
-        containerAccessibilityIdentifier: String? = nil,
-        @ViewBuilder trailingExtra: @escaping () -> TrailingExtra,
-        @ViewBuilder content: @escaping () -> Content
-    ) {
-        self.title = title
-        self.subtitle = subtitle
-        self.titleTruncationMode = titleTruncationMode
-        self.closeSystemImage = closeSystemImage
-        self.closeIconSize = closeIconSize
-        self.closeAccessibilityLabel = closeAccessibilityLabel
-        self.closeAccessibilityIdentifier = closeAccessibilityIdentifier
-        self.onClose = onClose
-        self.shareAction = shareAction
-        self.shareAccessibilityLabel = shareAccessibilityLabel
-        self.shareAccessibilityIdentifier = shareAccessibilityIdentifier
-        self.showsCopyDock = showsCopyDock
-        self.didCopy = didCopy
-        self.copyAccessibilityLabel = copyAccessibilityLabel
-        self.copyAccessibilityIdentifier = copyAccessibilityIdentifier
-        self.onCopy = onCopy
-        self.editAccessibilityLabel = editAccessibilityLabel
-        self.editAccessibilityIdentifier = editAccessibilityIdentifier
-        self.onEdit = onEdit
-        self.topBarPlacement = topBarPlacement
-        self.usesSymmetricOverlayTitle = usesSymmetricOverlayTitle
-        self.canvasColor = canvasColor
-        self.containerAccessibilityIdentifier = containerAccessibilityIdentifier
-        self.trailingExtra = trailingExtra
-        self.content = content
-    }
-
-    public var body: some View {
-        Group {
-            switch topBarPlacement {
-            case .floatingOverlay:
-                ZStack(alignment: .top) {
-                    canvasColor.ignoresSafeArea()
-
-                    content()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                    topBar
-                        .antigravityTopChromeBackdrop(fadeHeight: 14)
-                }
-            case .dockedAboveContent:
-                VStack(spacing: 0) {
-                    topBar
-
-                    content()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                }
-                .background(canvasColor.ignoresSafeArea())
-            }
-        }
-        .overlay(alignment: .bottomTrailing) {
-            if showsCopyDock {
-                floatingBottomActionPill
-                    .padding(.trailing, PocketIonSpacing.s12)
-                    .padding(.bottom, PocketIonSpacing.s20)
-            }
-        }
-        #if os(iOS)
-        .toolbar(.hidden, for: .navigationBar)
-        #endif
-        .modifier(OptionalViewerContainerAccessibilityModifier(identifier: containerAccessibilityIdentifier))
-    }
-
-    private var titleStack: some View {
-        VStack(spacing: PocketIonSpacing.s2) {
-            Text(verbatim: title)
-                .pocketIonFont(.calloutSemibold, maxPointSize: 19)
-                .fontWeight(.bold)
-                .foregroundStyle(AntigravityTheme.inkReading)
-                .lineLimit(1)
-
-            if !subtitle.isEmpty {
-                Text(verbatim: subtitle)
-                    .pocketIonFont(.caption1, maxPointSize: 15)
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .lineLimit(1)
-            }
-        }
-        .truncationMode(titleTruncationMode)
-        .multilineTextAlignment(.center)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isHeader)
-    }
-
-    @ViewBuilder
-    private var shareButton: some View {
-        switch shareAction {
-        case .text(let shareText) where !shareText.isEmpty:
-            ShareLink(item: shareText) {
-                Image(systemName: "square.and.arrow.up")
-                    .font(.system(size: 17, weight: .medium))
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                    .frame(
-                        width: PocketIonMetrics.GlassControl.iconButtonSize,
-                        height: PocketIonMetrics.GlassControl.iconButtonSize
-                    )
-                    .antigravityLiquidGlass(in: Circle(), isInteractive: true)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(shareAccessibilityLabel)
-            .accessibilityIdentifier(shareAccessibilityIdentifier)
-        case .action(let action):
-            AntigravityGlassIconButton(
-                systemImage: "square.and.arrow.up",
-                diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                iconSize: 17,
-                iconWeight: .medium,
-                accessibilityLabel: shareAccessibilityLabel,
-                accessibilityIdentifier: shareAccessibilityIdentifier,
-                action: action
-            )
-        default:
-            EmptyView()
-        }
-    }
-
-    private var topBar: some View {
-        let closeButton = AntigravityGlassIconButton(
-            systemImage: closeSystemImage,
-            diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-            iconSize: closeIconSize,
-            iconWeight: .semibold,
-            accessibilityLabel: closeAccessibilityLabel,
-            accessibilityIdentifier: closeAccessibilityIdentifier
-        ) {
-            if let onClose {
-                onClose()
-            } else {
-                dismiss()
-            }
-        }
-        let trailingHorizontalInset = PocketIonMetrics.GlassControl.iconButtonSize * 2 + PocketIonSpacing.s16
-        let topPadding = topBarPlacement == .floatingOverlay ? PocketIonSpacing.s10 : PocketIonSpacing.s8
-        let bottomPadding = topBarPlacement == .floatingOverlay ? PocketIonSpacing.s4 : PocketIonSpacing.s16
-
-        return Group {
-            if usesSymmetricOverlayTitle {
-                HStack(spacing: PocketIonSpacing.s8) {
-                    closeButton
-                    Spacer(minLength: 0)
-                    AntigravityGlassEffectGroup(spacing: PocketIonSpacing.s8) {
-                        HStack(spacing: PocketIonSpacing.s8) {
-                            trailingExtra()
-                            shareButton
-                        }
-                    }
-                }
-                .overlay {
-                    titleStack
-                        .padding(.horizontal, trailingHorizontalInset)
-                }
-            } else {
-                AntigravityGlassEffectGroup(spacing: PocketIonSpacing.s8) {
-                    HStack(spacing: PocketIonSpacing.s8) {
-                        closeButton
-
-                        titleStack
-                            .frame(maxWidth: .infinity)
-
-                        if shareAction.hasButton {
-                            shareButton
-                        } else {
-                            Color.clear
-                                .frame(
-                                    width: PocketIonMetrics.GlassControl.iconButtonSize,
-                                    height: PocketIonMetrics.GlassControl.iconButtonSize
-                                )
-                        }
-                    }
-                }
-            }
-        }
-        .padding(.horizontal, PocketIonSpacing.s16)
-        .padding(.top, topPadding)
-        .padding(.bottom, bottomPadding)
-    }
-
-    private var floatingBottomActionPill: some View {
-        HStack(spacing: PocketIonSpacing.s4) {
-            if let onEdit {
-                PocketIonSheetNestedIconButton(
-                    systemImage: "pencil",
-                    diameter: 40,
-                    iconSize: 16,
-                    iconWeight: .medium,
-                    iconTint: AntigravityTheme.inkReading,
-                    accessibilityLabel: editAccessibilityLabel,
-                    accessibilityIdentifier: editAccessibilityIdentifier,
-                    action: onEdit
-                )
-            }
-            PocketIonSheetNestedIconButton(
-                systemImage: didCopy ? "checkmark" : "doc.on.doc",
-                diameter: 40,
-                iconSize: 16,
-                iconWeight: .medium,
-                iconTint: didCopy ? PocketIonAccentSlot.emerald.textColor : AntigravityTheme.inkReading,
-                accessibilityLabel: copyAccessibilityLabel,
-                accessibilityIdentifier: copyAccessibilityIdentifier,
-                action: onCopy
-            )
-        }
-        .padding(.horizontal, PocketIonSpacing.s6)
-        .frame(height: 52)
-        .antigravityLiquidGlass(in: Capsule(), isInteractive: true)
-    }
-}
-
-public extension PocketIonDocumentViewerFrame where TrailingExtra == EmptyView {
-    init(
-        title: String,
-        subtitle: String,
-        titleTruncationMode: Text.TruncationMode = .tail,
-        closeSystemImage: String = "xmark",
-        closeIconSize: CGFloat = 16,
-        closeAccessibilityLabel: String,
-        closeAccessibilityIdentifier: String,
-        onClose: (() -> Void)? = nil,
-        shareText: String?,
-        shareAccessibilityLabel: String,
-        shareAccessibilityIdentifier: String,
-        showsCopyDock: Bool = false,
-        didCopy: Bool = false,
-        copyAccessibilityLabel: String = "Copy",
-        copyAccessibilityIdentifier: String = "btn-document-viewer-copy",
-        onCopy: @escaping () -> Void = {},
-        editAccessibilityLabel: String = "Edit",
-        editAccessibilityIdentifier: String = "btn-long-text-edit",
-        onEdit: (() -> Void)? = nil,
-        topBarPlacement: PocketIonDocumentTopBarPlacement = .floatingOverlay,
-        canvasColor: Color = AntigravityTheme.canvasObsidian,
-        containerAccessibilityIdentifier: String? = nil,
-        @ViewBuilder content: @escaping () -> Content
-    ) {
-        self.init(
-            title: title,
-            subtitle: subtitle,
-            titleTruncationMode: titleTruncationMode,
-            closeSystemImage: closeSystemImage,
-            closeIconSize: closeIconSize,
-            closeAccessibilityLabel: closeAccessibilityLabel,
-            closeAccessibilityIdentifier: closeAccessibilityIdentifier,
-            onClose: onClose,
-            shareAction: shareText.map { $0.isEmpty ? .none : .text($0) } ?? .none,
-            shareAccessibilityLabel: shareAccessibilityLabel,
-            shareAccessibilityIdentifier: shareAccessibilityIdentifier,
-            showsCopyDock: showsCopyDock,
-            didCopy: didCopy,
-            copyAccessibilityLabel: copyAccessibilityLabel,
-            copyAccessibilityIdentifier: copyAccessibilityIdentifier,
-            onCopy: onCopy,
-            editAccessibilityLabel: editAccessibilityLabel,
-            editAccessibilityIdentifier: editAccessibilityIdentifier,
-            onEdit: onEdit,
-            topBarPlacement: topBarPlacement,
-            usesSymmetricOverlayTitle: false,
-            canvasColor: canvasColor,
-            containerAccessibilityIdentifier: containerAccessibilityIdentifier,
-            trailingExtra: { EmptyView() },
-            content: content
-        )
-    }
-
-    init(
-        title: String,
-        subtitle: String,
-        titleTruncationMode: Text.TruncationMode = .tail,
-        closeSystemImage: String = "xmark",
-        closeIconSize: CGFloat = 16,
-        closeAccessibilityLabel: String,
-        closeAccessibilityIdentifier: String,
-        onClose: (() -> Void)? = nil,
-        shareAction: PocketIonDocumentShareAction = .none,
-        shareAccessibilityLabel: String = "Share",
-        shareAccessibilityIdentifier: String = "btn-document-viewer-share",
-        topBarPlacement: PocketIonDocumentTopBarPlacement = .floatingOverlay,
-        canvasColor: Color = AntigravityTheme.canvasObsidian,
-        containerAccessibilityIdentifier: String? = nil,
-        @ViewBuilder content: @escaping () -> Content
-    ) {
-        self.init(
-            title: title,
-            subtitle: subtitle,
-            titleTruncationMode: titleTruncationMode,
-            closeSystemImage: closeSystemImage,
-            closeIconSize: closeIconSize,
-            closeAccessibilityLabel: closeAccessibilityLabel,
-            closeAccessibilityIdentifier: closeAccessibilityIdentifier,
-            onClose: onClose,
-            shareAction: shareAction,
-            shareAccessibilityLabel: shareAccessibilityLabel,
-            shareAccessibilityIdentifier: shareAccessibilityIdentifier,
-            topBarPlacement: topBarPlacement,
-            usesSymmetricOverlayTitle: false,
-            canvasColor: canvasColor,
-            containerAccessibilityIdentifier: containerAccessibilityIdentifier,
-            trailingExtra: { EmptyView() },
-            content: content
-        )
-    }
-}
-
-private struct OptionalViewerContainerAccessibilityModifier: ViewModifier {
-    let identifier: String?
-
-    func body(content: Content) -> some View {
-        if let identifier, !identifier.isEmpty {
-            // Without `.contain` the container id replaces the ids of Close / Share / Edit / Copy.
-            content
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier(identifier)
-        } else {
-            content
-        }
-    }
-}
-
 /// Native v2 Artifact Viewer (`105_iOS_Artifact_查看器`):
-/// - Floating glass top bar (`44pt` Close/Back circle + centered 2-line title/conversation subtitle
-///   + `44pt` Share circle) over a soft top scroll fade gradient
+/// - `PocketIonFullScreenFrame`: Close or Back, the title over the name of the conversation, Share
 /// - `vN · time ago` metadata header + generous `20pt` reading margins for Markdown documents
-/// - Bottom-right floating glass capsule with Copy action (`Versions` omitted per RPC audit: no verified
-///   multi-revision history RPC exists)
+/// - Copy floats at the bottom right. There are no versions: no verified RPC gives their history.
 /// - Full native rich viewers preserved for PDF (`PDFKit`), Jupyter (`.ipynb`), Image annotation,
 ///   Video (`AVKit`), Generative UI / URL (`WKWebView`), and Unsupported formats.
 public struct RichArtifactViewerSheet: View {
@@ -525,6 +119,7 @@ public struct RichArtifactViewerSheet: View {
     @State private var resolvedResource: ResolvedEmbedResource? = nil
     @State private var isLoadingResource: Bool = false
     @State private var didCopy: Bool = false
+    @State private var sharedText: String?
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
@@ -580,13 +175,15 @@ public struct RichArtifactViewerSheet: View {
     }
 
     public var body: some View {
-        PocketIonDocumentViewerFrame(
+        PocketIonFullScreenFrame(
             title: headerTitle,
             subtitle: headerSubtitle,
-            closeSystemImage: isEmbeddedInNavigationStack ? "chevron.left" : "xmark",
-            closeIconSize: isEmbeddedInNavigationStack ? 18 : 16,
-            closeAccessibilityLabel: isEmbeddedInNavigationStack ? lang.t("Back", "返回") : PocketIonWords.close(lang),
-            closeAccessibilityIdentifier: "btn-artifact-viewer-close",
+            isPushed: isEmbeddedInNavigationStack,
+            // It is opened in a sheet, which closes by a swipe itself.
+            swipeToClose: .never,
+            closeIdentifier: "btn-artifact-viewer-close",
+            shareIdentifier: "btn-artifact-viewer-share",
+            accessibilityIdentifier: "sheet_rich_artifact_viewer",
             onClose: {
                 AntigravityHaptics.selection()
                 if !isEmbeddedInNavigationStack {
@@ -594,20 +191,21 @@ public struct RichArtifactViewerSheet: View {
                 }
                 dismiss()
             },
-            shareText: copyableText.isEmpty ? nil : copyableText,
-            shareAccessibilityLabel: lang.t("Share", "分享"),
-            shareAccessibilityIdentifier: "btn-artifact-viewer-share",
-            showsCopyDock: showsFloatingCopyDock,
-            didCopy: didCopy,
-            copyAccessibilityLabel: didCopy ? lang.t("Copied", "已复制") : lang.t("Copy", "复制"),
-            copyAccessibilityIdentifier: "btn-artifact-viewer-copy",
-            onCopy: {
-                copyArtifactText(copyableText)
-            },
-            containerAccessibilityIdentifier: "sheet_rich_artifact_viewer"
+            onShare: copyableText.isEmpty ? nil : { sharedText = copyableText },
+            bottomBar: {
+                if showsFloatingCopyDock {
+                    PocketIonFullScreenTextActions(
+                        language: lang,
+                        didCopy: didCopy,
+                        copyIdentifier: "btn-artifact-viewer-copy",
+                        onCopy: { copyArtifactText(copyableText) }
+                    )
+                }
+            }
         ) {
             viewerContent
         }
+        .sharesText($sharedText)
         .pageNow()
         .task(id: artifactPath) {
             guard let art = artifact else { return }
@@ -650,7 +248,7 @@ public struct RichArtifactViewerSheet: View {
                         message: FilePatchDiff.cleanDisplayFilePath(artifactPath)
                     )
                     .padding(.horizontal, PocketIonSpacing.s16)
-                    .padding(.top, 76)
+                    .padding(.top, PocketIonSpacing.s16)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
@@ -679,17 +277,18 @@ public struct RichArtifactViewerSheet: View {
                         message: FilePatchDiff.cleanDisplayFilePath(art.artifactPath)
                     )
                     .padding(.horizontal, PocketIonSpacing.s16)
-                    .padding(.top, 76)
+                    .padding(.top, PocketIonSpacing.s16)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             } else {
+                // The frame already keeps the bar and the buttons clear.
                 AntigravityMarkdownDocumentView(
                     markdown: effectiveContent,
                     variant: .assistant,
                     store: store,
                     horizontalPadding: PocketIonSpacing.s20,
-                    topInset: 68,
-                    bottomInset: 100,
+                    topInset: PocketIonSpacing.s8,
+                    bottomInset: PocketIonSpacing.s16,
                     headerFooterFingerprint: art.version.hashValue ^ art.updatedAt.hashValue
                 ) {
                     TimedText(["v\(max(1, art.version))"], art.updatedAt, lang)
@@ -758,7 +357,7 @@ public struct RichArtifactViewerSheet: View {
             }
         }
         .padding(.horizontal, PocketIonSpacing.s16)
-        .padding(.top, 68)
+        .padding(.top, PocketIonSpacing.s8)
         .padding(.bottom, PocketIonSpacing.s16)
     }
 
@@ -776,7 +375,7 @@ public struct RichArtifactViewerSheet: View {
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, PocketIonSpacing.s16)
-            .padding(.top, 68)
+            .padding(.top, PocketIonSpacing.s8)
 
             if showRawNotebook {
                 ScrollView {
@@ -785,7 +384,7 @@ public struct RichArtifactViewerSheet: View {
                         .foregroundStyle(AntigravityTheme.inkLabel)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, PocketIonSpacing.s16)
-                        .padding(.bottom, 96)
+                        .padding(.bottom, PocketIonSpacing.s16)
                 }
             } else if let doc = JupyterNotebookDocument.parse(jsonString: art.content) {
                 ScrollView {
@@ -848,7 +447,7 @@ public struct RichArtifactViewerSheet: View {
                         }
                     }
                     .padding(.horizontal, PocketIonSpacing.s16)
-                    .padding(.bottom, 96)
+                    .padding(.bottom, PocketIonSpacing.s16)
                 }
             } else {
                 PocketIonStateCard(
@@ -1039,7 +638,7 @@ public struct RichArtifactViewerSheet: View {
             }
         }
         .padding(.horizontal, PocketIonSpacing.s16)
-        .padding(.top, 68)
+        .padding(.top, PocketIonSpacing.s8)
         .padding(.bottom, PocketIonSpacing.s16)
     }
 
@@ -1082,7 +681,7 @@ public struct RichArtifactViewerSheet: View {
             #endif
         }
         .padding(.horizontal, PocketIonSpacing.s16)
-        .padding(.top, 68)
+        .padding(.top, PocketIonSpacing.s8)
         .padding(.bottom, PocketIonSpacing.s16)
     }
 
@@ -1099,7 +698,6 @@ public struct RichArtifactViewerSheet: View {
             } else {
                 #if canImport(WebKit) && canImport(UIKit)
                 SandboxedArtifactWebView(htmlOrUrl: effectiveContent, isDarkMode: colorScheme == .dark)
-                    .padding(.top, 60)
                     .ignoresSafeArea(edges: .bottom)
                 #else
                 ScrollView {
@@ -1107,7 +705,7 @@ public struct RichArtifactViewerSheet: View {
                         .font(.system(size: 13, design: .monospaced))
                         .foregroundStyle(AntigravityTheme.inkReading)
                         .padding(.horizontal, PocketIonSpacing.s16)
-                        .padding(.top, 68)
+                        .padding(.top, PocketIonSpacing.s8)
                 }
                 #endif
             }
@@ -1168,7 +766,7 @@ public struct RichArtifactViewerSheet: View {
                 .padding(PocketIonSpacing.s16)
             }
             .padding(.horizontal, PocketIonSpacing.s16)
-            .padding(.top, 68)
+            .padding(.top, PocketIonSpacing.s8)
             .padding(.bottom, PocketIonSpacing.s24)
         }
     }

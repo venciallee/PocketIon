@@ -116,6 +116,7 @@ public struct CascadeChatViewController: View {
     @Environment(\.antigravityDuoLayoutProfile) private var duoLayout
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(PocketIonToastGround.self) private var toastGround: PocketIonToastGround?
     @State private var isCheckingDraftComputer: Bool = false
     @State private var isTurnStopped: Bool = false
     @State private var earlierMessagesTimer = EarlierMessagesTimer()
@@ -1946,7 +1947,9 @@ public struct CascadeChatViewController: View {
         // reuse never allocates/tears down `UITextInteraction` + gesture trees.
         .environment(\.antigravityInlineTextSelectionEnabled, false)
         // `UIHostingConfiguration` cells don't inherit custom SwiftUI
-        // environment, so forward the Duo profile for the 720pt readable measure.
+        // environment, so forward the Duo profile for the 720pt readable measure,
+        // and the store whose toast a table or a diagram shows on its own screen.
+        .environment(\.pocketIonToastStore, store)
         .antigravityReadableContentWidth()
         .environment(\.antigravityDuoLayoutProfile, duoLayout)
         .environment(pageNow)
@@ -3368,6 +3371,10 @@ public struct CascadeChatViewController: View {
                             }
                             .antigravityReadableContentWidth()
                         }
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { newHeight in
+                            guard let toastGround, abs(toastGround.height - newHeight) > 1 else { return }
+                            toastGround.height = newHeight
+                        }
                     }
 
                     CascadeAutocompleteOverlay(
@@ -3847,16 +3854,10 @@ public struct CascadeChatViewController: View {
                 }
                 .disabled(renameDraftTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-            .alert(lang.t("Delete Conversation", "删除会话"), isPresented: $isDeleteAlertPresented) {
-                Button(lang.t("Cancel", "取消"), role: .cancel) {}
-                Button(lang.t("Delete", "删除"), role: .destructive) {
-                    if !store.activeCascadeId.isEmpty {
-                        store.deleteCascade(store.activeCascadeId)
-                        store.activeRoute = .tabRoot
-                    }
-                }
-            } message: {
-                Text(lang.t("This conversation will be permanently deleted.", "此会话将被永久删除。"))
+            .pocketIonAlert(.deleteConversation(lang), isPresented: $isDeleteAlertPresented, language: lang) {
+                guard !store.activeCascadeId.isEmpty else { return }
+                store.deleteCascade(store.activeCascadeId)
+                store.activeRoute = .tabRoot
             }
     }
 
@@ -4700,7 +4701,7 @@ public struct CascadeChatViewController: View {
     }
 }
 
-/// Native adaptive Revert confirmation sheet aligned with Antigravity Browser's `Confirm Undo` modal:
+/// Asks before a conversation goes back to a message, in the words of `AlertWords`. A sheet, because it also
 /// displays affected workspace files (`GetRevertPreview` on Desktop, local step derivation on Cloud),
 /// offers a persistent "Revert file changes" (`!conversationOnly`) toggle, and clarifies that the
 /// message returns to the composer for edit-and-resend.
@@ -4714,6 +4715,8 @@ private struct RevertConfirmationSheetView: View {
     @AppStorage("antigravity.revertConversationOnly.v1") private var savedConversationOnly: Bool = false
     @State private var preview: RevertPreviewResult? = nil
     @State private var isLoadingPreview: Bool = true
+
+    private var words: AlertWords { .revertConversation(lang) }
 
     private var supportsConversationOnly: Bool {
         preview?.supportsConversationOnly ?? true
@@ -4729,26 +4732,17 @@ private struct RevertConfirmationSheetView: View {
                 Image(systemName: "arrow.uturn.backward.circle.fill")
                     .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(AntigravityTheme.statusError)
-                Text(lang.t("Confirm Undo", "确认回退"))
+                Text(words.title)
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(AntigravityTheme.inkReading)
+                    .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
             }
 
-            Text(
-                effectiveConversationOnly
-                    ? lang.t(
-                        "Rewinds conversation only and keeps workspace files as-is.",
-                        "仅回退对话记录，保留当前工作区文件。"
-                    )
-                    : lang.t(
-                        "Removes this message and later steps, and restores it to the input box.",
-                        "移除此消息及后续步骤，并将原消息回填到输入框。"
-                    )
-            )
-            .font(.system(size: 13.5, weight: .regular))
-            .foregroundStyle(AntigravityTheme.inkSecondary)
-            .fixedSize(horizontal: false, vertical: true)
+            Text(words.message)
+                .font(.system(size: 13.5, weight: .regular))
+                .foregroundStyle(AntigravityTheme.inkSecondary)
+                .fixedSize(horizontal: false, vertical: true)
 
             VStack(alignment: .leading, spacing: 6) {
                 Toggle(
@@ -4820,7 +4814,7 @@ private struct RevertConfirmationSheetView: View {
                     AntigravityHaptics.lightImpact()
                     onConfirm(effectiveConversationOnly)
                 } label: {
-                    Text(lang.t("Revert", "回退"))
+                    Text(words.action)
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(.white)
                         .frame(maxWidth: .infinity, minHeight: 42)
@@ -5455,12 +5449,10 @@ private struct CascadeAutocompleteOverlay: View {
         store.composerDraftText = updated
     }
 
-    private var isAwaitingChatSlashMatches: Bool {
-        !store.isSlashPopupDismissedManually && store.isAwaitingSlashMatches(
-            draft: draftState.draftText,
-            hasMatches: false,
-            isRemoteAgent: isActiveSessionCloud
-        )
+    /// The letters after the `/`. The list stays as long as a command is being typed, also when nothing matches.
+    private var typedSlashQuery: String? {
+        guard !store.isSlashPopupDismissedManually else { return nil }
+        return draftState.isSlashPopupForced ? "" : SlashCommandItem.typedQuery(in: draftState.draftText)
     }
 
     private func activeChatMentionContext(isSlashPopupVisible: Bool) -> MentionMatchContext? {
@@ -5483,7 +5475,7 @@ private struct CascadeAutocompleteOverlay: View {
 
     var body: some View {
         let chatSlashMatches = activeChatSlashCommands
-        let isSlashPopupVisible = !chatSlashMatches.isEmpty || isAwaitingChatSlashMatches
+        let isSlashPopupVisible = typedSlashQuery != nil
         let chatMentionContext = activeChatMentionContext(isSlashPopupVisible: isSlashPopupVisible)
         let isPopupVisible = isSlashPopupVisible || chatMentionContext != nil
         let effectiveTopChrome = max(topChromeHeight, 56)
@@ -5493,14 +5485,14 @@ private struct CascadeAutocompleteOverlay: View {
         let activeChatBodyHeight: CGFloat = isPopupVisible
             ? (draftState.isAutocompletePopupVisible ? draftState.chatBodyHeight : draftState.latestChatBodyHeight)
             : 520
-        let bottomOffset = max(activeComposerHeight, 92) + PocketIonSpacing.s8
+        let bottomOffset = activeComposerHeight + PocketIonSpec.Distance.inline
         let popupMaxHeight = max(120, activeChatBodyHeight - effectiveTopChrome - bottomOffset - PocketIonSpacing.s2)
 
         ZStack(alignment: .bottom) {
             if isPopupVisible {
                 Color.clear
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .padding(.bottom, max(activeComposerHeight, 92))
+                    .padding(.bottom, activeComposerHeight)
                     .contentShape(Rectangle())
                     .onTapGesture {
                         if isSlashPopupVisible {
@@ -5514,16 +5506,6 @@ private struct CascadeAutocompleteOverlay: View {
             }
 
             if isSlashPopupVisible {
-                let workspaceShortName: String? = {
-                    let trimmed = workspaceUri
-                        .trimmingCharacters(in: .whitespacesAndNewlines)
-                        .replacingOccurrences(of: "file://", with: "")
-                        .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-                    let last = trimmed.split(separator: "/").last.map(String.init)
-                    return (last?.isEmpty ?? true) ? nil : last
-                }()
-                let hasActiveSlashQuery = !draftState.isSlashPopupForced
-                    && !(SlashCommandItem.activeSlashContext(in: draftState.draftText)?.query.isEmpty ?? true)
                 let showSlashRetry = !isActiveSessionCloud && store.canRetrySlashCommandsDiscovery
                 let wsUrisForRetry = workspaceUri.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? [] : [workspaceUri]
                 let cidForRetry: String? = {
@@ -5533,10 +5515,9 @@ private struct CascadeAutocompleteOverlay: View {
                 }()
                 SlashCommandAutocompletePopupView(
                     commands: chatSlashMatches,
-                    workspaceName: workspaceShortName,
+                    query: typedSlashQuery ?? "",
                     language: lang,
                     maxHeight: popupMaxHeight,
-                    hasActiveQuery: hasActiveSlashQuery,
                     isLoading: !isActiveSessionCloud && store.isRefreshingSlashCommands,
                     onRetry: showSlashRetry ? {
                         Task { @MainActor in
@@ -5568,7 +5549,7 @@ private struct CascadeAutocompleteOverlay: View {
                 )
                 .padding(.horizontal, PocketIonSpacing.pageMargin)
                 .padding(.bottom, bottomOffset)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .transition(PocketIonRise.transition(reduceMotion: reduceMotion))
             } else if let mentionContext = chatMentionContext {
                 ComposerMentionAutocompleteHostView(
                     store: store,
@@ -5610,12 +5591,12 @@ private struct CascadeAutocompleteOverlay: View {
                 )
                 .padding(.horizontal, PocketIonSpacing.pageMargin)
                 .padding(.bottom, bottomOffset)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .transition(PocketIonRise.transition(reduceMotion: reduceMotion))
             }
         }
         // Only animate popup show/hide transitions; animating on every filtered match ID change
         // forces frame-by-frame Liquid Glass material re-resolution on every keystroke.
-        .animation(AntigravityMotion.fade(0.16, reduceMotion: reduceMotion), value: isPopupVisible)
+        .animation(PocketIonRise.animation, value: isPopupVisible)
         .onChange(of: isPopupVisible, initial: true) { _, visible in
             if visible {
                 if abs(draftState.chatBodyHeight - draftState.latestChatBodyHeight) > 1 {

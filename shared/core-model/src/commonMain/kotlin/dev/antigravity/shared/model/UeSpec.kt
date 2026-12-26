@@ -102,6 +102,20 @@ public object UeSpec {
         public const val INSET: Int = 4
     }
 
+    public object Alert {
+        /** An alert. iPhone: the system’s */
+        public const val WIDTH: Int = 312
+        /** Its corner */
+        public const val CORNER: Int = 28
+        /** Its edge to what is in it */
+        public const val INSET: Int = 24
+    }
+
+    public object Suggestion {
+        /** A row of the suggestions above the composer */
+        public const val ROW: Int = 56
+    }
+
     public object Chip {
         /** Before the glyph of what you add to a message. The chip is as high as Button.chip */
         public const val BEFORE: Int = 10
@@ -235,6 +249,10 @@ public object UeSpec {
         public const val LARGE_TEXT: Int = 150
         /** Grey rows while a list comes */
         public const val SKELETON_ROWS: Int = 5
+        /** Lines of a toast */
+        public const val TOAST_LINES: Int = 2
+        /** Lines of a toast in the accessibility text sizes, on Android from 150 % */
+        public const val TOAST_LINES_LARGE_TEXT: Int = 3
         /** A long name on a chip is shortened in the middle and keeps at least this many characters */
         public const val CHIP_NAME: Int = 12
         /** Lines of chips above the text, and half of the next one, which shows that there are more. The rest scrolls */
@@ -310,6 +328,7 @@ public object UeSpec {
     public object Toast {
         public const val PLAIN: Long = 2000L
         public const val WITH_ACTION: Long = 3000L
+        public const val NOTICE: Long = 6000L
     }
 
     /** The brand mark: a ring with a gap at the top right, >_ in it, and in the gap a dot for what needs a look */
@@ -637,10 +656,14 @@ public object UeWords {
     public fun cancel(language: AppLanguage): String = language.t("Cancel", "取消")
     /** Closes, what you changed is kept. Not: OK, Finish */
     public fun done(language: AppLanguage): String = language.t("Done", "完成")
+    /** Said by VoiceOver and TalkBack for ×, never shown. Not: Dismiss */
+    public fun close(language: AppLanguage): String = language.t("Close", "关闭")
     /** Gone everywhere, for good. Not: Remove, Erase */
     public fun delete(language: AppLanguage): String = language.t("Delete", "删除")
     /** Gone from this app, still there on the computer. Not: Delete */
     public fun remove(language: AppLanguage): String = language.t("Remove", "移除")
+    /** A file goes back to what it was before. For a conversation: 回退. Not: Undo, Discard, Reset */
+    public fun revert(language: AppLanguage): String = language.t("Revert", "还原")
     /** Takes back what you just did. Not: Restore */
     public fun undo(language: AppLanguage): String = language.t("Undo", "撤销")
     /** The computer can be reached. Not: Connected */
@@ -675,8 +698,6 @@ public object UeWords {
     public fun needsUpdate(language: AppLanguage): String = language.t("Needs an update", "需要更新")
     /** Shows how to update Antigravity or this app. Not: Update PC, Upgrade */
     public fun update(language: AppLanguage): String = language.t("Update", "更新")
-    /** Said by VoiceOver and TalkBack for ×, never shown. Not: Dismiss */
-    public fun close(language: AppLanguage): String = language.t("Close", "关闭")
     /** Only read aloud, for a row that can’t be picked. Its second line says why. Not: Disabled */
     public fun notAvailable(language: AppLanguage): String = language.t("Not available", "不可用")
     /** Puts a message back into the box. Not: Modify, Re-edit */

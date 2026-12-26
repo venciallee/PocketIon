@@ -615,6 +615,7 @@ internal final class MarkdownDocumentCollectionViewController: UIViewController,
                 .environment(\.antigravityOpenMermaidFullScreen, openMermaid)
                 .environment(\.antigravityOpenTableFullScreen, openTable)
                 .environment(\.antigravityShowDesktopOnlyLinkNotice, desktopNotice)
+                .environment(\.pocketIonToastStore, store)
                 .environment(\.openURL, OpenURLAction { url in
                     openURLHandler?(url) ?? .systemAction
                 })

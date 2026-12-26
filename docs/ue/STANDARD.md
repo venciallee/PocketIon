@@ -233,6 +233,16 @@ iPhone `AntigravityBrandMark, on its tile AntigravityBrandVectorBadge` · Androi
 | The circle of send and stop in that room | 36 | 40 | `Composer.circle` |
 | From that button to the sides and the bottom | 7 | 4 | `Composer.inset` |
 
+| Alert | iPhone | Android | Name |
+|---|---|---|---|
+| An alert. iPhone: the system’s | the system’s | 312 | `Alert.width` |
+| Its corner | the system’s | 28 | `Alert.corner` |
+| Its edge to what is in it | the system’s | 24 | `Alert.inset` |
+
+| Suggestion | iPhone | Android | Name |
+|---|---|---|---|
+| A row of the suggestions above the composer | 50 | 56 | `Suggestion.row` |
+
 | Chip | iPhone | Android | Name |
 |---|---|---|---|
 | Before the glyph of what you add to a message. The chip is as high as Button.chip | 10 | 10 | `Chip.before` |
@@ -314,6 +324,8 @@ Allowed distances: 2, 4, 6, 8, 12, 16, 20, 24, 32.
 Pinned conversations in the sidebar, then “9 more”. One more than this shows all: 5 (`Limit.pinned`).
 Text size in per cent from which a name in the sidebar has two lines, its time or its number a line of its own, and the model a line of its own in the composer. On iPhone the accessibility sizes: 150 (`Limit.largeText`).
 Grey rows while a list comes: 5 (`Limit.skeletonRows`).
+Lines of a toast: 2 (`Limit.toastLines`).
+Lines of a toast in the accessibility text sizes, on Android from 150 %: 3 (`Limit.toastLinesLargeText`).
 A long name on a chip is shortened in the middle and keeps at least this many characters: 12 (`Limit.chipName`).
 Lines of chips above the text, and half of the next one, which shows that there are more. The rest scrolls: 3 (`Limit.chipLines`).
 
@@ -385,7 +397,7 @@ The mark is always the blue and gold ring with `>_`, only the dot says the state
 | It is still on its way | It counts as done here. If it fails later, it comes back and says so | Nothing |
 | The computer isn’t there | What is stored stays. What needs the computer says so in place. A message waits and is sent later | Nothing |
 
-A toast stays 2 s, with a button 3 s.
+A toast stays 2 s, with a button 3 s, one that explains in sentences what went wrong 6 s. With VoiceOver or TalkBack one with a button stays until it is closed.
 
 ### Ask first, or undo
 
@@ -603,8 +615,10 @@ That is iPhone. Android has the ripple.
 | Stop | 停止 | Ends what runs | Cancel, Abort |
 | Cancel | 取消 | Closes, nothing has changed | Dismiss, Never mind |
 | Done | 完成 | Closes, what you changed is kept | OK, Finish |
+| Close | 关闭 | Said by VoiceOver and TalkBack for ×, never shown | Dismiss |
 | Delete | 删除 | Gone everywhere, for good | Remove, Erase |
 | Remove | 移除 | Gone from this app, still there on the computer | Delete |
+| Revert | 还原 | A file goes back to what it was before. For a conversation: 回退 | Undo, Discard, Reset |
 | Undo | 撤销 | Takes back what you just did | Restore |
 | Online | 在线 | The computer can be reached | Connected |
 | Offline | 离线 | It can’t | Disconnected, Unavailable |
@@ -622,7 +636,6 @@ That is iPhone. Android has the ripple.
 | Your Google sign-in has expired. Sign in again, then retry. | Google 登录已过期。请重新登录，然后重试。 | The computer is reached through Google, and the sign-in on this phone ran out | Sign in again on the computer |
 | Needs an update | 需要更新 | The Antigravity on the computer is too old for it | Needs PC update |
 | Update | 更新 | Shows how to update Antigravity or this app | Update PC, Upgrade |
-| Close | 关闭 | Said by VoiceOver and TalkBack for ×, never shown | Dismiss |
 | Not available | 不可用 | Only read aloud, for a row that can’t be picked. Its second line says why | Disabled |
 | Edit | 编辑 | Puts a message back into the box | Modify, Re-edit |
 | Clear search | 清除搜索内容 | Only read aloud, for the button that empties a search field | Reset |

@@ -176,6 +176,7 @@ public struct AntigravityApp: App {
                 #endif
                 .environment(launch)
                 .environment(\.appLanguage, store.appearancePreferences.language)
+                .environment(\.pocketIonToastStore, store)
                 .environment(\.locale, Locale(identifier: store.appearancePreferences.language.localeIdentifier))
                 .knowsCommands(of: store)
                 .preferredColorScheme(resolvedColorScheme)

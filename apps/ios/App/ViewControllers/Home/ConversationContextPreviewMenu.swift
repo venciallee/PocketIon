@@ -114,21 +114,10 @@ public struct ConversationContextPreviewMenu: View {
             }
             .disabled(renameDraftTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
-        .pocketIonConfirmDialog(
-            isPresented: $isDeleteConfirmPresented,
-            title: lang.t("Delete conversation?", "删除此会话？"),
-            message: lang.t(
-                "\"\(targetTitle)\" will be permanently deleted.",
-                "“\(targetTitle)”将被永久删除，无法恢复。"
-            ),
-            confirmTitle: lang.t("Delete", "删除"),
-            confirmRole: .destructive,
-            cancelTitle: lang.t("Cancel", "取消"),
-            onConfirm: {
-                store.deleteCascade(targetCascadeId)
-                onDismiss?()
-            }
-        )
+        .pocketIonAlert(.deleteConversation(lang), isPresented: $isDeleteConfirmPresented, language: lang) {
+            store.deleteCascade(targetCascadeId)
+            onDismiss?()
+        }
     }
 
     // MARK: - Floating Glass Context Menu (250pt, r=22pt, leading icons, hairline group dividers)
@@ -159,7 +148,7 @@ public struct ConversationContextPreviewMenu: View {
             }
         }
         .frame(width: 250)
-        .antigravityLiquidGlassPopover(cornerRadius: PocketIonRadii.popover)
+        .antigravityLiquidGlassPopover()
         .contextMenu {
             ConversationMenuView(
                 groups: menuGroups,

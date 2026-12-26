@@ -336,17 +336,13 @@ internal struct EmbedFullScreenModalView: View {
                 store: store
             )
         } else {
-            PocketIonDocumentViewerFrame(
+            PocketIonFullScreenFrame(
                 title: title,
                 subtitle: subtitle,
-                titleTruncationMode: .middle,
-                closeAccessibilityLabel: PocketIonWords.close(lang),
-                closeAccessibilityIdentifier: "embed-fullscreen-done",
-                shareAction: resource == nil ? .none : .action { share() },
-                shareAccessibilityLabel: lang.t("Share", "分享"),
-                shareAccessibilityIdentifier: "embed-fullscreen-share",
-                topBarPlacement: .dockedAboveContent,
-                trailingExtra: { if resource != nil { moreMenu } },
+                closeIdentifier: "embed-fullscreen-done",
+                shareIdentifier: "embed-fullscreen-share",
+                onShare: resource == nil ? nil : { share() },
+                extra: { if resource != nil { moreMenu } },
                 content: { content }
             )
             .sheet(item: $shared) { file in

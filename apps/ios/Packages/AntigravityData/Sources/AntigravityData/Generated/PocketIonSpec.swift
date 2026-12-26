@@ -103,6 +103,11 @@ public enum PocketIonSpec {
         public static let inset: CGFloat = 7
     }
 
+    public enum Suggestion {
+        /// A row of the suggestions above the composer
+        public static let row: CGFloat = 50
+    }
+
     public enum Chip {
         /// Before the glyph of what you add to a message. The chip is as high as Button.chip
         public static let before: CGFloat = 10
@@ -242,6 +247,10 @@ public enum PocketIonSpec {
         public static let largeText: Int = 150
         /// Grey rows while a list comes
         public static let skeletonRows: Int = 5
+        /// Lines of a toast
+        public static let toastLines: Int = 2
+        /// Lines of a toast in the accessibility text sizes, on Android from 150 %
+        public static let toastLinesLargeText: Int = 3
         /// A long name on a chip is shortened in the middle and keeps at least this many characters
         public static let chipName: Int = 12
         /// Lines of chips above the text, and half of the next one, which shows that there are more. The rest scrolls
@@ -317,6 +326,7 @@ public enum PocketIonSpec {
     public enum Toast {
         public static let plain: UInt64 = 2000
         public static let withAction: UInt64 = 3000
+        public static let notice: UInt64 = 6000
     }
 
     /// What a finger on it does
@@ -664,10 +674,14 @@ public enum PocketIonWords {
     public static func cancel(_ language: AppLanguage) -> String { language.t("Cancel", "取消") }
     /// Closes, what you changed is kept. Not: OK, Finish
     public static func done(_ language: AppLanguage) -> String { language.t("Done", "完成") }
+    /// Said by VoiceOver and TalkBack for ×, never shown. Not: Dismiss
+    public static func close(_ language: AppLanguage) -> String { language.t("Close", "关闭") }
     /// Gone everywhere, for good. Not: Remove, Erase
     public static func delete(_ language: AppLanguage) -> String { language.t("Delete", "删除") }
     /// Gone from this app, still there on the computer. Not: Delete
     public static func remove(_ language: AppLanguage) -> String { language.t("Remove", "移除") }
+    /// A file goes back to what it was before. For a conversation: 回退. Not: Undo, Discard, Reset
+    public static func revert(_ language: AppLanguage) -> String { language.t("Revert", "还原") }
     /// Takes back what you just did. Not: Restore
     public static func undo(_ language: AppLanguage) -> String { language.t("Undo", "撤销") }
     /// The computer can be reached. Not: Connected
@@ -702,8 +716,6 @@ public enum PocketIonWords {
     public static func needsUpdate(_ language: AppLanguage) -> String { language.t("Needs an update", "需要更新") }
     /// Shows how to update Antigravity or this app. Not: Update PC, Upgrade
     public static func update(_ language: AppLanguage) -> String { language.t("Update", "更新") }
-    /// Said by VoiceOver and TalkBack for ×, never shown. Not: Dismiss
-    public static func close(_ language: AppLanguage) -> String { language.t("Close", "关闭") }
     /// Only read aloud, for a row that can’t be picked. Its second line says why. Not: Disabled
     public static func notAvailable(_ language: AppLanguage) -> String { language.t("Not available", "不可用") }
     /// Puts a message back into the box. Not: Modify, Re-edit

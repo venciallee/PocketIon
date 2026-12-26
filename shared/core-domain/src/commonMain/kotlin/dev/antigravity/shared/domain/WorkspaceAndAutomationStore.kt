@@ -576,8 +576,10 @@ public class WorkspaceAndAutomationStore(
                 _state.value.let { it.automations.isNotEmpty() && it.automationsLoadError == null }
             if (isAboutCurrentHosts && (e is AntigravityRpcError.Unauthorized || (!silent && !isSaidBesideList))) {
                 val message = client.failureSentence(e, HostCapability.SIDECAR_AUTOMATIONS, language())
-                _state.update { it.copy(automationsLoadError = message) }
-                recordCapabilityError(message)
+                // The page says it itself, so it isn't a notice as well.
+                _state.update {
+                    it.copy(automationsLoadError = message, lastCapabilityError = message, capabilityErrorAutomationId = null)
+                }
             } else if (isAboutCurrentHosts) {
                 onFailureBesideList?.invoke()
             }

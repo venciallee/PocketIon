@@ -268,29 +268,12 @@ public struct AutomationsViewController: View {
             .pocketIonModalSheetPresentation(preset: .largeOnly)
         }
         .automationSignInSheet(isPresented: $isShowingGoogleSignIn, store: store)
-        .alert(
-            lang.t("Delete automation", "删除自动化"),
-            isPresented: Binding(
-                get: { deletingAutomation != nil },
-                set: { if !$0 { deletingAutomation = nil } }
-            ),
-            presenting: deletingAutomation
-        ) { target in
-            Button(PocketIonWords.delete(lang), role: .destructive) {
-                store.deleteAutomation(target.id)
-                deletingAutomation = nil
-            }
-            Button(PocketIonWords.cancel(lang), role: .cancel) {
-                deletingAutomation = nil
-            }
-        } message: { target in
-            Text(
-                lang.t(
-                    "Are you sure you want to delete \"\(target.title)\"? Existing conversation history will remain intact.",
-                    "确定要删除“\(target.title)”吗？已有对话记录将保留。"
-                )
-            )
-        }
+        .pocketIonAlert(
+            $deletingAutomation,
+            language: lang,
+            words: { .deleteAutomation(name: $0.title, language: lang) },
+            onConfirm: { store.deleteAutomation($0.id) }
+        )
     }
 
     // MARK: - 1. Page Bar (UE v2-ds-pages: sidebar, title, plus)

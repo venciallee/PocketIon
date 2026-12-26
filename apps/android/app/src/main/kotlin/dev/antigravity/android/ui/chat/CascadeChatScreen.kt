@@ -154,12 +154,9 @@ import dev.antigravity.android.core.ui.components.LocalEmbedResourceMoreLoader
 import dev.antigravity.android.core.ui.components.LocalEmbedResourceResolver
 import dev.antigravity.android.core.ui.components.LocalIsParentListScrolling
 import dev.antigravity.android.core.ui.components.LocalOpenSwarmBoardHandler
+import dev.antigravity.android.core.ui.components.LocalPocketIonToast
 import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
-import dev.antigravity.android.core.ui.components.PocketIonButtonSize
-import dev.antigravity.android.core.ui.components.PocketIonDestructiveButton
 import dev.antigravity.android.core.ui.components.PocketIonModalDialog
-import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
-import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
 import dev.antigravity.android.core.ui.components.RemoteArtifactPreviewDialog
 import dev.antigravity.android.core.ui.components.animateScrollToBottom
 import dev.antigravity.android.core.ui.components.antigravityDismissKeyboardOnTap
@@ -182,6 +179,7 @@ import dev.antigravity.shared.domain.OutboxRetryStatus
 import dev.antigravity.shared.domain.conversationComputerName
 import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AgentsHostFilterScope
+import dev.antigravity.shared.model.AlertWords
 import dev.antigravity.android.ui.ApprovalCheckButton
 import dev.antigravity.android.ui.connectionLostText
 import dev.antigravity.android.ui.rememberIsHostLossTooShortToShow
@@ -200,7 +198,9 @@ import dev.antigravity.shared.model.ComposerBoxText
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
 import dev.antigravity.shared.model.ForkConversationTarget
+import dev.antigravity.android.core.ui.components.PocketIonConfirmActions
 import dev.antigravity.android.core.ui.components.PocketIonConfirmDialog
+import dev.antigravity.android.core.ui.components.PocketIonDialogText
 import dev.antigravity.android.core.ui.components.KeyboardFriendlyBox
 import dev.antigravity.android.core.ui.components.keepsEndInView
 import dev.antigravity.shared.model.ConversationMenuModel
@@ -2132,6 +2132,7 @@ fun CascadeChatScreen(
                     DesktopVersionCompatibilityEvaluator.shouldPresent(compatAssessment, dismissedCompatKeys)
                 ) {
                     val clipboardManager = LocalClipboardManager.current
+                    val toast = LocalPocketIonToast.current
                     DesktopCompatBanner(
                         assessment = compatAssessment,
                         hostName = connectionState.activeHost?.hostname?.takeIf { it.isNotBlank() } ?: tr("Desktop", "桌面端"),
@@ -2143,6 +2144,7 @@ fun CascadeChatScreen(
                         onCopyDiagnostics = {
                             val diag = "PocketIon Android ${BuildConfig.VERSION_NAME} | Host ${connectionState.activeHost?.hostname ?: "PC"} (${compatAssessment.serverVersion ?: "unknown"}) | Error: ${compatAssessment.activeProtocolError ?: "none"}"
                             clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(diag))
+                            toast.showCopied()
                         },
                         onDismiss = {
                             compatAssessment.dismissKey?.let { key ->
@@ -3526,16 +3528,14 @@ fun CascadeChatScreen(
                 }
             }
 
-            // Also stays open, with a loading line, while a typed `/query` waits for skills that are still loading.
-            val isChatSlashPopupOpen = chatSlashMatches.isNotEmpty() || (
-                !isSlashPopupDismissed &&
-                    settingsState.isRefreshingSlashCommands &&
-                    coordinator.isAwaitingSlashMatches(
-                        draft = localDraftText,
-                        hasMatches = false,
-                        isRemoteAgent = resolvedIsCloud,
-                    )
-                )
+            // Stays open while a `/query` is typed on, also when nothing matches it.
+            val chatSlashQuery = if (isSlashPopupForced) {
+                ""
+            } else {
+                SlashCommandItem.activeSlashContext(localDraftText)?.query.orEmpty()
+            }
+            val isChatSlashPopupOpen = !isSlashPopupDismissed &&
+                (chatSlashMatches.isNotEmpty() || chatSlashQuery.isNotEmpty())
 
             val chatMentionContext = remember(localDraftText, isMentionPopupDismissed, isChatSlashPopupOpen) {
                 if (isMentionPopupDismissed || isChatSlashPopupOpen) {
@@ -6416,8 +6416,6 @@ fun CascadeChatScreen(
                 )
 
                 if (isChatSlashPopupOpen) {
-                    val hasActiveChatSlashQuery = !isSlashPopupForced &&
-                        !SlashCommandItem.activeSlashContext(localDraftText)?.query.isNullOrEmpty()
                     val canRetryChatSlash = !resolvedIsCloud &&
                         !coordinator.isVerificationMode &&
                         connectionState.isConnected &&
@@ -6425,9 +6423,8 @@ fun CascadeChatScreen(
                         (settingsState.liveSlashCommands.isNullOrEmpty() || coordinator.isLastSlashCommandsFetchIncomplete())
                     SlashCommandAutocompletePopup(
                         commands = chatSlashMatches,
-                        projectName = displayHeaderProject,
                         maxHeight = chatPopupMaxHeight,
-                        hasActiveQuery = hasActiveChatSlashQuery,
+                        query = chatSlashQuery,
                         isLoading = !resolvedIsCloud && settingsState.isRefreshingSlashCommands,
                         onRetry = if (canRetryChatSlash) {
                             {
@@ -6567,19 +6564,19 @@ fun CascadeChatScreen(
         val supportsConversationOnly = revertPreview?.supportsConversationOnly ?: true
         val effectiveConversationOnly = if (supportsConversationOnly) revertConversationOnlyPref else false
 
+        val revertWords = AlertWords.revertConversation(lang)
         PocketIonModalDialog(
-            title = tr("Confirm Undo", "确认回退"),
+            title = revertWords.title,
             onDismiss = { pendingRevertStepIndex = null },
             dialogTestTag = "dialog-confirm-user-revert",
             actions = {
-                PocketIonTextActionButton(
-                    text = tr("Cancel", "取消"),
-                    onClick = { pendingRevertStepIndex = null },
-                    modifier = Modifier.testTag("btn-cancel-user-revert"),
-                )
-                PocketIonDestructiveButton(
-                    text = tr("Revert", "回退"),
-                    onClick = {
+                PocketIonConfirmActions(
+                    confirmText = revertWords.action,
+                    isDestructive = true,
+                    onDismiss = { pendingRevertStepIndex = null },
+                    cancelTestTag = "btn-cancel-user-revert",
+                    confirmTestTag = "btn-confirm-user-revert",
+                    onConfirm = {
                         pendingRevertStepIndex = null
                         scope.launch(start = CoroutineStart.UNDISPATCHED) {
                             try {
@@ -6598,26 +6595,10 @@ fun CascadeChatScreen(
                             }
                         }
                     },
-                    size = PocketIonButtonSize.SMALL_40,
-                    modifier = Modifier.testTag("btn-confirm-user-revert"),
                 )
             },
         ) {
-            Text(
-                text = if (effectiveConversationOnly) {
-                    tr(
-                        "Rewinds conversation only and keeps workspace files as-is.",
-                        "仅回退对话记录，保留当前工作区文件。",
-                    )
-                } else {
-                    tr(
-                        "Removes this message and later steps, and restores it to the input box.",
-                        "移除此消息及后续步骤，并将原消息回填到输入框。",
-                    )
-                },
-                style = style.typography.bodyMedium,
-                color = colors.inkBody,
-            )
+            PocketIonDialogText(revertWords.message)
 
             Row(
                 modifier = Modifier
@@ -6777,14 +6758,7 @@ fun CascadeChatScreen(
 
     if (isDeleteDialogVisible && activeCascadeId.isNotBlank()) {
         PocketIonConfirmDialog(
-            title = tr("Delete conversation?", "删除此会话？"),
-            message = tr(
-                "This conversation will be permanently deleted.",
-                "此会话将被永久删除，无法恢复。",
-            ),
-            confirmText = tr("Delete", "删除"),
-            cancelText = tr("Cancel", "取消"),
-            isDestructive = true,
+            words = AlertWords.deleteConversation(lang),
             onDismiss = { isDeleteDialogVisible = false },
             onConfirm = {
                 isDeleteDialogVisible = false
@@ -6802,20 +6776,16 @@ fun CascadeChatScreen(
             onDismiss = { isRenameDialogVisible = false },
             dialogTestTag = "dialog-rename-conversation",
             actions = {
-                PocketIonTextActionButton(
-                    text = tr("Cancel", "取消"),
-                    onClick = { isRenameDialogVisible = false },
-                    modifier = Modifier.testTag("chat-rename-dialog-cancel"),
-                )
-                PocketIonPrimaryButton(
-                    text = tr("Save", "保存"),
-                    enabled = trimmedDraft.isNotEmpty(),
-                    size = PocketIonButtonSize.SMALL_40,
-                    onClick = {
+                PocketIonConfirmActions(
+                    confirmText = tr("Save", "保存"),
+                    isConfirmEnabled = trimmedDraft.isNotEmpty(),
+                    onConfirm = {
                         coordinator.renameConversation(activeCascadeId, trimmedDraft)
                         isRenameDialogVisible = false
                     },
-                    modifier = Modifier.testTag("chat-rename-dialog-save"),
+                    onDismiss = { isRenameDialogVisible = false },
+                    cancelTestTag = "chat-rename-dialog-cancel",
+                    confirmTestTag = "chat-rename-dialog-save",
                 )
             },
         ) {

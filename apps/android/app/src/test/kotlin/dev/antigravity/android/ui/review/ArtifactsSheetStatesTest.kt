@@ -271,21 +271,23 @@ class ArtifactsSheetStatesTest {
     }
 
     @Test
-    fun `a document and a file open in the same sheet, and Back returns to the list`() {
+    fun `a document opens full screen and a file in the same sheet, and Back returns to the list`() {
         host.storeSampleArtifacts()
         host.failsWith = HttpStatusCode.GatewayTimeout
         open()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Move transfers to the outbox").performClick()
         composeRule.waitForIdle()
-        assertEquals("the list is still there", false, exists("sheet-list"))
+        composeRule.onNodeWithTag("sheet-rich-artifact-viewer").assertIsDisplayed()
         Espresso.pressBack()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sheet-rich-artifact-viewer").assertDoesNotExist()
 
         composeRule.onNodeWithTag("sheet-list").performScrollToNode(hasText("TransferLedger.kt", substring = true))
         composeRule.onNode(hasText("TransferLedger.kt", substring = true)).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("sheet-single-file-diff").assertIsDisplayed()
+        assertEquals("the list is still there", false, exists("sheet-list"))
         Espresso.pressBack()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("sheet-list").assertIsDisplayed()

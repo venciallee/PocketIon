@@ -134,6 +134,18 @@ ALL_XCUITESTS: list[str] = [
     "testRowThatCannotBePickedDoesNotTakeTheTap",
     "testSmallControlsInArtifactsAreBigEnoughToTouch",
     "testArtifactsSayWhyTheyDidNotLoad",
+    # AntigravityPopupUITests.swift, another one
+    "testDeletingAConversationAsksTheSameOnHomeAndInTheChat",
+    "testDeletingAnAutomationNamesIt",
+    "testPinningOffersUndoInTheToast",
+    "testSuggestionsAndToastKeepClearOfAHighComposer",
+    "testABannerHasOneButtonAndAWayToCloseIt",
+    "testTheDiagnosticsAreInTheMenuOfTheVersionBanner",
+    "testSuggestionsStayOpenWhenNothingMatches",
+    "testEveryFullScreenViewHasCloseAtTheLeftAndShareAtTheRight",
+    "testAFullScreenTextClosesByASwipeOnlyFromItsTop",
+    "testATableOpenedFromTheChatClosesByASwipeOnlyFromItsTop",
+    "testCopyingAPictureSaysSoOverThePicture",
     # AntigravityTopOfListUITests.swift, an extension of the same class
     "testEarlierMessagesTakeTheSameRoomInEveryState",
     "testEarlierMessagesSayWhatTheyDoAndWhatCanBeDoneIsAButton",
@@ -1201,6 +1213,7 @@ UITEST_SUITE_FILES = (
     "tests/ios-ui/AntigravityDesignSizeUITests.swift",
     "tests/ios-ui/AntigravityBrandUITests.swift",
     "tests/ios-ui/PocketIonSheetUITests.swift",
+    "tests/ios-ui/AntigravityPopupUITests.swift",
     "tests/ios-ui/AntigravityTopOfListUITests.swift",
 )
 _SWIFT_MEMBER = re.compile(

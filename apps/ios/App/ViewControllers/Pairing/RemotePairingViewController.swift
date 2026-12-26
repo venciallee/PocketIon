@@ -1006,16 +1006,17 @@ public struct RemotePairingViewController: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("qr-viewfinder")
-        .alert(
-            pendingDeleteHost.map { lang.t("Remove \"\($0.name)\"?", "移除「\($0.name)」？") } ?? "",
-            isPresented: Binding(
-                get: { pendingDeleteHost != nil },
-                set: { if !$0 { pendingDeleteHost = nil } }
-            ),
-            presenting: pendingDeleteHost
-        ) { target in
-            Button(lang.t("Remove", "移除"), role: .destructive) {
-                pendingDeleteHost = nil
+        .pocketIonAlert(
+            $pendingDeleteHost,
+            language: lang,
+            words: {
+                .removeComputer(
+                    name: $0.name,
+                    isPaired: store.directHost(instanceId: $0.uuid) != nil,
+                    language: lang
+                )
+            },
+            onConfirm: { target in
                 if store.isVerificationMode {
                     deletedVerificationHostIds.insert(target.uuid)
                 }
@@ -1023,22 +1024,7 @@ public struct RemotePairingViewController: View {
                     await store.deleteOfflineHost(instanceUuid: target.uuid)
                 }
             }
-            Button(lang.t("Cancel", "取消"), role: .cancel) {
-                pendingDeleteHost = nil
-            }
-        } message: { target in
-            Text(
-                store.directHost(instanceId: target.uuid) != nil
-                    ? lang.t(
-                        "Removes this computer and its cached conversations from this device. To add it back, scan its QR code again.",
-                        "将从这台设备上移除该电脑及其缓存的会话。如需重新添加，请再次扫描它的二维码。"
-                    )
-                    : lang.t(
-                        "Removes this offline computer from your account's Remote Control list. It will reappear automatically if you turn Remote Control back on.",
-                        "将从账号的远程控制列表中移除这台离线电脑。如果之后在该电脑重新开启远程控制，它会自动重新出现。"
-                    )
-            )
-        }
+        )
 
         // 3. Actions Grouped Card: Scan New QR + Connection Diagnostics
         PocketIonGroupedCard {

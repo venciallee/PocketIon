@@ -1081,6 +1081,7 @@ internal struct MermaidFullScreenModalView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.appLanguage) private var lang
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.pocketIonToastStore) private var toastStore
     @State private var showCode: Bool
     @State private var didCopy: Bool = false
     @State private var currentZoom: Double = 1.0
@@ -1090,7 +1091,6 @@ internal struct MermaidFullScreenModalView: View {
     @State private var renderError: String? = nil
     @State private var isPreparingShare = false
     @State private var shared: SharedPicture?
-    @State private var didFailToShare = false
 
     private struct SharedPicture: Identifiable {
         let id = UUID()
@@ -1123,17 +1123,15 @@ internal struct MermaidFullScreenModalView: View {
     }
 
     var body: some View {
-        PocketIonDocumentViewerFrame(
+        PocketIonFullScreenFrame(
             title: lang.t("Diagram", "图表"),
             subtitle: metadata.compactBadge(isChinese: lang == .zhHans),
-            titleTruncationMode: .middle,
-            closeAccessibilityLabel: PocketIonWords.close(lang),
-            closeAccessibilityIdentifier: "mermaid-fullscreen-done",
-            shareAction: drawnDiagram.map { diagram in .action { share(diagram) } } ?? .none,
-            shareAccessibilityLabel: lang.t("Share", "分享"),
-            shareAccessibilityIdentifier: "mermaid-fullscreen-share",
-            topBarPlacement: .dockedAboveContent,
-            trailingExtra: { buttons },
+            // One finger moves the diagram.
+            swipeToClose: drawnDiagram == nil ? .everywhere : .bar,
+            closeIdentifier: "mermaid-fullscreen-done",
+            shareIdentifier: "mermaid-fullscreen-share",
+            onShare: drawnDiagram.map { diagram in { share(diagram) } },
+            extra: { buttons },
             content: {
                 if showCode || renderError != nil {
                     sourceText
@@ -1146,9 +1144,6 @@ internal struct MermaidFullScreenModalView: View {
             MarkdownShareSheet(items: [shown.file])
                 .ignoresSafeArea()
                 .onDisappear { try? FileManager.default.removeItem(at: shown.directory) }
-        }
-        .alert(PocketIonWords.couldnt(lang.t("share the diagram", "分享这张图表"), lang), isPresented: $didFailToShare) {
-            Button(PocketIonWords.done(lang), role: .cancel) {}
         }
         .antigravityDuoSheetBehavior(disableVerticalBar: true, placement: .centered)
     }
@@ -1169,7 +1164,13 @@ internal struct MermaidFullScreenModalView: View {
             defer { isPreparingShare = false }
             guard let png = await MermaidPicture.png(of: diagram, source: source, isDarkMode: isDarkMode),
                   let prepared = await Self.write(png, named: name) else {
-                didFailToShare = true
+                toastStore?.postActionFeedback(
+                    .failed(
+                        en: "Couldn’t share the diagram",
+                        zh: "无法分享这张图表",
+                        retryActionId: "retry_share_diagram"
+                    )
+                ) { share(diagram) }
                 return
             }
             shared = prepared
@@ -1237,8 +1238,9 @@ internal struct MermaidFullScreenModalView: View {
                 .foregroundStyle(AntigravityTheme.inkLabel)
                 .fixedSize()
                 .textSelection(.enabled)
-                .padding(.horizontal, 16)
-                .padding(.bottom, 24)
+                .padding(.horizontal, PocketIonSpacing.s16)
+                .padding(.top, PocketIonSpacing.s12)
+                .padding(.bottom, PocketIonSpacing.s24)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }

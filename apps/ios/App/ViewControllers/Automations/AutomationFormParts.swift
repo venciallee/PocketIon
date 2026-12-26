@@ -253,30 +253,16 @@ struct AutomationSaveErrorBanner: View {
     var onSignIn: (() -> Void)? = nil
 
     var body: some View {
-        let slot = PocketIonAccentSlot.coral
-        let shape = RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
-        HStack(spacing: PocketIonSpacing.s10) {
-            Image(systemName: onSignIn == nil ? "exclamationmark.triangle.fill" : "person.crop.circle.badge.exclamationmark")
-                .foregroundStyle(slot.glyphColor)
-            Text(message)
-                .pocketIonFont(.footnote, maxPointSize: 15)
-                .foregroundStyle(AntigravityTheme.inkReading)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: PocketIonSpacing.s4)
-            if let onSignIn {
-                PocketIonCapsuleButton(
-                    lang.t("Sign in", "重新登录"),
-                    role: .prominent,
-                    size: .compact,
-                    action: onSignIn
-                )
-            }
-        }
-        .padding(PocketIonSpacing.s12)
-        .background(shape.fill(slot.softCarrierFill))
-        .overlay(shape.strokeBorder(slot.swatchColor.opacity(0.30), lineWidth: 1))
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("banner-automation-save-error")
+        PocketIonStatusBanner(
+            title: message,
+            tone: .error,
+            language: lang,
+            accessibilityIdentifier: "banner-automation-save-error",
+            actionTitle: onSignIn == nil ? nil : lang.t("Sign in", "重新登录"),
+            actionIdentifier: "btn-automation-save-error-sign-in",
+            onAction: onSignIn
+        )
+        .transition(.opacity.animation(PocketIonRise.animation))
     }
 }
 

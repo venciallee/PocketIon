@@ -288,9 +288,7 @@ struct DiffLoadFailureView: View {
 
 // MARK: - 4. Stale Refresh Failed & Fallback Banners (Board 109 — STALE & FALLBACK)
 
-/// Card banner shown above still-visible diff content:
-/// - `.unsupported` renders Board 109's **neutral FALLBACK** card (`info.circle.fill`, no amber tint).
-/// - `.auth` / `.other` renders Board 109's **STALE · REFRESH FAILED** amber-washed card with compact Retry pill.
+/// Above changes that are still on the screen: the refresh failed, or the computer can't compare at all.
 struct DiffRefreshFailedBanner: View {
     let failure: DiffLoadFailure
     let computerName: String?
@@ -324,55 +322,18 @@ struct DiffRefreshFailedBanner: View {
     }
 
     var body: some View {
-        Group {
-            if failure.kind == .unsupported {
-                PocketIonGroupedCard(cornerRadius: PocketIonRadii.card) {
-                    HStack(spacing: PocketIonSpacing.s10) {
-                        Image(systemName: "info.circle.fill")
-                            .font(.system(size: PocketIonMetrics.IconSize.badge, weight: .semibold))
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .accessibilityHidden(true)
-
-                        Text(text)
-                            .pocketIonFont(.footnote, maxPointSize: 16)
-                            .foregroundStyle(AntigravityTheme.inkLabel)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .padding(.horizontal, PocketIonSpacing.s14)
-                    .padding(.vertical, PocketIonSpacing.s12)
-                }
-            } else {
-                PocketIonGroupedCard(cornerRadius: PocketIonRadii.card) {
-                    HStack(spacing: PocketIonSpacing.s10) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.system(size: PocketIonMetrics.IconSize.badge, weight: .semibold))
-                            .foregroundStyle(PocketIonAccentSlot.amber.textColor)
-                            .accessibilityHidden(true)
-
-                        Text(text)
-                            .pocketIonFont(.footnote, maxPointSize: 16)
-                            .foregroundStyle(PocketIonAccentSlot.amber.textColor)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-
-                        PocketIonCapsuleButton(
-                            PocketIonWords.retry(lang),
-                            role: .secondary,
-                            size: .compact,
-                            accessibilityIdentifier: "btn-diff-banner-retry",
-                            action: onRetry
-                        )
-                    }
-                    .padding(.leading, PocketIonSpacing.s14)
-                    .padding(.trailing, PocketIonSpacing.s10)
-                    .padding(.vertical, PocketIonSpacing.s10)
-                    .background(PocketIonAccentSlot.amber.swatchColor.opacity(0.10))
-                }
-            }
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("diff-refresh-failed-banner")
+        // A computer that can't do it won't be able to a second later.
+        let canRetry = failure.kind != .unsupported
+        PocketIonStatusBanner(
+            title: text,
+            tone: canRetry ? .warning : .info,
+            language: lang,
+            accessibilityIdentifier: "diff-refresh-failed-banner",
+            actionTitle: canRetry ? PocketIonWords.retry(lang) : nil,
+            actionIdentifier: "btn-diff-banner-retry",
+            onAction: canRetry ? onRetry : nil
+        )
+        .transition(.opacity.animation(PocketIonRise.animation))
     }
 }
 

@@ -48,7 +48,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
+import dev.antigravity.android.core.ui.components.PocketIonConfirmActions
 import dev.antigravity.android.core.ui.components.PocketIonConfirmDialog
+import dev.antigravity.android.core.ui.components.PocketIonDialogText
 import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
 import dev.antigravity.android.core.ui.components.PocketIonListRow
 import dev.antigravity.android.core.ui.components.PocketIonModalDialog
@@ -697,26 +699,20 @@ fun RemoteFolderPickerDialog(
                 title = tr("New folder", "新建文件夹"),
                 onDismiss = { showCreateFolderDialog = false },
                 actions = {
-                    PocketIonTextActionButton(
-                        text = UeWords.cancel(lang),
-                        onClick = { showCreateFolderDialog = false },
-                    )
-                    PocketIonPrimaryButton(
-                        text = tr("Create", "创建"),
-                        onClick = submitNewFolder,
-                        size = PocketIonButtonSize.SMALL_40,
-                        enabled = newFolderNameInput.trim().isNotEmpty(),
-                        modifier = Modifier.testTag("btn-confirm-create-folder"),
+                    PocketIonConfirmActions(
+                        confirmText = tr("Create", "创建"),
+                        onConfirm = submitNewFolder,
+                        onDismiss = { showCreateFolderDialog = false },
+                        isConfirmEnabled = newFolderNameInput.trim().isNotEmpty(),
+                        confirmTestTag = "btn-confirm-create-folder",
                     )
                 },
                 body = {
-                    Text(
-                        text = tr(
+                    PocketIonDialogText(
+                        tr(
                             "Create a new folder inside ${currentPath.ifEmpty { "/" }}.",
                             "将在 ${currentPath.ifEmpty { "/" }} 下创建新文件夹。",
                         ),
-                        style = style.typography.bodySmall,
-                        color = colors.inkSecondary,
                     )
                     OutlinedTextField(
                         value = newFolderNameInput,

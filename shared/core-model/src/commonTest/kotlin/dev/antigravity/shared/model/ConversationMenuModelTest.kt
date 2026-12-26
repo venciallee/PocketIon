@@ -173,7 +173,14 @@ class ConversationMenuModelTest {
         val pinned = ActionFeedback.confirmedPin("1", isPinned = true)
         assertEquals("Pinned to the top", pinned.textEn)
         assertEquals("已置顶", pinned.textZh)
-        assertEquals(2000L, pinned.autoDismissMs)
+        assertEquals("Undo", pinned.action?.labelEn)
+        assertEquals("撤销", pinned.action?.labelZh)
+        assertEquals(3000L, pinned.autoDismissMs)
+        assertNull(ActionFeedback.confirmedPin("1b", isPinned = false).action)
+
+        val read = ActionFeedback.markedRead("1c")
+        assertEquals("Marked as read" to "已标为已读", read.textEn to read.textZh)
+        assertEquals("Undo", read.action?.labelEn)
 
         val archived = ActionFeedback.confirmedArchive("2", isArchived = true)
         assertEquals("Archived", archived.textEn)

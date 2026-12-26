@@ -213,23 +213,14 @@ public struct AutomationDetailView: View {
                     )
                     .pocketIonModalSheetPresentation(preset: .largeOnly)
                 }
-                .alert(
-                    lang.t("Delete automation", "删除自动化"),
-                    isPresented: $isShowingDeleteConfirm
+                .pocketIonAlert(
+                    .deleteAutomation(name: item.title, language: lang),
+                    isPresented: $isShowingDeleteConfirm,
+                    language: lang
                 ) {
-                    Button(PocketIonWords.delete(lang), role: .destructive) {
-                        isLeavingAfterDelete = true
-                        store.deleteAutomation(item.id)
-                        navigateBack()
-                    }
-                    Button(PocketIonWords.cancel(lang), role: .cancel) {}
-                } message: {
-                    Text(
-                        lang.t(
-                            "Are you sure you want to delete \"\(item.title)\"? Existing conversation history will remain intact.",
-                            "确定要删除“\(item.title)”吗？已有对话记录将保留。"
-                        )
-                    )
+                    isLeavingAfterDelete = true
+                    store.deleteAutomation(item.id)
+                    navigateBack()
                 }
             } else if isLeavingAfterDelete {
                 Color.clear
@@ -856,23 +847,17 @@ public struct AutomationEditSheetView: View {
         )
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("automation-edit-sheet")
-        .alert(lang.t("Delete automation?", "删除自动化？"), isPresented: $isShowingDeleteConfirm) {
-            Button(PocketIonWords.delete(lang), role: .destructive) {
-                store.deleteAutomation(targetAutomationId)
-                if let onDeleted {
-                    onDeleted()
-                } else {
-                    closeSheet()
-                }
+        .pocketIonAlert(
+            .deleteAutomation(name: nameText, language: lang),
+            isPresented: $isShowingDeleteConfirm,
+            language: lang
+        ) {
+            store.deleteAutomation(targetAutomationId)
+            if let onDeleted {
+                onDeleted()
+            } else {
+                closeSheet()
             }
-            Button(PocketIonWords.cancel(lang), role: .cancel) {}
-        } message: {
-            Text(
-                lang.t(
-                    "This removes \"\(nameText)\". Existing run conversations remain intact.",
-                    "这将移除“\(nameText)”。已有运行记录对应的对话仍将保留。"
-                )
-            )
         }
         .automationSignInSheet(isPresented: $isShowingSignIn, store: store) { saveError = nil }
     }

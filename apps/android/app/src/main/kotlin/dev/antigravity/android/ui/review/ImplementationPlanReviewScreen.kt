@@ -3,7 +3,6 @@ package dev.antigravity.android.ui.review
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -44,6 +43,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.core.ui.components.LocalEmbedResourceResolver
+import dev.antigravity.android.core.ui.components.LocalPocketIonToast
 import dev.antigravity.android.core.ui.components.PocketIonBannerTone
 import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
@@ -51,8 +51,10 @@ import dev.antigravity.android.core.ui.components.PocketIonMarkdownDocumentLazyL
 import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonStateCard
 import dev.antigravity.android.core.ui.components.PocketIonStatusBanner
+import dev.antigravity.android.core.ui.components.PocketIonToast
 import dev.antigravity.android.core.ui.components.PocketIonTopAppBar
 import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
+import dev.antigravity.android.core.ui.components.shareText
 import dev.antigravity.android.core.ui.components.spokenAs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
@@ -213,9 +215,10 @@ fun ImplementationPlanReviewScreen(
     }
     val planUpdatedAtMs = (if (isVerify) reviewState.selectedArtifact else livePlanArtifact)?.updatedAtEpochMs
 
+    val toast = LocalPocketIonToast.current
     val sharePlan: () -> Unit = {
         if (effectiveMarkdown.isNotBlank()) {
-            shareArtifactPlainText(
+            toast.shareArtifactPlainText(
                 context = context,
                 subject = livePlanArtifact?.title ?: lang.t("Implementation plan", "实施计划"),
                 body = effectiveMarkdown,
@@ -524,21 +527,10 @@ fun ImplementationPlanReviewScreen(
     }
 }
 
-internal fun shareArtifactPlainText(
-    context: Context,
-    subject: String,
-    body: String,
-) {
-    val intent = Intent(Intent.ACTION_SEND).apply {
-        type = "text/plain"
-        putExtra(Intent.EXTRA_SUBJECT, subject)
-        putExtra(Intent.EXTRA_TEXT, body)
+internal fun PocketIonToast.shareArtifactPlainText(context: Context, subject: String, body: String) =
+    attempt(whatEn = "share this artifact", whatZh = "分享此产物") {
+        shareText(context, body, chooserTitle = subject, subject = subject)
     }
-    val chooser = Intent.createChooser(intent, subject).apply {
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    }
-    runCatching { context.startActivity(chooser) }
-}
 
 /** `v2 · 5m ago`, or only `v2` when nobody knows when it changed. */
 @Composable

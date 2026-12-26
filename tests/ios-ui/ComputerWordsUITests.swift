@@ -111,11 +111,12 @@ extension AntigravityInteractiveUITests {
     @MainActor
     func testVersionNoticeNamesTheComputerAlsoWithTheLargestText() throws {
         var app = openWordState("versions")
-        assertSays(["Studio Mac has Antigravity 2.36.0", "Couldn’t confirm the Antigravity version", "Needs an update"], in: app)
-        assertSays(["Commit and push · Project file search (@) needs a newer Antigravity"], in: app)
+        assertBannerSays(["Studio Mac has Antigravity 2.36.0", "Couldn’t confirm the Antigravity version"], in: app)
+        assertBannerSays(["Commit and push · Project file search (@) needs a newer Antigravity"], in: app)
+        assertSays(["Needs an update"], in: app)
 
         app = openWordState("versions", computer: "none", language: "zh-Hans", largeText: true)
-        assertSays(["你的电脑当前为 Antigravity 2.36.0"], in: app)
+        assertBannerSays(["你的电脑当前为 Antigravity 2.36.0"], in: app)
         assertNowhere(["桌面端", "电脑端"], in: app)
     }
 
@@ -142,6 +143,14 @@ extension AntigravityInteractiveUITests {
     private func assertSays(_ texts: [String], in app: XCUIApplication, line: UInt = #line) {
         for text in texts {
             XCTAssertTrue(app.staticTexts[text].firstMatch.waitForExistence(timeout: 10), "Missing: \(text)", line: line)
+        }
+    }
+
+    /// VoiceOver reads both lines of a banner in one go, so one line is only a part of the label.
+    private func assertBannerSays(_ texts: [String], in app: XCUIApplication, line: UInt = #line) {
+        for text in texts {
+            let words = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+            XCTAssertTrue(words.waitForExistence(timeout: 10), "Missing: \(text)", line: line)
         }
     }
 

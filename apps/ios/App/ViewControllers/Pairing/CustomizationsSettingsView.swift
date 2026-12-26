@@ -235,40 +235,33 @@ public struct CustomizationsSettingsView: View {
             searchDebounceTask?.cancel()
             searchDebounceTask = nil
         }
-        .pocketIonConfirmDialog(
-            isPresented: Binding(
-                get: { pendingEnablePlugin != nil },
-                set: { presented in
-                    if !presented {
-                        pendingEnablePlugin = nil
-                    }
-                }
-            ),
-            title: lang.t(
+        .alert(
+            lang.t(
                 "Enable \(pendingEnablePlugin?.name ?? "Plugin")?",
                 "启用 \(pendingEnablePlugin?.name ?? "插件")？"
             ),
-            message: PocketIonComputerWords.fill(
+            isPresented: Binding(
+                get: { pendingEnablePlugin != nil },
+                set: { if !$0 { pendingEnablePlugin = nil } }
+            ),
+            presenting: pendingEnablePlugin
+        ) { plugin in
+            Button(lang.t("Enable plugin", "启用插件")) {
+                store.togglePlugin(plugin.id, isEnabled: true)
+            }
+            .accessibilityIdentifier("btn-dialog-confirm")
+            Button(PocketIonWords.cancel(lang), role: .cancel) {}
+                .accessibilityIdentifier("btn-dialog-cancel")
+        } message: { _ in
+            Text(PocketIonComputerWords.fill(
                 lang.t(
                     "Enabling this plugin gives the agent new tools on {name}.",
                     "启用后，Agent 会在 {name} 上获得新工具。"
                 ),
                 activeHostLabel,
                 lang
-            ),
-            confirmTitle: lang.t("Enable plugin", "启用插件"),
-            confirmRole: .prominent,
-            cancelTitle: PocketIonWords.cancel(lang),
-            onConfirm: {
-                if let plugin = pendingEnablePlugin {
-                    store.togglePlugin(plugin.id, isEnabled: true)
-                }
-                pendingEnablePlugin = nil
-            },
-            onCancel: {
-                pendingEnablePlugin = nil
-            }
-        )
+            ))
+        }
     }
 
     // MARK: - Page Bar (UE v2-ds-pages)

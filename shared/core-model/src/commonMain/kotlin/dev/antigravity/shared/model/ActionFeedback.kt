@@ -8,6 +8,9 @@ public enum class ActionFeedbackKind {
     MARK_READ,
     SYNC,
     COPY_ID,
+
+    /** Says in sentences what went wrong, or what the computer can't do yet. */
+    NOTICE,
     GENERAL,
 }
 
@@ -64,8 +67,8 @@ public sealed interface HostRemovalFailure {
 
 /**
  * App-level transient result toast payload.
- * One toast is displayed at a time; auto-dismiss is 2000ms without an action or 3000ms with an action,
- * so there is time to read the toast and reach its button.
+ * One toast is displayed at a time. How long it stays is in [UeSpec.Toast]: longer with an action, so there is time to
+ * read the toast and reach its button, and longest for a notice.
  * Progress toasts (`tone == ActionFeedbackTone.PROGRESS`) remain until replaced or dismissed.
  */
 public data class ActionFeedback(
@@ -79,10 +82,18 @@ public data class ActionFeedback(
 ) {
     public fun localizedText(isChinese: Boolean): String = if (isChinese) textZh else textEn
 
+    /**
+     * How long it stays, `null` until it is closed. With TalkBack or VoiceOver nobody reaches a button in three seconds,
+     * so a toast that has one waits.
+     */
+    public fun dismissAfterMs(isScreenReaderOn: Boolean): Long? =
+        if (isScreenReaderOn && action != null) null else autoDismissMs
+
     public companion object {
         public const val PENDING_SPINNER_DELAY_MS: Long = 600L
-        public const val AUTO_DISMISS_NO_ACTION_MS: Long = 2000L
-        public const val AUTO_DISMISS_WITH_ACTION_MS: Long = 3000L
+        public const val AUTO_DISMISS_NO_ACTION_MS: Long = UeSpec.Toast.PLAIN
+        public const val AUTO_DISMISS_WITH_ACTION_MS: Long = UeSpec.Toast.WITH_ACTION
+        public const val AUTO_DISMISS_NOTICE_MS: Long = UeSpec.Toast.NOTICE
 
         public fun defaultAutoDismissMs(tone: ActionFeedbackTone, hasAction: Boolean): Long? {
             if (tone == ActionFeedbackTone.PROGRESS) return null
@@ -116,11 +127,16 @@ public data class ActionFeedback(
             tone = ActionFeedbackTone.PROGRESS,
         )
 
-        public fun confirmedPin(id: String, isPinned: Boolean): ActionFeedback = ActionFeedback(
+        public fun confirmedPin(
+            id: String,
+            isPinned: Boolean,
+            undoActionId: String = "undo_pin",
+        ): ActionFeedback = ActionFeedback(
             id = id,
             kind = if (isPinned) ActionFeedbackKind.PIN else ActionFeedbackKind.UNPIN,
             textEn = if (isPinned) "Pinned to the top" else "Unpinned",
             textZh = if (isPinned) "已置顶" else "已取消置顶",
+            action = if (isPinned) undo(undoActionId) else null,
             tone = ActionFeedbackTone.SUCCESS,
         )
 
@@ -329,6 +345,50 @@ public data class ActionFeedback(
                 labelZh = UeWords.undo(AppLanguage.ZH_HANS),
             ),
             tone = ActionFeedbackTone.SUCCESS,
+        )
+
+        public fun markedRead(id: String, undoActionId: String = "undo_mark_read"): ActionFeedback = ActionFeedback(
+            id = id,
+            kind = ActionFeedbackKind.MARK_READ,
+            textEn = "Marked as read",
+            textZh = "已标为已读",
+            action = undo(undoActionId),
+            tone = ActionFeedbackTone.SUCCESS,
+        )
+
+        public fun failedUnread(
+            id: String,
+            isUnread: Boolean,
+            reasonEn: String,
+            reasonZh: String,
+            retryActionId: String = "retry_unread",
+        ): ActionFeedback = ActionFeedback(
+            id = id,
+            kind = ActionFeedbackKind.MARK_READ,
+            textEn = if (isUnread) "Couldn’t mark as unread \u00B7 $reasonEn" else "Couldn’t mark as read \u00B7 $reasonEn",
+            textZh = if (isUnread) "无法标为未读 \u00B7 $reasonZh" else "无法标为已读 \u00B7 $reasonZh",
+            action = ActionFeedbackAction(
+                id = retryActionId,
+                labelEn = UeWords.retry(AppLanguage.ENGLISH),
+                labelZh = UeWords.retry(AppLanguage.ZH_HANS),
+            ),
+            tone = ActionFeedbackTone.ERROR,
+        )
+
+        /** [message] is in the app's language already. */
+        public fun notice(id: String, message: String): ActionFeedback = ActionFeedback(
+            id = id,
+            kind = ActionFeedbackKind.NOTICE,
+            textEn = message,
+            textZh = message,
+            tone = ActionFeedbackTone.ERROR,
+            autoDismissMs = AUTO_DISMISS_NOTICE_MS,
+        )
+
+        private fun undo(actionId: String): ActionFeedbackAction = ActionFeedbackAction(
+            id = actionId,
+            labelEn = UeWords.undo(AppLanguage.ENGLISH),
+            labelZh = UeWords.undo(AppLanguage.ZH_HANS),
         )
     }
 }

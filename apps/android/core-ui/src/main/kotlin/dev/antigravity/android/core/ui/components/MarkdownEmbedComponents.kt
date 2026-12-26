@@ -8,7 +8,6 @@ import android.media.MediaMetadataRetriever
 import android.os.ParcelFileDescriptor
 import android.text.format.Formatter
 import android.util.LruCache
-import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -19,17 +18,14 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -61,8 +57,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import dev.antigravity.android.core.ui.icons.ReplyGlyphs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
@@ -421,10 +415,11 @@ private fun EmbedFileRow(src: String, explicitTitle: String?) {
         return
     }
 
-    val shareWords = embedShareWords()
+    val toast = LocalPocketIonToast.current
+    val shareTitle = tr("Share", "分享")
     val openWithTitle = tr("Open with", "打开方式")
-    val share = ReplyHoldAction(label = shareWords.title, tag = "embed-share") {
-        if (resource != null) scope.launch { shareEmbed(context, resource, name, shareWords) }
+    val share = ReplyHoldAction(label = shareTitle, tag = "embed-share") {
+        if (resource != null) toast.shareEmbed(context, resource, name, shareTitle)
     }
     Box {
         ReplyRow(
@@ -480,15 +475,10 @@ private fun EmbedFileGlyph(src: String) {
 private val ResolvedEmbedResource.hasSomethingToShare: Boolean
     get() = isWebAddress(uri) || !textContent.isNullOrEmpty() || binaryData?.isNotEmpty() == true
 
-/** The words of the system's share sheet and of what is said when nothing can be shared. */
-@Immutable
-internal data class EmbedShareWords(val title: String, val failed: String)
-
-@Composable
-private fun embedShareWords() = EmbedShareWords(
-    title = tr("Share", "分享"),
-    failed = tr("Couldn’t share this file", "无法分享这个文件"),
-)
+private fun PocketIonToast.shareEmbed(context: Context, resource: ResolvedEmbedResource, name: String, title: String) =
+    attempt(whatEn = "share this file", whatZh = "分享这个文件") {
+        sendEmbed(context, resource, name, title)
+    }
 
 /** `Load test` as a file: data has no name of its own, and other apps go by the ending. */
 internal fun embedShareFileName(resource: ResolvedEmbedResource, name: String): String {
@@ -503,9 +493,9 @@ internal fun embedShareFileName(resource: ResolvedEmbedResource, name: String): 
     return "${name.replace('/', '-')}.$ending"
 }
 
-/** A page on the web is shared as its address, anything else as a file. */
-private suspend fun shareEmbed(context: Context, resource: ResolvedEmbedResource, name: String, words: EmbedShareWords) {
-    try {
+/** A page on the web is shared as its address, anything else as a file. False when it could not be handed over. */
+private suspend fun sendEmbed(context: Context, resource: ResolvedEmbedResource, name: String, title: String): Boolean {
+    return try {
         val send = Intent(Intent.ACTION_SEND)
         if (isWebAddress(resource.uri)) {
             send.setType("text/plain").putExtra(Intent.EXTRA_TEXT, resource.uri.trim())
@@ -513,20 +503,21 @@ private suspend fun shareEmbed(context: Context, resource: ResolvedEmbedResource
             val file = withContext(Dispatchers.IO) {
                 val bytes = resource.binaryData ?: resource.textContent?.encodeToByteArray()
                 bytes?.let { ArtifactPreviewFileProvider.writeShareableFile(context, embedShareFileName(resource, name), it) }
-            } ?: return
+            } ?: return false
             val uri = FileProvider.getUriForFile(context, ArtifactPreviewFileProvider.authority(context), file)
             send.setType(resource.mimeType)
                 .putExtra(Intent.EXTRA_STREAM, uri)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        val chooser = Intent.createChooser(send, words.title)
+        val chooser = Intent.createChooser(send, title)
         val activity = context.findActivity()
         if (activity == null) chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         (activity ?: context).startActivity(chooser)
+        true
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (_: Exception) {
-        Toast.makeText(context, words.failed, Toast.LENGTH_SHORT).show()
+        false
     }
 }
 
@@ -942,11 +933,10 @@ fun RemoteArtifactPreviewDialog(
 /** It shares what the reply has loaded, so opening it asks for nothing again. */
 @Composable
 private fun EmbedFullScreen(load: EmbedLoad, uri: String, explicitTitle: String?, onDismiss: () -> Unit) {
-    val colors = LocalPocketIonStyle.current.colors
     val context = LocalContext.current
     val language = LocalAppLanguage.current
     val clipboard = LocalClipboardManager.current
-    val scope = rememberCoroutineScope()
+    val toast = LocalPocketIonToast.current
     val resource = load.resource
     val name = remember(uri, explicitTitle) { embedName(uri, explicitTitle) }
     val isAddress = hasNoFileName(uri)
@@ -965,93 +955,76 @@ private fun EmbedFullScreen(load: EmbedLoad, uri: String, explicitTitle: String?
     var showsSource by remember(uri) { mutableStateOf(false) }
     var showsMenu by remember { mutableStateOf(false) }
     val hasSource = resource != null && !resource.textContent.isNullOrEmpty() && (resource.isHtml || resource.isSvg)
-    val shareWords = embedShareWords()
+    val shareTitle = tr("Share", "分享")
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
-    ) {
-        PocketIonFullScreenZoomContainer(
-            transitionKey = uri,
-            onDismiss = onDismiss,
-        ) { dismissWithTransition ->
-            PocketIonDocumentViewerFrame(
-                title = name,
-                subtitle = subtitle,
-                onDismiss = dismissWithTransition,
-                containerColor = colors.canvasObsidian,
-                containerTestTag = "dialog-remote-artifact-preview",
-                closeTestTag = "embed-close",
-                topBarActions = {
-                    if (resource?.hasSomethingToShare == true) {
-                        ReplyBarButton(
-                            icon = ReplyGlyphs.Share,
-                            label = shareWords.title,
-                            onClick = { scope.launch { shareEmbed(context, resource, name, shareWords) } },
-                            modifier = Modifier.testTag("embed-share"),
+    PocketIonFullScreenFrame(
+        title = name,
+        subtitle = subtitle,
+        onClose = onDismiss,
+        closeTag = "embed-close",
+        containerTag = "dialog-remote-artifact-preview",
+        onShare = if (resource?.hasSomethingToShare == true) {
+            { toast.shareEmbed(context, resource, name, shareTitle) }
+        } else {
+            null
+        },
+        shareTag = "embed-share",
+        menu = {
+            Box {
+                PocketIonFrameButton(
+                    icon = ReplyGlyphs.More,
+                    label = tr("More options", "更多选项"),
+                    onClick = { showsMenu = true },
+                    modifier = Modifier.testTag("embed-more"),
+                )
+                if (showsMenu) {
+                    val source = ReplyHoldAction(
+                        label = if (showsSource) tr("Show the page", "查看页面") else tr("View source", "查看源码"),
+                        tag = "embed-source",
+                    ) { showsSource = !showsSource }
+                    val copy = ReplyHoldAction(
+                        label = if (isAddress) tr("Copy link", "复制链接") else tr("Copy path", "复制路径"),
+                        tag = "embed-copy-path",
+                    ) {
+                        clipboard.setText(
+                            AnnotatedString(if (isAddress) uri.trim() else ResolvedEmbedResource.normalizePath(uri)),
                         )
                     }
-                    Box {
-                        ReplyBarButton(
-                            icon = ReplyGlyphs.More,
-                            label = tr("More options", "更多选项"),
-                            onClick = { showsMenu = true },
-                            modifier = Modifier.testTag("embed-more"),
-                        )
-                        if (showsMenu) {
-                            val source = ReplyHoldAction(
-                                label = if (showsSource) tr("Show the page", "查看页面") else tr("View source", "查看源码"),
-                                tag = "embed-source",
-                            ) { showsSource = !showsSource }
-                            val copy = ReplyHoldAction(
-                                label = if (isAddress) tr("Copy link", "复制链接") else tr("Copy path", "复制路径"),
-                                tag = "embed-copy-path",
-                            ) {
-                                clipboard.setText(
-                                    AnnotatedString(if (isAddress) uri.trim() else ResolvedEmbedResource.normalizePath(uri)),
-                                )
-                            }
-                            val reload = ReplyHoldAction(label = tr("Reload", "重新加载"), onAction = load::retry)
-                            ReplyActionMenu(
-                                actions = listOfNotNull(
-                                    source.takeIf { hasSource },
-                                    copy,
-                                    reload.takeIf { LocalEmbedResourceResolver.current != null },
-                                ),
-                                onDismiss = { showsMenu = false },
-                            )
-                        }
-                    }
-                },
-            ) { innerPadding ->
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding),
-                ) {
-                    when {
-                        resource != null -> EmbedFullScreenContent(
-                            uri = uri,
-                            name = name,
-                            resource = resource,
-                            showsSource = showsSource && hasSource,
-                            onGrown = { load.resource = it },
-                        )
-
-                        load.isWaiting -> PocketIonBrandRingSpinner(
-                            size = 24.dp,
-                            modifier = Modifier.align(Alignment.Center),
-                        )
-
-                        else -> ReplyFailedRow(
-                            name = name,
-                            reason = embedHostReason(load.refusal),
-                            actionLabel = if (LocalEmbedResourceResolver.current != null) tr("Retry", "重试") else null,
-                            onAction = load::retry,
-                            modifier = Modifier.padding(16.dp),
-                        )
-                    }
+                    val reload = ReplyHoldAction(label = tr("Reload", "重新加载"), onAction = load::retry)
+                    ReplyActionMenu(
+                        actions = listOfNotNull(
+                            source.takeIf { hasSource },
+                            copy,
+                            reload.takeIf { LocalEmbedResourceResolver.current != null },
+                        ),
+                        onDismiss = { showsMenu = false },
+                    )
                 }
+            }
+        },
+    ) { innerPadding ->
+        Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+            when {
+                resource != null -> EmbedFullScreenContent(
+                    uri = uri,
+                    name = name,
+                    resource = resource,
+                    showsSource = showsSource && hasSource,
+                    onGrown = { load.resource = it },
+                )
+
+                load.isWaiting -> PocketIonBrandRingSpinner(
+                    size = 24.dp,
+                    modifier = Modifier.align(Alignment.Center),
+                )
+
+                else -> ReplyFailedRow(
+                    name = name,
+                    reason = embedHostReason(load.refusal),
+                    actionLabel = if (LocalEmbedResourceResolver.current != null) tr("Retry", "重试") else null,
+                    onAction = load::retry,
+                    modifier = Modifier.padding(16.dp),
+                )
             }
         }
     }

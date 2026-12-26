@@ -8,6 +8,8 @@ public enum ActionFeedbackKind: String, Sendable, Equatable, Hashable {
     case markRead
     case sync
     case copyID
+    /// Says in sentences what went wrong, or what the computer can't do yet.
+    case notice
     case general
 }
 
@@ -67,12 +69,14 @@ public enum HostRemovalFailure: Sendable, Equatable {
     }
 }
 
-/// App-level transient result toast payload.
+/// App-level transient result toast payload. How long it stays is in `PocketIonSpec.Toast`: longer with an action, so there
+/// is time to read it and reach its button, and longest for a notice.
 /// Pure Swift 6 model (no UIKit/SwiftUI); callbacks are held separately by the store.
 public struct ActionFeedback: Sendable, Equatable, Hashable, Identifiable {
     public static let pendingSpinnerDelayMilliseconds: UInt64 = 600
-    public static let autoDismissNoActionMilliseconds: UInt64 = 2000
-    public static let autoDismissWithActionMilliseconds: UInt64 = 3000
+    public static let autoDismissNoActionMilliseconds: UInt64 = PocketIonSpec.Toast.plain
+    public static let autoDismissWithActionMilliseconds: UInt64 = PocketIonSpec.Toast.withAction
+    public static let autoDismissNoticeMilliseconds: UInt64 = PocketIonSpec.Toast.notice
 
     public let id: String
     public let kind: ActionFeedbackKind
@@ -114,6 +118,12 @@ public struct ActionFeedback: Sendable, Equatable, Hashable, Identifiable {
         return hasAction ? autoDismissWithActionMilliseconds : autoDismissNoActionMilliseconds
     }
 
+    /// How long it stays, `nil` until it is closed. With VoiceOver nobody reaches a button in three seconds,
+    /// so a toast that has one waits.
+    public func dismissAfterMilliseconds(isScreenReaderOn: Bool) -> UInt64? {
+        isScreenReaderOn && action != nil ? nil : autoDismissMilliseconds
+    }
+
     public func localizedText(isChinese: Bool) -> String {
         isChinese ? textZh : textEn
     }
@@ -133,6 +143,7 @@ public struct ActionFeedback: Sendable, Equatable, Hashable, Identifiable {
             case .markRead: return "checkmark.circle.fill"
             case .sync: return "checkmark.circle.fill"
             case .copyID: return "doc.on.doc"
+            case .notice: return "exclamationmark.triangle.fill"
             case .general: return "checkmark.circle.fill"
             }
         }
@@ -166,12 +177,17 @@ public struct ActionFeedback: Sendable, Equatable, Hashable, Identifiable {
         )
     }
 
-    public static func confirmedPin(id: String = UUID().uuidString, isPinned: Bool) -> ActionFeedback {
+    public static func confirmedPin(
+        id: String = UUID().uuidString,
+        isPinned: Bool,
+        undoActionId: String = "undo_pin"
+    ) -> ActionFeedback {
         ActionFeedback(
             id: id,
             kind: isPinned ? .pin : .unpin,
             textEn: isPinned ? "Pinned to the top" : "Unpinned",
             textZh: isPinned ? "已置顶" : "已取消置顶",
+            action: isPinned ? undo(undoActionId) : nil,
             tone: .success
         )
     }
@@ -213,7 +229,7 @@ public struct ActionFeedback: Sendable, Equatable, Hashable, Identifiable {
             kind: isArchived ? .archive : .unarchive,
             textEn: isArchived ? "Archived" : "Moved back to the list",
             textZh: isArchived ? "已归档" : "已移回列表",
-            action: isArchived ? ActionFeedbackAction(id: undoActionId, labelEn: PocketIonWords.undo(.english), labelZh: PocketIonWords.undo(.zhHans)) : nil,
+            action: isArchived ? undo(undoActionId) : nil,
             tone: .success
         )
     }
@@ -333,6 +349,36 @@ public struct ActionFeedback: Sendable, Equatable, Hashable, Identifiable {
         )
     }
 
+    /// - Parameter en, zh: what was copied, if the page has more than one thing to copy.
+    public static func copied(
+        id: String = UUID().uuidString,
+        en: String = "Copied",
+        zh: String = "已复制"
+    ) -> ActionFeedback {
+        ActionFeedback(id: id, kind: .copyID, textEn: en, textZh: zh, tone: .success)
+    }
+
+    /// Something failed that isn't on the screen, so no row can say it. Its button does the same again.
+    public static func failed(
+        id: String = UUID().uuidString,
+        en: String,
+        zh: String,
+        retryActionId: String
+    ) -> ActionFeedback {
+        ActionFeedback(
+            id: id,
+            kind: .general,
+            textEn: en,
+            textZh: zh,
+            action: ActionFeedbackAction(
+                id: retryActionId,
+                labelEn: PocketIonWords.retry(.english),
+                labelZh: PocketIonWords.retry(.zhHans)
+            ),
+            tone: .error
+        )
+    }
+
     public static func feedbackPosted(
         id: String = UUID().uuidString,
         issueNumber: Int,
@@ -372,8 +418,63 @@ public struct ActionFeedback: Sendable, Equatable, Hashable, Identifiable {
             kind: .markRead,
             textEn: "Marked \(count) as read",
             textZh: "已将 \(count) 项标为已读",
-            action: ActionFeedbackAction(id: undoActionId, labelEn: PocketIonWords.undo(.english), labelZh: PocketIonWords.undo(.zhHans)),
+            action: undo(undoActionId),
             tone: .success
+        )
+    }
+
+    public static func markedRead(
+        id: String = UUID().uuidString,
+        undoActionId: String = "undo_mark_read"
+    ) -> ActionFeedback {
+        ActionFeedback(
+            id: id,
+            kind: .markRead,
+            textEn: "Marked as read",
+            textZh: "已标为已读",
+            action: undo(undoActionId),
+            tone: .success
+        )
+    }
+
+    public static func failedUnread(
+        id: String = UUID().uuidString,
+        isUnread: Bool,
+        reasonEn: String,
+        reasonZh: String,
+        retryActionId: String = "retry_unread"
+    ) -> ActionFeedback {
+        ActionFeedback(
+            id: id,
+            kind: .markRead,
+            textEn: isUnread ? "Couldn’t mark as unread \u{00B7} \(reasonEn)" : "Couldn’t mark as read \u{00B7} \(reasonEn)",
+            textZh: isUnread ? "无法标为未读 \u{00B7} \(reasonZh)" : "无法标为已读 \u{00B7} \(reasonZh)",
+            action: ActionFeedbackAction(
+                id: retryActionId,
+                labelEn: PocketIonWords.retry(.english),
+                labelZh: PocketIonWords.retry(.zhHans)
+            ),
+            tone: .error
+        )
+    }
+
+    /// - Parameter message: in the app's language already.
+    public static func notice(id: String, message: String) -> ActionFeedback {
+        ActionFeedback(
+            id: id,
+            kind: .notice,
+            textEn: message,
+            textZh: message,
+            tone: .error,
+            autoDismissMilliseconds: autoDismissNoticeMilliseconds
+        )
+    }
+
+    private static func undo(_ actionId: String) -> ActionFeedbackAction {
+        ActionFeedbackAction(
+            id: actionId,
+            labelEn: PocketIonWords.undo(.english),
+            labelZh: PocketIonWords.undo(.zhHans)
         )
     }
 }

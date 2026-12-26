@@ -256,7 +256,6 @@ fun AutomationEditScreen(
                 if (showDeleteConfirm) {
                     DeleteAutomationConfirmDialog(
                         title = name.ifBlank { original?.title.orEmpty() },
-                        animated = !coordinator.isVerificationMode,
                         onDismiss = { showDeleteConfirm = false },
                         onConfirm = {
                             showDeleteConfirm = false
