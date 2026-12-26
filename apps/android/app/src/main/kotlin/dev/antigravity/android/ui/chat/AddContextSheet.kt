@@ -726,7 +726,8 @@ fun AddContextSheetScreen(
         ) {
             answered = null
             if (!asksComputer) return@LaunchedEffect
-            if (coordinator.connectionStore.activeClient() == null) {
+            val client = coordinator.connectionStore.activeClient()
+            if (client == null) {
                 // Nobody was asked, so nothing can be called empty. It is read as soon as there is somebody.
                 liveSearchResult = WorkspaceFileSearchResult(
                     files = liveSearchResult.files,
@@ -739,7 +740,7 @@ fun AddContextSheetScreen(
                 coordinator.connectionStore.recordDiagnosticEvent("AddContext.failed", error.message.orEmpty())
                 WorkspaceFileSearchResult(
                     files = files,
-                    failure = SheetListFailure.from(error, coordinator.connectionStore.activeClient()?.channel)
+                    failure = SheetListFailure.from(error, client.channel)
                         ?: SheetListFailure(SheetListFailure.Kind.OTHER),
                 )
             }

@@ -67,6 +67,7 @@ import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.core.ui.theme.wholeLines
 import dev.antigravity.android.ui.LoadFailedCard
 import dev.antigravity.android.ui.LoadFailedLine
+import dev.antigravity.android.ui.isGoogleSignIn
 import dev.antigravity.android.ui.isRefusal
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.CustomizationsLoadPhase
@@ -227,6 +228,8 @@ fun ProjectRulesAndSkillsScreen(
         }
     }
     val computerName = activeHostLabel ?: tr("Your computer", "你的电脑")
+    val pluginsFailure =
+        if (connectionState.needsGoogleSignIn) connectionState.failureWithoutClient else settingsState.customizationsFailure
 
     fun setPluginEnabled(plugin: PluginCatalogItem, isEnabled: Boolean) {
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -329,7 +332,7 @@ fun ProjectRulesAndSkillsScreen(
                 LiveCustomizations(
                     cardPhase = cardPhase,
                     computerName = computerName,
-                    failure = settingsState.customizationsFailure,
+                    failure = pluginsFailure,
                     isCloudProject = false,
                     isRetrying = retriedPhase != null,
                     onRetry = retryCard,
@@ -457,7 +460,7 @@ fun ProjectRulesAndSkillsScreen(
                 LiveCustomizations(
                     cardPhase = cardPhase,
                     computerName = computerName,
-                    failure = settingsState.customizationsFailure,
+                    failure = pluginsFailure,
                     isCloudProject = isCloudProject,
                     isRetrying = retriedPhase != null,
                     onRetry = retryCard,
@@ -773,6 +776,8 @@ internal fun CustomizationsStateCard(
 
         phase == CustomizationsLoadPhase.DISCONNECTED || phase == CustomizationsLoadPhase.ERROR -> LoadFailedCard(
             content = when {
+                // It makes the computer look offline, and signing in again is what helps.
+                failure?.isGoogleSignIn == true -> PageContent.FAILED
                 phase == CustomizationsLoadPhase.DISCONNECTED -> PageContent.OFFLINE
                 failure?.isRefusal == true -> PageContent.REFUSED
                 else -> PageContent.FAILED
