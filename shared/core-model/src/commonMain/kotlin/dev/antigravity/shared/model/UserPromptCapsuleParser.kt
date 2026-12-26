@@ -165,33 +165,6 @@ public enum class PromptCapsuleKind {
     ACTIVITY,
     DYNAMIC_CONTEXT,
     MENTION,
-    ;
-
-    /**
-     * `true` for `/` slash command tokens (`/swarm`, `/plan`) rendered with slash accent styling.
-     */
-    public val isSlashStyle: Boolean
-        get() = this == SLASH_COMMAND || this == SKILL
-
-    /**
-     * `true` for navigable context references styled in Antigravity Browser's `text-link`
-     * (`accentPeriwinkle`) inline style (files, folders, repositories, conversations, links,
-     * Google Drive docs, skills, knowledge/workflows). `false` for non-navigable context items
-     * rendered in `inkReading` with an `inkSecondary` icon.
-     */
-    public val isNavigable: Boolean
-        get() = when (this) {
-            FILE,
-            FOLDER,
-            REPOSITORY,
-            CONVERSATION,
-            LINK,
-            GOOGLE_DRIVE,
-            SKILL,
-            KNOWLEDGE,
-            -> true
-            else -> false
-        }
 }
 
 public object PromptCapsuleKindSerializer : ResilientEnumSerializer<PromptCapsuleKind>(
@@ -210,7 +183,86 @@ public data class PromptCapsule(
     public val rawToken: String = label,
     public val targetUri: String? = null,
     public val scopeKind: ContextScopeKind? = null,
-)
+) {
+    /** What stands in front of the name. It is the same before and after the computer has the message. */
+    public val glyph: PromptCapsuleGlyph
+        get() = when (kind) {
+            PromptCapsuleKind.SKILL -> PromptCapsuleGlyph.SKILL
+            PromptCapsuleKind.PLUGIN -> PromptCapsuleGlyph.PLUGIN
+            PromptCapsuleKind.BROWSER -> PromptCapsuleGlyph.BROWSER
+            PromptCapsuleKind.FILE, PromptCapsuleKind.FOLDER -> PromptCapsuleGlyph.FILE
+            PromptCapsuleKind.SLASH_COMMAND -> commandGlyph()
+            else -> PromptCapsuleGlyph.OTHER
+        }
+
+    private fun commandGlyph(): PromptCapsuleGlyph {
+        val command = "/" + label.trim().removePrefix("/").lowercase()
+        if (command == AUTOMATION_COMMAND) return PromptCapsuleGlyph.AUTOMATION
+        if (command == BROWSER_COMMAND) return PromptCapsuleGlyph.BROWSER
+        val known = SlashCommandItem.allCommands.firstOrNull { item ->
+            item.command.lowercase() == command || item.aliases.any { it.lowercase() == command }
+        }
+        return when {
+            known != null -> if (known.isSkillSection) PromptCapsuleGlyph.SKILL else PromptCapsuleGlyph.COMMAND
+            scopeKind == ContextScopeKind.SLASH_COMMAND -> PromptCapsuleGlyph.COMMAND
+            // The app knows every command of Antigravity, so another name is a skill of the user.
+            else -> PromptCapsuleGlyph.SKILL
+        }
+    }
+
+    /** What is read aloud: the name, then what it is. */
+    public fun spokenName(language: AppLanguage): String = when (kind) {
+        PromptCapsuleKind.SLASH_COMMAND -> UeWords.command(label, language)
+        PromptCapsuleKind.SKILL -> UeWords.skill(label, language)
+        PromptCapsuleKind.PLUGIN -> UeWords.plugin(label, language)
+        PromptCapsuleKind.FILE -> UeWords.file(label, language)
+        PromptCapsuleKind.FOLDER -> UeWords.folder(label, language)
+        else -> label
+    }
+
+    public companion object {
+        private const val AUTOMATION_COMMAND: String = "/automation"
+        private const val BROWSER_COMMAND: String = "/browser"
+
+        /** The chip of a command that was picked for the whole message, null without one. */
+        public fun ofCommand(command: String?): PromptCapsule? {
+            val name = command?.trim()?.removePrefix("/").orEmpty()
+            return if (name.isEmpty()) null else PromptCapsule(kind = PromptCapsuleKind.SLASH_COMMAND, label = "/$name")
+        }
+
+        /** Takes a [message] that was sent with one of the commands that are picked as a chip apart again. */
+        public fun splitPickedCommand(message: String): Pair<String?, String> {
+            val trimmed = message.trim()
+            val first = trimmed.takeWhile { !it.isWhitespace() }
+            val isPicked = first.lowercase() == AUTOMATION_COMMAND || first.lowercase() == BROWSER_COMMAND
+            return if (isPicked) first to trimmed.drop(first.length).trim() else null to trimmed
+        }
+    }
+}
+
+/** The glyph in front of a chip's name, the only thing on it that has a colour. */
+public enum class PromptCapsuleGlyph {
+    /** A clock, violet. */
+    AUTOMATION,
+
+    /** A sparkle, cyan. */
+    SKILL,
+
+    /** A puzzle piece, cyan. */
+    PLUGIN,
+
+    /** A globe, green. */
+    BROWSER,
+
+    /** A terminal in ink. */
+    COMMAND,
+
+    /** The icon of the file or folder in its own colours. */
+    FILE,
+
+    /** The icon of its kind, grey. */
+    OTHER,
+}
 
 /**
  * Inline run inside a parsed user prompt bubble.
@@ -374,7 +426,7 @@ public object UserPromptCapsuleParser {
                     val trimmed = raw.trim()
                     if (trimmed.isEmpty() || trimmed.startsWith("/")) return@mapNotNull null
                     val capsule = classifyChip(trimmed)
-                    if (capsule.kind.isSlashStyle) return@mapNotNull null
+                    if (capsule.kind == PromptCapsuleKind.SLASH_COMMAND || capsule.kind == PromptCapsuleKind.SKILL) return@mapNotNull null
                     val matchTarget = if (trimmed.startsWith("@")) trimmed else "@${capsule.label}"
                     matchTarget to capsule
                 }
@@ -675,6 +727,32 @@ public object UserPromptCapsuleParser {
         }
         return ranges
     }
+
+    /**
+     * Everything that is blue while it is typed: the `/commands` at the start, a `/` that stands alone there, and every
+     * `@name`. The same on both platforms.
+     */
+    public fun typedTokenRanges(draft: String): List<IntRange> {
+        val commands = leadingSlashCommandRanges(draft)
+        val slash = if (commands.isEmpty() && draft.startsWith("/")) listOf(0..0) else emptyList()
+        return commands + slash + typedMentionRanges(draft)
+    }
+
+    private fun typedMentionRanges(draft: String): List<IntRange> {
+        val ranges = mutableListOf<IntRange>()
+        var index = draft.indexOf('@')
+        while (index >= 0) {
+            var end = index + 1
+            if (index == 0 || draft[index - 1].isWhitespace()) {
+                while (end < draft.length && isTypedMentionChar(draft[end])) end += 1
+                ranges.add(index until end)
+            }
+            index = draft.indexOf('@', startIndex = end)
+        }
+        return ranges
+    }
+
+    private fun isTypedMentionChar(c: Char): Boolean = isAsciiWordChar(c) || c in "./:-"
 
     private data class InlineMatch(
         val capsule: PromptCapsule,
