@@ -2,17 +2,8 @@ import SwiftUI
 import AntigravityData
 
 /// What a conversation made (`v2-ios-artifacts`): documents, changed files, recordings and pull requests, one box each,
-/// with tabs above them. A tap opens one inside the same sheet.
+/// with tabs above them. A tap opens one inside the same sheet, a pull request opens GitHub.
 public struct ConversationOverviewSheetView: View {
-    private enum FilterTab: String, CaseIterable, Identifiable {
-        case all
-        case docs
-        case code
-        case media
-
-        var id: String { rawValue }
-    }
-
     private enum DrilldownRoute: Hashable {
         case artifact(path: String)
         case planReview(path: String)
@@ -25,7 +16,6 @@ public struct ConversationOverviewSheetView: View {
         let displayPath: String
         let fileName: String
         let parentDir: String
-        let isTestFile: Bool
         let additions: Int
         let deletions: Int
     }
@@ -41,13 +31,12 @@ public struct ConversationOverviewSheetView: View {
 
     @Bindable private var store: AntigravitySessionStore
     private let showcase: Showcase?
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.openURL) private var openURL
     /// The computer was asked while it was there, and the answer is in the store.
     @State private var hasAsked = false
     @State private var isRetrying = false
-    @State private var selectedTab: FilterTab = .all
+    @State private var selectedTab: ArtifactTab = .all
     @State private var navigationPath: [DrilldownRoute] = []
 
     public init(store: AntigravitySessionStore, showcase: Showcase? = nil) {
@@ -69,7 +58,6 @@ public struct ConversationOverviewSheetView: View {
                     displayPath: display,
                     fileName: split.fileName,
                     parentDir: split.parentDir,
-                    isTestFile: Self.isTestFileName(split.fileName),
                     additions: max(0, diff.additions),
                     deletions: max(0, diff.deletions)
                 )
@@ -84,7 +72,6 @@ public struct ConversationOverviewSheetView: View {
                 displayPath: display,
                 fileName: split.fileName,
                 parentDir: split.parentDir,
-                isTestFile: Self.isTestFileName(split.fileName),
                 additions: 0,
                 deletions: 0
             )
@@ -102,18 +89,6 @@ public struct ConversationOverviewSheetView: View {
             return (fileName, "")
         }
         return (fileName, parent.hasSuffix("/") ? parent : "\(parent)/")
-    }
-
-    private static func isTestFileName(_ fileName: String) -> Bool {
-        let lower = fileName.lowercased()
-        let stem = (lower as NSString).deletingPathExtension
-        return stem.hasSuffix("_test")
-            || stem.hasSuffix(".test")
-            || stem.hasSuffix(".spec")
-            || stem.hasSuffix("_spec")
-            || stem.hasSuffix("test")
-            || stem.hasSuffix("tests")
-            || stem.hasPrefix("test_")
     }
 
     private var totalAdditions: Int {
@@ -152,26 +127,28 @@ public struct ConversationOverviewSheetView: View {
         totalItemCount > 0
     }
 
-    private var nonEmptyCategoryCount: Int {
-        var count = 0
-        if !documentArtifacts.isEmpty || !linkedPullRequests.isEmpty { count += 1 }
-        if !changedFiles.isEmpty { count += 1 }
-        if !mediaArtifacts.isEmpty { count += 1 }
-        return count
+    /// The kinds that have something, or none when there is nothing to choose between. Pull requests count as documents.
+    private var tabs: [ArtifactTab] {
+        let kinds: [ArtifactTab] = [.documents, .code, .media].filter { count(of: $0) > 0 }
+        return kinds.count > 1 ? [.all] + kinds : []
     }
 
-    private var availableFilterTabs: [FilterTab] {
-        guard nonEmptyCategoryCount >= 2 else { return [] }
-        var tabs: [FilterTab] = [.all]
-        if !documentArtifacts.isEmpty || !linkedPullRequests.isEmpty { tabs.append(.docs) }
-        if !changedFiles.isEmpty { tabs.append(.code) }
-        if !mediaArtifacts.isEmpty { tabs.append(.media) }
-        return tabs
+    private var tab: ArtifactTab {
+        tabs.contains(selectedTab) ? selectedTab : .all
     }
 
-    private var effectiveSelectedTab: FilterTab {
-        guard !availableFilterTabs.isEmpty else { return .all }
-        return availableFilterTabs.contains(selectedTab) ? selectedTab : .all
+    private func count(of tab: ArtifactTab) -> Int {
+        switch tab {
+        case .all: totalItemCount
+        case .documents: documentArtifacts.count + linkedPullRequests.count
+        case .code: changedFiles.count
+        case .media: mediaArtifacts.count
+        case .pullRequests: linkedPullRequests.count
+        }
+    }
+
+    private func shows(_ kind: ArtifactTab) -> Bool {
+        tab == .all || tab == kind
     }
 
     // MARK: - State
@@ -285,171 +262,108 @@ public struct ConversationOverviewSheetView: View {
             ),
             onClose: { store.presentedSheet = nil }
         ) {
-            if !availableFilterTabs.isEmpty {
-                segmentedFilterStrip
-            }
-            if !documentArtifacts.isEmpty && (effectiveSelectedTab == .all || effectiveSelectedTab == .docs) {
-                documentsSection
-            }
-            if !changedFiles.isEmpty && (effectiveSelectedTab == .all || effectiveSelectedTab == .code) {
-                codeChangesSection
-            }
-            if !mediaArtifacts.isEmpty && (effectiveSelectedTab == .all || effectiveSelectedTab == .media) {
-                mediaSection
-            }
-            if !linkedPullRequests.isEmpty && (effectiveSelectedTab == .all || effectiveSelectedTab == .docs) {
-                pullRequestsSection
-            }
-        }
-    }
-
-    // MARK: - Tabs
-
-    /// The strip is lower than a finger needs, so each tab reaches a little over its edge.
-    private enum Tabs {
-        static let strip: CGFloat = 36
-        static let pill: CGFloat = 30
-        static let inset: CGFloat = 3
-    }
-
-    private var segmentedFilterStrip: some View {
-        HStack(spacing: PocketIonSpacing.s2) {
-            ForEach(availableFilterTabs) { tab in
-                let isSelected = effectiveSelectedTab == tab
-                Button {
-                    guard selectedTab != tab else { return }
-                    AntigravityHaptics.selection()
-                    withAnimation(AntigravityMotion.pressFeedback(reduceMotion: reduceMotion)) {
-                        selectedTab = tab
-                    }
-                } label: {
-                    Text(tabLabel(for: tab))
-                        .pocketIonFont(isSelected ? .footnoteSemibold : .footnote, maxPointSize: 16)
-                        .foregroundStyle(isSelected ? AntigravityTheme.inkReading : AntigravityTheme.inkSecondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: Tabs.pill)
-                        .padding(.horizontal, PocketIonSpacing.s6)
-                        .background {
-                            if isSelected {
-                                Capsule()
-                                    .fill(
-                                        colorScheme == .dark
-                                            ? AntigravityTheme.glassButtonFill
-                                            : AntigravityTheme.surfaceCard
-                                    )
-                                    .overlay(
-                                        Capsule()
-                                            .strokeBorder(AntigravityTheme.glassControlBorder, lineWidth: 1)
-                                    )
-                            }
+            if !tabs.isEmpty {
+                PocketIonSheetTabs(
+                    tabs.map { tab in
+                        .init(tab, identifier: Self.identifier(of: tab)) { showsCount in
+                            tab.label(count(of: tab), showsCount: showsCount, lang)
                         }
-                        .frame(height: PocketIonMetrics.minTouchTargetPt)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(isSelected ? .isSelected : [])
-                .accessibilityIdentifier("artifacts-filter-\(tab.rawValue)")
+                    },
+                    selection: Binding(get: { tab }, set: { selectedTab = $0 }),
+                    identifier: "artifacts-filter-strip"
+                )
             }
+            if !documentArtifacts.isEmpty, shows(.documents) { documentsSection }
+            if !changedFiles.isEmpty, shows(.code) {
+                codeChangesSection
+                reviewAllButton
+            }
+            if !mediaArtifacts.isEmpty, shows(.media) { mediaSection }
+            if !linkedPullRequests.isEmpty, shows(.documents) { pullRequestsSection }
         }
-        .padding(.horizontal, Tabs.inset)
-        .frame(height: Tabs.strip)
-        .background(AntigravityTheme.surfaceSegmentedTrack, in: Capsule())
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("artifacts-filter-strip")
     }
 
-    private func tabLabel(for tab: FilterTab) -> String {
+    private static func identifier(of tab: ArtifactTab) -> String {
         switch tab {
-        case .all:
-            return lang.t("All \(totalItemCount)", "全部 \(totalItemCount)")
-        case .docs:
-            let count = documentArtifacts.count + linkedPullRequests.count
-            return lang.t("Docs \(count)", "文档 \(count)")
-        case .code:
-            return lang.t("Code \(changedFiles.count)", "代码 \(changedFiles.count)")
-        case .media:
-            return lang.t("Media \(mediaArtifacts.count)", "媒体 \(mediaArtifacts.count)")
+        case .all: "artifacts-filter-all"
+        case .documents: "artifacts-filter-docs"
+        case .code: "artifacts-filter-code"
+        case .media: "artifacts-filter-media"
+        case .pullRequests: "artifacts-filter-prs"
         }
     }
 
-    // MARK: - Documents
+    // MARK: - Documents and media
 
     private var documentsSection: some View {
         PocketIonSheetSection(lang.t("Documents", "文档")) {
             ForEach(documentArtifacts) { artifact in
-                Button {
-                    AntigravityHaptics.selection()
-                    store.selectedArtifactPath = artifact.artifactPath
-                    if artifact.kind == .implementationPlan && artifact.requestFeedback {
-                        navigationPath.append(.planReview(path: artifact.artifactPath))
-                    } else {
-                        navigationPath.append(.artifact(path: artifact.artifactPath))
-                    }
-                } label: {
-                    PocketIonListRow(
-                        leading: .badge(
-                            systemName: artifactIconName(for: artifact.kind),
-                            slot: artifactAccentSlot(for: artifact)
-                        ),
-                        title: artifact.title,
-                        showsChevron: true
-                    ) {
-                        if artifact.requestFeedback { reviewPill }
-                    }
-                    .subtitle(documentSubtitle(for: artifact))
+                artifactRow(artifact, slot: .violet) {
+                    artifact.kind == .implementationPlan && artifact.requestFeedback
+                        ? .planReview(path: artifact.artifactPath)
+                        : .artifact(path: artifact.artifactPath)
                 }
-                .buttonStyle(.pocketIonRow)
             }
         }
     }
 
-    private var reviewPill: some View {
-        Text(lang.t("Review", "审阅"))
-            .pocketIonFont(.caption2Bold, maxPointSize: 14)
-            .foregroundStyle(PocketIonAccentSlot.amber.textColor)
-            .padding(.horizontal, PocketIonSpacing.s8)
-            .frame(height: 22)
-            .background(PocketIonAccentSlot.amber.swatchColor.opacity(0.16), in: Capsule())
+    private var mediaSection: some View {
+        PocketIonSheetSection(lang.t("Media", "媒体")) {
+            ForEach(mediaArtifacts) { media in
+                artifactRow(media, slot: .cyan) { .artifact(path: media.artifactPath) }
+            }
+        }
+    }
+
+    private func artifactRow(
+        _ artifact: ArtifactSnapshot,
+        slot: PocketIonAccentSlot,
+        opens: @escaping () -> DrilldownRoute
+    ) -> some View {
+        Button {
+            AntigravityHaptics.selection()
+            store.selectedArtifactPath = artifact.artifactPath
+            navigationPath.append(opens())
+        } label: {
+            PocketIonListRow(
+                leading: .badge(systemName: artifactIconName(for: artifact.kind), slot: slot),
+                title: artifact.title,
+                line: artifact.rowLine(commentCount: commentCount(of: artifact), lang),
+                showsChevron: true
+            )
+        }
+        .buttonStyle(.pocketIonRow)
+        .accessibilityIdentifier("artifact-row-\(artifact.id)")
+    }
+
+    /// The store keeps the comments of one plan. With more than one there is no telling whose they are.
+    private func commentCount(of artifact: ArtifactSnapshot) -> Int {
+        guard artifact.kind == .implementationPlan,
+              documentArtifacts.filter({ $0.kind == .implementationPlan }).count == 1
+        else { return 0 }
+        return store.planComments.count
     }
 
     // MARK: - Code changes
 
     private var codeChangesSection: some View {
-        let title = changedFiles.count == 1
-            ? lang.t("Code changes · 1 file", "代码变更 · 1 个文件")
-            : lang.t("Code changes · \(changedFiles.count) files", "代码变更 · \(changedFiles.count) 个文件")
-        let hasLineCounts = totalAdditions > 0 || totalDeletions > 0
-
-        return PocketIonSheetSection(title) {
-            if hasLineCounts {
-                PocketIonDiffRatioBar(additions: totalAdditions, deletions: totalDeletions)
-                    .padding(.horizontal, PocketIonSpacing.s16)
-                    .padding(.top, PocketIonSpacing.s10)
-                    .padding(.bottom, PocketIonSpacing.s6)
-            }
-
+        PocketIonSheetSection(ArtifactCodeChanges.title(changedFiles.count, lang)) {
             ForEach(changedFiles) { file in
                 Button {
                     AntigravityHaptics.selection()
                     navigationPath.append(.fileDiff(filePath: file.filePath))
                 } label: {
-                    fileRow(file, hasLine: file.id != changedFiles.first?.id)
+                    fileRow(file)
                 }
                 .buttonStyle(.pocketIonRow)
             }
-
-            reviewAllRow
         } trailing: {
-            if hasLineCounts {
-                lineCounts(added: totalAdditions, deleted: totalDeletions, showsZero: true)
-                    .pocketIonFont(.mono, maxPointSize: 15)
-            }
+            lineCounts(added: totalAdditions, deleted: totalDeletions)
+                .accessibilityIdentifier("artifacts-code-totals")
         }
     }
 
-    private func fileRow(_ file: ChangedFileEntry, hasLine: Bool) -> some View {
+    private func fileRow(_ file: ChangedFileEntry) -> some View {
         HStack(spacing: PocketIonSpacing.rowLeadToTextGap) {
             PocketIonFileIconCapsule(path: file.filePath)
 
@@ -459,106 +373,69 @@ public struct ConversationOverviewSheetView: View {
             layout {
                 fileTexts(file)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                lineCounts(added: file.additions, deleted: file.deletions, showsZero: false)
-                    .pocketIonFont(.mono)
-                    .fontWeight(.medium)
+                lineCounts(added: file.additions, deleted: file.deletions)
             }
 
-            chevron(AntigravityTheme.inkMuted)
+            Image(systemName: "chevron.right")
+                .font(.system(size: PocketIonMetrics.IconSize.inline - 2, weight: .semibold))
+                .foregroundStyle(AntigravityTheme.inkMuted)
+                .accessibilityHidden(true)
         }
-        .pocketIonSheetRow(hasLine: hasLine)
+        .pocketIonSheetRow()
     }
 
     private func fileTexts(_ file: ChangedFileEntry) -> some View {
-        VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
-            HStack(spacing: PocketIonSpacing.s6) {
-                Text(file.fileName)
-                    .pocketIonFont(.monoRegular)
-                    .fontWeight(.medium)
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
-                    .truncationMode(.middle)
-
-                if file.isTestFile {
-                    Text(lang.t("test", "测试"))
-                        .pocketIonFont(.caption2, maxPointSize: 14)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                        .padding(.horizontal, PocketIonSpacing.s6)
-                        .frame(height: 18)
-                        .background(AntigravityTheme.surfaceWell, in: Capsule())
-                }
-            }
+        let lines = dynamicTypeSize.isAccessibilitySize ? nil : 1
+        return VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
+            Text(file.fileName)
+                .pocketIonFont(.calloutSemibold)
+                .foregroundStyle(AntigravityTheme.inkReading)
+                .lineLimit(lines)
+                .truncationMode(.middle)
 
             if !file.parentDir.isEmpty {
                 Text(file.parentDir)
-                    .pocketIonFont(.monoSmall)
-                    .foregroundStyle(AntigravityTheme.inkMuted)
-                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+                    .pocketIonFont(.footnote)
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                    .lineLimit(lines)
                     .truncationMode(.head)
             }
         }
+        .multilineTextAlignment(.leading)
     }
 
     @ViewBuilder
-    private func lineCounts(added: Int, deleted: Int, showsZero: Bool) -> some View {
-        if added > 0 || deleted > 0 {
+    private func lineCounts(added: Int, deleted: Int) -> some View {
+        if let text = ArtifactCodeChanges.lines(additions: added, deletions: deleted) {
             HStack(spacing: PocketIonSpacing.s4) {
-                if added > 0 || showsZero {
-                    Text("+\(added)").foregroundStyle(PocketIonAccentSlot.emerald.textColor)
+                if added > 0 {
+                    Text(verbatim: "+\(added)").foregroundStyle(PocketIonAccentSlot.emerald.textColor)
                 }
-                if deleted > 0 || showsZero {
-                    Text("−\(deleted)").foregroundStyle(PocketIonAccentSlot.coral.textColor)
+                if deleted > 0 {
+                    Text(verbatim: "−\(deleted)").foregroundStyle(PocketIonAccentSlot.coral.textColor)
                 }
             }
+            .pocketIonFont(.monoRegular)
+            .lineLimit(1)
+            .fixedSize()
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(text)
         }
     }
 
-    private var reviewAllRow: some View {
-        Button {
+    private var reviewAllButton: some View {
+        PocketIonSheetInkButton(
+            title: lang.t("Review all changes", "审查全部变更"),
+            size: .bar,
+            isWide: true,
+            identifier: "btn-overview-open-diff-review"
+        ) {
             AntigravityHaptics.selection()
             store.presentedSheet = nil
             store.activeRoute = .turnDiffReview
-        } label: {
-            HStack(spacing: PocketIonSpacing.s6) {
-                Text(lang.t("Review all changes", "审查全部变更"))
-                    .pocketIonFont(.subheadSemibold)
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                chevron(AntigravityTheme.inkSecondary)
-            }
-            .pocketIonSheetRow(lines: 1, hasIcon: false)
         }
-        .buttonStyle(.pocketIonRow)
-        .accessibilityIdentifier("btn-overview-open-diff-review")
-    }
-
-    private func chevron(_ color: Color) -> some View {
-        Image(systemName: "chevron.right")
-            .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
-            .foregroundStyle(color)
-            .accessibilityHidden(true)
-    }
-
-    // MARK: - Media
-
-    private var mediaSection: some View {
-        PocketIonSheetSection {
-            ForEach(mediaArtifacts) { media in
-                Button {
-                    AntigravityHaptics.selection()
-                    store.selectedArtifactPath = media.artifactPath
-                    navigationPath.append(.artifact(path: media.artifactPath))
-                } label: {
-                    PocketIonListRow(
-                        leading: .badge(systemName: artifactIconName(for: media.kind), slot: .cyan),
-                        title: media.title,
-                        showsChevron: true
-                    )
-                    .subtitle(documentSubtitle(for: media))
-                }
-                .buttonStyle(.pocketIonRow)
-            }
-        }
+        // It belongs to the box above it.
+        .padding(.top, PocketIonSpec.Distance.underTitle - PocketIonSpec.Distance.section)
     }
 
     // MARK: - Pull requests
@@ -566,78 +443,65 @@ public struct ConversationOverviewSheetView: View {
     private var pullRequestsSection: some View {
         PocketIonSheetSection(lang.t("Pull requests", "拉取请求")) {
             ForEach(linkedPullRequests) { pr in
-                PocketIonListRow(
-                    leading: .badge(systemName: "arrow.triangle.pull", slot: pullRequestSlot(for: pr.state)),
-                    title: "\(pr.ownerRepo) #\(pr.number)",
-                    subtitle: pr.checksSummary.isEmpty ? pr.title : "\(pr.title) · \(pr.checksSummary)"
-                ) {
-                    pullRequestState(pr)
-                    openPullRequest(pr)
+                if let url = URL(string: pr.url) {
+                    Button {
+                        AntigravityHaptics.selection()
+                        store.markPullRequestOpenedExternally(pr)
+                        openURL(url)
+                    } label: {
+                        pullRequestRow(pr, opens: true)
+                    }
+                    .buttonStyle(.pocketIonRow)
+                    .accessibilityLabel(pullRequestVoice(pr))
+                    .accessibilityAddTraits(.isLink)
+                    .accessibilityIdentifier("btn-overview-open-pull-request-\(pr.number)")
+                } else {
+                    pullRequestRow(pr, opens: false)
                 }
             }
         }
     }
 
-    @ViewBuilder
-    private func pullRequestState(_ pr: GitHubPullRequestInfo) -> some View {
-        if pr.state != .unknown {
-            let slot = pullRequestSlot(for: pr.state)
-            Text(pr.state.rawValue.uppercased())
-                .pocketIonFont(.caption2Bold, maxPointSize: 13)
-                .padding(.horizontal, PocketIonSpacing.s6)
-                .frame(height: 18)
-                .background(slot.softCarrierFill, in: Capsule())
-                .foregroundStyle(slot.textColor)
-        }
-    }
-
-    /// The picture is smaller than a finger needs. What reaches over it takes no room in the row.
-    @ViewBuilder
-    private func openPullRequest(_ pr: GitHubPullRequestInfo) -> some View {
-        let circle: CGFloat = 30
-        let touch = PocketIonMetrics.minTouchTargetPt
-        if let url = URL(string: pr.url) {
-            Link(destination: url) {
+    private func pullRequestRow(_ pr: GitHubPullRequestInfo, opens: Bool) -> some View {
+        PocketIonListRow(
+            leading: .badge(systemName: "arrow.triangle.pull", slot: pullRequestSlot(for: pr.state)),
+            title: "\(pr.ownerRepo) #\(pr.number)",
+            subtitle: pullRequestLine(pr)
+        ) {
+            if opens {
                 Image(systemName: "arrow.up.right")
-                    .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                    .frame(width: circle, height: circle)
-                    .background(AntigravityTheme.surfaceWell, in: Circle())
-                    .frame(width: touch, height: touch)
-                    .contentShape(Rectangle())
+                    .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .medium))
+                    .foregroundStyle(AntigravityTheme.inkMuted)
+                    .accessibilityHidden(true)
             }
-            .accessibilityLabel(
-                lang.t("Open pull request #\(pr.number) on GitHub", "在 GitHub 上打开拉取请求 #\(pr.number)")
-            )
-            .accessibilityIdentifier("btn-overview-open-pull-request-\(pr.number)")
-            .padding((circle - touch) / 2)
-            .simultaneousGesture(TapGesture().onEnded {
-                store.markPullRequestOpenedExternally(pr)
-            })
+        }
+        .state(pullRequestState(pr.state), color: pullRequestSlot(for: pr.state).textColor)
+    }
+
+    private func pullRequestLine(_ pr: GitHubPullRequestInfo) -> String {
+        [pr.title, pr.checksSummary].filter { !$0.isEmpty }.joined(separator: SheetRowLine.separator)
+    }
+
+    private func pullRequestVoice(_ pr: GitHubPullRequestInfo) -> String {
+        [
+            lang.t("Open pull request #\(pr.number) on GitHub", "在 GitHub 上打开拉取请求 #\(pr.number)"),
+            pr.ownerRepo,
+            pullRequestState(pr.state),
+            pullRequestLine(pr),
+        ].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
+    }
+
+    private func pullRequestState(_ state: GitHubPullRequestInfo.PRState) -> String? {
+        switch state {
+        case .open: lang.t("Open", "已打开")
+        case .merged: lang.t("Merged", "已合并")
+        case .closed: lang.t("Closed", "已关闭")
+        case .draft: lang.t("Draft", "草稿")
+        case .unknown: nil
         }
     }
 
-    // MARK: - Metadata & Semantic Mapping Helpers
-
-    private func documentSubtitle(for artifact: ArtifactSnapshot) -> TimedText {
-        let trimmedSummary = artifact.summary.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmedSummary.isEmpty {
-            return TimedText([trimmedSummary], nil, lang)
-        }
-        if artifact.requestFeedback {
-            return TimedText(artifact.updatedAt, lang) { [lang] ago in
-                guard let ago else { return lang.t("Draft", "草稿") }
-                return lang.t("Draft · updated \(ago)", "草稿 · \(ago)更新")
-            }
-        }
-        if artifact.kind == .implementationPlan {
-            return TimedText(["v\(artifact.version)"], artifact.updatedAt, lang)
-        }
-        if artifact.kind == .walkthrough {
-            return TimedText([lang.t("Ready", "已就绪")], artifact.updatedAt, lang)
-        }
-        return TimedText([FilePatchDiff.cleanDisplayFilePath(artifact.artifactPath)], nil, lang)
-    }
+    // MARK: - Pictures and colours
 
     private func artifactIconName(for kind: ArtifactKind) -> String {
         switch kind {
@@ -651,24 +515,6 @@ public struct ConversationOverviewSheetView: View {
         case .imageAsset: return "photo.fill"
         case .videoAsset: return "play.rectangle.fill"
         case .unsupportedAsset: return "doc.fill"
-        }
-    }
-
-    private func artifactAccentSlot(for artifact: ArtifactSnapshot) -> PocketIonAccentSlot {
-        if artifact.requestFeedback { return .amber }
-        switch artifact.kind {
-        case .implementationPlan:
-            return .violet
-        case .walkthrough:
-            return .emerald
-        case .taskList, .generativeUIHTML, .jupyterNotebook:
-            return .cyan
-        case .urlBookmark, .pdfDocument:
-            return .ionBlue
-        case .imageAsset, .videoAsset:
-            return .violet
-        case .unsupportedAsset:
-            return .neutral
         }
     }
 

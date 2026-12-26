@@ -192,6 +192,7 @@ public struct PocketIonListRow<Trailing: View>: View {
     public var trailingInset: CGFloat
     private var timedTitle: TimedText?
     private var timedSubtitle: TimedText?
+    private var stateColor: Color?
     private let trailing: Trailing
 
     @Environment(\.pocketIonLargestText) private var largestText
@@ -365,7 +366,7 @@ public struct PocketIonListRow<Trailing: View>: View {
     /// One text, so that it is cut off at its end or wraps as a whole.
     private var secondLine: Text {
         guard let subtitleState, !subtitleState.isEmpty else { return Text(subtitle ?? "") }
-        let state = Text(subtitleState).foregroundStyle(subtitleDot?.textColor ?? subtitleColor)
+        let state = Text(subtitleState).foregroundStyle(stateColor ?? subtitleDot?.textColor ?? subtitleColor)
         guard let subtitle, !subtitle.isEmpty else { return state }
         return Text("\(state) · \(subtitle)")
     }
@@ -442,6 +443,14 @@ public extension PocketIonListRow {
     func subtitle(_ text: TimedText) -> Self {
         var row = self
         row.timedSubtitle = text
+        return row
+    }
+
+    /// The state the second line starts with, in its colour and without a dot. `nil` when it isn't known.
+    func state(_ text: String?, color: Color) -> Self {
+        var row = self
+        row.subtitleState = text
+        row.stateColor = color
         return row
     }
 }
