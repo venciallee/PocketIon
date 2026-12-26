@@ -9,7 +9,7 @@ public enum class ActivityTaskSection {
     /** "Finished · 5" */
     public fun title(count: Int, language: AppLanguage): String {
         val name = when (this) {
-            WAITING -> language.t("Needs you", "需要确认")
+            WAITING -> UeWords.needsYou(language)
             RUNNING -> language.t("Running", "运行中")
             FINISHED -> language.t("Finished", "已完成")
         }

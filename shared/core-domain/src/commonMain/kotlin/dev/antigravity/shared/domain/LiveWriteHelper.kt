@@ -15,6 +15,7 @@ import kotlinx.coroutines.CancellationException
  *   [rollback] and surfaces an honest user-facing message via [onUnsupported] — using
  *   `profile.userFacingUnsupportedMessage(capability)` when the host does not implement the RPC.
  *   Never silently swallows live write errors.
+ * - A cancelled write is rolled back too: nobody knows whether it arrived, so nothing may say that it did.
  */
 internal suspend fun <T> performLiveCapabilityWrite(
     client: AntigravityKmpRpcClient?,
@@ -27,6 +28,7 @@ internal suspend fun <T> performLiveCapabilityWrite(
     return try {
         block(client)
     } catch (c: CancellationException) {
+        rollback()
         throw c
     } catch (e: AntigravityRpcError) {
         rollback()

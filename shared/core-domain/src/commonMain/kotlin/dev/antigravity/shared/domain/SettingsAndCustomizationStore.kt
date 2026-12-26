@@ -15,6 +15,7 @@ import dev.antigravity.shared.model.PermissionRuleEntry
 import dev.antigravity.shared.model.SlashCommandItem
 import dev.antigravity.shared.model.SyncedPermissionSettingsSnapshot
 import dev.antigravity.shared.model.ThinkingEffortLevel
+import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.platform.InMemoryPreferencesStore
 import dev.antigravity.shared.platform.KeyValuePreferencesStore
 import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
@@ -662,14 +663,10 @@ public class SettingsAndCustomizationStore(
             return PermissionPresetWriteResult(succeeded = true)
         }
         if (!isHostOnline || client == null) {
-            val lang = _state.value.appearance.language
-            val offlineMsg = lang.t(
-                "Paired Mac/PC is offline. Connect it to sync permission settings.",
-                "已配对的 Mac/PC 当前离线，连接后才能同步修改权限设置。",
-            )
+            val offlineMsg = UeWords.permissionsNeedComputer(_state.value.appearance.language)
             _state.update { it.copy(permissionSyncError = offlineMsg) }
             recordCapabilityError(offlineMsg)
-            return PermissionPresetWriteResult(succeeded = false, errorMessage = offlineMsg)
+            return PermissionPresetWriteResult(succeeded = false, errorMessage = offlineMsg, isOffline = true)
         }
 
         var released = false

@@ -2038,6 +2038,9 @@ class ExtendedDomainStoresTest {
             isLiveMode = true,
         )
         assertFalse(offlineRes.succeeded)
+        assertTrue(offlineRes.isOffline)
+        assertFalse(failedLocal.isOffline)
+        assertEquals("Your computer is offline. Connect it to change the permissions.", offlineRes.errorMessage)
         assertEquals(AgentPermissionPreset.TURBO, store.state.value.localPermissionPreset)
 
         // 6. Per-conversation draft override does NOT mutate global Settings

@@ -1,6 +1,7 @@
 package dev.antigravity.shared.domain
 
 import dev.antigravity.shared.model.AgentsHostFilterScope
+import dev.antigravity.shared.model.ConversationPlace
 import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.RemoteHostInstance
 import dev.antigravity.shared.protocol.ConnectionLifecyclePhase
@@ -244,6 +245,25 @@ class HostStatusBoardTest {
         assertEquals(offline, trying.page(isSendBlocked = true))
         assertEquals(signedOut, signedOut.page(isSendBlocked = true))
         assertEquals(noNetwork, signedOut.page(isSendBlocked = true, hasInternet = false))
+    }
+
+    @Test
+    fun whereItRunsOnlySaysWhetherItCanBeReached() {
+        val online = setOf(HostShown.ONLINE, HostShown.CATCHING_UP, HostShown.SYNCING, HostShown.DELAYED)
+        for (state in HostShown.entries) {
+            val place = when (state) {
+                in online -> ConversationPlace.State.ONLINE
+                HostShown.TRYING -> ConversationPlace.State.RECONNECTING
+                else -> ConversationPlace.State.OFFLINE
+            }
+            assertEquals(place, HostStatusShown(state).place, state.name)
+        }
+        // Another computer that connects says nothing about this one, and a short loss of this one isn't shown yet.
+        val lost = connected.copy(isConnected = false, isConnecting = true)
+        val inputs = lost.hostStatusInputs(health("b" to HostBusinessSyncState.UNAVAILABLE))
+        val board = HostStatusBoard().next(connected.hostStatusInputs(health("b" to HostBusinessSyncState.UNAVAILABLE)), 0).next(inputs, 100)
+        assertEquals(ConversationPlace.State.OFFLINE, board.shown.getValue("host:b").place)
+        assertEquals(ConversationPlace.State.ONLINE, board.shown.getValue("host:a").place)
     }
 
     @Test

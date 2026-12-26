@@ -4,6 +4,7 @@ import dev.antigravity.shared.model.SheetListState.Body
 import dev.antigravity.shared.model.SheetListState.LastRow
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 
 /** The same cases as `SheetListStateTests.swift`. */
 class SheetListStateTest {
@@ -108,5 +109,38 @@ class SheetListStateTest {
             "Sign in again on the computer, then retry.",
             (state(failure = signIn, computer = "").body as Body.Failed).message,
         )
+    }
+
+    /** A folder that couldn't be read comes back as words only. A rejected sign-in must not end as an empty folder. */
+    @Test
+    fun aFailureThatIsOnlyWords() {
+        fun kind(words: String) = SheetListFailure.from(words)?.kind
+        assertNull(SheetListFailure.from(null))
+        assertNull(SheetListFailure.from("  \n"))
+        listOf("Unauthorized", "Unauthorized (401/403)", "HTTP 401", "http error 403: forbidden").forEach {
+            assertEquals(SheetListFailure.Kind.SIGN_IN, kind(it), it)
+        }
+        listOf(
+            "The request timed out.",
+            "Request timed out (504). Tap Retry to try again.",
+            "Host is offline",
+            "The network connection was lost.",
+            "HTTP 503",
+            "HTTP -1: reset",
+        ).forEach { assertEquals(SheetListFailure.Kind.NO_ANSWER, kind(it), it) }
+        val google = SheetListFailure.from("Session expired", needsGoogleSignIn = true)
+        assertEquals(googleSignIn.message("MacBook Pro", AppLanguage.ENGLISH), google?.message("MacBook Pro", AppLanguage.ENGLISH))
+    }
+
+    @Test
+    fun whatAPathIsCalledSaysNothingAboutTheFailure() {
+        listOf(
+            "HTTP 500: internal",
+            "HTTP 500: open /Users/dev/app-403: permission denied",
+            "HTTP 404: no such folder: /srv/connection-pool/401",
+            "Couldn’t read /Users/dev/app-403",
+            "No folder /srv/offline-maps",
+        ).forEach { assertEquals(SheetListFailure.Kind.OTHER, SheetListFailure.from(it)?.kind, it) }
+        assertEquals(SheetListFailure.Kind.SIGN_IN, SheetListFailure.from("HTTP 403: /srv/connection-pool")?.kind)
     }
 }
