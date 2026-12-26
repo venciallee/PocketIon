@@ -786,6 +786,8 @@ public enum PocketIonWords {
     public static func allComputers(_ language: AppLanguage) -> String { language.t("All computers", "全部电脑") }
     /// The computer is reached through Google, and the sign-in on this phone ran out. Not: Sign in again on the computer
     public static func googleSignInExpired(_ language: AppLanguage) -> String { language.t("Your Google sign-in has expired. Sign in again, then retry.", "Google 登录已过期。请重新登录，然后重试。") }
+    /// Under the path in Choose folder, when the Antigravity on the computer is too old to list folders. Not: This computer can’t show its folders yet
+    public static func cantBrowseFolders(_ language: AppLanguage) -> String { language.t("This version of Antigravity can’t browse folders. Enter a path above.", "这个版本的 Antigravity 暂不支持浏览文件夹，请在上方输入路径。") }
     /// The Antigravity on the computer is too old for it. Not: Needs PC update
     public static func needsUpdate(_ language: AppLanguage) -> String { language.t("Needs an update", "需要更新") }
     /// Shows how to update Antigravity or this app. In the title it stands before the name of what is behind: Update Antigravity, and under it the computer; Update PocketIon. Not: Update PC, Upgrade · 更新电脑端

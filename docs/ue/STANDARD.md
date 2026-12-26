@@ -671,6 +671,7 @@ That is iPhone. Android has the ripple.
 | Your computer | 你的电脑 | In a sentence about a computer without a name. Inside the sentence without its capital | The computer, The host |
 | All computers | 全部电脑 | The choice that shows every computer | All hosts |
 | Your Google sign-in has expired. Sign in again, then retry. | Google 登录已过期。请重新登录，然后重试。 | The computer is reached through Google, and the sign-in on this phone ran out | Sign in again on the computer |
+| This version of Antigravity can’t browse folders. Enter a path above. | 这个版本的 Antigravity 暂不支持浏览文件夹，请在上方输入路径。 | Under the path in Choose folder, when the Antigravity on the computer is too old to list folders | This computer can’t show its folders yet |
 | Needs an update | 需要更新 | The Antigravity on the computer is too old for it | Needs PC update |
 | Update | 更新 | Shows how to update Antigravity or this app. In the title it stands before the name of what is behind: Update Antigravity, and under it the computer; Update PocketIon | Update PC, Upgrade · 更新电脑端 |
 | Not available | 不可用 | Only read aloud, for a row that can’t be picked. Its second line says why | Disabled |
