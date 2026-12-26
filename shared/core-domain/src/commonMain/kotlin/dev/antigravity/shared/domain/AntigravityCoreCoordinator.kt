@@ -1065,6 +1065,23 @@ public class AntigravityCoreCoordinator(
             ConnectionPresentation(connection, states)
         }.distinctUntilChanged()
 
+    /**
+     * What is shown of every computer, by [statusKey]. Whatever decides something asks [ConnectionState.displaySyncState].
+     * Starts with the first screen that reads it: the iPhone app has its own twin and never does.
+     */
+    public val hostStatuses: StateFlow<Map<String, HostStatusShown>> by lazy {
+        val presenter = HostStatusPresenter(
+            scope = scope,
+            inputs = combine(connectionState, hostSyncHealthFlow, isAppInForegroundState) { connection, health, isForeground ->
+                if (isForeground) connection.hostStatusInputs(health, isVerificationMode) else null
+            },
+            clockMs = { deadlineClockMs() },
+            onStopped = { e -> connectionStore.recordDiagnosticEvent("host-status-stopped", e.message ?: "unknown") },
+        )
+        presenter.start()
+        presenter.shown
+    }
+
     public val syncState: StateFlow<ConversationSyncState>
         get() = conversationSyncStore.state
 

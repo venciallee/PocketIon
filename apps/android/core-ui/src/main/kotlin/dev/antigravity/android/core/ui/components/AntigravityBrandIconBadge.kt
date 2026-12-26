@@ -151,6 +151,9 @@ private const val MARK_GRID = 24f
 const val BRAND_RING_RADIUS: Float = 8.2f
 const val BRAND_LINE_WIDTH: Float = 2.2f
 
+/** How much of the square of the mark its ring is across, with its line. */
+const val BRAND_MARK_RING_SHARE: Float = (2 * BRAND_RING_RADIUS + BRAND_LINE_WIDTH) / MARK_GRID
+
 /** The mark's `>_` round (0, 0), the middle of the ring. One step of the mark's grid is [unit] long. */
 fun brandPromptPath(unit: Float): Path = Path().apply {
     moveTo(-3.3f * unit, -2.5f * unit)

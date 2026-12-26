@@ -253,7 +253,16 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
     case pairQRNoCamera = "UE00G_PAIR_QR_NO_CAMERA"
     case linkExpired = "UE00H_LINK_EXPIRED"
     case pairQRNoCameraOffline = "UE00I_PAIR_QR_NO_CAMERA_OFFLINE"
+    case signInOpening = "UE00K_SIGN_IN_OPENING"
+    case signInSlow = "UE00L_SIGN_IN_SLOW"
+    case signInPage = "UE00M_SIGN_IN_PAGE"
+    case signInDone = "UE00N_SIGN_IN_DONE"
+    case signInContinue = "UE00O_SIGN_IN_CONTINUE"
+    case signInError = "UE00P_SIGN_IN_ERROR"
+    case welcomeConnecting = "UE00Q_WELCOME_CONNECTING"
+    case signInReturning = "UE00R_SIGN_IN_RETURNING"
     case globalSearch = "UE01C_GLOBAL_SEARCH"
+    case hostStatus = "UE01D_HOST_STATUS"
     case sidebarPinned = "UE01E_SIDEBAR_PINNED"
     case sidebarOffline = "UE01F_SIDEBAR_OFFLINE"
     case sidebarFolded = "UE01G_SIDEBAR_FOLDED"
@@ -306,8 +315,26 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
             return .linkExpired
         case "ue00i", "pair-qr-no-camera-offline":
             return .pairQRNoCameraOffline
+        case "ue00k", "sign-in-opening":
+            return .signInOpening
+        case "ue00l", "sign-in-slow":
+            return .signInSlow
+        case "ue00m", "sign-in-page":
+            return .signInPage
+        case "ue00n", "sign-in-done":
+            return .signInDone
+        case "ue00o", "sign-in-continue":
+            return .signInContinue
+        case "ue00p", "sign-in-error":
+            return .signInError
+        case "ue00q", "welcome-connecting":
+            return .welcomeConnecting
+        case "ue00r", "sign-in-returning":
+            return .signInReturning
         case "ue01c", "global-search", "search":
             return .globalSearch
+        case "ue01d", "host-status":
+            return .hostStatus
         case "ue01e", "sidebar-pinned":
             return .sidebarPinned
         case "ue01f", "sidebar-offline":
@@ -365,5 +392,16 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
         default:
             return nil
         }
+    }
+}
+
+extension ShowcaseSceneCase {
+    /// What a scene needs of the store besides its data.
+    @MainActor
+    func prepare(_ store: AntigravitySessionStore) {
+        guard self == .welcomeConnecting else { return }
+        store.isConnectingToBackend = true
+        // The long way of saying it, which must not be on screen.
+        store.connectionStatusText = "Pairing with MacBook Pro via Google Cloud Relay…"
     }
 }

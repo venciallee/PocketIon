@@ -44,6 +44,7 @@ import dev.antigravity.shared.model.LaunchShow
 import dev.antigravity.shared.model.ProjectWorkspace
 import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.RemoteHostInstance
+import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.platform.InMemorySecretStore
 import dev.antigravity.shared.platform.SavedBackendCredentials
 import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
@@ -351,7 +352,7 @@ class LaunchIntoHomeUiTest {
         assertEquals(4, ionsNow())
         assertEquals("the real mark is hidden until its ion is there", 0f, computerMarkWidth())
         runToEnd()
-        assertEquals("as large as it always is", 13f, computerMarkWidth())
+        assertEquals("as large as it always is", UeSpec.Computer.MARK.toFloat(), computerMarkWidth())
         assertMarksAreAllThere()
     }
 
@@ -435,7 +436,7 @@ class LaunchIntoHomeUiTest {
         composeRule.runOnUiThread { motion.wentToBackground() }
         frame(2)
         nodes("launch-overlay").assertCountEquals(0)
-        assertEquals("as large as it always is", 13f, computerMarkWidth())
+        assertEquals("as large as it always is", UeSpec.Computer.MARK.toFloat(), computerMarkWidth())
         assertMarksAreAllThere()
     }
 
