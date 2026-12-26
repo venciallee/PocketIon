@@ -207,10 +207,11 @@ extension AntigravityInteractiveUITests {
             settle()
 
             if view.popup == "table" {
-                XCTAssertTrue(
-                    app.descendants(matching: .any)["markdown-table-full-row-0"].firstMatch.waitForExistence(timeout: 4),
-                    "The rows of the table must be there"
-                )
+                // It has no bar at the bottom, and once nothing was left for the rows: they existed without being seen.
+                let row = app.descendants(matching: .any)["markdown-table-full-row-5"].firstMatch
+                XCTAssertTrue(row.waitForExistence(timeout: 4), "The rows of the table must be there")
+                XCTAssertGreaterThan(row.frame.minY, close.frame.maxY, "The rows stand under the bar")
+                XCTAssertGreaterThan(row.frame.height, 20)
             }
             XCTAssertEqual(close.label, "Close")
             XCTAssertEqual(share.label, "Share")

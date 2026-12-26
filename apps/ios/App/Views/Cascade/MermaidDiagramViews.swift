@@ -1239,6 +1239,7 @@ internal struct MermaidFullScreenModalView: View {
                 .fixedSize()
                 .textSelection(.enabled)
                 .padding(.horizontal, 16)
+                .padding(.top, 12)
                 .padding(.bottom, 24)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

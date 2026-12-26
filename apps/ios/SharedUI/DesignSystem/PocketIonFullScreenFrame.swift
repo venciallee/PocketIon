@@ -53,8 +53,7 @@ public struct PocketIonFullScreenFrame<Extra: View, BottomBar: View, Content: Vi
 
     /// - Parameters:
     ///   - isPushed: opened from a list inside a sheet, so its button goes back instead of closing.
-    ///   - standsBelowBar: content with a pinned head of its own starts below the bar instead of running on under it. A lazy
-    ///     list that scrolls both ways draws nothing under an inset bar.
+    ///   - standsBelowBar: content with a pinned head of its own stands between the bars instead of running on under them.
     ///   - onClose: only if closing is more than leaving the view.
     ///   - onShare: `nil` if there is nothing to share, or not yet.
     ///   - extra: buttons left of Share, 44 high. Over a picture they are right of it.
@@ -130,8 +129,8 @@ public struct PocketIonFullScreenFrame<Extra: View, BottomBar: View, Content: Vi
             VStack(spacing: 0) {
                 bar
                 moving
+                bottom
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) { bottom }
         case .page:
             // The text runs on under the bar and the buttons, and stops clear of both.
             moving
@@ -241,7 +240,8 @@ public struct PocketIonFullScreenFrame<Extra: View, BottomBar: View, Content: Vi
     }
 
     private var bottom: some View {
-        bottomBar
+        // Without the stack no bar at all would take the whole height, and leave none for the content.
+        VStack(spacing: 0) { bottomBar }
             .frame(maxWidth: .infinity, alignment: .trailing)
             .opacity(chromeOpacity)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bottomBarHeight = $0 }
