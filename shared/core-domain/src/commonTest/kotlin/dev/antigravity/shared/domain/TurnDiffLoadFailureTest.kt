@@ -1,9 +1,11 @@
 package dev.antigravity.shared.domain
 
+import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.CodeActionPayload
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
+import dev.antigravity.shared.model.GitCommitDraft
 import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.RemoteHostInstance
 import dev.antigravity.shared.model.SheetListFailure
@@ -46,7 +48,26 @@ class TurnDiffLoadFailureTest {
         assertEquals("This host does not support Turn Diff", unimplemented.detail)
         val other = DiffLoadFailure.from(AntigravityRpcError.HttpError(504, "deadline exceeded"), unsupported)
         assertEquals(DiffLoadFailure.Kind.OTHER, other.kind)
-        assertTrue(other.detail.contains("504"))
+        assertEquals("Your computer didn’t answer.", other.detail)
+        assertEquals(
+            "MacBook Pro 没有回应。",
+            DiffLoadFailure.from(
+                AntigravityRpcError.HttpError(504, "deadline exceeded"),
+                unsupported,
+                computer = "MacBook Pro.local",
+                language = AppLanguage.ZH_HANS,
+            ).detail,
+        )
+    }
+
+    @Test
+    fun aRefusalPassesOnWhatTheComputerSaidAndNeverACode() {
+        assertEquals("", DiffLoadFailure.from(AntigravityRpcError.Unauthorized(), "").detail)
+        assertEquals("", DiffLoadFailure.from(AntigravityRpcError.HttpError(403, ""), "").detail)
+        assertEquals(
+            "Token was revoked",
+            DiffLoadFailure.from(AntigravityRpcError.HttpError(401, """{"message":"Token was revoked"}"""), "").detail,
+        )
     }
 
     @Test
@@ -124,10 +145,46 @@ class TurnDiffLoadFailureTest {
         }
     }
 
-    private fun clientResponding(status: HttpStatusCode, beforeAnswer: suspend () -> Unit = {}): AntigravityKmpRpcClient {
+    @Test
+    fun aFileThatCouldNotBeRevertedIsBackInTheListAndTheOneWhoAskedHearsWhy() = runTest {
+        withContext(Dispatchers.Default) {
+            val notices = mutableListOf<String>()
+            val store = ReviewAndVcsStore(onCapabilityError = { notices += it }, computerName = { "MacBook Pro" })
+            store.refreshTurnDiff(clientResponding(HttpStatusCode.GatewayTimeout), "cas-diff-fail", fallbackSteps = listOf(editStep()))
+            val path = store.state.value.diffs.single().filePath
+
+            val refusal = store.discardFile(clientResponding(HttpStatusCode.InternalServerError), "cas-diff-fail", path)
+            assertEquals(HttpStatusCode.InternalServerError.value, (refusal as? AntigravityRpcError.HttpError)?.statusCode)
+            assertEquals(listOf(path), store.state.value.diffs.map { it.filePath })
+            assertTrue(notices.isEmpty(), "The toast with Retry says it, so nothing says it twice")
+
+            assertNull(store.discardFile(clientResponding(HttpStatusCode.OK, body = "{}"), "cas-diff-fail", path))
+            assertTrue(store.state.value.diffs.isEmpty())
+        }
+    }
+
+    @Test
+    fun aFailedReviewActionNamesTheComputerOfTheConversation() = runTest {
+        withContext(Dispatchers.Default) {
+            val notices = mutableListOf<String>()
+            val store = ReviewAndVcsStore(
+                onCapabilityError = { notices += it },
+                language = { AppLanguage.ZH_HANS },
+                computerName = { id -> "MacBook Pro".takeIf { id == "cas-1" } },
+            )
+            store.commitChanges(clientResponding(HttpStatusCode.GatewayTimeout), "cas-1", GitCommitDraft(message = "Fix the limiter"))
+            assertEquals("无法提交更改 · MacBook Pro 没有回应。", notices.single())
+        }
+    }
+
+    private fun clientResponding(
+        status: HttpStatusCode,
+        body: String = "host error",
+        beforeAnswer: suspend () -> Unit = {},
+    ): AntigravityKmpRpcClient {
         val engine = MockEngine {
             beforeAnswer()
-            respond("host error", status)
+            respond(body, status)
         }
         return AntigravityKmpRpcClient(
             host = RemoteHostInstance(

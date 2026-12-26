@@ -12,14 +12,16 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onChildren
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
+import dev.antigravity.android.ui.chat.ApprovalCommandDetailBottomSheet
+import dev.antigravity.android.ui.chat.ApprovalCommandDetailPreview
 import dev.antigravity.android.ui.chat.CascadeStepItemView
-import dev.antigravity.android.ui.chat.CommandOutputFullScreenDialog
 import dev.antigravity.android.ui.chat.CommandOutputFullScreenPreview
 import dev.antigravity.android.ui.chat.ContextCandidateSubtitle
 import dev.antigravity.android.ui.chat.OfflineReconnectingLiveLine
@@ -123,25 +125,39 @@ class TimesInPlaceUiTest {
     fun aCommandSaysHowLongItTook() {
         var command by mutableStateOf(
             CommandOutputFullScreenPreview(
-                commandLine = "go test ./...", output = "ok", exitCode = 0, durationMs = 42_000, hostLabel = null, isRunning = false,
+                sentence = "Ran the tests", commandLine = "go test ./...", output = "ok", exitCode = 0, durationMs = 42_000,
+                hostLabel = null, isRunning = false,
             ),
         )
-        show { CommandOutputFullScreenDialog(preview = command, onDismiss = {}) }
-        composeRule.onNodeWithText("exit 0 · 42s", substring = true).assertIsDisplayed()
+        show { ApprovalCommandDetailBottomSheet(ApprovalCommandDetailPreview.fromCommandOutput(command), onDismiss = {}) }
+        composeRule.onNodeWithText("Ran the tests").assertIsDisplayed()
+        composeRule.onNodeWithText("Finished in 42s").assertIsDisplayed()
 
         command = command.copy(durationMs = 372_000)
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("exit 0 · 6m", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Finished in 6m").assertIsDisplayed()
 
         command = command.copy(exitCode = null, isRunning = true)
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("running", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Running…").assertIsDisplayed()
         composeRule.onNodeWithText("6:12", substring = true).assertDoesNotExist()
 
-        command = command.copy(exitCode = 0, durationMs = null, isRunning = false)
+        command = command.copy(sentence = "", exitCode = 0, durationMs = null, isRunning = false)
         composeRule.waitForIdle()
         composeRule.onNodeWithText("6m", substring = true).assertDoesNotExist()
         composeRule.onNodeWithText("0s", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun aCommandNobodyNamedIsNamedInTheLanguageOfTheApp() {
+        val command = CommandOutputFullScreenPreview(
+            sentence = "", commandLine = "", output = "ok", exitCode = 0, durationMs = null, hostLabel = null, isRunning = false,
+        )
+        show(AppLanguage.ZH_HANS) {
+            ApprovalCommandDetailBottomSheet(ApprovalCommandDetailPreview.fromCommandOutput(command), onDismiss = {})
+        }
+        composeRule.onNodeWithText("Command").assertDoesNotExist()
+        composeRule.onAllNodesWithText("命令").onFirst().assertIsDisplayed()
     }
 
     @Test

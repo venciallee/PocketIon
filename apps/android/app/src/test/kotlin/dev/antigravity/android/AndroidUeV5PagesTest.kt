@@ -110,7 +110,7 @@ class AndroidUeV5PagesTest(private val theme: String) {
         capture("settings")
         // The row names the version and what to do about it; the versions that fit are in the sheet.
         composeRule.onNodeWithText("Antigravity 2.33.1", useUnmergedTree = true).assertExists()
-        composeRule.onNodeWithText("Update PC", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithText("Update", useUnmergedTree = true).assertExists()
     }
 
     @Test

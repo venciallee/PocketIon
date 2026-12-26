@@ -1,28 +1,26 @@
 package dev.antigravity.android.ui.chat
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.Alignment
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -33,28 +31,30 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
+import dev.antigravity.android.core.ui.components.PocketIonListRow
 import dev.antigravity.android.core.ui.components.PocketIonModalSheet
 import dev.antigravity.android.core.ui.components.PocketIonPermissionRiskRamp
-import dev.antigravity.android.core.ui.components.PocketIonSegmentedGroup
-import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
-import dev.antigravity.android.core.ui.components.pocketIonSegmentedShape
-import dev.antigravity.android.core.ui.icons.LineGlyphs
+import dev.antigravity.android.core.ui.components.PocketIonSheetPage
+import dev.antigravity.android.core.ui.components.SheetHeader
+import dev.antigravity.android.core.ui.components.SheetKind
+import dev.antigravity.android.core.ui.components.SheetLastRow
+import dev.antigravity.android.core.ui.components.SheetListScope
+import dev.antigravity.android.core.ui.components.SheetRowLineText
+import dev.antigravity.android.core.ui.components.SheetTags
 import dev.antigravity.android.core.ui.icons.toAccentSlot
 import dev.antigravity.android.core.ui.icons.toMaterialIcon
-import dev.antigravity.android.core.ui.motion.AntigravityMotion
-import dev.antigravity.android.core.ui.motion.antigravityTactilePress
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
-import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.ui.home.AgentsHomeScreen
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AppLanguage
+import dev.antigravity.shared.model.RemoteConnectionChannel
+import dev.antigravity.shared.model.SheetListFailure
+import dev.antigravity.shared.model.SheetRowLine
+import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.model.localizedSummaryDescription
 import dev.antigravity.shared.model.localizedTitle
 import kotlinx.coroutines.CancellationException
@@ -63,13 +63,10 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 
 /**
- * PocketIon v2 Android Permissions Preset Bottom Sheet (`100_Android_Permissions.html` /
- * `v2-and-permissions.png` + Porcelain Light `095`):
- * - Full-width M3 modal bottom sheet (`PocketIonModalSheet`, `shadowElevation = 0.dp`, `28dp` corners)
- * - Color-coded Permission Risk Ramp (Emerald → Ion Blue → Amber on local; Emerald → Amber on Cloud)
- * - Android 16 M3 Expressive segmented cards (`2dp` gaps, `20dp`/`4dp` corners, `40×40dp r12` icon boxes)
- * - Honest Turbo risk copy (`"Run all commands without restrictions."`) + Amber `"High risk"` badge
- * - Monochrome checkmark indicator (zero blue-flood, zero amber button fill).
+ * What the agent may do on its own (`v2-and-permissions`). A tap applies at once and closes the sheet. When it can't be
+ * saved the old choice comes back, and the sheet stays open and says why.
+ *
+ * @param actionScope outlives the sheet, so that closing it doesn't stop a choice on its way to the computer.
  */
 @Composable
 fun PermissionsPresetOverlayScreen(
@@ -83,38 +80,17 @@ fun PermissionsPresetOverlayScreen(
     actionScope: CoroutineScope? = null,
     modifier: Modifier = Modifier,
 ) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val spacing = style.spacing
-    val radii = style.radii
-    val lang = LocalAppLanguage.current
-    val haptics = LocalHapticFeedback.current
-    val fallbackScope = rememberCoroutineScope()
-    val effectiveScope = actionScope ?: fallbackScope
-
-    val settingsState by coordinator.settingsStore.state.collectAsStateWithLifecycle()
-    val syncState by coordinator.syncState.collectAsStateWithLifecycle()
-    val targetCascadeId = if (showHomeBackdrop) null else cascadeId?.takeIf { it.isNotBlank() }
-    val resolvedIsGlobalSettings = isGlobalSettings ?: (showHomeBackdrop || targetCascadeId == null)
-    val activeSummary = remember(syncState.summaries, targetCascadeId) {
-        if (targetCascadeId == null) null
-        else syncState.summaries.firstOrNull { it.cascadeId == targetCascadeId }
-    }
-    val activePreset = if (resolvedIsGlobalSettings) {
-        settingsState.permissionPresetFor(isRemote = isRemote)
-    } else {
-        settingsState.effectivePermissionPresetFor(
-            cascadeId = targetCascadeId,
-            isRemote = isRemote,
-            summaryOverride = activeSummary?.permissionPreset,
-        )
-    }
-    val availablePresets = remember(isRemote) {
-        AgentPermissionPreset.availablePresets(isRemote = isRemote)
-    }
-
-    val homeBackdrop: (@Composable androidx.compose.foundation.layout.BoxScope.() -> Unit)? = if (showHomeBackdrop) {
-        {
+    val language = LocalAppLanguage.current
+    val conversation = cascadeId?.takeIf { it.isNotBlank() && !showHomeBackdrop }
+    val choice = rememberPermissionChoice(
+        coordinator = coordinator,
+        target = PermissionTarget(isRemote, isGlobal = isGlobalSettings ?: (conversation == null), cascadeId = conversation),
+        actionScope = actionScope,
+        onSaved = onDismiss,
+    )
+    val canvas = if (showHomeBackdrop) LocalPocketIonStyle.current.colors.canvasObsidian else Color.Transparent
+    Box(modifier = modifier.background(canvas)) {
+        if (showHomeBackdrop) {
             AgentsHomeScreen(
                 coordinator = coordinator,
                 onOpenSidebar = {},
@@ -126,204 +102,300 @@ fun PermissionsPresetOverlayScreen(
                 modifier = Modifier.fillMaxSize(),
             )
         }
-    } else {
-        null
-    }
-
-    PocketIonModalSheet(
-        title = if (isRemote) {
-            tr("Remote permissions", "远程权限")
-        } else {
-            tr("Permissions", "权限")
-        },
-        onDismiss = onDismiss,
-        modifier = modifier.background(if (showHomeBackdrop) colors.canvasObsidian else Color.Transparent),
-        sheetModifier = Modifier.testTag("permissions-preset-popover"),
-        showCloseButton = true,
-        closeTestTag = "btn-permissions-close",
-        backdrop = homeBackdrop,
-    ) {
-        // Permission Risk Ramp (3 segments local: Emerald / Ion Blue / Amber; 2 segments Cloud: Emerald / Amber)
-        if (!isRemote) {
-            PocketIonPermissionRiskRamp(
-                modifier = Modifier.padding(horizontal = spacing.s4),
-            )
-        } else {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = spacing.s4),
-                horizontalArrangement = Arrangement.spacedBy(style.metrics.progressSegmentGap),
-            ) {
-                listOf(colors.slotEmerald, colors.slotAmber).forEach { color ->
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(style.metrics.progressSegmentHeight)
-                            .clip(RoundedCornerShape(radii.full))
-                            .background(color),
-                    )
-                }
+        PocketIonModalSheet(
+            kind = SheetKind.Short,
+            header = SheetHeader.Title(permissionsTitle(isRemote, language)),
+            onDismiss = onDismiss,
+            modifier = Modifier.testTag("permissions-preset-popover"),
+            lastRow = choice.lastRow(language),
+            tags = PermissionTags,
+        ) {
+            permissionPresets(choice, language) {
+                onDismiss()
+                onOpenSettings()
             }
         }
-
-        // Android 16 M3 Expressive Segmented Preset Cards
-        PocketIonSegmentedGroup {
-            availablePresets.forEachIndexed { index, preset ->
-                val isSelected = activePreset == preset
-                val position = PocketIonSegmentedPosition.forIndex(index, availablePresets.size)
-                val shape = pocketIonSegmentedShape(position)
-                val interactionSource = remember { MutableInteractionSource() }
-                val cardBg = if (isSelected) colors.surfaceRowSelected else colors.surfacePopover
-
-                Surface(
-                    onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        effectiveScope.launch(start = CoroutineStart.UNDISPATCHED) {
-                            try {
-                                if (resolvedIsGlobalSettings) {
-                                    coordinator.updateGlobalPermissionPreset(
-                                        preset = preset,
-                                        isRemote = isRemote,
-                                    )
-                                } else {
-                                    coordinator.updateConversationPermissionPreset(
-                                        cascadeId = targetCascadeId,
-                                        preset = preset,
-                                        isRemote = isRemote,
-                                    )
-                                }
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (_: Throwable) {
-                                // Rolled back & surfaced via settingsStore
-                            }
-                        }
-                        onDismiss()
-                    },
-                    interactionSource = interactionSource,
-                    shape = shape,
-                    color = cardBg,
-                    border = if (colors.isDark) null else BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
-                    shadowElevation = 0.dp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = spacing.androidRowTwoLineHeight)
-                        .antigravityTactilePress(
-                            interactionSource = interactionSource,
-                            pressedScale = AntigravityMotion.ModelSwitch.PRESS_SCALE,
-                        )
-                        .semantics {
-                            selected = isSelected
-                            role = Role.RadioButton
-                        }
-                        .testTag("preset-option-${preset.name.lowercase()}"),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = spacing.s16, vertical = spacing.s12),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(spacing.s16),
-                    ) {
-                        PocketIonLeadingIconBox(
-                            icon = preset.semanticIcon.toMaterialIcon(),
-                            slot = preset.toAccentSlot(),
-                        )
-
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(spacing.s2),
-                        ) {
-                            Text(
-                                text = preset.localizedTitle(lang),
-                                style = style.typography.titleMedium,
-                                color = colors.inkReading,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = permissionPresetSubtitle(preset, lang),
-                                style = style.typography.bodyMedium,
-                                color = colors.inkSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-
-                        if (preset == AgentPermissionPreset.TURBO) {
-                            Surface(
-                                shape = RoundedCornerShape(radii.xs4 + spacing.s2),
-                                color = colors.slotAmber.copy(alpha = if (colors.isDark) 0.15f else 0.14f),
-                            ) {
-                                Text(
-                                    text = tr("High risk", "高风险"),
-                                    style = style.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = colors.slotAmberText,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    modifier = Modifier.padding(
-                                        horizontal = spacing.s8,
-                                        vertical = spacing.s4,
-                                    ),
-                                )
-                            }
-                        }
-
-                        if (isSelected) {
-                            Icon(
-                                imageVector = LineGlyphs.Tick,
-                                contentDescription = tr("Selected", "已选"),
-                                tint = colors.inkReading,
-                                modifier = Modifier.size(style.iconSizes.row),
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Scope & Settings guidance footer
-        Text(
-            text = if (resolvedIsGlobalSettings) {
-                if (isRemote) {
-                    tr(
-                        "Default for new Cloud conversations. Syncs with Settings › Permissions. Auto is local-only — Cloud offers Request Review or Turbo.",
-                        "新云端会话的默认权限，将与「设置 › 权限」同步。Auto 仅限本地主机，云端会话提供「每次审批」与「Turbo」。",
-                    )
-                } else {
-                    tr(
-                        "Default for new conversations. Syncs with Settings › Permissions. Auto is local-only — Cloud offers Request Review or Turbo.",
-                        "新会话的默认权限，将与「设置 › 权限」同步。Auto 仅限本地主机，云端会话提供「每次审批」与「Turbo」。",
-                    )
-                }
-            } else {
-                tr(
-                    "This conversation only. Default for new conversations: Settings › Permissions. Auto is local-only — Cloud offers Request Review or Turbo.",
-                    "仅作用于当前会话。新会话默认策略：设置 › 权限。Auto 仅限本地主机，云端会话提供「每次审批」与「Turbo」。",
-                )
-            },
-            style = style.typography.bodyMedium,
-            color = colors.inkSecondary,
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(radii.sm8))
-                .clickable {
-                    onDismiss()
-                    onOpenSettings()
-                }
-                .padding(horizontal = spacing.s4)
-                .testTag("preset-settings-footer"),
-        )
     }
 }
 
-private fun permissionPresetSubtitle(preset: AgentPermissionPreset, lang: AppLanguage): String = when (preset) {
-    AgentPermissionPreset.REQUEST_REVIEW ->
-        lang.t("Every command requires approval", "每条命令都需要你的审批")
-    AgentPermissionPreset.AUTO ->
-        lang.t("Sandboxed · safe commands auto-evaluated", "沙箱隔离 · 安全命令自动评估执行")
-    AgentPermissionPreset.TURBO ->
-        lang.t("Run all commands without restrictions.", "无审批直接运行所有命令。")
-    else -> preset.localizedSummaryDescription(lang)
+/** The same inside Add Context. */
+@Composable
+internal fun PermissionsPage(
+    coordinator: AntigravityCoreCoordinator,
+    target: PermissionTarget,
+    actionScope: CoroutineScope?,
+    onBack: () -> Unit,
+    onDismiss: () -> Unit,
+    onOpenSettings: () -> Unit,
+) {
+    val language = LocalAppLanguage.current
+    val choice = rememberPermissionChoice(coordinator, target, actionScope, onSaved = onDismiss)
+    PocketIonSheetPage(
+        header = SheetHeader.Title(permissionsTitle(target.isRemote, language), onBack = onBack),
+        modifier = Modifier.testTag("permissions-preset-popover"),
+        lastRow = choice.lastRow(language),
+        tags = PermissionTags.copy(back = "btn-add-context-back"),
+    ) {
+        permissionPresets(choice, language) {
+            onDismiss()
+            onOpenSettings()
+        }
+    }
+}
+
+/** Whose permission it is. */
+@Immutable
+internal data class PermissionTarget(
+    val isRemote: Boolean,
+    /** What new conversations start with, else one conversation's. */
+    val isGlobal: Boolean,
+    /** `null` with one that wasn't sent yet. */
+    val cascadeId: String?,
+)
+
+private val PermissionTags = SheetTags(lastRow = "permissions-sheet-sync-error")
+
+private fun permissionsTitle(isRemote: Boolean, language: AppLanguage): String =
+    if (isRemote) UeWords.cloudPermissions(language) else language.t("Permissions", "权限")
+
+/** The preset that is on, the one that is on by default, and saving another one. */
+@Stable
+private class PermissionChoice(
+    val target: PermissionTarget,
+    val active: AgentPermissionPreset,
+    val default: AgentPermissionPreset,
+    private val saving: PermissionSaving,
+) {
+    fun pick(preset: AgentPermissionPreset) = saving.pick(preset, isAlreadyOn = preset == active)
+
+    fun lastRow(language: AppLanguage): SheetLastRow? = saving.failed?.let { failed ->
+        SheetLastRow.Failed(failed.words(language)) { pick(failed.preset) }
+    }
+}
+
+@Stable
+private class PermissionSaving(
+    private val scope: CoroutineScope,
+    private val save: suspend (AgentPermissionPreset) -> PermissionSaveFailure?,
+) {
+    var failed by mutableStateOf<PermissionSaveFailure?>(null)
+        private set
+    var isSaved by mutableStateOf(false)
+        private set
+
+    fun pick(preset: AgentPermissionPreset, isAlreadyOn: Boolean) {
+        failed = null
+        if (isAlreadyOn) {
+            isSaved = true
+            return
+        }
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val failure = save(preset)
+            failed = failure
+            isSaved = failure == null
+        }
+    }
+}
+
+private data class PermissionSaveFailure(
+    val preset: AgentPermissionPreset,
+    /** The store's sentence. `null` when it didn't come that far. */
+    val sentence: String?,
+    /** Signing in again is what helps, whatever else is wrong. */
+    val signIn: SheetListFailure?,
+    val computer: String,
+) {
+    fun words(language: AppLanguage): String =
+        signIn?.message(computer, language) ?: sentence ?: UeWords.couldntSavePermissions(language)
+}
+
+@Composable
+private fun rememberPermissionChoice(
+    coordinator: AntigravityCoreCoordinator,
+    target: PermissionTarget,
+    actionScope: CoroutineScope?,
+    onSaved: () -> Unit,
+): PermissionChoice {
+    val settings by coordinator.settingsStore.state.collectAsStateWithLifecycle()
+    val sync by coordinator.syncState.collectAsStateWithLifecycle()
+    val ownScope = rememberCoroutineScope()
+    val scope = actionScope ?: ownScope
+    val saving = remember(coordinator, target, scope) {
+        PermissionSaving(scope) { preset -> coordinator.savePermission(preset, target) }
+    }
+    val currentOnSaved by rememberUpdatedState(onSaved)
+    // Only while the sheet is there: a choice that is saved later must not close what is open by then.
+    LaunchedEffect(saving.isSaved) {
+        if (saving.isSaved) currentOnSaved()
+    }
+    val global = settings.permissionPresetFor(isRemote = target.isRemote)
+    val active = if (target.isGlobal) {
+        global
+    } else {
+        settings.effectivePermissionPresetFor(
+            cascadeId = target.cascadeId,
+            isRemote = target.isRemote,
+            summaryOverride = sync.summaries.firstOrNull { it.cascadeId == target.cascadeId }?.permissionPreset,
+        )
+    }
+    return PermissionChoice(
+        target = target,
+        active = active,
+        default = if (target.isGlobal) AgentPermissionPreset.defaultPreset(isRemote = target.isRemote) else global,
+        saving = saving,
+    )
+}
+
+/** `null` when it was saved. The store has put the old choice back otherwise. */
+private suspend fun AntigravityCoreCoordinator.savePermission(
+    preset: AgentPermissionPreset,
+    target: PermissionTarget,
+): PermissionSaveFailure? = try {
+    val result = if (target.isGlobal) {
+        updateGlobalPermissionPreset(preset = preset, isRemote = target.isRemote)
+    } else {
+        updateConversationPermissionPreset(cascadeId = target.cascadeId, preset = preset, isRemote = target.isRemote)
+    }
+    if (result.succeeded) null else permissionSaveFailure(preset, result.errorMessage, answer = result.detail)
+} catch (error: CancellationException) {
+    throw error
+} catch (error: Exception) {
+    permissionSaveFailure(preset, sentence = null, answer = error.message)
+}
+
+/** What the computer wrote is for the log only. */
+private fun AntigravityCoreCoordinator.permissionSaveFailure(
+    preset: AgentPermissionPreset,
+    sentence: String?,
+    answer: String?,
+): PermissionSaveFailure {
+    val detail = answer ?: sentence
+    connectionStore.recordDiagnosticEvent(code = "permission-save", detail = detail.orEmpty())
+    val connection = connectionState.value
+    val host = connection.activeHost
+    val isRelay = host?.channel == RemoteConnectionChannel.CLOUD_RELAY
+    // The store has already said it when it was the computer that refused.
+    val signIn = SheetListFailure.from(detail, connection.needsGoogleSignIn)
+        ?.takeIf { it.kind == SheetListFailure.Kind.SIGN_IN && (sentence == null || connection.needsGoogleSignIn) }
+        ?.let { it.copy(isHostRefusal = it.isHostRefusal && !isRelay) }
+    return PermissionSaveFailure(preset, sentence, signIn, computer = host?.hostname.orEmpty())
+}
+
+private fun SheetListScope.permissionPresets(
+    choice: PermissionChoice,
+    language: AppLanguage,
+    onOpenSettings: () -> Unit,
+) {
+    item(key = "risk") { PermissionRiskBars(choice.target.isRemote) }
+    section {
+        items(AgentPermissionPreset.availablePresets(isRemote = choice.target.isRemote), key = { it.name }) { preset ->
+            PermissionPresetRow(preset, choice)
+        }
+    }
+    item(key = "note", belongsAbove = true) { PermissionNote(choice, onOpenSettings) }
+}
+
+@Composable
+private fun PermissionPresetRow(preset: AgentPermissionPreset, choice: PermissionChoice) {
+    val language = LocalAppLanguage.current
+    val haptics = LocalHapticFeedback.current
+    val isActive = choice.active == preset
+    PocketIonListRow(
+        title = preset.localizedTitle(language),
+        // On as many lines as it needs: what a choice allows is never cut.
+        subtitleContent = { SheetRowLineText(permissionLine(preset, isDefault = choice.default == preset, language)) },
+        selected = isActive,
+        onClick = {
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            choice.pick(preset)
+        },
+        leadingContent = { PocketIonLeadingIconBox(icon = preset.semanticIcon.toMaterialIcon(), slot = preset.toAccentSlot()) },
+        modifier = Modifier
+            .testTag("preset-option-${preset.name.lowercase()}")
+            .semantics {
+                role = Role.RadioButton
+                selected = isActive
+            },
+    )
+}
+
+private fun permissionLine(preset: AgentPermissionPreset, isDefault: Boolean, language: AppLanguage): SheetRowLine {
+    val risk = language.t("High risk", "高风险").takeIf { preset == AgentPermissionPreset.TURBO }
+    val allows = when (preset) {
+        AgentPermissionPreset.REQUEST_REVIEW -> language.t("Every command requires approval.", "每条命令都需要你的确认。")
+        AgentPermissionPreset.AUTO -> language.t("Sandboxed, agent decides the rest.", "沙箱隔离，其余由 Agent 判断。")
+        AgentPermissionPreset.TURBO -> language.t("Run all commands without restrictions.", "直接运行所有命令。")
+        else -> preset.localizedSummaryDescription(language)
+    }
+    return SheetRowLine(
+        listOfNotNull(
+            language.t("Default", "默认").takeIf { isDefault }?.let { SheetRowLine.Part(it, SheetRowLine.Tone.QUIET) },
+            risk?.let { SheetRowLine.Part(it, SheetRowLine.Tone.NEEDS_YOU) },
+            SheetRowLine.Part(allows, SheetRowLine.Tone.QUIET),
+        ),
+    )
+}
+
+private fun permissionNote(target: PermissionTarget, language: AppLanguage): String {
+    val scope = when {
+        !target.isGlobal -> UeWords.permissionHere(language)
+        target.isRemote -> UeWords.permissionCloudDefault(language)
+        else -> UeWords.permissionDefault(language)
+    }
+    return scope + language.t(" ", "") + UeWords.autoIsLocal(language)
+}
+
+/** In Settings, where the sentence about the cloud's two choices has no place. */
+internal fun whereAutoRuns(lang: AppLanguage): String {
+    val auto = AgentPermissionPreset.AUTO.localizedTitle(lang)
+    return lang.t("$auto runs only on your own computer.", "“$auto”仅在你自己的电脑上运行。")
+}
+
+private fun turboWarning(target: PermissionTarget, language: AppLanguage): String = when {
+    !target.isGlobal -> UeWords.turboHere(language)
+    target.isRemote -> UeWords.turboCloudDefault(language)
+    else -> UeWords.turboDefault(language)
+}
+
+/** Green to amber, as the rows below. Only a picture: TalkBack has the words of the rows. */
+@Composable
+private fun PermissionRiskBars(isRemote: Boolean) {
+    val style = LocalPocketIonStyle.current
+    if (!isRemote) {
+        PocketIonPermissionRiskRamp()
+        return
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(style.metrics.progressSegmentGap),
+    ) {
+        listOf(style.colors.slotEmerald, style.colors.slotAmber).forEach { color ->
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(style.metrics.progressSegmentHeight)
+                    .clip(RoundedCornerShape(style.radii.full))
+                    .background(color),
+            )
+        }
+    }
+}
+
+/** Whom it is for, or with Turbo what that skips. A tap opens the settings. */
+@Composable
+private fun PermissionNote(choice: PermissionChoice, onOpenSettings: () -> Unit) {
+    val style = LocalPocketIonStyle.current
+    val language = LocalAppLanguage.current
+    val isTurbo = choice.active == AgentPermissionPreset.TURBO
+    Text(
+        text = if (isTurbo) turboWarning(choice.target, language) else permissionNote(choice.target, language),
+        style = style.typography.bodyMedium,
+        color = if (isTurbo) style.colors.slotAmberText else style.colors.inkSecondary,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(style.radii.sm8))
+            .clickable(role = Role.Button, onClick = onOpenSettings)
+            .padding(horizontal = style.spacing.s16)
+            .testTag("preset-settings-footer"),
+    )
 }

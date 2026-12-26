@@ -2,16 +2,12 @@ package dev.antigravity.android.ui.home
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Archive
-import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Tag
 import androidx.compose.material.icons.rounded.Title
 import androidx.compose.material.icons.rounded.Unarchive
@@ -30,34 +26,29 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import dev.antigravity.android.core.ui.components.PocketIonButtonSize
+import dev.antigravity.android.core.ui.components.PocketIonConfirmActions
 import dev.antigravity.android.core.ui.components.PocketIonConfirmDialog
 import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
 import dev.antigravity.android.core.ui.components.PocketIonListRow
 import dev.antigravity.android.core.ui.components.PocketIonModalDialog
 import dev.antigravity.android.core.ui.components.PocketIonModalSheet
-import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
-import dev.antigravity.android.core.ui.components.PocketIonRowRhythm
-import dev.antigravity.android.core.ui.components.PocketIonSegmentedGroup
-import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
-import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
+import dev.antigravity.android.core.ui.components.SheetHeader
+import dev.antigravity.android.core.ui.components.SheetKind
 import dev.antigravity.android.core.ui.components.StatusDot
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
+import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
+import dev.antigravity.shared.model.AlertWords
 import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.DisplayGroupBy
 import dev.antigravity.shared.model.ProjectRuntimeTarget
 
-/**
- * Board 030 (`v2-and-context-menu.png`): Android 16 Material 3 Expressive Conversation Context
- * bottom sheet over dimmed Sidebar Drawer with title-only `24sp` header and segmented `56dp`
- * action rows (`40×40 r12` lead icon boxes, `2dp` vertical gap, zero dividers).
- */
+/** What can be done with a conversation, on a long press in the drawer (`v2-and-context-menu`). */
 @Composable
 fun ConversationContextSheetScreen(
     coordinator: AntigravityCoreCoordinator,
@@ -65,9 +56,7 @@ fun ConversationContextSheetScreen(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val spacing = style.spacing
+    val colors = LocalPocketIonStyle.current.colors
     val clipboardManager = LocalClipboardManager.current
     val syncState by coordinator.syncState.collectAsStateWithLifecycle()
     val workspaceState by coordinator.workspaceStore.state.collectAsStateWithLifecycle()
@@ -111,12 +100,11 @@ fun ConversationContextSheetScreen(
 
     var isCopyExpanded by remember { mutableStateOf(false) }
     var showRenameDialog by remember { mutableStateOf(false) }
-    var renameDraft by remember(title) { mutableStateOf(title) }
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
 
     val pinLabel = when {
-        showProjectPinSplit && isPinned -> tr("Unpin This Conversation", "取消置顶此会话")
-        showProjectPinSplit -> tr("Pin This Conversation", "置顶此会话")
+        showProjectPinSplit && isPinned -> tr("Unpin This Conversation", "取消置顶此对话")
+        showProjectPinSplit -> tr("Pin This Conversation", "置顶此对话")
         isPinned -> tr("Unpin", "取消置顶")
         else -> tr("Pin", "置顶")
     }
@@ -128,8 +116,8 @@ fun ConversationContextSheetScreen(
     val renameLabel = tr("Rename", "重命名")
     val unreadLabel = if (isUnread) tr("Mark as read", "标为已读") else tr("Mark as unread", "标为未读")
     val copyLabel = tr("Copy", "复制")
-    val copyNameLabel = tr("Conversation Name", "会话名称")
-    val copyIdLabel = tr("Conversation ID", "会话 ID")
+    val copyNameLabel = tr("Conversation Name", "对话名称")
+    val copyIdLabel = tr("Conversation ID", "对话 ID")
     val copyProjectLabel = tr("Project Name", "项目名称")
     val stopLabel = tr("Stop", "停止")
     val archiveLabel = if (isArchived) tr("Unarchive", "取消归档") else tr("Archive", "归档")
@@ -168,10 +156,7 @@ fun ConversationContextSheetScreen(
                 label = renameLabel,
                 testTag = "action-rename",
                 icon = LineGlyphs.Edit,
-                onClick = {
-                    renameDraft = title
-                    showRenameDialog = true
-                },
+                onClick = { showRenameDialog = true },
             ),
         )
         add(
@@ -179,7 +164,6 @@ fun ConversationContextSheetScreen(
                 key = "unread",
                 label = unreadLabel,
                 testTag = "action-unread",
-                usesUnreadDot = true,
                 onClick = {
                     coordinator.toggleConversationUnread(targetCascadeId)
                     onDismiss()
@@ -276,170 +260,144 @@ fun ConversationContextSheetScreen(
         )
     }
 
-    Box(modifier = modifier.fillMaxSize()) {
+    Box(modifier = modifier.fillMaxSize().background(colors.canvasObsidian)) {
+        AgentsSidebarDrawerOverlay(
+            coordinator = coordinator,
+            onDismiss = {},
+            onNewConversation = {},
+            onOpenAutomations = {},
+            onOpenCustomizations = {},
+            onOpenDisplayOptions = {},
+            onOpenNewProject = {},
+            onOpenConversation = {},
+            onLongPressConversation = {},
+            onOpenSettings = {},
+            modifier = Modifier.fillMaxSize(),
+        )
         PocketIonModalSheet(
-            title = title,
+            kind = SheetKind.Short,
+            header = SheetHeader.Title(title),
             onDismiss = onDismiss,
-            showCloseButton = false,
-            modifier = Modifier
-                .fillMaxSize()
-                .background(colors.canvasObsidian),
-            sheetModifier = Modifier.testTag("context-menu-sheet"),
-            backdrop = {
-                AgentsSidebarDrawerOverlay(
-                    coordinator = coordinator,
-                    onDismiss = {},
-                    onNewConversation = {},
-                    onOpenAutomations = {},
-                    onOpenCustomizations = {},
-                    onOpenDisplayOptions = {},
-                    onOpenNewProject = {},
-                    onOpenConversation = {},
-                    onLongPressConversation = {},
-                    onOpenSettings = {},
-                    modifier = Modifier.fillMaxSize(),
-                )
+            modifier = Modifier.testTag("context-menu-sheet"),
+            dialogs = {
+                if (showRenameDialog) {
+                    RenameConversationDialog(
+                        name = title,
+                        onSave = { name ->
+                            coordinator.renameConversation(targetCascadeId, name)
+                            onDismiss()
+                        },
+                        onDismiss = { showRenameDialog = false },
+                    )
+                }
+                if (showDeleteConfirmDialog) {
+                    PocketIonConfirmDialog(
+                        words = AlertWords.deleteConversation(LocalAppLanguage.current),
+                        onConfirm = {
+                            coordinator.deleteConversation(targetCascadeId)
+                            onDismiss()
+                        },
+                        onDismiss = { showDeleteConfirmDialog = false },
+                        dialogTestTag = "delete-conversation-dialog",
+                        cancelTestTag = "delete-dialog-cancel",
+                        confirmTestTag = "delete-dialog-confirm",
+                    )
+                }
             },
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f, fill = false)
-                    .verticalScroll(rememberScrollState()),
-            ) {
-                PocketIonSegmentedGroup {
-                    rows.forEachIndexed { index, item ->
-                        val segmentPosition = PocketIonSegmentedPosition.forIndex(index, rows.size)
-                        PocketIonListRow(
-                            title = item.label,
-                            rhythm = PocketIonRowRhythm.ANDROID_M3,
-                            segmentPosition = segmentPosition,
-                            isDestructive = item.isDestructive,
-                            onClick = item.onClick,
-                            modifier = Modifier.testTag(item.testTag),
-                            leadingContent = {
-                                if (item.usesUnreadDot) {
-                                    PocketIonLeadingIconBox(slot = PocketIonAccentSlot.NEUTRAL) {
-                                        StatusDot(
-                                            color = colors.slotIonBlue,
-                                            size = style.metrics.statusDotSize,
-                                            glow = false,
-                                        )
-                                    }
-                                } else if (item.icon != null) {
-                                    PocketIonLeadingIconBox(
-                                        icon = item.icon,
-                                        slot = item.slot,
-                                        containerColor = colors.androidIconBoxNeutral,
-                                        iconTint = if (item.slot == PocketIonAccentSlot.NEUTRAL) {
-                                            colors.inkSecondary
-                                        } else {
-                                            null
-                                        },
-                                    )
-                                }
-                            },
-                            trailingContent = item.trailingIcon?.let { trailing ->
-                                {
-                                    Icon(
-                                        imageVector = trailing,
-                                        contentDescription = null,
-                                        tint = colors.inkSecondary,
-                                        modifier = Modifier.size(style.iconSizes.toolbar),
-                                    )
-                                }
-                            },
-                        )
-                    }
-                }
-            }
-
-            // Over the sheet, so composed in it.
-            if (showRenameDialog) {
-                val trimmedDraft = renameDraft.trim()
-                PocketIonModalDialog(
-                    title = tr("Rename conversation", "重命名会话"),
-                    onDismiss = { showRenameDialog = false },
-                    dialogTestTag = "rename-conversation-dialog",
-                    actions = {
-                        PocketIonTextActionButton(
-                            text = tr("Cancel", "取消"),
-                            onClick = { showRenameDialog = false },
-                            modifier = Modifier.testTag("rename-dialog-cancel"),
-                        )
-                        PocketIonPrimaryButton(
-                            text = tr("Save", "保存"),
-                            enabled = trimmedDraft.isNotEmpty(),
-                            onClick = {
-                                coordinator.renameConversation(targetCascadeId, trimmedDraft)
-                                showRenameDialog = false
-                                onDismiss()
-                            },
-                            size = PocketIonButtonSize.SMALL_40,
-                            modifier = Modifier.testTag("rename-dialog-save"),
-                        )
-                    },
-                    body = {
-                        OutlinedTextField(
-                            value = renameDraft,
-                            onValueChange = { renameDraft = it },
-                            singleLine = true,
-                            placeholder = {
-                                Text(
-                                    text = tr("Conversation name", "会话名称"),
-                                    style = style.typography.bodyLarge,
-                                    color = colors.inkMuted,
-                                )
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("rename-dialog-input"),
-                            shape = RoundedCornerShape(style.radii.md12),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = colors.surfaceSheetContainer,
-                                unfocusedContainerColor = colors.surfaceSheetContainer,
-                                focusedBorderColor = colors.slotIonBlue,
-                                unfocusedBorderColor = colors.cardBorder,
-                                focusedTextColor = colors.inkReading,
-                                unfocusedTextColor = colors.inkReading,
-                                cursorColor = colors.slotIonBlue,
-                            ),
-                        )
-                    },
-                )
-            }
-
-            if (showDeleteConfirmDialog) {
-                PocketIonConfirmDialog(
-                    title = tr("Delete conversation?", "删除此会话？"),
-                    message = tr(
-                        "\"$title\" will be permanently deleted.",
-                        "“$title”将被永久删除，无法恢复。",
-                    ),
-                    confirmText = tr("Delete", "删除"),
-                    onConfirm = {
-                        showDeleteConfirmDialog = false
-                        coordinator.deleteConversation(targetCascadeId)
-                        onDismiss()
-                    },
-                    onDismiss = { showDeleteConfirmDialog = false },
-                    icon = Icons.Rounded.DeleteOutline,
-                    isDestructive = true,
-                    dialogTestTag = "delete-conversation-dialog",
-                    cancelTestTag = "delete-dialog-cancel",
-                    confirmTestTag = "delete-dialog-confirm",
-                )
+            section(key = "actions") {
+                items(rows, key = { it.key }) { ContextMenuRow(it) }
             }
         }
     }
+}
+
+@Composable
+private fun ContextMenuRow(row: ContextMenuActionItem) {
+    val style = LocalPocketIonStyle.current
+    PocketIonListRow(
+        title = row.label,
+        isDestructive = row.isDestructive,
+        onClick = row.onClick,
+        modifier = Modifier.testTag(row.testTag),
+        leadingContent = {
+            if (row.icon == null) {
+                PocketIonLeadingIconBox(slot = PocketIonAccentSlot.NEUTRAL) {
+                    StatusDot(color = style.colors.slotIonBlue, size = style.metrics.statusDotSize, glow = false)
+                }
+            } else {
+                PocketIonLeadingIconBox(icon = row.icon, slot = row.slot)
+            }
+        },
+        trailingContent = row.trailingIcon?.let { icon ->
+            {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = style.colors.inkSecondary,
+                    modifier = Modifier.size(style.iconSizes.toolbar),
+                )
+            }
+        },
+    )
+}
+
+@Composable
+private fun RenameConversationDialog(name: String, onSave: (String) -> Unit, onDismiss: () -> Unit) {
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    var renameDraft by remember(name) { mutableStateOf(name) }
+    val trimmedDraft = renameDraft.trim()
+    PocketIonModalDialog(
+        title = tr("Rename conversation", "重命名对话"),
+        onDismiss = onDismiss,
+        dialogTestTag = "rename-conversation-dialog",
+        actions = {
+            PocketIonConfirmActions(
+                confirmText = tr("Save", "保存"),
+                isConfirmEnabled = trimmedDraft.isNotEmpty(),
+                onConfirm = { onSave(trimmedDraft) },
+                onDismiss = onDismiss,
+                cancelTestTag = "rename-dialog-cancel",
+                confirmTestTag = "rename-dialog-save",
+            )
+        },
+        body = {
+            OutlinedTextField(
+                value = renameDraft,
+                onValueChange = { renameDraft = it },
+                singleLine = true,
+                placeholder = {
+                    Text(
+                        text = tr("Conversation name", "对话名称"),
+                        style = style.typography.bodyLarge,
+                        color = colors.inkMuted,
+                    )
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("rename-dialog-input"),
+                shape = RoundedCornerShape(style.radii.md12),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = colors.surfaceSheetContainer,
+                    unfocusedContainerColor = colors.surfaceSheetContainer,
+                    focusedBorderColor = colors.slotIonBlue,
+                    unfocusedBorderColor = colors.cardBorder,
+                    focusedTextColor = colors.inkReading,
+                    unfocusedTextColor = colors.inkReading,
+                    cursorColor = colors.slotIonBlue,
+                ),
+            )
+        },
+    )
 }
 
 private data class ContextMenuActionItem(
     val key: String,
     val label: String,
     val testTag: String,
+    /** Without one it has the blue dot of an unread conversation. */
     val icon: ImageVector? = null,
-    val usesUnreadDot: Boolean = false,
     val slot: PocketIonAccentSlot = PocketIonAccentSlot.NEUTRAL,
     val isDestructive: Boolean = false,
     val trailingIcon: ImageVector? = null,

@@ -24,6 +24,8 @@ final class CircuitBreakerAndIosBudgetWiringTests: XCTestCase {
         var userDisplayNames: [String?] = []
         var onFetchUserDisplayName: (@MainActor () -> Void)? = nil
         var repoBranchesErrorToThrow: Error? = nil
+        var repoBranchFailureToReport: SheetListFailure? = nil
+        var repoBranchesToReturn: RepoBranchesSnapshot? = nil
 
         func connectDirectLan(endpointURLString: String, csrfToken: String, certSHA256: String?, hostName: String, isRestoringSavedSession: Bool) async throws -> BackendHandshakeResult {
             throw AntigravityRPCError.invalidEndpoint
@@ -88,12 +90,16 @@ final class CircuitBreakerAndIosBudgetWiringTests: XCTestCase {
         }
 
         func fetchRepoBranches(repoUri: String, instanceUuidOverride: String?, forceRefresh: Bool) async throws -> RepoBranchesSnapshot? {
-            let err: Error? = lock.withLock {
+            let (err, stored) = lock.withLock {
                 repoBranchesCalls += 1
-                return repoBranchesErrorToThrow
+                return (repoBranchesErrorToThrow, repoBranchesToReturn)
             }
             if let err { throw err }
-            return nil // EMPTY_DATA
+            return stored // nil: EMPTY_DATA
+        }
+
+        func repoBranchFailure(repoUri: String, instanceUuid: String?) -> SheetListFailure? {
+            lock.withLock { repoBranchFailureToReport }
         }
 
         func fetchModelCatalog(forceRefresh: Bool, preferCloud: Bool) async -> AntigravityRPCClient.LiveModelCatalogResult? {
@@ -322,6 +328,31 @@ final class CircuitBreakerAndIosBudgetWiringTests: XCTestCase {
         XCTAssertFalse(store.shouldShedAuxiliaryMetadata(forTarget: "demo-mac-b"))
     }
 
+    /// After a load that failed the engine answers with the rows it has. The sheet shows them and still says why they
+    /// aren't new.
+    @MainActor
+    func testRowsTheEngineHadAnywayDoNotHideThatTheLoadFailed() async {
+        let engine = MockKmpTelemetryAndFallbackEngine()
+        let store = makeTestStore(kmpEngine: engine)
+        store.isLiveBackendConnected = true
+        let repo = "file:///Users/dev/workspace/demo-repo"
+        engine.repoBranchesToReturn = RepoBranchesSnapshot(
+            repoUri: repo, branches: [RepoBranchInfo(name: "main", isCurrentBranch: true), RepoBranchInfo(name: "feat/a")]
+        )
+        let key = RepoBranchesSnapshot.cacheKey(repoUri: repo, instanceUuid: "demo-mac-a")
+        for kind in [SheetListFailure.Kind.noAnswer, .signIn] {
+            engine.repoBranchFailureToReport = SheetListFailure(kind: kind)
+            let rows = await store.refreshRepoBranches(
+                repoUri: repo, instanceUuidOverride: "demo-mac-a", forceRefresh: true
+            )
+            XCTAssertEqual(rows?.branches.count, 2)
+            XCTAssertEqual(store.repoBranchFailureByKey[key]?.kind, kind)
+        }
+        engine.repoBranchFailureToReport = nil
+        await store.refreshRepoBranches(repoUri: repo, instanceUuidOverride: "demo-mac-a", forceRefresh: true)
+        XCTAssertNil(store.repoBranchFailureByKey[key])
+    }
+
     @MainActor
     func testEmptyKmpResultOrTimeoutDoesNotTriggerDuplicateSwiftRpcFallback() async {
         CountingURLProtocol.reset()
@@ -356,6 +387,17 @@ final class CircuitBreakerAndIosBudgetWiringTests: XCTestCase {
         )
         XCTAssertEqual(mockEngine.repoBranchesCalls, 1)
         XCTAssertEqual(CountingURLProtocol.currentCount(), 0, "EMPTY_DATA from KMP must NOT trigger duplicate Swift GetRepoInfos RPC")
+        let branchKey = RepoBranchesSnapshot.cacheKey(repoUri: "file:///Users/dev/workspace/demo-repo", instanceUuid: "demo-mac-a")
+        XCTAssertNil(store.repoBranchFailureByKey[branchKey], "A folder without a repository isn't a failure")
+
+        // The engine swallows a refused session and answers nothing: the sheet still has to hear about it.
+        mockEngine.repoBranchFailureToReport = SheetListFailure(kind: .signIn)
+        _ = await store.refreshRepoBranches(
+            repoUri: "file:///Users/dev/workspace/demo-repo",
+            instanceUuidOverride: "demo-mac-a",
+            forceRefresh: true
+        )
+        XCTAssertEqual(store.repoBranchFailureByKey[branchKey]?.kind, .signIn)
 
         // 2. KMP throws TEMPORARY_FAILURE (504 timeout) -> ZERO duplicate Swift RPCs & host stays online!
         mockEngine.repoBranchesErrorToThrow = AntigravityRPCError.httpError(statusCode: 504, body: "Gateway Timeout")
@@ -364,7 +406,8 @@ final class CircuitBreakerAndIosBudgetWiringTests: XCTestCase {
             instanceUuidOverride: "demo-mac-a",
             forceRefresh: true
         )
-        XCTAssertEqual(mockEngine.repoBranchesCalls, 2)
+        XCTAssertEqual(mockEngine.repoBranchesCalls, 3)
+        XCTAssertEqual(store.repoBranchFailureByKey[branchKey]?.kind, .noAnswer)
         XCTAssertEqual(CountingURLProtocol.currentCount(), 0, "TEMPORARY_FAILURE from KMP must NOT trigger duplicate Swift GetRepoInfos RPC")
         XCTAssertTrue(store.isLiveBackendConnected, "GetRepoInfos timeout must NEVER vote host offline")
 
@@ -479,7 +522,7 @@ final class CircuitBreakerAndIosBudgetWiringTests: XCTestCase {
         XCTAssertTrue(store.isLocalHostOnline(instanceId: "demo-mac-a", hostname: "Demo Mac A"))
 
         // Current single-host failure marks ONLY Host A offline (Host B stays online) and updates running copy.
-        store.repoBranchErrorByKey["demo-mac-a|demo-repo"] = "Timed out"
+        store.repoBranchFailureByKey["demo-mac-a|demo-repo"] = SheetListFailure(kind: .noAnswer)
         store.markLocalHostOffline(
             instanceUuid: "demo-mac-a",
             hostname: "Demo Mac A",
@@ -499,7 +542,7 @@ final class CircuitBreakerAndIosBudgetWiringTests: XCTestCase {
         store.markBackendReconnected()
         XCTAssertNil(store.connectionErrorText)
         XCTAssertNil(store.automationsErrorText)
-        XCTAssertTrue(store.repoBranchErrorByKey.isEmpty)
+        XCTAssertTrue(store.repoBranchFailureByKey.isEmpty)
         XCTAssertFalse(store.adaptiveNetworkTracker.isTargetTemporarilyUnreachable(targetId: "demo-mac-a"))
     }
 

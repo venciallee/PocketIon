@@ -141,12 +141,12 @@ extension AntigravityInteractiveUITests {
 
     /// On the local network the computer itself refuses.
     func testRefusedSignInOnFilesAndRetryOnLocalNetwork() throws {
-        try checkRefusedSignIn(reason: "rejected access") { launchLiveApp(serverPort: $0.port) }
+        try checkRefusedSignIn(reason: "refused access") { launchLiveApp(serverPort: $0.port) }
     }
 
     /// Through the relay it is Google that refuses.
     func testExpiredGoogleSignInOnFilesAndRetryThroughRelay() throws {
-        try checkRefusedSignIn(reason: "Google sign-in expired") { server in
+        try checkRefusedSignIn(reason: "Your Google sign-in has expired") { server in
             let app = XCUIApplication()
             app.launchEnvironment["ANTIGRAVITY_RELAY_URL"] =
                 "http://127.0.0.1:\(server.port)/r/\(EmbeddedDesktopMockServer.relayInstanceId)"
@@ -247,6 +247,7 @@ extension AntigravityInteractiveUITests {
         let onDiagram = CGPoint(x: start.minX - 120, y: start.minY - 120)
         // The page in the card is taller than the card, and must stay where it is: what it scrolls, the conversation loses.
         let firstStep = app.staticTexts["Order received"].firstMatch
+        try require(firstStep.waitForExistence(timeout: 20), "The words of the diagram must be in the card")
         let place = start.minY - firstStep.frame.minY
         func assertDiagramStays(_ moment: String) {
             let moved = expand.frame.minY - firstStep.frame.minY - place
@@ -276,14 +277,14 @@ extension AntigravityInteractiveUITests {
         // 2. Full screen. The red step in the middle of the diagram tells where the page is and how large.
         try openDiagram(in: app)
         let fit = try settledMarker(in: app, "The diagram must be drawn in full screen")
-        let zoomIn = app.buttons["Zoom In"].firstMatch
-        try require(zoomIn.waitForExistence(timeout: 5), "The full screen must have a Zoom In button")
+        let zoomIn = app.buttons["Zoom in"].firstMatch
+        try require(zoomIn.waitForExistence(timeout: 5), "The full screen must have a Zoom in button")
         for _ in 0..<3 {
             zoomIn.tap()
             RunLoop.current.run(until: Date().addingTimeInterval(0.4))
         }
         let zoomed = try settledMarker(in: app, "The middle of the diagram must stay in view while zooming in")
-        XCTAssertGreaterThan(zoomed.width, fit.width * 1.5, "Zoom In must enlarge the diagram")
+        XCTAssertGreaterThan(zoomed.width, fit.width * 1.5, "Zoom in must enlarge the diagram")
 
         let middle = CGPoint(x: app.frame.midX, y: app.frame.midY)
         drag(in: app, from: middle, by: CGVector(dx: 0, dy: -80))

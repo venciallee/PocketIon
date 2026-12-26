@@ -149,4 +149,24 @@ class SwarmBoardLruCacheTest {
         assertNull(store.state.value.swarmBoard)
         assertFalse(store.state.value.isLoadingSwarmBoard)
     }
+
+    @Test
+    fun whyASwarmDidNotComeStaysUntilTheNextAnswer() = runTest {
+        val store = OrchestrationAndSideChannelStore()
+        store.refreshSwarmBoard("cas-a") { error("no answer") }
+        val reason = assertNotNull(store.state.value.swarmBoardFailure)
+
+        store.refreshSwarmBoard("cas-a", forceRefresh = true) {
+            assertEquals(reason, store.state.value.swarmBoardFailure, "Retry shows a ring in its place")
+            assertTrue(store.state.value.isLoadingSwarmBoard)
+            sampleBoard("cas-a")
+        }
+        assertNull(store.state.value.swarmBoardFailure)
+
+        store.refreshSwarmBoard("cas-a", forceRefresh = true) { error("no answer") }
+        store.refreshSwarmBoard("cas-b") {
+            assertNull(store.state.value.swarmBoardFailure, "It was about another conversation")
+            sampleBoard("cas-b")
+        }
+    }
 }

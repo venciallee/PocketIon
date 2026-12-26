@@ -132,7 +132,12 @@ extension AntigravitySessionStore {
                 await self.handleLiveCapabilityWriteError(
                     error,
                     capability: .conversationAnnotations,
-                    fallbackActionLabel: "Creating project workspace"
+                    what: ("create the project", "创建项目"),
+                    computer: created.hostName,
+                    retry: { [weak self] in
+                        self?.newProjectDraft = draft
+                        _ = self?.createNewProject()
+                    }
                 )
             }
         }
@@ -179,6 +184,9 @@ extension AntigravitySessionStore {
         let normalized = RemoteFolderPathUtils.normalizeDisplayPath(path)
         if isVerificationMode || rpcClient == nil {
             let dirs = allVerificationDirectories
+            guard dirs.contains(normalized) else {
+                throw AntigravityRPCError.httpError(statusCode: 500, body: "open \(normalized): no such directory")
+            }
             let children = dirs.compactMap { candidate -> RemoteDirectoryEntry? in
                 guard candidate != normalized else { return nil }
                 guard RemoteFolderPathUtils.parentPath(of: candidate) == normalized else { return nil }
@@ -633,7 +641,8 @@ extension AntigravitySessionStore {
                 await self.handleLiveCapabilityWriteError(
                     error,
                     capability: .conversationAnnotations,
-                    fallbackActionLabel: "Opening workspace in Finder"
+                    what: ("open the project in Finder", "在访达中打开项目"),
+                    retry: { [weak self] in self?.revealProjectInFinder(projectSlug) }
                 )
             }
         }
@@ -1359,8 +1368,10 @@ extension AntigravitySessionStore {
                         now: now
                     )
                     copy.isArchived = resolveMergedArchiveState(
+                        cascadeId: copy.cascadeId,
                         existingArchived: existing.isArchived,
-                        incoming: remote
+                        incoming: remote,
+                        now: now
                     )
                     copy.permissionPreset = resolveMergedPermissionPreset(
                         existingPreset: existing.permissionPreset,
@@ -1717,38 +1728,19 @@ extension AntigravitySessionStore {
 
     // MARK: - Automations Actions (`UE06` — Native Antigravity 2.0 Sidecars)
 
-    internal static func formatAutomationError(
-        _ error: Error,
-        isCloudRelay: Bool = true,
-        language: AppLanguage
-    ) -> String {
-        if let rpcErr = error as? AntigravityRPCError {
-            switch rpcErr {
-            case .unauthorized:
-                if isCloudRelay {
-                    return language.t(
-                        "Your Google sign-in has expired. Sign in again below.",
-                        "Google 登录会话已过期，请点击下方重新登录。"
-                    )
-                }
-                return language.t(
-                    "The host refused this device. Check the pairing token or pair again.",
-                    "宿主机鉴权失败，请检查配对 Token 或重新配对。"
-                )
-            case .httpError:
-                return String(ProtocolCompatibilityEngine.formatUserFacingRpcError(rpcErr).prefix(160))
-            case .invalidEndpoint:
-                return language.t("The host can't be reached right now.", "暂时无法连接主机。")
-            case .decodingError:
-                return language.t("The host sent a reply this app can't read.", "主机返回了无法识别的内容。")
-            case .interactionRejected:
-                return language.t("The host refused this action.", "主机拒绝了该操作。")
-            case .interactionRejectedDetail(let msg):
-                let trimmed = msg.trimmingCharacters(in: .whitespacesAndNewlines)
-                return trimmed.isEmpty ? language.t("The host refused this action.", "主机拒绝了该操作。") : trimmed
-            }
-        }
-        return error.localizedDescription
+    /// `what` continues "Couldn’t …". Without it a read of the list failed: that asks several computers, so it isn't
+    /// certain which one it was, and none is named.
+    private func automationFailureMessage(_ error: Error, couldnt what: String?, originUuid: String?) -> String {
+        let why = failureSentence(
+            error,
+            capability: .sidecarAutomations,
+            computer: what == nil ? nil : automationComputerName(originInstanceUuid: originUuid),
+            instanceUuid: originUuid
+        )
+        let shown: String
+        if case AntigravityRPCError.httpError = error { shown = String(why.prefix(160)) } else { shown = why }
+        guard let what else { return shown }
+        return PocketIonComputerFailureWords.couldnt(what, error, why: shown, language: appearancePreferences.language)
     }
 
     internal static func isAutomationCancellationError(_ error: Error) -> Bool {
@@ -1773,16 +1765,18 @@ extension AntigravitySessionStore {
         automationsErrorAutomationId == automationId ? automationsErrorText : nil
     }
 
-    internal func recordAutomationError(_ error: Error, silent: Bool = false, automationId: String? = nil) {
+    /// `what` continues "Couldn’t …", and `originUuid` is the place that was asked: the automation's own, or the cloud.
+    internal func recordAutomationError(
+        _ error: Error,
+        silent: Bool = false,
+        automationId: String? = nil,
+        couldnt what: String? = nil,
+        originUuid: String? = nil
+    ) {
         if Self.isAutomationCancellationError(error) {
             return
         }
-        let isRelay = (activeHost.channel == .cloudRelay)
-        let message = Self.formatAutomationError(
-            error,
-            isCloudRelay: isRelay,
-            language: appearancePreferences.language
-        )
+        let message = automationFailureMessage(error, couldnt: what, originUuid: originUuid)
         if recordExpiredSignIn(error) {
             isAutomationsAuthExpired = true
             automationsErrorText = message
@@ -2182,8 +2176,7 @@ extension AntigravitySessionStore {
             if !stillRequired {
                 isAwaitingCloudTriggerOAuthReturn = false
                 pendingCloudTriggerOAuthOptionId = nil
-                cloudTriggerAuthNotice = "Refreshed credentials for all automations."
-                cloudTriggerAuthNoticeIsError = false
+                reportRenewedCredentials()
                 return nil
             }
             candidateUri = snapshot.resolveAuthorizeUri(optionId: refreshedTarget)
@@ -2263,19 +2256,17 @@ extension AntigravitySessionStore {
                                 _ = try await client.renewCloudTriggerCredentials(triggerIds: activeIds)
                             }
                         } catch {
-                            await handleLiveCapabilityWriteError(
-                                error,
-                                capability: .sidecarAutomations,
-                                fallbackActionLabel: "Refresh trigger credentials"
-                            )
+                            isAwaitingCloudTriggerOAuthReturn = false
+                            pendingCloudTriggerOAuthOptionId = nil
+                            await reportFailedCredentialRenewal(error)
+                            return false
                         }
                     }
                 }
                 await refreshAutomations(silent: true, isScreenVisible: true)
                 isAwaitingCloudTriggerOAuthReturn = false
                 pendingCloudTriggerOAuthOptionId = nil
-                cloudTriggerAuthNotice = "Refreshed credentials for all automations."
-                cloudTriggerAuthNoticeIsError = false
+                reportRenewedCredentials()
                 return true
             }
         }
@@ -2305,17 +2296,28 @@ extension AntigravitySessionStore {
                 return
             }
             await refreshAutomations(silent: true, isScreenVisible: true)
-            cloudTriggerAuthNotice = "Refreshed credentials for all automations."
-            cloudTriggerAuthNoticeIsError = false
+            reportRenewedCredentials()
         } catch {
-            await handleLiveCapabilityWriteError(
-                error,
-                capability: .sidecarAutomations,
-                fallbackActionLabel: "Refresh trigger credentials"
-            )
-            cloudTriggerAuthNotice = "Failed to refresh credentials"
-            cloudTriggerAuthNoticeIsError = true
+            await reportFailedCredentialRenewal(error)
         }
+    }
+
+    private func reportRenewedCredentials() {
+        postActionFeedback(
+            ActionFeedback(
+                kind: .general,
+                textEn: "Refreshed credentials for all automations.",
+                textZh: "已刷新全部自动化任务的凭证。",
+                tone: .success
+            )
+        )
+    }
+
+    /// The page of the automations says it, with its button to try again, so there is no toast.
+    private func reportFailedCredentialRenewal(_ error: Error) async {
+        await noteFailedWrite(error)
+        cloudTriggerAuthNotice = "Failed to refresh credentials"
+        cloudTriggerAuthNoticeIsError = true
     }
 
     public func clearCloudTriggerAuthNotice() {
@@ -2444,7 +2446,12 @@ extension AntigravitySessionStore {
             } catch {
                 guard let self else { return }
                 self.automations.removeAll { $0.id == optimisticId }
-                self.recordAutomationError(error, automationId: optimisticId)
+                self.recordAutomationError(
+                    error,
+                    automationId: optimisticId,
+                    couldnt: self.appearancePreferences.language.t("create the automation", "创建自动化"),
+                    originUuid: targetOriginUuid
+                )
                 await storeRef.saveAutomations(self.automations)
             }
         }
@@ -2469,7 +2476,10 @@ extension AntigravitySessionStore {
         let trimmedPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedCron = cronExpression.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedName.isEmpty, !trimmedPrompt.isEmpty, !trimmedCron.isEmpty else {
-            automationsErrorText = "Please enter a name, schedule, and prompt."
+            automationsErrorText = appearancePreferences.language.t(
+                "Enter a name, instructions and a schedule.",
+                "请填写名称、执行指令和时间安排。"
+            )
             automationsErrorAutomationId = Self.newAutomationErrorId
             return false
         }
@@ -2569,7 +2579,12 @@ extension AntigravitySessionStore {
             }
             return true
         } catch {
-            recordAutomationError(error, automationId: Self.newAutomationErrorId)
+            recordAutomationError(
+                error,
+                automationId: Self.newAutomationErrorId,
+                couldnt: appearancePreferences.language.t("create the automation", "创建自动化"),
+                originUuid: effectiveTargetUuid
+            )
             return false
         }
     }
@@ -2591,7 +2606,10 @@ extension AntigravitySessionStore {
         let trimmedPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedCron = cronExpression.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedName.isEmpty, !trimmedPrompt.isEmpty, !trimmedCron.isEmpty else {
-            automationsErrorText = "Please enter a name, schedule, and prompt."
+            automationsErrorText = appearancePreferences.language.t(
+                "Enter a name, instructions and a schedule.",
+                "请填写名称、执行指令和时间安排。"
+            )
             automationsErrorAutomationId = automationId
             return false
         }
@@ -2626,7 +2644,12 @@ extension AntigravitySessionStore {
                     instanceUuidOverride: originUuid
                 )
             } catch {
-                recordAutomationError(error, automationId: automationId)
+                recordAutomationError(
+                    error,
+                    automationId: automationId,
+                    couldnt: appearancePreferences.language.t("save the automation", "保存自动化"),
+                    originUuid: originUuid
+                )
                 return false
             }
         }
@@ -2780,7 +2803,12 @@ extension AntigravitySessionStore {
                 if let currentIdx = self.automations.firstIndex(where: { $0.id == automationId }) {
                     self.automations[currentIdx] = previous
                 }
-                self.recordAutomationError(error, automationId: automationId)
+                self.recordAutomationError(
+                    error,
+                    automationId: automationId,
+                    couldnt: self.appearancePreferences.language.t("run the automation", "运行自动化"),
+                    originUuid: originUuid
+                )
                 await storeRef.saveAutomations(self.automations)
             }
         }
@@ -2851,7 +2879,12 @@ extension AntigravitySessionStore {
                     read = try await readCloudAutomation(automationId)
                 } catch AntigravityRPCError.unauthorized(let message) {
                     // More reads cannot succeed before the user signs in again.
-                    recordAutomationError(AntigravityRPCError.unauthorized(message), automationId: automationId)
+                    recordAutomationError(
+                        AntigravityRPCError.unauthorized(message),
+                        automationId: automationId,
+                        couldnt: appearancePreferences.language.t("load the run", "加载这次运行"),
+                        originUuid: originUuid
+                    )
                     break
                 } catch {
                     continue
@@ -2970,7 +3003,12 @@ extension AntigravitySessionStore {
                 if let currentIdx = self.automations.firstIndex(where: { $0.id == automationId }) {
                     self.automations[currentIdx] = previous
                 }
-                self.recordAutomationError(error, automationId: automationId)
+                self.recordAutomationError(
+                    error,
+                    automationId: automationId,
+                    couldnt: self.appearancePreferences.language.t("pause the automation", "暂停自动化"),
+                    originUuid: originUuid
+                )
                 await storeRef.saveAutomations(self.automations)
             }
         }
@@ -3018,7 +3056,12 @@ extension AntigravitySessionStore {
                 if let currentIdx = self.automations.firstIndex(where: { $0.id == automationId }) {
                     self.automations[currentIdx] = previous
                 }
-                self.recordAutomationError(error, automationId: automationId)
+                self.recordAutomationError(
+                    error,
+                    automationId: automationId,
+                    couldnt: self.appearancePreferences.language.t("resume the automation", "恢复自动化"),
+                    originUuid: originUuid
+                )
                 await storeRef.saveAutomations(self.automations)
             }
         }
@@ -3076,7 +3119,12 @@ extension AntigravitySessionStore {
                 guard let self else { return }
                 let insertIdx = min(idx, self.automations.count)
                 self.automations.insert(removed, at: insertIdx)
-                self.recordAutomationError(error, automationId: automationId)
+                self.recordAutomationError(
+                    error,
+                    automationId: automationId,
+                    couldnt: self.appearancePreferences.language.t("delete the automation", "删除自动化"),
+                    originUuid: originUuid
+                )
                 await storeRef.saveAutomations(self.automations)
             }
         }
@@ -3125,7 +3173,13 @@ extension AntigravitySessionStore {
                 )
                 await self?.refreshAutomations(silent: true, isScreenVisible: true)
             } catch {
-                self?.recordAutomationError(error, automationId: automationId)
+                guard let self else { return }
+                self.recordAutomationError(
+                    error,
+                    automationId: automationId,
+                    couldnt: self.appearancePreferences.language.t("restart the automation", "重启自动化"),
+                    originUuid: originUuid
+                )
             }
         }
     }
@@ -3267,6 +3321,7 @@ extension AntigravitySessionStore {
             recentlyCreatedCascadeExpiryById.removeValue(forKey: cid)
             knownCloudCascadeIds.remove(cid)
             clearPendingPinOverride(cascadeId: cid)
+            clearPendingArchiveOverride(cascadeId: cid)
             conversationPermissionPresets.removeValue(forKey: cid)
             clearResolvedFailedSend(for: cid)
             if activeCascadeId == cid {
@@ -3463,9 +3518,7 @@ extension AntigravitySessionStore {
         if repoBranchesByKey[key] != snapshot {
             repoBranchesByKey[key] = snapshot
         }
-        if repoBranchErrorByKey[key] != nil {
-            repoBranchErrorByKey.removeValue(forKey: key)
-        }
+        setRepoBranchFailure(nil, forKey: key)
     }
 
     public func invalidateRepoBranches(forRepoUri repoUri: String, instanceUuid: String? = nil) {
@@ -3485,7 +3538,7 @@ extension AntigravitySessionStore {
         if !repoBranchesByKey.isEmpty { repoBranchesByKey.removeAll() }
         if !loadingRepoBranchKeys.isEmpty { loadingRepoBranchKeys.removeAll() }
         if !refreshingRepoBranchKeys.isEmpty { refreshingRepoBranchKeys.removeAll() }
-        if !repoBranchErrorByKey.isEmpty { repoBranchErrorByKey.removeAll() }
+        if !repoBranchFailureByKey.isEmpty { repoBranchFailureByKey.removeAll() }
         if !homeBranchSelectionByProjectId.isEmpty { homeBranchSelectionByProjectId.removeAll() }
         pendingWorktreeBaseBranchByCascadeId.removeAll()
     }
@@ -3514,7 +3567,9 @@ extension AntigravitySessionStore {
            Date().timeIntervalSince(cached.fetchedAt) < freshTTL {
             return cached
         }
-        guard !isVerificationMode, (kmpEngine != nil || rpcClient != nil) else {
+        guard !isVerificationMode else { return cached }
+        guard kmpEngine != nil || rpcClient != nil else {
+            if cached == nil || forceRefresh { noteNobodyAnswers(forKey: key) }
             return cached
         }
         let targetForShedding = instanceUuidOverride ?? activeLocalOriginInstanceUuid
@@ -3524,6 +3579,7 @@ extension AntigravitySessionStore {
             forTarget: targetForShedding,
             isScreenVisible: isScreenVisible
         )) {
+            if cached == nil || forceRefresh, isScreenVisible { noteNobodyAnswers(forKey: key) }
             return cached
         }
         if let existingTask = inFlightRepoBranchTasks[key] {
@@ -3539,9 +3595,6 @@ extension AntigravitySessionStore {
             if !loadingRepoBranchKeys.contains(key) {
                 loadingRepoBranchKeys.insert(key)
             }
-        }
-        if repoBranchErrorByKey[key] != nil {
-            repoBranchErrorByKey.removeValue(forKey: key)
         }
 
         let engineRef = kmpEngine
@@ -3563,6 +3616,8 @@ extension AntigravitySessionStore {
             do {
                 var fetched: RepoBranchesSnapshot? = nil
                 var allowFallback = (engineRef == nil)
+                // The shared engine catches what went wrong, answers with what it has, and keeps the reason.
+                var engineFailure: SheetListFailure?
                 if let engineRef {
                     do {
                         fetched = try await engineRef.fetchRepoBranches(
@@ -3579,6 +3634,9 @@ extension AntigravitySessionStore {
                             )
                             allowFallback = reason.allowsSwiftRpcFallback
                         }
+                        engineFailure = engineRef.repoBranchFailure(
+                            repoUri: trimmedUri, instanceUuid: instanceUuidOverride
+                        )
                     } catch is CancellationError {
                         throw CancellationError()
                     } catch {
@@ -3599,6 +3657,7 @@ extension AntigravitySessionStore {
                     }
                 }
                 if fetched == nil, allowFallback, let clientRef {
+                    engineFailure = nil
                     let repos = try await clientRef.getRepoInfos(
                         repoUris: [trimmedUri],
                         instanceUuidOverride: instanceUuidOverride
@@ -3621,27 +3680,40 @@ extension AntigravitySessionStore {
                     if self.repoBranchesByKey[key] != normalized {
                         self.repoBranchesByKey[key] = normalized
                     }
-                    if self.repoBranchErrorByKey[key] != nil {
-                        self.repoBranchErrorByKey.removeValue(forKey: key)
-                    }
+                    self.setRepoBranchFailure(engineFailure, forKey: key)
                     self.syncProjectBranchMetadata(from: normalized, instanceUuid: instanceUuidOverride)
                     return normalized
                 }
+                if allowFallback, clientRef == nil, cached == nil || forceRefresh {
+                    self.noteNobodyAnswers(forKey: key)
+                } else {
+                    self.setRepoBranchFailure(allowFallback ? nil : engineFailure, forKey: key)
+                }
                 return cached
-            } catch is CancellationError {
+            } catch where SheetListFailure.isCancellation(error) {
                 return cached
             } catch {
                 guard let self else { return cached }
-                let msg = ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
-                let effectiveMsg = msg.isEmpty ? "Couldn't load branches" : msg
-                if self.repoBranchErrorByKey[key] != effectiveMsg {
-                    self.repoBranchErrorByKey[key] = effectiveMsg
-                }
+                self.setRepoBranchFailure(SheetListFailure.from(error, channel: self.activeHost.channel), forKey: key)
                 return cached
             }
         }
         inFlightRepoBranchTasks[key] = task
         return await task.value
+    }
+
+    /// Somebody waits and there is nobody to ask, so say why. A sign-in that has ended is the reason; that nobody
+    /// answers says less than what the last load found out.
+    private func noteNobodyAnswers(forKey key: String) {
+        let known = failureWithoutClient
+        let failure = known?.kind == .signIn ? known : repoBranchFailureByKey[key] ?? known
+        setRepoBranchFailure(failure ?? SheetListFailure(kind: .noAnswer), forKey: key)
+    }
+
+    private func setRepoBranchFailure(_ failure: SheetListFailure?, forKey key: String) {
+        if repoBranchFailureByKey[key] != failure {
+            repoBranchFailureByKey[key] = failure
+        }
     }
 
     /// Starts a periodic background refresh loop for a single selected local repository's branch catalog.

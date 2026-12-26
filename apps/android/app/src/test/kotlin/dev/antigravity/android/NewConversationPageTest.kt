@@ -330,7 +330,7 @@ class NewConversationPageTest {
         composeRule.onNodeWithTag("draft-host-option-${macMini.instanceId}").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("draft-host-selector").assertContentDescriptionContains("Computer, Mac mini")
-        composeRule.onNodeWithTag("draft-project-selector").assertContentDescriptionContains("Project, No Project")
+        composeRule.onNodeWithTag("draft-project-selector").assertContentDescriptionContains("Project, No project")
         val row = coordinator.syncState.value.summaries.single { it.cascadeId == id }
         assertEquals(macMini.instanceId, row.originInstanceUuid)
         assertEquals("A page for refunds", coordinator.chatState.value.draftInputText)

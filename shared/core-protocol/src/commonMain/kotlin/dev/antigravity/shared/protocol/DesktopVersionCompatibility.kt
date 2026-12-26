@@ -35,7 +35,7 @@ public sealed class DesktopCompatibilityAction {
 
     public data class RecommendDesktopUpgrade(
         val serverVersion: String?,
-        val missingCapabilities: List<String>,
+        val missingCapabilities: List<HostCapability>,
     ) : DesktopCompatibilityAction()
 
     public data class RequireDesktopUpgrade(
@@ -118,7 +118,7 @@ public object DesktopVersionCompatibilityEvaluator {
     public fun evaluate(
         serverVersion: String?,
         isHostOffline: Boolean = false,
-        missingCapabilities: List<String> = emptyList(),
+        missingCapabilities: List<HostCapability> = emptyList(),
         recentProtocolError: String? = null,
         hasAppUpdateAvailable: Boolean = false,
         latestAppVersion: String? = null,
@@ -190,7 +190,7 @@ public object DesktopVersionCompatibilityEvaluator {
                     isBlocking = false,
                     serverVersion = normalizedVersion,
                     range = range,
-                    dismissKey = "pc-upgrade:$normalizedVersion:${missingCapabilities.sorted().joinToString(",")}",
+                    dismissKey = "pc-upgrade:$normalizedVersion:${missingCapabilities.map { it.name }.sorted().joinToString(",")}",
                 )
             }
             return DesktopCompatibilityAssessment(
@@ -237,7 +237,7 @@ public object DesktopVersionCompatibilityEvaluator {
                 isBlocking = false,
                 serverVersion = normalizedVersion,
                 range = range,
-                dismissKey = "pc-upgrade:unknown:${missingCapabilities.sorted().joinToString(",")}",
+                dismissKey = "pc-upgrade:unknown:${missingCapabilities.map { it.name }.sorted().joinToString(",")}",
             )
         }
         return DesktopCompatibilityAssessment(

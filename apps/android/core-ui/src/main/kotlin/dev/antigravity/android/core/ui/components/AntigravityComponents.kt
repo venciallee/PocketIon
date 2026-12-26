@@ -1,14 +1,12 @@
 package dev.antigravity.android.core.ui.components
 
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -35,23 +33,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckBox
 import androidx.compose.material.icons.rounded.CheckBoxOutlineBlank
 import androidx.compose.material.icons.rounded.IndeterminateCheckBox
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Link
-import androidx.compose.material.icons.rounded.Warning
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -66,9 +57,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
@@ -107,7 +96,6 @@ import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
-import kotlinx.coroutines.delay
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.layout.ContentScale
@@ -604,42 +592,7 @@ fun MarkdownContentView(
         )
     }
 
-    desktopOnlyLinkNotice?.let { kind ->
-        AlertDialog(
-            onDismissRequest = { desktopOnlyLinkNotice = null },
-            modifier = Modifier.testTag("dialog-desktop-only-link"),
-            containerColor = colors.surfaceElevated,
-            titleContentColor = colors.inkReading,
-            textContentColor = colors.inkSecondary,
-            icon = {
-                Icon(
-                    imageVector = SolidGlyphs.Laptop,
-                    contentDescription = null,
-                    tint = colors.accentPeriwinkle,
-                )
-            },
-            title = {
-                Text(
-                    text = kind.alertTitle(language),
-                    style = MaterialTheme.typography.titleMedium,
-                )
-            },
-            text = {
-                Text(
-                    text = kind.alertMessage(language),
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = { desktopOnlyLinkNotice = null },
-                    modifier = Modifier.testTag("btn-desktop-only-link-ok"),
-                ) {
-                    Text(tr("OK", "知道了"))
-                }
-            },
-        )
-    }
+    desktopOnlyLinkNotice?.let { DesktopOnlyLinkDialog(kind = it, onDismiss = { desktopOnlyLinkNotice = null }) }
 
     val effectiveLinkClick: (String, String?) -> Unit = remember(onLinkClick, embedResolver, openSwarmBoardHandler, uriHandler) {
         { target, label ->
@@ -2165,130 +2118,6 @@ fun AntigravityWorkingIndicator(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-        }
-    }
-}
-
-const val DEFAULT_TOP_NOTICE_AUTO_DISMISS_MS: Long = 6_000L
-val DefaultTopBarNoticeClearance: Dp = 72.dp
-
-/**
- * Auto-dismissing floating notice toast positioned cleanly below top app bars so titles,
- * navigation icons, and header controls remain unobstructed.
- *
- * Stays visible long enough to read multi-line error/compatibility notices ([DEFAULT_TOP_NOTICE_AUTO_DISMISS_MS]),
- * then auto-dismisses cleanly while supporting immediate tap-to-close or upward swipe.
- */
-@Composable
-fun AntigravityTopNoticeBanner(
-    message: String,
-    revision: Long,
-    onDismiss: () -> Unit,
-    modifier: Modifier = Modifier,
-    autoDismissMs: Long = DEFAULT_TOP_NOTICE_AUTO_DISMISS_MS,
-    dismissContentDescription: String = "Dismiss notice",
-    onAutoDismiss: (Long) -> Unit = { onDismiss() },
-) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val profile = style.profile
-    val spacing = style.spacing
-    val reducedMotion = style.reducedMotion
-    val density = LocalDensity.current
-    val dismissThresholdPx = remember(density, spacing) { with(density) { spacing.s24.toPx() } }
-    val maxRubberBandPx = remember(density, spacing) { with(density) { spacing.s12.toPx() } }
-
-    var dragOffsetPx by remember(revision) { mutableFloatStateOf(0f) }
-    var isDragging by remember(revision) { mutableStateOf(false) }
-
-    val animatedOffsetY by animateFloatAsState(
-        targetValue = if (isDragging) dragOffsetPx else 0f,
-        animationSpec = AntigravityMotion.Springs.defaultSpatial(reducedMotion = reducedMotion),
-        label = "topNoticeDragOffsetY",
-    )
-
-    LaunchedEffect(revision, autoDismissMs) {
-        if (autoDismissMs > 0L) {
-            delay(autoDismissMs)
-            onAutoDismiss(revision)
-        }
-    }
-
-    Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .graphicsLayer {
-                translationY = animatedOffsetY
-            }
-            .pointerInput(revision, dismissThresholdPx, maxRubberBandPx) {
-                detectVerticalDragGestures(
-                    onDragStart = { isDragging = true },
-                    onDragCancel = {
-                        isDragging = false
-                        dragOffsetPx = 0f
-                    },
-                    onDragEnd = {
-                        val shouldDismiss = dragOffsetPx < -dismissThresholdPx
-                        isDragging = false
-                        if (shouldDismiss) {
-                            onDismiss()
-                        } else {
-                            dragOffsetPx = 0f
-                        }
-                    },
-                    onVerticalDrag = { _, dragAmount ->
-                        val next = dragOffsetPx + dragAmount
-                        dragOffsetPx = if (next > 0f) {
-                            (next * 0.25f).coerceAtMost(maxRubberBandPx)
-                        } else {
-                            next
-                        }
-                    },
-                )
-            }
-            .testTag("banner-compatibility-notice"),
-        shape = RoundedCornerShape(style.radii.lg16),
-        color = colors.surfaceCard,
-        border = BorderStroke(style.metrics.dividerThickness, colors.slotAmber.copy(alpha = 0.42f)),
-        shadowElevation = if (profile.supportsSurfaceBlur) spacing.s6 else spacing.s4,
-        tonalElevation = 0.dp,
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = spacing.s12, vertical = spacing.s10),
-            verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.spacedBy(spacing.s10),
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Warning,
-                contentDescription = null,
-                tint = colors.slotAmber,
-                modifier = Modifier
-                    .padding(top = spacing.s2)
-                    .size(style.iconSizes.row),
-            )
-            Text(
-                text = message,
-                style = style.typography.secondary.copy(fontWeight = FontWeight.Medium),
-                color = colors.inkReading,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            IconButton(
-                onClick = onDismiss,
-                modifier = Modifier
-                    .size(style.spacing.s32)
-                    .testTag("btn-dismiss-compat-notice"),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = dismissContentDescription,
-                    tint = colors.inkSecondary,
-                    modifier = Modifier.size(style.iconSizes.badge),
-                )
-            }
         }
     }
 }

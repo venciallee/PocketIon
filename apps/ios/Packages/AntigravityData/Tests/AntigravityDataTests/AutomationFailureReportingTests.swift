@@ -129,7 +129,7 @@ final class AutomationFailureReportingTests: XCTestCase {
         store.triggerAutomationNow("auto-a")
         try await waitUntil { store.automationsErrorText != nil }
 
-        XCTAssertEqual(store.automationsErrorText, "Sidecar is disabled")
+        XCTAssertEqual(store.automationsErrorText, "Couldn’t run the automation · Sidecar is disabled")
         XCTAssertEqual(store.automations.first?.isRunningNow, false)
         XCTAssertEqual(store.automations.first?.isAwaitingRunReport, false)
     }
@@ -147,8 +147,48 @@ final class AutomationFailureReportingTests: XCTestCase {
         store.triggerAutomationNow("auto-a")
         try await waitUntil { store.automationsErrorText != nil }
 
-        XCTAssertEqual(store.automationActionError(for: "auto-a"), "Sidecar is disabled")
+        XCTAssertEqual(
+            store.automationActionError(for: "auto-a"),
+            "Couldn’t run the automation · Sidecar is disabled"
+        )
         XCTAssertNil(store.automationActionError(for: "auto-b"))
+    }
+
+    /// The computer the automation runs on, not the connected one, and Cloud is no computer of yours.
+    func testAFailedActionNamesWhereTheAutomationRuns() async throws {
+        let places: [(origin: String, english: String, chinese: String)] = [
+            (Self.hostA, "Demo A didn’t answer.", "Demo A 没有回应。"),
+            (Self.hostB, "Demo B didn’t answer.", "Demo B 没有回应。"),
+            ("host-nobody-knows", "Your computer didn’t answer.", "你的电脑没有回应。"),
+            (Self.cloud, "Cloud didn’t answer.", "云端没有回应。"),
+        ]
+        for place in places {
+            for language in [AppLanguage.english, .zhHans] {
+                let item = Self.item("auto-a", host: place.origin)
+                let store = makeStore(
+                    AutomationEngineDouble(
+                        listOutcomes: [.success(AutomationListResult(items: [item]))],
+                        triggerError: URLError(.timedOut)
+                    ),
+                    automations: [item]
+                )
+                store.appearancePreferences.language = language
+                store.availableRelayInstances = [
+                    RelayInstanceInfo(uuid: Self.hostA, name: "Demo A"),
+                    RelayInstanceInfo(uuid: Self.hostB, name: "Demo B"),
+                ]
+
+                store.triggerAutomationNow("auto-a")
+                try await waitUntil { store.automationsErrorText != nil }
+
+                XCTAssertEqual(
+                    store.automationsErrorText,
+                    language.isChinese
+                        ? "无法运行自动化 · \(place.chinese)"
+                        : "Couldn’t run the automation · \(place.english)"
+                )
+            }
+        }
     }
 
     func testEmptyListIsNotConfirmedWhileAHostIsOffline() async {

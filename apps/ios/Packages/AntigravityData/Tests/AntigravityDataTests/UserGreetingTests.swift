@@ -250,11 +250,11 @@ final class UserGreetingTests: XCTestCase {
         XCTAssertNil(RemoteHostInstance.formatHostVersionBadge("", language: .english))
         XCTAssertEqual(
             RemoteHostInstance.formatHostVersionAccessibilityLabel("2.38.0-2", language: .english),
-            "Antigravity Desktop version 2.38.0-2"
+            "Antigravity version 2.38.0-2"
         )
         XCTAssertEqual(
             RemoteHostInstance.formatHostVersionAccessibilityLabel("v2.38.0-2", language: .zhHans),
-            "Antigravity 桌面端版本 2.38.0-2"
+            "Antigravity 版本 2.38.0-2"
         )
     }
 }

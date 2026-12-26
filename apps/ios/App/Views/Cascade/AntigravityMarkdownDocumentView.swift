@@ -30,15 +30,14 @@ public struct AntigravityMarkdownDocumentView<Header: View, Footer: View>: View 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.antigravityDuoLayoutProfile) private var duoLayout
     @Environment(\.openURL) private var systemOpenURL
+    @Environment(\.pocketIonToastStore) private var toastStore
     @Environment(PageNow.self) private var pageNow: PageNow?
 
     @State private var plan: MarkdownBlockRenderPlan?
     @State private var planSourceKey: String?
     @State private var fullScreenModal: FullScreenModal?
-    @State private var inspectedArtifactURI: InspectedArtifact?
+    @State private var inspectedArtifactURI: String?
     @State private var desktopOnlyLinkNotice: MarkdownDesktopOnlyLinkKind?
-    @State private var copiedRefLabel: String?
-    @State private var copyGeneration: Int = 0
 
     private enum FullScreenModal: Identifiable {
         case mermaid(MermaidFullScreenPresentation)
@@ -52,11 +51,6 @@ public struct AntigravityMarkdownDocumentView<Header: View, Footer: View>: View 
             case .image(let p): return "image-\(p.id)"
             }
         }
-    }
-
-    private struct InspectedArtifact: Identifiable {
-        let id = UUID()
-        let uri: String
     }
 
     public init(
@@ -106,29 +100,12 @@ public struct AntigravityMarkdownDocumentView<Header: View, Footer: View>: View 
         let activeKey = Self.sourceKey(markdown: markdown, variant: variant)
         let activePlan = (planSourceKey == activeKey) ? plan : nil
 
-        ZStack(alignment: .bottom) {
+        ZStack {
             if let activePlan {
                 documentList(plan: activePlan)
             } else {
                 PocketIonRingSpinner(size: 18, tint: AntigravityTheme.inkSecondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-
-            if let copiedRefLabel {
-                HStack(spacing: PocketIonSpacing.s6) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.statusDone)
-                    Text(lang.t("Copied \(copiedRefLabel)", "已复制 \(copiedRefLabel)"))
-                        .pocketIonFont(.caption1, maxPointSize: 14)
-                        .foregroundStyle(AntigravityTheme.inkLabel)
-                        .lineLimit(1)
-                }
-                .padding(.horizontal, PocketIonSpacing.s12)
-                .padding(.vertical, PocketIonSpacing.s6)
-                .background(AntigravityTheme.surfaceElevated, in: Capsule())
-                .padding(.bottom, max(20, bottomInset * 0.3))
-                .transition(.opacity)
             }
         }
         .task(id: activeKey) {
@@ -175,9 +152,7 @@ public struct AntigravityMarkdownDocumentView<Header: View, Footer: View>: View 
             }
         }
         .pocketIonCoverFadesUnderReduceMotion(value: fullScreenModal?.id)
-        .sheet(item: $inspectedArtifactURI) { target in
-            RemoteArtifactPreviewSheet(uri: target.uri, store: store)
-        }
+        .remoteArtifactCover(uri: $inspectedArtifactURI, store: store)
         .alert(
             desktopOnlyLinkNotice?.alertTitle(language: lang) ?? "",
             isPresented: Binding(
@@ -186,7 +161,7 @@ public struct AntigravityMarkdownDocumentView<Header: View, Footer: View>: View 
             ),
             presenting: desktopOnlyLinkNotice
         ) { _ in
-            Button(lang.t("OK", "知道了"), role: .cancel) {
+            Button(PocketIonWords.done(lang), role: .cancel) {
                 desktopOnlyLinkNotice = nil
             }
         } message: { kind in
@@ -216,7 +191,7 @@ public struct AntigravityMarkdownDocumentView<Header: View, Footer: View>: View 
             // A cell doesn't get the clock of the page around it.
             headerBuilder: { AnyView(header().environment(pageNow)) },
             footerBuilder: { AnyView(footer().environment(pageNow)) },
-            onInspectArtifact: { uri in inspectedArtifactURI = InspectedArtifact(uri: uri) },
+            onInspectArtifact: { uri in inspectedArtifactURI = uri },
             onOpenImagePreview: { presentation in fullScreenModal = .image(presentation) },
             onOpenMermaidFullScreen: { presentation in fullScreenModal = .mermaid(presentation) },
             onOpenTableFullScreen: { presentation in fullScreenModal = .table(presentation) },
@@ -271,21 +246,11 @@ public struct AntigravityMarkdownDocumentView<Header: View, Footer: View>: View 
             let isPreviewableArtifact = ResolvedEmbedResource.isPreviewableArtifactPath(targetRef)
             Task { @MainActor in
                 if isPreviewableArtifact, store != nil {
-                    inspectedArtifactURI = InspectedArtifact(uri: targetRef)
+                    inspectedArtifactURI = targetRef
                     return
                 }
                 MarkdownClipboardHelper.copyText(MarkdownLinkFormatting.cleanDisplayPath(targetRef))
-                copyGeneration += 1
-                let currentGen = copyGeneration
-                withAnimation(.easeInOut(duration: 0.16)) {
-                    copiedRefLabel = shortBadge
-                }
-                try? await Task.sleep(for: .seconds(1.8))
-                if copyGeneration == currentGen {
-                    withAnimation(.easeInOut(duration: 0.16)) {
-                        copiedRefLabel = nil
-                    }
-                }
+                toastStore?.postActionFeedback(.copied(en: "Copied \(shortBadge)", zh: "已复制 \(shortBadge)"))
             }
             return .handled
         }
@@ -615,6 +580,7 @@ internal final class MarkdownDocumentCollectionViewController: UIViewController,
                 .environment(\.antigravityOpenMermaidFullScreen, openMermaid)
                 .environment(\.antigravityOpenTableFullScreen, openTable)
                 .environment(\.antigravityShowDesktopOnlyLinkNotice, desktopNotice)
+                .environment(\.pocketIonToastStore, store)
                 .environment(\.openURL, OpenURLAction { url in
                     openURLHandler?(url) ?? .systemAction
                 })

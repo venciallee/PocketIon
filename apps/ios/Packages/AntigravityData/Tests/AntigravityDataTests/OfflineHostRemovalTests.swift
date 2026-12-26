@@ -156,8 +156,8 @@ final class OfflineHostRemovalTests: XCTestCase {
 
         XCTAssertFalse(removed)
         XCTAssertEqual(store.currentActionFeedback?.tone, .error)
-        XCTAssertEqual(store.currentActionFeedback?.textEn, "Couldn't remove demo-pc · Google returned an error (500)")
-        XCTAssertEqual(store.currentActionFeedback?.textZh, "移除 demo-pc 失败 · Google 服务返回错误（500）")
+        XCTAssertEqual(store.currentActionFeedback?.textEn, "Couldn’t remove demo-pc · Google had a problem")
+        XCTAssertEqual(store.currentActionFeedback?.textZh, "无法移除 demo-pc · Google 服务出错")
         XCTAssertNotNil(store.currentActionFeedback?.action)
         XCTAssertNil(store.connectionErrorText, "The connection itself is fine")
         XCTAssertTrue(lists(store, offline.uuid))
@@ -169,7 +169,7 @@ final class OfflineHostRemovalTests: XCTestCase {
         let removed = await store.deleteOfflineHost(instanceUuid: offline.uuid)
 
         XCTAssertFalse(removed)
-        XCTAssertEqual(store.currentActionFeedback?.textEn, "Couldn't remove demo-pc · Google sign-in expired")
+        XCTAssertEqual(store.currentActionFeedback?.textEn, "Couldn’t remove demo-pc · Google sign-in expired")
         XCTAssertNil(store.currentActionFeedback?.action)
         XCTAssertTrue(store.isCloudReauthRequired)
     }
@@ -180,7 +180,7 @@ final class OfflineHostRemovalTests: XCTestCase {
         let removed = await store.deleteOfflineHost(instanceUuid: online.uuid)
 
         XCTAssertFalse(removed)
-        XCTAssertEqual(store.currentActionFeedback?.textEn, "Couldn't remove demo-mac · Turn off Remote Control on it first")
+        XCTAssertEqual(store.currentActionFeedback?.textEn, "Couldn’t remove demo-mac · Turn off Remote Control on it first")
         XCTAssertNil(store.currentActionFeedback?.action)
     }
 }

@@ -35,7 +35,7 @@ fun TimedLine(
     maxLines: Int = 1,
 ) {
     val isLarger = LocalDensity.current.fontScale > 1f
-    val lines = if (isLarger) maxLines + MORE_LINES_FOR_LARGER_TEXT else maxLines
+    val lines = if (isLarger && maxLines < Int.MAX_VALUE) maxLines + MORE_LINES_FOR_LARGER_TEXT else maxLines
     val textStyle = if (isLarger) style.copy(lineBreak = LineBreak.Heading) else style
     val measurer = rememberTextMeasurer()
     BoxWithConstraints(modifier) {

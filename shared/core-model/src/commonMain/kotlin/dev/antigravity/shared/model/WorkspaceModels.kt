@@ -2,6 +2,7 @@ package dev.antigravity.shared.model
 
 import kotlin.math.ceil
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 
 @Serializable(with = PrimaryTabSerializer::class)
 public enum class PrimaryTab(public val displayTitle: String) {
@@ -111,7 +112,7 @@ public enum class ProjectRuntimeTarget(public val displayTitle: String) {
 
     public val descriptionText: String
         get() = when (this) {
-            MAC_BOOK_PRO -> "Runs locally on your paired desktop device with direct filesystem access."
+            MAC_BOOK_PRO -> "Runs on your paired computer with direct access to its files."
             CLOUD -> "Runs in its own cloud VM and keeps working while your computer sleeps."
         }
 }
@@ -386,15 +387,18 @@ public object RemoteFolderPathUtils {
         return if (idx >= 0) trimmed.substring(idx + 1) else trimmed
     }
 
-    public fun validateFolderName(rawName: String): String? {
+    /** Why a folder can't have this name, `null` when it can. */
+    public fun validateFolderName(rawName: String, language: AppLanguage): String? {
         val trimmed = rawName.trim()
-        if (trimmed.isEmpty()) return "Folder name cannot be empty."
-        if (trimmed == "." || trimmed == "..") return "Folder name cannot be '.' or '..'."
-        if (trimmed.length > 255) return "Folder name is too long."
-        if (trimmed.any { it == '/' || it == '\\' || it.code < 32 || it.code == 127 }) {
-            return "Folder name contains invalid characters."
+        return when {
+            trimmed.isEmpty() -> language.t("Give the folder a name", "请输入文件夹名称")
+            trimmed == "." || trimmed == ".." ->
+                language.t("A folder can’t be called “.” or “..”", "文件夹名称不能是“.”或“..”")
+            trimmed.length > 255 -> language.t("This name is too long", "文件夹名称过长")
+            trimmed.any { it == '/' || it == '\\' || it.code < 32 || it.code == 127 } ->
+                language.t("A name can’t contain / or \\", "文件夹名称不能包含 / 或 \\")
+            else -> null
         }
-        return null
     }
 
     public fun joinChildPath(parentRawPath: String, childName: String): String {
@@ -893,11 +897,17 @@ public data class RepoBranchInfo(
     public val displayWorktreePath: String?
         get() {
             val raw = worktreePath?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-            val unprefixed = raw.removePrefix("file://")
-            val homeRegex = Regex("""^/(?:Users|home)/[^/]+(/.*)$""")
-            val match = homeRegex.matchEntire(unprefixed)
-            return if (match != null) "~${match.groupValues[1]}" else unprefixed
+            return homeRelativePath(raw)
         }
+}
+
+private val homePath = Regex("""^/(?:Users|home)/[^/]+(/.*)?$""")
+
+/** `file:///Users/alex/code/ledger-svc` → `~/code/ledger-svc` */
+internal fun homeRelativePath(raw: String): String {
+    // Only an address is encoded. A path may have a % of its own.
+    val path = if (raw.startsWith("file://")) percentDecodeUtf8(raw.removePrefix("file://")) else raw
+    return homePath.matchEntire(path)?.let { "~${it.groupValues[1].trimEnd('/')}" } ?: path
 }
 
 @Serializable
@@ -949,6 +959,9 @@ public data class RepoBranchesSnapshot(
 
     public companion object {
         public const val DEFAULT_CACHE_FRESH_TTL_MS: Long = 30_000L
+
+        /** For a search that finds nothing in the list: the branch may be this new. */
+        public const val NO_MATCH_FRESH_TTL_MS: Long = 5_000L
         public const val DEFAULT_PERIODIC_REFRESH_INTERVAL_MS: Long = 90_000L
         public const val DEFAULT_SHEET_REFRESH_INTERVAL_MS: Long = 45_000L
         public const val CLIENT_PAGE_SIZE: Int = 50
@@ -1021,6 +1034,7 @@ public object DeviceGroupingHelper {
             ?.removePrefix("Offline · ")
             ?.removePrefix("Connecting · ")
             ?.removePrefix("离线 · ")
+            ?.removePrefix("正在连接 · ")
             ?.removePrefix("连接中 · ")
             ?.trim()
             .orEmpty()
@@ -1340,9 +1354,9 @@ public data class RemoteHostInstance(
         public fun formatHostVersionAccessibilityLabel(raw: String?, language: AppLanguage): String? {
             val clean = normalizeHostVersionNumber(raw) ?: return null
             return if (language.isChinese) {
-                "Antigravity 桌面端版本 $clean"
+                "Antigravity 版本 $clean"
             } else {
-                "Antigravity Desktop version $clean"
+                "Antigravity version $clean"
             }
         }
 
@@ -1943,7 +1957,12 @@ public data class SyncedPermissionSettingsSnapshot(
 @Serializable
 public data class PermissionPresetWriteResult(
     public val succeeded: Boolean,
+    /** What went wrong, a sentence for the screen. */
     public val errorMessage: String? = null,
+    /** It was never asked: the computer can't be reached. */
+    public val isOffline: Boolean = false,
+    /** What the computer answered. For the log. */
+    public val detail: String? = null,
 )
 
 public object AgentPermissionPresetSerializer : ResilientEnumSerializer<AgentPermissionPreset>(
@@ -2585,6 +2604,9 @@ public data class LiveModelCatalogResult(
     public val accountPlanDisplayName: String? = null,
     public val isStarterOrFreeTier: Boolean = false,
     public val upgradeSubscriptionUri: String? = null,
+    /** Why the computer's own list isn't in it. Only without [isFromLiveServer]. */
+    @Transient
+    public val error: Throwable? = null,
 )
 
 @Serializable(with = SlashCommandCategorySerializer::class)

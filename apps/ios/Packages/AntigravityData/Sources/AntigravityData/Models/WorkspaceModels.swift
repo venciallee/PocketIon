@@ -156,7 +156,7 @@ public enum DeviceGroupingHelper {
 
     public static func cleanDeviceLabel(_ rawHostName: String?, fallback: String) -> String {
         var trimmed = (rawHostName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        for prefix in ["Offline · ", "Connecting · ", "离线 · ", "连接中 · "] {
+        for prefix in ["Offline · ", "Connecting · ", "离线 · ", "正在连接 · ", "连接中 · "] {
             if trimmed.hasPrefix(prefix) {
                 trimmed = String(trimmed.dropFirst(prefix.count))
             }
@@ -535,7 +535,7 @@ public enum ProjectRuntimeTarget: String, ResilientStringEnum, CaseIterable, Ide
     public var descriptionText: String {
         switch self {
         case .macBookPro:
-            return "Runs locally on your paired desktop device with direct filesystem access."
+            return "Runs on your paired computer with direct access to its files."
         case .cloud:
             return "Runs in its own cloud VM and keeps working while your computer sleeps."
         }
@@ -950,15 +950,16 @@ public enum RemoteFolderPathUtils {
         return trimmed
     }
 
-    public static func validateFolderName(_ rawName: String) -> String? {
+    /// Why a folder can't have this name, `nil` when it can.
+    public static func validateFolderName(_ rawName: String, language: AppLanguage) -> String? {
         let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty { return "Folder name cannot be empty." }
-        if trimmed == "." || trimmed == ".." { return "Folder name cannot be '.' or '..'." }
-        if trimmed.count > 255 { return "Folder name is too long." }
+        if trimmed.isEmpty { return language.t("Give the folder a name", "请输入文件夹名称") }
+        if trimmed == "." || trimmed == ".." { return language.t("A folder can’t be called “.” or “..”", "文件夹名称不能是“.”或“..”") }
+        if trimmed.count > 255 { return language.t("This name is too long", "文件夹名称过长") }
         if trimmed.unicodeScalars.contains(where: { scalar in
             scalar == "/" || scalar == "\\" || scalar.value < 32 || scalar.value == 127
         }) {
-            return "Folder name contains invalid characters."
+            return language.t("A name can’t contain / or \\", "文件夹名称不能包含 / 或 \\")
         }
         return nil
     }
@@ -1580,16 +1581,19 @@ public struct RepoBranchInfo: Codable, Sendable, Equatable, Hashable, Identifiab
         guard let raw = worktreePath?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
             return nil
         }
-        let unprefixed = raw.hasPrefix("file://")
-            ? (URL(string: raw)?.path ?? String(raw.dropFirst("file://".count)))
-            : raw
-        let parts = unprefixed.split(separator: "/", omittingEmptySubsequences: true)
-        if parts.count >= 2, (parts[0] == "Users" || parts[0] == "home") {
-            let tail = parts.dropFirst(2).joined(separator: "/")
-            return tail.isEmpty ? "~" : "~/\(tail)"
-        }
-        return unprefixed
+        return homeRelativePath(raw)
     }
+}
+
+/// `file:///Users/alex/code/ledger-svc` → `~/code/ledger-svc`
+func homeRelativePath(_ raw: String) -> String {
+    let path = raw.hasPrefix("file://")
+        ? (URL(string: raw)?.path ?? String(raw.dropFirst("file://".count)))
+        : raw
+    let parts = path.split(separator: "/", omittingEmptySubsequences: true)
+    guard parts.count >= 2, path.hasPrefix("/"), parts[0] == "Users" || parts[0] == "home" else { return path }
+    let tail = parts.dropFirst(2).joined(separator: "/")
+    return tail.isEmpty ? "~" : "~/\(tail)"
 }
 
 private extension String {
@@ -1599,6 +1603,8 @@ private extension String {
 /// Cached repository branch catalog returned by `LanguageServerService/GetRepoInfos`.
 public struct RepoBranchesSnapshot: Codable, Sendable, Equatable {
     public static let defaultCacheFreshTTL: TimeInterval = 30.0
+    /// For a search that finds nothing in the list: the branch may be this new.
+    public static let noMatchFreshTTL: TimeInterval = 5.0
     public static let defaultPeriodicRefreshInterval: TimeInterval = 90.0
     public static let defaultSheetRefreshInterval: TimeInterval = 45.0
     public static let clientPageSize: Int = 50
@@ -1821,8 +1827,8 @@ public struct RemoteHostInstance: Codable, Sendable, Equatable, Identifiable {
     public static func formatHostVersionAccessibilityLabel(_ raw: String?, language: AppLanguage) -> String? {
         guard let clean = normalizeHostVersionNumber(raw) else { return nil }
         return language.t(
-            "Antigravity Desktop version \(clean)",
-            "Antigravity 桌面端版本 \(clean)"
+            "Antigravity version \(clean)",
+            "Antigravity 版本 \(clean)"
         )
     }
 
@@ -2703,11 +2709,18 @@ public struct SyncedPermissionSettingsSnapshot: Codable, Sendable, Equatable {
 
 public struct PermissionPresetWriteResult: Codable, Sendable, Equatable {
     public var succeeded: Bool
+    /// What went wrong, a sentence for the screen.
     public var errorMessage: String?
+    /// It was never asked: the computer can't be reached.
+    public var isOffline: Bool
+    /// What the computer answered. For the log.
+    public var detail: String?
 
-    public init(succeeded: Bool, errorMessage: String? = nil) {
+    public init(succeeded: Bool, errorMessage: String? = nil, isOffline: Bool = false, detail: String? = nil) {
         self.succeeded = succeeded
         self.errorMessage = errorMessage
+        self.isOffline = isOffline
+        self.detail = detail
     }
 }
 
@@ -3935,6 +3948,12 @@ public struct SlashCommandItem: Codable, Sendable, Equatable, Identifiable {
             tokenStartIndex: tokenStart,
             precedingCommands: preceding
         )
+    }
+
+    /// The letters after the `/` that is being typed, just as they were typed. `nil` if no command is being typed.
+    /// The list of commands stays open as long as this is something, also when nothing matches.
+    public static func typedQuery(in draft: String) -> String? {
+        activeSlashContext(in: draft).map { String(draft[$0.tokenStartIndex...].dropFirst()) }
     }
 
     public static func filterForDraft(

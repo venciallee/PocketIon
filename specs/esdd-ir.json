@@ -158,7 +158,6 @@
       "swiftController": "ModelAndModeSheetView",
       "claimId": "CLAIM-09",
       "requiredSelectors": [
-        "[data-testid='btn-model-done']",
         "[data-testid='model-row-orchestrator']",
         "[data-testid='model-row-gemini-4-neon']",
         "[data-testid='effort-seg-low']",

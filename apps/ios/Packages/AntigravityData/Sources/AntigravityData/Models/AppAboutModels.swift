@@ -178,16 +178,16 @@ public enum PocketIonFeatureCatalog {
         AppReleaseEntry(
             version: "0.0.1",
             date: "2026-12",
-            titleEn: "What's New in PocketIon 0.0.1",
+            titleEn: "What’s new in PocketIon 0.0.1",
             titleZh: "PocketIon 0.0.1 主要更新",
             highlightsEn: [
-                "One-tap QR pairing for Antigravity Desktop & Cloud via Remote Control.",
+                "One-tap QR pairing for Antigravity on your computer and in Cloud via Remote Control.",
                 "Native iOS Liquid Glass & Android Material 3 experience with Obsidian Dark and Ion Porcelain Light themes.",
                 "Live Activities, Dynamic Island, Android Live Updates, and Apple Watch glanceable run tracking.",
-                "New About PocketIon screen with Rate PocketIon, Features & What's New, and channel-aware Update Check."
+                "A new About page: rate PocketIon, read what it can do and what’s new, and check for updates."
             ],
             highlightsZh: [
-                "支持扫码一键连接 Antigravity 桌面端与云端主机。",
+                "支持扫码一键连接电脑上的 Antigravity 与云端。",
                 "原生 iOS Liquid Glass 与 Android Material 3 体验，支持黑曜石深色与青瓷浅色主题。",
                 "支持灵动岛、锁屏实时活动、Android 实时进度通知与 Apple Watch 腕上进度同步。",
                 "全新「关于 PocketIon」页面，支持去评分、功能介绍与分渠道版本更新检测。"
@@ -199,18 +199,18 @@ public enum PocketIonFeatureCatalog {
         AppFeatureHighlight(
             id: "remote-pairing",
             sfSymbol: "qrcode.viewfinder",
-            titleEn: "One-Tap Remote Pairing",
+            titleEn: "One-tap remote pairing",
             titleZh: "扫码一键远程配对",
-            descriptionEn: "Pair with Antigravity Desktop or Cloud across Wi-Fi and 5G with zero desktop scripts.",
-            descriptionZh: "跨 Wi-Fi 与 5G 连接 Antigravity 桌面与云端实例，无需额外桌面脚本配置。"
+            descriptionEn: "Pair with Antigravity on your computer or in Cloud over Wi-Fi and 5G, with no scripts to install.",
+            descriptionZh: "跨 Wi-Fi 与 5G 连接电脑上的 Antigravity 与云端，无需安装脚本。"
         ),
         AppFeatureHighlight(
             id: "live-chat-approval",
             sfSymbol: "checkmark.shield",
-            titleEn: "Live Chat & One-Tap Approvals",
+            titleEn: "Live conversations & one-tap approvals",
             titleZh: "实时对话与一键命令审批",
             descriptionEn: "Stream agent steps, switch models and thinking effort, and safely approve or deny commands.",
-            descriptionZh: "实时查看代理思考流，随时切换模型与推理强度，安全审批或拒绝终端命令。"
+            descriptionZh: "实时查看 Agent 的思考过程，随时切换模型与推理强度，安全批准或拒绝终端命令。"
         ),
         AppFeatureHighlight(
             id: "live-progress",
@@ -223,7 +223,7 @@ public enum PocketIonFeatureCatalog {
         AppFeatureHighlight(
             id: "plan-and-diff",
             sfSymbol: "doc.text.magnifyingglass",
-            titleEn: "Plan & Line-Level Diff Review",
+            titleEn: "Plan & line-by-line diff review",
             titleZh: "实施计划与逐行 Diff 审阅",
             descriptionEn: "Inspect implementation plans, browse changed files with sticky headers, and post inline comments.",
             descriptionZh: "审阅实施计划、浏览全部变更文件与高亮 Diff，并支持提交行级评审意见。"
@@ -231,10 +231,10 @@ public enum PocketIonFeatureCatalog {
         AppFeatureHighlight(
             id: "automations-skills",
             sfSymbol: "clock.badge.checkmark",
-            titleEn: "Automations, Rules & Skills",
+            titleEn: "Automations, rules & skills",
             titleZh: "定时自动化与规则技能管理",
-            descriptionEn: "Manage scheduled Automations, slash actions, and global or workspace-level rules on mobile.",
-            descriptionZh: "移动端查看并触发定时自动化任务，统一管理斜杠命令、全局与项目级规则技能。"
+            descriptionEn: "Manage scheduled automations, slash commands, and the rules of a project or of all of them.",
+            descriptionZh: "在手机上查看并运行定时自动化，统一管理斜杠命令、全局与项目级规则技能。"
         )
     ]
 }
@@ -260,11 +260,11 @@ public enum OpenSourceLicenseCategory: String, Sendable, Equatable, CaseIterable
     public func localizedTitle(for lang: AppLanguage) -> String {
         switch self {
         case .coreAndNetworking:
-            return lang == .zhHans ? "核心框架与网络" : "Core & Networking"
+            return lang == .zhHans ? "核心框架与网络" : "Core & networking"
         case .uiAndVisuals:
-            return lang == .zhHans ? "界面、图表与图标" : "UI, Diagrams & Icons"
+            return lang == .zhHans ? "界面、图表与图标" : "UI, diagrams & icons"
         case .platformAndSecurity:
-            return lang == .zhHans ? "平台能力与安全" : "Platform & Security"
+            return lang == .zhHans ? "平台能力与安全" : "Platform & security"
         case .project:
             return lang == .zhHans ? "本项目" : "Project"
         }
@@ -576,7 +576,7 @@ public enum PocketIonLicenseCatalog {
             platform: .android,
             licenseKind: .apache2,
             copyrightHolder: "Copyright © The Android Open Source Project",
-            summaryEn: "Camera preview and frame capture for QR host pairing",
+            summaryEn: "Camera preview and frame capture for pairing by QR code",
             summaryZh: "扫码配对相机预览与图像帧采集",
             homepageURLString: "https://developer.android.com/training/camerax",
             sfSymbol: "camera.fill"
@@ -602,8 +602,8 @@ public enum PocketIonLicenseCatalog {
             platform: .android,
             licenseKind: .googleApisTos,
             copyrightHolder: "Copyright © Google LLC",
-            summaryEn: "On-device QR code recognition for host pairing",
-            summaryZh: "端侧二维码识别，用于快速配对桌面主机",
+            summaryEn: "On-device QR code recognition for pairing a computer",
+            summaryZh: "端侧二维码识别，用于快速配对电脑",
             homepageURLString: "https://developers.google.com/ml-kit/vision/barcode-scanning",
             sfSymbol: "qrcode.viewfinder"
         ),

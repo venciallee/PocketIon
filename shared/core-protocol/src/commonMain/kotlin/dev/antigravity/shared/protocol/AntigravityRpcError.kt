@@ -53,3 +53,7 @@ public sealed class AntigravityRpcError(message: String) : Exception(message) {
         const val NOT_SENT_PREFIX: String = "Not sent: "
     }
 }
+
+/** The computer has no project with this name, so nothing was sent to it. */
+public class ProjectNotFoundException(public val project: String) :
+    IllegalArgumentException("Project \"$project\" was not found on this computer.")

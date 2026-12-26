@@ -10,8 +10,6 @@ public enum PocketIonSheetDetentPreset: Sendable, Equatable {
     case mediumLarge
     /// Tall 80% → Large sheet (`[.fraction(0.80), .large]`, e.g. Model, Permissions, Add Context).
     case tallLarge
-    /// Compact 55% → Large sheet (`[.fraction(0.55), .large]`, e.g. Display Options, Queued).
-    case compactLarge
     /// Large-only modal sheet (`[.large]`, e.g. Search, Full Artifact Viewer).
     case largeOnly
     /// Custom detent set.
@@ -21,7 +19,6 @@ public enum PocketIonSheetDetentPreset: Sendable, Equatable {
         switch self {
         case .mediumLarge: return [.medium, .large]
         case .tallLarge: return [.fraction(0.80), .large]
-        case .compactLarge: return [.fraction(0.55), .large]
         case .largeOnly: return [.large]
         case .custom(let set): return set
         }
@@ -268,95 +265,6 @@ public extension PocketIonSheetHeaderBar where Leading == EmptyView, Trailing ==
     }
 }
 
-/// The sheet before `PocketIonModalSheet`: a title between two views of the caller's, and margins of its own.
-/// Its six callers move over in UE PRs 22 and 23, then it goes.
-public struct PocketIonTitledSheet<Leading: View, Trailing: View, Content: View, Footer: View>: View {
-    public var title: String
-    public var subtitle: String?
-    public var isPresentedAsNativeSheet: Bool
-    public var contentHorizontalPadding: CGFloat
-    public var contentSpacing: CGFloat
-    /// A full-height sheet that is a page of its own: the page colour behind the same solid cards as the tabs.
-    public var isPage: Bool
-    /// The sheet is as tall as its content and sets its own presentation height.
-    public var fitsContent: Bool
-    private let leading: Leading
-    private let trailing: Trailing
-    private let content: Content
-    private let footer: Footer
-
-    @State private var measured = PocketIonSheetMeasures()
-
-    /// Only until the first measurement, which comes before the sheet is on screen.
-    private static var estimatedHeight: CGFloat { 400 }
-
-    public init(
-        title: String,
-        subtitle: String? = nil,
-        isPresentedAsNativeSheet: Bool = true,
-        contentHorizontalPadding: CGFloat = PocketIonSpacing.s14,
-        contentSpacing: CGFloat = PocketIonSpacing.s14,
-        isPage: Bool = false,
-        fitsContent: Bool = false,
-        @ViewBuilder leading: () -> Leading,
-        @ViewBuilder trailing: () -> Trailing,
-        @ViewBuilder content: () -> Content,
-        @ViewBuilder footer: () -> Footer
-    ) {
-        self.title = title
-        self.subtitle = subtitle
-        self.isPresentedAsNativeSheet = isPresentedAsNativeSheet
-        self.contentHorizontalPadding = contentHorizontalPadding
-        self.contentSpacing = contentSpacing
-        self.isPage = isPage
-        self.fitsContent = fitsContent
-        self.leading = leading()
-        self.trailing = trailing()
-        self.content = content()
-        self.footer = footer()
-    }
-
-    public var body: some View {
-        if fitsContent {
-            let height = measured.header + measured.rows + measured.pinned
-            sheet.modifier(
-                PocketIonFittedSheetPresentation(contentHeight: measured.rows > 0 ? height : Self.estimatedHeight)
-            )
-        } else {
-            sheet
-        }
-    }
-
-    private var sheet: some View {
-        PocketIonSheetFrame(isPage: isPage, isNativeSheet: isPresentedAsNativeSheet, measured: $measured) {
-            PocketIonSheetHeaderBar(
-                title: title,
-                subtitle: subtitle,
-                horizontalPadding: contentHorizontalPadding,
-                leading: { leading },
-                trailing: { trailing }
-            )
-            .padding(.top, isPage ? PocketIonSpacing.pageSheetHeaderTop : PocketIonSpacing.s10)
-            .padding(.bottom, isPage ? PocketIonSpacing.s10 : PocketIonSpacing.s8)
-        } content: {
-            ScrollView(.vertical, showsIndicators: true) {
-                VStack(alignment: .leading, spacing: contentSpacing) {
-                    content
-                }
-                .padding(.horizontal, contentHorizontalPadding)
-                .padding(.top, PocketIonSpacing.s4)
-                .padding(.bottom, PocketIonSpacing.s20)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measured.rows = $0 }
-            }
-            // The bottom margin above already clears the home indicator, and it is part of the measured height.
-            .ignoresSafeArea(.container, edges: fitsContent ? .bottom : [])
-            .antigravitySoftVerticalScrollEdges()
-        } pinned: {
-            footer
-        }
-    }
-}
-
 /// A sheet as tall as what it shows, up to the full height. While `expandedDetents` is set the sheet uses those
 /// instead, for a state that needs the room (typing, browsing files).
 /// The system insets a sheet below full height and draws it smaller. With `fullHeight` known, content that
@@ -420,45 +328,6 @@ public struct PocketIonSheetSurface: ViewModifier {
         } else {
             content.antigravityLiquidGlassSheetSurface(isNativeSheet: isNativeSheet)
         }
-    }
-}
-
-public extension PocketIonTitledSheet where Leading == EmptyView, Trailing == PocketIonSheetNestedIconButton, Footer == EmptyView {
-    /// Ergonomic modal sheet with centered title, circular `xmark` close button, and scrollable content.
-    init(
-        title: String,
-        subtitle: String? = nil,
-        isPresentedAsNativeSheet: Bool = true,
-        contentHorizontalPadding: CGFloat = PocketIonSpacing.s14,
-        contentSpacing: CGFloat = PocketIonSpacing.s14,
-        closeAccessibilityLabel: String = "Close",
-        closeAccessibilityIdentifier: String = "btn-sheet-close",
-        fitsContent: Bool = false,
-        onClose: @escaping () -> Void,
-        @ViewBuilder content: () -> Content
-    ) {
-        self.init(
-            title: title,
-            subtitle: subtitle,
-            isPresentedAsNativeSheet: isPresentedAsNativeSheet,
-            contentHorizontalPadding: contentHorizontalPadding,
-            contentSpacing: contentSpacing,
-            fitsContent: fitsContent,
-            leading: { EmptyView() },
-            trailing: {
-                PocketIonSheetNestedIconButton(
-                    systemImage: "xmark",
-                    diameter: 40,
-                    iconSize: 15,
-                    iconWeight: .bold,
-                    accessibilityLabel: closeAccessibilityLabel,
-                    accessibilityIdentifier: closeAccessibilityIdentifier,
-                    action: onClose
-                )
-            },
-            content: content,
-            footer: { EmptyView() }
-        )
     }
 }
 

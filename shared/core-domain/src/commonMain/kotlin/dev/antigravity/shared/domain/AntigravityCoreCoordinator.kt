@@ -3,14 +3,17 @@ package dev.antigravity.shared.domain
 import dev.antigravity.shared.markdown.AntigravityMarkdownParser
 import dev.antigravity.shared.markdown.MarkdownBlock
 import dev.antigravity.shared.model.ActionFeedback
+import dev.antigravity.shared.model.ActionFeedbackKind
 import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.AgentsQuickFilter
 import dev.antigravity.shared.model.AntigravityCloudDetector
+import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.AutomationItem
 import dev.antigravity.shared.model.AutomationListResult
 import dev.antigravity.shared.model.CascadeExecutionMode
 import dev.antigravity.shared.model.CascadeStep
+import dev.antigravity.shared.model.PluginWords
 import dev.antigravity.shared.model.RequestedInteraction
 import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.CascadeSummaryTitleResolver
@@ -32,6 +35,7 @@ import dev.antigravity.shared.model.ForkConversationResult
 import dev.antigravity.shared.model.ForkConversationTarget
 import dev.antigravity.shared.model.GitHubPullRequestInfo
 import dev.antigravity.shared.model.HomeBranchSelection
+import dev.antigravity.shared.model.HostRemovalFailure
 import dev.antigravity.shared.model.InteractionDecision
 import dev.antigravity.shared.model.LiveModelCatalogResult
 import dev.antigravity.shared.model.LiveProgressAgentSummary
@@ -43,6 +47,7 @@ import dev.antigravity.shared.model.MarkReadOutcome
 import dev.antigravity.shared.model.MessageDeliveryStrategy
 import dev.antigravity.shared.model.MessageFeedbackKind
 import dev.antigravity.shared.model.MissingSkill
+import dev.antigravity.shared.model.NewProjectDraft
 import dev.antigravity.shared.model.NotificationTransitionPolicy
 import dev.antigravity.shared.model.PendingDraftConversation
 import dev.antigravity.shared.model.PermissionPresetWriteResult
@@ -60,6 +65,7 @@ import dev.antigravity.shared.model.EmbedResourceSource
 import dev.antigravity.shared.model.EmbedSignInException
 import dev.antigravity.shared.model.ResolvedEmbedResource
 import dev.antigravity.shared.model.RevertPreviewResult
+import dev.antigravity.shared.model.SheetListFailure
 import dev.antigravity.shared.model.SidebarTaskStatusHelper
 import dev.antigravity.shared.model.SkillSummary
 import dev.antigravity.shared.model.SlashCommandCatalog
@@ -69,6 +75,7 @@ import dev.antigravity.shared.model.StepWriteSemantics
 import dev.antigravity.shared.model.SwarmBoardPayload
 import dev.antigravity.shared.model.SyncedPermissionSettingsSnapshot
 import dev.antigravity.shared.model.ThinkingEffortLevel
+import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.model.UnsentQueuedTombstone
 import dev.antigravity.shared.model.WaitingInteractionPreviewFormatter
 import dev.antigravity.shared.platform.InMemoryPreferencesStore
@@ -105,6 +112,7 @@ import dev.antigravity.shared.protocol.ActivitySilenceProfile
 import dev.antigravity.shared.protocol.AdaptiveNetworkQualityTracker
 import dev.antigravity.shared.protocol.BackendHandshakeResult
 import dev.antigravity.shared.protocol.CacheLookupTier
+import dev.antigravity.shared.protocol.ComputerFailureWords
 import dev.antigravity.shared.protocol.ConnectionPowerPolicy
 import dev.antigravity.shared.protocol.HeartbeatDecisionKind
 import dev.antigravity.shared.protocol.HeartbeatNetworkProfile
@@ -194,11 +202,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.Throws
 
-public data class CapabilityNoticeEvent(
-    public val revision: Long,
-    public val message: String,
-)
-
 /**
  * Unified KMP Core Coordinator exported to both iOS (via SKIE `AsyncSequence` + `async throws`)
  * and Android (via Jetpack Compose `collectAsStateWithLifecycle`).
@@ -253,17 +256,13 @@ public class AntigravityCoreCoordinator(
         )
     },
 ) {
-    private var nextCapabilityNoticeRevision: Long = 0L
-    private val _capabilityNotice = MutableStateFlow<CapabilityNoticeEvent?>(null)
-    public val capabilityNotice: StateFlow<CapabilityNoticeEvent?> = _capabilityNotice.asStateFlow()
-    private val _capabilityErrorBanner = MutableStateFlow<String?>(null)
-    public val capabilityErrorBanner: StateFlow<String?> = _capabilityErrorBanner.asStateFlow()
     private var nextActionFeedbackRevision: Long = 0L
     private var unreadBatchWriteGeneration: Long = 0L
     private val _currentActionFeedback = MutableStateFlow<ActionFeedback?>(null)
     public val currentActionFeedback: StateFlow<ActionFeedback?> = _currentActionFeedback.asStateFlow()
     private var currentActionFeedbackHandler: (() -> Unit)? = null
     private var actionFeedbackDismissJob: Job? = null
+    private var isScreenReaderOn: Boolean = false
     @kotlin.concurrent.Volatile
     private var pulledReconnect: Deferred<Boolean>? = null
     private var automationsAfterReconnect: Job? = null
@@ -970,15 +969,21 @@ public class AntigravityCoreCoordinator(
     public val workspaceStore: WorkspaceAndAutomationStore = WorkspaceAndAutomationStore(
         preferencesStore = preferencesStore,
         onCapabilityError = ::reportCapabilityError,
+        language = ::appLanguage,
+        computerName = ::automationComputerName,
     )
 
     public val reviewStore: ReviewAndVcsStore = ReviewAndVcsStore(
         onCapabilityError = ::reportCapabilityError,
+        language = ::appLanguage,
         failureWithoutClient = { connectionStore.state.value.failureWithoutClient },
+        computerName = ::conversationComputerName,
     )
 
     public val orchestrationStore: OrchestrationAndSideChannelStore = OrchestrationAndSideChannelStore(
         onCapabilityError = ::reportCapabilityError,
+        language = ::appLanguage,
+        computerName = ::conversationComputerName,
     )
 
     public val settingsStore: SettingsAndCustomizationStore = SettingsAndCustomizationStore(
@@ -2013,20 +2018,6 @@ public class AntigravityCoreCoordinator(
     }
 
     /**
-     * True when the `/` popup must stay open with a loading row, because a typed query has no match yet
-     * and skills are still loading. See [SlashCommandCatalog.isAwaitingMatches].
-     */
-    public fun isAwaitingSlashMatches(
-        draft: String,
-        hasMatches: Boolean,
-        isRemoteAgent: Boolean,
-    ): Boolean = !isRemoteAgent && !isVerificationMode && SlashCommandCatalog.isAwaitingMatches(
-        draft = draft,
-        hasMatches = hasMatches,
-        isRefreshing = settingsStore.state.value.isRefreshingSlashCommands,
-    )
-
-    /**
      * Refreshes live Desktop slash commands from upstream `GetSlashCommands`, `GetAllSkills`,
      * `GetAllWorkflows`, and `ListMcpPrompts` (throttled per host/workspace unless [force] is `true`).
      *
@@ -2864,28 +2855,54 @@ public class AntigravityCoreCoordinator(
     }
 
     public fun dismissCapabilityError() {
-        _capabilityNotice.value = null
-        _capabilityErrorBanner.value = null
+        _currentActionFeedback.value?.takeIf { it.kind == ActionFeedbackKind.NOTICE }?.let { dismissActionFeedback(id = it.id) }
+        clearToldCapabilityErrors()
         workspaceStore.clearCapabilityError()
+    }
+
+    /** What a notice has said is over with it. */
+    private fun clearToldCapabilityErrors() {
+        workspaceStore.clearToldCapabilityError()
         reviewStore.clearCapabilityError()
         orchestrationStore.clearCapabilityError()
         settingsStore.clearCapabilityError()
     }
 
-    public fun dismissCapabilityErrorIfRevision(revision: Long) {
-        if (_capabilityNotice.value?.revision != revision) return
-        dismissCapabilityError()
-    }
-
     public fun presentCapabilityNotice(message: String) {
         val trimmed = message.trim()
-        if (trimmed.isEmpty()) return
-        val revision = ++nextCapabilityNoticeRevision
-        _capabilityNotice.value = CapabilityNoticeEvent(
-            revision = revision,
-            message = trimmed,
+        if (trimmed.isEmpty() || isVerificationMode) return
+        postActionFeedback(ActionFeedback.notice(id = nextActionFeedbackId("notice"), message = trimmed))
+    }
+
+    private fun appLanguage(): AppLanguage = settingsStore.state.value.appearance.language
+
+    /** The computer a conversation runs on, for a sentence about it. Empty when it has no name. */
+    private fun conversationComputerName(cascadeId: String): String {
+        val summary = conversationSyncStore.state.value.summaries.firstOrNull {
+            it.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, cascadeId)
+        }
+        return connectionStore.state.value.conversationComputerName(
+            isInCloud = isSummaryCloudRuntime(cascadeId, summary),
+            originInstanceUuid = summary?.originInstanceUuid,
+            originHostName = summary?.originHostName,
+            language = appLanguage(),
         )
-        _capabilityErrorBanner.value = trimmed
+    }
+
+    /** The computer an automation or a project belongs to, for a sentence about it. No id: the connected one. */
+    private fun automationComputerName(instanceUuid: String?): String =
+        connectionStore.state.value.conversationComputerName(
+            isInCloud = instanceUuid == DirectOnePlatformCodec.CLOUD_TRIGGER_ORIGIN_UUID,
+            originInstanceUuid = instanceUuid,
+            originHostName = null,
+            language = appLanguage(),
+        )
+
+    /** For where nothing else says what went wrong with an automation. Its page and the list say it themselves. */
+    public fun presentAutomationActionError(automationId: String) {
+        val message = workspaceStore.state.value.automationActionError(automationId) ?: return
+        workspaceStore.clearCapabilityError()
+        presentCapabilityNotice(message)
     }
 
     private fun reportCapabilityError(message: String) {
@@ -2896,8 +2913,18 @@ public class AntigravityCoreCoordinator(
         feedback: ActionFeedback,
         onAction: (() -> Unit)? = null,
     ) {
+        val replacesNotice = _currentActionFeedback.value?.kind == ActionFeedbackKind.NOTICE
         _currentActionFeedback.value = feedback
         currentActionFeedbackHandler = onAction
+        // Not for the next notice: its own error is in the store already.
+        if (replacesNotice && feedback.kind != ActionFeedbackKind.NOTICE) clearToldCapabilityErrors()
+        restartActionFeedbackTimer()
+    }
+
+    /** TalkBack or VoiceOver. While it is on, a toast with a button stays until it is closed. */
+    public fun setScreenReaderOn(isOn: Boolean) {
+        if (isScreenReaderOn == isOn) return
+        isScreenReaderOn = isOn
         restartActionFeedbackTimer()
     }
 
@@ -2912,7 +2939,7 @@ public class AntigravityCoreCoordinator(
         actionFeedbackDismissJob?.cancel()
         actionFeedbackDismissJob = null
         val feedback = _currentActionFeedback.value ?: return
-        val dismissMs = feedback.autoDismissMs
+        val dismissMs = feedback.dismissAfterMs(isScreenReaderOn)
         if (!actionFeedbackAutoDismissEnabled || isActionFeedbackHeld || dismissMs == null) return
         actionFeedbackDismissJob = scope.launch {
             try {
@@ -2927,11 +2954,13 @@ public class AntigravityCoreCoordinator(
     }
 
     public fun dismissActionFeedback(id: String? = null) {
-        if (id != null && _currentActionFeedback.value?.id != id) return
+        val current = _currentActionFeedback.value
+        if (id != null && current?.id != id) return
         actionFeedbackDismissJob?.cancel()
         actionFeedbackDismissJob = null
         _currentActionFeedback.value = null
         currentActionFeedbackHandler = null
+        if (current?.kind == ActionFeedbackKind.NOTICE) clearToldCapabilityErrors()
     }
 
     public fun invokeCurrentActionFeedbackAction() {
@@ -2972,9 +3001,17 @@ public class AntigravityCoreCoordinator(
         pendingActionFeedbackJobs.remove(operationKey)?.cancel()
     }
 
-    private fun resolveActionFailureReason(error: Throwable?): Pair<String, String> {
+    /** @param namesTheAnswer says that the computer didn't answer, or answered with an error, instead of only "Try again". */
+    private fun resolveActionFailureReason(error: Throwable?, namesTheAnswer: Boolean = false): Pair<String, String> {
         val activeHost = connectionStore.state.value.activeHost
         val hostName = activeHost?.hostname?.trim()?.takeIf { it.isNotEmpty() }
+        if (namesTheAnswer && error is AntigravityRpcError.HttpError && error.isUnconfirmedWrite) {
+            return ComputerFailureWords.sentence(error, hostName, AppLanguage.ENGLISH) to
+                ComputerFailureWords.sentence(error, hostName, AppLanguage.ZH_HANS)
+        }
+        // A rejected sign-in makes the computer look offline too, and signing in again is what helps.
+        val failure = error?.let { SheetListFailure.from(it, activeHost?.channel) }
+        if (failure?.kind == SheetListFailure.Kind.SIGN_IN) return failure.reasons(hostName)
         val isOffline = when {
             activeHost?.isOnline == false -> true
             error == null -> !connectionStore.state.value.isConnected
@@ -2992,7 +3029,47 @@ public class AntigravityCoreCoordinator(
             hostName = hostName,
             isHostOffline = isOffline,
             isMethodUnimplemented = isUnimplemented,
+            otherwise = failure?.takeIf { namesTheAnswer }?.reasons(hostName) ?: ActionFeedback.TRY_AGAIN,
         )
+    }
+
+    private fun SheetListFailure.reasons(hostName: String?): Pair<String, String> {
+        // The whole sentence is too long for a toast.
+        if (kind == SheetListFailure.Kind.SIGN_IN && !isHostRefusal) {
+            return HostRemovalFailure.SignInExpired.reasonEn to HostRemovalFailure.SignInExpired.reasonZh
+        }
+        return message(hostName.orEmpty(), AppLanguage.ENGLISH) to message(hostName.orEmpty(), AppLanguage.ZH_HANS)
+    }
+
+    /** Takes the uncommitted changes in a file back. When the computer doesn't do it, one toast says why, with Retry. */
+    public fun revertFileChanges(cascadeId: String, filePath: String) {
+        scope.launch {
+            val refusal = try {
+                val client = awaitActiveClientIfConnecting()
+                if (client == null && !isVerificationMode) {
+                    null
+                } else {
+                    reviewStore.discardFile(client = client, cascadeId = cascadeId, filePath = filePath) ?: return@launch
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                e
+            }
+            val (reasonEn, reasonZh) = resolveActionFailureReason(refusal, namesTheAnswer = true)
+            val failed = ActionFeedback.failedRevertFile(
+                id = nextActionFeedbackId("revert-file-fail"),
+                filePath = filePath,
+                reasonEn = reasonEn,
+                reasonZh = reasonZh,
+            )
+            // An action whose answer got lost may have worked, so that one is only told as it is.
+            val mayHaveWorked = refusal is AntigravityRpcError.HttpError && refusal.isUnconfirmedWrite
+            postActionFeedback(
+                if (mayHaveWorked) failed.copy(textEn = reasonEn, textZh = reasonZh) else failed,
+                onAction = { revertFileChanges(cascadeId, filePath) },
+            )
+        }
     }
 
     public fun syncLatestMessagesWithFeedback(cascadeId: String) {
@@ -4492,6 +4569,13 @@ public class AntigravityCoreCoordinator(
     @Throws(Throwable::class)
     public suspend fun reconnectNow(): Boolean = reconnectNowInternal(userInitiated = true)
 
+    /**
+     * What Retry in a sheet does while the computer is offline: [reconnectNow] for somebody who may go before it has ended.
+     * The sheet can be closed, or load anew as soon as the computer is back, and the reconnect still runs to its end.
+     */
+    @Throws(Throwable::class)
+    public suspend fun retryConnection(): Boolean = reconnectInBackground(alsoWithoutNetwork = true).await()
+
     internal suspend fun reconnectNowInternal(userInitiated: Boolean): Boolean = withContext(workDispatcher) {
         if (isVerificationMode) return@withContext true
         val conn = connectionStore.state.value
@@ -4795,12 +4879,12 @@ public class AntigravityCoreCoordinator(
 
     /**
      * The ring is gone at once, so the next pull can come at once: it joins the reconnect that is still running.
-     * Without a network a pull asks nobody. Only who taps Retry may know better than the system ([reconnectNow]).
+     * Without a network a pull asks nobody. Only who taps Retry may know better than the system ([retryConnection]).
      */
-    private fun reconnectInBackground(): Deferred<Boolean> =
+    private fun reconnectInBackground(alsoWithoutNetwork: Boolean = false): Deferred<Boolean> =
         pulledReconnect?.takeIf { it.isActive } ?: scope.async {
             try {
-                connectionStore.state.value.isDeviceNetworkReachable && reconnectNow()
+                (alsoWithoutNetwork || connectionStore.state.value.isDeviceNetworkReachable) && reconnectNow()
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Throwable) {
@@ -13089,6 +13173,7 @@ public class AntigravityCoreCoordinator(
         forceRefresh = forceRefresh,
         freshTtlMs = freshTtlMs,
         isVerificationMode = isVerificationMode,
+        failureWithoutClient = connectionStore.state.value.failureWithoutClient,
     )?.also { snapshot ->
         conversationSyncStore.syncProjectBranchMetadataFromSnapshot(
             snapshot = snapshot,
@@ -13142,7 +13227,7 @@ public class AntigravityCoreCoordinator(
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Throwable) {
-                // Errors are captured in workspaceStore.state.repoBranchErrorByKey.
+                // Errors are captured in workspaceStore.state.repoBranchFailureByKey.
             }
             while (isActive) {
                 delay(intervalMs)
@@ -13512,11 +13597,15 @@ public class AntigravityCoreCoordinator(
         instanceUuidOverride: String?,
     ) {
         scope.launch {
+            val lang = appLanguage()
+            val couldnt = lang.t("update this conversation’s permissions", "更新当前对话的权限")
+            val computer = conversationComputerName(cascadeId)
             try {
                 val client = awaitActiveClientIfConnecting() ?: return@launch
                 performLiveCapabilityWrite(
                     client = client,
                     capability = HostCapability.CONVERSATION_ANNOTATIONS,
+                    failed = FailedWrite(couldnt, computer, lang),
                     onUnsupported = ::reportCapabilityError,
                     rollback = {
                         settingsStore.recordConversationPermissionOverride(cascadeId, null)
@@ -13532,17 +13621,30 @@ public class AntigravityCoreCoordinator(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                reportCapabilityError(e.message ?: "Failed to sync conversation permission preset")
+                reportCapabilityError(ComputerFailureWords.couldnt(couldnt, e, computer, lang))
             }
         }
     }
 
-    public fun toggleConversationPinned(cascadeId: String) {
-        val existing = conversationSyncStore.state.value.summaries.firstOrNull {
+    private fun listedConversation(cascadeId: String): CascadeSummary? =
+        conversationSyncStore.state.value.summaries.firstOrNull {
             it.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, cascadeId)
         }
-        val previousPinned = existing?.isPinned ?: false
-        val nextPinned = !previousPinned
+
+    public fun toggleConversationPinned(cascadeId: String) {
+        val existing = listedConversation(cascadeId)
+        setConversationPinned(cascadeId, nextPinned = !(existing?.isPinned ?: false), known = existing)
+    }
+
+    /** @param known the conversation as it was when the user acted: a refreshed list may have dropped it since. */
+    private fun setConversationPinned(cascadeId: String, nextPinned: Boolean, known: CascadeSummary?) {
+        val existing = listedConversation(cascadeId) ?: known
+        val previousPinned = !nextPinned
+        val onUndo: (() -> Unit)? = if (nextPinned) {
+            { setConversationPinned(cascadeId, nextPinned = false, known = existing) }
+        } else {
+            null
+        }
         conversationSyncStore.setPinned(cascadeId, isPinned = nextPinned, recordOverride = true)
         val conn = connectionStore.state.value
         val needsHostConfirm = !isVerificationMode && (conn.isConnected || conn.hasPairedBackend)
@@ -13552,6 +13654,7 @@ public class AntigravityCoreCoordinator(
                     id = nextActionFeedbackId("pin"),
                     isPinned = nextPinned,
                 ),
+                onAction = onUndo,
             )
             return
         }
@@ -13578,7 +13681,7 @@ public class AntigravityCoreCoordinator(
                             reasonEn = reasonEn,
                             reasonZh = reasonZh,
                         ),
-                        onAction = { toggleConversationPinned(cascadeId) },
+                        onAction = { setConversationPinned(cascadeId, nextPinned = nextPinned, known = existing) },
                     )
                     return@launch
                 }
@@ -13593,6 +13696,7 @@ public class AntigravityCoreCoordinator(
                         id = nextActionFeedbackId("pin"),
                         isPinned = nextPinned,
                     ),
+                    onAction = onUndo,
                 )
             } catch (e: kotlinx.coroutines.CancellationException) {
                 cancelPendingActionFeedback(opKey)
@@ -13609,7 +13713,7 @@ public class AntigravityCoreCoordinator(
                         reasonEn = reasonEn,
                         reasonZh = reasonZh,
                     ),
-                    onAction = { toggleConversationPinned(cascadeId) },
+                    onAction = { setConversationPinned(cascadeId, nextPinned = nextPinned, known = existing) },
                 )
             }
         }
@@ -13865,38 +13969,97 @@ public class AntigravityCoreCoordinator(
     }
 
     public fun toggleConversationUnread(cascadeId: String) {
-        val existing = conversationSyncStore.state.value.summaries.firstOrNull {
-            it.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, cascadeId)
-        }
-        val nextUnread = !(existing?.isUnread ?: false)
+        val existing = listedConversation(cascadeId)
+        setConversationUnreadWithFeedback(cascadeId, nextUnread = !(existing?.isUnread ?: false), known = existing)
+    }
+
+    /** Marking as read says so, with Undo. Marking as unread shows in the row itself. */
+    private fun setConversationUnreadWithFeedback(cascadeId: String, nextUnread: Boolean, known: CascadeSummary?) {
+        val existing = listedConversation(cascadeId) ?: known
         conversationSyncStore.setUnread(cascadeId = cascadeId, isUnread = nextUnread, recordOverride = true)
+        if (!nextUnread) {
+            postActionFeedback(
+                ActionFeedback.markedRead(id = nextActionFeedbackId("mark-read")),
+                onAction = { setConversationUnreadWithFeedback(cascadeId, nextUnread = true, known = existing) },
+            )
+        }
         val conn = connectionStore.state.value
         val canDispatch = conn.isConnected || conn.hasPairedBackend || (existing?.isCloud == true && conn.isCloudOnline)
-        if (!isVerificationMode && existing != null && canDispatch) {
-            scope.launch {
-                try {
-                    val client = awaitActiveClientIfConnecting() ?: return@launch
-                    performLiveCapabilityWrite(
-                        client = client,
-                        capability = HostCapability.CONVERSATION_ANNOTATIONS,
-                        onUnsupported = ::reportCapabilityError,
-                        rollback = {
-                            conversationSyncStore.clearPendingUnreadOverride(cascadeId)
-                            conversationSyncStore.upsertSummary(existing)
-                        },
-                    ) { rpc ->
-                        rpc.setCascadeUnread(
-                            cascadeId = cascadeId,
-                            isUnread = nextUnread,
-                            updatedAtEpochMs = existing.updatedAtEpochMs,
-                            instanceUuidOverride = existing.originInstanceUuid,
-                        )
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Throwable) {
-                    reportCapabilityError(e.message ?: "Failed to update unread state")
+        if (isVerificationMode || existing == null || !canDispatch) return
+        fun putBack(error: Throwable?) {
+            conversationSyncStore.clearPendingUnreadOverride(cascadeId)
+            conversationSyncStore.setUnread(cascadeId, isUnread = !nextUnread, recordOverride = false)
+            val (reasonEn, reasonZh) = resolveActionFailureReason(error)
+            postActionFeedback(
+                ActionFeedback.failedUnread(
+                    id = nextActionFeedbackId("unread-fail"),
+                    isUnread = nextUnread,
+                    reasonEn = reasonEn,
+                    reasonZh = reasonZh,
+                ),
+                onAction = { setConversationUnreadWithFeedback(cascadeId, nextUnread = nextUnread, known = existing) },
+            )
+        }
+        scope.launch {
+            try {
+                val client = awaitActiveClientIfConnecting() ?: return@launch putBack(error = null)
+                client.setCascadeUnread(
+                    cascadeId = cascadeId,
+                    isUnread = nextUnread,
+                    updatedAtEpochMs = existing.updatedAtEpochMs,
+                    instanceUuidOverride = existing.originInstanceUuid,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                putBack(error = e)
+            }
+        }
+    }
+
+    /**
+     * Stops an agent, or else a background task, of a conversation. It doesn't belong to the page it was tapped on:
+     * going back at once must not call the request off. What the computer refuses runs again in the list, and is told.
+     */
+    public fun stopBackgroundTask(cascadeId: String, backgroundTaskId: String?, subagentId: String?) {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                val client = if (isVerificationMode) null else awaitActiveClientIfConnecting()
+                if (client == null && !isVerificationMode) {
+                    val language = appLanguage()
+                    reportCapabilityError(UeWords.isOffline(UeWords.theComputer(language), language))
+                    return@launch
                 }
+                when {
+                    !subagentId.isNullOrBlank() -> orchestrationStore.stopSubagent(client, cascadeId, subagentId)
+                    !backgroundTaskId.isNullOrBlank() -> orchestrationStore.cancelBackgroundTask(client, cascadeId, backgroundTaskId)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                val language = appLanguage()
+                val couldnt = language.t("stop the task", "停止任务")
+                reportCapabilityError(ComputerFailureWords.couldnt(couldnt, e, conversationComputerName(cascadeId), language))
+            }
+        }
+    }
+
+    /**
+     * Shows the project at once and creates it on the computer. The sheet it was asked in is closed by then, so it doesn't
+     * belong to it: a project the computer refuses is taken back, and that is told.
+     */
+    public fun createProject(draft: NewProjectDraft) {
+        workspaceStore.updateNewProjectDraft { draft }
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                val client = if (isVerificationMode) null else awaitActiveClientIfConnecting()
+                workspaceStore.createProject(client = client, draft = draft)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                val language = appLanguage()
+                val couldnt = language.t("create the project", "创建项目")
+                reportCapabilityError(ComputerFailureWords.couldnt(couldnt, e, automationComputerName(instanceUuid = null), language))
             }
         }
     }
@@ -13975,10 +14138,22 @@ public class AntigravityCoreCoordinator(
     }
 
     public fun setConversationArchived(cascadeId: String, isArchived: Boolean) {
-        val existing = conversationSyncStore.state.value.summaries.firstOrNull {
-            it.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, cascadeId)
+        setConversationArchived(cascadeId, isArchived = isArchived, known = null)
+    }
+
+    /** @param known the conversation as it was before it was archived: Undo brings it back as it was, pinned or not. */
+    private fun setConversationArchived(cascadeId: String, isArchived: Boolean, known: CascadeSummary?) {
+        val listed = listedConversation(cascadeId)
+        val existing = listed ?: known?.copy(isArchived = !isArchived)
+        val onUndo: (() -> Unit)? = if (isArchived) {
+            { setConversationArchived(cascadeId, isArchived = false, known = existing) }
+        } else {
+            null
         }
-        conversationSyncStore.setArchived(cascadeId = cascadeId, isArchived = isArchived)
+        conversationSyncStore.setArchived(cascadeId = cascadeId, isArchived = isArchived, recordOverride = true)
+        if (!isArchived && known != null) {
+            conversationSyncStore.restoreUnarchived(listed = listed, known = known)
+        }
         val conn = connectionStore.state.value
         val canDispatch = conn.isConnected || conn.hasPairedBackend || (existing?.isCloud == true && conn.isCloudOnline)
         val needsHostConfirm = !isVerificationMode && existing != null && canDispatch
@@ -13988,11 +14163,7 @@ public class AntigravityCoreCoordinator(
                     id = nextActionFeedbackId("archive"),
                     isArchived = isArchived,
                 ),
-                onAction = if (isArchived) {
-                    { setConversationArchived(cascadeId = cascadeId, isArchived = false) }
-                } else {
-                    null
-                },
+                onAction = onUndo,
             )
             return
         }
@@ -14009,6 +14180,7 @@ public class AntigravityCoreCoordinator(
                 val client = awaitActiveClientIfConnecting()
                 if (client == null) {
                     cancelPendingActionFeedback(opKey)
+                    conversationSyncStore.clearPendingArchiveOverride(cascadeId)
                     conversationSyncStore.upsertSummary(existing)
                     val (reasonEn, reasonZh) = resolveActionFailureReason(null)
                     postActionFeedback(
@@ -14018,7 +14190,7 @@ public class AntigravityCoreCoordinator(
                             reasonEn = reasonEn,
                             reasonZh = reasonZh,
                         ),
-                        onAction = { setConversationArchived(cascadeId = cascadeId, isArchived = isArchived) },
+                        onAction = { setConversationArchived(cascadeId, isArchived = isArchived, known = existing) },
                     )
                     return@launch
                 }
@@ -14033,17 +14205,14 @@ public class AntigravityCoreCoordinator(
                         id = nextActionFeedbackId("archive"),
                         isArchived = isArchived,
                     ),
-                    onAction = if (isArchived) {
-                        { setConversationArchived(cascadeId = cascadeId, isArchived = false) }
-                    } else {
-                        null
-                    },
+                    onAction = onUndo,
                 )
             } catch (e: kotlinx.coroutines.CancellationException) {
                 cancelPendingActionFeedback(opKey)
                 throw e
             } catch (e: Throwable) {
                 cancelPendingActionFeedback(opKey)
+                conversationSyncStore.clearPendingArchiveOverride(cascadeId)
                 conversationSyncStore.upsertSummary(existing)
                 val (reasonEn, reasonZh) = resolveActionFailureReason(e)
                 postActionFeedback(
@@ -14053,7 +14222,7 @@ public class AntigravityCoreCoordinator(
                         reasonEn = reasonEn,
                         reasonZh = reasonZh,
                     ),
-                    onAction = { setConversationArchived(cascadeId = cascadeId, isArchived = isArchived) },
+                    onAction = { setConversationArchived(cascadeId, isArchived = isArchived, known = existing) },
                 )
             }
         }
@@ -15639,6 +15808,8 @@ public class AntigravityCoreCoordinator(
             instanceUuidOverride = target?.first ?: instanceUuidOverride,
             isHostOnline = target != null,
             isLiveMode = isLiveMode,
+            hostName = (conn.knownHosts + listOfNotNull(conn.activeHost))
+                .firstOrNull { it.instanceId == cacheHostId && !it.instanceId.startsWith("cloud-") }?.hostname,
             onCommitted = { current ->
                 if (cacheHostId != null) {
                     cachedPermissionsByHostId.update { prev ->
@@ -15701,6 +15872,7 @@ public class AntigravityCoreCoordinator(
             isRemote = isRemote,
             instanceUuidOverride = instanceUuidOverride ?: summary?.originInstanceUuid,
             isLiveMode = isLiveMode,
+            hostName = conversationComputerName(cid),
             onOptimisticApply = { targetCid, overridePreset ->
                 conversationSyncStore.setPermissionPreset(targetCid, overridePreset)
             },
@@ -15753,14 +15925,14 @@ public class AntigravityCoreCoordinator(
         if (!conn.hasPairedBackend) {
             return CustomizationsDesktopTarget.Offline(
                 hostName = null,
-                message = "Connect to Antigravity Desktop to view installed plugins.",
+                message = PluginWords.notPaired(appLanguage()),
                 canProbe = false,
             )
         }
         if (!conn.isDeviceNetworkReachable) {
             return CustomizationsDesktopTarget.Offline(
                 hostName = null,
-                message = "No internet connection. Reconnect to view installed plugins.",
+                message = PluginWords.noInternet(appLanguage()),
                 canProbe = false,
             )
         }
@@ -15768,7 +15940,7 @@ public class AntigravityCoreCoordinator(
         if (activeChannel == RemoteConnectionChannel.CLOUD_RELAY && conn.requiresCloudSignIn) {
             return CustomizationsDesktopTarget.Offline(
                 hostName = null,
-                message = "Google sign-in expired. Sign in again to view installed plugins.",
+                message = PluginWords.signInExpired(appLanguage()),
                 canProbe = false,
             )
         }
@@ -15780,7 +15952,7 @@ public class AntigravityCoreCoordinator(
             }
             return CustomizationsDesktopTarget.Offline(
                 hostName = conn.activeHost?.hostname?.takeIf { it.isNotBlank() },
-                message = "Connect to Antigravity Desktop to view installed plugins.",
+                message = PluginWords.notPaired(appLanguage()),
                 canProbe = true,
             )
         }
@@ -15815,7 +15987,7 @@ public class AntigravityCoreCoordinator(
             }
             return CustomizationsDesktopTarget.Offline(
                 hostName = fallbackHostName,
-                message = "$fallbackHostName is currently offline. Bring Antigravity Desktop online to view installed plugins.",
+                message = PluginWords.computerOffline(appLanguage()),
                 canProbe = true,
             )
         }
@@ -15846,7 +16018,7 @@ public class AntigravityCoreCoordinator(
             }
             return CustomizationsDesktopTarget.Offline(
                 hostName = knownHostName,
-                message = "$knownHostName is currently offline. Bring Antigravity Desktop online to inspect installed plugins.",
+                message = PluginWords.computerOffline(appLanguage()),
                 canProbe = true,
             )
         }
@@ -15871,7 +16043,7 @@ public class AntigravityCoreCoordinator(
                 } else {
                     CustomizationsDesktopTarget.Offline(
                         hostName = displayName,
-                        message = "$displayName is currently offline. Bring Antigravity Desktop online to inspect installed plugins.",
+                        message = PluginWords.computerOffline(appLanguage()),
                         canProbe = true,
                     )
                 }
@@ -15904,7 +16076,7 @@ public class AntigravityCoreCoordinator(
                 } else {
                     CustomizationsDesktopTarget.Offline(
                         hostName = null,
-                        message = "No reachable Antigravity Desktop host is online. Bring Antigravity Desktop online to view installed plugins.",
+                        message = PluginWords.noComputerOnline(appLanguage()),
                         canProbe = true,
                     )
                 }
@@ -15938,7 +16110,7 @@ public class AntigravityCoreCoordinator(
             settingsStore.setCustomizationsDisconnected(
                 scopeKey = scopeKey,
                 hostName = "Cloud",
-                message = "Cloud workspaces do not expose local Desktop plugin inventory. Manage plugins in Antigravity Desktop → Plugins.",
+                message = PluginWords.cloudProject(appLanguage()),
             )
             return CustomizationsCatalog.empty
         }
@@ -16002,7 +16174,7 @@ public class AntigravityCoreCoordinator(
                     settingsStore.setCustomizationsDisconnected(
                         scopeKey = scopeKey,
                         hostName = resolved.hostName,
-                        message = "Connect to Antigravity Desktop to view installed plugins.",
+                        message = PluginWords.notPaired(appLanguage()),
                     )
                     return CustomizationsCatalog.empty
                 }

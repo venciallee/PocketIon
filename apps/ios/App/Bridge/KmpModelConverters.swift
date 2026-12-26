@@ -39,35 +39,44 @@ enum KmpModelConverters {
             return CancellationError()
         }
         let nsErr = error as NSError
-        if let kotlinThrowable = nsErr.userInfo["KotlinException"] as? KotlinThrowable {
-            let tag = KmpBridgeHelpers.shared.errorKindTag(throwable: kotlinThrowable)
-            if tag == "cancelled" {
-                return CancellationError()
-            }
-            let detail = KmpBridgeHelpers.shared.errorDetailMessage(throwable: kotlinThrowable)
-            let msg = detail.isEmpty ? (kotlinThrowable.message ?? nsErr.localizedDescription) : detail
-            if tag == "unauthorized" {
-                return AntigravityData.AntigravityRPCError.unauthorized(msg)
-            }
-            if tag == "invalidEndpoint" {
-                return AntigravityData.AntigravityRPCError.invalidEndpoint
-            }
-            if tag.hasPrefix("http:") {
-                let code = Int(tag.dropFirst("http:".count)) ?? 500
-                let cleanBody = ProtocolCompatibilityEngine.stripRedundantHttpPrefix(from: msg, statusCode: code)
-                return AntigravityData.AntigravityRPCError.httpError(statusCode: code, body: cleanBody)
-            }
-            if tag == "decoding" {
-                return AntigravityData.AntigravityRPCError.decodingError(msg)
-            }
-            if tag == "interactionRejected" {
-                let trimmed = msg.trimmingCharacters(in: .whitespacesAndNewlines)
-                return trimmed.isEmpty
-                    ? AntigravityData.AntigravityRPCError.interactionRejected
-                    : AntigravityData.AntigravityRPCError.interactionRejectedDetail(trimmed)
-            }
+        if let throwable = nsErr.userInfo["KotlinException"] as? KotlinThrowable {
+            return toSwiftError(throwable) ?? error
         }
         return error
+    }
+
+    /// `nil` for an error only Kotlin knows.
+    static func toSwiftError(_ throwable: KotlinThrowable) -> Error? {
+        if let missing = throwable as? AntigravityShared.ProjectNotFoundException {
+            return AntigravityData.ProjectNotOnComputerError(project: missing.project)
+        }
+        let tag = KmpBridgeHelpers.shared.errorKindTag(throwable: throwable)
+        if tag == "cancelled" {
+            return CancellationError()
+        }
+        let detail = KmpBridgeHelpers.shared.errorDetailMessage(throwable: throwable)
+        let msg = detail.isEmpty ? (throwable.message ?? "") : detail
+        if tag == "unauthorized" {
+            return AntigravityData.AntigravityRPCError.unauthorized(msg)
+        }
+        if tag == "invalidEndpoint" {
+            return AntigravityData.AntigravityRPCError.invalidEndpoint
+        }
+        if tag.hasPrefix("http:") {
+            let code = Int(tag.dropFirst("http:".count)) ?? 500
+            let cleanBody = ProtocolCompatibilityEngine.stripRedundantHttpPrefix(from: msg, statusCode: code)
+            return AntigravityData.AntigravityRPCError.httpError(statusCode: code, body: cleanBody)
+        }
+        if tag == "decoding" {
+            return AntigravityData.AntigravityRPCError.decodingError(msg)
+        }
+        if tag == "interactionRejected" {
+            let trimmed = msg.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty
+                ? AntigravityData.AntigravityRPCError.interactionRejected
+                : AntigravityData.AntigravityRPCError.interactionRejectedDetail(trimmed)
+        }
+        return nil
     }
 
     // MARK: - Credentials
@@ -1129,7 +1138,8 @@ enum KmpModelConverters {
                     title: issue.title,
                     missingProject: issue.missingProject,
                     isNotEnabled: issue.isNotEnabled,
-                    detail: issue.detail
+                    detail: issue.detail,
+                    detailZh: issue.detailZh
                 )
             }
         )
@@ -1165,8 +1175,10 @@ enum KmpModelConverters {
         )
     }
 
+    /// - Parameter isCloudRelay: how the computer is reached, for whose sign-in was rejected.
     static func toSwiftModelCatalog(
-        _ kmp: AntigravityShared.LiveModelCatalogResult
+        _ kmp: AntigravityShared.LiveModelCatalogResult,
+        isCloudRelay: Bool
     ) -> AntigravityData.AntigravityRPCClient.LiveModelCatalogResult {
         AntigravityData.AntigravityRPCClient.LiveModelCatalogResult(
             models: kmp.models.map(toSwiftModelConfig),
@@ -1176,7 +1188,13 @@ enum KmpModelConverters {
             isFromLiveServer: kmp.isFromLiveServer,
             accountPlanDisplayName: kmp.accountPlanDisplayName,
             isStarterOrFreeTier: kmp.isStarterOrFreeTier,
-            upgradeSubscriptionUri: kmp.upgradeSubscriptionUri
+            upgradeSubscriptionUri: kmp.upgradeSubscriptionUri,
+            failure: kmp.error.flatMap { throwable in
+                guard let error = toSwiftError(throwable) else {
+                    return AntigravityData.SheetListFailure(kind: .noAnswer, detail: native(throwable.message) ?? "")
+                }
+                return AntigravityData.SheetListFailure.from(error, channel: isCloudRelay ? .cloudRelay : .directHost)
+            }
         )
     }
 

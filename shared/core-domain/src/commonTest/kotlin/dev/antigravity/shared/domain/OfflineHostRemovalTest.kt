@@ -225,8 +225,8 @@ class OfflineHostRemovalTest {
 
         val feedback = assertNotNull(coordinator.currentActionFeedback.value)
         assertEquals(ActionFeedbackTone.ERROR, feedback.tone)
-        assertEquals("Couldn't remove demo-pc · Google returned an error (500)", feedback.textEn)
-        assertEquals("移除 demo-pc 失败 · Google 服务返回错误（500）", feedback.textZh)
+        assertEquals("Couldn’t remove demo-pc · Google had a problem", feedback.textEn)
+        assertEquals("无法移除 demo-pc · Google 服务出错", feedback.textZh)
         assertTrue(coordinator.lists("uuid-offline"))
         assertNull(coordinator.connectionState.value.errorText, "The connection itself is fine")
 
@@ -245,7 +245,7 @@ class OfflineHostRemovalTest {
         assertFailsWith<AntigravityRpcError.Unauthorized> { coordinator.deleteOfflineHost("uuid-offline") }
 
         val feedback = assertNotNull(coordinator.currentActionFeedback.value)
-        assertEquals("Couldn't remove demo-pc · Google sign-in expired", feedback.textEn)
+        assertEquals("Couldn’t remove demo-pc · Google sign-in expired", feedback.textEn)
         assertNull(feedback.action)
         assertTrue(coordinator.lists("uuid-offline"))
     }
@@ -255,7 +255,7 @@ class OfflineHostRemovalTest {
         assertFailsWith<IllegalStateException> { coordinator.deleteOfflineHost("uuid-online") }
 
         val feedback = assertNotNull(coordinator.currentActionFeedback.value)
-        assertEquals("Couldn't remove demo-mac · Turn off Remote Control on it first", feedback.textEn)
+        assertEquals("Couldn’t remove demo-mac · Turn off Remote Control on it first", feedback.textEn)
         assertNull(feedback.action)
         assertTrue(coordinator.lists("uuid-online"))
     }

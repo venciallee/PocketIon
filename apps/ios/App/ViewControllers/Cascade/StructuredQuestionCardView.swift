@@ -773,20 +773,12 @@ private struct ConditionalDockedGlassModifier: ViewModifier {
 
 // MARK: - Backward-Compatible Wrapper & ESDD Showcase (`StructuredQuestionCardView`)
 
-/// Backward-compatible entry point and ESDD verification showcase (`pocketion://verify/ask-question`)
-/// wrapping `V3DockedQuestionPanelView`.
-///
-/// - Pass `isDockedInline: true` (or use `V3DockedQuestionPanelView` directly) when docking above the
-///   chat composer in `CascadeChatViewController`.
-/// - Legacy `.askQuestion` sheet callers (`isPresentedAsNativeSheet: true`) render the same v3 panel
-///   cleanly without the deprecated icon badge, `"Question pending"` header, close button, or
-///   `"Something else…"` write-in row.
-/// - Standalone ESDD route (`StructuredQuestionCardView(store: store)`) renders the full
-///   `v2-ios-ask-question` chat scene with the docked glass panel directly above the live composer.
+/// The agent's question outside the chat: in a sheet when `sheetKind` is set, else the verification scene
+/// (`v2-ios-ask-question`) with the panel docked above a composer.
 public struct StructuredQuestionCardView: View {
     @Bindable public var store: AntigravitySessionStore
     public var stepIndex: Int?
-    public var isPresentedAsNativeSheet: Bool
+    public var sheetKind: PocketIonSheetKind?
     public var isDockedInline: Bool
     public var queueCountLabel: String?
     public var onSubmitted: (() -> Void)?
@@ -796,14 +788,14 @@ public struct StructuredQuestionCardView: View {
     public init(
         store: AntigravitySessionStore,
         stepIndex: Int? = nil,
-        isPresentedAsNativeSheet: Bool = false,
+        sheetKind: PocketIonSheetKind? = nil,
         isDockedInline: Bool = false,
         queueCountLabel: String? = nil,
         onSubmitted: (() -> Void)? = nil
     ) {
         self.store = store
         self.stepIndex = stepIndex
-        self.isPresentedAsNativeSheet = isPresentedAsNativeSheet
+        self.sheetKind = sheetKind
         self.isDockedInline = isDockedInline
         self.queueCountLabel = queueCountLabel
         self.onSubmitted = onSubmitted
@@ -820,19 +812,25 @@ public struct StructuredQuestionCardView: View {
                 usesDockedGlassSurface: true,
                 onSubmitted: onSubmitted
             )
-        } else if isPresentedAsNativeSheet {
-            VStack(spacing: 0) {
-                V3DockedQuestionPanelView(
-                    store: store,
-                    stepIndex: stepIndex,
-                    queueCountLabel: queueCountLabel,
-                    usesDockedGlassSurface: false,
-                    onSubmitted: onSubmitted
-                )
-                Spacer(minLength: 0)
+        } else if let sheetKind {
+            PocketIonModalSheet(
+                sheetKind,
+                header: sheetKind == .form
+                    ? .title(lang.t("New question", "新问题"), wayOut: .cancel)
+                    : .title(lang.t("Agent’s question", "Agent 的提问")),
+                onClose: { store.presentedSheet = nil }
+            ) {
+                PocketIonSheetSection {
+                    V3DockedQuestionPanelView(
+                        store: store,
+                        stepIndex: stepIndex,
+                        queueCountLabel: queueCountLabel,
+                        usesDockedGlassSurface: false,
+                        onSubmitted: onSubmitted
+                    )
+                }
             }
-            .padding(.top, PocketIonSpacing.s8)
-            .antigravityLiquidGlassSheetSurface(isNativeSheet: true)
+            .accessibilityIdentifier("sheet-agent-question")
         } else {
             v3AskQuestionShowcaseBody
         }

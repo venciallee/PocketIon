@@ -9,7 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -43,6 +43,10 @@ import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.AutomationItem
+import dev.antigravity.shared.model.AutomationRunStatus
+import dev.antigravity.shared.model.ComputerWords
+import dev.antigravity.shared.model.UeWords
+import dev.antigravity.shared.model.localizedTitle
 
 private val AutoViolet = Color(0xFF8B5CF6)
 private val AutoEmerald = Color(0xFF10B981)
@@ -178,10 +182,9 @@ fun InChatAutomationCard(
                 )
             }
 
-            val host = hostName.ifBlank { tr("Desktop", "桌面端") }
             when (state) {
                 AutoCardState.OFF -> Text(
-                    text = tr("Created by the agent · not scheduled yet", "由代理创建 · 尚未启用定时运行"),
+                    text = tr("Created by the agent · not scheduled yet", "由 Agent 创建 · 尚未启用定时运行"),
                     color = colors.inkSecondary,
                     fontSize = 13.sp,
                 )
@@ -192,12 +195,12 @@ fun InChatAutomationCard(
                     fontSize = 13.sp,
                 )
                 AutoCardState.STARTING -> Text(
-                    text = tr("Starting on $host…", "正在 $host 上启动…"),
+                    text = ComputerWords.fill(tr("Starting on {name}…", "正在 {name} 上启动…"), hostName, lang),
                     color = colors.inkSecondary,
                     fontSize = 13.sp,
                 )
                 AutoCardState.RUNNING -> Text(
-                    text = tr("Running on $host…", "正在 $host 上运行…"),
+                    text = ComputerWords.fill(tr("Running on {name}…", "正在 {name} 上运行…"), hostName, lang),
                     color = colors.inkSecondary,
                     fontSize = 13.sp,
                 )
@@ -205,8 +208,6 @@ fun InChatAutomationCard(
                     text = item.lastError ?: tr("Last run failed", "上次运行失败"),
                     color = AutoCoral,
                     fontSize = 13.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
             }
 
@@ -220,7 +221,7 @@ fun InChatAutomationCard(
                         Button(
                             onClick = onTurnOn,
                             shape = RoundedCornerShape(18.dp),
-                            modifier = Modifier.height(36.dp),
+                            modifier = Modifier.heightIn(min = 36.dp),
                         ) {
                             Text(tr("Turn on", "开启"), fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
                         }
@@ -228,14 +229,14 @@ fun InChatAutomationCard(
                             shape = RoundedCornerShape(18.dp),
                             color = colors.surfaceElevated,
                             modifier = Modifier
-                                .height(36.dp)
+                                .heightIn(min = 36.dp)
                                 .clickable(onClick = onEdit),
                         ) {
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier.padding(horizontal = 14.dp),
                             ) {
-                                Text(tr("Edit", "编辑"), color = colors.inkReading, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                                Text(UeWords.edit(lang), color = colors.inkReading, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
@@ -244,7 +245,7 @@ fun InChatAutomationCard(
                             shape = RoundedCornerShape(18.dp),
                             color = colors.surfaceElevated,
                             modifier = Modifier
-                                .height(36.dp)
+                                .heightIn(min = 36.dp)
                                 .clickable {
                                     isStartingLocally = true
                                     onRunNow()
@@ -256,7 +257,7 @@ fun InChatAutomationCard(
                             ) {
                                 Icon(LineGlyphs.Play, contentDescription = null, tint = colors.inkReading, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text(tr("Run now", "立即运行"), color = colors.inkReading, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                                Text(UeWords.runNow(lang), color = colors.inkReading, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
                             }
                         }
                         Spacer(modifier = Modifier.weight(1f))
@@ -277,7 +278,7 @@ fun InChatAutomationCard(
                         )
                         Spacer(modifier = Modifier.weight(1f))
                         Text(
-                            text = tr("Cancel", "取消"),
+                            text = UeWords.cancel(lang),
                             color = AutoCoral,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -294,7 +295,7 @@ fun InChatAutomationCard(
                             shape = RoundedCornerShape(18.dp),
                             color = colors.surfaceElevated,
                             modifier = Modifier
-                                .height(36.dp)
+                                .heightIn(min = 36.dp)
                                 .clickable {
                                     isStartingLocally = true
                                     onRunNow()
@@ -306,11 +307,11 @@ fun InChatAutomationCard(
                             ) {
                                 Icon(Icons.Rounded.Refresh, contentDescription = null, tint = colors.inkReading, modifier = Modifier.size(15.dp))
                                 Spacer(modifier = Modifier.width(5.dp))
-                                Text(tr("Retry", "重试"), color = colors.inkReading, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                                Text(UeWords.retry(lang), color = colors.inkReading, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
                             }
                         }
                         Text(
-                            text = tr("Edit", "编辑"),
+                            text = UeWords.edit(lang),
                             color = colors.inkReading,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -334,8 +335,8 @@ private fun AutoCardStatePill(state: AutoCardState, lang: AppLanguage) {
         AutoCardState.OFF -> Triple(colors.surfaceElevated, colors.inkSecondary, tr("Off", "已关闭"))
         AutoCardState.ON -> Triple(AutoEmerald.copy(alpha = 0.14f), AutoEmerald, tr("On", "已开启"))
         AutoCardState.STARTING -> Triple(colors.surfaceElevated, colors.inkReading, tr("Starting", "启动中"))
-        AutoCardState.RUNNING -> Triple(colors.surfaceElevated, colors.inkReading, tr("Running", "运行中"))
-        AutoCardState.FAILED -> Triple(AutoCoral.copy(alpha = 0.14f), AutoCoral, tr("Failed", "失败"))
+        AutoCardState.RUNNING -> Triple(colors.surfaceElevated, colors.inkReading, AutomationRunStatus.RUNNING.localizedTitle(lang))
+        AutoCardState.FAILED -> Triple(AutoCoral.copy(alpha = 0.14f), AutoCoral, AutomationRunStatus.FAILED.localizedTitle(lang))
     }
     Surface(
         shape = RoundedCornerShape(12.dp),

@@ -128,7 +128,7 @@ class ActivitySwarmMarkUiTest {
         board = board(CortexStepStatus.DONE, CortexStepStatus.WAITING, CortexStepStatus.ERROR)
         show(AppLanguage.ZH_HANS)
         assertEquals(emptySet<String>(), workerDots(0))
-        listOf("已完成", "待审批", "出错").forEachIndexed(::assertWord)
+        listOf("已完成", "需要确认", "失败").forEachIndexed(::assertWord)
     }
 
     @Test
@@ -139,7 +139,7 @@ class ActivitySwarmMarkUiTest {
         assertEquals(setOf("amber"), workerDots(0))
         assertEquals(setOf("coral"), workerDots(1))
         assertEquals(emptySet<String>(), workerDots(2))
-        listOf("Needs you", "Failed", "Working").forEachIndexed(::assertWord)
+        listOf("Needs you", "Failed", "Running").forEachIndexed(::assertWord)
 
         composeRule.runOnIdle { board = board(CortexStepStatus.ERROR, CortexStepStatus.CANCELLED) }
         assertEquals(emptySet<String>(), orchestratorDots())

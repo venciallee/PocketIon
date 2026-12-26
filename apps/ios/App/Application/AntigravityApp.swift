@@ -60,10 +60,11 @@ public struct AntigravityApp: App {
             }
             initialStore.isInitialSessionCheckComplete = true
             showcaseCase.prepare(initialStore)
-            if showcaseCase == .liveActivityLive || showcaseCase.isSheet {
+            if showcaseCase == .liveActivityLive || showcaseCase.isSheet || showcaseCase.isConversationSheet {
                 initialStore.configureForVerifyScene(.chatAndComposer)
             }
             showcaseCase.setUpArtifacts(in: initialStore)
+            showcaseCase.setUpConversationSheet(in: initialStore)
         } else if isSettingsVerify {
             initialStore = AntigravitySessionStore.makeESDDVerificationStore()
             initialStore.selectedTab = .agents
@@ -95,6 +96,10 @@ public struct AntigravityApp: App {
             initialStore = AntigravitySessionStore.makeLiveStore()
             Self.attachLiveWebKitCookieBridge(to: initialStore)
             initialStore.prepareFastLaunchSessionState()
+            // On a busy machine a test comes too late for the two seconds of a toast.
+            if ProcessInfo.processInfo.environment["ANTIGRAVITY_UITEST_KEEP_TOASTS"] == "1" {
+                initialStore.actionFeedbackAutoDismissEnabled = false
+            }
         }
         if let appearanceOverride {
             initialStore.appearancePreferences.appearanceMode = appearanceOverride
@@ -176,6 +181,7 @@ public struct AntigravityApp: App {
                 #endif
                 .environment(launch)
                 .environment(\.appLanguage, store.appearancePreferences.language)
+                .environment(\.pocketIonToastStore, store)
                 .environment(\.locale, Locale(identifier: store.appearancePreferences.language.localeIdentifier))
                 .knowsCommands(of: store)
                 .preferredColorScheme(resolvedColorScheme)
