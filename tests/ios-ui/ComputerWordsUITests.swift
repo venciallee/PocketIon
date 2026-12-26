@@ -113,10 +113,14 @@ extension AntigravityInteractiveUITests {
         var app = openWordState("versions")
         assertBannerSays(["Studio Mac has Antigravity 2.36.0", "Couldn’t confirm the Antigravity version"], in: app)
         assertBannerSays(["Commit and push · Project file search (@) needs a newer Antigravity"], in: app)
-        assertSays(["Needs an update"], in: app)
+        // No pill says “Needs an update” any more: the notice does, and its button says what helps.
+        assertBannerSays(["Studio Mac has Antigravity 2.31.0 (recommended 2.34.0 or later)"], in: app)
+        assertBannerButtons(["How to update", "Update PocketIon", "Retry"], in: app)
+        assertNowhere(["PC", "desktop"], in: app)
 
         app = openWordState("versions", computer: "none", language: "zh-Hans", largeText: true)
         assertBannerSays(["你的电脑当前为 Antigravity 2.36.0"], in: app)
+        assertBannerButtons(["查看更新步骤", "更新 PocketIon", "重试"], in: app)
         assertNowhere(["桌面端", "电脑端"], in: app)
     }
 
@@ -152,6 +156,13 @@ extension AntigravityInteractiveUITests {
             let words = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
             XCTAssertTrue(words.waitForExistence(timeout: 10), "Missing: \(text)", line: line)
         }
+    }
+
+    /// The one button of each notice says what helps.
+    private func assertBannerButtons(_ titles: [String], in app: XCUIApplication, line: UInt = #line) {
+        let buttons = app.buttons.matching(identifier: "btn-compat-banner-action")
+        XCTAssertTrue(buttons.firstMatch.waitForExistence(timeout: 10), "No notice has a button", line: line)
+        XCTAssertEqual(Set(buttons.allElementsBoundByIndex.map(\.label)), Set(titles), line: line)
     }
 
     private func assertNowhere(_ parts: [String], in app: XCUIApplication, line: UInt = #line) {
