@@ -177,7 +177,7 @@ public enum CloudRelaySignInUXPolicy {
         return isLoading
             ? language.t(
                 "Loading Remote Control & verifying session...",
-                "正在加载远程控制并验证会话…"
+                "正在加载 Remote Control 并验证会话…"
             )
             : language.t(
                 "Google session detected — capturing Cloud Relay API key...",

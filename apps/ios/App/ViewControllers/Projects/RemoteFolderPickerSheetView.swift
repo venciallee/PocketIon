@@ -103,10 +103,7 @@ struct RemoteFolderPickerPage: View {
 
     private var lastRow: PocketIonSheetLastRow? {
         if isReadDirUnsupported {
-            return .note(lang.t(
-                "This version of Antigravity can’t browse folders. Enter a path above.",
-                "这个版本的 Antigravity 暂不支持浏览文件夹，请在上方输入路径。"
-            ))
+            return .note(PocketIonWords.cantBrowseFolders(lang))
         }
         if let firstFailure { return .failed(firstFailure, retry: retry) }
         // Not with the ring on Go.
@@ -536,8 +533,8 @@ struct RemoteFolderPickerPage: View {
                     await openTyped(stat.path)
                 } else {
                     createFolderError = lang.t(
-                        "A file already exists at \(stat.path).",
-                        "该路径已存在同名文件：\(stat.path)。"
+                        "A file already exists at \(stat.path)",
+                        "该路径已存在同名文件：\(stat.path)"
                     )
                 }
             } else {
@@ -573,8 +570,8 @@ struct RemoteFolderPickerPage: View {
                     onSelectFolder(stat.path)
                 } else {
                     createFolderError = lang.t(
-                        "A file already exists at \(stat.path).",
-                        "该路径已存在同名文件：\(stat.path)。"
+                        "A file already exists at \(stat.path)",
+                        "该路径已存在同名文件：\(stat.path)"
                     )
                 }
             } else {
