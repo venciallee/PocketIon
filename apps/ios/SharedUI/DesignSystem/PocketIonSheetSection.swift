@@ -324,7 +324,7 @@ struct PocketIonSheetInkButton: View {
     let identifier: String?
     let action: () -> Void
 
-    @State private var showsRing: Bool
+    @State private var showsRing = false
 
     init(
         title: String,
@@ -338,7 +338,6 @@ struct PocketIonSheetInkButton: View {
         self.isLoading = isLoading
         self.identifier = identifier
         self.action = action
-        self._showsRing = State(initialValue: isLoading)
     }
 
     var body: some View {

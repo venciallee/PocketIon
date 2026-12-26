@@ -51,6 +51,22 @@ extension View {
     }
 }
 
+extension View {
+    /// Grey while it can't be used. A button that works keeps its colours.
+    func pocketIonDisabledLook(isWorking: Bool = false) -> some View {
+        modifier(PocketIonDisabledLook(isWorking: isWorking))
+    }
+}
+
+private struct PocketIonDisabledLook: ViewModifier {
+    @Environment(\.isEnabled) private var isEnabled
+    let isWorking: Bool
+
+    func body(content: Content) -> some View {
+        content.opacity(WorkingButton.looksDisabled(isEnabled: isEnabled, isWorking: isWorking) ? 0.45 : 1)
+    }
+}
+
 extension InsettableShape {
     /// A button lower than 44 can be touched a little above and below itself. The page around it doesn't move.
     func pocketIonTouchTarget(height: CGFloat) -> some InsettableShape {
@@ -103,8 +119,6 @@ private struct PocketIonWorkingModifier<TouchShape: Shape>: ViewModifier {
     }
 
     private func followTheWork() async {
-        // A button that appears already working has its ring from the start.
-        if showsRing, ringShownAt == nil { ringShownAt = .now }
         let shownFor = ringShownAt.map { ContinuousClock.now - $0 } ?? .zero
         guard let wait = WorkingButton.changeAfter(
             isWorking: isWorking,

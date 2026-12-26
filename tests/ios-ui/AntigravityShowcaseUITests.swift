@@ -1,7 +1,11 @@
 import CoreGraphics
 import XCTest
 
-/// Tests of the `--ui-showcase` scenes: the gallery of button parts, and the opt-in capture of the Dynamic Island.
+/// Opt-in UI test used exclusively by `ios-simulator-runner.py --mode full` to capture
+/// the real iOS System Dynamic Island (Compact & Expanded) on SpringBoard Home Screen.
+///
+/// Fails when the Live Activity does not start or when either capture does not visibly show the island,
+/// so a blank Home Screen can never pass as a showcase image.
 final class AntigravityShowcaseUITests: XCTestCase {
     /// Normalized screen region, measured on real captures (the idle island is not drawn in screenshots).
     private struct Region {
@@ -17,127 +21,6 @@ final class AntigravityShowcaseUITests: XCTestCase {
         static let expandedCard = Region(x: 0.06...0.94, y: 0.03...0.18)
     }
 
-    // MARK: - Button parts (`UE18_PARTS_BUTTONS`)
-
-    private static let largestText = "UICTContentSizeCategoryAccessibilityXXXL"
-    private static let saveSizes = ["large", "regular", "compact"]
-
-    @MainActor
-    private func openButtonGallery(
-        appearance: String = "light",
-        contentSize: String = "UICTContentSizeCategoryL",
-        language: String = "en"
-    ) -> XCUIApplication {
-        let app = XCUIApplication()
-        app.launchArguments = [
-            "--ui-showcase", "parts-buttons",
-            "--ui-appearance", appearance,
-            "-UIPreferredContentSizeCategoryName", contentSize,
-            "-AppleLanguages", "(\(language))"
-        ]
-        app.launch()
-        XCTAssertTrue(
-            app.descendants(matching: .any)["parts-buttons-gallery"].firstMatch.waitForExistence(timeout: 20),
-            "The gallery of button parts did not open"
-        )
-        return app
-    }
-
-    /// All buttons are there and inside the screen.
-    @MainActor
-    func testButtonGalleryInLightAndDarkAndWithTheLargestText() {
-        let buttons = Self.saveSizes.flatMap { size in ["", "-working", "-off"].map { "save-\(size)\($0)" } }
-            + ["retry", "delete", "refresh", "full"].flatMap { [$0, $0 + "-working"] }
-            + ["long", "in-row-working"]
-        for appearance in ["light", "dark"] {
-            for contentSize in ["UICTContentSizeCategoryL", Self.largestText] {
-                let app = openButtonGallery(appearance: appearance, contentSize: contentSize)
-                attachScreen("buttons-\(appearance)-\(contentSize)")
-                let screen = app.windows.firstMatch.frame
-                for name in buttons {
-                    let button = app.buttons["parts-button-\(name)"].firstMatch
-                    XCTAssertTrue(button.exists, "\(name) is missing")
-                    let frame = button.frame
-                    XCTAssertGreaterThanOrEqual(frame.minX, screen.minX, "\(name) is cut off at the left")
-                    XCTAssertLessThanOrEqual(frame.maxX, screen.maxX, "\(name) is cut off at the right")
-                    XCTAssertGreaterThanOrEqual(frame.height, 35.5, "\(name) is lower than the small size")
-                }
-                if contentSize == Self.largestText {
-                    XCTAssertGreaterThan(
-                        app.buttons["parts-button-long"].firstMatch.frame.height,
-                        app.buttons["parts-button-retry"].firstMatch.frame.height,
-                        "A long title takes a second line instead of being cut"
-                    )
-                    app.swipeUp()
-                    attachScreen("buttons-\(appearance)-\(contentSize)-end")
-                }
-            }
-        }
-    }
-
-    @MainActor
-    func testButtonKeepsItsSizeWhileItWorks() {
-        for contentSize in ["UICTContentSizeCategoryL", Self.largestText] {
-            let app = openButtonGallery(contentSize: contentSize)
-            for name in Self.saveSizes.map({ "save-\($0)" }) + ["retry", "delete", "refresh", "full"] {
-                let idle = app.buttons["parts-button-\(name)"].firstMatch.frame
-                let working = app.buttons["parts-button-\(name)-working"].firstMatch.frame
-                XCTAssertGreaterThan(idle.width, 0, "\(name) is missing")
-                XCTAssertEqual(idle.width, working.width, accuracy: 0.5, "\(name) changes its width at \(contentSize)")
-                XCTAssertEqual(idle.height, working.height, accuracy: 0.5, "\(name) changes its height at \(contentSize)")
-            }
-        }
-    }
-
-    @MainActor
-    func testButtonSaysThatItWorks() {
-        for (language, name, state) in [("en", "Save", "Working"), ("zh-Hans", "保存", "正在处理")] {
-            let app = openButtonGallery(language: language)
-            for size in Self.saveSizes {
-                let working = app.buttons["parts-button-save-\(size)-working"].firstMatch
-                XCTAssertEqual(working.label, name)
-                XCTAssertEqual(working.value as? String, state)
-                XCTAssertTrue(working.isEnabled, "A button that works isn't said to be dimmed")
-                let idle = app.buttons["parts-button-save-\(size)"].firstMatch
-                XCTAssertEqual(idle.label, name)
-                XCTAssertEqual(idle.value as? String ?? "", "")
-            }
-        }
-    }
-
-    @MainActor
-    func testTapOnAWorkingButtonDoesNothingAndDoesNotReachItsRow() {
-        let app = openButtonGallery()
-        let button = app.buttons["parts-button-in-row-working"].firstMatch
-        let taps = app.staticTexts["parts-buttons-taps"].firstMatch
-        if !button.isHittable { app.swipeUp() }
-        XCTAssertEqual(taps.label, "0")
-
-        button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        button.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5)).press(forDuration: 0.2)
-        // It is 36 high and takes the finger over 44: 3 above its edge is still the button.
-        button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: -3)).tap()
-        XCTAssertEqual(taps.label, "0", "The tap went through to the button or to the row behind it")
-
-        app.staticTexts["parts-buttons-row"].firstMatch.tap()
-        XCTAssertEqual(taps.label, "1", "The row itself can be tapped")
-    }
-
-    @MainActor
-    private func attachScreen(_ name: String) {
-        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
-    }
-
-    // MARK: - Dynamic Island
-
-    /// Opt-in, used by `ios-simulator-runner.py --mode full` to capture the real iOS System Dynamic Island
-    /// (Compact & Expanded) on SpringBoard Home Screen.
-    ///
-    /// Fails when the Live Activity does not start or when either capture does not visibly show the island,
-    /// so a blank Home Screen can never pass as a showcase image.
     @MainActor
     func testShowcaseSystemDynamicIsland() throws {
         let env = ProcessInfo.processInfo.environment

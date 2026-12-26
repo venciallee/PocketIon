@@ -1561,22 +1561,14 @@ public struct AgentsHomeViewController: View {
                     .foregroundStyle(AntigravityTheme.textPrimary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Button {
+            PocketIonCapsuleButton(
+                lang.t("Sign in with Google Again", "重新登录 Google"),
+                systemImage: "person.crop.circle.badge.checkmark",
+                size: .compact,
+                accessibilityIdentifier: "btn-home-google-reauth"
+            ) {
                 activeHomeSheet = .googleSignIn
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "person.crop.circle.badge.checkmark")
-                        .font(.system(size: 13.5, weight: .semibold))
-                    Text(lang.t("Sign in with Google Again", "重新登录 Google"))
-                        .font(.system(size: 13.5, weight: .semibold))
-                }
-                .foregroundStyle(AntigravityTheme.inkOnPrimaryCTA)
-                .padding(.horizontal, 14)
-                .frame(minHeight: 36)
-                .background(Capsule().fill(AntigravityTheme.accentPeriwinkle))
             }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("btn-home-google-reauth")
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)

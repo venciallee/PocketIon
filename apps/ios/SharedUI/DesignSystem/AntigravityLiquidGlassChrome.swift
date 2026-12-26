@@ -187,7 +187,7 @@ public struct AntigravityGlassIconButton: View {
     public var accessibilityIdentifier: String
     public var action: () -> Void
 
-    @State private var showsRing: Bool
+    @State private var showsRing = false
 
     public init(
         systemImage: String,
@@ -213,7 +213,6 @@ public struct AntigravityGlassIconButton: View {
         self.accessibilityLabel = accessibilityLabel
         self.accessibilityIdentifier = accessibilityIdentifier
         self.action = action
-        self._showsRing = State(initialValue: isLoading)
     }
 
     public var body: some View {
@@ -234,8 +233,9 @@ public struct AntigravityGlassIconButton: View {
             )
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(AntigravityLiquidGlassPressButtonStyle())
         .pocketIonWorking(isLoading, showsRing: $showsRing, saying: workingLabel, touchShape: Rectangle())
+        .pocketIonDisabledLook(isWorking: isLoading || showsRing)
         .accessibilityLabel(accessibilityLabel)
         .accessibilityIdentifier(accessibilityIdentifier)
     }
@@ -290,7 +290,8 @@ public struct AntigravityGlassCapsuleButton: View {
             .frame(minHeight: PocketIonMetrics.minTouchTargetPt)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(AntigravityLiquidGlassPressButtonStyle())
+        .pocketIonDisabledLook()
         .accessibilityIdentifier(accessibilityIdentifier)
     }
 }

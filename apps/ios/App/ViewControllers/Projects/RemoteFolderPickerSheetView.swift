@@ -23,14 +23,19 @@ public struct RemoteFolderPickerSheetView: View {
     @State private var currentPath: String = ""
     @State private var entries: [RemoteDirectoryEntry] = []
     @State private var isLoading: Bool = true
-    @State private var goShowsRing = false
     @State private var errorMessage: String? = nil
     @State private var isReadDirUnsupported: Bool = false
     @State private var showHiddenFolders: Bool = false
 
     @State private var isEditingPathManually: Bool = false
     @State private var manualPathInput: String = ""
-    @State private var isResolvingManualPath: Bool = false
+    /// The button that waits for the computer's answer about the typed path. Nil: none does.
+    @State private var checkingPath: PathCheck?
+
+    private enum PathCheck {
+        case go
+        case use
+    }
 
     @State private var showCreateFolderAlert: Bool = false
     @State private var newFolderNameInput: String = ""
@@ -216,21 +221,20 @@ public struct RemoteFolderPickerSheetView: View {
                     }
                     .accessibilityIdentifier("input-folder-picker-manual-path")
 
-                    Button {
-                        guard !isResolvingManualPath else { return }
+                    PocketIonCapsuleButton(
+                        lang.t("Go", "前往"),
+                        role: .quiet,
+                        size: .compact,
+                        horizontalPadding: PocketIonSpacing.s4,
+                        isLoading: checkingPath == .go,
+                        accessibilityIdentifier: "btn-folder-picker-go"
+                    ) {
                         Task { await navigateOrValidateManualPath() }
-                    } label: {
-                        PocketIonWorkingLabel(showsRing: goShowsRing, tint: AntigravityTheme.inkReading) {
-                            Text(lang.t("Go", "前往"))
-                                .pocketIonFont(.chrome, maxPointSize: 16)
-                                .foregroundStyle(AntigravityTheme.inkReading)
-                        }
                     }
-                    .buttonStyle(.plain)
-                    .pocketIonWorking(isResolvingManualPath, showsRing: $goShowsRing)
-                    .accessibilityLabel(lang.t("Go", "前往"))
-                    .disabled(manualPathInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .accessibilityIdentifier("btn-folder-picker-go")
+                    .disabled(
+                        checkingPath == .use
+                            || manualPathInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    )
 
                     if !isReadDirUnsupported {
                         Button {
@@ -497,8 +501,8 @@ public struct RemoteFolderPickerSheetView: View {
     private var bottomConfirmBar: some View {
         let canConfirmCurrent = !currentPath.isEmpty && !isLoading && errorMessage == nil
         let manualTrimmed = manualPathInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        let canConfirmManual = isEditingPathManually && !manualTrimmed.isEmpty && !isResolvingManualPath
-        let enabled = canConfirmCurrent || canConfirmManual
+        let canConfirmManual = isEditingPathManually && !manualTrimmed.isEmpty
+        let enabled = (canConfirmCurrent || canConfirmManual) && checkingPath != .go
         let shownPath = isEditingPathManually && !manualTrimmed.isEmpty
             ? manualTrimmed
             : (currentPath.isEmpty ? "/" : currentPath)
@@ -521,6 +525,7 @@ public struct RemoteFolderPickerSheetView: View {
                     role: .prominent,
                     size: .large,
                     isFullWidth: true,
+                    isLoading: checkingPath == .use,
                     accessibilityIdentifier: "btn-confirm-select-folder"
                 ) {
                     if isEditingPathManually && !manualTrimmed.isEmpty && manualTrimmed != currentPath {
@@ -593,15 +598,15 @@ public struct RemoteFolderPickerSheetView: View {
     @MainActor
     private func navigateOrValidateManualPath() async {
         let trimmed = manualPathInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        guard !trimmed.isEmpty, checkingPath == nil else { return }
         if isReadDirUnsupported {
             onSelectFolder(RemoteFolderPathUtils.normalizeDisplayPath(trimmed))
             return
         }
         let normalized = RemoteFolderPathUtils.normalizeDisplayPath(trimmed)
-        isResolvingManualPath = true
+        checkingPath = .go
         createFolderError = nil
-        defer { isResolvingManualPath = false }
+        defer { checkingPath = nil }
 
         do {
             let stat = try await store.resolveRemotePathStat(path: normalized, targetHostId: targetHostId)
@@ -626,14 +631,15 @@ public struct RemoteFolderPickerSheetView: View {
 
     @MainActor
     private func confirmManualPath(_ rawPath: String) async {
+        guard checkingPath == nil else { return }
         let normalized = RemoteFolderPathUtils.normalizeDisplayPath(rawPath)
         if isReadDirUnsupported {
             onSelectFolder(normalized)
             return
         }
-        isResolvingManualPath = true
+        checkingPath = .use
         createFolderError = nil
-        defer { isResolvingManualPath = false }
+        defer { checkingPath = nil }
 
         do {
             let stat = try await store.resolveRemotePathStat(path: normalized, targetHostId: targetHostId)

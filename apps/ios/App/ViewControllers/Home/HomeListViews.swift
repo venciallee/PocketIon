@@ -490,25 +490,18 @@ struct HomeNeedsYouRow: View {
                     .opacity(approval == nil ? 1 : 0)
                     .animation(AntigravityMotion.fade(0.12, reduceMotion: reduceMotion), value: approval == nil)
                     .padding(.leading, HomeListMetrics.chevronGap)
-            case .checkStatus:
-                Button {
-                    AntigravityHaptics.selection()
-                    onCheck()
-                } label: {
-                    Text(language.t("Check status", "核对状态"))
-                        .pocketIonFont(.footnoteSemibold, maxPointSize: 15)
-                        .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                        .fixedSize()
-                        .frame(minHeight: PocketIonMetrics.minTouchTargetPt)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(AntigravityTactileButtonStyle())
+            case .checkStatus, .checking:
+                PocketIonCapsuleButton(
+                    language.t("Check status", "核对状态"),
+                    role: .quiet,
+                    size: .compact,
+                    horizontalPadding: 0,
+                    isLoading: trailing == .checking,
+                    accessibilityIdentifier: "btn-check-approval-\(cascadeId)",
+                    action: onCheck
+                )
+                .fixedSize(horizontal: true, vertical: false)
                 .padding(.leading, PocketIonSpacing.s8)
-                .accessibilityIdentifier("btn-check-approval-\(cascadeId)")
-            case .checking:
-                AntigravityRunningArcIndicatorView(isAnimated: isAnimated, size: 16)
-                    .padding(.leading, HomeListMetrics.chevronGap)
-                    .accessibilityIdentifier("home-check-approval-spinner-\(cascadeId)")
             case .retry:
                 PocketIonCapsuleButton(
                     language.t("Retry", "重试"),

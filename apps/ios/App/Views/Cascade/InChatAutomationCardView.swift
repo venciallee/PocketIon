@@ -252,40 +252,24 @@ struct InChatAutomationCardView: View {
                 .tint(Color(red: 0.06, green: 0.73, blue: 0.51))
 
             case .starting, .running:
-                Button {
-                    AntigravityHaptics.selection()
+                PocketIonCapsuleButton(lang.t("Open run", "查看运行"), role: .quiet, size: .compact) {
                     if let cid = item.lastRunCascadeId, !cid.isEmpty {
                         store.selectCascade(cid)
                     } else {
                         store.openAutomationDetail(item.id)
                     }
-                } label: {
-                    Text(lang.t("Open run", "查看运行"))
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .padding(.horizontal, 10)
-                        .frame(height: 36)
                 }
-                .buttonStyle(AntigravityTactileButtonStyle())
 
                 Spacer()
 
-                Button {
-                    AntigravityHaptics.selection()
+                PocketIonCapsuleButton(lang.t("Cancel", "取消"), role: .quietDestructive, size: .compact) {
                     isStartingLocally = false
                     if let cid = item.lastRunCascadeId, !cid.isEmpty {
                         store.stopCascadeStreaming(cid)
                     } else {
                         store.pauseAutomation(item.id)
                     }
-                } label: {
-                    Text(lang.t("Cancel", "取消"))
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(Color(red: 0.94, green: 0.34, blue: 0.34))
-                        .padding(.horizontal, 10)
-                        .frame(height: 36)
                 }
-                .buttonStyle(AntigravityTactileButtonStyle())
 
             case .failed:
                 PocketIonCapsuleButton(
@@ -298,17 +282,9 @@ struct InChatAutomationCardView: View {
                     store.triggerAutomationNow(item.id)
                 }
 
-                Button {
-                    AntigravityHaptics.selection()
+                PocketIonCapsuleButton(lang.t("Edit", "编辑"), role: .quiet, size: .compact) {
                     store.openAutomationEdit(item.id)
-                } label: {
-                    Text(lang.t("Edit", "编辑"))
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .padding(.horizontal, 10)
-                        .frame(height: 36)
                 }
-                .buttonStyle(AntigravityTactileButtonStyle())
 
                 Spacer()
             }

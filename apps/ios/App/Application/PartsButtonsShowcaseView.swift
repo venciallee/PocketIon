@@ -16,6 +16,10 @@ struct PartsButtonsShowcaseView: View {
                 small(lang.t("Delete", "删除"), role: .destructive, name: "delete")
                 refresh
                 runNow
+                small(lang.t("Edit", "编辑"), role: .quiet, name: "quiet")
+                small(lang.t("Delete", "删除"), role: .quietDestructive, name: "quiet-delete")
+                pressed
+                answers
                 PocketIonCapsuleButton(
                     lang.t("Continue with GitHub", "连接 GitHub 并提交"),
                     size: .compact,
@@ -104,6 +108,44 @@ struct PartsButtonsShowcaseView: View {
                 isLoading: isWorking,
                 accessibilityIdentifier: "parts-button-full" + (isWorking ? "-working" : "")
             ) {}
+        }
+    }
+
+    /// The second of each two is under a finger.
+    private var pressed: some View {
+        ForEach([false, true], id: \.self) { isPressed in
+            VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
+                PocketIonCapsuleButton(
+                    lang.t("Save", "保存"),
+                    isFullWidth: true,
+                    accessibilityIdentifier: "parts-press-button" + (isPressed ? "-pressed" : "")
+                ) {}
+                PocketIonGroupedCard {
+                    Button {} label: {
+                        PocketIonListRow(title: lang.t("Notifications", "通知"), showsChevron: true)
+                    }
+                    .buttonStyle(.pocketIonRow)
+                    .accessibilityIdentifier("parts-press-row" + (isPressed ? "-pressed" : ""))
+                }
+            }
+            .environment(\.pocketIonHoldsPress, isPressed)
+        }
+    }
+
+    /// An answer that is on its way: the ring is in the button that was tapped.
+    private var answers: some View {
+        ForEach([("deny", InteractionDecision.reject), ("allow", .allowOnce)], id: \.0) { name, decision in
+            PocketIonApprovalActionPair(
+                denyTitle: lang.t("Deny", "拒绝"),
+                allowTitle: lang.t("Allow", "允许"),
+                submitting: decision,
+                denyWorkingLabel: lang.t("Denying…", "拒绝中…"),
+                allowWorkingLabel: lang.t("Allowing…", "允许中…"),
+                denyAccessibilityIdentifier: "parts-\(name)-deny",
+                allowAccessibilityIdentifier: "parts-\(name)-allow",
+                onDeny: {},
+                onAllow: {}
+            )
         }
     }
 

@@ -21,8 +21,6 @@ struct MissingConversationListNotice: View {
                 role: .secondary,
                 size: .compact,
                 isLoading: store.isReloadingSelectedConversationList,
-                // ui-standard-allow: ios-word only read aloud, the ring says it to the eye
-                workingLabel: lang.t("Loading conversations", "正在加载会话"),
                 accessibilityIdentifier: "btn-missing-conversation-list-retry"
             ) {
                 Task { await store.reloadMissingConversationList() }

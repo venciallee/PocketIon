@@ -1,31 +1,4 @@
-import AntigravityData
 import SwiftUI
-
-/// Tactile press-feedback style for pre-iOS 26 frosted-glass controls while letting native iOS 26
-/// `.glassEffect(.regular.interactive(), in:)` drive fluid lensing and highlight motion natively.
-private struct AntigravityLiquidGlassPressButtonStyle: ButtonStyle {
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    func makeBody(configuration: Configuration) -> some View {
-        #if compiler(>=6.2)
-        if #available(iOS 26.0, *), !reduceTransparency {
-            configuration.label
-        } else {
-            fallbackStyledLabel(configuration)
-        }
-        #else
-        fallbackStyledLabel(configuration)
-        #endif
-    }
-
-    private func fallbackStyledLabel(_ configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed && !reduceMotion ? PocketIonSpec.Press.buttonScale : 1.0)
-            .opacity(configuration.isPressed ? PocketIonSpec.Press.buttonOpacity : 1.0)
-            .animation(AntigravityMotion.pressFeedback(reduceMotion: reduceMotion), value: configuration.isPressed)
-    }
-}
 
 /// Reusable iOS Liquid Glass back navigation button for pushed secondary screens.
 ///

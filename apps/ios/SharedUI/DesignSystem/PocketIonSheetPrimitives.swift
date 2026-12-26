@@ -66,7 +66,7 @@ public struct PocketIonSheetNestedIconButton: View {
     public var accessibilityIdentifier: String?
     public var action: () -> Void
 
-    @State private var showsRing: Bool
+    @State private var showsRing = false
 
     public init(
         systemImage: String,
@@ -90,7 +90,6 @@ public struct PocketIonSheetNestedIconButton: View {
         self.accessibilityLabel = accessibilityLabel
         self.accessibilityIdentifier = accessibilityIdentifier
         self.action = action
-        self._showsRing = State(initialValue: isLoading)
     }
 
     public var body: some View {
@@ -139,7 +138,7 @@ public struct PocketIonSheetNestedPillButton: View {
     public var accessibilityIdentifier: String?
     public var action: () -> Void
 
-    @State private var showsRing: Bool
+    @State private var showsRing = false
 
     public init(
         _ title: String,
@@ -169,7 +168,6 @@ public struct PocketIonSheetNestedPillButton: View {
         self.workingLabel = workingLabel
         self.accessibilityIdentifier = accessibilityIdentifier
         self.action = action
-        self._showsRing = State(initialValue: isLoading)
     }
 
     public var body: some View {

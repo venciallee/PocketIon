@@ -3965,17 +3965,14 @@ public struct CascadeChatViewController: View {
                         }
                     }
 
-                    Button {
+                    PocketIonCapsuleButton(
+                        lang.t("Delete", "删除"),
+                        role: .quietDestructive,
+                        size: .compact,
+                        accessibilityIdentifier: "btn-empty-failed-dismiss"
+                    ) {
                         store.dismissFailedSend(for: failed.cascadeId)
-                    } label: {
-                        Text(lang.t("Delete", "删除"))
-                            .font(.system(size: 13.5, weight: .medium))
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .padding(.horizontal, 12)
-                            .frame(minHeight: 36)
                     }
-                    .buttonStyle(AntigravityTactileButtonStyle())
-                    .accessibilityIdentifier("btn-empty-failed-dismiss")
                 }
             }
             .padding(14)

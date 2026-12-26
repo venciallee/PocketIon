@@ -441,7 +441,7 @@ public extension ButtonStyle where Self == AntigravityTactileButtonStyle {
     /// A row or a box: it stays where it is under a finger. Unlike `.plain` it doesn't fade when it is disabled, so that
     /// the line that says why stays readable.
     static var pocketIonRow: AntigravityTactileButtonStyle {
-        .init(pressedScale: PocketIonSpec.Press.rowScale, pressedOpacity: PocketIonSpec.Press.rowOpacity)
+        .init(.row)
     }
 }
 
@@ -527,6 +527,10 @@ public enum PocketIonButtonRole: Sendable, Equatable {
     case destructive
     /// Ion Blue / Cobalt accent CTA (reserved strictly for brand/flow CTAs, never blue-flooded).
     case accent
+    /// Only its words, without a shape: what stands beside a button or at the end of a row (`Edit`, `Check status`).
+    case quiet
+    /// The same in coral (`Delete` beside `Retry`).
+    case quietDestructive
 }
 
 /// Height tiers from `v2-ds-standard` (`50 large · 44 regular · 36 compact` — compact only inside cards).
@@ -584,7 +588,7 @@ public struct PocketIonCapsuleButton: View {
     public var accessibilityIdentifier: String?
     public var action: () -> Void
 
-    @State private var showsRing: Bool
+    @State private var showsRing = false
 
     public init(
         _ title: String,
@@ -610,18 +614,17 @@ public struct PocketIonCapsuleButton: View {
         self.workingLabel = workingLabel
         self.accessibilityIdentifier = accessibilityIdentifier
         self.action = action
-        self._showsRing = State(initialValue: isLoading)
     }
 
     public var body: some View {
         Button {
             guard WorkingButton.takesTaps(isEnabled: isEnabled, isWorking: isLoading) else { return }
             switch role {
-            case .destructive:
+            case .destructive, .quietDestructive:
                 AntigravityHaptics.softImpact()
             case .prominent, .accent:
                 AntigravityHaptics.lightImpact()
-            case .secondary, .glass:
+            case .secondary, .glass, .quiet:
                 AntigravityHaptics.selection()
             }
             action()
@@ -651,7 +654,7 @@ public struct PocketIonCapsuleButton: View {
         .pocketIonWorking(isLoading, showsRing: $showsRing, saying: workingLabel, touchShape: touchShape)
         // The title is transparent under the ring, and VoiceOver leaves out what is transparent.
         .accessibilityLabel(title)
-        .opacity(WorkingButton.looksDisabled(isEnabled: isEnabled, isWorking: isLoading || showsRing) ? 0.45 : 1.0)
+        .pocketIonDisabledLook(isWorking: isLoading || showsRing)
         .modifier(OptionalAccessibilityIdentifierModifier(identifier: accessibilityIdentifier))
     }
 
@@ -663,9 +666,9 @@ public struct PocketIonCapsuleButton: View {
         switch role {
         case .prominent:
             return AntigravityTheme.monochromeCTAForeground
-        case .secondary, .glass:
+        case .secondary, .glass, .quiet:
             return AntigravityTheme.inkReading
-        case .destructive:
+        case .destructive, .quietDestructive:
             return PocketIonAccentSlot.coral.textColor
         case .accent:
             return AntigravityTheme.inkOnPrimaryCTA
@@ -729,6 +732,9 @@ public struct PocketIonCapsuleButton: View {
         case .accent:
             Capsule()
                 .fill(AntigravityTheme.accentPeriwinkle)
+
+        case .quiet, .quietDestructive:
+            EmptyView()
         }
     }
 }
