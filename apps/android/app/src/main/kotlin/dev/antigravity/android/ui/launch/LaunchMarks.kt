@@ -32,11 +32,14 @@ internal fun Modifier.launchMark(color: Color, order: Int?, kind: LaunchMarkKind
 }
 
 /**
- * A computer that this start has not tried yet is neither online nor offline: it is tried as soon as the stored ones are
- * read, which can take until the sign-in is read too. [isStoreRead]: from then on, without a computer, there is none to try.
+ * The first try of this start is on or still to come: it waits for the stored computers and then for the sign-in. The capsule
+ * takes such a computer for online and then for offline, and hears of the try a moment late. [isStoreRead]: from then on,
+ * without a computer, there is none to try.
  */
-internal fun ConnectionState.isComputerStillToBeTried(isStoreRead: Boolean): Boolean =
-    lifecyclePhase == ConnectionLifecyclePhase.Disconnected && isDeviceNetworkReachable && (hasPairedBackend || !isStoreRead)
+internal fun ConnectionState.isFirstTryOpen(isStoreRead: Boolean): Boolean {
+    val isOpen = lifecyclePhase == ConnectionLifecyclePhase.Disconnected || lifecyclePhase == ConnectionLifecyclePhase.Connecting
+    return isOpen && isDeviceNetworkReachable && !isCloudOnline && (hasPairedBackend || !isStoreRead)
+}
 
 private data class LaunchMarkElement(
     val motion: LaunchMotion,

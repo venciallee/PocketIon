@@ -375,14 +375,15 @@ class LaunchIntoHomeUiTest {
 
     /** Reading the sign-in can take longer than reading the lists. Nobody has asked the computer by then. */
     @Test
-    fun aComputerThatIsStillToBeTriedHasTheColourOfItsRingFromTheStart() {
+    fun aComputerWhoseFirstTryIsOpenHasTheColourOfItsRingFromTheStart() {
         val read = CompletableDeferred<Unit>()
         signIn = read
         open()
         val seen = mutableSetOf<Color>()
         fun watch(frames: Int) = repeat(frames) {
             frame()
-            seen += ionColoursNow()
+            // The computer's comes first. In the frame in which it opens the rows have theirs too.
+            seen += ionColoursNow().take(1)
         }
         runBlocking { coordinator.hydrateOfflineCache() }
         watch(12)
@@ -398,7 +399,6 @@ class LaunchIntoHomeUiTest {
         runBlocking { withTimeout(20_000) { coordinator.connectionState.first { it.isConnecting } } }
         while (motion.isCovering) watch(1)
         assertEquals(LaunchShow.OPEN, motion.show)
-        seen += ionColoursNow().first()
         assertEquals("neither green nor coral on the way", setOf(colours.brandRingStroke), seen)
     }
 

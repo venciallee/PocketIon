@@ -200,7 +200,7 @@ import dev.antigravity.android.ui.connectionLostText
 import dev.antigravity.android.ui.hostStatusText
 import dev.antigravity.android.ui.text
 import dev.antigravity.android.ui.launch.LocalLaunchMotion
-import dev.antigravity.android.ui.launch.isComputerStillToBeTried
+import dev.antigravity.android.ui.launch.isFirstTryOpen
 import dev.antigravity.android.ui.launch.launchMark
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
@@ -1507,7 +1507,7 @@ fun AgentsHomeScreen(
                             )
                             // The ion doesn't go through the colours of a computer that nobody has asked yet.
                             val isRingAtLaunch = shownStatus.hostPillMark == PocketIonHostMark.RING ||
-                                connectionState.isComputerStillToBeTried(isStoreRead)
+                                connectionState.isFirstTryOpen(isStoreRead)
                             PocketIonHostPill(
                                 name = if (shownStatus.reason == HostStatusReason.NO_NETWORK) UeWords.noNetwork(lang) else hostName,
                                 spokenName = hostName,

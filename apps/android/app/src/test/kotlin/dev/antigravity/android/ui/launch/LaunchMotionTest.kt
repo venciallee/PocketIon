@@ -291,15 +291,17 @@ class LaunchMotionTest {
     // ---------------------------------------------------------------- the ions
 
     @Test
-    fun `a computer is still to be tried until its first try or until there is none`() {
+    fun `the first try is open until it has an answer or there is nobody to ask`() {
         val before = ConnectionState()
-        assertTrue(before.isComputerStillToBeTried(isStoreRead = false))
-        assertFalse("there is none", before.isComputerStillToBeTried(isStoreRead = true))
+        assertTrue(before.isFirstTryOpen(isStoreRead = false))
+        assertFalse("there is no computer", before.isFirstTryOpen(isStoreRead = true))
         val stored = ConnectionState(hasPairedBackend = true)
-        assertTrue(stored.isComputerStillToBeTried(isStoreRead = true))
-        assertFalse("nobody can be asked", stored.copy(isDeviceNetworkReachable = false).isComputerStillToBeTried(isStoreRead = true))
-        listOf(ConnectionLifecyclePhase.Connecting, ConnectionLifecyclePhase.OfflineBackoff(0, 1.0)).forEach { phase ->
-            assertFalse("$phase", stored.copy(lifecyclePhase = phase).isComputerStillToBeTried(isStoreRead = true))
+        assertTrue(stored.isFirstTryOpen(isStoreRead = true))
+        assertTrue(stored.copy(lifecyclePhase = ConnectionLifecyclePhase.Connecting).isFirstTryOpen(isStoreRead = true))
+        assertFalse("no network", stored.copy(isDeviceNetworkReachable = false).isFirstTryOpen(isStoreRead = true))
+        assertFalse("the cloud has answered", stored.copy(isCloudOnline = true).isFirstTryOpen(isStoreRead = true))
+        listOf(ConnectionLifecyclePhase.OnlineIdle, ConnectionLifecyclePhase.OfflineBackoff(0, 1.0)).forEach { phase ->
+            assertFalse("$phase", stored.copy(lifecyclePhase = phase).isFirstTryOpen(isStoreRead = true))
         }
     }
 
