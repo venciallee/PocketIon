@@ -2979,6 +2979,10 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Fri"].isSelected, "The saved day must be shown")
         editInstructions.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.2)).tap()
         editInstructions.typeText(" today")
+        // On a busy Mac the last letters arrive after `typeText` is back, and Save takes what is there.
+        XCTAssertTrue(waitUntilCondition(timeout: 10) {
+            editInstructions.value as? String == "Summarize open reviews today"
+        })
         attachScreenshot(named: "03f_Edit_Automation")
         saveButton.tap()
 
