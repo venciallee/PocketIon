@@ -89,6 +89,7 @@ TOKENS: dict[str, dict[str, tuple[str, ...]]] = {
         "PocketIonRadii": ("card", "groupInSheet", "codeBlock", "inlineChip", "sheet"),
         "IconSize": ("inline", "badge", "row", "toolbar"),
         "Button": ("fullWidthHeight", "regularHeight", "compactHeight"),
+        "Composer": ("pillHeight", "pillCornerRadius", "button", "inset", "gap", "textInset"),
         "FilterPill": ("height",),
     },
     "apps/ios/SharedUI/DesignSystem/AntigravityMotion.swift": {
@@ -98,8 +99,10 @@ TOKENS: dict[str, dict[str, tuple[str, ...]]] = {
     },
     "apps/android/core-ui/src/main/kotlin/dev/antigravity/android/core/ui/theme/PocketIonStyleTokens.kt": {
         "PocketIonSpacing": ("screenHorizontal", "cardInnerPadding", "sectionGap", "androidRowLeadToTextGap", "androidRowLeadSlotWidth", "androidRowSingleLineHeight", "androidRowTwoLineHeight"),
-        "PocketIonRadii": ("card", "codeBlock", "xs4", "sheet"),
-        "PocketIonComponentMetrics": ("buttonMediumHeight", "minTouchTarget", "buttonSmallHeight", "filterPillHeight"),
+        "PocketIonRadii": ("card", "codeBlock", "xs4", "sheet", "composerPill"),
+        "PocketIonIconSizes": ("composer",),
+        "PocketIonComponentMetrics": ("buttonMediumHeight", "minTouchTarget", "buttonSmallHeight", "filterPillHeight")
+        + ("composerHeight", "composerButton", "composerCircle", "composerInset", "composerGap", "composerTextInset"),
     },
     "apps/android/core-ui/src/main/kotlin/dev/antigravity/android/core/ui/motion/AntigravityMotion.kt": {
         "Loading": ("SHOW_DELAY_MS", "MIN_VISIBLE_MS"),

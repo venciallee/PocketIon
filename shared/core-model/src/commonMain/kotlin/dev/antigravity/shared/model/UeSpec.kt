@@ -94,8 +94,10 @@ public object UeSpec {
         public const val HEIGHT: Int = 56
         /** Its corner, with one line and with more */
         public const val CORNER: Int = 28
-        /** Room for + and for send, stop and speak. The circle is as big */
+        /** Room for + and for send, stop and speak */
         public const val BUTTON: Int = 48
+        /** The circle of send and stop in that room */
+        public const val CIRCLE: Int = 40
         /** From that button to the sides and the bottom */
         public const val INSET: Int = 4
     }

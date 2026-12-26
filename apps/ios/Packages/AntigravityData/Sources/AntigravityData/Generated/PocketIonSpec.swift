@@ -95,8 +95,10 @@ public enum PocketIonSpec {
         public static let height: CGFloat = 50
         /// Its corner, with one line and with more
         public static let corner: CGFloat = 25
-        /// Room for + and for send, stop and speak. The circle is as big
+        /// Room for + and for send, stop and speak
         public static let button: CGFloat = 36
+        /// The circle of send and stop in that room
+        public static let circle: CGFloat = 36
         /// From that button to the sides and the bottom
         public static let inset: CGFloat = 7
     }
