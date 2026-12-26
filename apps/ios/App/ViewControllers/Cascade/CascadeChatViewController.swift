@@ -4483,12 +4483,16 @@ public struct CascadeChatViewController: View {
 
     // MARK: - Top Navigation Bar
 
-    private func resolvedActiveRemoteHost() -> RemoteHostInstance? {
-        guard !isActiveSessionCloud else { return nil }
-        let originUuid = activePendingDraft?.originInstanceUuid
+    private var activeOriginInstanceId: String? {
+        let id = activePendingDraft?.originInstanceUuid
             ?? store.activeSummary?.originInstanceUuid
             ?? activeProjectWorkspace?.originInstanceUuid
-        if let originUuid, !originUuid.isEmpty,
+        return id?.isEmpty == false ? id : nil
+    }
+
+    private func resolvedActiveRemoteHost() -> RemoteHostInstance? {
+        guard !isActiveSessionCloud else { return nil }
+        if let originUuid = activeOriginInstanceId,
            let matched = store.pairedLocalHosts.first(where: { $0.instanceId == originUuid }) {
             return matched
         }
@@ -4505,57 +4509,28 @@ public struct CascadeChatViewController: View {
         return nil
     }
 
-    private func chatHostInfoPopoverContent(
-        projectLabel: String,
-        branchLabel: String,
-        isHeaderOffline: Bool
-    ) -> some View {
-        let matchedHost = resolvedActiveRemoteHost()
-        let fullHostName: String = {
-            if isActiveSessionCloud {
-                return lang.t("Antigravity Cloud", "Antigravity 云端")
-            }
-            let candidates = [
-                matchedHost?.hostname,
+    /// The computer, the project's folder and the branch of this conversation, as they are right now.
+    private func locationSheet(projectLabel: String, branchLabel: String) -> some View {
+        let host = resolvedActiveRemoteHost()
+        let name: String = {
+            if isActiveSessionCloud { return lang.t("Antigravity Cloud", "Antigravity 云端") }
+            let known = [
+                host?.hostname,
                 activePendingDraft?.originHostName,
                 store.activeSummary?.originHostName,
                 activeProjectWorkspace?.hostName,
-                activeHostDisplayName
             ]
-            for raw in candidates {
-                let cleaned = (raw ?? "")
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                    .replacingOccurrences(of: "Offline · ", with: "")
-                    .replacingOccurrences(of: "Connecting · ", with: "")
-                    .replacingOccurrences(of: "离线 · ", with: "")
-                    .replacingOccurrences(of: "连接中 · ", with: "")
-                if !cleaned.isEmpty { return cleaned }
-            }
-            return lang.t("Desktop", "桌面设备")
+            return known.lazy
+                .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .first { !$0.isEmpty } ?? PocketIonWords.theComputer(lang)
         }()
-        let statusSlot: PocketIonAccentSlot = {
-            if isHeaderOffline { return .coral }
-            return isActiveSessionCloud ? .ionBlue : .emerald
-        }()
-        let statusSubtitle: String = {
-            if isHeaderOffline {
-                let isConnecting = store.isConnectingToBackend || store.connectionLifecyclePhase == .connecting
-                return isConnecting
-                    ? lang.t("Reconnecting…", "正在重连…")
-                    : lang.t("Offline", "已离线")
-            }
-            if isActiveSessionCloud {
-                return lang.t("Online · Managed Cloud VM", "在线 · 云端托管环境")
-            }
-            return lang.t("Online · This computer", "在线 · 此电脑")
-        }()
-        let rawWorkspacePath: String = {
-            let candidates = [
+        let path: String = {
+            let known = [
                 store.activeSummary?.workspaceUri,
                 activeProjectWorkspace?.workspaceUri,
-                activeProjectWorkspace?.pathDisplay
+                activeProjectWorkspace?.pathDisplay,
             ]
-            for raw in candidates {
+            for raw in known {
                 let trimmed = (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !trimmed.isEmpty else { continue }
                 if trimmed.lowercased().hasPrefix("file://") {
@@ -4566,25 +4541,21 @@ public struct CascadeChatViewController: View {
             }
             return ""
         }()
+        let scope: AgentsHostFilterScope = isActiveSessionCloud
+            ? .antigravityCloud
+            : .localHost(id: host?.instanceId ?? activeOriginInstanceId ?? "", name: name)
 
-        return ChatLocationPopover(
-            lang: lang,
-            host: ChatLocationPopover.Host(
-                name: fullHostName,
-                status: statusSubtitle,
-                slot: statusSlot,
-                isCloud: isActiveSessionCloud
-            ),
-            projectLabel: projectLabel,
-            workspacePath: rawWorkspacePath,
-            branchLabel: branchLabel,
-            onReconnect: isHeaderOffline
-                ? {
-                    isHostInfoPopoverPresented = false
-                    triggerRetryOrReconnect()
-                }
-                : nil,
-            onCopied: { store.postActionFeedback($0) }
+        return ChatLocationSheet(
+            computer: name,
+            place: store.conversationPlace(on: scope),
+            project: projectLabel,
+            path: path,
+            branch: branchLabel,
+            onReconnect: {
+                isHostInfoPopoverPresented = false
+                triggerRetryOrReconnect()
+            },
+            onClose: { isHostInfoPopoverPresented = false }
         )
     }
 
@@ -4672,10 +4643,10 @@ public struct CascadeChatViewController: View {
                     .truncationMode(.tail)
                     .accessibilityIdentifier("chat-nav-title")
 
-                // Clean tappable subtitle (`[dot if offline] repo · ⎇ branch ⌄`) anchoring Board 037 popover
+                // Clean tappable subtitle (`[dot if offline] repo · ⎇ branch ⌄`), opens Where it runs
                 Button {
                     AntigravityHaptics.selection()
-                    isHostInfoPopoverPresented.toggle()
+                    isHostInfoPopoverPresented = true
                 } label: {
                     HStack(spacing: PocketIonSpacing.s4) {
                         if isHeaderOffline {
@@ -4720,17 +4691,8 @@ public struct CascadeChatViewController: View {
                         : "\(projectLabel), \(branchLabel), \(activeHostAccessibilityName)"
                 )
                 .accessibilityIdentifier("btn-chat-header-host-info")
-                .popover(
-                    isPresented: $isHostInfoPopoverPresented,
-                    attachmentAnchor: .rect(.bounds),
-                    arrowEdge: .top
-                ) {
-                    chatHostInfoPopoverContent(
-                        projectLabel: projectLabel,
-                        branchLabel: branchLabel,
-                        isHeaderOffline: isHeaderOffline
-                    )
-                    .presentationCompactAdaptation(.popover)
+                .sheet(isPresented: $isHostInfoPopoverPresented) {
+                    locationSheet(projectLabel: projectLabel, branchLabel: branchLabel)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

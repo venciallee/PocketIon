@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
@@ -68,17 +69,47 @@ internal fun SheetHeaderRow(
             is SheetHeader.Title -> SheetTitle(header, tags, Modifier.weight(1f))
             is SheetHeader.Search -> SheetSearchField(header, tags, onFieldFocus, Modifier.weight(1f))
         }
-        if (action != null) {
-            PocketIonTextActionButton(
-                text = action.text,
-                onClick = action.onClick,
-                enabled = action.enabled,
-                size = PocketIonButtonSize.REGULAR_48,
-                horizontalPadding = spacing.s12,
-                // Its words end where the boxes do.
-                modifier = Modifier.overhangEnd(spacing.s12).testTag(tags.action),
-            )
+        if (action != null) SheetActionButton(action, tags.action)
+    }
+}
+
+@Composable
+private fun SheetActionButton(action: SheetAction, tag: String) {
+    val style = LocalPocketIonStyle.current
+    val spacing = style.spacing
+    if (action.icon == null) {
+        PocketIonTextActionButton(
+            text = action.text,
+            onClick = action.onClick,
+            enabled = action.enabled,
+            size = PocketIonButtonSize.REGULAR_48,
+            horizontalPadding = spacing.s12,
+            // Its words end where the boxes do.
+            modifier = Modifier.overhangEnd(spacing.s12).testTag(tag),
+        )
+        return
+    }
+    val beside = (PocketIonPopupSpec.headerHeight - style.iconSizes.androidBar) / 2
+    if (action.isWorking) {
+        Box(
+            modifier = Modifier
+                .overhangEnd(beside)
+                .size(PocketIonPopupSpec.headerHeight)
+                .semantics { contentDescription = action.text }
+                .testTag(tag),
+            contentAlignment = Alignment.Center,
+        ) {
+            AntigravityThinSpinner(size = style.iconSizes.toolbar, tint = style.colors.inkSecondary)
         }
+    } else {
+        PocketIonTopBarIconButton(
+            icon = action.icon,
+            contentDescription = action.text,
+            onClick = action.onClick,
+            enabled = action.enabled,
+            iconSize = style.iconSizes.androidBar,
+            modifier = Modifier.overhangEnd(beside).testTag(tag),
+        )
     }
 }
 

@@ -521,6 +521,18 @@ fun PocketIonListRow(
     }
 }
 
+/** How something stands, in a sheet's page: a [SheetRowLine] that isn't in a row. */
+@Composable
+fun SheetRowLineText(line: SheetRowLine, modifier: Modifier = Modifier) {
+    val style = LocalPocketIonStyle.current
+    Text(
+        text = line.annotated(),
+        style = style.typography.rowSubtitle.wholeLines(),
+        color = style.colors.inkSecondary,
+        modifier = modifier,
+    )
+}
+
 /** One text, so that it is read as one and cut only at its end. */
 @Composable
 private fun SheetRowLine.annotated(): AnnotatedString {

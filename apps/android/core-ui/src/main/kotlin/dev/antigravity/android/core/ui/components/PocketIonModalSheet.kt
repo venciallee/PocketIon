@@ -23,6 +23,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -66,7 +67,15 @@ sealed interface SheetHeader {
 
 /** The one thing at the right of the header. Never "Done": a choice applies when it is tapped. */
 @Immutable
-data class SheetAction(val text: String, val enabled: Boolean = true, val onClick: () -> Unit)
+data class SheetAction(
+    val text: String,
+    val enabled: Boolean = true,
+    /** Takes the place of the word where everyone knows the glyph. TalkBack still says [text]. */
+    val icon: ImageVector? = null,
+    /** With an [icon]: the ring takes its place until it is done. */
+    val isWorking: Boolean = false,
+    val onClick: () -> Unit,
+)
 
 /** What the sheet shows under its header. The frame draws all of it except the rows. */
 sealed interface SheetContentState {

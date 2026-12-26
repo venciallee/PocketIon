@@ -110,13 +110,8 @@ private val ConversationActivityTask.computersOwnTime: String?
     get() = durationLabel.firstLine()
         ?.takeIf { kind != ActivityTaskKind.WORKFLOW && !it.equals("running", ignoreCase = true) }
 
-/** What it is, how it stands, since when. The row shows the kind and the state in its badge, so here they are words. */
-public fun ConversationActivityTask.rowVoice(
-    isOffline: Boolean,
-    nowMs: Long,
-    utcOffsetSeconds: Int,
-    language: AppLanguage,
-): String {
+/** The title and what the row shows only in its badge: its kind, and that it runs or is over. */
+public fun ConversationActivityTask.titleVoice(isOffline: Boolean, language: AppLanguage): String {
     val state = when (mark(isOffline)) {
         ActivityTaskMark.RUNNING -> UeConversationState.RUNNING.voice(language)
         ActivityTaskMark.DONE -> language.t("Finished", "已完成").takeIf { status != CortexStepStatus.CANCELLED }
@@ -128,13 +123,19 @@ public fun ConversationActivityTask.rowVoice(
         ActivityTaskKind.WORKFLOW -> language.t("Workflow", "工作流")
         ActivityTaskKind.BACKGROUND -> language.t("Background task", "后台任务")
     }
-    return listOfNotNull(
-        title,
-        kindName,
-        state,
-        rowLine(isOffline, language)?.text,
-        timeText(isOffline, nowMs, utcOffsetSeconds, language, UeTime.Style.VOICE),
-    ).joinToString(language.t(", ", "，"))
+    return listOfNotNull(title, kindName, state).joinToString(language.t(", ", "，"))
 }
+
+/** What it is, how it stands, since when. */
+public fun ConversationActivityTask.rowVoice(
+    isOffline: Boolean,
+    nowMs: Long,
+    utcOffsetSeconds: Int,
+    language: AppLanguage,
+): String = listOfNotNull(
+    titleVoice(isOffline, language),
+    rowLine(isOffline, language)?.text,
+    timeText(isOffline, nowMs, utcOffsetSeconds, language, UeTime.Style.VOICE),
+).joinToString(language.t(", ", "，"))
 
 private fun String?.firstLine(): String? = this?.lineSequence()?.map { it.trim() }?.firstOrNull { it.isNotEmpty() }

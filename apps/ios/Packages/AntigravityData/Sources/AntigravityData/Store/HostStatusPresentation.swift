@@ -13,6 +13,25 @@ extension AntigravitySessionStore {
             ?? HostStatusShown(.online)
     }
 
+    /// The same for "Where it runs", which also says when a lost computer was last seen: by what the relay and its own
+    /// answers say about this computer, never about another one.
+    public func conversationPlace(on scope: AgentsHostFilterScope, now: Date = Date()) -> ConversationPlace {
+        let state: ConversationPlace.State = switch shownHostStatus(for: scope).state {
+        case .online, .catchingUp, .syncing, .delayed: .online
+        case .trying: .reconnecting
+        case .offline: .offline
+        }
+        guard case .localHost(let id, _) = scope else {
+            return ConversationPlace(state: state, isCloud: scope == .antigravityCloud)
+        }
+        let relayHeard = availableRelayInstances.first { $0.uuid == id }?.updatedAt
+        return ConversationPlace(
+            state: state,
+            isCloud: false,
+            lastSeen: ConversationPlace.lastSeen(now: now, [relayHeard, confirmedSyncedAtByHostKey["host:\(id)"]])
+        )
+    }
+
     /// The computer is lost or tried again, but not for long enough to show it. Whatever explains that waits as well.
     public func isHostLossTooShortToShow(for scope: AgentsHostFilterScope) -> Bool {
         let fact = hostStatusInput(for: scope).fact
