@@ -126,6 +126,7 @@ import dev.antigravity.android.ui.chat.ChatReadingPlaceKeeper
 import dev.antigravity.android.ui.chat.evaluateAndroidChatSyncTrigger
 import dev.antigravity.android.ui.chat.ConversationActivitySheet
 import dev.antigravity.android.ui.chat.ConversationOverviewSheet
+import dev.antigravity.android.ui.chat.LocalKnownCommands
 import dev.antigravity.android.ui.chat.ModelAndModeSheetScreen
 import dev.antigravity.android.ui.chat.PermissionsPresetOverlayScreen
 import dev.antigravity.android.ui.chat.SideQuestionSheet
@@ -272,7 +273,13 @@ fun AntigravityAppRoot(
     onRequestNotificationPermission: (forceFromUserToggle: Boolean) -> Unit = {},
     onLaunchPageChanged: (LaunchPage) -> Unit = {},
 ) {
-    CompositionLocalProvider(LocalOpenSheets provides remember { OpenSheets() }) {
+    val knownCommands by remember(coordinator) {
+        coordinator.settingsStore.state.map { coordinator.knownCommands() }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = remember(coordinator) { coordinator.knownCommands() })
+    CompositionLocalProvider(
+        LocalOpenSheets provides remember { OpenSheets() },
+        LocalKnownCommands provides knownCommands,
+    ) {
         AntigravityAppShell(
             coordinator = coordinator,
             initialVerifyScene = initialVerifyScene,

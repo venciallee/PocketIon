@@ -1715,7 +1715,7 @@ public enum ProtobufStepCodec {
                 decoded = .scope(.mcpPrompt, label: label)
             case 27: // SlashCommandScopeItem: 1=info (SlashCommandInfo: 1=name, 2=model_facing_text, 3=type[2=SKILL], 5=definition_path, 6=display_name)
                 let infoMsg = extractMessageField(nested, targetField: 1)
-                let name = infoMsg.flatMap { nonEmpty(extractStringField($0, targetField: 6)) ?? nonEmpty(extractStringField($0, targetField: 1)) }
+                let name = infoMsg.flatMap { nonEmpty(extractStringField($0, targetField: 1)) ?? nonEmpty(extractStringField($0, targetField: 6)) }
                     ?? "command"
                 let cmdType = infoMsg.flatMap { extractVarintField($0, targetField: 3).map(Int.init) } ?? 0
                 let isSkill = cmdType == 2

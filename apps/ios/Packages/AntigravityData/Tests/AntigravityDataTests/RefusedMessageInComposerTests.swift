@@ -116,6 +116,20 @@ struct RefusedMessageInComposerTests {
         #expect(fixture.store.composerAttachments == [file])
     }
 
+    @Test("Its command is a chip again, and Edit does not add it a second time", arguments: ["/plan the release", "/plan"])
+    func commandIsAChip(message: String) async {
+        let fixture = await openConversation(answering: refusal)
+        let store = fixture.store
+        send(message, files: [file], in: store)
+        await store.finishPendingSends()
+
+        #expect(store.boxText(of: store.composerDraftText, onHome: false).picked == ["/plan"])
+        store.editFailedSend(for: fixture.cascadeId)
+        #expect(store.composerDraftText.trimmingCharacters(in: .whitespaces) == message)
+        #expect(store.composerAttachments == [file])
+        #expect(store.lastFailedSendByCascadeId[fixture.cascadeId] == nil)
+    }
+
     @Test("A message that may have arrived does not come back")
     func mayHaveArrived() async {
         let fixture = await openConversation(answering: nil)

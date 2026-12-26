@@ -98,6 +98,17 @@ Saying something to the agent, on Home and in a conversation. Text, + and the mo
 
 iPhone `PocketIonComposerChromeContainer` · Android `PocketIonComposerChrome` · Watch Hold to speak
 
+### Chip
+
+What you add to a message: a command, a skill, a plugin, a file. Glyph, name, ✕. In a sent message only glyph and name, in the line of the text.
+
+- Only the glyph has a colour. The name is ink, there is no border
+- Only the ✕ takes it away, and it says what it takes away
+- Chips go on to the next line, they never scroll sideways. More lines than fit above the text scroll up and down. A long name is shortened in the middle
+- While / or @ is typed the text is blue, without a box
+
+iPhone `PromptCapsulePillView` · Android `PromptCapsuleChip` · Watch none
+
 ### Row and box
 
 Lists, settings, anything you pick from. Icon, title, second line, one thing on the right.
@@ -222,6 +233,16 @@ iPhone `AntigravityBrandMark, on its tile AntigravityBrandVectorBadge` · Androi
 | The circle of send and stop in that room | 36 | 40 | `Composer.circle` |
 | From that button to the sides and the bottom | 7 | 4 | `Composer.inset` |
 
+| Chip | iPhone | Android | Name |
+|---|---|---|---|
+| Before the glyph of what you add to a message. The chip is as high as Button.chip | 10 | 10 | `Chip.before` |
+| Between glyph, name and ✕, and after the ✕ | 6 | 6 | `Chip.between` |
+| Its glyph, the only thing with a colour | 16 | 16 | `Chip.glyph` |
+| Its ✕. The touch is 44, 48 on Android | 13 | 13 | `Chip.remove` |
+| The room the ✕ stands in the middle of | 20 | 20 | `Chip.removeRoom` |
+| The glyph in a sent message, in the line of the text. It grows with it | 15 | 15 | `Chip.inMessage` |
+| From that glyph to the name | 3 | 3 | `Chip.inMessageGap` |
+
 | Top | iPhone | Android | Name |
 |---|---|---|---|
 | Room on top of a conversation, the same in every state | 44 | 44 | `Top.place` |
@@ -293,6 +314,8 @@ Allowed distances: 2, 4, 6, 8, 12, 16, 20, 24, 32.
 Pinned conversations in the sidebar, then “9 more”. One more than this shows all: 5 (`Limit.pinned`).
 Text size in per cent from which a name in the sidebar has two lines, its time or its number a line of its own, and the model a line of its own in the composer. On iPhone the accessibility sizes: 150 (`Limit.largeText`).
 Grey rows while a list comes: 5 (`Limit.skeletonRows`).
+A long name on a chip is shortened in the middle and keeps at least this many characters: 12 (`Limit.chipName`).
+Lines of chips above the text, and half of the next one, which shows that there are more. The rest scrolls: 3 (`Limit.chipLines`).
 
 ## Colours
 
@@ -540,6 +563,8 @@ That is iPhone. Android has the ripple.
 |---|---|---|
 | The old ring, dot and right side fade out | 120 ms | `Motion.Island.leave` |
 | Pieces of the new ring | 24 | `Motion.Island.pieces` |
+| Each reaches into the next by | 0.6° | `Motion.Island.overlap` |
+| Each is thinner than the ring by this many pixels | 1.2 px | `Motion.Island.thinner` |
 | From one piece to the next | 30 ms | `Motion.Island.step` |
 | One piece fades in | 160 ms | `Motion.Island.piece` |
 | The whole ring comes over them | 800 ms | `Motion.Island.whole` |
@@ -594,6 +619,7 @@ That is iPhone. Android has the ripple.
 | The computer | 电脑 | Starts a sentence about a computer without a name | The host |
 | Your Google sign-in has expired. Sign in again, then retry. | Google 登录已过期。请重新登录，然后重试。 | The computer is reached through Google, and the sign-in on this phone ran out | Sign in again on the computer |
 | Not available | 不可用 | Only read aloud, for a row that can’t be picked. Its second line says why | Disabled |
+| Edit | 编辑 | Puts a message back into the box | Modify, Re-edit |
 | Clear search | 清除搜索内容 | Only read aloud, for the button that empties a search field | Reset |
 | Earlier messages | 更早消息 | On top of a conversation, the button that gets more | Load earlier messages |
 | Getting earlier messages | 正在获取更早消息 | On top of a conversation, while they come, for more than 2 s | Loading earlier messages |
@@ -621,6 +647,13 @@ That is iPhone. Android has the ripple.
 | Sign in again on {what}, then retry. | 请在 {what} 上重新登录，然后重试。 | The computer rejected this phone. what: its name | Unauthorized, HTTP 401 |
 | Loading {what} | 正在加载{what} | Only read aloud, while grey bars show. what: artifacts · 产物 | Loading… |
 | No matches for “{what}” | 没有找到“{what}” | A search without results | No results |
+| Couldn’t find {what} | 没有找到 {what} | The computer doesn’t know a skill any more, under the message that asked for it. what: its name | Unknown skill, Skill not found |
+| Remove {what} | 移除 {what} | The ✕ of a chip, only read aloud. what: /automation | Remove workflow, Tap to remove |
+| {what}, command | {what}，命令 | A chip, only read aloud. what: /automation | Workflow |
+| {what}, skill | {what}，技能 | A chip, only read aloud. what: its name | Workflow |
+| {what}, plugin | {what}，插件 | A chip, only read aloud. what: its name | Extension |
+| {what}, file | {what}，文件 | A chip, only read aloud. what: its name | Document |
+| {what}, folder | {what}，文件夹 | A chip, only read aloud. what: its name | Directory |
 | Connecting to {what} | 正在连接 {what} | Under grey bars or a ring, after 2 s. what: the computer’s name | Loading, Please wait |
 | Project, {what} | 项目，{what} | Only read aloud, for the project above the composer. what: its name, or No Project · 无项目 | The name alone |
 | Computer, {what} | 电脑，{what} | Only read aloud, for the computer above the composer. what: its name | The name alone |

@@ -177,6 +177,7 @@ public struct AntigravityApp: App {
                 .environment(launch)
                 .environment(\.appLanguage, store.appearancePreferences.language)
                 .environment(\.locale, Locale(identifier: store.appearancePreferences.language.localeIdentifier))
+                .knowsCommands(of: store)
                 .preferredColorScheme(resolvedColorScheme)
                 .onAppear {
                     applyUIKitWindowInterfaceStyle(resolvedColorScheme)

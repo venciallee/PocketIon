@@ -93,8 +93,19 @@ ALL_XCUITESTS: list[str] = [
     "testComposerRowNeverMovesInAConversation",
     "testFailedMessageSaysSoUnderItAndNotInTheComposer",
     "testComposerRowKeepsItsPlaceWithAFileAndAtTheLargestText",
+    # MessageChipsUITests.swift, an extension of the same class
+    "testOnlyTheCrossOfAChipRemovesIt",
+    "testAChipHasNoBorderAndNoBlueFillAndASentCommandHasNoFillAtAll",
+    "testManyFilesScrollAboveTheTextAndTheNewestIsInView",
+    "testChipsGoOnToTheNextLineWithTheLargestTextAndAreReadInChinese",
+    "testAChipAloneCanBeSentAndItsLineIsAsHighAsTheOthers",
+    "testAPickedSkillIsAChipAndAWordOfTheLineOnceItIsSent",
+    "testASentFileIsAWordOfTheMessageAndOpens",
+    "testWhatIsTypedAfterASlashIsBlueWithoutABox",
+    "testAMessageWithASkillThatIsGoneCanBeEdited",
     # AntigravityMarkUITests.swift, an extension of the same class
     "testIslandMarkSaysItsStateWithTheDotAlone",
+    "testMarkThatWentRoundIsTheMarkItself",
     "testActivitySheetMarksSayWhichAgentNeedsYou",
     "testWidgetMarkIsGreyOfflineAndHasTheOneColourOfTheSystem",
     # NewConversationPageUITests.swift, an extension of the same class
@@ -209,6 +220,7 @@ APP_CORE_PATTERNS: list[tuple[str, str, list[str]]] = [
 # What a Store/ file adds to the core tests, by its name.
 STORE_EXTRA_XCUITESTS: list[tuple[str, list[str]]] = [
     ("Echo", ["testLongPasteBecomesComposerCardEditRemoveAndSend"]),
+    ("Failed", ["testFailedMessageSaysSoUnderItAndNotInTheComposer", "testAMessageWithASkillThatIsGoneCanBeEdited"]),
     ("TurnFold", ["testStepsV4RailRunningDoneOpenAndWaiting"]),
     ("Chat", ["testLongTextMessageCardOpenCopyAndPreserveScroll", "testLongRunningTurnKeepsStatusAtTheTopAndToDoUnderTheSteps"]),
     ("StepHistory", ["testLongTextMessageCardOpenCopyAndPreserveScroll", "testStepsV4RailRunningDoneOpenAndWaiting"]),
@@ -881,6 +893,11 @@ def classify_file(path: str) -> dict[str, Any]:
             "testTableWithOneNameForSeveralRowsNeedsNoSwipe",
             "testWideTableMovesAsOneWithItsNames",
             "testNameOfSeveralRowsHoldsStillWhileItsTableMoves",
+            "testAChipAloneCanBeSentAndItsLineIsAsHighAsTheOthers",
+            "testAPickedSkillIsAChipAndAWordOfTheLineOnceItIsSent",
+            "testAChipHasNoBorderAndNoBlueFillAndASentCommandHasNoFillAtAll",
+            "testASentFileIsAWordOfTheMessageAndOpens",
+            "testAMessageWithASkillThatIsGoneCanBeEdited",
             "testEarlierMessagesTakeTheSameRoomInEveryState",
             "testEarlierMessagesSayWhatTheyDoAndWhatCanBeDoneIsAButton",
             "testArtifactsCanBePulledAndSayInTheLastRowThatItFailed",
@@ -933,6 +950,15 @@ def classify_file(path: str) -> dict[str, Any]:
             "testComposerRowNeverMovesInAConversation",
             "testComposerRowKeepsItsPlaceWithAFileAndAtTheLargestText",
             "testFailedMessageSaysSoUnderItAndNotInTheComposer",
+            "testOnlyTheCrossOfAChipRemovesIt",
+            "testAChipAloneCanBeSentAndItsLineIsAsHighAsTheOthers",
+            "testWhatIsTypedAfterASlashIsBlueWithoutABox",
+            "testAChipHasNoBorderAndNoBlueFillAndASentCommandHasNoFillAtAll",
+            "testManyFilesScrollAboveTheTextAndTheNewestIsInView",
+            "testChipsGoOnToTheNextLineWithTheLargestTextAndAreReadInChinese",
+            "testAPickedSkillIsAChipAndAWordOfTheLineOnceItIsSent",
+            "testASentFileIsAWordOfTheMessageAndOpens",
+            "testAMessageWithASkillThatIsGoneCanBeEdited",
         ]
         res["simulator_screens"] = ["UE07_CHAT_AND_COMPOSER"]
         res["esdd_stages"] = [1, 3, 4]
@@ -1169,6 +1195,7 @@ UITEST_SUITE_FILES = (
     "tests/ios-ui/AntigravityInteractiveUITests.swift",
     "tests/ios-ui/AntigravityMediaEmbedUITests.swift",
     "tests/ios-ui/ComposerRowUITests.swift",
+    "tests/ios-ui/MessageChipsUITests.swift",
     "tests/ios-ui/AntigravityMarkUITests.swift",
     "tests/ios-ui/NewConversationPageUITests.swift",
     "tests/ios-ui/AntigravityDesignSizeUITests.swift",

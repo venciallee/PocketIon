@@ -4,7 +4,6 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -22,6 +21,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.antigravity.shared.model.UeSpec
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -129,7 +129,7 @@ class AndroidEmulatorE2eTest {
             composeRule.waitUntil(timeoutMillis = 5_000L) {
                 composeRule.onAllNodesWithTag("composer-slash-popup").fetchSemanticsNodes().isEmpty()
             }
-            composeRule.onNodeWithTag("home-composer-input").assertTextContains("/plan ")
+            composeRule.onNodeWithTag("composer-workflow-chip").assertIsDisplayed()
 
             composeRule.onNodeWithTag("home-composer-input").performTextReplacement("/go")
             composeRule.waitUntil(timeoutMillis = 5_000L) {
@@ -139,7 +139,7 @@ class AndroidEmulatorE2eTest {
             composeRule.waitUntil(timeoutMillis = 5_000L) {
                 composeRule.onAllNodesWithTag("composer-slash-popup").fetchSemanticsNodes().isEmpty()
             }
-            composeRule.onNodeWithTag("home-composer-input").assertTextContains("/go-testing ")
+            assertEquals(2, composeRule.onAllNodesWithTag("composer-workflow-chip").fetchSemanticsNodes().size)
 
             composeRule.onNodeWithTag("home-composer-input").performTextReplacement("@")
             composeRule.waitUntil(timeoutMillis = 5_000L) {
@@ -155,11 +155,11 @@ class AndroidEmulatorE2eTest {
             composeRule.onNodeWithTag("composer-mention-popup").assertIsDisplayed()
             composeRule.onNodeWithTag("mention-row-rule:AGENTS.md").performClick()
             composeRule.waitUntil(timeoutMillis = 5_000L) {
-                composeRule.onAllNodesWithContentDescription("Remove @rule:AGENTS.md").fetchSemanticsNodes().isNotEmpty()
+                composeRule.onAllNodesWithContentDescription("Remove AGENTS.md").fetchSemanticsNodes().isNotEmpty()
             }
-            composeRule.onNodeWithContentDescription("Remove @rule:AGENTS.md").performClick()
+            composeRule.onNodeWithContentDescription("Remove AGENTS.md").performClick()
             composeRule.waitUntil(timeoutMillis = 5_000L) {
-                composeRule.onAllNodesWithContentDescription("Remove @rule:AGENTS.md").fetchSemanticsNodes().isEmpty()
+                composeRule.onAllNodesWithContentDescription("Remove AGENTS.md").fetchSemanticsNodes().isEmpty()
             }
         }
 
@@ -184,11 +184,11 @@ class AndroidEmulatorE2eTest {
             composeRule.onNodeWithTag("composer-mention-popup").assertIsDisplayed()
             composeRule.onNodeWithTag("mention-row-rule:AGENTS.md").performClick()
             composeRule.waitUntil(timeoutMillis = 5_000L) {
-                composeRule.onAllNodesWithContentDescription("Remove @rule:AGENTS.md").fetchSemanticsNodes().isNotEmpty()
+                composeRule.onAllNodesWithContentDescription("Remove AGENTS.md").fetchSemanticsNodes().isNotEmpty()
             }
-            composeRule.onNodeWithContentDescription("Remove @rule:AGENTS.md").performClick()
+            composeRule.onNodeWithContentDescription("Remove AGENTS.md").performClick()
             composeRule.waitUntil(timeoutMillis = 5_000L) {
-                composeRule.onAllNodesWithContentDescription("Remove @rule:AGENTS.md").fetchSemanticsNodes().isEmpty()
+                composeRule.onAllNodesWithContentDescription("Remove AGENTS.md").fetchSemanticsNodes().isEmpty()
             }
         }
     }

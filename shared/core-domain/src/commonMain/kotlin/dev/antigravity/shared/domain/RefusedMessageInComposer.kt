@@ -1,6 +1,9 @@
 package dev.antigravity.shared.domain
 
 import dev.antigravity.shared.model.ComposerAttachmentChip
+import dev.antigravity.shared.model.ComposerBoxText
+import dev.antigravity.shared.model.KnownCommands
+import dev.antigravity.shared.model.MissingSkill
 
 /**
  * What you typed is never lost: a message that could not be sent stands in the list with Retry, and its words and
@@ -9,6 +12,7 @@ import dev.antigravity.shared.model.ComposerAttachmentChip
 internal class RefusedMessageInComposer(
     private val chatStore: CascadeChatDomainStore,
     private val workspaceStore: WorkspaceAndAutomationStore,
+    private val knownCommands: () -> KnownCommands,
     private val isEditingQueuedMessage: (cascadeId: String) -> Boolean,
 ) {
     /** The message as it was refused, when exactly its words and files are what would be sent now. */
@@ -27,7 +31,11 @@ internal class RefusedMessageInComposer(
         // Only the open conversation has files in its composer. Words without their files would be another message.
         if (!isOpen && refused.attachments.isNotEmpty()) return
         if (!isEmpty(cascadeId, isOpen)) return
-        chatStore.setDraftText(cascadeId, refused.composerText)
+        val known = knownCommands().including(MissingSkill.nameIn(refused.errorMessage))
+        val box = ComposerBoxText(picked = emptyList(), text = "").restoring(refused.composerText, known)
+        chatStore.setPickedCommands(cascadeId, box.picked)
+        // A chip is followed by a blank, also when nothing comes after it.
+        chatStore.setDraftText(cascadeId, if (box.text.isEmpty()) box.draft() else refused.composerText)
         if (isOpen) workspaceStore.setComposerChips(refused.attachments)
     }
 

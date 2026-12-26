@@ -253,6 +253,14 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
         lock.unlock()
     }
 
+    /// The skills of the user on this computer. nil: it answers like a computer that can't list them.
+    private var userSkills: [String]?
+    func setUserSkills(_ names: [String]) {
+        lock.lock()
+        userSkills = names
+        lock.unlock()
+    }
+
     func setRefusingMessages(_ isRefusing: Bool) {
         lock.lock()
         isRefusingMessages = isRefusing
@@ -674,7 +682,7 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
     }
 
     /// Simulates a new message sent from Antigravity Desktop (PC) while iOS is viewing the conversation.
-    func injectPCMessage(cascadeId: String, userText: String, assistantReply: String) {
+    func injectPCMessage(cascadeId: String, userText: String, assistantReply: String, files: [[String: Any]] = []) {
         lock.lock()
         defer { lock.unlock() }
         var steps = trajectoriesByCascadeId[cascadeId] ?? []
@@ -683,6 +691,7 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
             "stepIndex": baseIdx,
             "type": "CORTEX_STEP_TYPE_USER_INPUT",
             "status": "CORTEX_STEP_STATUS_DONE",
+            "attachedMedia": files,
             "userInput": [
                 "items": [["text": userText]]
             ]
@@ -1149,6 +1158,19 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
         } else if path.hasSuffix("/GetAllPlugins") {
             let errData = Data("{\"code\":\"unimplemented\",\"message\":\"GetAllPlugins not implemented\"}".utf8)
             return (404, "application/json", errData)
+        } else if userSkills != nil, path.hasSuffix("/GetSlashCommands") {
+            responseDict = ["commands": []]
+        } else if let userSkills, path.hasSuffix("/GetAllSkills") {
+            responseDict = [
+                "skills": userSkills.map { name in
+                    [
+                        "name": name,
+                        "description": "A skill of the user",
+                        "path": "/Users/dev/.gemini/config/skills/\(name)/SKILL.md",
+                        "customizationScope": "CUSTOMIZATION_SCOPE_GLOBAL"
+                    ]
+                }
+            ]
         } else if path.hasSuffix("/GetCustomizationsCatalog") {
             responseDict = [
                 "skills": [
@@ -3921,6 +3943,11 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(compactRow.waitForExistence(timeout: 4), "Active Chat must expose /compact in floating slash popup")
         compactRow.tap()
         XCTAssertTrue(waitForNonExistence(slashPopup, timeout: 4))
+        // A picked command is a chip: clearing the text leaves it, its ✕ takes it away.
+        let removeCompact = app.buttons["Remove /compact"].firstMatch
+        XCTAssertTrue(removeCompact.waitForExistence(timeout: 4), "/compact must become a chip")
+        removeCompact.tap()
+        XCTAssertTrue(waitForNonExistence(removeCompact, timeout: 4))
 
         // Attachment-only send (empty text + `@README.md` chip)
         clearComposerText(chatInput)
@@ -4722,7 +4749,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
     /// Picks a project in the Home project selector menu and waits until the selector shows it.
     /// A tap that lands while the menu is still animating in can be dropped, which left Home on
     /// the cloud project and hid the Desktop-only Add Context rows (Batch #37).
-    private func selectHomeProject(
+    func selectHomeProject(
         _ name: String,
         selector projectSelector: XCUIElement,
         in app: XCUIApplication,
@@ -4918,12 +4945,13 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(planItem.waitForExistence(timeout: 4))
         planItem.tap()
         XCTAssertTrue(waitForNonExistence(slashPopup, timeout: 4))
+        XCTAssertTrue(app.staticTexts["/plan, command"].waitForExistence(timeout: 4), "A picked command is a chip")
 
-        // 5. Tap Browser -> attaches removable /browser workflow pill
+        // 5. Tap Browser -> a second chip beside /plan
         XCTAssertTrue(openAddContextMenu(addContextButton, in: app))
         XCTAssertTrue(app.buttons[PocketIonAccessibilityID.AddContext.browser].waitForExistence(timeout: 5))
         app.buttons[PocketIonAccessibilityID.AddContext.browser].tap()
-        XCTAssertTrue(app.buttons["composer-workflow-chip"].waitForExistence(timeout: 5), "Tapping Browser must attach /browser workflow pill")
+        XCTAssertTrue(app.staticTexts["/browser, command"].waitForExistence(timeout: 5), "Tapping Browser must attach the chip /browser")
 
         // 6. Send message -> assert real SendUserCascadeMessage RPC received /browser + /plan + file + folder + conversation mention
         let sendButton = app.buttons[PocketIonAccessibilityID.Composer.send].firstMatch

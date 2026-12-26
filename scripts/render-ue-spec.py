@@ -218,7 +218,7 @@ def swift_motion(m: dict) -> list[str]:
     for group, items in m["value"].items():
         o += ["        }", "", f"        public enum {cap(group)} {{"]
         for k, (use, v, unit) in items.items():
-            value = f"Int = {v}" if unit == "n" else f"CGFloat = {num(v)}" if unit in ("pt", "x") else f"Double = {num(v / 1000 if unit == 'ms' else v)}"
+            value = f"Int = {v}" if unit == "n" else f"CGFloat = {num(v)}" if unit in ("pt", "px", "x") else f"Double = {num(v / 1000 if unit == 'ms' else v)}"
             o += [f"            /// {use}", f"            public static let {k}: {value}"]
     return o + ["        }", "    }"]
 
@@ -631,7 +631,7 @@ def text(d: dict) -> str:
     o += ["## Motion", ""] + table(["", ""], m["rules"])
     o += table(["Spring", "Response", "Damping", "Android", "Name"], [[u, f"{num(a)} s", num(b), t or "the same", f"`Motion.Spring.{k}`"] for k, (u, a, b, t) in m["spring"].items()])
     o += table(["Curve", "x1, y1, x2, y2", "Name"], [[u, ", ".join(map(num, c)), f"`Motion.Curve.{k}`"] for k, (u, *c) in m["curve"].items()])
-    unit = lambda v, u: f"{num(v * 100)} %" if u == "x" and v < 1 else f"{num(v)} ×" if u == "x" else f"{num(v)}{' ms' if u == 'ms' else '°' if u == 'deg' else ''}"
+    unit = lambda v, u: f"{num(v * 100)} %" if u == "x" and v < 1 else f"{num(v)} ×" if u == "x" else f"{num(v)}{' ' + u if u in ('ms', 'px') else '°' if u == 'deg' else ''}"
     for group, items in m["value"].items():
         o += table([cap(group), "", "Name"], [[u, unit(v, n), f"`Motion.{cap(group)}.{k}`"] for k, (u, v, n) in items.items()])
 
