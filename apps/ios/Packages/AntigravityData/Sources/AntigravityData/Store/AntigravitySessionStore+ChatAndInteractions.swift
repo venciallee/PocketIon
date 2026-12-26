@@ -208,7 +208,7 @@ extension AntigravitySessionStore {
             if !combinedText.isEmpty {
                 return combinedText
             }
-            return "Inspect attached context: \(composerAttachments.map(\.label).joined(separator: ", "))"
+            return Self.attachmentsOnlyPrompt(composerAttachments)
         }()
         let wireMessageText = assembledPrompt.hasPastedTexts ? assembledPrompt.typedText : messageBody
         let optimisticUserInputItems: [UserInputItem] = assembledPrompt.hasPastedTexts ? assembledPrompt.orderedTextItems : []

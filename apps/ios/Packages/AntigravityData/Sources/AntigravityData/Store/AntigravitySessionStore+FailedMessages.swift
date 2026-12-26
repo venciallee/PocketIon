@@ -2,6 +2,36 @@ import Foundation
 
 /// When a failed message counts as settled. The shared Kotlin store follows the same rules.
 extension AntigravitySessionStore {
+    /// What goes out when only chips are in the box.
+    internal static func attachmentsOnlyPrompt(_ attachments: [ComposerAttachmentChip]) -> String {
+        "Inspect attached context: \(attachments.map(\.label).joined(separator: ", "))"
+    }
+
+    /// Takes a message that wasn't sent back into the box, with its command and everything that was added to it. When
+    /// it was the only message of a new conversation, the conversation goes and the text is in the box on Home.
+    public func editFailedSend(for cascadeId: String? = nil) {
+        let cid = (cascadeId?.isEmpty == false ? cascadeId! : activeCascadeId)
+        guard let failed = lastFailedSendByCascadeId[cid] else { return }
+        let isOnlyChips = failed.message == Self.attachmentsOnlyPrompt(failed.attachments)
+        let (command, words) = PromptCapsule.splitPickedCommand(isOnlyChips ? "" : failed.message)
+        dismissFailedSend(for: cid)
+        if activeCascadeId.isEmpty {
+            homeDraftText = Self.merge(words, intoDraft: homeDraftText)
+        } else {
+            composerDraftText = Self.merge(words, intoDraft: composerDraftText)
+        }
+        if let command { composerWorkflowCommand = command }
+        composerAttachments += failed.attachments.filter { restored in
+            !composerAttachments.contains { $0.id == restored.id }
+        }
+    }
+
+    private static func merge(_ words: String, intoDraft draft: String) -> String {
+        guard !words.isEmpty else { return draft }
+        let isEmpty = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return isEmpty ? words : "\(draft)\n\(words)"
+    }
+
     /// True while a message is on its way. A message that was not delivered stays visible, but nobody is going to
     /// answer it, so it must not keep the conversation loading.
     internal func isAwaitingUserTurn(for cascadeId: String) -> Bool {

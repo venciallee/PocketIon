@@ -4,295 +4,165 @@ import AntigravityData
 import UIKit
 #endif
 
-// MARK: - Unified `/` Slash Command & `@` Mention Capsule Styling (iOS)
+// MARK: - What You Add to a Message
 
-/// Semantic palette for `/` command and `@` context capsules across user bubbles and composer chips.
-/// Strictly backed by Stage 1 PocketIon v2 tokens (Obsidian × Porcelain, 85/8/7 accent budget).
-internal enum PromptCapsuleColors {
-    static let slashFill: Color = PocketIonAccentSlot.ionBlue.softCarrierFill
-    static let slashBorder: Color = PocketIonAccentSlot.ionBlue.swatchColor.opacity(0.30)
-    static let slashForeground: Color = PocketIonAccentSlot.ionBlue.textColor
-
-    static let mentionFill: Color = AntigravityTheme.attachmentChipFill
-    static let mentionBorder: Color = AntigravityTheme.attachmentChipBorder
-    static let mentionForeground: Color = AntigravityTheme.inkReading
-
-    static func inlineForeground(for kind: PromptCapsuleKind) -> Color {
-        if kind.isSlashStyle {
-            return slashForeground
-        }
-        if kind.isNavigable {
-            return AntigravityTheme.accentPeriwinkle
-        }
-        return AntigravityTheme.inkReading
-    }
-
-    static func iconColor(for kind: PromptCapsuleKind) -> Color {
-        if kind.isSlashStyle {
-            return PocketIonAccentSlot.ionBlue.glyphColor
-        }
-        if kind.isNavigable {
-            return AntigravityTheme.accentPeriwinkle
-        }
-        return AntigravityTheme.inkSecondary
-    }
-
-    #if canImport(UIKit)
-    static func resolvedUIColors(for kind: PromptCapsuleKind, isDark: Bool) -> (
-        fill: UIColor,
-        border: UIColor,
-        foreground: UIColor,
-        icon: UIColor,
-        drawPillChrome: Bool
-    ) {
-        let traits = UITraitCollection(userInterfaceStyle: isDark ? .dark : .light)
-        if kind.isSlashStyle {
-            return (
-                fill: UIColor(slashFill).resolvedColor(with: traits),
-                border: UIColor(slashBorder).resolvedColor(with: traits),
-                foreground: UIColor(slashForeground).resolvedColor(with: traits),
-                icon: UIColor(PocketIonAccentSlot.ionBlue.glyphColor).resolvedColor(with: traits),
-                drawPillChrome: true
-            )
-        } else {
-            return (
-                fill: .clear,
-                border: .clear,
-                foreground: UIColor(inlineForeground(for: kind)).resolvedColor(with: traits),
-                icon: UIColor(iconColor(for: kind)).resolvedColor(with: traits),
-                drawPillChrome: false
-            )
+internal extension PromptCapsuleGlyph {
+    /// The one colour of a chip. The name beside it is always ink.
+    var color: Color {
+        switch self {
+        case .automation: return PocketIonAccentSlot.violet.glyphColor
+        case .skill, .plugin: return PocketIonAccentSlot.cyan.glyphColor
+        case .browser: return PocketIonAccentSlot.emerald.glyphColor
+        case .command: return AntigravityTheme.inkReading
+        case .file, .other: return AntigravityTheme.inkSecondary
         }
     }
-    #endif
 }
 
-/// Standalone SwiftUI pill view used for remaining (non-inline) bubble context chips and composer chips.
-/// Matches Board 002 / Board 041: `30pt` (`r=15`) glass-on-glass chip in composer with MIT Material Icon Theme
-/// vectors for file/folder references and monospaced `12.5pt` file labels.
-internal struct PromptCapsulePillView: View {
+/// The glyph of a command, a skill, a plugin, a file or anything else that is added to a message.
+internal struct PromptCapsuleGlyphView: View {
     let capsule: PromptCapsule
-    var showRemoveIcon: Bool = false
+    let size: CGFloat
 
-    private var isFileOrFolder: Bool {
-        capsule.kind == .file || capsule.kind == .folder
+    private var symbol: String {
+        switch capsule.glyph {
+        case .automation: return "clock.fill"
+        case .skill: return "sparkles"
+        case .plugin: return "puzzlepiece.extension.fill"
+        case .browser: return "globe"
+        case .command: return "terminal"
+        case .file, .other: return capsule.kind.sfSymbolName ?? "at"
+        }
     }
 
-    private var filePathCandidate: String {
+    private var filePath: String {
         let raw = capsule.rawToken.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !raw.isEmpty {
-            return raw.hasPrefix("@") ? String(raw.dropFirst()) : raw
-        }
-        return capsule.label
+        guard !raw.isEmpty else { return capsule.label }
+        return raw.hasPrefix("@") ? String(raw.dropFirst()) : raw
     }
 
     var body: some View {
-        let isSlash = capsule.kind.isSlashStyle
-        let pillHeight: CGFloat = showRemoveIcon
-            ? PocketIonMetrics.AttachmentChip.height
-            : 26
-
-        HStack(spacing: PocketIonMetrics.AttachmentChip.contentGap) {
-            if isFileOrFolder {
-                AntigravityFileIconView(
-                    path: filePathCandidate,
-                    isDirectory: capsule.kind == .folder,
-                    size: PocketIonMetrics.FileIcon.compactGlyphPt,
-                    style: .bare
-                )
-            } else if let symbol = capsule.kind.sfSymbolName {
+        Group {
+            if capsule.glyph == .file {
+                AntigravityFileIconView(path: filePath, isDirectory: capsule.kind == .folder, size: size)
+            } else {
                 Image(systemName: symbol)
-                    .font(.system(size: PocketIonMetrics.IconSize.inline - 0.5, weight: .semibold))
-                    .foregroundStyle(PromptCapsuleColors.iconColor(for: capsule.kind))
-                    .accessibilityHidden(true)
-            }
-
-            Text(capsule.label)
-                .pocketIonFont(isFileOrFolder ? .monoSmall : .footnoteSemibold, maxPointSize: 15)
-                .fontWeight(isSlash ? .semibold : .medium)
-                .foregroundStyle(
-                    showRemoveIcon
-                        ? (isSlash ? PromptCapsuleColors.slashForeground : PromptCapsuleColors.mentionForeground)
-                        : PromptCapsuleColors.inlineForeground(for: capsule.kind)
-                )
-                .lineLimit(1)
-
-            if showRemoveIcon {
-                Image(systemName: "xmark")
-                    .font(.system(size: PocketIonMetrics.AttachmentChip.removeGlyphSize, weight: .bold))
-                    .foregroundStyle(
-                        isSlash
-                            ? PromptCapsuleColors.slashForeground.opacity(0.75)
-                            : AntigravityTheme.inkSecondary
-                    )
-                    .frame(
-                        width: PocketIonMetrics.AttachmentChip.removeButtonSize,
-                        height: PocketIonMetrics.AttachmentChip.removeButtonSize
-                    )
-                    .accessibilityHidden(true)
+                    .resizable()
+                    .scaledToFit()
+                    .fontWeight(.medium)
+                    .foregroundStyle(capsule.glyph.color)
             }
         }
-        .padding(.leading, showRemoveIcon ? ((isFileOrFolder || capsule.kind.sfSymbolName != nil) ? PocketIonMetrics.AttachmentChip.leadingPadding : PocketIonSpacing.s10) : (isSlash ? PocketIonSpacing.s10 : PocketIonSpacing.s4))
-        .padding(.trailing, showRemoveIcon ? PocketIonMetrics.AttachmentChip.trailingPadding : (isSlash ? PocketIonSpacing.s10 : PocketIonSpacing.s4))
-        .frame(height: pillHeight)
-        .modifier(PromptCapsuleSurfaceModifier(isSlash: isSlash, isBorderlessInline: !showRemoveIcon && !isSlash))
-        .fixedSize(horizontal: true, vertical: false)
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
     }
 }
 
-private struct PromptCapsuleSurfaceModifier: ViewModifier {
-    let isSlash: Bool
-    var isBorderlessInline: Bool = false
+/// What you add to a message: a quiet chip without a border, only its glyph has a colour. With `onRemove` it has a ✕,
+/// and nothing but the ✕ takes it away.
+internal struct PromptCapsulePillView: View {
+    let capsule: PromptCapsule
+    /// Names the ✕, or the whole chip when it has none. The name of a chip with a ✕ is `<identifier>-name`.
+    var identifier: String?
+    var onRemove: (() -> Void)?
 
-    func body(content: Content) -> some View {
-        if isSlash {
-            content
-                .background(PromptCapsuleColors.slashFill, in: Capsule())
-                .overlay(
-                    Capsule()
-                        .strokeBorder(PromptCapsuleColors.slashBorder, lineWidth: 1)
-                )
-        } else if isBorderlessInline {
-            content
-        } else {
-            content
-                .pocketIonGlassNestedSurface(.composerNestedChip, in: Capsule())
+    @Environment(\.appLanguage) private var lang
+
+    /// At this size `PocketIonSpec.Limit.chipName` characters still fit beside glyph and ✕ on the narrowest iPhone.
+    private static let largestName: CGFloat = {
+        let narrowestScreen: CGFloat = 375
+        let aroundTheBox = 2 * (PocketIonSpec.Distance.inset + PocketIonMetrics.Composer.textInset)
+        let besideTheName = PocketIonSpec.Chip.before + PocketIonSpec.Chip.glyph + 3 * PocketIonSpec.Chip.between
+            + PocketIonSpec.Chip.removeRoom
+        let widthOfACharacter: CGFloat = 0.62
+        let room = narrowestScreen - aroundTheBox - besideTheName
+        return (room / (CGFloat(PocketIonSpec.Limit.chipName) * widthOfACharacter)).rounded(.down)
+    }()
+
+    var body: some View {
+        HStack(spacing: PocketIonSpec.Chip.between) {
+            PromptCapsuleGlyphView(capsule: capsule, size: PocketIonSpec.Chip.glyph)
+            Text(capsule.label)
+                .pocketIonFont(.subhead, maxPointSize: Self.largestName)
+                .fontWeight(.medium)
+                .foregroundStyle(AntigravityTheme.inkReading)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .accessibilityLabel(capsule.spokenName(lang))
+                .accessibilityIdentifier(nameIdentifier)
+            if let onRemove {
+                removeButton(onRemove)
+            }
         }
+        .padding(.leading, PocketIonSpec.Chip.before)
+        .padding(.trailing, onRemove == nil ? PocketIonSpec.Chip.before : PocketIonSpec.Chip.between)
+        .frame(minHeight: PocketIonSpec.Button.chip)
+        .pocketIonGlassNestedSurface(.composerNestedChip, in: Capsule())
+    }
+
+    private var nameIdentifier: String {
+        guard let identifier else { return "" }
+        return onRemove == nil ? identifier : "\(identifier)-name"
+    }
+
+    private func removeButton(_ remove: @escaping () -> Void) -> some View {
+        Button {
+            AntigravityHaptics.softImpact()
+            remove()
+        } label: {
+            Image(systemName: "xmark")
+                .font(.system(size: PocketIonSpec.Chip.remove, weight: .medium))
+                .foregroundStyle(AntigravityTheme.inkMuted)
+                .frame(width: PocketIonSpec.Chip.removeRoom, height: PocketIonSpec.Chip.removeRoom)
+                .contentShape(
+                    Rectangle().inset(by: (PocketIonSpec.Chip.removeRoom - PocketIonMetrics.minTouchTargetPt) / 2)
+                )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(PocketIonWords.removeWhat(capsule.label, lang))
+        .accessibilityIdentifier(identifier ?? "")
     }
 }
 
 #if canImport(UIKit)
-/// Thread-safe cache of crisp CoreGraphics-rendered inline capsule images for SwiftUI `Text` embedding.
-private final class InlinePromptCapsuleImageCache: @unchecked Sendable {
-    static let shared = InlinePromptCapsuleImageCache()
-
-    struct RenderedCapsule {
-        let image: UIImage
-        let baselineOffset: CGFloat
-    }
-
-    private let cache = NSCache<NSString, CacheEntry>()
-
-    private final class CacheEntry: NSObject {
-        let rendered: RenderedCapsule
-        init(_ rendered: RenderedCapsule) {
-            self.rendered = rendered
-        }
-    }
-
-    init() {
+/// The glyphs that stand in the line of a sent message, drawn once for each size and look.
+@MainActor
+private enum InlinePromptGlyphs {
+    private static let images: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
         cache.countLimit = 256
-    }
+        return cache
+    }()
 
-    func render(
-        capsule: PromptCapsule,
-        bodyFontSize: CGFloat,
-        isDark: Bool,
-        displayScale: CGFloat,
-        maxPillWidth: CGFloat = 236
-    ) -> RenderedCapsule {
-        let scale = max(displayScale, 2.0)
-        let key = "\(capsule.kind.rawValue)|\(capsule.label)|\(Int(bodyFontSize * 10))|\(isDark ? 1 : 0)|\(Int(scale))|\(Int(maxPillWidth))" as NSString
-        if let hit = cache.object(forKey: key) {
-            return hit.rendered
-        }
-
-        let palette = PromptCapsuleColors.resolvedUIColors(for: capsule.kind, isDark: isDark)
-        let drawChrome = palette.drawPillChrome
-        let pillFontSize = drawChrome ? max(11.5, bodyFontSize - 2.0) : max(13.0, bodyFontSize - 0.5)
-        let pillFont = UIFont.systemFont(
-            ofSize: pillFontSize,
-            weight: capsule.kind.isSlashStyle ? .semibold : .medium
+    static func image(
+        for capsule: PromptCapsule,
+        size: CGFloat,
+        colorScheme: ColorScheme,
+        displayScale: CGFloat
+    ) -> UIImage? {
+        // The icon of a file depends on its name, every other glyph only on its kind.
+        let what = capsule.glyph == .file ? capsule.rawToken : ""
+        let look = "\(Int(size * 10))|\(colorScheme == .dark)|\(displayScale)"
+        let key = "\(capsule.glyph)|\(capsule.kind.rawValue)|\(what)|\(look)" as NSString
+        if let drawn = images.object(forKey: key) { return drawn }
+        let renderer = ImageRenderer(
+            content: PromptCapsuleGlyphView(capsule: capsule, size: size)
+                .environment(\.colorScheme, colorScheme)
         )
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: pillFont,
-            .foregroundColor: palette.foreground,
-        ]
-
-        let symbolImage: UIImage? = capsule.kind.sfSymbolName.flatMap { name in
-            let cfg = UIImage.SymbolConfiguration(pointSize: max(11.0, pillFontSize - 1.5), weight: .medium)
-            return UIImage(systemName: name, withConfiguration: cfg)?.withTintColor(palette.icon, renderingMode: .alwaysOriginal)
-        }
-
-        let leftPad: CGFloat = drawChrome ? (symbolImage != nil ? 7.0 : 8.5) : 1.5
-        let rightPad: CGFloat = drawChrome ? 8.5 : 2.0
-        let iconGap: CGFloat = symbolImage != nil ? (drawChrome ? 4.5 : 3.5) : 0.0
-        let outerHorizontalInset: CGFloat = drawChrome ? 2.0 : 1.0
-        let outerVerticalInset: CGFloat = drawChrome ? 1.5 : 0.5
-        let iconSize = symbolImage?.size ?? .zero
-        let maxTextWidth = max(44.0, maxPillWidth - leftPad - rightPad - iconSize.width - iconGap)
-
-        let rawTextSize = (capsule.label as NSString).size(withAttributes: attrs)
-        let textWidth = min(ceil(rawTextSize.width), maxTextWidth)
-        let pillHeight = drawChrome
-            ? ceil(max(pillFont.lineHeight + 5.5, iconSize.height + 6.5))
-            : ceil(max(pillFont.lineHeight + 2.0, iconSize.height + 2.0))
-        let pillWidth = ceil(leftPad + iconSize.width + iconGap + textWidth + rightPad)
-        let canvasSize = CGSize(
-            width: pillWidth + outerHorizontalInset * 2.0,
-            height: pillHeight + outerVerticalInset * 2.0
-        )
-
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = scale
-        format.opaque = false
-
-        let image = UIGraphicsImageRenderer(size: canvasSize, format: format).image { _ in
-            if drawChrome {
-                let strokeInset: CGFloat = 0.5
-                let pillRect = CGRect(
-                    x: outerHorizontalInset + strokeInset,
-                    y: outerVerticalInset + strokeInset,
-                    width: pillWidth - strokeInset * 2.0,
-                    height: pillHeight - strokeInset * 2.0
-                )
-                let path = UIBezierPath(roundedRect: pillRect, cornerRadius: pillRect.height / 2.0)
-
-                palette.fill.setFill()
-                path.fill()
-
-                palette.border.setStroke()
-                path.lineWidth = 0.85
-                path.stroke()
-            }
-
-            var cursorX = outerHorizontalInset + leftPad
-            if let symbolImage {
-                let iconY = outerVerticalInset + (pillHeight - iconSize.height) / 2.0
-                symbolImage.draw(in: CGRect(x: cursorX, y: iconY, width: iconSize.width, height: iconSize.height))
-                cursorX += iconSize.width + iconGap
-            }
-
-            let textY = outerVerticalInset + (pillHeight - pillFont.lineHeight) / 2.0
-            let textRect = CGRect(x: cursorX, y: textY, width: textWidth, height: pillFont.lineHeight)
-            let paragraph = NSMutableParagraphStyle()
-            paragraph.lineBreakMode = .byTruncatingTail
-            var drawAttrs = attrs
-            drawAttrs[.paragraphStyle] = paragraph
-            (capsule.label as NSString).draw(
-                with: textRect,
-                options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
-                attributes: drawAttrs,
-                context: nil
-            )
-        }
-
-        // Align the pill text's baseline exactly with the surrounding body text baseline.
-        let textY = outerVerticalInset + (pillHeight - pillFont.lineHeight) / 2.0
-        let baselineFromTop = textY + pillFont.ascender
-        let baselineFromBottom = canvasSize.height - baselineFromTop
-        let rendered = RenderedCapsule(image: image, baselineOffset: -baselineFromBottom)
-        cache.setObject(CacheEntry(rendered), forKey: key)
-        return rendered
+        renderer.scale = displayScale
+        guard let image = renderer.uiImage else { return nil }
+        images.setObject(image, forKey: key)
+        return image
     }
 }
 #endif
 
-/// Renders a user prompt containing inline `/` slash command and `@` mention capsules seamlessly
-/// inside wrapping multi-line SwiftUI `Text`, chunked via `SafeTextChunker` so tall prompts never
+/// A sent message. What was added to it is part of the sentence: its glyph and its name in medium, no box, so a line
+/// with a command is as high as the others. Chunked via `SafeTextChunker` so tall prompts never
 /// exceed iOS CoreAnimation's `8192px` `CGDrawingLayer` backing-store height limit.
 internal struct UserPromptInlineTextView: View {
     let parsed: ParsedUserPrompt
+    var spokenText: String?
     var allowsTextSelection: Bool = true
     var foregroundOpacity: Double = 1.0
 
@@ -317,12 +187,12 @@ internal struct UserPromptInlineTextView: View {
         }
         .padding(.vertical, metrics.halfLeading)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(parsed.accessibilityText)
+        .accessibilityLabel(spokenText ?? parsed.accessibilityText)
     }
 
     @ViewBuilder
     private func renderChunk(_ segments: [UserPromptInlineSegment], metrics: MarkdownTextMetrics) -> some View {
-        let base = composedText(for: segments, fontSize: metrics.pointSize)
+        let base = composedText(for: segments, metrics: metrics)
             .lineSpacing(metrics.lineSpacing)
             .fixedSize(horizontal: false, vertical: true)
             .opacity(foregroundOpacity < 0.999 ? foregroundOpacity : 1.0)
@@ -333,8 +203,7 @@ internal struct UserPromptInlineTextView: View {
         }
     }
 
-    private func composedText(for segments: [UserPromptInlineSegment], fontSize: CGFloat) -> Text {
-        let isDark = colorScheme == .dark
+    private func composedText(for segments: [UserPromptInlineSegment], metrics: MarkdownTextMetrics) -> Text {
         var fragments: [Text] = []
         fragments.reserveCapacity(segments.count)
         for segment in segments {
@@ -343,32 +212,43 @@ internal struct UserPromptInlineTextView: View {
                 guard !value.isEmpty else { continue }
                 fragments.append(
                     Text(value)
-                        .font(.system(size: fontSize))
+                        .font(metrics.font(weight: .regular))
                         .foregroundStyle(AntigravityTheme.inkReading)
                 )
             case .capsule(let capsule):
-                #if canImport(UIKit)
-                let rendered = InlinePromptCapsuleImageCache.shared.render(
-                    capsule: capsule,
-                    bodyFontSize: fontSize,
-                    isDark: isDark,
-                    displayScale: displayScale
-                )
+                fragments.append(contentsOf: glyph(of: capsule, scale: metrics.scale))
                 fragments.append(
-                    Text(Image(uiImage: rendered.image))
-                        .baselineOffset(rendered.baselineOffset)
+                    Text(capsule.label)
+                        .font(metrics.font(weight: .medium))
+                        .foregroundStyle(AntigravityTheme.inkReading)
                 )
-                #else
-                fragments.append(
-                    Text(capsule.kind == .slashCommand ? capsule.label : "@\(capsule.label)")
-                        .font(.system(size: fontSize - 1, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                )
-                #endif
             }
         }
         return Self.mergeTextFragments(fragments)
     }
+
+    /// The glyph and the small gap behind it. It grows with the text and never makes the line higher.
+    private func glyph(of capsule: PromptCapsule, scale: CGFloat) -> [Text] {
+        #if canImport(UIKit)
+        let size = PocketIonSpec.Chip.inMessage * scale
+        guard let image = InlinePromptGlyphs.image(
+            for: capsule,
+            size: size,
+            colorScheme: colorScheme,
+            displayScale: displayScale
+        ) else { return [] }
+        return [
+            Text(Image(uiImage: image)).baselineOffset(-Self.glyphDrop * scale),
+            // A gap that no line can break, so the glyph stays with its name.
+            Text("\u{2060}").kerning(PocketIonSpec.Chip.inMessageGap * scale),
+        ]
+        #else
+        return []
+        #endif
+    }
+
+    /// How far the glyph stands below the baseline, so that it is in the middle of the letters.
+    private static let glyphDrop: CGFloat = 2
 
     private static func mergeTextFragments(_ fragments: [Text]) -> Text {
         guard !fragments.isEmpty else { return Text("") }
@@ -388,6 +268,28 @@ internal struct UserPromptInlineTextView: View {
             level = next
         }
         return level[0]
+    }
+}
+
+/// What was added to a message without being in its text: on lines of its own under it, written the same way.
+internal struct PromptCapsuleWordsView: View {
+    let capsules: [PromptCapsule]
+    var foregroundOpacity: Double = 1.0
+
+    @Environment(\.appLanguage) private var lang
+
+    var body: some View {
+        UserPromptInlineTextView(
+            parsed: ParsedUserPrompt(
+                segments: capsules.enumerated().flatMap { index, capsule -> [UserPromptInlineSegment] in
+                    index == 0 ? [.capsule(capsule)] : [.text("   "), .capsule(capsule)]
+                },
+                remainingChips: []
+            ),
+            spokenText: capsules.map { $0.spokenName(lang) }.joined(separator: "\n"),
+            allowsTextSelection: false,
+            foregroundOpacity: foregroundOpacity
+        )
     }
 }
 
@@ -695,18 +597,7 @@ public struct QueuedDimmedUserBubbleView: View, Equatable {
             }
 
             if !remainingAttachmentCapsules.isEmpty {
-                let capsulesRow = HStack(spacing: PocketIonSpacing.s6) {
-                    ForEach(remainingAttachmentCapsules, id: \.self) { capsule in
-                        PromptCapsulePillView(capsule: capsule)
-                    }
-                }
-                ViewThatFits(in: .horizontal) {
-                    capsulesRow
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        capsulesRow
-                    }
-                }
-                .opacity(opacity)
+                PromptCapsuleWordsView(capsules: remainingAttachmentCapsules, foregroundOpacity: opacity)
             } else if trimmedText.isEmpty {
                 Text(accessibilityText)
                     .pocketIonFont(.subhead, maxPointSize: 20)

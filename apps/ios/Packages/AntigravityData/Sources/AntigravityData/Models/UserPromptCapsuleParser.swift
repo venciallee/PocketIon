@@ -213,24 +213,6 @@ public enum PromptCapsuleKind: String, ResilientStringEnum, Hashable {
 
     public static var unknownFallback: PromptCapsuleKind { .mention }
 
-    /// `true` for action/command capsules (`/swarm`, `/plan`, skills).
-    public var isSlashStyle: Bool {
-        self == .slashCommand || self == .skill
-    }
-
-    /// `true` for navigable context references styled in Antigravity Browser's `text-link`
-    /// (`accentPeriwinkle`) inline style (files, folders, repositories, conversations, links,
-    /// Google Drive docs, skills, knowledge/workflows). `false` for non-navigable context items
-    /// rendered in `inkReading` with an `inkSecondary` icon.
-    public var isNavigable: Bool {
-        switch self {
-        case .file, .folder, .repository, .conversation, .link, .googleDrive, .skill, .knowledge:
-            return true
-        default:
-            return false
-        }
-    }
-
     /// SF Symbol name representing this capsule's semantic kind.
     public var sfSymbolName: String? {
         switch self {
@@ -279,6 +261,80 @@ public struct PromptCapsule: Codable, Sendable, Equatable, Hashable {
         self.targetUri = targetUri
         self.scopeKind = scopeKind
     }
+
+    private static let automationCommand = "/automation"
+    private static let browserCommand = "/browser"
+
+    /// What stands in front of the name. It is the same before and after the computer has the message.
+    public var glyph: PromptCapsuleGlyph {
+        switch kind {
+        case .skill: return .skill
+        case .plugin: return .plugin
+        case .browser: return .browser
+        case .file, .folder: return .file
+        case .slashCommand: return commandGlyph
+        default: return .other
+        }
+    }
+
+    private var commandGlyph: PromptCapsuleGlyph {
+        let name = label.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let command = name.hasPrefix("/") ? name : "/\(name)"
+        if command == Self.automationCommand { return .automation }
+        if command == Self.browserCommand { return .browser }
+        let known = SlashCommandItem.allCommands.first { item in
+            item.command.lowercased() == command || item.aliases.contains { $0.lowercased() == command }
+        }
+        if let known { return known.isSkillSection ? .skill : .command }
+        // The app knows every command of Antigravity, so another name is a skill of the user.
+        return scopeKind == .slashCommand ? .command : .skill
+    }
+
+    /// What is read aloud: the name, then what it is.
+    public func spokenName(_ language: AppLanguage) -> String {
+        switch kind {
+        case .slashCommand: return PocketIonWords.command(label, language)
+        case .skill: return PocketIonWords.skill(label, language)
+        case .plugin: return PocketIonWords.plugin(label, language)
+        case .file: return PocketIonWords.file(label, language)
+        case .folder: return PocketIonWords.folder(label, language)
+        default: return label
+        }
+    }
+
+    /// The chip of a command that was picked for the whole message, nil without one.
+    public static func ofCommand(_ command: String?) -> PromptCapsule? {
+        let trimmed = (command ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = trimmed.hasPrefix("/") ? String(trimmed.dropFirst()) : trimmed
+        return name.isEmpty ? nil : PromptCapsule(kind: .slashCommand, label: "/\(name)")
+    }
+
+    /// Takes a message that was sent with one of the commands that are picked as a chip apart again.
+    public static func splitPickedCommand(_ message: String) -> (command: String?, text: String) {
+        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        let first = String(trimmed.prefix { !$0.isWhitespace })
+        guard [automationCommand, browserCommand].contains(first.lowercased()) else { return (nil, trimmed) }
+        return (first, trimmed.dropFirst(first.count).trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+}
+
+/// The glyph in front of a chip's name, the only thing on it that has a colour.
+/// Mirrors `dev.antigravity.shared.model.PromptCapsuleGlyph`.
+public enum PromptCapsuleGlyph: Sendable, CaseIterable {
+    /// A clock, violet.
+    case automation
+    /// A sparkle, cyan.
+    case skill
+    /// A puzzle piece, cyan.
+    case plugin
+    /// A globe, green.
+    case browser
+    /// A terminal in ink.
+    case command
+    /// The icon of the file or folder in its own colours.
+    case file
+    /// The icon of its kind, grey.
+    case other
 }
 
 /// Inline run inside a parsed user prompt bubble.
@@ -552,7 +608,7 @@ public enum UserPromptCapsuleParser {
                 let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !trimmed.isEmpty, !trimmed.hasPrefix("/") else { continue }
                 let capsule = classifyChip(trimmed)
-                guard !capsule.kind.isSlashStyle else { continue }
+                guard capsule.kind != .slashCommand, capsule.kind != .skill else { continue }
                 let matchTarget = trimmed.hasPrefix("@") ? trimmed : "@\(capsule.label)"
                 let key = matchTarget.lowercased()
                 if seenTargetLower.insert(key).inserted {
@@ -1047,6 +1103,53 @@ public enum UserPromptCapsuleParser {
             i += 1
         }
         return i
+    }
+
+    /// The `/commands` at the start of a draft.
+    public static func leadingSlashCommandRanges(_ draft: String) -> [Range<String.Index>] {
+        var ranges: [Range<String.Index>] = []
+        var scan = skipBlanks(draft, from: draft.startIndex)
+        while scan < draft.endIndex, draft[scan] == "/" {
+            let end = draft[scan...].firstIndex(where: \.isWhitespace) ?? draft.endIndex
+            guard isValidSlashCommandToken(String(draft[scan..<end])) else { break }
+            ranges.append(scan..<end)
+            let next = skipBlanks(draft, from: end)
+            guard next > end else { break }
+            scan = next
+        }
+        return ranges
+    }
+
+    /// Everything that is blue while it is typed: the `/commands` at the start, a `/` that stands alone there, and every
+    /// `@name`. The same on both platforms.
+    public static func typedTokenRanges(_ draft: String) -> [Range<String.Index>] {
+        let commands = leadingSlashCommandRanges(draft)
+        let slash = commands.isEmpty && draft.hasPrefix("/")
+            ? [draft.startIndex..<draft.index(after: draft.startIndex)]
+            : []
+        return commands + slash + typedMentionRanges(draft)
+    }
+
+    private static func typedMentionRanges(_ draft: String) -> [Range<String.Index>] {
+        var ranges: [Range<String.Index>] = []
+        var start = draft.firstIndex(of: "@")
+        while let at = start {
+            var end = draft.index(after: at)
+            if at == draft.startIndex || draft[draft.index(before: at)].isWhitespace {
+                end = draft[end...].firstIndex { !isTypedMentionChar($0) } ?? draft.endIndex
+                ranges.append(at..<end)
+            }
+            start = draft[end...].firstIndex(of: "@")
+        }
+        return ranges
+    }
+
+    private static func isTypedMentionChar(_ c: Character) -> Bool {
+        isAsciiWordChar(c) || "./:-".contains(c)
+    }
+
+    private static func skipBlanks(_ text: String, from start: String.Index) -> String.Index {
+        text[start...].firstIndex { $0 != " " && $0 != "\t" } ?? text.endIndex
     }
 
     private static func isValidSlashCommandToken(_ token: String) -> Bool {
