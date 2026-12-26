@@ -124,7 +124,7 @@ internal fun ChosenModelCard(
             horizontalArrangement = Arrangement.spacedBy(spacing.s12),
         ) {
             ModelTexts(model, isChosen = true, modifier = Modifier.weight(1f))
-            PocketIonDoneCheckMorph(completed = true, size = style.iconSizes.composer, tint = style.colors.inkReading)
+            PocketIonDoneCheckMorph(completed = true, size = style.iconSizes.mark, tint = style.colors.inkReading)
         }
         if (model.supportsEffortAdjustment) {
             PocketIonSegmentedControl(
