@@ -601,12 +601,13 @@ public struct RemoteFolderPickerSheetView: View {
                     )
                 )
             } else {
-                loadFailure = DiffLoadFailure.from(error, unsupportedMessage: "")
+                loadFailure = DiffLoadFailure.from(error, unsupportedMessage: "", channel: store.activeHost.channel)
             }
         }
     }
 
     private func readFolderAgain() {
+        store.askAgainNow(instanceId: targetHostId)
         Task { await loadDirectory(path: currentPath.isEmpty ? "/" : currentPath) }
     }
 
