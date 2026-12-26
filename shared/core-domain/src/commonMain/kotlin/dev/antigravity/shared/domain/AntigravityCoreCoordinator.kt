@@ -96,6 +96,7 @@ import dev.antigravity.shared.model.AppUpdateCheckResult
 import dev.antigravity.shared.model.AppUpdateStatus
 import dev.antigravity.shared.model.PocketIonAppMetadata
 import dev.antigravity.shared.model.SemanticVersionComparator
+import dev.antigravity.shared.model.shownTitle
 import dev.antigravity.shared.protocol.AppReleaseUpdateChecker
 import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
 import dev.antigravity.shared.protocol.HostCapabilityProfile
@@ -263,6 +264,10 @@ public class AntigravityCoreCoordinator(
     public val currentActionFeedback: StateFlow<ActionFeedback?> = _currentActionFeedback.asStateFlow()
     private var currentActionFeedbackHandler: (() -> Unit)? = null
     private var actionFeedbackDismissJob: Job? = null
+    @kotlin.concurrent.Volatile
+    private var pulledReconnect: Deferred<Boolean>? = null
+    private var automationsAfterReconnect: Job? = null
+    private var conversationAfterReconnect: Job? = null
     private var isActionFeedbackHeld: Boolean = false
     private val pendingActionFeedbackJobs = mutableMapOf<String, Job>()
     internal var actionFeedbackPendingDelayMs: Long = ActionFeedback.PENDING_SPINNER_DELAY_MS
@@ -3030,7 +3035,7 @@ public class AntigravityCoreCoordinator(
                     conversationSyncStore.upsertSummary(
                         existing.copy(
                             status = CortexStepStatus.ERROR,
-                            statusSubtitle = "Send failed · Tap to retry",
+                            statusSubtitle = failedSendSubtitle(failed.errorMessage),
                             updatedAtEpochMs = maxOf(existing.updatedAtEpochMs, failed.failedAtEpochMs),
                         )
                     )
@@ -3692,20 +3697,86 @@ public class AntigravityCoreCoordinator(
         return draft
     }
 
+    /**
+     * The page [cascadeId] stands for as long as nothing was sent from it: the draft (blank), or a new conversation that
+     * only this phone knows.
+     */
+    public fun openUnsentConversation(cascadeId: String = chatStore.state.value.activeCascadeId): PendingDraftConversation? {
+        if (cascadeId.isBlank()) return chatStore.state.value.pendingDraftConversation
+        if (!isUnsentLocalNewConversation(cascadeId)) return null
+        val sync = conversationSyncStore.state.value
+        val summary = sync.summaries.firstOrNull { it.cascadeId == cascadeId } ?: return null
+        val project = (workspaceStore.state.value.projects + sync.projects).firstOrNull { it.id == summary.projectSlug }
+        return PendingDraftConversation(
+            projectId = summary.projectSlug,
+            projectName = project?.name ?: AntigravityCloudDetector.stripProjectScopePrefix(summary.projectSlug),
+            workspaceUri = summary.workspaceUri,
+            isCloud = isSummaryCloudRuntime(cascadeId, summary),
+            cloudProjectId = summary.cloudProjectId,
+            originInstanceUuid = summary.originInstanceUuid,
+            originHostName = summary.originHostName,
+            localProjectId = summary.localProjectId,
+            title = summary.title,
+        )
+    }
+
+    /** The draft keeps where it goes for itself, a new conversation in the row it already has. */
+    private fun retargetOpenPage(target: PendingDraftConversation) {
+        val cascadeId = chatStore.state.value.activeCascadeId
+        if (cascadeId.isBlank()) {
+            chatStore.updatePendingDraftConversation { target }
+            return
+        }
+        val summary = conversationSyncStore.state.value.summaries.firstOrNull { it.cascadeId == cascadeId } ?: return
+        val isSameProject = summary.projectSlug == target.projectId && summary.isCloud == target.isCloud
+        knownCloudCascadeIds.update { if (target.isCloud) it + cascadeId else it - cascadeId }
+        if (!target.isCloud) conversationSyncStore.forgetCloudId(cascadeId)
+        conversationSyncStore.upsertSummary(
+            summary.copy(
+                projectSlug = target.projectId,
+                workspaceUri = target.workspaceUri,
+                branchName = if (isSameProject) summary.branchName else checkedOutBranch(target),
+                isCloud = target.isCloud,
+                cloudProjectId = target.cloudProjectId,
+                localProjectId = target.localProjectId,
+                originInstanceUuid = target.originInstanceUuid,
+                originHostName = target.originHostName,
+            ),
+        )
+    }
+
+    private fun checkedOutBranch(target: PendingDraftConversation): String {
+        if (target.workspaceUri.isBlank()) return ""
+        val cached = if (target.isCloud) {
+            null
+        } else {
+            workspaceStore.cachedRepoBranches(target.workspaceUri, target.originInstanceUuid)?.currentBranchName
+        }
+        val project = (workspaceStore.state.value.projects + conversationSyncStore.state.value.projects)
+            .firstOrNull { it.id == target.projectId }
+        return (cached?.ifBlank { null } ?: project?.activeBranch).orEmpty().trim()
+    }
+
     public fun updatePendingDraftProject(projectSlug: String) {
-        val current = chatStore.state.value.pendingDraftConversation ?: return
+        val open = openUnsentConversation() ?: return
+        // What ran in the cloud has no computer to stay on.
+        val current = if (open.isCloud) {
+            open.copy(originInstanceUuid = activeLocalOriginInstanceUuid(), originHostName = connectionStore.state.value.activeHost?.hostname)
+        } else {
+            open
+        }
         val trimmed = projectSlug.trim()
         if (trimmed.isEmpty() || AntigravityCloudDetector.isNoProjectSlug(trimmed)) {
-            chatStore.updatePendingDraftConversation { prev ->
-                prev.copy(
+            retargetOpenPage(
+                current.copy(
                     projectId = AntigravityCloudDetector.NO_PROJECT_DISPLAY_NAME,
                     projectName = AntigravityCloudDetector.NO_PROJECT_DISPLAY_NAME,
                     workspaceUri = "",
                     isCloud = false,
                     cloudProjectId = null,
                     localProjectId = null,
-                )
-            }
+                ),
+            )
             return
         }
         val isCloudSlug = trimmed.lowercase().startsWith("cloud:")
@@ -3715,10 +3786,10 @@ public class AntigravityCoreCoordinator(
             originInstanceUuid = current.originInstanceUuid,
             originHostName = current.originHostName,
         )
-        chatStore.updatePendingDraftConversation { prev ->
+        retargetOpenPage(
             if (match != null && !match.isNoProject) {
                 val isCloudProj = match.runtime == ProjectRuntimeTarget.CLOUD
-                prev.copy(
+                (if (isCloudProj) open else current).copy(
                     projectId = match.id,
                     projectName = match.name,
                     workspaceUri = match.workspaceUri,
@@ -3727,7 +3798,7 @@ public class AntigravityCoreCoordinator(
                     localProjectId = if (isCloudProj) null else match.localProjectId,
                 )
             } else {
-                prev.copy(
+                current.copy(
                     projectId = trimmed,
                     projectName = trimmed,
                     workspaceUri = "",
@@ -3735,16 +3806,16 @@ public class AntigravityCoreCoordinator(
                     cloudProjectId = null,
                     localProjectId = null,
                 )
-            }
-        }
+            },
+        )
     }
 
     /**
-     * Switches the target device on an unsent pending draft synchronously (zero network calls)
-     * and resets the draft's selected project to `No Project` if it does not belong to the new host.
+     * Switches the target device of the page nobody has written in yet synchronously (zero network calls)
+     * and resets its selected project to `No Project` if it does not belong to the new host.
      */
     public fun updatePendingDraftHost(instanceId: String, hostname: String) {
-        val current = chatStore.state.value.pendingDraftConversation ?: return
+        val current = openUnsentConversation() ?: return
         val trimmedId = instanceId.trim()
         val trimmedName = hostname.trim().ifEmpty { current.originHostName ?: "Desktop" }
         val localHosts = pairedLocalHosts()
@@ -3761,18 +3832,41 @@ public class AntigravityCoreCoordinator(
             existingProject.runtime != ProjectRuntimeTarget.CLOUD &&
             (localHosts.size <= 1 || projectMatchesHostScope(existingProject, newHostScope))
 
-        chatStore.updatePendingDraftConversation { prev ->
-            prev.copy(
+        retargetOpenPage(
+            current.copy(
                 originInstanceUuid = trimmedId.takeIf { it.isNotEmpty() },
                 originHostName = trimmedName,
                 isCloud = false,
-                projectId = if (keepExistingProject) prev.projectId else AntigravityCloudDetector.NO_PROJECT_DISPLAY_NAME,
-                projectName = if (keepExistingProject) prev.projectName else AntigravityCloudDetector.NO_PROJECT_DISPLAY_NAME,
-                workspaceUri = if (keepExistingProject) prev.workspaceUri else "",
+                projectId = if (keepExistingProject) current.projectId else AntigravityCloudDetector.NO_PROJECT_DISPLAY_NAME,
+                projectName = if (keepExistingProject) current.projectName else AntigravityCloudDetector.NO_PROJECT_DISPLAY_NAME,
+                workspaceUri = if (keepExistingProject) current.workspaceUri else "",
                 cloudProjectId = null,
-                localProjectId = if (keepExistingProject) prev.localProjectId else null,
-            )
+                localProjectId = if (keepExistingProject) current.localProjectId else null,
+            ),
+        )
+    }
+
+    /**
+     * Retry on a page that wasn't sent yet. Over the relay its list says it fastest; without one, or without an answer, the
+     * connection is tried. The page goes on saying what is wrong, so a failure only has to be written down.
+     */
+    @Throws(Throwable::class)
+    public suspend fun lookForUnsentPageComputer() {
+        val conn = connectionStore.state.value
+        if (conn.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY && conn.isDeviceNetworkReachable) {
+            val listed = recordingFailure { refreshAvailableRelayHosts(verifyEndToEnd = false) }
+            if (listed != null) return
         }
+        recordingFailure { reconnectNow() }
+    }
+
+    private suspend fun <T> recordingFailure(look: suspend () -> T): T? = try {
+        look()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        connectionStore.recordDiagnosticEvent("unsent-page-retry-failed", e.message ?: "unknown")
+        null
     }
 
     public fun discardPendingDraftConversation() {
@@ -3842,9 +3936,10 @@ public class AntigravityCoreCoordinator(
         val pastedTexts = attachments.mapNotNull { it.decodedPastedText() }
         val assembledPrompt = LongText.assemblePrompt(typedText = combinedText, pastedTexts = pastedTexts)
         val messageBody = when {
-            assembledPrompt.hasPastedTexts -> assembledPrompt.fullPromptText
+            // The pasted texts travel as attachments, and the send puts them in front of the words.
+            assembledPrompt.hasPastedTexts -> assembledPrompt.typedText
             combinedText.isNotEmpty() -> combinedText
-            else -> attachmentsOnlyPrompt(attachments)
+            else -> filesOnlyPrompt(attachments)
         }
         val isDefaultGuided = trimmed == draft.defaultGuidedPrompt
         val effectiveTitle = if (trimmed.isNotEmpty() && !isDefaultGuided && draft.title == "New Automation") {
@@ -4369,7 +4464,8 @@ public class AntigravityCoreCoordinator(
         if (isVerificationMode) return@withContext true
         val conn = connectionStore.state.value
         if (!conn.hasPairedBackend) return@withContext false
-        if (!conn.isDeviceNetworkReachable) return@withContext false
+        // Who taps Retry may know better than what the system said last.
+        if (!userInitiated && !conn.isDeviceNetworkReachable) return@withContext false
         if (!userInitiated &&
             conn.requiresCloudSignIn &&
             (conn.activeHost == null || conn.activeHost.channel == RemoteConnectionChannel.CLOUD_RELAY)
@@ -4512,6 +4608,175 @@ public class AntigravityCoreCoordinator(
         connectionStore.state.value.isConnected
     }
 
+    /**
+     * The pull on Home and in the sidebar. Returns when the list is new, when it failed (a toast says so), or at once
+     * while the computer is offline: the ring goes back, and the phone goes on looking for the computer.
+     * Swift twin: `refreshFromHomePull`, `refreshFromDrawerPull`.
+     */
+    @Throws(CancellationException::class)
+    public suspend fun refreshFromPull(list: PulledList) {
+        val scopeAtStart = connectionStore.state.value.selectedHostScope
+        val isOnline = when (list) {
+            PulledList.HOME -> true
+            PulledList.SIDEBAR -> connectionStore.state.value.let { it.isConnected || it.isCloudOnline }
+        }
+        if (!isOnline || isShownOffline(scopeAtStart)) {
+            reconnectInBackground()
+            return
+        }
+        val isNew = try {
+            if (list == PulledList.HOME) refreshAvailableRelayHosts(verifyEndToEnd = true)
+            refreshWorkspacesAndSummaries(skipRelayListRefresh = list == PulledList.HOME, userInitiated = true)
+                .hasReached(scopeAtStart, connectionStore.state.value.activeHost)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            false
+        }
+        // An offline computer says so in its own capsule.
+        if (isNew || connectionStore.state.value.selectedHostScope != scopeAtStart || isShownOffline(scopeAtStart)) return
+        postFailedRefresh { refreshFromPull(list) }
+    }
+
+    /**
+     * Pulling Automations. A list on the page stays, and a toast says that it isn't new. An empty page, or one that needs a
+     * new sign-in, says itself what is wrong. Swift twin: `refreshAutomationsFromPull`.
+     */
+    @Throws(Throwable::class)
+    public suspend fun refreshAutomationsFromPull() {
+        val connection = connectionStore.state.value
+        if (!connection.hasPairedBackend && !connection.isConnected) return
+        val scopeAtStart = connection.selectedHostScope
+        if (isShownOffline(scopeAtStart)) {
+            val reconnect = reconnectInBackground()
+            if (automationsAfterReconnect?.isActive != true) {
+                automationsAfterReconnect = launchAfterPull { if (reconnect.await()) refreshAutomations(silent = true) }
+            }
+            return
+        }
+        var isToldByToast = false
+        readAutomations(silent = false, onFailureBesideList = { isToldByToast = true })
+        val isAboutThisList = connectionStore.state.value.selectedHostScope == scopeAtStart && !isShownOffline(scopeAtStart)
+        if (isToldByToast && isAboutThisList) postFailedRefresh { refreshAutomationsFromPull() }
+    }
+
+    /** Pulling Artifacts. The sheet says itself, in its last row, that it failed. Swift twin: `refreshArtifactsFromPull`. */
+    @Throws(Throwable::class)
+    public suspend fun refreshArtifactsFromPull(cascadeId: String) {
+        val connection = connectionStore.state.value
+        val state = conversationSyncStore.state.value.summaries.firstOrNull { it.cascadeId == cascadeId }
+            ?.let { connection.displaySyncState(it, hostSyncHealthFlow.value, isVerificationMode) }
+            ?: connection.displaySyncState(connection.selectedHostScope, hostSyncHealthFlow.value, isVerificationMode)
+        if (state == HostBusinessSyncState.UNAVAILABLE) {
+            reconnectInBackground()
+            return
+        }
+        refreshConversationOverview(cascadeId)
+    }
+
+    /**
+     * Pulling the computers in Settings. Their list comes from the relay, also while a computer is offline. A toast says that
+     * it didn't come. Without a network, or when a new sign-in is needed, the page says so already.
+     */
+    @Throws(CancellationException::class)
+    public suspend fun refreshHostsFromPull() {
+        val connection = connectionStore.state.value
+        if (isVerificationMode || !connection.hasPairedBackend || !connection.isDeviceNetworkReachable) return
+        // The list is on its way already.
+        if (connection.isRefreshingRelayHosts) return
+        if (refreshAvailableRelayHosts(verifyEndToEnd = true) == null) {
+            val isSaidOnPage = connectionStore.state.value.let { !it.isDeviceNetworkReachable || it.requiresCloudSignIn }
+            if (!isSaidOnPage) postFailedRefresh { refreshHostsFromPull() }
+            return
+        }
+        try {
+            refreshWorkspacesAndSummaries(skipRelayListRefresh = true, userInitiated = true)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            // The computers are new. Home and the sidebar say it themselves when their own lists aren't.
+        }
+    }
+
+    /**
+     * Pulling the open conversation. While its computer is offline the header says so: the ring goes back at once, and the new
+     * messages come when the computer is back. Swift twin: `performPullToRefresh`.
+     */
+    @Throws(Throwable::class)
+    public suspend fun refreshConversationFromPull(cascadeId: String) {
+        if (chatStore.state.value.lastFailedSendByCascadeId[cascadeId] == null) chatStore.clearStepLoadError()
+        if (isPulledConversationOnline(cascadeId)) {
+            readPulledConversation(cascadeId)
+            return
+        }
+        if (conversationAfterReconnect?.isActive == true) return
+        conversationAfterReconnect = launchAfterPull {
+            val isOverRelay = connectionStore.state.value.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY
+            // The relay's list is quick and enough when the computer has just come back.
+            if (isOverRelay) refreshAvailableRelayHosts(verifyEndToEnd = false)
+            if (!isPulledConversationOnline(cascadeId)) reconnectInBackground().await()
+            // Another conversation can be open by now, and its pull has joined this one.
+            val open = chatStore.state.value.activeCascadeId
+            if (isPulledConversationOnline(open)) readPulledConversation(open)
+        }
+    }
+
+    private fun isPulledConversationOnline(cascadeId: String): Boolean {
+        val connection = connectionStore.state.value
+        if (!connection.hasPairedBackend) return true
+        val summary = routingSummary(cascadeId)
+        return if (isSummaryCloudRuntime(cascadeId, summary)) {
+            connection.isHostScopeOnline(AgentsHostFilterScope.AntigravityCloud)
+        } else {
+            isHostOnlineForSummary(summary)
+        }
+    }
+
+    private suspend fun readPulledConversation(cascadeId: String) {
+        val summary = routingSummary(cascadeId)
+        refreshLatestSteps(
+            cascadeId = cascadeId,
+            knownStepCount = summary?.stepCount ?: 0,
+            isCloud = isSummaryCloudRuntime(cascadeId, summary),
+            instanceUuidOverride = summary?.originInstanceUuid,
+        )
+    }
+
+    private fun isShownOffline(hostScope: AgentsHostFilterScope): Boolean = connectionStore.state.value
+        .displaySyncState(hostScope, hostSyncHealthFlow.value, isVerificationMode) == HostBusinessSyncState.UNAVAILABLE
+
+    private fun postFailedRefresh(again: suspend () -> Unit) {
+        postActionFeedback(ActionFeedback.failedRefresh(id = nextActionFeedbackId("refresh"))) {
+            scope.launch { again() }
+        }
+    }
+
+    private fun launchAfterPull(block: suspend () -> Unit): Job = scope.launch {
+        try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            // The page says it: `stepLoadErrorText`, `automationsLoadError`.
+        }
+    }
+
+    /**
+     * The ring is gone at once, so the next pull can come at once: it joins the reconnect that is still running.
+     * Without a network a pull asks nobody. Only who taps Retry may know better than the system ([reconnectNow]).
+     */
+    private fun reconnectInBackground(): Deferred<Boolean> =
+        pulledReconnect?.takeIf { it.isActive } ?: scope.async {
+            try {
+                connectionStore.state.value.isDeviceNetworkReachable && reconnectNow()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // The computer's capsule says what is wrong.
+                false
+            }
+        }.also { pulledReconnect = it }
+
     @Throws(Throwable::class)
     public suspend fun refreshWorkspacesAndSummaries(
         hostScope: AgentsHostFilterScope? = null,
@@ -4531,6 +4796,7 @@ public class AntigravityCoreCoordinator(
             awaitLocalProjectIndex = awaitLocalProjectIndex,
             includeJetboxSnapshot = includeJetboxSnapshot,
             persistShardsAsync = persistShardsAsync,
+            userInitiated = userInitiated,
         )
     }
 
@@ -4551,7 +4817,11 @@ public class AntigravityCoreCoordinator(
         onStage: (String) -> Unit,
     ): FederatedWorkspaceSyncResult = withContext(workDispatcher + ScopedRefreshTrace(onStage)) {
         if (userInitiated) resumePausedHosts(hostScope)
-        refreshWorkspacesAndSummariesInternal(hostScope, skipRelayListRefresh = skipRelayListRefresh)
+        refreshWorkspacesAndSummariesInternal(
+            hostScope = hostScope,
+            skipRelayListRefresh = skipRelayListRefresh,
+            userInitiated = userInitiated,
+        )
     }
 
     private suspend fun refreshWorkspacesAndSummariesInternal(
@@ -4563,6 +4833,7 @@ public class AntigravityCoreCoordinator(
         persistShardsAsync: Boolean = false,
         activeSwitchId: String? = null,
         expectedSwitchGeneration: Long? = null,
+        userInitiated: Boolean = false,
     ): FederatedWorkspaceSyncResult {
         val client = connectionStore.activeClient()
             ?: throw AntigravityRpcError.HttpError(503, "No active backend connection")
@@ -4600,6 +4871,7 @@ public class AntigravityCoreCoordinator(
             ?: !(effectiveHost.channel == RemoteConnectionChannel.CLOUD_RELAY &&
                 effectiveTargetUuid != null &&
                 conversationSyncStore.hasHealthySummaryStreamForTarget(effectiveTargetUuid))
+        val forceProjectIndexRefresh = userInitiated || forceInvalidateTargetCache
         val fetchStartMono = deviceSwitchTelemetry.nowMs()
         val result = try {
             if (effectiveHost.channel == RemoteConnectionChannel.CLOUD_RELAY &&
@@ -4612,6 +4884,7 @@ public class AntigravityCoreCoordinator(
                     effectiveScope = effectiveScope,
                     skipRelayListRefresh = skipRelayListRefresh,
                     includeJetboxSnapshot = includeJetboxSnapshot,
+                    forceLocalProjectIndexRefresh = forceProjectIndexRefresh,
                 )
             } else {
                 conversationSyncStore.refreshWorkspacesAndSummaries(
@@ -4622,6 +4895,7 @@ public class AntigravityCoreCoordinator(
                     includeJetboxSnapshot = resolvedIncludeJetbox,
                     awaitLocalProjectIndex = awaitLocalProjectIndex,
                     persistShardsAsync = persistShardsAsync,
+                    forceLocalProjectIndexRefresh = forceProjectIndexRefresh,
                 )
             }
         } catch (e: CancellationException) {
@@ -4846,6 +5120,7 @@ public class AntigravityCoreCoordinator(
                     targetInstanceUuids = targetLocalUuids,
                     expectedSwitchGeneration = capturedSwitchGen,
                     switchId = activeSwitchId,
+                    forceRefresh = forceProjectIndexRefresh,
                 )
             }
         }
@@ -4887,12 +5162,16 @@ public class AntigravityCoreCoordinator(
         targetInstanceUuids: List<String?>,
         expectedSwitchGeneration: Long,
         switchId: String?,
+        forceRefresh: Boolean = false,
     ) {
         val accountKey = connectionStore.state.value.activeAuthUser.ifBlank { "default" }
         for (targetUuid in targetInstanceUuids) {
             val hostKey = if (targetUuid.isNullOrBlank()) "host:${host.instanceId}" else "host:$targetUuid"
             val existingJob = backgroundProjectIndexJobsByHostKey.value[hostKey]
-            if (existingJob?.isActive == true) continue
+            if (existingJob?.isActive == true) {
+                if (!forceRefresh) continue
+                existingJob.cancel()
+            }
             val job = scope.launch {
                 val spanStart = deviceSwitchTelemetry.nowMs()
                 conversationSyncStore.setHydratingMetadataForHost(hostKey, true)
@@ -4908,25 +5187,51 @@ public class AntigravityCoreCoordinator(
                     val refreshed = taskScheduler.execute(descriptor) {
                         client.refreshLocalProjectIndexInBackground(
                             instanceUuidOverride = targetUuid,
-                            forceRefresh = false,
+                            forceRefresh = forceRefresh,
                         )
                     }
-                    if (refreshed) {
-                        val currentWorkspaces = conversationSyncStore.state.value.workspaces.filter { ws ->
+                    if (refreshed && hostSwitchGeneration == expectedSwitchGeneration) {
+                        val effectiveUuid = targetUuid ?: host.instanceId
+                        val currentState = conversationSyncStore.state.value
+                        val currentWorkspaces = currentState.workspaces.filter { ws ->
                             !ws.isCloud && (targetUuid == null || ws.originInstanceUuid == targetUuid || ws.originInstanceUuid == null)
                         }
-                        if (currentWorkspaces.isNotEmpty()) {
-                            val hostNames = connectionStore.state.value.knownHosts.associate { it.instanceId to it.hostname }
-                            val enriched = client.enrichWorkspacesFromCachedLocalProjects(
-                                workspaces = currentWorkspaces,
-                                defaultInstanceUuid = targetUuid ?: host.instanceId,
-                                hostNamesByInstanceUuid = hostNames,
+                        val currentSummaries = currentState.summaries.filter { s ->
+                            !s.isCloud && (targetUuid == null || s.originInstanceUuid == targetUuid || s.originInstanceUuid == null)
+                        }
+                        val knownHostName = connectionStore.state.value.knownHosts
+                            .firstOrNull { it.instanceId == effectiveUuid }
+                            ?.hostname
+                            ?.takeIf { it.isNotBlank() }
+                            ?: host.hostname
+                        val scopedHostNames = if (effectiveUuid.isNotBlank()) {
+                            mapOf(effectiveUuid to knownHostName)
+                        } else {
+                            emptyMap()
+                        }
+                        val enrichedWorkspaces = client.enrichWorkspacesFromCachedLocalProjects(
+                            workspaces = currentWorkspaces,
+                            defaultInstanceUuid = effectiveUuid,
+                            hostNamesByInstanceUuid = scopedHostNames,
+                        )
+                        val enrichedSummaries = if (currentSummaries.isNotEmpty()) {
+                            client.enrichLocalSummariesFromCache(
+                                summaries = currentSummaries,
+                                defaultInstanceUuid = effectiveUuid,
                             )
+                        } else {
+                            emptyList()
+                        }
+                        if (hostSwitchGeneration == expectedSwitchGeneration &&
+                            (enrichedWorkspaces.isNotEmpty() || enrichedSummaries.isNotEmpty())
+                        ) {
                             conversationSyncStore.applyBackgroundEnrichedWorkspaces(
                                 hostKey = hostKey,
                                 host = host,
-                                enrichedWorkspaces = enriched,
+                                enrichedWorkspaces = enrichedWorkspaces,
+                                enrichedSummaries = enrichedSummaries,
                             )
+                            reconcileSelectedProjectForScope(connectionStore.state.value.selectedHostScope)
                         }
                     }
                     if (switchId != null && hostSwitchGeneration == expectedSwitchGeneration) {
@@ -5658,6 +5963,7 @@ public class AntigravityCoreCoordinator(
         effectiveScope: AgentsHostFilterScope,
         skipRelayListRefresh: Boolean,
         includeJetboxSnapshot: Boolean?,
+        forceLocalProjectIndexRefresh: Boolean = false,
     ): FederatedWorkspaceSyncResult {
         // A healthy push stream already carries the snapshot; asking again only repeats the download.
         fun needsSnapshot(uuid: String): Boolean =
@@ -5671,6 +5977,7 @@ public class AntigravityCoreCoordinator(
                 host = activeHost,
                 hostScope = effectiveScope,
                 skipRelayListRefresh = skipRelayListRefresh,
+                forceLocalProjectIndexRefresh = forceLocalProjectIndexRefresh,
             )
         }
         val activeTarget = knownReachable.firstOrNull { it.uuid == activeHost.instanceId }
@@ -5683,6 +5990,7 @@ public class AntigravityCoreCoordinator(
             hostScope = AgentsHostFilterScope.LocalHost(id = activeTarget.uuid, name = activeTarget.name),
             skipRelayListRefresh = skipRelayListRefresh,
             includeJetboxSnapshot = needsSnapshot(activeTarget.uuid),
+            forceLocalProjectIndexRefresh = forceLocalProjectIndexRefresh,
         )
         val latestInstances = activeLocalResult.availableRelayInstances.ifEmpty { knownReachable }
         val liveReachable = latestInstances.filter { it.status.isReachable }
@@ -5701,6 +6009,7 @@ public class AntigravityCoreCoordinator(
                 hostScope = AgentsHostFilterScope.LocalHost(id = promoted.uuid, name = promoted.name),
                 skipRelayListRefresh = true,
                 includeJetboxSnapshot = needsSnapshot(promoted.uuid),
+                forceLocalProjectIndexRefresh = forceLocalProjectIndexRefresh,
             )
             primaryResult = promotedRes.copy(availableRelayInstances = latestInstances)
             primaryUuid = promoted.uuid
@@ -7595,16 +7904,17 @@ public class AntigravityCoreCoordinator(
     /**
      * Returns the user-facing display title for [summary], replacing placeholder `"New Conversation"`
      * on unloaded server conversations immediately with `"Untitled conversation"` (matching
-     * Antigravity Web) while preserving `"New Conversation"` for unsent local drafts.
+     * Antigravity Web), and naming what this phone created in the language of the app.
      */
     public fun displayTitleForSummary(summary: CascadeSummary): String {
+        val language = settingsStore.state.value.appearance.language
         if (summary.cascadeId.startsWith("cascade-new-")) {
-            return summary.title.ifBlank { CascadeSummaryTitleResolver.PLACEHOLDER_TITLE }
+            return shownTitle(summary.title.ifBlank { CascadeSummaryTitleResolver.PLACEHOLDER_TITLE }, language)
         }
         if (summary.needsTitleHydration) {
             return CascadeSummaryTitleResolver.UNTITLED_FALLBACK
         }
-        return summary.title
+        return shownTitle(summary.title, language)
     }
 
     /**
@@ -8742,6 +9052,18 @@ public class AntigravityCoreCoordinator(
         )
         if (enqueued != null) {
             notifyUserTaskDispatched()
+            // Queued from the composer as it came back, the refused message is in the queue and no longer failed.
+            if (refusedInComposer.matching(effectiveCid, text, attachments) != null) {
+                scope.launch {
+                    try {
+                        dismissFailedSendInternal(effectiveCid)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        connectionStore.recordDiagnosticEvent("dismiss-queued-failed-send", e.message ?: "unknown")
+                    }
+                }
+            }
         }
         return enqueued
     }
@@ -8900,6 +9222,10 @@ public class AntigravityCoreCoordinator(
     public fun isEditingQueuedMessage(cascadeId: String = chatStore.state.value.activeCascadeId): Boolean =
         orchestrationStore.isEditingQueuedMessage(cascadeId = cascadeId)
 
+    private val refusedInComposer by lazy {
+        RefusedMessageInComposer(chatStore, workspaceStore, ::knownCommands, orchestrationStore::isEditingQueuedMessage)
+    }
+
     private fun optimisticSendWindowMs(isCloud: Boolean): Long =
         if (isCloud) 150_000L else 90_000L
 
@@ -8926,6 +9252,8 @@ public class AntigravityCoreCoordinator(
         createNewWorktree: Boolean = false,
     ): SendMessageOutcome {
         val streamEpochAtSend = liveChatStreamEpoch.value
+        // Sent from the composer as it came back, it is the refused message again and not a second one.
+        val refusedMessage = if (preserveDraftInput) null else refusedInComposer.matching(cascadeId, message, attachments)
         if (cascadeId.isNotBlank()) {
             clearNotificationStateForCascade(cascadeId)
         }
@@ -9136,7 +9464,7 @@ public class AntigravityCoreCoordinator(
                     )
                 }
             },
-            clientMessageId = clientMessageId,
+            clientMessageId = clientMessageId ?: refusedMessage?.clientMessageId,
             createWorktreeBaseBranch = if (!isVerificationMode && immediateClient != null) resolvedWorktreeBaseBranch else null,
             onWorktreeCreated = { createdWorktree ->
                 allocatedWorktreeDirUri = createdWorktree.worktreeDirUri
@@ -9196,6 +9524,7 @@ public class AntigravityCoreCoordinator(
                 draftPermissionOverrideToSync = pendingDraftPermissionOverride,
             )
         }
+        if (!preserveDraftInput && outcome.wasRefused) refusedInComposer.putBack(outcome.resolvedCascadeId)
         return outcome
     }
 
@@ -9443,6 +9772,8 @@ public class AntigravityCoreCoordinator(
             optimisticSendActiveUntilMsByCascadeId.update { it + (effectiveCid to (currentTimeMillis() + retryWindowMs)) }
             conversationSyncStore.protectSummaryTemporarily(effectiveCid, ttlMs = retryWindowMs)
         }
+        val isInComposer = refusedInComposer.isUnchanged(effectiveCid)
+        if (isInComposer) refusedInComposer.take(effectiveCid)
         val client = awaitActiveClientIfConnecting()
         val isReachable = connectionStore.state.value.isDeviceNetworkReachable
         val outcome = chatStore.retryLastFailedSend(
@@ -9481,6 +9812,7 @@ public class AntigravityCoreCoordinator(
             isCloud = failed.isCloud,
             instanceUuidOverride = failed.instanceUuidOverride,
         )
+        if (isInComposer && outcome.wasRefused) refusedInComposer.putBack(outcome.resolvedCascadeId)
         return outcome
     }
 
@@ -9511,7 +9843,7 @@ public class AntigravityCoreCoordinator(
             return now.restoring(message, known, hasCommand).also { chatStore.setPickedCommands(box, it.picked) }
         }
 
-        val text = restore(failed.typedText, draftOnScreen ?: chat.draftInputText, cascadeId).draft()
+        val text = restore(failed.composerText, draftOnScreen ?: chat.draftInputText, cascadeId).draft()
         chatStore.setDraftInputText(text)
         failed.attachments.forEach(workspaceStore::addComposerChip)
         val isConversationGone = dismissFailedSendInternal(cascadeId)
@@ -9688,7 +10020,7 @@ public class AntigravityCoreCoordinator(
                 )
                 !isVerificationMode && !outcome.errorMessage.isNullOrBlank() -> existingSummary.copy(
                     status = CortexStepStatus.ERROR,
-                    statusSubtitle = "Send failed · Tap to retry",
+                    statusSubtitle = failedSendSubtitle(outcome.errorMessage),
                     updatedAtEpochMs = currentTimeMillis(),
                     isPinned = basePinned,
                     permissionPreset = basePerm,
@@ -11786,7 +12118,7 @@ public class AntigravityCoreCoordinator(
                 if (existing != null) {
                     val failedSummary = existing.copy(
                         status = CortexStepStatus.ERROR,
-                        statusSubtitle = "Send failed · Tap to retry",
+                        statusSubtitle = failedSendSubtitle(failed.errorMessage),
                         updatedAtEpochMs = maxOf(existing.updatedAtEpochMs, failed.failedAtEpochMs),
                     )
                     conversationSyncStore.upsertSummary(failedSummary)
@@ -11944,8 +12276,14 @@ public class AntigravityCoreCoordinator(
     public suspend fun refreshAutomations(
         silent: Boolean = false,
         includeAllOnlineLocalHosts: Boolean? = null,
+    ): List<AutomationItem> = readAutomations(silent, includeAllOnlineLocalHosts)
+
+    private suspend fun readAutomations(
+        silent: Boolean,
+        includeAllOnlineLocalHosts: Boolean? = null,
+        onFailureBesideList: (() -> Unit)? = null,
     ): List<AutomationItem> = withContext(workDispatcher) {
-        val client = awaitActiveClientIfConnecting() ?: return@withContext workspaceStore.state.value.automations
+        val client = awaitActiveClientIfConnecting()
         val scope = connectionStore.state.value.selectedHostScope
         val effectiveAllHosts = includeAllOnlineLocalHosts
             ?: (scope !is AgentsHostFilterScope.LocalHost)
@@ -11954,11 +12292,12 @@ public class AntigravityCoreCoordinator(
         } else {
             null
         }
-        workspaceStore.refreshAutomations(
+        workspaceStore.readAutomations(
             client = client,
             silent = silent,
             includeAllOnlineLocalHosts = effectiveAllHosts,
             targetInstanceUuid = scopedInstanceUuid,
+            onFailureBesideList = onFailureBesideList,
         )
     }
 
@@ -13319,6 +13658,14 @@ public class AntigravityCoreCoordinator(
     /** Optional platform callback invoked to clear delivered alert notifications when a conversation is marked read. */
     public var onMarkReadNotificationClear: ((cascadeId: String) -> Unit)? = null
 
+    /** Optional platform callback: the computer refused to mark a conversation as read, so it is unread again. */
+    public var onMarkReadRefused: ((cascadeId: String) -> Unit)? = null
+
+    private fun revertRefusedMarkRead(cascadeId: String) {
+        conversationSyncStore.revertMarkReadToUnread(cascadeId)
+        runCatching { onMarkReadRefused?.invoke(cascadeId) }
+    }
+
     /**
      * Classifies whether a mark-read write error represents an explicit host refusal
      * (permission, capability unsupported, or non-transient 4xx rejection) rather than
@@ -13392,7 +13739,7 @@ public class AntigravityCoreCoordinator(
             throw e
         } catch (e: Throwable) {
             if (isExplicitHostRefusalForMarkRead(e)) {
-                conversationSyncStore.revertMarkReadToUnread(record.cascadeId)
+                revertRefusedMarkRead(record.cascadeId)
                 if (emitErrors) {
                     reportCapabilityError(e.message ?: "Failed to mark conversation read")
                 }
@@ -13442,7 +13789,7 @@ public class AntigravityCoreCoordinator(
                 throw e
             } catch (e: Throwable) {
                 if (isExplicitHostRefusalForMarkRead(e)) {
-                    conversationSyncStore.revertMarkReadToUnread(record.cascadeId)
+                    revertRefusedMarkRead(record.cascadeId)
                 }
                 // Transient/offline errors leave the record persisted for the next reconnect.
             }

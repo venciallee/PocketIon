@@ -33,8 +33,8 @@ public enum PocketIonComposerLeadingMode: Sendable, Equatable, Hashable {
 
 private extension View {
     /// Something to touch as large as the platform asks for, without a larger frame that would move the row.
-    func composerTouchTarget() -> some View {
-        let more = (PocketIonMetrics.minTouchTargetPt - PocketIonMetrics.Composer.button) / 2
+    func composerTouchTarget(drawn size: CGFloat = PocketIonMetrics.Composer.button) -> some View {
+        let more = (PocketIonMetrics.minTouchTargetPt - size) / 2
         return padding(more).contentShape(Rectangle()).padding(-more)
     }
 }
@@ -90,6 +90,7 @@ public struct PocketIonComposerChromeContainer<Content: View, Leading: View, Mid
                 .padding(.top, isExpanded ? PocketIonMetrics.Composer.topPadding : 0)
                 .padding(.bottom, isExpanded ? PocketIonMetrics.Composer.besideButton : 0)
                 .frame(maxWidth: .infinity, minHeight: PocketIonMetrics.Composer.pillHeight, alignment: .leading)
+                .clipShape(shape)
                 .overlay(alignment: .bottom) { row }
                 .background { emptySpace(in: shape) }
                 .antigravityLiquidGlass(in: shape, isInteractive: false)
@@ -167,7 +168,10 @@ public struct PocketIonComposerPlusButton: View {
 
     public var body: some View {
         Button {
-            AntigravityHaptics.selection()
+            switch mode {
+            case .add: AntigravityHaptics.selection()
+            case .cancelVoice: AntigravityHaptics.lightImpact()
+            }
             action()
         } label: {
             ZStack {
@@ -220,12 +224,7 @@ public struct PocketIonComposerActionButton: View {
     public var body: some View {
         Button {
             guard !isDisabled else { return }
-            switch mode {
-            case .mic, .send, .confirmEdit:
-                AntigravityHaptics.lightImpact()
-            case .stop, .voiceStop:
-                AntigravityHaptics.softImpact()
-            }
+            AntigravityHaptics.lightImpact()
             action()
         } label: {
             ZStack {
@@ -239,7 +238,7 @@ public struct PocketIonComposerActionButton: View {
         }
         .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.90, pressedOpacity: 0.82))
         .disabled(isDisabled)
-        .opacity(isDisabled ? 0.42 : 1.0)
+        .opacity(isDisabled ? PocketIonSpec.Motion.Composer.blocked : 1)
         .animation(AntigravityMotion.composerActionMorph(reduceMotion: reduceMotion), value: mode)
         .accessibilityLabel(resolvedAccessibilityLabel)
         .accessibilityIdentifier(accessibilityIdentifier)
@@ -348,14 +347,14 @@ public struct PocketIonComposerQueuedEditBar: View {
                 Image(systemName: "xmark")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .frame(width: 28, height: 28)
-                    .contentShape(Circle())
+                    .frame(width: PocketIonSpacing.s28, height: PocketIonSpacing.s28)
+                    .composerTouchTarget(drawn: PocketIonSpacing.s28)
             }
             .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.88, pressedOpacity: 0.72))
             .accessibilityLabel(cancelAccessibilityLabel)
             .accessibilityIdentifier(cancelAccessibilityIdentifier)
         }
-        .frame(height: 28)
+        .frame(height: PocketIonSpacing.s28)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(accessibilityIdentifier)
     }

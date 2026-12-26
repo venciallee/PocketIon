@@ -2,6 +2,7 @@ package dev.antigravity.android.ui.chat
 
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -32,9 +33,9 @@ import dev.antigravity.android.core.ui.components.PocketIonComposerActionMode
 import dev.antigravity.android.core.ui.components.PocketIonComposerLeadingButton
 import dev.antigravity.android.core.ui.components.PocketIonComposerLeadingMode
 import dev.antigravity.android.core.ui.components.PocketIonFloatingMenuRow
-import dev.antigravity.android.core.ui.components.isComposerModelOnItsOwnLine
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
+import dev.antigravity.android.core.ui.theme.isAccessibilityTextSize
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.VoiceDictationLanguage
@@ -181,7 +182,7 @@ internal fun ComposerActionSlot(
 private fun composerActionDescription(state: ComposerActionState): String = when (state.mode) {
     PocketIonComposerActionMode.MIC -> tr("Dictate message", "语音输入")
     PocketIonComposerActionMode.SEND -> if (state.queuesOnTap) {
-        tr("Send (queues while the agent runs). Long-press to send now", "发送（代理运行时将排队），长按立即发送")
+        tr("Send (queues while the agent runs). Long-press to send now", "发送（运行中将排队发送，长按立即发送）")
     } else {
         tr("Send message", "发送消息")
     }
@@ -234,7 +235,7 @@ internal fun ComposerLeadingSlot(
     PocketIonComposerLeadingButton(
         mode = if (isVoiceActive) PocketIonComposerLeadingMode.CANCEL_VOICE else PocketIonComposerLeadingMode.ADD,
         contentDescription = if (isVoiceActive) {
-            tr("Cancel voice input", "取消语音输入")
+            tr("Cancel dictation", "取消语音输入")
         } else {
             tr("Add context and permissions", "添加上下文与权限")
         },
@@ -267,13 +268,17 @@ internal fun ComposerRowMiddle(
     AnimatedContent(
         targetState = when {
             voiceController.isVoiceSessionUiActive -> ComposerMiddle.VOICE
-            isExpanded && !isComposerModelOnItsOwnLine() -> ComposerMiddle.MODEL
+            isExpanded && !isAccessibilityTextSize() -> ComposerMiddle.MODEL
             else -> ComposerMiddle.NOTHING
         },
         transitionSpec = {
-            fadeIn(AntigravityMotion.Composer.toolbarFadeSpec(expanding = true, reducedMotion = reducedMotion)) togetherWith
-                fadeOut(AntigravityMotion.Composer.toolbarFadeSpec(expanding = false, reducedMotion = reducedMotion)) using
-                null
+            // The text comes back down to the place of the model, so the model is gone at once.
+            val exit = if (targetState == ComposerMiddle.NOTHING) {
+                ExitTransition.None
+            } else {
+                fadeOut(AntigravityMotion.Composer.toolbarFadeSpec(expanding = false, reducedMotion = reducedMotion))
+            }
+            fadeIn(AntigravityMotion.Composer.toolbarFadeSpec(expanding = true, reducedMotion = reducedMotion)) togetherWith exit using null
         },
         contentAlignment = Alignment.CenterStart,
         label = "composer-row-middle",
@@ -293,7 +298,7 @@ internal fun ComposerRowMiddle(
 /** The model's own line under the text, at the largest text sizes only. */
 @Composable
 internal fun ComposerModelLine(model: ComposerModelPillParts, modelTestTag: String, onOpenModel: () -> Unit) {
-    if (!isComposerModelOnItsOwnLine()) return
+    if (!isAccessibilityTextSize()) return
     val style = LocalPocketIonStyle.current
     ComposerModelAssistChip(
         parts = model,

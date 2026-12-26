@@ -179,7 +179,15 @@ public data class FailedSendRequest(
 
     public val isDeliveryOutcomeUnknown: Boolean
         get() = deliveryState == SendDeliveryState.UNKNOWN_PENDING_RECONCILIATION
+
+    /** What was typed. Nobody typed the sentence that a message made only of files carries. */
+    internal val composerText: String
+        get() = if (message == filesOnlyPrompt(attachments)) "" else message
 }
+
+/** What the agent is told when files are sent without a word. */
+internal fun filesOnlyPrompt(attachments: List<ComposerAttachmentChip>): String =
+    "Inspect attached context: ${attachments.joinToString(", ") { it.label }}"
 
 public data class OutboxRetryStatus(
     public val cascadeId: String,
@@ -456,7 +464,11 @@ public data class SendMessageOutcome(
      * tell ([deliveryOutcomeUnknown]). So there is no new answer to wait for.
      */
     public val endedByDeliveryCheck: Boolean = false,
-)
+) {
+    /** It did not arrive and will not go out by itself. */
+    internal val wasRefused: Boolean
+        get() = errorMessage != null && !dispatchedLive && !queuedInOutbox && !deliveryOutcomeUnknown
+}
 
 public data class OutboxReplayResult(
     public val replayedCount: Int,
@@ -1961,31 +1973,47 @@ public class CascadeChatDomainStore(
         }
     }
 
-    public fun setDraftInputText(text: String) {
+    public fun setDraftInputText(text: String): Unit = writeDraft(cascadeId = null, text = text)
+
+    /** Whether the text field on screen is the one of [cascadeId]. */
+    internal fun isDraftOpen(cascadeId: String): Boolean = openDraftKey(_state.value) == canonicalDraftKey(cascadeId)
+
+    /** What is typed in [cascadeId], also when another conversation is open. */
+    internal fun draftText(cascadeId: String): String {
+        val current = _state.value
+        val key = canonicalDraftKey(cascadeId)
+        return if (openDraftKey(current) == key) current.draftInputText else current.draftsByCascadeId[key].orEmpty()
+    }
+
+    internal fun setDraftText(cascadeId: String, text: String): Unit = writeDraft(cascadeId, text)
+
+    private fun openDraftKey(state: CascadeChatState): String =
+        if (state.pendingDraftConversation == null) canonicalDraftKey(state.activeCascadeId) else ""
+
+    /** Without a [cascadeId] the text belongs to whatever is open. */
+    private fun writeDraft(cascadeId: String?, text: String) {
         var nextHome = ""
         var nextDrafts: Map<String, String> = emptyMap()
         var shouldPersist = false
         var isCleared = false
         _state.update { prev ->
-            val activeKey = if (prev.pendingDraftConversation == null) {
-                canonicalDraftKey(prev.activeCascadeId)
-            } else {
-                ""
-            }
-            val updatedDrafts = if (activeKey.isNotEmpty()) {
-                updateConversationDraftMap(prev.draftsByCascadeId, activeKey, text)
+            val openKey = openDraftKey(prev)
+            val key = cascadeId?.let(::canonicalDraftKey) ?: openKey
+            val updatedDrafts = if (key.isNotEmpty()) {
+                updateConversationDraftMap(prev.draftsByCascadeId, key, text)
             } else {
                 prev.draftsByCascadeId
             }
-            shouldPersist = activeKey.isNotEmpty() && updatedDrafts != prev.draftsByCascadeId
+            val updatedInput = if (key == openKey) text else prev.draftInputText
+            shouldPersist = key.isNotEmpty() && updatedDrafts != prev.draftsByCascadeId
             isCleared = normalizePersistedDraft(text) == null
             nextHome = prev.homeDraftInputText
             nextDrafts = updatedDrafts
-            if (prev.draftInputText == text && updatedDrafts == prev.draftsByCascadeId) {
+            if (prev.draftInputText == updatedInput && updatedDrafts == prev.draftsByCascadeId) {
                 prev
             } else {
                 prev.copy(
-                    draftInputText = text,
+                    draftInputText = updatedInput,
                     draftsByCascadeId = updatedDrafts,
                 )
             }
@@ -4903,7 +4931,7 @@ public class CascadeChatDomainStore(
         val effectiveMessage = when {
             assembledPrompt.hasPastedTexts -> assembledPrompt.fullPromptText
             trimmed.isNotEmpty() -> trimmed
-            else -> attachmentsOnlyPrompt(attachments)
+            else -> filesOnlyPrompt(attachments)
         }
         val wireMessageText = if (assembledPrompt.hasPastedTexts) assembledPrompt.typedText else effectiveMessage
         val optimisticUserInputItems = if (assembledPrompt.hasPastedTexts) assembledPrompt.orderedTextItems else emptyList()
@@ -5899,6 +5927,7 @@ public class CascadeChatDomainStore(
             isModelAlias = failed.isModelAlias,
             knownStepCount = failed.knownStepCount,
             deliveryStrategy = failed.deliveryStrategy,
+            preserveDraftInput = true,
             onInFlightSendReadyForStream = onInFlightSendReadyForStream,
             clientMessageId = failed.clientMessageId,
             findMissingSkill = findMissingSkill?.let { find -> { find(failed) } },

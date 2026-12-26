@@ -19,9 +19,18 @@ extension AntigravitySessionStore {
 
     /// The `commands` at the start of the draft are chips. None when it is typed by hand.
     public func setPickedCommands(_ commands: [String], onHome: Bool) {
+        setPickedCommands(commands, inBox: boxKey(onHome: onHome))
+    }
+
+    /// The same for a conversation that isn't open.
+    internal func setPickedCommands(_ commands: [String], forCascadeId cascadeId: String) {
+        setPickedCommands(commands, inBox: Self.canonicalDraftCascadeKey(cascadeId))
+    }
+
+    private func setPickedCommands(_ commands: [String], inBox key: String) {
         let picked = Set(commands.map { $0.lowercased() })
-        guard picked != pickedCommands(onHome: onHome) else { return }
-        pickedCommandsByDraft[boxKey(onHome: onHome)] = picked.isEmpty ? nil : picked
+        guard picked != pickedCommandsByDraft[key] ?? [] else { return }
+        pickedCommandsByDraft[key] = picked.isEmpty ? nil : picked
     }
 
     /// What the box shows of `draft`.

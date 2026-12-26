@@ -34,6 +34,7 @@ public struct UserPromptContextBubbleView: View {
     @Environment(\.antigravityOpenImagePreview) private var parentOpenImagePreview
     @Environment(\.antigravityOpenLongText) private var parentOpenLongText
     @Environment(\.antigravityInlineTextSelectionEnabled) private var inlineTextSelectionEnabled
+    @Environment(\.knownCommands) private var knownCommands
     @State private var didCopyPrompt: Bool = false
     @State private var isConfirmingRevert: Bool = false
     @State private var imagePreviewPresentation: ImagePreviewPresentation? = nil
@@ -126,9 +127,10 @@ public struct UserPromptContextBubbleView: View {
         let parsed = UserPromptCapsuleParser.parse(
             promptText: raw.isEmpty ? nil : raw,
             attachedMentions: contextChips,
-            userInputItems: userInputItems
+            userInputItems: userInputItems,
+            known: knownCommands
         )
-        return parsed.hasInlineCapsules ? parsed.accessibilityText : raw
+        return parsed.hasInlineCapsules ? parsed.copyText : raw
     }
 
     private func queuedRetryStatusLabel(canSendNow: Bool) -> String {
@@ -294,31 +296,15 @@ public struct UserPromptContextBubbleView: View {
         let parsedPrompt = UserPromptCapsuleParser.parse(
             promptText: effectiveBubbleText,
             attachedMentions: rawRemainingContextChips,
-            userInputItems: longTextSplit.bubbleUserInputItems
+            userInputItems: longTextSplit.bubbleUserInputItems,
+            known: knownCommands
         )
         let hasTextBubbleBody = !(effectiveBubbleText?.isEmpty ?? true)
             || !parsedPrompt.segments.isEmpty
             || !parsedPrompt.remainingChips.isEmpty
+            || !nonImageMedia.isEmpty
 
         return VStack(alignment: .trailing, spacing: PocketIonSpacing.s6) {
-                if !nonImageMedia.isEmpty {
-                    ComposerChipFlow(alignment: .trailing) {
-                        ForEach(nonImageMedia) { media in
-                            Button {
-                                if let uri = media.uri, !uri.isEmpty {
-                                    AntigravityHaptics.selection()
-                                    openArtifactURI(uri)
-                                }
-                            } label: {
-                                PromptCapsulePillView(
-                                    capsule: PromptCapsule(kind: .file, label: media.label, rawToken: media.uri)
-                                )
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                }
-
                 if !imageMedia.isEmpty {
                     if imageMedia.count == 1, let only = imageMedia.first {
                         StepMediaThumbnailView(
@@ -413,6 +399,14 @@ public struct UserPromptContextBubbleView: View {
                                 capsules: parsedPrompt.remainingChips,
                                 foregroundOpacity: bubbleOpacity
                             )
+                        }
+
+                        ForEach(nonImageMedia) { file in
+                            let address = file.uri ?? ""
+                            SentFileButton(name: file.label, address: address, foregroundOpacity: bubbleOpacity) {
+                                AntigravityHaptics.selection()
+                                openArtifactURI(address)
+                            }
                         }
                     }
                     .padding(.horizontal, PocketIonSpacing.s14)
@@ -3287,6 +3281,8 @@ public struct CascadeStepCellView: View {
     public let showAssistantFooter: Bool
     public let isLatestAssistantReply: Bool
     public let onRequestRevert: (() -> Void)?
+    /// Puts a message that wasn't sent back into the box, with the words that the store doesn't have yet.
+    public let onEditFailedSend: (() -> Void)?
     @Environment(\.antigravityInspectArtifact) private var parentInspectArtifact
     @State private var previewArtifactURI: String? = nil
 
@@ -3303,7 +3299,8 @@ public struct CascadeStepCellView: View {
         precomputedIsLastUserStep: Bool? = nil,
         showAssistantFooter: Bool = true,
         isLatestAssistantReply: Bool = true,
-        onRequestRevert: (() -> Void)? = nil
+        onRequestRevert: (() -> Void)? = nil,
+        onEditFailedSend: (() -> Void)? = nil
     ) {
         self.store = store
         self.step = step
@@ -3318,6 +3315,7 @@ public struct CascadeStepCellView: View {
         self.showAssistantFooter = showAssistantFooter
         self.isLatestAssistantReply = isLatestAssistantReply
         self.onRequestRevert = onRequestRevert
+        self.onEditFailedSend = onEditFailedSend
     }
 
     private func openArtifactPreview(_ uri: String) {
@@ -3413,7 +3411,7 @@ public struct CascadeStepCellView: View {
                         store.retryLastFailedSend(for: step.cascadeId)
                     } : nil,
                     onEditFailedSend: matchedFailedSend != nil ? {
-                        store.editFailedSend(for: step.cascadeId)
+                        if let onEditFailedSend { onEditFailedSend() } else { store.editFailedSend(for: step.cascadeId) }
                     } : nil,
                     onDismissFailedSend: matchedFailedSend != nil ? {
                         store.dismissFailedSend(for: step.cascadeId)

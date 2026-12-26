@@ -2,11 +2,6 @@ import Foundation
 
 /// When a failed message counts as settled. The shared Kotlin store follows the same rules.
 extension AntigravitySessionStore {
-    /// What goes out when only chips are in the box.
-    internal static func attachmentsOnlyPrompt(_ attachments: [ComposerAttachmentChip]) -> String {
-        "Inspect attached context: \(attachments.map(\.label).joined(separator: ", "))"
-    }
-
     /// What the list says about a conversation whose last message wasn't sent.
     internal static func failedSendSubtitle(for error: String?) -> String {
         guard let error, MissingSkill.name(in: error) != nil else { return "Send failed · Tap to retry" }
@@ -21,7 +16,6 @@ extension AntigravitySessionStore {
         guard let failed = lastFailedSendByCascadeId[cid] else { return }
         // The box may hold a waiting message that is being changed. What was in it before comes back first.
         cancelEditingQueuedMessage()
-        let isOnlyChips = failed.message == Self.attachmentsOnlyPrompt(failed.attachments)
         let known = knownCommands.including(MissingSkill.name(in: failed.errorMessage))
         func restore(_ message: String, intoDraft draft: String, onHome: Bool) -> String {
             let now = boxText(of: draft, onHome: onHome)
@@ -31,7 +25,7 @@ extension AntigravitySessionStore {
             return box.draft
         }
 
-        let draft = restore(isOnlyChips ? "" : failed.message, intoDraft: composerDraftText, onHome: false)
+        let draft = restore(failed.composerText, intoDraft: composerDraftText, onHome: false)
         composerDraftText = draft
         composerAttachments = failed.attachments.reduce(composerAttachments) { chips, restored in
             chips.contains { Self.isSameThing($0, restored) } ? chips : chips + [restored]

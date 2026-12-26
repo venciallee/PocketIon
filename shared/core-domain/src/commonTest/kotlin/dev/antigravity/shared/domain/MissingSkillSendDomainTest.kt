@@ -2,6 +2,7 @@ package dev.antigravity.shared.domain
 
 import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.ComposerAttachmentChip
+import dev.antigravity.shared.model.ComposerBoxText
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.MissingSkill
 import dev.antigravity.shared.model.RemoteConnectionChannel
@@ -125,6 +126,28 @@ class MissingSkillSendDomainTest {
             val failed = assertNotNull(phone.chatStore.state.value.lastFailedSendByCascadeId[conversation])
             assertEquals("/release-notes", MissingSkill.nameIn(failed.errorMessage))
             assertEquals(SendDeliveryState.FAILED.wireValue, failed.deliveryStateCode)
+            val listed = phone.conversationSyncStore.state.value.summaries.first { it.cascadeId == conversation }
+            assertEquals(failed.errorMessage, listed.statusSubtitle, "Retry alone would not help")
+        }
+    }
+
+    @Test
+    fun aMessageThatCameBackByItselfIsAChipAndEditDoesNotAddItAgain() = runTest {
+        withContext(Dispatchers.Default) {
+            for (message in listOf("/release-notes for two", "/release-notes")) {
+                val (phone, _) = phoneThatKnewReleaseNotes(skillsNow = listOf("go-testing"))
+                val file = ComposerAttachmentChip(id = "f1", label = "@main.go", kind = ComposerAttachmentChip.Kind.FILE_MENTION)
+
+                phone.sendMessage(conversation, message, workspace, attachments = listOf(file))
+                val back = phone.chatStore.state.value
+                assertEquals(message, back.draftInputText.trim())
+                val box = ComposerBoxText.of(back.draftInputText, back.pickedCommands(conversation))
+                assertEquals(listOf("/release-notes"), box.picked)
+
+                assertEquals(message, phone.editFailedSend(conversation)?.text?.trim())
+                assertEquals(listOf(file), phone.workspaceStore.state.value.attachedComposerChips)
+                assertNull(phone.chatStore.state.value.lastFailedSendByCascadeId[conversation])
+            }
         }
     }
 

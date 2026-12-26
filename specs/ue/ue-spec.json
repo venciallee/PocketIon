@@ -79,6 +79,15 @@
       "inMessage": ["The glyph in a sent message, in the line of the text. It grows with it", 15, 15],
       "inMessageGap": ["From that glyph to the name", 3, 3]
     },
+    "top": {
+      "place": ["Room on top of a conversation, the same in every state", 44, 44],
+      "capsule": ["What it says there about earlier messages", 30, 34],
+      "ring": ["The ring there, alone or before the words", 14, 14],
+      "refresh": ["The ring of a list that is pulled, with what is around it", 40, 40],
+      "arc": ["That ring without what is around it, its line included. Android: Material’s", 22, null],
+      "line": ["Its line, while it is pulled and while it turns", 2.2, null],
+      "room": ["The page rests this much lower while it refreshes", 60, 0]
+    },
     "signIn": {
       "mark": ["The mark on the cover, its ring across", 56, 56],
       "higher": ["The mark and its words sit this much above the middle", 65, 65],
@@ -91,6 +100,16 @@
       "ring": ["The app’s usual ring, under a mark that stands still", 26, 26],
       "lock": ["The lock before the address. It grows with the text", 11, 11],
       "line": ["How far the page has loaded, under the bar", 2, 2]
+    },
+    "newPage": {
+      "tile": ["The tile in the middle of a page nobody has written in yet. It doesn’t grow with the text", 56, 56],
+      "corner": ["Its corner", 16, 16],
+      "glyph": ["What stands on it", 28, 28],
+      "underTile": ["From the tile to the title", 16, 16],
+      "underTitle": ["From the title to the line under it", 8, 8],
+      "text": ["The words are at most this wide", 310, 310],
+      "aboveButton": ["From the line to Retry", 16, 16],
+      "pills": ["Between the two pills, and from them to the composer", 8, 8]
     },
     "computer": {
       "height": ["Its capsule in the bar of Home", 44, 44],
@@ -123,7 +142,7 @@
   "steps": [2, 4, 6, 8, 12, 16, 20, 24, 32],
   "limit": {
     "pinned": ["Pinned conversations in the sidebar, then “9 more”. One more than this shows all", 5],
-    "largeText": ["Text size in per cent from which a name in the sidebar has two lines, and its time or its number a line of its own. On iPhone the accessibility sizes", 150],
+    "largeText": ["Text size in per cent from which a name in the sidebar has two lines, its time or its number a line of its own, and the model a line of its own in the composer. On iPhone the accessibility sizes", 150],
     "skeletonRows": ["Grey rows while a list comes", 5],
     "chipName": ["A long name on a chip is shortened in the middle and keeps at least this many characters", 12],
     "chipLines": ["Lines of chips above the text, and half of the next one, which shows that there are more. The rest scrolls", 3]
@@ -153,6 +172,17 @@
     {"key": "read", "name": "Read", "accent": null, "dot": false, "word": null, "voice": null},
     {"key": "notConnected", "name": "Not connected", "accent": null, "dot": false, "word": ["Not live", "未实时同步"], "voice": ["Not live", "未实时同步"]}
   ],
+  "mark": {
+    "grid": ["The square all of these are measured in", 24],
+    "line": ["The ring and the prompt", 2.2],
+    "watchLine": ["The same on the Watch, where it is small and on black", 2.3],
+    "radius": ["The ring, around the middle of the square", 8.2],
+    "start": ["Where the ring starts, in degrees from the right, clockwise", -25],
+    "sweep": ["How far it goes; what is left is the gap for the dot", 305],
+    "dot": ["The dot, across. No edge around it", 3.8],
+    "dotX": ["Its middle, from the left", 17.05],
+    "dotY": ["Its middle, from the top", 5.54]
+  },
   "wait": {
     "press": [100, "ms", "It answers the finger", "The press shows. Nothing else moves."],
     "show": [300, "ms", "Quicker than this: show nothing", "Then grey bars for a page, a ring for one thing. Content that is there stays."],
@@ -167,7 +197,7 @@
       ["What moves", "Position, size and opacity. No blur, no shadow, no colour that runs"],
       ["How long", "500 ms at most. Launch is the one exception: 1 s, once"],
       ["Nothing waits for it", "What moves can be tapped, and the next change starts from where it is"],
-      ["Reduce Motion", "On iPhone and Watch, and with animations off on Android: a fade of 200 ms, or nothing. Nothing turns, nothing flies, no halo"]
+      ["Reduce Motion", "On iPhone and Watch, and with animations off on Android: a fade of 200 ms, or nothing. Nothing turns, nothing flies, no halo. One exception: the ring on top of a list goes on, it says that something works"]
     ],
     "spring": {
       "press": ["A button goes in and out", 0.2, 1.0, "fastSpatial"],
@@ -249,6 +279,9 @@
         "swellTime": ["in", 260, "ms"],
         "iconScale": ["An icon that lands springs up from", 0.35, "x"],
         "fade": ["Opened on another page, or Reduce Motion: the launch screen fades", 200, "ms"]
+      },
+      "composer": {
+        "blocked": ["Send stays where it is while nothing can be sent, this strong", 0.42, "x"]
       },
       "signIn": {
         "cover": ["The cover comes and goes", 200, "ms"],
@@ -339,7 +372,7 @@
       "rules": [
         "Only the glyph has a colour. The name is ink, there is no border",
         "Only the ✕ takes it away, and it says what it takes away",
-        "Chips go on to the next line, they don’t scroll. A long name is shortened in the middle",
+        "Chips go on to the next line, they never scroll sideways. More lines than fit above the text scroll up and down. A long name is shortened in the middle",
         "While / or @ is typed the text is blue, without a box"
       ],
       "ios": "PromptCapsulePillView",
@@ -477,7 +510,7 @@
     ["Large text", "Every page works at 200 %: rows grow, two columns become one, nothing is cut off that isn’t cut off at 100 %"],
     ["Read aloud", "Say the thing, its state, then what a tap does. A picture without meaning is silent. Times are said in full: 5 minutes ago"],
     ["Colour", "Never alone: a word, a glyph or a number says the same. Text 4.5 : 1"],
-    ["Reduce Motion", "Fades of 200 ms, or nothing. Nothing turns, nothing flies"],
+    ["Reduce Motion", "Fades of 200 ms, or nothing. Nothing turns, nothing flies. One exception: the ring on top of a list goes on, it says that something works"],
     ["Touch", "44 on iPhone and Watch, 48 on Android, also when the picture is smaller"]
   ],
   "words": {
@@ -546,7 +579,26 @@
       "googleSignInExpired": ["Your Google sign-in has expired. Sign in again, then retry.", "Google 登录已过期。请重新登录，然后重试。", "The computer is reached through Google, and the sign-in on this phone ran out", "Sign in again on the computer"],
       "notAvailable": ["Not available", "不可用", "Only read aloud, for a row that can’t be picked. Its second line says why", "Disabled"],
       "edit": ["Edit", "编辑", "Puts a message back into the box", "Modify, Re-edit"],
-      "clearSearch": ["Clear search", "清除搜索内容", "Only read aloud, for the button that empties a search field", "Reset"]
+      "clearSearch": ["Clear search", "清除搜索内容", "Only read aloud, for the button that empties a search field", "Reset"],
+      "earlierMessages": ["Earlier messages", "更早消息", "On top of a conversation, the button that gets more", "Load earlier messages"],
+      "gettingEarlier": ["Getting earlier messages", "正在获取更早消息", "On top of a conversation, while they come, for more than 2 s", "Loading earlier messages"],
+      "slowConnection": ["Slow connection", "网络较慢", "On top of a conversation, while they come, for more than 10 s", "Slow network"],
+      "couldntLoadEarlier": ["Couldn’t load earlier messages", "无法加载更早消息", "On top of a conversation, when they didn’t come. With Retry", "Retry loading earlier messages"],
+      "beginning": ["Beginning", "最早的消息", "On top of a conversation, between two lines, when nothing is older", "Reached earliest message"],
+      "refreshing": ["Refreshing", "正在刷新", "Only read aloud, for the ring of a list that was pulled", "Loading"],
+      "pullToRefresh": ["Pull to refresh", "下拉刷新", "Only read aloud, for the ring of a list while the finger pulls it", "Release to refresh"],
+      "couldntRefresh": ["Couldn’t refresh", "无法刷新", "A list that was pulled got nothing. With Retry", "Refresh failed"],
+      "newAutomation": ["New automation", "新建自动化", "The bar over an automation that wasn’t sent yet", "New Automation, Create automation"],
+      "newConversation": ["New conversation", "新建对话", "The bar over a conversation that wasn’t sent yet", "New chat, New session"],
+      "whatToRun": ["Say what should run, and when", "说说要做什么、什么时候做", "The middle of a new automation", "Create Automation with Prompt"],
+      "agentSetsItUp": ["The agent sets up the schedule with you.", "Agent 会和你一起定好计划。", "The line under it", "Review or edit the prompt below, then tap Send"],
+      "whatToBuild": ["What should we build?", "要做点什么？", "The middle of a new conversation, without a line under it", "Conversation Ready"],
+      "noInternet": ["No internet connection", "无网络连接", "The title when the phone itself has no internet", "Offline, You are offline"],
+      "sendWhenItIsBack": ["Your text is kept. Send it when the computer is back.", "文字会保留。等电脑恢复后发送。", "The computer can’t be reached and there is no other one", "Cannot send"],
+      "sendWhenItIsBackOrPick": ["Your text is kept. Send it when the computer is back, or pick another one below.", "文字会保留。等电脑恢复后发送，或在下方换一台。", "The same with another computer to pick", "Switch to an online device below to continue"],
+      "sendWhenOnline": ["Your text is kept. Send it when you are back online.", "文字会保留，联网后再发送。", "Under No internet connection", "Connect to the internet before sending"],
+      "pickAnotherProject": ["Pick another project", "换一个项目", "Only read aloud, for what a tap on the project above the composer does", "Select project"],
+      "pickAnotherComputer": ["Pick another computer", "换一台电脑", "Only read aloud, for what a tap on the computer above the composer does", "Target Device, Switch host"]
     },
     "counts": {
       "needYou": ["{n} needs you", "{n} need you", "{n} 项等你处理"],
@@ -574,7 +626,9 @@
       "plugin": ["{what}, plugin", "{what}，插件", "A chip, only read aloud. what: its name", "Extension"],
       "file": ["{what}, file", "{what}，文件", "A chip, only read aloud. what: its name", "Document"],
       "folder": ["{what}, folder", "{what}，文件夹", "A chip, only read aloud. what: its name", "Directory"],
-      "connectingTo": ["Connecting to {what}", "正在连接 {what}", "Under grey bars or a ring, after 2 s. what: the computer’s name", "Loading, Please wait"]
+      "connectingTo": ["Connecting to {what}", "正在连接 {what}", "Under grey bars or a ring, after 2 s. what: the computer’s name", "Loading, Please wait"],
+      "targetProject": ["Project, {what}", "项目，{what}", "Only read aloud, for the project above the composer. what: its name, or No Project · 无项目", "The name alone"],
+      "targetComputer": ["Computer, {what}", "电脑，{what}", "Only read aloud, for the computer above the composer. what: its name", "The name alone"]
     },
     "catch": {
       "en": {

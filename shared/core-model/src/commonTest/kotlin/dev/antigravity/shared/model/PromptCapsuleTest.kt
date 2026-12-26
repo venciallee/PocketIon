@@ -143,6 +143,12 @@ class PromptCapsuleTest {
         assertEquals("/plan Typed since\n/release-notes for two", restored("Typed since", "/plan").draft())
         assertEquals(listOf("/plan"), restored("Typed since", "/plan").picked, "What was picked since stays")
 
+        for (there in listOf("for two", "for two\nand more")) {
+            val box = ComposerBoxText(listOf("/release-notes"), there)
+            assertEquals(box, box.restoring(message, known), "It came back into the box by itself")
+        }
+        assertEquals("for twofold\n/release-notes for two", restored("for twofold", "/plan").text)
+
         assertEquals("/tmp is full", ComposerBoxText(emptyList(), "").restoring("/tmp is full", known).text)
         val gone = ComposerBoxText(emptyList(), "").restoring("/go-lint now", known.including("/go-lint"))
         assertEquals(ComposerBoxText(listOf("/go-lint"), "now"), gone)

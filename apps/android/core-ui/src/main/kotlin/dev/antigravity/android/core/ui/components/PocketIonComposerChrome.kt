@@ -27,16 +27,15 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -153,20 +152,13 @@ fun PocketIonComposerTextLine(
             .defaultMinSize(minHeight = if (isExpanded) 0.dp else metrics.composerHeight)
             .padding(horizontal = if (isExpanded) metrics.composerTextInset else besideButton)
             .padding(
-                top = if (isExpanded) top else 0.dp,
-                bottom = if (isExpanded) style.spacing.s4 else 0.dp,
+                top = if (isExpanded) top else style.spacing.s4,
+                bottom = style.spacing.s4,
             ),
         contentAlignment = if (isExpanded) Alignment.TopStart else Alignment.CenterStart,
         content = content,
     )
 }
-
-/** At the largest text sizes the model stands on its own line under the text, not between the two buttons. */
-@Composable
-@ReadOnlyComposable
-fun isComposerModelOnItsOwnLine(): Boolean = LocalDensity.current.fontScale >= OWN_LINE_FONT_SCALE
-
-private const val OWN_LINE_FONT_SCALE = 1.5f
 
 /** `+`, or `✕` while someone speaks. */
 @Composable
@@ -234,12 +226,10 @@ fun PocketIonComposerActionButton(
             PocketIonComposerActionMode.MIC -> BareGlyph(LineGlyphs.Mic)
 
             PocketIonComposerActionMode.SEND -> ActionCircle(
-                color = if (enabled) colors.monochromeCtaBackground else colors.tonalButtonBackground,
+                color = colors.monochromeCtaBackground,
+                modifier = if (enabled) Modifier else Modifier.alpha(UeSpec.Motion.Composer.BLOCKED),
             ) {
-                CircleGlyph(
-                    glyph = Icons.Rounded.ArrowUpward,
-                    tint = if (enabled) colors.monochromeCtaForeground else colors.inkMuted,
-                )
+                CircleGlyph(Icons.Rounded.ArrowUpward, colors.monochromeCtaForeground)
             }
 
             PocketIonComposerActionMode.CONFIRM_EDIT -> ActionCircle(colors.monochromeCtaBackground) {
@@ -324,9 +314,9 @@ private fun CircleGlyph(glyph: ImageVector, tint: Color) {
 }
 
 @Composable
-private fun ActionCircle(color: Color, glyph: @Composable BoxScope.() -> Unit) {
+private fun ActionCircle(color: Color, modifier: Modifier = Modifier, glyph: @Composable BoxScope.() -> Unit) {
     Box(
-        modifier = Modifier
+        modifier = modifier
             .size(LocalPocketIonStyle.current.metrics.composerCircle)
             .clip(CircleShape)
             .background(color),

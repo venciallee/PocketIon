@@ -659,15 +659,9 @@ public struct PermissionsPresetPopoverView: View {
                 .accessibilityIdentifier("permissions-preset-popover")
 
                 if showHomeBackdrop {
-                    dockedBackdropComposerBar(
-                        highlightPermissions: true,
-                        highlightAdd: false,
-                        draftText: nil,
-                        language: lang,
-                        permissionPreset: selectedPreset
-                    )
-                    .padding(.horizontal, PocketIonSpacing.s14)
-                    .padding(.bottom, PocketIonSpacing.s10)
+                    dockedBackdropComposerBar(language: lang)
+                        .padding(.horizontal, PocketIonSpacing.s14)
+                        .padding(.bottom, PocketIonSpacing.s10)
                 }
             }
         }
@@ -773,18 +767,23 @@ public struct SlashCommandMenuOverlayView: View {
                 .accessibilityIdentifier("slash-menu-card")
 
                 if showHomeBackdrop {
-                    dockedBackdropComposerBar(
-                        highlightPermissions: false,
-                        highlightAdd: false,
-                        draftText: "/",
-                        language: lang
-                    )
-                    .padding(.horizontal, PocketIonSpacing.s14)
-                    .padding(.bottom, PocketIonSpacing.s10)
+                    dockedBackdropComposerBar(draftText: "/", language: lang)
+                        .padding(.horizontal, PocketIonSpacing.s14)
+                        .padding(.bottom, PocketIonSpacing.s10)
                 }
             }
         }
         .background((showHomeBackdrop ? AntigravityTheme.canvasObsidian : Color.clear).ignoresSafeArea())
+    }
+
+    private func useAsDraft(_ command: String) {
+        let isOnHome = store.activeRoute == .tabRoot
+        store.setPickedCommands([command], onHome: isOnHome)
+        if isOnHome {
+            store.homeDraftText = "\(command) "
+        } else {
+            store.composerDraftText = "\(command) "
+        }
     }
 
     private var slashMenuCardContent: some View {
@@ -801,10 +800,8 @@ public struct SlashCommandMenuOverlayView: View {
                     AntigravityHaptics.selection()
                     if let onSelectCommand {
                         onSelectCommand(item.cmd)
-                    } else if store.activeRoute == .tabRoot {
-                        store.homeDraftText = "\(item.cmd) "
                     } else {
-                        store.composerDraftText = "\(item.cmd) "
+                        useAsDraft(item.cmd)
                     }
                     onDismiss?()
                 } label: {
@@ -849,10 +846,8 @@ public struct SlashCommandMenuOverlayView: View {
                         AntigravityHaptics.selection()
                         if let onSelectCommand {
                             onSelectCommand(item.cmd)
-                        } else if store.activeRoute == .tabRoot {
-                            store.homeDraftText = "\(item.cmd) "
                         } else {
-                            store.composerDraftText = "\(item.cmd) "
+                            useAsDraft(item.cmd)
                         }
                         onDismiss?()
                     } label: {
@@ -886,108 +881,22 @@ public struct SlashCommandMenuOverlayView: View {
     }
 }
 
-/// Shared dimmed docked composer backdrop used by anchored overlays (`UE07B`, `UE08`, `UE08B`).
-@ViewBuilder
-func dockedBackdropComposerBar(
-    highlightPermissions: Bool,
-    highlightAdd: Bool,
-    draftText: String?,
-    language: AppLanguage = .english,
-    permissionPreset: AgentPermissionPreset = .requestReview
-) -> some View {
-    VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
-        HStack(spacing: PocketIonSpacing.s14) {
-            Text("ledger-svc")
-                .font(.system(size: 13.5, weight: .medium))
-                .foregroundStyle(AntigravityTheme.inkSecondary)
-            Text("main")
-                .font(.system(size: 13.5, weight: .medium))
-                .foregroundStyle(AntigravityTheme.inkSecondary)
-            Spacer()
-        }
-        .padding(.horizontal, PocketIonSpacing.s6)
-
-        VStack(alignment: .leading, spacing: PocketIonSpacing.s12) {
-            Text(draftText ?? language.t("Ask anything, @ to mention, / for actions", "输入任何问题，@ 引用上下文，/ 使用快捷指令"))
-                .font(.system(size: 16, weight: draftText != nil ? .medium : .regular))
-                .foregroundStyle(draftText != nil ? AntigravityTheme.inkReading : AntigravityTheme.inkSecondary.opacity(0.65))
-                .padding(.horizontal, PocketIonSpacing.s4)
-
-            HStack(spacing: PocketIonSpacing.s10) {
-                Image(systemName: "plus")
-                    .font(.system(size: 17, weight: .medium))
-                    .foregroundStyle(highlightAdd ? AntigravityTheme.inkReading : AntigravityTheme.inkSecondary)
-                    .frame(width: 34, height: 34)
-                    .background(Circle().fill(highlightAdd ? AntigravityTheme.surfaceWell : Color.clear))
-
-                HStack(spacing: PocketIonSpacing.s4) {
-                    Text("Gemini 4 Neon")
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(AntigravityTheme.inkLabel)
-                        .lineLimit(1)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                }
-
-                Spacer()
-
-                HStack(spacing: 5) {
-                    if highlightPermissions {
-                        Image(systemName: permissionPreset.semanticIcon.sfSymbolName)
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(
-                                permissionPreset == .turbo
-                                    ? PocketIonAccentSlot.amber.textColor
-                                    : AntigravityTheme.inkReading
-                            )
-                    }
-                    Text(permissionPreset.localizedTitle(for: language))
-                        .font(.system(size: 13.5, weight: .medium))
-                    if highlightPermissions {
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 10, weight: .semibold))
-                    }
-                }
-                .foregroundStyle(highlightPermissions ? AntigravityTheme.inkReading : AntigravityTheme.inkSecondary)
-                .padding(.horizontal, highlightPermissions ? PocketIonSpacing.s12 : PocketIonSpacing.s4)
-                .frame(height: 34)
-                .background(
-                    Capsule()
-                        .fill(highlightPermissions ? AntigravityTheme.surfaceWell : Color.clear)
-                )
-
-                Circle()
-                    .fill(draftText != nil ? AntigravityTheme.monochromeCTABackground : AntigravityTheme.surfaceWell)
-                    .frame(width: 36, height: 36)
-                    .overlay(
-                        Group {
-                            if draftText != nil {
-                                Image(systemName: "arrow.right")
-                                    .font(.system(size: 15, weight: .bold))
-                                    .foregroundStyle(AntigravityTheme.monochromeCTAForeground)
-                            }
-                        }
-                    )
-            }
-        }
-        .padding(PocketIonSpacing.s12)
-        .background(
-            RoundedRectangle(cornerRadius: PocketIonRadii.composer, style: .continuous)
-                .fill(AntigravityTheme.surfaceObsidian)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: PocketIonRadii.composer, style: .continuous)
-                .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
-        )
-    }
-    .padding(PocketIonSpacing.s10)
-    .background(
-        RoundedRectangle(cornerRadius: PocketIonRadii.dock, style: .continuous)
-            .fill(AntigravityTheme.surfaceCard)
+/// The composer as it stands under the menus of the fixture scenes (`UE07B`, `UE08`, `UE08B`). Only to look at.
+@MainActor
+func dockedBackdropComposerBar(draftText: String? = nil, language: AppLanguage) -> some View {
+    PocketIonComposerChromeContainer(
+        isExpanded: draftText != nil,
+        content: {
+            Text(draftText ?? language.t("Ask anything…", "输入任何问题…"))
+                .pocketIonFont(.callout)
+                .foregroundStyle(draftText == nil ? AntigravityTheme.inkMuted : AntigravityTheme.inkReading)
+                .frame(minHeight: draftText == nil ? PocketIonMetrics.Composer.pillHeight : PocketIonSpacing.s28)
+                .padding(.horizontal, draftText == nil ? PocketIonMetrics.Composer.besideButton : PocketIonMetrics.Composer.textInset)
+        },
+        leading: { PocketIonComposerPlusButton {} },
+        middle: { EmptyView() },
+        trailing: { PocketIonComposerActionButton(mode: draftText == nil ? .mic : .send) {} }
     )
-    .overlay(
-        RoundedRectangle(cornerRadius: PocketIonRadii.dock, style: .continuous)
-            .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
-    )
+    .allowsHitTesting(false)
+    .accessibilityHidden(true)
 }

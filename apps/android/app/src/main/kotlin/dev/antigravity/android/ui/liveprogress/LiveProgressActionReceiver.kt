@@ -105,6 +105,7 @@ class LiveProgressActionReceiver : BroadcastReceiver() {
                 val pendingResult = goAsync()
                 val coordinator = AppGraph.coordinator(appContext)
                 val syncJob = AppGraph.appScope.launch {
+                    AppGraph.awaitSavedConversations(appContext)
                     runCatching {
                         coordinator.markRead(
                             cascadeId = cascadeId,
@@ -149,7 +150,7 @@ class LiveProgressActionReceiver : BroadcastReceiver() {
                                 )
                             }
                         }
-                        runCatching { AntigravityAgentsGlanceWidget.updateAllWidgets(appContext) }
+                        AntigravityAgentsGlanceWidget.updateAllWidgets(appContext).join()
                     } catch (ce: CancellationException) {
                         throw ce
                     } finally {
@@ -268,7 +269,7 @@ class LiveProgressActionReceiver : BroadcastReceiver() {
                         )
                     }
                 }
-                runCatching { AntigravityAgentsGlanceWidget.updateAllWidgets(appContext) }
+                AntigravityAgentsGlanceWidget.updateAllWidgets(appContext).join()
             } finally {
                 pendingResult.finish()
             }

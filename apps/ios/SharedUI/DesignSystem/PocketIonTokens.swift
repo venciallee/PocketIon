@@ -553,8 +553,6 @@ public enum PocketIonRadii {
     public static let groupInSheet: CGFloat = card
     /// Floating popover card (`22pt` per `v2-ds-standard`).
     public static let popover: CGFloat = 22
-    /// Expanded multi-line composer card (`22pt` per Board 001).
-    public static let composer: CGFloat = 22
     /// Context menu container (`24pt` per `v2-ds-standard`).
     public static let menu: CGFloat = 24
     /// Bottom docked approval/action card (`26pt` per `v2-ds-standard`).

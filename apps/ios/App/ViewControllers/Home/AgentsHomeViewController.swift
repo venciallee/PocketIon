@@ -1855,33 +1855,9 @@ private struct HomeComposerProjectSelectorBarView: View {
                 )
                 .equatable()
             } label: {
-                HStack(spacing: PocketIonSpacing.s6) {
-                    Image(
-                        systemName: selectedProject == nil
-                            ? "folder.badge.minus"
-                            : (isCloud ? "cloud" : "folder")
-                    )
-                    .font(.system(size: PocketIonMetrics.IconSize.inline - 2, weight: .semibold))
-                    .foregroundStyle(
-                        (selectedProject != nil && isCloud)
-                            ? PocketIonAccentSlot.ionBlue.textColor
-                            : AntigravityTheme.inkSecondary
-                    )
-                    .fixedSize()
-                    Text(resolvedSelectedProjectTitle)
-                        .pocketIonFont(.footnoteSemibold, maxPointSize: 15)
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                        .fixedSize()
+                ComposerTargetPill(title: resolvedSelectedProjectTitle) {
+                    ComposerProjectMark(hasProject: selectedProject != nil, isCloud: isCloud)
                 }
-                .padding(.horizontal, PocketIonSpacing.s10)
-                .frame(height: PocketIonMetrics.FilterPill.height)
-                .antigravityFlatLiquidGlass(in: Capsule(), isInteractive: true)
-                .contentShape(Capsule())
             }
             .accessibilityValue(isCloud ? "cloud" : "local")
             .accessibilityIdentifier("home-project-selector")
@@ -1892,28 +1868,16 @@ private struct HomeComposerProjectSelectorBarView: View {
                     AntigravityHaptics.selection()
                     onOpenBranchPicker()
                 } label: {
-                    HStack(spacing: PocketIonSpacing.s6) {
+                    ComposerTargetPill(title: chipTitle) {
                         PocketIonGlyphView(.branch, side: 15)
                             .foregroundStyle(AntigravityTheme.inkSecondary)
-                        Text(chipTitle)
-                            .pocketIonFont(.footnoteSemibold, maxPointSize: 15)
-                            .foregroundStyle(AntigravityTheme.inkReading)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .fixedSize()
                     }
-                    .padding(.horizontal, PocketIonSpacing.s10)
-                    .frame(height: PocketIonMetrics.FilterPill.height)
-                    .antigravityFlatLiquidGlass(in: Capsule(), isInteractive: true)
-                    .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("home-branch-selector")
             }
         }
+        .composerTargetRow()
         .onDisappear {
             deferredProjectSelectTask?.cancel()
             deferredProjectSelectTask = nil
@@ -1923,7 +1887,7 @@ private struct HomeComposerProjectSelectorBarView: View {
 
 /// Lays out 1 or 2 horizontal selector capsules (workspace + branch) using
 /// `BalancedPillWidthAllocation` so a long branch name never collapses the workspace pill.
-private struct HomeSelectorPillRowLayout: Layout {
+struct HomeSelectorPillRowLayout: Layout {
     var spacing: CGFloat = PocketIonSpacing.s8
 
     func sizeThatFits(
@@ -5889,7 +5853,7 @@ private struct HomeAutocompleteOverlay: View {
             _ = store.executeImmediateSlashClientAction(cmd)
             return
         }
-        let updated = SlashCommandItem.applySelection(cmd, toDraft: draftState.draftText)
+        let updated = store.pickCommand(cmd, forDraft: draftState.draftText, onHome: true)
         draftState.draftText = updated
         if store.homeDraftText != updated {
             store.homeDraftText = updated
@@ -6120,14 +6084,10 @@ private struct HomeComposerDockSection: View {
                     store.homeDraftText = ""
                 }
                 let attachments = store.composerAttachments
-                let workflowPrefix = store.composerWorkflowCommand?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                let trimmedPrompt = promptText.trimmingCharacters(in: .whitespacesAndNewlines)
-                let combinedPrompt: String = {
-                    if workflowPrefix.isEmpty { return trimmedPrompt }
-                    if trimmedPrompt.isEmpty { return workflowPrefix }
-                    if trimmedPrompt.lowercased().hasPrefix(workflowPrefix.lowercased()) { return trimmedPrompt }
-                    return "\(workflowPrefix) \(trimmedPrompt)"
-                }()
+                let combinedPrompt = PromptCapsule.messageOf(
+                    store.composerWorkflowCommand,
+                    text: promptText.trimmingCharacters(in: .whitespacesAndNewlines)
+                )
                 store.composerWorkflowCommand = nil
                 let cleanTitle = String(combinedPrompt.prefix(48))
                 let fallbackTitle = attachments.first?.label ?? language.t("New Conversation", "新建对话")

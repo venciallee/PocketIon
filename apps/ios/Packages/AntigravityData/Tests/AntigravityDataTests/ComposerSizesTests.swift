@@ -7,14 +7,14 @@ import Testing
 struct ComposerSizesTests {
     @Test("One line is as high as the button and its distances")
     func height() {
-        let buttonAndDistances: CGFloat = PocketIonSpec.Composer.button + 2 * PocketIonSpec.Composer.inset
-        #expect(PocketIonSpec.Composer.height == buttonAndDistances)
+        let oneLine: CGFloat = PocketIonSpec.Composer.button + 2 * PocketIonSpec.Composer.inset
+        #expect(PocketIonSpec.Composer.height == oneLine)
     }
 
     @Test("The corner follows the button")
     func corner() {
-        let halfTheButtonAndInset: CGFloat = PocketIonSpec.Composer.button / 2 + PocketIonSpec.Composer.inset
-        #expect(PocketIonSpec.Composer.corner == halfTheButtonAndInset)
+        let roundButton: CGFloat = PocketIonSpec.Composer.button / 2 + PocketIonSpec.Composer.inset
+        #expect(PocketIonSpec.Composer.corner == roundButton)
     }
 
     @Test("The circle fills the room of the button")

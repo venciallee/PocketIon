@@ -884,11 +884,11 @@ public struct PocketIonAttachmentChip: View {
                 .fontWeight(.medium)
                 .foregroundStyle(AntigravityTheme.inkReading)
                 .lineLimit(1)
+                .truncationMode(.middle)
         }
         .padding(.horizontal, PocketIonMetrics.AttachmentChip.sidePadding)
         .frame(minHeight: PocketIonMetrics.AttachmentChip.height)
         .pocketIonGlassNestedSurface(.composerNestedChip, in: Capsule())
-        .fixedSize(horizontal: true, vertical: false)
     }
 }
 

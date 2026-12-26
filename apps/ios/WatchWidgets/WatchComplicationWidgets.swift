@@ -19,12 +19,16 @@ private enum WatchComplicationStyle {
 
     // Colors (`001_v2_Tokens` Dark + `003` / `143`)
     static let inkPrimary = hex(0xF4F5F6)
-    static let inkGlyph = hex(0xF0F1F4)
     static let inkOnPrimary = hex(0x08090A)
     static let inkSecondary = hex(0x9A9CA2)
     static let inkOffline = hex(0x808288)
+    /// The mark without a connection, on every platform.
+    static let markOffline = hex(PocketIonSpec.Palette.secondaryDark)
     static let amber = hex(0xF2B866)
     static let emerald = hex(0x6FD8A6)
+    /// The word. The dot on the mark is `coralDot`.
+    static let coral = hex(PocketIonSpec.Palette.coralTextDark)
+    static let coralDot = hex(PocketIonSpec.Palette.coralDark)
     static let ionBlue = hex(0x8EB4FF)
     static let segmentUnfilled = Color.white.opacity(0.25)
 
@@ -53,8 +57,6 @@ private enum WatchComplicationStyle {
 // MARK: - Shared Timeline Entry
 
 public struct WatchComplicationEntry: TimelineEntry {
-    public static let staleThresholdSeconds: TimeInterval = WatchComplicationReloadPlan.staleAfter
-
     public let date: Date
     public let snapshot: WatchCompanionSnapshot?
     public let isPreview: Bool
@@ -74,10 +76,6 @@ public struct WatchComplicationEntry: TimelineEntry {
         snapshot?.sessions.filter { $0.status == .running } ?? []
     }
 
-    public var doneSessions: [WatchSessionSnapshot] {
-        snapshot?.sessions.filter { $0.status == .done } ?? []
-    }
-
     public var waitingCount: Int {
         snapshot?.sessions.filter { $0.status == .waitingApproval }.count
             ?? (pendingApproval != nil ? 1 : 0)
@@ -93,19 +91,9 @@ public struct WatchComplicationEntry: TimelineEntry {
         return !snapshot.phoneOnline && !snapshot.devices.isEmpty
     }
 
-    /// True when the paired host is explicitly reported offline (`143`: grey ring + "<host> offline · 4m").
-    public var isHostOffline: Bool {
-        guard !isPreview, let snapshot else { return false }
-        return !snapshot.activeDeviceOnline
-    }
-
-    /// True when cached active progress (`running` or `waitingApproval`) has not received a fresh
-    /// phone sync within `staleThresholdSeconds`, preventing outdated complications from pretending
-    /// an agent is still live hours later.
-    public var isStale: Bool {
-        guard !isPreview, let snapshot else { return false }
-        guard waitingCount > 0 || !runningSessions.isEmpty else { return false }
-        return date.timeIntervalSince(snapshot.generatedAt) >= Self.staleThresholdSeconds
+    public var focus: WatchComplicationFocus {
+        guard let snapshot else { return .ready }
+        return snapshot.complicationFocus(at: isPreview ? snapshot.generatedAt : date)
     }
 
     /// Most urgent step ratio (`current`, `total`) for circular/rectangular/inline displays (`003`, `143`).
@@ -142,16 +130,14 @@ public struct WatchComplicationEntry: TimelineEntry {
     }
 
     public var primaryDeepLink: URL {
-        if isStale || isHostOffline {
+        switch focus {
+        case .needsApproval(let approval):
+            return WatchDeepLinkRoute.approval(cascadeId: approval.cascadeId).url
+        case .running(let session):
+            return WatchDeepLinkRoute.session(cascadeId: session.cascadeId).url
+        case .failed, .unread, .offline, .stale, .done, .ready:
             return WatchDeepLinkRoute.home.url
         }
-        if let approval = pendingApproval {
-            return WatchDeepLinkRoute.approval(cascadeId: approval.cascadeId).url
-        }
-        if let running = runningSessions.first {
-            return WatchDeepLinkRoute.session(cascadeId: running.cascadeId).url
-        }
-        return WatchDeepLinkRoute.home.url
     }
 }
 
@@ -181,12 +167,11 @@ public struct WatchComplicationProvider: TimelineProvider {
             snapshot: snapshot,
             isPreview: false
         )
-        // Schedule a stale transition entry right when an active snapshot crosses staleThresholdSeconds.
+        // Schedule a stale transition entry right when an active snapshot is out of date.
         var entries = [entry]
-        let showsAge = entry.isHostOffline || entry.isPhoneNoNetwork
-        let hasActiveWork = entry.waitingCount > 0 || !entry.runningSessions.isEmpty
-        if !showsAge, let snapshot, !entry.isStale, hasActiveWork {
-            let staleAt = snapshot.generatedAt.addingTimeInterval(WatchComplicationEntry.staleThresholdSeconds)
+        let showsAge = entry.focus == .offline
+        if !showsAge, let snapshot, snapshot.hasActiveWork {
+            let staleAt = snapshot.generatedAt.addingTimeInterval(WatchComplicationReloadPlan.staleAfter)
             if staleAt > now {
                 entries.append(WatchComplicationEntry(date: staleAt, snapshot: snapshot, isPreview: false))
             }
@@ -322,30 +307,21 @@ private struct StatusComplicationView: View {
     @Environment(\.widgetRenderingMode) private var renderingMode
     let entry: WatchComplicationEntry
 
-    private enum VisualState {
-        case offline
-        case stale
-        case needsApproval
-        case running
-        case done
-        case ready
-    }
-
-    private var visualState: VisualState {
-        if entry.isHostOffline { return .offline }
-        if entry.isStale { return .stale }
-        if entry.pendingApproval != nil { return .needsApproval }
-        if !entry.runningSessions.isEmpty { return .running }
-        if !entry.doneSessions.isEmpty { return .done }
-        return .ready
-    }
-
     private var isZh: Bool {
         SharedAppGroupLanguageStore.resolveIsChinese(explicitLanguageTag: entry.snapshot?.preferredLanguageCode)
     }
 
+    private var language: AppLanguage {
+        isZh ? .zhHans : .english
+    }
+
     private func offlineText(_ style: PocketIonTime.Style) -> String {
-        entry.offlineText(hostName: hostName, isZh ? .zhHans : .english, style)
+        entry.offlineText(hostName: hostName, language, style)
+    }
+
+    /// The same words as on iPhone.
+    private func word(_ state: PocketIonConversationState) -> String {
+        state.word(language) ?? ""
     }
 
     private func t(_ en: String, _ zh: String) -> String {
@@ -356,21 +332,40 @@ private struct StatusComplicationView: View {
         renderingMode == .fullColor
     }
 
-    private var markRingTint: Color {
-        guard isFullColor else { return .white }
-        switch visualState {
-        case .offline, .stale:
-            return WatchComplicationStyle.inkOffline
-        case .done:
-            return WatchComplicationStyle.emerald
-        case .needsApproval, .running, .ready:
-            return WatchComplicationStyle.inkGlyph
+    /// The dot in the ring's gap: amber needs you, coral failed, emerald unread, otherwise none.
+    private var markStatusDotColor: Color? {
+        let color: Color
+        switch entry.focus {
+        case .needsApproval: color = WatchComplicationStyle.amber
+        case .failed: color = WatchComplicationStyle.coralDot
+        case .unread: color = WatchComplicationStyle.emerald
+        case .running, .offline, .stale, .done, .ready: return nil
+        }
+        return isFullColor ? color : .white
+    }
+
+    private var isMarkGrey: Bool {
+        entry.focus == .offline || entry.focus == .stale
+    }
+
+    /// Blue and gold, grey without a live connection, white where the watch face gives the colour.
+    @ViewBuilder
+    private func mark(size: CGFloat) -> some View {
+        if !isFullColor {
+            AntigravityBrandMonochromeMark(tint: .white, size: size, statusDotColor: markStatusDotColor)
+        } else if isMarkGrey {
+            AntigravityBrandMonochromeMark(tint: WatchComplicationStyle.markOffline, size: size)
+        } else {
+            AntigravityBrandMark(size: size, statusDotColor: markStatusDotColor, appearance: .dark)
         }
     }
 
-    private var markStatusDotColor: Color? {
-        guard visualState == .needsApproval else { return nil }
-        return isFullColor ? WatchComplicationStyle.amber : .white
+    /// Only while it goes on, or waits.
+    private var shownSteps: (current: Int, total: Int)? {
+        switch entry.focus {
+        case .needsApproval, .running: return entry.stepProgress
+        case .failed, .unread, .offline, .stale, .done, .ready: return nil
+        }
     }
 
     private var hostName: String {
@@ -380,23 +375,19 @@ private struct StatusComplicationView: View {
 
     /// Safe title only — commands are NEVER exposed on Watch Face / Smart Stack (`143` Privacy rule).
     private var primaryTitle: String {
-        switch visualState {
-        case .offline, .stale:
-            return hostName
-        case .needsApproval:
-            return entry.pendingApproval?.cascadeTitle ?? hostName
-        case .running:
-            return entry.runningSessions.first?.title ?? hostName
-        case .done:
-            return entry.doneSessions.first?.title ?? hostName
-        case .ready:
+        switch entry.focus {
+        case .needsApproval(let approval):
+            return approval.cascadeTitle
+        case .running(let session), .failed(let session), .unread(let session), .done(let session):
+            return session.title
+        case .offline, .stale, .ready:
             return hostName
         }
     }
 
     /// Safe status subtitle — strictly titles, step counts, or offline age (`143` Privacy & Offline rules).
     private func statusSubtitle(_ style: PocketIonTime.Style) -> String {
-        switch visualState {
+        switch entry.focus {
         case .offline:
             return offlineText(style)
         case .stale:
@@ -412,6 +403,10 @@ private struct StatusComplicationView: View {
             }
             let count = entry.runningSessions.count
             return count == 1 ? t("1 running", "1 项进行中") : t("\(count) running", "\(count) 项进行中")
+        case .failed:
+            return word(.failed)
+        case .unread:
+            return word(.unread)
         case .done:
             return t("Done", "已完成")
         case .ready:
@@ -421,14 +416,16 @@ private struct StatusComplicationView: View {
 
     private var subtitleColor: Color {
         guard isFullColor else { return .secondary }
-        switch visualState {
+        switch entry.focus {
         case .needsApproval:
             return WatchComplicationStyle.amber
-        case .done:
+        case .failed:
+            return WatchComplicationStyle.coral
+        case .unread:
             return WatchComplicationStyle.emerald
         case .offline, .stale:
             return WatchComplicationStyle.inkOffline
-        case .running, .ready:
+        case .running, .done, .ready:
             return WatchComplicationStyle.inkSecondary
         }
     }
@@ -453,11 +450,7 @@ private struct StatusComplicationView: View {
     private var rectangularBody: some View {
         VStack(alignment: .leading, spacing: WatchComplicationStyle.rectRowSpacing) {
             HStack(spacing: WatchComplicationStyle.rectHeaderGap) {
-                AntigravityBrandMonochromeMark(
-                    tint: markRingTint,
-                    size: WatchComplicationStyle.rectMarkSize,
-                    statusDotColor: markStatusDotColor
-                )
+                mark(size: WatchComplicationStyle.rectMarkSize)
                 Text(primaryTitle)
                     .font(WatchComplicationStyle.rectTitleFont)
                     .foregroundStyle(isFullColor ? WatchComplicationStyle.inkPrimary : .primary)
@@ -472,7 +465,7 @@ private struct StatusComplicationView: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
 
-            if let steps = entry.stepProgress, visualState == .needsApproval || visualState == .running {
+            if let steps = shownSteps {
                 ComplicationSegmentedStepBar(
                     currentStep: steps.current,
                     totalSteps: steps.total,
@@ -489,13 +482,9 @@ private struct StatusComplicationView: View {
     private var circularBody: some View {
         ZStack {
             AccessoryWidgetBackground()
-            if let steps = entry.stepProgress, visualState == .needsApproval || visualState == .running {
+            if let steps = shownSteps {
                 VStack(spacing: 1) {
-                    AntigravityBrandMonochromeMark(
-                        tint: markRingTint,
-                        size: WatchComplicationStyle.circularMarkWithRatioSize,
-                        statusDotColor: markStatusDotColor
-                    )
+                    mark(size: WatchComplicationStyle.circularMarkWithRatioSize)
                     Text("\(steps.current)/\(steps.total)")
                         .font(WatchComplicationStyle.circularRatioFont)
                         .foregroundStyle(isFullColor ? WatchComplicationStyle.inkPrimary : .primary)
@@ -503,11 +492,7 @@ private struct StatusComplicationView: View {
                         .minimumScaleFactor(0.8)
                 }
             } else {
-                AntigravityBrandMonochromeMark(
-                    tint: markRingTint,
-                    size: WatchComplicationStyle.circularMarkSoloSize,
-                    statusDotColor: markStatusDotColor
-                )
+                mark(size: WatchComplicationStyle.circularMarkSoloSize)
             }
         }
         .widgetAccentable()
@@ -516,19 +501,15 @@ private struct StatusComplicationView: View {
     // MARK: - Corner Complication
 
     private var cornerBody: some View {
-        AntigravityBrandMonochromeMark(
-            tint: markRingTint,
-            size: WatchComplicationStyle.cornerMarkSize,
-            statusDotColor: markStatusDotColor
-        )
-        .widgetAccentable()
-        .widgetLabel {
-            Text(cornerLabelText)
-        }
+        mark(size: WatchComplicationStyle.cornerMarkSize)
+            .widgetAccentable()
+            .widgetLabel {
+                Text(cornerLabelText)
+            }
     }
 
     private var cornerLabelText: String {
-        switch visualState {
+        switch entry.focus {
         case .offline:
             return entry.isPhoneNoNetwork ? t("No network", "无网络") : t("Offline", "离线")
         case .stale:
@@ -543,6 +524,10 @@ private struct StatusComplicationView: View {
                 return t("\(steps.current)/\(steps.total) · Running", "\(steps.current)/\(steps.total) · 进行中")
             }
             return t("Running", "进行中")
+        case .failed:
+            return word(.failed)
+        case .unread:
+            return word(.unread)
         case .done:
             return t("Done", "已完成")
         case .ready:
@@ -554,7 +539,7 @@ private struct StatusComplicationView: View {
 
     @ViewBuilder
     private var inlineBody: some View {
-        switch visualState {
+        switch entry.focus {
         case .offline:
             Label(offlineText(.line), systemImage: entry.isPhoneNoNetwork ? "wifi.slash" : "terminal")
                 .accessibilityLabel(offlineText(.voice))
@@ -583,6 +568,10 @@ private struct StatusComplicationView: View {
                     systemImage: "terminal"
                 )
             }
+        case .failed:
+            Label("\(primaryTitle) · \(word(.failed))", systemImage: "terminal")
+        case .unread:
+            Label("\(primaryTitle) · \(word(.unread))", systemImage: "terminal")
         case .done:
             Label(t("\(primaryTitle) · Done", "\(primaryTitle) · 已完成"), systemImage: "checkmark.circle")
         case .ready:

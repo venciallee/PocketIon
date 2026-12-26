@@ -459,22 +459,32 @@ public struct AntigravityFourDotLoadingView: View {
 
 /// PocketIon v2 Brand Open-Ring Spinner (`ion-arc` — Board 002 & Board 154).
 /// Rotates `1000ms` linear while breathing arc length `5/60 ↔ 24/60` (`1400ms ease-in-out`) on the GPU.
-/// Under Reduce Motion, stops rotating and softly pulses opacity.
+/// Under Reduce Motion, stops rotating and softly pulses opacity. `keepsTurning` is for the ring on top of a list, the one
+/// that goes on: it says that something works.
 public struct AntigravityRunningArcIndicatorView: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     public var isAnimated: Bool
     public var size: CGFloat
+    /// nil: it goes with the size.
+    public var lineWidth: CGFloat?
     public var tint: Color?
+    public var keepsTurning: Bool
 
     public init(
         isAnimated: Bool = false,
         size: CGFloat = PocketIonMetrics.Progress.inlineRingSize,
-        tint: Color? = nil
+        lineWidth: CGFloat? = nil,
+        tint: Color? = nil,
+        keepsTurning: Bool = false
     ) {
         self.isAnimated = isAnimated
         self.size = size
+        self.lineWidth = lineWidth
         self.tint = tint
+        self.keepsTurning = keepsTurning
     }
+
+    private var reduceMotion: Bool { systemReduceMotion && !keepsTurning }
 
     /// The line lies on the edge of the `size` box: half of it is outside.
     public static func lineWidth(size: CGFloat) -> CGFloat {
@@ -484,7 +494,7 @@ public struct AntigravityRunningArcIndicatorView: View {
     public var body: some View {
         let resolvedStroke = tint ?? AntigravityTheme.brandRingStroke
         let resolvedTrack = tint.map { $0.opacity(0.16) } ?? AntigravityTheme.brandRingTrack
-        let strokeWidth = Self.lineWidth(size: size)
+        let strokeWidth = lineWidth ?? Self.lineWidth(size: size)
 
         if isAnimated && !reduceMotion {
             AnimatedArcRing(

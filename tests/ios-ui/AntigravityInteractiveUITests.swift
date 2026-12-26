@@ -94,6 +94,14 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
         lock.unlock()
     }
 
+    private var artifacts: (status: Int, names: [String])?
+    /// What the computer answers when it is asked for the artifacts of a conversation.
+    func setArtifacts(_ names: [String], status: Int = 200) {
+        lock.lock()
+        artifacts = (status, names)
+        lock.unlock()
+    }
+
     func fileReadCount(uri: String) -> Int {
         lock.lock()
         defer { lock.unlock() }
@@ -1049,10 +1057,16 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
         if let method = path.split(separator: "/").last.map(String.init), Self.fileReadMethods.contains(method) {
             lock.lock()
             let isRefusing = isRefusingFileReads
+            let list = method == "GetArtifactSnapshots" ? artifacts : nil
             let file = method == "ReadFile" ? (jsonBody["uri"] as? String).flatMap { filesByUri[$0] } : nil
             lock.unlock()
             if isRefusing {
                 return (401, "application/json", Data(#"{"code":"unauthenticated","message":"unauthenticated"}"#.utf8))
+            }
+            if let list {
+                let snapshots = list.names.map { ["artifactName": $0, "artifactAbsoluteUri": "file:///demo/brain/\($0)"] }
+                let answer = list.status == 200 ? ["artifactSnapshots": snapshots] : [:]
+                return (list.status, "application/json", (try? JSONSerialization.data(withJSONObject: answer)) ?? Data())
             }
             if let file {
                 let answer: [String: Any] = [
@@ -1406,9 +1420,11 @@ final class AntigravityInteractiveUITests: XCTestCase {
     func launchLiveApp(
         serverPort: UInt16,
         hostName: String = "MacBook-Pro-Live",
-        environment: [String: String] = [:]
+        environment: [String: String] = [:],
+        arguments: [String] = []
     ) -> XCUIApplication {
         let app = XCUIApplication()
+        app.launchArguments += arguments
         app.launchEnvironment.merge(environment) { _, new in new }
         app.launchEnvironment["ANTIGRAVITY_BACKEND_URL"] = "http://127.0.0.1:\(serverPort)"
         app.launchEnvironment["ANTIGRAVITY_CSRF_TOKEN"] = "uitest-csrf-token"
@@ -2874,8 +2890,12 @@ final class AntigravityInteractiveUITests: XCTestCase {
         let draftCard = app.descendants(matching: .any)["chat-pending-draft-card"].firstMatch
         XCTAssertTrue(
             draftCard.waitForExistence(timeout: 5),
-            "Create with Prompt must show the unsent draft card rather than immediately sending /automation"
+            "Create with Prompt must show the unsent draft page rather than immediately sending /automation"
         )
+        XCTAssertEqual(app.staticTexts["new-page-title"].firstMatch.label, "Say what should run, and when")
+        XCTAssertEqual(app.staticTexts["chat-nav-title"].firstMatch.label, "New automation")
+        XCTAssertFalse(app.buttons["btn-chat-header-host-info"].exists, "Nothing stands under the name until it was sent")
+        XCTAssertFalse(app.buttons["btn-draft-recheck-host"].exists, "Nothing to retry while the computer is there")
         XCTAssertFalse(
             app.buttons[PocketIonAccessibilityID.Composer.stop].exists,
             "Create with Prompt must NOT immediately start streaming before user taps Send"
@@ -5623,7 +5643,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
 
         // The search for the first message ends by itself. More is loaded by hand.
         let loadEarlier = app.buttons
-            .matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "btn-load-earlier-server-history", "Load earlier"))
+            .matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "btn-load-earlier-server-history", "Earlier messages"))
             .firstMatch
         XCTAssertTrue(
             loadEarlier.waitForExistence(timeout: 30),

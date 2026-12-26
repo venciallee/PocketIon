@@ -156,6 +156,11 @@ public struct ChatComposerView: View {
         externalDraftText?.wrappedValue ?? draftMessageText
     }
 
+    /// What was picked from the list stands in front of the text as chips.
+    private var box: ComposerBoxText {
+        store.boxText(of: currentDraftText, onHome: isHomeComposer)
+    }
+
     private func trySelectHighlightedAutocomplete() -> Bool {
         if let onSelectHighlightedAutocomplete, onSelectHighlightedAutocomplete() {
             return true
@@ -402,6 +407,7 @@ public struct ChatComposerView: View {
         !attachedChipLabels.isEmpty
             || !store.composerAttachments.isEmpty
             || isImportingMedia
+            || !box.picked.isEmpty
             || !(store.composerWorkflowCommand?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
     }
 
@@ -497,14 +503,14 @@ public struct ChatComposerView: View {
             return lang.t("Edit message (empty to unsend)…", "编辑消息（清空即撤回）…")
         }
         if !isHomeComposer {
+            if isHostOffline {
+                return lang.t("Queue a message for when it’s back", "离线排队，恢复连接后自动发送")
+            }
             if resolvedIsWaitingForQuestion {
                 return lang.t("Or type your own answer…", "或输入你的回答…")
             }
             if resolvedIsWaitingForApproval {
                 return lang.t("Or tell the agent what to do instead…", "或者告诉 agent 改做什么…")
-            }
-            if isHostOffline {
-                return lang.t("Queue a message for when it’s back", "离线排队，恢复连接后自动发送")
             }
             if isMidTurnStreaming {
                 return lang.t("Queue for after this turn…", "本轮结束后发送…")
@@ -955,9 +961,9 @@ public struct ChatComposerView: View {
     /// Everything but the keyboard that can make the box higher or lower, so that all of it grows the same way.
     private struct BoxContents: Equatable {
         let isVoiceActive: Bool
-        let isEditingQueuedMessage: Bool
         let attachmentCount: Int
-        let workflow: String?
+        let isImportingMedia: Bool
+        let commands: [String]
         let errors: [String]
         let draft: String
     }
@@ -966,15 +972,15 @@ public struct ChatComposerView: View {
         [voiceManager.errorMessage, mediaErrorMessage].compactMap { $0 }
     }
 
-    /// At the accessibility sizes a model's name doesn't fit between two buttons.
-    private var isModelOnItsOwnLine: Bool { dynamicTypeSize.isAccessibilitySize }
+    /// From here the placeholder needs more than a line, and a model's name one of its own: it doesn't fit between two buttons.
+    private var isTextLarge: Bool { dynamicTypeSize.isAccessibilitySize }
 
     private func boxContents(isVoiceActive: Bool) -> BoxContents {
         BoxContents(
             isVoiceActive: isVoiceActive,
-            isEditingQueuedMessage: isEditingQueuedMessage,
             attachmentCount: max(store.composerAttachments.count, attachedChipLabels.count),
-            workflow: store.composerWorkflowCommand,
+            isImportingMedia: isImportingMedia,
+            commands: commands,
             errors: errorLines,
             draft: currentDraftText
         )
@@ -984,6 +990,7 @@ public struct ChatComposerView: View {
         let isActive = isInputFocused || isVoiceActive
         let rowIdentifier = isVoiceActive ? "composer-voice-recording-bar" : "composer-idle-toolbar"
         let tapEmptySpace: (() -> Void)? = isActive ? nil : { focusComposerInput() }
+        let growth = AntigravityMotion.composerHeight(reduceMotion: reduceMotion)
 
         return PocketIonComposerChromeContainer(
             isExpanded: expanded,
@@ -998,16 +1005,11 @@ public struct ChatComposerView: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(PocketIonAccessibilityID.Composer.box)
         .gesture(swipeToCancelVoice, including: isVoiceActive ? .all : .subviews)
-        // Opens and closes in one step, and the keyboard carries the box: a spring of its own at the same time
-        // gives the text view another size on every frame while the keyboard comes up, and the text lags behind.
-        .animation(
-            isVoiceActive ? AntigravityMotion.composerHeight(reduceMotion: reduceMotion) : nil,
-            value: expanded
-        )
-        .animation(
-            AntigravityMotion.composerHeight(reduceMotion: reduceMotion),
-            value: boxContents(isVoiceActive: isVoiceActive)
-        )
+        // When the keyboard comes or goes, it carries the box: a spring of its own at the same time gives the text view
+        // another size on every frame, and the text lags behind. Editing a queued message brings the keyboard too.
+        .animation(isVoiceActive ? growth : nil, value: isInputFocused)
+        .animation(isEditingQueuedMessage ? nil : growth, value: isEditingQueuedMessage)
+        .animation(growth, value: boxContents(isVoiceActive: isVoiceActive))
     }
 
     /// Swiping left while speaking cancels and brings the draft back.
@@ -1017,7 +1019,7 @@ public struct ChatComposerView: View {
                 if voiceManager.isVoiceSessionUIActive,
                    value.translation.width < -52,
                    abs(value.translation.height) < 48 {
-                    triggerVoiceHaptic(.soft)
+                    AntigravityHaptics.lightImpact()
                     voiceManager.cancelRecordingAndRestoreDraft()
                 }
             }
@@ -1037,6 +1039,8 @@ public struct ChatComposerView: View {
                 }
                 if hasAttachmentsOrWorkflow && !isVoiceActive {
                     addedThings
+                        // The line of the text has room of its own above it.
+                        .padding(.bottom, errorLines.isEmpty ? -PocketIonSpacing.s4 : 0)
                 }
                 composerErrors
                     .padding(.top, expanded ? 0 : PocketIonMetrics.Composer.topPadding)
@@ -1045,7 +1049,7 @@ public struct ChatComposerView: View {
 
             composerInputLine(expanded: expanded, isVoiceActive: isVoiceActive)
 
-            if expanded && !isVoiceActive && isModelOnItsOwnLine {
+            if expanded && !isVoiceActive && isTextLarge {
                 modelCapsule
                     .padding(.horizontal, PocketIonMetrics.Composer.textInset)
                     .transition(.opacity)
@@ -1053,19 +1057,38 @@ public struct ChatComposerView: View {
         }
     }
 
-    /// The command for the whole message and everything that was added to it, on as many lines as it needs.
+    /// The commands in front of the message, first the one that was picked from the menu of the `+`.
+    private var commands: [String] {
+        let picked = box.picked
+        guard let first = PromptCapsule.ofCommand(store.composerWorkflowCommand)?.rawToken else { return picked }
+        return [first] + picked.filter { $0.lowercased() != first.lowercased() }
+    }
+
+    private func removeCommand(_ command: String) {
+        let draft = box.draftWithout(command)
+        if PromptCapsule.ofCommand(store.composerWorkflowCommand)?.rawToken == command {
+            store.composerWorkflowCommand = nil
+        }
+        setCurrentDraftText(draft)
+    }
+
+    /// The commands of the message and everything that was added to it.
     private var addedThings: some View {
         let legacyLabels = attachedChipLabels.filter { label in
             !store.composerAttachments.contains(where: { $0.label == label })
         }
-        return ComposerChipFlow {
-            if let command = PromptCapsule.ofCommand(store.composerWorkflowCommand) {
-                PromptCapsulePillView(capsule: command, identifier: "composer-workflow-chip") {
-                    withAnimation(AntigravityMotion.composerChipInsert(reduceMotion: reduceMotion)) {
-                        store.composerWorkflowCommand = nil
+        let shown = commands
+        let count = shown.count + store.composerAttachments.count + legacyLabels.count + (isImportingMedia ? 1 : 0)
+        return ComposerChipLines(count: count) {
+            ForEach(shown, id: \.self) { command in
+                if let capsule = PromptCapsule.ofCommand(command, known: store.knownCommands) {
+                    PromptCapsulePillView(capsule: capsule, identifier: "composer-workflow-chip") {
+                        withAnimation(AntigravityMotion.composerChipInsert(reduceMotion: reduceMotion)) {
+                            removeCommand(command)
+                        }
                     }
+                    .transition(chipTransition)
                 }
-                .transition(chipTransition)
             }
             ForEach(store.composerAttachments) { chip in
                 attachmentChipView(for: chip)
@@ -1085,7 +1108,7 @@ public struct ChatComposerView: View {
         }
         .animation(
             AntigravityMotion.composerChipInsert(reduceMotion: reduceMotion),
-            value: store.composerAttachments.map(\.id) + attachedChipLabels
+            value: shown + store.composerAttachments.map(\.id) + attachedChipLabels
         )
     }
 
@@ -1096,10 +1119,11 @@ public struct ChatComposerView: View {
 
     private var importingPhotoChip: some View {
         HStack(spacing: PocketIonSpec.Chip.between) {
-            PocketIonRingSpinner(size: PocketIonSpec.Chip.remove)
+            PocketIonRingSpinner(size: PocketIonSpec.Chip.glyph)
             Text(lang.t("Adding photo…", "正在添加图片…"))
                 .pocketIonFont(.subhead)
-                .foregroundStyle(AntigravityTheme.inkSecondary)
+                .fontWeight(.medium)
+                .foregroundStyle(AntigravityTheme.inkReading)
         }
         .padding(.horizontal, PocketIonSpec.Chip.before)
         .frame(minHeight: PocketIonSpec.Button.chip)
@@ -1129,6 +1153,10 @@ public struct ChatComposerView: View {
     /// The one text field, in every state: it keeps the keyboard, so it must never leave the view tree.
     private func composerInputLine(expanded: Bool, isVoiceActive: Bool) -> some View {
         ZStack(alignment: .leading) {
+            if isTextLarge && box.text.isEmpty && !isVoiceActive {
+                largePlaceholder
+                    .padding(.vertical, PocketIonSpacing.s4)
+            }
             composerTextField
                 .padding(.vertical, PocketIonSpacing.s4)
                 .background(
@@ -1142,7 +1170,11 @@ public struct ChatComposerView: View {
                 .accessibilityIdentifier(PocketIonAccessibilityID.Composer.textInput)
                 #if canImport(UIKit)
                 // After the identifier: only the field may have it, or a test finds this view first.
-                .background(TypedTokenColor(text: currentDraftText).allowsHitTesting(false).accessibilityHidden(true))
+                .background(
+                    TypedTokenColor(text: box.text, known: store.knownCommands)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                )
                 #endif
 
             if isVoiceActive {
@@ -1168,43 +1200,56 @@ public struct ChatComposerView: View {
         }
     }
 
+    /// The field's own placeholder stays on one line and would be cut.
+    private var largePlaceholder: some View {
+        Text(resolvedPlaceholder)
+            .pocketIonFont(.callout)
+            .foregroundStyle(AntigravityTheme.inkMuted)
+            .fixedSize(horizontal: false, vertical: true)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+
     private var composerTextField: some View {
         TextField(
             resolvedPlaceholder,
             text: Binding(
-                get: { currentDraftText },
+                get: { box.text },
                 set: { newValue in
+                    let box = box
                     if MentionAutocompleteEngine.isAutocompleteReturnInsertion(
-                        previous: currentDraftText,
+                        previous: box.text,
                         updated: newValue
                     ), trySelectHighlightedAutocomplete() {
                         return
                     }
+                    // A command that is typed in front of the text by hand is no chip, even when it was one before.
+                    store.setPickedCommands(box.picked, onHome: isHomeComposer)
                     if !voiceManager.isVoiceSessionUIActive,
                        let extraction = LongText.extractLongPaste(
-                           previous: currentDraftText,
+                           previous: box.text,
                            updated: newValue,
                            columns: LongText.defaultColumns,
                            limit: LongTextDeviceThreshold.lineLimit
                        ) {
                         addPastedTextCard(extraction.card.text)
-                        let targetRemaining = extraction.remainingText
-                        if targetRemaining == currentDraftText {
-                            setCurrentDraftText(targetRemaining + "\u{200B}")
+                        let remaining = box.draft(extraction.remainingText)
+                        if remaining == currentDraftText {
+                            setCurrentDraftText(remaining + "\u{200B}")
                             Task { @MainActor in
-                                if currentDraftText == targetRemaining + "\u{200B}" {
-                                    setCurrentDraftText(targetRemaining)
+                                if currentDraftText == remaining + "\u{200B}" {
+                                    setCurrentDraftText(remaining)
                                 }
                             }
                         } else {
-                            setCurrentDraftText(targetRemaining)
+                            setCurrentDraftText(remaining)
                         }
                         return
                     }
-                    setCurrentDraftText(newValue)
+                    setCurrentDraftText(box.draft(newValue))
                 }
             ),
-            prompt: Text(resolvedPlaceholder).foregroundStyle(AntigravityTheme.inkMuted),
+            prompt: Text(isTextLarge ? "" : resolvedPlaceholder).foregroundStyle(AntigravityTheme.inkMuted),
             axis: .vertical
         )
         .lineLimit(1...PocketIonMetrics.Composer.maxVisibleLines)
@@ -1253,7 +1298,7 @@ public struct ChatComposerView: View {
                     .transition(.opacity)
             } else {
                 HStack(spacing: PocketIonMetrics.Composer.gap) {
-                    if !isModelOnItsOwnLine {
+                    if !isTextLarge {
                         modelCapsule
                             .layoutPriority(1)
                     }
@@ -1414,25 +1459,7 @@ public struct ChatComposerView: View {
         #endif
     }
 
-    private enum VoiceHapticKind {
-        case light
-        case soft
-        case medium
-    }
-
-    private func triggerVoiceHaptic(_ kind: VoiceHapticKind) {
-        #if canImport(UIKit) && os(iOS)
-        let style: UIImpactFeedbackGenerator.FeedbackStyle = switch kind {
-        case .light: .light
-        case .soft: .soft
-        case .medium: .medium
-        }
-        let generator = UIImpactFeedbackGenerator(style: style)
-        generator.impactOccurred()
-        #endif
-    }
-
-    /// Brief tactile accent wash + keyboard focus handoff when stopping dictation into text editing.
+    /// After speaking, the text is lit for a moment and the keyboard is there to change it.
     private func triggerVoiceEditHandoffHighlight() {
         voiceEditHandoffTask?.cancel()
         guard !currentDraftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
@@ -1489,11 +1516,9 @@ public struct ChatComposerView: View {
             attachedChipLabels = store.composerAttachments.map(\.label)
         }
         guard !fullText.isEmpty else { return }
-        let existing = currentDraftText
-        let merged = existing.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? fullText
-            : "\(fullText)\n\n\(existing)"
-        setCurrentDraftText(merged)
+        let box = box
+        let hasText = box.text.contains { !$0.isWhitespace }
+        setCurrentDraftText(box.draft(hasText ? "\(fullText)\n\n\(box.text)" : fullText))
         focusComposerInput()
     }
 
@@ -1676,7 +1701,6 @@ public struct ChatComposerView: View {
                 : PocketIonAccessibilityID.Composer.addContext
         ) {
             if voiceManager.isVoiceSessionUIActive {
-                triggerVoiceHaptic(.soft)
                 voiceManager.cancelRecordingAndRestoreDraft()
             } else {
                 openComposerSheet(.addContext)
@@ -1763,18 +1787,26 @@ public struct ChatComposerView: View {
             )
             .pocketIonFont(.callout)
             .foregroundStyle(AntigravityTheme.inkSecondary)
-            .lineLimit(3)
             .frame(maxWidth: .infinity, alignment: .leading)
         } else {
             let split = splitVoiceTranscriptSegments(fullDraft: trimmed, baseline: voiceBaselineDraft)
             let confirmed = Text(split.confirmed).foregroundStyle(AntigravityTheme.inkReading)
             let tentative = Text(split.tentative).foregroundStyle(AntigravityTheme.inkSecondary)
             let caret = Text(verbatim: "|").foregroundStyle(AntigravityTheme.inkReading)
-            Text("\(confirmed)\(tentative)\(caret)")
+            let transcript = Text("\(confirmed)\(tentative)\(caret)")
                 .pocketIonFont(.callout)
-                .accessibilityLabel(trimmed)
-            .lineLimit(3)
-            .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            // As high as the field would be with this text, and always at the last word.
+            transcript
+                .lineLimit(PocketIonMetrics.Composer.maxVisibleLines)
+                .hidden()
+                .overlay {
+                    ScrollView(showsIndicators: false) {
+                        transcript.accessibilityLabel(trimmed)
+                    }
+                    .defaultScrollAnchor(.bottom)
+                    .scrollBounceBehavior(.basedOnSize)
+                }
         }
     }
 
@@ -1949,8 +1981,7 @@ public struct ChatComposerView: View {
             handleImmediateClientAction(cmd)
             return
         }
-        let updated = SlashCommandItem.applySelection(cmd, toDraft: currentDraftText)
-        setCurrentDraftText(updated)
+        setCurrentDraftText(store.pickCommand(cmd, forDraft: currentDraftText, onHome: isHomeComposer))
     }
 
     private func handleImmediateClientAction(_ cmd: SlashCommandItem, rawDraft: String? = nil) {
@@ -1977,7 +2008,6 @@ public struct ChatComposerView: View {
     private func handleTrailingAction() {
         switch trailingActionMode {
         case .mic:
-            triggerVoiceHaptic(.light)
             voiceManager.toggleRecording(
                 existingDraft: currentDraftText,
                 appLanguage: lang,
@@ -1991,7 +2021,6 @@ public struct ChatComposerView: View {
         case .send:
             submitMessage()
         case .voiceStop:
-            triggerVoiceHaptic(.light)
             voiceManager.stopRecordingAndKeepDraft()
             triggerVoiceEditHandoffHighlight()
         case .confirmEdit:
@@ -2023,6 +2052,12 @@ public struct ChatComposerView: View {
         if !isHomeComposer {
             dismissComposerKeyboard()
         }
+    }
+
+    /// For a place that takes only words: the command goes in front of them and leaves the box.
+    private func takeMessageWithCommand(_ text: String) -> String {
+        defer { store.composerWorkflowCommand = nil }
+        return PromptCapsule.messageOf(store.composerWorkflowCommand, text: text)
     }
 
     private func submitMessage(
@@ -2099,13 +2134,13 @@ public struct ChatComposerView: View {
         }()
         let didDispatch: Bool
         if isSendNowAction, let onSendNow {
-            onSendNow(trimmed)
+            onSendNow(takeMessageWithCommand(trimmed))
             didDispatch = true
         } else if resolvedIsWaitingForQuestion, let onSubmitQuestionAnswer {
-            onSubmitQuestionAnswer(trimmed)
+            onSubmitQuestionAnswer(takeMessageWithCommand(trimmed))
             didDispatch = true
         } else if resolvedIsWaitingForApproval, let onSubmitApprovalFeedback {
-            onSubmitApprovalFeedback(trimmed)
+            onSubmitApprovalFeedback(takeMessageWithCommand(trimmed))
             didDispatch = true
         } else if let onSubmitDraft {
             onSubmitDraft(trimmed)

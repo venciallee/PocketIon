@@ -28,6 +28,7 @@ import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.ConversationSyncState
 import dev.antigravity.shared.domain.ReviewAndVcsState
+import dev.antigravity.shared.domain.conversationComputerName
 import dev.antigravity.shared.domain.from
 import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.AppLanguage
@@ -40,7 +41,6 @@ import dev.antigravity.shared.model.FilePatchDiff
 import dev.antigravity.shared.model.GitHubPullRequestInfo
 import dev.antigravity.shared.model.SheetListFailure
 import dev.antigravity.shared.model.SheetListState
-import dev.antigravity.shared.model.UeWords
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -167,7 +167,8 @@ fun ArtifactsSheet(
         ),
         skeleton = SheetSkeleton(tabs = true, sectionTitle = true, what = tr("artifacts", "产物")),
         lastRow = load.state.toLastRow(load.retry),
-        tags = SheetTags(empty = "overview-empty-state", failed = "artifacts-failed"),
+        tags = SheetTags(refresh = "artifacts-pull-refresh", empty = "overview-empty-state", failed = "artifacts-failed"),
+        onRefresh = load.pull,
         page = drilldownTarget?.let { target ->
             {
                 ArtifactsSheetPage(
@@ -328,7 +329,8 @@ private fun rememberSummary(coordinator: AntigravityCoreCoordinator, cascadeId: 
     )
 }
 
-private class ArtifactsLoad(val state: SheetListState, val retry: () -> Unit)
+/** @param pull null where the list can't be pulled. */
+private class ArtifactsLoad(val state: SheetListState, val retry: () -> Unit, val pull: (suspend () -> Unit)?)
 
 /**
  * Asks the computer for the list when the sheet opens, after Retry, and when the computer comes back. Someone waits for
@@ -385,6 +387,18 @@ private fun rememberArtifactsLoad(
         attempt += 1
     }
 
+    // Quiet: the ring says that it works, the last row how it ended.
+    val pull: suspend () -> Unit = {
+        thrown = try {
+            coordinator.refreshArtifactsFromPull(cascadeId)
+            null
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            SheetListFailure.from(error, latestChannel)
+        }
+    }
+
     var wasOffline by remember(cascadeId) { mutableStateOf(isOffline) }
     LaunchedEffect(isOffline) {
         // It opened or stayed without a computer: what is said now would be about nothing.
@@ -399,13 +413,12 @@ private fun rememberArtifactsLoad(
         // The changed files come with another request. Without a row its failure counts too: "No artifacts yet" would be a guess.
         else -> review.artifactsLoadFailure ?: review.turnDiffLoadFailure?.listFailure.takeIf { !hasRows } ?: thrown
     }
-    val computer = if (coordinator.isSummaryCloudRuntime(cascadeId, summary)) {
-        UeWords.cloud(lang)
-    } else {
-        (summary?.originHostName ?: connection.activeHost?.hostname).orEmpty()
-            .removePrefix("Offline · ")
-            .removePrefix("Connecting · ")
-    }
+    val computer = connection.conversationComputerName(
+        isInCloud = coordinator.isSummaryCloudRuntime(cascadeId, summary),
+        originInstanceUuid = summary?.originInstanceUuid,
+        originHostName = summary?.originHostName,
+        language = lang,
+    )
     return ArtifactsLoad(
         state = SheetListState.of(
             hasRows = hasRows,
@@ -418,5 +431,6 @@ private fun rememberArtifactsLoad(
             isPhoneOffline = !coordinator.isVerificationMode && !connection.isDeviceNetworkReachable,
         ),
         retry = ::load,
+        pull = pull.takeIf { !coordinator.isVerificationMode && connection.hasPairedBackend },
     )
 }

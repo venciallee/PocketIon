@@ -319,6 +319,8 @@ struct PocketIonSheetInkButton: View {
 
     let title: String
     let size: Size
+    /// It works on it: the ring takes the place of the words, and the button keeps its size.
+    var isLoading = false
     var identifier: String?
     let action: () -> Void
 
@@ -328,6 +330,7 @@ struct PocketIonSheetInkButton: View {
                 .pocketIonFont(size.style)
                 .fontWeight(size == .row ? .medium : nil)
                 .foregroundStyle(AntigravityTheme.inkReading)
+                .pocketIonRingInPlace(isLoading: isLoading)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, size.sides)
                 .frame(maxWidth: size == .full ? .infinity : nil, minHeight: size.height)
@@ -336,6 +339,8 @@ struct PocketIonSheetInkButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(AntigravityTactileButtonStyle())
+        .disabled(isLoading)
+        .accessibilityLabel(title)
         .modifier(OptionalAccessibilityIdentifierModifier(identifier: identifier))
     }
 

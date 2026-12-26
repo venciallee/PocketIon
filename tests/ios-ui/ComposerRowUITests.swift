@@ -23,13 +23,35 @@ extension AntigravityInteractiveUITests {
         let input = app.descendants(matching: .any)[PocketIonAccessibilityID.Composer.textInput].firstMatch
         XCTAssertTrue(input.waitForExistence(timeout: 12))
 
+        try checkEveryIdleState(of: input, in: app)
+    }
+
+    @MainActor
+    func testComposerRowNeverMovesInAConversationInWhichNothingRuns() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+        let app = launchLiveApp(serverPort: server.port, environment: ["ANTIGRAVITY_UITEST_FAKE_MICROPHONE": "1"])
+        XCTAssertTrue(app.buttons[PocketIonAccessibilityID.Home.sidebarButton].firstMatch.waitForExistence(timeout: 12))
+        XCTAssertTrue(openSampleReviewFromHome(in: app), "Expected seeded conversation row on Home")
+        let input = app.descendants(matching: .any)[PocketIonAccessibilityID.Composer.textInput].firstMatch
+        XCTAssertTrue(input.waitForExistence(timeout: 8))
+
+        try checkEveryIdleState(of: input, in: app)
+    }
+
+    private func checkEveryIdleState(of input: XCUIElement, in app: XCUIApplication) throws {
+        let box = app.descendants(matching: .any)[PocketIonAccessibilityID.Composer.box].firstMatch
         assertComposerRow("empty", action: PocketIonAccessibilityID.Composer.mic, in: app)
+        XCTAssertEqual(box.frame.height, 50, accuracy: 0.5, "Height with one line")
+        XCTAssertEqual(input.frame.minX - box.frame.minX, 51, accuracy: 0.5, "Text with one line")
+
         input.tap()
         XCTAssertTrue(app.buttons[PocketIonAccessibilityID.Composer.model].firstMatch.waitForExistence(timeout: 4))
         assertComposerRow("focused", action: PocketIonAccessibilityID.Composer.mic, in: app)
+        XCTAssertEqual(input.frame.minX - box.frame.minX, 16, accuracy: 0.5, "Text with two lines")
         try assertModelStandsBesidePlus(in: app)
 
-        app.buttons[PocketIonAccessibilityID.Composer.mic].firstMatch.tap()
+        tapBesideTheCircle(of: PocketIonAccessibilityID.Composer.mic, in: app)
         XCTAssertTrue(app.buttons[PocketIonAccessibilityID.Composer.voiceStop].firstMatch.waitForExistence(timeout: 4))
         assertComposerRow(
             "speaking",
@@ -37,7 +59,7 @@ extension AntigravityInteractiveUITests {
             action: PocketIonAccessibilityID.Composer.voiceStop,
             in: app
         )
-        app.buttons[PocketIonAccessibilityID.Composer.voiceCancel].firstMatch.tap()
+        tapBesideTheCircle(of: PocketIonAccessibilityID.Composer.voiceCancel, in: app)
         XCTAssertTrue(app.buttons[PocketIonAccessibilityID.Composer.mic].firstMatch.waitForExistence(timeout: 4))
 
         input.tap()
@@ -45,6 +67,13 @@ extension AntigravityInteractiveUITests {
         assertComposerRow("one word", action: PocketIonAccessibilityID.Composer.send, in: app)
         input.typeText("\n" + Self.sixLines)
         assertComposerRow("six lines", action: PocketIonAccessibilityID.Composer.send, in: app)
+    }
+
+    /// The circle is 36 wide and what takes the touch is 44.
+    private func tapBesideTheCircle(of button: String, in app: XCUIApplication) {
+        app.buttons[button].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .withOffset(CGVector(dx: 0, dy: 20))
+            .tap()
     }
 
     @MainActor
@@ -102,11 +131,13 @@ extension AntigravityInteractiveUITests {
         let box = app.descendants(matching: .any)[PocketIonAccessibilityID.Composer.box].firstMatch
         XCTAssertLessThan(retry.frame.maxY, box.frame.minY, "Retry must stand under the message, not in the composer")
         XCTAssertTrue(app.staticTexts["Run the tests"].firstMatch.exists, "What was typed must still be there")
-        assertComposerRow("a message failed", action: PocketIonAccessibilityID.Composer.mic, in: app)
+        XCTAssertEqual(input.value as? String, "Run the tests", "What was typed must be back in the box")
+        assertComposerRow("a message failed", action: PocketIonAccessibilityID.Composer.send, in: app)
 
         server.setRefusingMessages(false)
         retry.tap()
         XCTAssertTrue(reason.waitForNonExistence(timeout: 20), "Retry must send it")
+        XCTAssertNotEqual(input.value as? String, "Run the tests", "It was sent, so it must not wait in the box too")
     }
 
     @MainActor
@@ -118,7 +149,8 @@ extension AntigravityInteractiveUITests {
         assertComposerRow("with a file", action: PocketIonAccessibilityID.Composer.send, in: app)
         try assertModelStandsBesidePlus(in: app)
 
-        app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]
+        let largestText = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]
+        app.launchArguments += largestText
         app.launch()
         let model = app.buttons[PocketIonAccessibilityID.Composer.model].firstMatch
         XCTAssertTrue(model.waitForExistence(timeout: 10))
@@ -127,6 +159,14 @@ extension AntigravityInteractiveUITests {
         let input = app.descendants(matching: .any)[PocketIonAccessibilityID.Composer.textInput].firstMatch
         XCTAssertLessThanOrEqual(model.frame.maxY, plus.frame.minY, "The model must stand on its own line above the row")
         XCTAssertGreaterThanOrEqual(model.frame.minY, input.frame.maxY - 1, "The model must stand under the text")
+
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+        let home = launchLiveApp(serverPort: server.port, arguments: largestText)
+        let box = home.descendants(matching: .any)[PocketIonAccessibilityID.Composer.box].firstMatch
+        XCTAssertTrue(box.waitForExistence(timeout: 12))
+        assertComposerRow("largest text, empty", action: PocketIonAccessibilityID.Composer.mic, in: home)
+        XCTAssertGreaterThan(box.frame.height, 70, "The words in the empty box must take a second line, not be cut")
     }
 
     private func assertModelStandsBesidePlus(in app: XCUIApplication, line: UInt = #line) throws {

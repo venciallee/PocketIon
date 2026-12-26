@@ -45,9 +45,11 @@ public struct ComposerBoxText: Sendable, Equatable {
     }
 
     /// The box with a `message` back under its text. The commands of the message that are `known` become chips, unless
-    /// the box has one already (`hasCommand`): then they stay words in front of the message.
+    /// the box has one already (`hasCommand`): then they stay words in front of the message. A message that the box
+    /// begins with is there already.
     public func restoring(_ message: String, known: KnownCommands, hasCommand: Bool? = nil) -> ComposerBoxText {
         let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        if draft.hasPrefix(trimmed), draft.dropFirst(trimmed.count).first?.isWhitespace != false { return self }
         let commands = (hasCommand ?? !picked.isEmpty)
             ? []
             : UserPromptCapsuleParser.leadingSlashCommandRanges(trimmed).prefix { known.contains(String(trimmed[$0])) }

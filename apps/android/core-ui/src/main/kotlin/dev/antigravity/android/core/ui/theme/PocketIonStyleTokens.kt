@@ -477,7 +477,6 @@ data class PocketIonComponentMetrics(
     val filterPillHorizontalPadding: Dp = 13.dp,
     /** 36dp floating glass toolbar pill ("MacBook Pro", `+128 −14`, `v2-ds-standard`: height 36, padH 14, r18). */
     val toolbarPillHeight: Dp = 36.dp,
-    val glassCircleButtonSize: Dp = 44.dp,
     val glassPillHeight: Dp = 40.dp,
     val glassDiffPillHeight: Dp = 36.dp,
     val glassDonePillHeight: Dp = 38.dp,

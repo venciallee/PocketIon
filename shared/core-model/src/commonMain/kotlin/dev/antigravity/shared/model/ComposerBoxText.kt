@@ -20,7 +20,8 @@ public data class ComposerBoxText(
 
     /**
      * The box with a [message] back under its text. The commands of the message that are [known] become chips, unless
-     * the box has one already ([hasCommand]): then they stay words in front of the message.
+     * the box has one already ([hasCommand]): then they stay words in front of the message. A message that the box
+     * begins with is there already.
      */
     public fun restoring(
         message: String,
@@ -28,6 +29,8 @@ public data class ComposerBoxText(
         hasCommand: Boolean = picked.isNotEmpty(),
     ): ComposerBoxText {
         val trimmed = message.trim()
+        val draft = draft()
+        if (draft.startsWith(trimmed) && draft.getOrNull(trimmed.length)?.isWhitespace() != false) return this
         val commands = if (hasCommand) {
             emptyList()
         } else {

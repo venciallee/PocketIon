@@ -1499,27 +1499,7 @@ private fun AntigravityAppShell(
                                 slashTriggerNonce = chatSlashTriggerNonce,
                                 forceSlashPopupNonce = chatForceSlashPopupNonce,
                                 onBiometricPrompt = onBiometricPrompt,
-                                onRetryLoadSteps = {
-                                    if (coordinator.chatState.value.pendingDraftConversation != null &&
-                                        coordinator.chatState.value.activeCascadeId.isBlank()
-                                    ) {
-                                        scope.launch {
-                                            val conn = coordinator.connectionState.value
-                                            val probed = if (conn.activeHost?.channel == dev.antigravity.shared.model.RemoteConnectionChannel.CLOUD_RELAY &&
-                                                conn.isDeviceNetworkReachable
-                                            ) {
-                                                runCatching { coordinator.refreshAvailableRelayHosts(verifyEndToEnd = false) }.getOrNull()
-                                            } else {
-                                                null
-                                            }
-                                            if (probed == null) {
-                                                runCatching { coordinator.reconnectNow() }
-                                            }
-                                        }
-                                    } else {
-                                        stepSyncRetryNonce += 1
-                                    }
-                                },
+                                onRetryLoadSteps = { stepSyncRetryNonce += 1 },
                                 sendScope = scope,
                             )
 

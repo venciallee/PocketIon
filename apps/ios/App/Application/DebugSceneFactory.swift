@@ -266,6 +266,12 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
     case sidebarPinned = "UE01E_SIDEBAR_PINNED"
     case sidebarOffline = "UE01F_SIDEBAR_OFFLINE"
     case sidebarFolded = "UE01G_SIDEBAR_FOLDED"
+    case newAutomation = "UE06_NEW_AUTOMATION"
+    case newAutomationOffline = "UE06_NEW_AUTOMATION_OFFLINE"
+    case newAutomationNoInternet = "UE06_NEW_AUTOMATION_NO_INTERNET"
+    case newConversation = "UE06_NEW_CONVERSATION"
+    case newConversationOffline = "UE06_NEW_CONVERSATION_OFFLINE"
+    case newConversationOneComputer = "UE06_NEW_CONVERSATION_ONE_COMPUTER"
     case conversationOverview = "UE07C_CONVERSATION_OVERVIEW"
     case artifactsLoading = "UE07C_ARTIFACTS_LOADING"
     case artifactsEmpty = "UE07C_ARTIFACTS_EMPTY"
@@ -281,6 +287,7 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
     case sheetShortPinned = "UE20_SHEET_SHORT_PINNED"
     case modelUsage = "UE09B_MODEL_USAGE"
     case liveActivityLive = "UE13B_LIVE_ACTIVITY_LIVE"
+    case widgets = "UE13D_WIDGETS"
     case richMediaStress = "UE07D_RICH_MEDIA_STRESS"
     case markdownPreviewStress = "UE07I_MARKDOWN_PREVIEW_STRESS"
     case stepsRailRunning = "UE07E_STEPS_RAIL_RUNNING"
@@ -290,6 +297,8 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
     case tableGroups = "UE07I_TABLE_GROUPS"
     case tableWide = "UE07J_TABLE_WIDE"
     case tableNames = "UE07K_TABLE_NAMES"
+    case topOfList = "UE07L_TOP_OF_LIST"
+    case activitySwarm = "UE07M_ACTIVITY_SWARM"
 
     public static func resolve(_ raw: String) -> ShowcaseSceneCase? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -341,6 +350,18 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
             return .sidebarOffline
         case "ue01g", "sidebar-folded":
             return .sidebarFolded
+        case "ue06-new-automation", "new-automation":
+            return .newAutomation
+        case "ue06-new-automation-offline", "new-automation-offline":
+            return .newAutomationOffline
+        case "ue06-new-automation-no-internet", "new-automation-no-internet":
+            return .newAutomationNoInternet
+        case "ue06-new-conversation", "new-conversation":
+            return .newConversation
+        case "ue06-new-conversation-offline", "new-conversation-offline":
+            return .newConversationOffline
+        case "ue06-new-conversation-one-computer", "new-conversation-one-computer":
+            return .newConversationOneComputer
         case "ue07c", "conversation-overview", "overview":
             return .conversationOverview
         case "ue07c-loading", "artifacts-loading":
@@ -371,6 +392,8 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
             return .modelUsage
         case "ue13b", "live-activity-live", "dynamic-island":
             return .liveActivityLive
+        case "ue13d", "widgets":
+            return .widgets
         case "ue07d", "rich-media-stress", "rich-media":
             return .richMediaStress
         case "ue07i", "markdown-preview-stress", "markdown-preview":
@@ -389,6 +412,10 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
             return .tableWide
         case "ue07k", "table-names":
             return .tableNames
+        case "ue07l", "top-of-list":
+            return .topOfList
+        case "ue07m", "activity-swarm":
+            return .activitySwarm
         default:
             return nil
         }
@@ -399,9 +426,34 @@ extension ShowcaseSceneCase {
     /// What a scene needs of the store besides its data.
     @MainActor
     func prepare(_ store: AntigravitySessionStore) {
-        guard self == .welcomeConnecting else { return }
-        store.isConnectingToBackend = true
-        // The long way of saying it, which must not be on screen.
-        store.connectionStatusText = "Pairing with MacBook Pro via Google Cloud Relay…"
+        switch self {
+        case .welcomeConnecting:
+            store.isConnectingToBackend = true
+            // The long way of saying it, which must not be on screen.
+            store.connectionStatusText = "Pairing with MacBook Pro via Google Cloud Relay…"
+        case .newAutomation, .newAutomationOffline, .newAutomationNoInternet:
+            store.hasPairedBackend = true
+            store.openAutomationPromptDraft()
+            store.isDeviceNetworkReachable = self != .newAutomationNoInternet
+            if self == .newAutomationOffline { takeActiveComputerOffline(store) }
+        case .newConversation, .newConversationOffline, .newConversationOneComputer:
+            store.hasPairedBackend = true
+            _ = store.createConversationInProject("ledger-svc")
+            if self != .newConversation { takeActiveComputerOffline(store) }
+            if self == .newConversationOneComputer {
+                store.hosts = store.hosts.filter { $0.instanceId == store.activeHost.instanceId }
+            }
+        default:
+            break
+        }
+    }
+
+    @MainActor
+    private func takeActiveComputerOffline(_ store: AntigravitySessionStore) {
+        store.hosts = store.hosts.map { host in
+            var host = host
+            host.isOnline = host.instanceId != store.activeHost.instanceId
+            return host
+        }
     }
 }
