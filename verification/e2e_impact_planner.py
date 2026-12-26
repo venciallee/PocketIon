@@ -88,6 +88,7 @@ ALL_XCUITESTS: list[str] = [
     "testNameOfSeveralRowsHoldsStillWhileItsTableMoves",
     # ComposerRowUITests.swift, an extension of the same class
     "testComposerRowNeverMovesOnHome",
+    "testComposerRowNeverMovesInAConversationInWhichNothingRuns",
     "testComposerRowNeverMovesInAConversation",
     "testFailedMessageSaysSoUnderItAndNotInTheComposer",
     "testComposerRowKeepsItsPlaceWithAFileAndAtTheLargestText",
@@ -887,6 +888,7 @@ def classify_file(path: str) -> dict[str, Any]:
             "testLongTextMessageCardOpenCopyAndPreserveScroll",
             "testLongPasteBecomesComposerCardEditRemoveAndSend",
             "testComposerRowNeverMovesOnHome",
+            "testComposerRowNeverMovesInAConversationInWhichNothingRuns",
             "testComposerRowNeverMovesInAConversation",
             "testComposerRowKeepsItsPlaceWithAFileAndAtTheLargestText",
             "testFailedMessageSaysSoUnderItAndNotInTheComposer",
