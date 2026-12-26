@@ -1034,7 +1034,9 @@ internal fun resolveHistoryPaginationTopState(
     }
 
     // Paging error at top boundary: local retry capsule (NEVER falsely falls through to exhausted).
-    if (!errorMessage.isNullOrBlank()) {
+    // Offline comes before it: another try could only fail again.
+    val isOffline = !isNetworkReachable || !isHostOnline
+    if (!isOffline && !errorMessage.isNullOrBlank()) {
         return HistoryPaginationTopState(
             phase = HistoryPaginationPhase.RETRYABLE_ERROR,
             isAtTopBoundary = true,
@@ -1075,7 +1077,7 @@ internal fun resolveHistoryPaginationTopState(
     )
 
     if (!confirmedExhausted) {
-        if (!isNetworkReachable || !isHostOnline) {
+        if (isOffline) {
             return HistoryPaginationTopState(
                 phase = HistoryPaginationPhase.OFFLINE_CACHED_ONLY,
                 isAtTopBoundary = true,

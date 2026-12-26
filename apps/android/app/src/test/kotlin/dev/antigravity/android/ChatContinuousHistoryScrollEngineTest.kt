@@ -1252,6 +1252,27 @@ class ChatContinuousHistoryScrollEngineTest {
     }
 
     @Test
+    fun offlineIsSaidBeforeAnEarlierFailure() {
+        fun phase(isNetworkReachable: Boolean, isHostOnline: Boolean) = resolveHistoryPaginationTopState(
+            hiddenPrefixCount = 0,
+            hasUnloadedServerHistoryPrefix = true,
+            isAtTopBoundary = true,
+            failedBeforeStepIndex = 500,
+            errorMessage = "Request timed out",
+            isNetworkReachable = isNetworkReachable,
+            isHostOnline = isHostOnline,
+            oldestLoadedStepIndex = 500,
+            knownTotalStepCount = 600,
+            loadedStepsNotEmpty = true,
+            totalDisplayItemCount = 80,
+            hasExploredHistory = true,
+        ).phase
+        assertEquals(HistoryPaginationPhase.OFFLINE_CACHED_ONLY, phase(isNetworkReachable = false, isHostOnline = true))
+        assertEquals(HistoryPaginationPhase.OFFLINE_CACHED_ONLY, phase(isNetworkReachable = true, isHostOnline = false))
+        assertEquals(HistoryPaginationPhase.RETRYABLE_ERROR, phase(isNetworkReachable = true, isHostOnline = true))
+    }
+
+    @Test
     fun slowNetworkSilentPrefetchStaysHiddenAwayFromTopAndPromotesWithoutDuplicateRpcAtTop() {
         val scope = defaultScope()
         val tracker = ChatRemoteRelaySessionTracker()
