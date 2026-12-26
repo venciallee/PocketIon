@@ -589,8 +589,8 @@ class PickSheetsTest {
             host.gate = answer
             host.calls.clear()
             composeRule.onNodeWithTag("branch-picker-retry-button").performClick()
-            // The tap only changes state, and the sheet starts the search when it is composed again. A phone does that by
-            // itself after every tap. Here `waitUntil` alone doesn't, as long as nothing is drawn meanwhile.
+            // The tap only changes state, and the sheet looks for the computer when it is composed again. A phone composes
+            // by itself after a tap. In a test it takes this, because `waitUntil` alone never tells Compose that state changed.
             composeRule.waitForIdle()
             composeRule.waitUntil("nobody looks for the computer", 10_000) { host.calls.isNotEmpty() }
             host.coordinator.connectionStore.onNetworkStatusChanged(
