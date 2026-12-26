@@ -20,6 +20,15 @@ extension AntigravityInteractiveUITests {
         XCTAssertTrue(app.buttons[Self.commandChip].waitForExistence(timeout: 6), line: line)
     }
 
+    /// A line of a sent message, not the same words in the title above.
+    private func sentLine(_ words: String, in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@", "step-user-"))
+            .descendants(matching: .any)
+            .matching(NSPredicate(format: "label == %@", words))
+            .firstMatch
+    }
+
     private func chipName(in app: XCUIApplication) -> XCUIElement {
         app.staticTexts["\(Self.commandChip)-name"].firstMatch
     }
@@ -59,7 +68,7 @@ extension AntigravityInteractiveUITests {
         XCTAssertTrue(waitUntilCondition(timeout: 8) {
             server.sentMessageBodiesSnapshot().contains { $0.contains("/browser") }
         }, "A command alone is a message")
-        let withCommand = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "/browser")).firstMatch
+        let withCommand = sentLine("/browser", in: app)
         XCTAssertTrue(withCommand.waitForExistence(timeout: 8))
 
         let input = app.descendants(matching: .any)[PocketIonAccessibilityID.Composer.textInput].firstMatch
@@ -67,9 +76,10 @@ extension AntigravityInteractiveUITests {
         input.typeText("Thanks")
         XCTAssertTrue(send.waitForExistence(timeout: 4))
         send.tap()
-        let plain = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Thanks")).firstMatch
+        let plain = sentLine("Thanks", in: app)
         XCTAssertTrue(plain.waitForExistence(timeout: 8))
         XCTAssertTrue(waitUntilResting(plain, for: 0.4, timeout: 6))
+        XCTAssertTrue(withCommand.exists, "It has the same name once the computer has the message")
         XCTAssertEqual(withCommand.frame.height, plain.frame.height, accuracy: 0.5, "A command never makes a line higher")
         attachScreenshot(named: "Chips_In_Sent_Message")
     }
@@ -126,6 +136,10 @@ extension AntigravityInteractiveUITests {
         var app = launchLiveApp(serverPort: server.port)
         var input = app.descendants(matching: .any)[PocketIonAccessibilityID.Composer.textInput].firstMatch
         XCTAssertTrue(input.waitForExistence(timeout: 12))
+        // The skills are on the computer, a message to the Cloud doesn't have them.
+        let project = app.descendants(matching: .any)["home-project-selector"].firstMatch
+        XCTAssertTrue(project.waitForExistence(timeout: 5))
+        selectHomeProject("sample_app_ai", selector: project, in: app)
         input.tap()
         input.typeText("/rel")
         let skill = app.buttons["composer-slash-item-release-notes"].firstMatch

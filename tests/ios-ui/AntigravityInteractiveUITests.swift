@@ -4723,7 +4723,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
     /// Picks a project in the Home project selector menu and waits until the selector shows it.
     /// A tap that lands while the menu is still animating in can be dropped, which left Home on
     /// the cloud project and hid the Desktop-only Add Context rows (Batch #37).
-    private func selectHomeProject(
+    func selectHomeProject(
         _ name: String,
         selector projectSelector: XCUIElement,
         in app: XCUIApplication,
