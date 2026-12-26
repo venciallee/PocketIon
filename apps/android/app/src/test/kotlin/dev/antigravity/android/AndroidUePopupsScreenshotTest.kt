@@ -335,9 +335,6 @@ class AndroidUePopupsScreenshotTest(private val look: Look) {
     // endregion
 
     companion object {
-    // endregion
-
-    companion object {
         private val TABLE = """
             ## Load test
 
