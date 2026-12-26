@@ -7,7 +7,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -118,7 +117,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -168,7 +166,6 @@ import dev.antigravity.android.core.ui.components.AntigravityPullToRefreshIndica
 import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
 import dev.antigravity.android.core.ui.components.PocketIonBrandTile
 import dev.antigravity.android.core.ui.components.PocketIonComposerChrome
-import dev.antigravity.android.core.ui.components.PocketIonComposerTextLine
 import dev.antigravity.android.core.ui.components.PocketIonDoneCheckMorph
 import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
 import dev.antigravity.android.core.ui.components.PocketIonListRow
@@ -189,13 +186,16 @@ import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
 import dev.antigravity.android.core.ui.theme.AntigravityExtendedColors
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
+import dev.antigravity.android.ui.chat.COMPOSER_MAX_LINES
 import dev.antigravity.android.ui.chat.ChatGlyphs
 import dev.antigravity.android.ui.chat.ComposerActionSlot
 import dev.antigravity.android.ui.chat.ComposerActionState
+import dev.antigravity.android.ui.chat.ComposerFieldFrame
 import dev.antigravity.android.ui.chat.ComposerLeadingSlot
 import dev.antigravity.android.ui.chat.ComposerModelLine
 import dev.antigravity.android.ui.chat.ComposerRowMiddle
-import dev.antigravity.android.ui.chat.ComposerVoiceTranscript
+import dev.antigravity.android.ui.chat.ComposerTextArea
+import dev.antigravity.android.ui.chat.rememberDictationHandoff
 import dev.antigravity.android.ui.hostStatusSlot
 import dev.antigravity.android.ui.connectionLostText
 import dev.antigravity.android.ui.hostStatusText
@@ -203,6 +203,7 @@ import dev.antigravity.android.ui.text
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.antigravityColors
+import dev.antigravity.android.core.ui.theme.isAccessibilityTextSize
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.ui.chat.ComposerAttachmentsStrip
 import dev.antigravity.android.ui.chat.SlashCommandHighlightVisualTransformation
@@ -2463,7 +2464,7 @@ fun AgentsHomeScreen(
                                 instanceUuidOverride = homePrewarmOriginUuid,
                             )
                         }
-                        var homeEditHandoffHighlight by remember { mutableStateOf(false) }
+                        val homeDictationHandoff = rememberDictationHandoff(homeInputFocusRequester)
                         val isHomeVoiceActive = voiceController.isVoiceSessionUiActive
                         val hasHomeContent = draftText.isNotBlank() ||
                             workspaceState.attachedComposerChips.isNotEmpty() ||
@@ -2473,15 +2474,6 @@ fun AgentsHomeScreen(
                             draftText = draftText,
                             hasAttachments = workspaceState.attachedComposerChips.isNotEmpty(),
                             workflowCommand = composerWorkflowCommand,
-                        )
-                        val homeEditHighlightBgState = animateColorAsState(
-                            targetValue = if (homeEditHandoffHighlight) {
-                                colors.inkReading.copy(alpha = 0.12f)
-                            } else {
-                                Color.Transparent
-                            },
-                            animationSpec = tween(durationMillis = if (homeEditHandoffHighlight) 160 else 320),
-                            label = "home-voice-edit-handoff",
                         )
                         val homeVoiceContextHint = remember(draftText, scopedSummaries) {
                             buildList {
@@ -2579,12 +2571,7 @@ fun AgentsHomeScreen(
                                     onStopDictation = {
                                         voiceController.stopRecordingAndKeepDraft()
                                         if (draftText.isNotBlank() || voiceController.confirmedTranscript.isNotBlank()) {
-                                            runCatching { homeInputFocusRequester.requestFocus() }
-                                            scope.launch {
-                                                homeEditHandoffHighlight = true
-                                                delay(260L)
-                                                homeEditHandoffHighlight = false
-                                            }
+                                            homeDictationHandoff.start()
                                         }
                                     },
                                     onSend = {
@@ -2671,136 +2658,109 @@ fun AgentsHomeScreen(
                                 )
                             }
 
-                            if (isHomeVoiceActive) {
-                                PocketIonComposerTextLine(isExpanded = true) {
-                                    ComposerVoiceTranscript(voiceController, draftText)
+                            ComposerTextArea(
+                                isExpanded = isHomeComposerExpanded,
+                                isLit = homeDictationHandoff.isLit,
+                                voiceController = voiceController,
+                                draftText = draftText,
+                            ) { minHeight ->
+                                var homeFieldValue by remember {
+                                    mutableStateOf(
+                                        TextFieldValue(
+                                            text = draftText,
+                                            selection = TextRange(draftText.length),
+                                        ),
+                                        policy = neverEqualPolicy(),
+                                    )
                                 }
-                            } else {
-                                PocketIonComposerTextLine(isExpanded = isHomeComposerExpanded) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(style.radii.sm8))
-                                            .drawBehind { drawRect(homeEditHighlightBgState.value) },
-                                    ) {
-                                            val homeInputMinHeight = if (isHomeComposerExpanded) 28.dp else 40.dp
-                                            var homeFieldValue by remember {
-                                                mutableStateOf(
-                                                    TextFieldValue(
-                                                        text = draftText,
-                                                        selection = TextRange(draftText.length),
-                                                    ),
-                                                    policy = neverEqualPolicy(),
-                                                )
-                                            }
-                                            val resolvedHomeFieldValue = if (homeFieldValue.text == draftText) {
-                                                homeFieldValue
-                                            } else {
-                                                TextFieldValue(
-                                                    text = draftText,
-                                                    selection = TextRange(draftText.length),
-                                                )
-                                            }
-                                            SideEffect {
-                                                if (homeFieldValue.text != draftText) {
-                                                    homeFieldValue = resolvedHomeFieldValue
-                                                }
-                                            }
-                                            BasicTextField(
-                                                value = resolvedHomeFieldValue,
-                                                onValueChange = { nextFieldValue ->
-                                                    val updated = nextFieldValue.text
-                                                    if (isHomeAutocompleteOpen &&
-                                                        dev.antigravity.shared.model.MentionContextEngine.isAutocompleteReturnInsertion(
-                                                            previous = draftText,
-                                                            updated = updated,
-                                                        ) &&
-                                                        homeAutocompleteActionHolder.selectHighlighted?.invoke() == true
-                                                    ) {
-                                                        return@BasicTextField
-                                                    }
-                                                    val extraction = dev.antigravity.shared.model.LongText.extractLongPaste(
-                                                        previous = draftText,
-                                                        updated = updated,
-                                                        columns = dev.antigravity.shared.model.LongText.DEFAULT_COLUMNS,
-                                                        limit = homeLongTextLimit,
-                                                    )
-                                                    if (extraction != null) {
-                                                        coordinator.workspaceStore.addComposerChip(
-                                                            ComposerAttachmentChip.pastedText(
-                                                                id = "pasted-${System.nanoTime()}",
-                                                                text = extraction.card.text,
-                                                            ),
-                                                        )
-                                                        val clampedCursor = extraction.cursorOffset.coerceIn(0, extraction.remainingText.length)
-                                                        homeFieldValue = TextFieldValue(
-                                                            text = extraction.remainingText,
-                                                            selection = TextRange(clampedCursor),
-                                                        )
-                                                        voiceController.handleUserDraftChanged(extraction.remainingText)
-                                                        updateHomeDraft(extraction.remainingText)
-                                                        return@BasicTextField
-                                                    }
-                                                    homeFieldValue = nextFieldValue
-                                                    voiceController.handleUserDraftChanged(updated)
-                                                    updateHomeDraft(updated)
-                                                    isSlashPopupDismissed = false
-                                                    isSlashPopupForced = false
-                                                    isMentionPopupDismissed = false
-                                                },
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .defaultMinSize(minHeight = homeInputMinHeight)
-                                                    .focusRequester(homeInputFocusRequester)
-                                                    .onFocusChanged { isHomeInputFocused = it.isFocused }
-                                                    .onPreviewKeyEvent { keyEvent ->
-                                                        if (isHomeAutocompleteOpen &&
-                                                            keyEvent.type == KeyEventType.KeyDown &&
-                                                            (keyEvent.key == Key.Enter || keyEvent.key == Key.NumPadEnter) &&
-                                                            homeAutocompleteActionHolder.selectHighlighted?.invoke() == true
-                                                        ) {
-                                                            true
-                                                        } else {
-                                                            false
-                                                        }
-                                                    }
-                                                    .testTag("home-composer-input"),
-                                                textStyle = MaterialTheme.typography.bodyLarge.copy(
-                                                    fontSize = 16.sp,
-                                                    lineHeight = 22.sp,
-                                                    color = colors.inkReading,
-                                                ),
-                                                visualTransformation = homeSlashVisual,
-                                                cursorBrush = SolidColor(colors.slotIonBlue),
-                                                maxLines = 6,
-                                                decorationBox = { inner ->
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .fillMaxWidth()
-                                                            .defaultMinSize(minHeight = homeInputMinHeight),
-                                                        contentAlignment = if (isHomeComposerExpanded) Alignment.TopStart else Alignment.CenterStart,
-                                                    ) {
-                                                        if (draftText.isEmpty()) {
-                                                            Text(
-                                                                text = placeholderCopy,
-                                                                style = MaterialTheme.typography.bodyLarge.copy(
-                                                                    fontSize = 16.sp,
-                                                                    lineHeight = 22.sp,
-                                                                ),
-                                                                color = colors.inkMuted,
-                                                                maxLines = 1,
-                                                                overflow = TextOverflow.Ellipsis,
-                                                            )
-                                                        }
-                                                        inner()
-                                                    }
-                                                },
-                                            )
+                                val resolvedHomeFieldValue = if (homeFieldValue.text == draftText) {
+                                    homeFieldValue
+                                } else {
+                                    TextFieldValue(
+                                        text = draftText,
+                                        selection = TextRange(draftText.length),
+                                    )
+                                }
+                                SideEffect {
+                                    if (homeFieldValue.text != draftText) {
+                                        homeFieldValue = resolvedHomeFieldValue
                                     }
                                 }
-                                if (isHomeComposerExpanded) {
-                                    ComposerModelLine(modelPillParts, modelTestTag = "btn-model-picker", onOpenModel = openHomeModel)
-                                }
+                                BasicTextField(
+                                    value = resolvedHomeFieldValue,
+                                    onValueChange = { nextFieldValue ->
+                                        val updated = nextFieldValue.text
+                                        if (isHomeAutocompleteOpen &&
+                                            dev.antigravity.shared.model.MentionContextEngine.isAutocompleteReturnInsertion(
+                                                previous = draftText,
+                                                updated = updated,
+                                            ) &&
+                                            homeAutocompleteActionHolder.selectHighlighted?.invoke() == true
+                                        ) {
+                                            return@BasicTextField
+                                        }
+                                        val extraction = dev.antigravity.shared.model.LongText.extractLongPaste(
+                                            previous = draftText,
+                                            updated = updated,
+                                            columns = dev.antigravity.shared.model.LongText.DEFAULT_COLUMNS,
+                                            limit = homeLongTextLimit,
+                                        )
+                                        if (extraction != null) {
+                                            coordinator.workspaceStore.addComposerChip(
+                                                ComposerAttachmentChip.pastedText(
+                                                    id = "pasted-${System.nanoTime()}",
+                                                    text = extraction.card.text,
+                                                ),
+                                            )
+                                            val clampedCursor = extraction.cursorOffset.coerceIn(0, extraction.remainingText.length)
+                                            homeFieldValue = TextFieldValue(
+                                                text = extraction.remainingText,
+                                                selection = TextRange(clampedCursor),
+                                            )
+                                            voiceController.handleUserDraftChanged(extraction.remainingText)
+                                            updateHomeDraft(extraction.remainingText)
+                                            return@BasicTextField
+                                        }
+                                        homeFieldValue = nextFieldValue
+                                        voiceController.handleUserDraftChanged(updated)
+                                        updateHomeDraft(updated)
+                                        isSlashPopupDismissed = false
+                                        isSlashPopupForced = false
+                                        isMentionPopupDismissed = false
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .defaultMinSize(minHeight = minHeight)
+                                        .focusRequester(homeInputFocusRequester)
+                                        .onFocusChanged { isHomeInputFocused = it.isFocused }
+                                        .onPreviewKeyEvent { keyEvent ->
+                                            if (isHomeAutocompleteOpen &&
+                                                keyEvent.type == KeyEventType.KeyDown &&
+                                                (keyEvent.key == Key.Enter || keyEvent.key == Key.NumPadEnter) &&
+                                                homeAutocompleteActionHolder.selectHighlighted?.invoke() == true
+                                            ) {
+                                                true
+                                            } else {
+                                                false
+                                            }
+                                        }
+                                        .testTag("home-composer-input"),
+                                    textStyle = style.typography.bodyLarge.copy(color = colors.inkReading),
+                                    visualTransformation = homeSlashVisual,
+                                    cursorBrush = SolidColor(colors.slotIonBlue),
+                                    maxLines = COMPOSER_MAX_LINES,
+                                    decorationBox = { innerTextField ->
+                                        ComposerFieldFrame(
+                                            isExpanded = isHomeComposerExpanded,
+                                            minHeight = minHeight,
+                                            placeholder = placeholderCopy.takeIf { draftText.isEmpty() },
+                                            innerTextField = innerTextField,
+                                        )
+                                    },
+                                )
+                            }
+                            if (isHomeComposerExpanded && !isHomeVoiceActive) {
+                                ComposerModelLine(modelPillParts, modelTestTag = "btn-model-picker", onOpenModel = openHomeModel)
                             }
                         }
                         }
@@ -5924,7 +5884,7 @@ private fun DrawerProjectHeaderRow(
                             count = projectItems.size,
                             style = style.typography.bodyLarge,
                             tag = if (isSticky) "sticky-project-collapsed-count-${project.id}" else "project-collapsed-count-${project.id}",
-                            isAlone = isDrawerTextLarge(),
+                            isAlone = isAccessibilityTextSize(),
                         )
                     }
                 },
@@ -6144,7 +6104,7 @@ private fun DrawerConversationRow(
             )
             // Without a mark it says when it was last heard of. Next to a large name there is no room for that.
             val showsTime = category == null && !isRetryingSend
-            val isTextLarge = isDrawerTextLarge()
+            val isTextLarge = isAccessibilityTextSize()
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = displayTitle,

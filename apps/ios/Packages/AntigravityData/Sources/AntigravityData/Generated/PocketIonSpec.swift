@@ -185,7 +185,7 @@ public enum PocketIonSpec {
     public enum Limit {
         /// Pinned conversations in the sidebar, then “9 more”. One more than this shows all
         public static let pinned: Int = 5
-        /// Text size in per cent from which a name in the sidebar has two lines, and its time or its number a line of its own. On iPhone the accessibility sizes
+        /// Text size in per cent from which a name in the sidebar has two lines, its time or its number a line of its own, and the model a line of its own in the composer. On iPhone the accessibility sizes
         public static let largeText: Int = 150
         /// Grey rows while a list comes
         public static let skeletonRows: Int = 5

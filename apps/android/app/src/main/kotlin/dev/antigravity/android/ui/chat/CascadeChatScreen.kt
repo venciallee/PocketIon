@@ -3,7 +3,6 @@ package dev.antigravity.android.ui.chat
 import android.os.SystemClock
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -33,7 +32,6 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.Role
 import dev.antigravity.android.core.ui.components.PocketIonComposerChrome
-import dev.antigravity.android.core.ui.components.PocketIonComposerTextLine
 import dev.antigravity.android.core.ui.components.PocketIonSwitch
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
@@ -120,7 +118,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -632,6 +629,14 @@ fun CascadeChatScreen(
         ownStoredDraft = localDraftText
         coordinator.chatStore.setDraftInputText(localDraftText)
     }
+
+    fun emptyComposer() {
+        localDraftText = ""
+        hasPendingLocalDraftEdit = false
+        ownStoredDraft = null
+        coordinator.chatStore.setDraftInputText("")
+        coordinator.workspaceStore.clearComposerChips()
+    }
     LaunchedEffect(chatState.draftInputText) {
         val storedDraft = coordinator.chatState.value.draftInputText
         if (storedDraft == ownStoredDraft) return@LaunchedEffect
@@ -642,8 +647,14 @@ fun CascadeChatScreen(
         }
     }
     LaunchedEffect(localDraftText, coordinator.isVerificationMode) {
-        if (localDraftText == coordinator.chatState.value.draftInputText) {
+        val storedDraft = coordinator.chatState.value.draftInputText
+        if (localDraftText == storedDraft) {
             hasPendingLocalDraftEdit = false
+            return@LaunchedEffect
+        }
+        if (!hasPendingLocalDraftEdit) {
+            // The message was refused before this page had shown the empty composer.
+            localDraftText = storedDraft
             return@LaunchedEffect
         }
         if (localDraftText.isEmpty() || coordinator.isVerificationMode) {
@@ -1285,9 +1296,7 @@ fun CascadeChatScreen(
                 rawText = rawDraft,
                 attachments = attachments,
             ) ?: return
-            localDraftText = ""
-            coordinator.chatStore.setDraftInputText("")
-            coordinator.workspaceStore.clearComposerChips()
+            emptyComposer()
             isAutoScrollPinnedToBottom = true
             effectiveSendScope.launch(start = CoroutineStart.UNDISPATCHED) {
                 try {
@@ -1323,9 +1332,7 @@ fun CascadeChatScreen(
         if (!coordinator.isVerificationMode && activePendingDraft == null && pendingWaitingStep != null) {
             val waitingReq = pendingWaitingStep.effectiveRequestedInteraction
             if (waitingReq != null) {
-                localDraftText = ""
-                coordinator.chatStore.setDraftInputText("")
-                coordinator.workspaceStore.clearComposerChips()
+                emptyComposer()
                 val isWaitingQuestion = waitingReq.kind == RequestedInteraction.MemberKind.ASK_QUESTION ||
                     waitingReq.kind == RequestedInteraction.MemberKind.ELICITATION
                 if (isWaitingQuestion) {
@@ -1361,17 +1368,13 @@ fun CascadeChatScreen(
                     text = text,
                     attachments = attachments,
                 )
-                localDraftText = ""
-                coordinator.chatStore.setDraftInputText("")
-                coordinator.workspaceStore.clearComposerChips()
+                emptyComposer()
                 isAutoScrollPinnedToBottom = true
                 userSendScrollNonce += 1
                 return
             }
             if (shouldSteerMidTurn) {
-                localDraftText = ""
-                coordinator.chatStore.setDraftInputText("")
-                coordinator.workspaceStore.clearComposerChips()
+                emptyComposer()
                 isAutoScrollPinnedToBottom = true
                 effectiveSendScope.launch(start = CoroutineStart.UNDISPATCHED) {
                     try {
@@ -1405,9 +1408,7 @@ fun CascadeChatScreen(
         } else {
             MessageDeliveryStrategy.UNSPECIFIED
         }
-        localDraftText = ""
-        coordinator.chatStore.setDraftInputText("")
-        coordinator.workspaceStore.clearComposerChips()
+        emptyComposer()
         isAutoScrollPinnedToBottom = true
         effectiveSendScope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
@@ -2356,7 +2357,6 @@ fun CascadeChatScreen(
                     }
                 }
 
-                // Always-live 3-Stage Android 16 Material 3 Expressive Chat Composer (Boards 002, 051, 057–060, 065)
                 val isFeedbackDraft = chatState.composerWorkflowCommand.isNullOrBlank() &&
                     SlashCommandItem.isFeedbackCommand(localDraftText)
                 ChatComposerCard(
@@ -3667,7 +3667,7 @@ fun CascadeChatScreen(
                                     )
                                 }
                                 Text(
-                                    text = tr("Message failed to send$retrySuffix", "消息发送失败$retrySuffix"),
+                                    text = tr("Couldn’t send$retrySuffix", "发送失败$retrySuffix"),
                                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                                     color = colors.inkReading,
                                 )
@@ -7289,13 +7289,12 @@ private fun ChatComposerCard(
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     val view = LocalView.current
-    val composerScope = rememberCoroutineScope()
     val inputFocusRequester = remember { FocusRequester() }
+    val dictationHandoff = rememberDictationHandoff(inputFocusRequester)
 
     val isVoiceActive = voiceController.isVoiceSessionUiActive
     val voiceErrorMessage = voiceController.errorMessage
 
-    var editHandoffHighlight by remember { mutableStateOf(false) }
     var isInputFocused by remember { mutableStateOf(false) }
 
     val hasContent = draftText.isNotBlank() || chips.isNotEmpty() || !workflowCommand.isNullOrBlank()
@@ -7304,15 +7303,6 @@ private fun ChatComposerCard(
         draftText = draftText,
         hasAttachments = chips.isNotEmpty(),
         workflowCommand = workflowCommand,
-    )
-    val editHighlightBgState = animateColorAsState(
-        targetValue = if (editHandoffHighlight) {
-            colors.slotIonBlue.copy(alpha = 0.14f)
-        } else {
-            Color.Transparent
-        },
-        animationSpec = tween(durationMillis = if (editHandoffHighlight) 160 else 300),
-        label = "chat-voice-edit-handoff",
     )
     val placeholderText = resolveComposerPlaceholder(
         isRunning = isCascadeStreaming,
@@ -7394,11 +7384,7 @@ private fun ChatComposerCard(
                 onStopDictation = {
                     voiceController.stopRecordingAndKeepDraft()
                     if (draftText.isNotBlank() || voiceController.confirmedTranscript.isNotBlank()) {
-                        composerScope.launch {
-                            editHandoffHighlight = true
-                            delay(260L)
-                            editHandoffHighlight = false
-                        }
+                        dictationHandoff.start()
                     }
                 },
                 onSend = {
@@ -7500,126 +7486,106 @@ private fun ChatComposerCard(
             )
         }
 
-        if (isVoiceActive) {
-            PocketIonComposerTextLine(isExpanded = true) {
-                ComposerVoiceTranscript(voiceController, draftText)
+        ComposerTextArea(
+            isExpanded = isComposerExpanded,
+            isLit = dictationHandoff.isLit,
+            voiceController = voiceController,
+            draftText = draftText,
+        ) { minHeight ->
+            val composerLongTextLimit = LongTextDeviceThreshold.rememberLimit()
+            var chatFieldValue by remember {
+                mutableStateOf(
+                    TextFieldValue(
+                        text = draftText,
+                        selection = TextRange(draftText.length),
+                    ),
+                    policy = neverEqualPolicy(),
+                )
             }
-        } else {
-            PocketIonComposerTextLine(isExpanded = isComposerExpanded) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(style.radii.sm8))
-                        .drawBehind { drawRect(editHighlightBgState.value) },
-                ) {
-                    val inputMinHeight = if (isComposerExpanded) 28.dp else 40.dp
-                    val composerLongTextLimit = LongTextDeviceThreshold.rememberLimit()
-                    var chatFieldValue by remember {
-                        mutableStateOf(
-                            TextFieldValue(
-                                text = draftText,
-                                selection = TextRange(draftText.length),
-                            ),
-                            policy = neverEqualPolicy(),
-                        )
-                    }
-                    val resolvedChatFieldValue = if (chatFieldValue.text == draftText) {
-                        chatFieldValue
-                    } else {
-                        TextFieldValue(
-                            text = draftText,
-                            selection = TextRange(draftText.length),
-                        )
-                    }
-                    SideEffect {
-                        if (chatFieldValue.text != draftText) {
-                            chatFieldValue = resolvedChatFieldValue
-                        }
-                    }
-                    BasicTextField(
-                        value = resolvedChatFieldValue,
-                        onValueChange = { nextFieldValue ->
-                            val updated = nextFieldValue.text
-                            if (dev.antigravity.shared.model.MentionContextEngine.isAutocompleteReturnInsertion(
-                                    previous = draftText,
-                                    updated = updated,
-                                ) &&
-                                onSelectHighlightedAutocomplete?.invoke() == true
-                            ) {
-                                return@BasicTextField
-                            }
-                            val extraction = dev.antigravity.shared.model.LongText.extractLongPaste(
-                                previous = draftText,
-                                updated = updated,
-                                columns = dev.antigravity.shared.model.LongText.DEFAULT_COLUMNS,
-                                limit = composerLongTextLimit,
-                            )
-                            if (extraction != null) {
-                                onAddPastedTextChip(
-                                    ComposerAttachmentChip.pastedText(
-                                        id = "pasted-${System.nanoTime()}",
-                                        text = extraction.card.text,
-                                    ),
-                                )
-                                val clampedCursor = extraction.cursorOffset.coerceIn(0, extraction.remainingText.length)
-                                chatFieldValue = TextFieldValue(
-                                    text = extraction.remainingText,
-                                    selection = TextRange(clampedCursor),
-                                )
-                                onDraftChange(extraction.remainingText)
-                                return@BasicTextField
-                            }
-                            chatFieldValue = nextFieldValue
-                            onDraftChange(updated)
-                        },
-                        textStyle = style.typography.bodyLarge.copy(color = colors.inkReading),
-                        visualTransformation = chatSlashVisual,
-                        cursorBrush = SolidColor(colors.slotIonBlue),
-                        maxLines = 6,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = inputMinHeight)
-                            .focusRequester(inputFocusRequester)
-                            .onFocusChanged {
-                                isInputFocused = it.isFocused
-                                onInputFocusChanged(it.isFocused)
-                            }
-                            .onPreviewKeyEvent { keyEvent ->
-                                if (keyEvent.type == KeyEventType.KeyDown &&
-                                    (keyEvent.key == Key.Enter || keyEvent.key == Key.NumPadEnter) &&
-                                    onSelectHighlightedAutocomplete?.invoke() == true
-                                ) {
-                                    true
-                                } else {
-                                    false
-                                }
-                            }
-                            .testTag("composer-text-input"),
-                        decorationBox = { innerTextField ->
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .defaultMinSize(minHeight = inputMinHeight),
-                                contentAlignment = if (isComposerExpanded) Alignment.TopStart else Alignment.CenterStart,
-                            ) {
-                                if (draftText.isEmpty()) {
-                                    Text(
-                                        text = placeholderText,
-                                        style = style.typography.bodyLarge,
-                                        color = colors.inkMuted,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                innerTextField()
-                            }
-                        },
-                    )
+            val resolvedChatFieldValue = if (chatFieldValue.text == draftText) {
+                chatFieldValue
+            } else {
+                TextFieldValue(
+                    text = draftText,
+                    selection = TextRange(draftText.length),
+                )
+            }
+            SideEffect {
+                if (chatFieldValue.text != draftText) {
+                    chatFieldValue = resolvedChatFieldValue
                 }
             }
-            if (isComposerExpanded) {
-                ComposerModelLine(modelPillParts, modelTestTag = "composer-btn-model", onOpenModel = openModel)
-            }
+            BasicTextField(
+                value = resolvedChatFieldValue,
+                onValueChange = { nextFieldValue ->
+                    val updated = nextFieldValue.text
+                    if (dev.antigravity.shared.model.MentionContextEngine.isAutocompleteReturnInsertion(
+                            previous = draftText,
+                            updated = updated,
+                        ) &&
+                        onSelectHighlightedAutocomplete?.invoke() == true
+                    ) {
+                        return@BasicTextField
+                    }
+                    val extraction = dev.antigravity.shared.model.LongText.extractLongPaste(
+                        previous = draftText,
+                        updated = updated,
+                        columns = dev.antigravity.shared.model.LongText.DEFAULT_COLUMNS,
+                        limit = composerLongTextLimit,
+                    )
+                    if (extraction != null) {
+                        onAddPastedTextChip(
+                            ComposerAttachmentChip.pastedText(
+                                id = "pasted-${System.nanoTime()}",
+                                text = extraction.card.text,
+                            ),
+                        )
+                        val clampedCursor = extraction.cursorOffset.coerceIn(0, extraction.remainingText.length)
+                        chatFieldValue = TextFieldValue(
+                            text = extraction.remainingText,
+                            selection = TextRange(clampedCursor),
+                        )
+                        onDraftChange(extraction.remainingText)
+                        return@BasicTextField
+                    }
+                    chatFieldValue = nextFieldValue
+                    onDraftChange(updated)
+                },
+                textStyle = style.typography.bodyLarge.copy(color = colors.inkReading),
+                visualTransformation = chatSlashVisual,
+                cursorBrush = SolidColor(colors.slotIonBlue),
+                maxLines = COMPOSER_MAX_LINES,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = minHeight)
+                    .focusRequester(inputFocusRequester)
+                    .onFocusChanged {
+                        isInputFocused = it.isFocused
+                        onInputFocusChanged(it.isFocused)
+                    }
+                    .onPreviewKeyEvent { keyEvent ->
+                        if (keyEvent.type == KeyEventType.KeyDown &&
+                            (keyEvent.key == Key.Enter || keyEvent.key == Key.NumPadEnter) &&
+                            onSelectHighlightedAutocomplete?.invoke() == true
+                        ) {
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    .testTag("composer-text-input"),
+                decorationBox = { innerTextField ->
+                    ComposerFieldFrame(
+                        isExpanded = isComposerExpanded,
+                        minHeight = minHeight,
+                        placeholder = placeholderText.takeIf { draftText.isEmpty() },
+                        innerTextField = innerTextField,
+                    )
+                },
+            )
+        }
+        if (isComposerExpanded && !isVoiceActive) {
+            ComposerModelLine(modelPillParts, modelTestTag = "composer-btn-model", onOpenModel = openModel)
         }
     }
 }

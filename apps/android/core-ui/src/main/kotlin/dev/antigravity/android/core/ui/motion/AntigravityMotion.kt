@@ -591,20 +591,6 @@ object AntigravityMotion {
         const val CANCEL_FADE_MS: Int = 150
         const val REDUCED_MOTION_FADE_MS: Int = UeSpec.Motion.Base.FADE
 
-        /** Start morph: mic → stop & bar grows to 2 rows (spring .30 / .85). */
-        fun startMorphSpring(
-            profile: AntigravityDesignProfile,
-            reducedMotion: Boolean = false,
-        ): FiniteAnimationSpec<Float> = when {
-            reducedMotion -> tween(REDUCED_MOTION_FADE_MS)
-            profile.usesExpressiveMotion -> responsiveSpring(responseSeconds = 0.30f, dampingFraction = 0.85f)
-            else -> responsiveSpring(responseSeconds = 0.26f, dampingFraction = 0.92f)
-        }
-
-        /** Stop morph back to editable composer state (spring .25 / 1.0). */
-        fun stopMorphSpring(reducedMotion: Boolean = false): FiniteAnimationSpec<Float> =
-            if (reducedMotion) tween(REDUCED_MOTION_FADE_MS) else responsiveSpring(responseSeconds = 0.25f, dampingFraction = 1.00f)
-
         fun wordFadeSpec(reducedMotion: Boolean = false): TweenSpec<Float> =
             tween(durationMillis = if (reducedMotion) 0 else WORD_FADE_IN_MS, easing = EaseOutEasing)
 
