@@ -57,7 +57,7 @@ public struct WidgetReloadPlan: Equatable, Sendable {
     public func isDue(for content: Content, now: Date) -> Bool {
         guard let shown else { return true }
         if content != shown.content {
-            if content.waitingCount > 0 || !content.isHostOnline { return true }
+            if content.waitingCount > 0 || content.isHostOnline != shown.content.isHostOnline { return true }
             if !content.showsSameStates(as: shown.content) { return true }
         }
         return !(0..<Self.progressInterval).contains(now.timeIntervalSince(shown.reloadedAt))
