@@ -1903,7 +1903,7 @@ private struct ZoomableImagePageView: View {
     /// On black, whatever the app's appearance is.
     private var retryButton: some View {
         PocketIonCapsuleButton(
-            lang.t("Retry", "重试"),
+            PocketIonWords.retry(lang),
             systemImage: "arrow.clockwise",
             role: .glass,
             size: .compact,

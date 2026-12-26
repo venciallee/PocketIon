@@ -374,7 +374,7 @@ public struct TurnDiffReviewViewController: View {
     /// Also shown in the inspector's column, which has no system bar.
     private func changesBar(_ files: [DiffFileItem]) -> some View {
         PocketIonPageBar(
-            title: lang.t("Conversation changes", "本次会话改动"),
+            title: lang.t("Conversation changes", "本次对话的改动"),
             keepsButtonsBesideSystemBar: true
         ) {
             AntigravityBackButton(

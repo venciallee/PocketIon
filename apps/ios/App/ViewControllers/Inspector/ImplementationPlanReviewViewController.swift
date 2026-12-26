@@ -293,7 +293,7 @@ public struct ImplementationPlanReviewViewController: View {
                     systemImage: "xmark",
                     diameter: PocketIonMetrics.GlassControl.iconButtonSize,
                     iconSize: PocketIonMetrics.GlassControl.iconGlyphSize,
-                    accessibilityLabel: lang.t("Close", "关闭"),
+                    accessibilityLabel: PocketIonWords.close(lang),
                     accessibilityIdentifier: "btn-back-from-plan"
                 ) {
                     AntigravityHaptics.selection()
