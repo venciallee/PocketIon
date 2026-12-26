@@ -588,24 +588,11 @@ class PickSheetsTest {
             host.failsWith = null
             host.gate = answer
             host.calls.clear()
-            val retry = composeRule.onNodeWithTag("branch-picker-retry-button")
-            val before = retry.fetchSemanticsNode().let {
-                "config=${it.config} bounds=${it.boundsInWindow} touch=${it.touchBoundsInRoot} root=${it.layoutInfo.coordinates.isAttached}"
-            }
-            retry.performClick()
-            try {
-                composeRule.waitUntil("nobody looks for the computer", 10_000) { host.calls.isNotEmpty() }
-            } catch (timeout: androidx.compose.ui.test.ComposeTimeoutException) {
-                val looper = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
-                val wasIdle = looper.isIdle
-                looper.idle()
-                val foundThen = runCatching { composeRule.waitUntil(10_000) { host.calls.isNotEmpty() } }.isSuccess
-                throw AssertionError(
-                    "REPORT before the tap: $before | after 10 s: mainLooperIdle=$wasIdle | " +
-                        "after one turn of the main looper, no second tap: found=$foundThen calls=${host.calls}",
-                    timeout,
-                )
-            }
+            composeRule.onNodeWithTag("branch-picker-retry-button").performClick()
+            // The tap only changes state, and the sheet starts the search when it is composed again. A phone does that by
+            // itself after every tap. Here `waitUntil` alone doesn't, as long as nothing is drawn meanwhile.
+            composeRule.waitForIdle()
+            composeRule.waitUntil("nobody looks for the computer", 10_000) { host.calls.isNotEmpty() }
             host.coordinator.connectionStore.onNetworkStatusChanged(
                 NetworkReachabilityStatus.Satisfied(interfaceFingerprint = "wifi", isExpensive = false, isConstrained = false),
             )
