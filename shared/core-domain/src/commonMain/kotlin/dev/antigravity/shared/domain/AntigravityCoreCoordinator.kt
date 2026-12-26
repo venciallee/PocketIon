@@ -13909,15 +13909,21 @@ public class AntigravityCoreCoordinator(
      */
     public fun stopBackgroundTask(cascadeId: String, backgroundTaskId: String?, subagentId: String?) {
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            val client = if (isVerificationMode) null else awaitActiveClientIfConnecting()
-            if (client == null && !isVerificationMode) {
-                val language = settingsStore.state.value.appearance.language
-                reportCapabilityError(UeWords.isOffline(UeWords.theComputer(language), language))
-                return@launch
-            }
-            when {
-                !subagentId.isNullOrBlank() -> orchestrationStore.stopSubagent(client, cascadeId, subagentId)
-                !backgroundTaskId.isNullOrBlank() -> orchestrationStore.cancelBackgroundTask(client, cascadeId, backgroundTaskId)
+            try {
+                val client = if (isVerificationMode) null else awaitActiveClientIfConnecting()
+                if (client == null && !isVerificationMode) {
+                    val language = settingsStore.state.value.appearance.language
+                    reportCapabilityError(UeWords.isOffline(UeWords.theComputer(language), language))
+                    return@launch
+                }
+                when {
+                    !subagentId.isNullOrBlank() -> orchestrationStore.stopSubagent(client, cascadeId, subagentId)
+                    !backgroundTaskId.isNullOrBlank() -> orchestrationStore.cancelBackgroundTask(client, cascadeId, backgroundTaskId)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                reportCapabilityError(e.message ?: "Failed to stop the task")
             }
         }
     }
@@ -13929,8 +13935,14 @@ public class AntigravityCoreCoordinator(
     public fun createProject(draft: NewProjectDraft) {
         workspaceStore.updateNewProjectDraft { draft }
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            val client = if (isVerificationMode) null else awaitActiveClientIfConnecting()
-            workspaceStore.createProject(client = client, draft = draft)
+            try {
+                val client = if (isVerificationMode) null else awaitActiveClientIfConnecting()
+                workspaceStore.createProject(client = client, draft = draft)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                reportCapabilityError(e.message ?: "Failed to create the project")
+            }
         }
     }
 
