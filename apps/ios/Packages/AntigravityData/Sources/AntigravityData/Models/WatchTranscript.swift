@@ -68,7 +68,13 @@ public struct WatchTranscript: Sendable, Equatable {
         next.messages = detail.recentMessages
         if let old = window, let new = detail.historyWindow, new.startStepIndex >= old.startStepIndex,
            new.startStepIndex <= old.endStepIndexExclusive {
-            next.messages = messages.filter { ($0.stepIndex ?? .max) < new.startStepIndex } + detail.recentMessages
+            var latest = detail.recentMessages
+            // This page may begin in the middle of the work before its first message. What is here has all of it.
+            if new.startStepIndex > old.startStepIndex, let first = latest.first,
+               let work = messages.first(where: { $0.id == first.id })?.work {
+                latest[0].work = work
+            }
+            next.messages = messages.filter { ($0.stepIndex ?? .max) < new.startStepIndex } + latest
             next.window?.startStepIndex = old.startStepIndex
         }
         next.echoes = echoes.filter { echo in !next.messages.contains { Self.confirms($0, echo) } }
@@ -92,6 +98,11 @@ public struct WatchTranscript: Sendable, Equatable {
         var next = self
         if !page.recentMessages.isEmpty { next.lastChange = .earlier }
         next.messages = page.recentMessages + messages
+        // The two pages may have cut one stretch of work in half.
+        let seam = page.recentMessages.count
+        if let work = page.trailingWork, next.messages.indices.contains(seam) {
+            next.messages[seam].work = next.messages[seam].work.map(work.joined(with:)) ?? work
+        }
         next.window?.startStepIndex = pageWindow.startStepIndex
         return next
     }

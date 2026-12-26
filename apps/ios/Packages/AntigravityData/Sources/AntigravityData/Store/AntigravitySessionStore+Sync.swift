@@ -2204,6 +2204,7 @@ extension AntigravitySessionStore {
                 }
             }
         }
+        if let focused = focusCascadeId.map(currentCascadeId(for:)) { await refreshWatchFilesIfNeeded(for: focused) }
     }
 
     internal enum HeartbeatTickIntent {

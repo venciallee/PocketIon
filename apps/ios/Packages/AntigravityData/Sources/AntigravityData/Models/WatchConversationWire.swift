@@ -99,6 +99,10 @@ public struct WatchWorkLine: Codable, Sendable, Equatable, Hashable {
     public var lastStep: WatchStepLine?
     /// The last request that was answered among these steps.
     public var ask: WatchSettledAsk?
+    /// How far the agent is in its own list of steps: 3 of 5 done
+    public var plan: WatchPlanProgress?
+    /// Why the turn ended here, when it didn't end by itself.
+    public var problem: String?
 
     public init(
         outcome: WatchWorkOutcome = .completed,
@@ -106,7 +110,9 @@ public struct WatchWorkLine: Codable, Sendable, Equatable, Hashable {
         failedCount: Int = 0,
         most: WatchWorkCount? = nil,
         lastStep: WatchStepLine? = nil,
-        ask: WatchSettledAsk? = nil
+        ask: WatchSettledAsk? = nil,
+        plan: WatchPlanProgress? = nil,
+        problem: String? = nil
     ) {
         self.outcome = outcome
         self.seconds = seconds
@@ -114,9 +120,13 @@ public struct WatchWorkLine: Codable, Sendable, Equatable, Hashable {
         self.most = most
         self.lastStep = lastStep
         self.ask = ask
+        self.plan = plan
+        self.problem = problem
     }
 
-    private enum CodingKeys: String, CodingKey { case outcome, seconds, failedCount, most, lastStep, ask }
+    private enum CodingKeys: String, CodingKey {
+        case outcome, seconds, failedCount, most, lastStep, ask, plan, problem
+    }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -126,6 +136,8 @@ public struct WatchWorkLine: Codable, Sendable, Equatable, Hashable {
         most = try container.decodeIfPresent(WatchWorkCount.self, forKey: .most)
         lastStep = try container.decodeIfPresent(WatchStepLine.self, forKey: .lastStep)
         ask = try container.decodeIfPresent(WatchSettledAsk.self, forKey: .ask)
+        plan = try container.decodeIfPresent(WatchPlanProgress.self, forKey: .plan)
+        problem = try container.decodeIfPresent(String.self, forKey: .problem)
     }
 
     /// One line for work that a page boundary cut in two. `later` ran last, so its last step stays.
@@ -143,8 +155,20 @@ public struct WatchWorkLine: Codable, Sendable, Equatable, Hashable {
             failedCount: failedCount + later.failedCount,
             most: mostOfBoth,
             lastStep: later.lastStep ?? lastStep,
-            ask: later.ask ?? ask
+            ask: later.ask ?? ask,
+            plan: later.plan ?? plan,
+            problem: later.problem ?? problem
         )
+    }
+}
+
+public struct WatchPlanProgress: Codable, Sendable, Equatable, Hashable {
+    public var done: Int
+    public var total: Int
+
+    public init(done: Int, total: Int) {
+        self.done = done
+        self.total = total
     }
 }
 
@@ -171,11 +195,23 @@ public enum WatchFileKind: String, ResilientStringEnum, CaseIterable {
     public static var unknownFallback: WatchFileKind { .other }
 }
 
+/// Files with a name of their own in both languages.
+public enum WatchFileRole: String, ResilientStringEnum, CaseIterable {
+    case plan
+    case walkthrough
+    case tasks
+    case none
+
+    public static var unknownFallback: WatchFileRole { .none }
+}
+
 public struct WatchFileCard: Codable, Sendable, Equatable, Identifiable, Hashable {
     /// The full path or address, so the iPhone opens this one.
     public var path: String
+    /// The file name. Empty when `role` or `kind` says it.
     public var name: String
     public var kind: WatchFileKind
+    public var role: WatchFileRole?
     public var detail: String?
     /// For `.changes`.
     public var fileCount: Int?
@@ -188,6 +224,7 @@ public struct WatchFileCard: Codable, Sendable, Equatable, Identifiable, Hashabl
         path: String,
         name: String,
         kind: WatchFileKind,
+        role: WatchFileRole? = nil,
         detail: String? = nil,
         fileCount: Int? = nil,
         additions: Int? = nil,
@@ -196,6 +233,7 @@ public struct WatchFileCard: Codable, Sendable, Equatable, Identifiable, Hashabl
         self.path = path
         self.name = name
         self.kind = kind
+        self.role = role
         self.detail = detail
         self.fileCount = fileCount
         self.additions = additions
@@ -231,13 +269,21 @@ public struct WatchFileList: Codable, Sendable, Equatable, Hashable {
 public enum WatchReplyRowKind: String, ResilientStringEnum, CaseIterable {
     /// `name` is the language, `lineCount` its length.
     case code
+    /// With `columnCount` and `rowCount`.
     case table
+    /// `name` is the language it is written in: Mermaid
     case diagram
     case formula
-    case image
-    case video
-    case page
-    case link
+    /// With `rowCount`.
+    case slides
+    case widget
+    /// Only the computer can show it.
+    case panel
+    case plugin
+    case signIn
+    /// A picture, a page or a file, see `file`.
+    case file
+    /// Sent by a newer iPhone.
     case other
 
     public static var unknownFallback: WatchReplyRowKind { .other }
@@ -249,25 +295,26 @@ public struct WatchReplyRow: Codable, Sendable, Equatable, Hashable {
 
     public var kind: WatchReplyRowKind
     public var name: String?
-    public var detail: String?
     public var lineCount: Int?
     public var columnCount: Int?
     public var rowCount: Int?
+    /// For `.file`.
+    public var file: WatchFileCard?
 
     public init(
         kind: WatchReplyRowKind,
         name: String? = nil,
-        detail: String? = nil,
         lineCount: Int? = nil,
         columnCount: Int? = nil,
-        rowCount: Int? = nil
+        rowCount: Int? = nil,
+        file: WatchFileCard? = nil
     ) {
         self.kind = kind
         self.name = name
-        self.detail = detail
         self.lineCount = lineCount
         self.columnCount = columnCount
         self.rowCount = rowCount
+        self.file = file
     }
 }
 

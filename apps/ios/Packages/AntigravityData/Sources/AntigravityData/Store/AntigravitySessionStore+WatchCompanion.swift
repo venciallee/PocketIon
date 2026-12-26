@@ -7,25 +7,19 @@ extension AntigravitySessionStore {
         public let failure: WatchDetailFailure?
     }
 
-    /// Steps asked for at a time, and how many times, to fill one page of messages.
-    private static let watchHistoryFetchSize = 20
-    private static let watchHistoryFetchLimit = 5
-    private static let watchHistoryTimeBudget: Duration = .seconds(6)
-
     /// Loads the latest messages for the Watch. On failure `detail` still carries what iPhone has,
     /// marked as not loaded.
     public func watchDetail(for cascadeId: String) async -> WatchDetailReply {
+        // In the background the connection is made ready by the first read, so the files wait for it.
+        let early = isNetworkingSuspended ? nil : Task { await refreshWatchFiles(for: cascadeId) }
         var failure = await hydrateStepsForWatchDetail(cascadeId: cascadeId)
+        if failure == nil { await waitBriefly(for: early ?? Task { await refreshWatchFiles(for: cascadeId) }) }
         guard var detail = WatchCompanionProjector.projectSessionDetail(cascadeId: cascadeId, from: self) else {
             return WatchDetailReply(detail: nil, failure: failure)
         }
-        // A long run of tool calls can fill the whole tail. Go back until there is something to read.
-        if failure == nil, detail.recentMessages.isEmpty, let window = detail.historyWindow, window.hasEarlier {
+        if failure == nil {
             do {
-                let page = try await watchHistoryPage(for: cascadeId, before: window.startStepIndex)
-                detail.recentMessages = page.messages
-                detail.historyWindow?.startStepIndex = page.window.startStepIndex
-                detail = WatchConnectivityCodec.compactSessionDetailForWire(detail)
+                detail = try await addingStartOfLastTurn(to: detail)
             } catch {
                 failure = WatchDetailFailure(error)
             }
@@ -48,9 +42,14 @@ extension AntigravitySessionStore {
             let page = try await watchHistoryPage(for: summary.cascadeId, before: beforeStepIndex)
             detail.recentMessages = page.messages
             detail.historyWindow = page.window
+            detail.trailingWork = page.trailingWork
             detail.artifactSummary = nil
             detail.changes = nil
             detail.pendingApproval = nil
+            detail.need = nil
+            detail.question = nil
+            detail.liveStep = nil
+            detail.files = nil
             return WatchDetailReply(detail: WatchConnectivityCodec.compactSessionDetailForWire(detail), failure: nil)
         } catch {
             recordConnectionDiagnostic(code: "watch-history", detail: "error=\(DrawerRefreshJournal.failure(error))")
@@ -85,84 +84,6 @@ extension AntigravitySessionStore {
             await ensureBackgroundActionTransportReady(reason: "watch-detail")
         }
         return nil
-    }
-
-    func watchDelivery(for cascadeId: String, phoneOnline: Bool, hostName: String) -> WatchTranscriptProjector.Delivery {
-        WatchTranscriptProjector.Delivery(
-            failedSendText: lastFailedSendByCascadeId[cascadeId]?.message,
-            isRetryingOutbox: retryingOutboxByCascadeId[cascadeId] != nil,
-            queuedReason: phoneOnline ? "\(hostName) offline" : "No network"
-        )
-    }
-
-    /// Walks back from `cursor` until a page is full, using steps already on iPhone first.
-    /// Stops early when the time or request limit is reached; throws only if nothing was read.
-    private func watchHistoryPage(for cascadeId: String, before cursor: Int) async throws -> WatchTranscriptPage {
-        let generation = hostSwitchGeneration
-        let clock = ContinuousClock()
-        let deadline = clock.now + Self.watchHistoryTimeBudget
-        var page = WatchTranscriptPage(
-            messages: [],
-            window: WatchHistoryWindow(startStepIndex: cursor, endStepIndexExclusive: cursor)
-        )
-        var fetches = 0
-        while page.window.hasEarlier, page.messages.count < WatchTranscriptProjector.pageSize {
-            let start = page.window.startStepIndex
-            let missing = WatchTranscriptProjector.pageSize - page.messages.count
-            if let local = WatchTranscriptProjector.page(
-                in: stepsByCascadeId[cascadeId] ?? [], before: start, limit: missing
-            ) {
-                page = page.prepending(local)
-                continue
-            }
-            guard fetches < Self.watchHistoryFetchLimit, fetches == 0 || clock.now < deadline else { break }
-            fetches += 1
-            let range = max(0, start - Self.watchHistoryFetchSize)..<start
-            do {
-                let steps = try await fetchWatchHistory(cascadeId: cascadeId, range: range)
-                guard hostSwitchGeneration == generation else { throw CancellationError() }
-                page = page.prepending(WatchTranscriptProjector.page(covering: range, with: steps, limit: missing))
-            } catch {
-                guard start < cursor, hostSwitchGeneration == generation else { throw error }
-                break
-            }
-        }
-        return page
-    }
-
-    private func fetchWatchHistory(cascadeId: String, range: Range<Int>) async throws -> [CascadeStep] {
-        let summary = summaries.first { $0.cascadeId == cascadeId }
-        let isCloud = resolveEffectiveCloudRuntime(for: cascadeId, summary: summary)
-        let origin = isCloud
-            ? summary?.originInstanceUuid
-            : resolveLiveRelayTargetUuid(rawUuid: summary?.originInstanceUuid, hintHostName: summary?.originHostName)
-        let steps: [CascadeStep]
-        if let engine = kmpEngine {
-            steps = try await engine.loadEarlierHistoryPage(
-                cascadeId: cascadeId,
-                beforeStepIndex: range.upperBound,
-                pageSize: range.count,
-                knownStepCount: summary?.stepCount ?? 0,
-                isCloud: isCloud,
-                instanceUuidOverride: origin
-            )
-        } else if let client = rpcClient {
-            steps = try await client.fetchBoundedHistoryPage(
-                cascadeId: cascadeId,
-                startIndex: range.lowerBound,
-                endIndexExclusive: range.upperBound,
-                knownStepCount: summary?.stepCount ?? 0,
-                isCloud: isCloud,
-                instanceUuidOverride: origin
-            )
-        } else {
-            steps = []
-        }
-        // An empty answer for steps that exist is a failed read, not the start of the conversation.
-        guard steps.contains(where: { range.contains($0.stepIndex) }) else {
-            throw AntigravityRPCError.httpError(statusCode: 503, body: "No earlier messages returned")
-        }
-        return steps
     }
 
     /// Answers the request the Watch showed, named by `requestId`, and no other.

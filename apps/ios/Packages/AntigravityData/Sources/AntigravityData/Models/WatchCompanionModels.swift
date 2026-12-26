@@ -565,14 +565,17 @@ public struct WatchChatBubbleItem: Codable, Sendable, Equatable, Identifiable, H
     /// What the agent did between the message before and this one.
     public var work: WatchWorkLine?
     /// Parts of a reply that aren't text, in the order of their `WatchReplyRow.placeholder` in `text`.
+    /// Under a message of the person: what was sent along.
     public var rows: [WatchReplyRow]?
+    /// Commands and names in the text of a message of the person: /plan, @limiter.go
+    public var names: [String]?
     /// Length of the full text, for the card of a long one.
     public var wordCount: Int?
     public var lineCount: Int?
 
     private enum CodingKeys: String, CodingKey {
         case id, isUser, isVoiceInput, text, deliveryState, queuedReason, commandId, queuedAt, stepIndex, isTruncated
-        case work, rows, wordCount, lineCount
+        case work, rows, names, wordCount, lineCount
     }
 
     public init(
@@ -588,6 +591,7 @@ public struct WatchChatBubbleItem: Codable, Sendable, Equatable, Identifiable, H
         isTruncated: Bool = false,
         work: WatchWorkLine? = nil,
         rows: [WatchReplyRow]? = nil,
+        names: [String]? = nil,
         wordCount: Int? = nil,
         lineCount: Int? = nil
     ) {
@@ -603,6 +607,7 @@ public struct WatchChatBubbleItem: Codable, Sendable, Equatable, Identifiable, H
         self.isTruncated = isTruncated
         self.work = work
         self.rows = rows
+        self.names = names
         self.wordCount = wordCount
         self.lineCount = lineCount
     }
@@ -621,6 +626,7 @@ public struct WatchChatBubbleItem: Codable, Sendable, Equatable, Identifiable, H
         self.isTruncated = try container.decodeIfPresent(Bool.self, forKey: .isTruncated) ?? false
         self.work = try container.decodeIfPresent(WatchWorkLine.self, forKey: .work)
         self.rows = try container.decodeIfPresent([WatchReplyRow].self, forKey: .rows)
+        self.names = try container.decodeIfPresent([String].self, forKey: .names)
         self.wordCount = try container.decodeIfPresent(Int.self, forKey: .wordCount)
         self.lineCount = try container.decodeIfPresent(Int.self, forKey: .lineCount)
     }
@@ -1887,14 +1893,14 @@ public struct WatchVoiceTranscriptResponse: Codable, Sendable, Equatable {
     public var errorMessage: String?
     /// What came of `WatchVoiceAudioRequest.command`. `nil` from an older iPhone, which only writes the words down.
     public var commandAck: WatchCommandAck?
+    /// Why there are no words. `nil` from an older iPhone.
+    public var failure: WatchVoiceFailure?
 
     public init(
         sessionId: String,
         committedText: String,
         partialText: String = "",
         isFinal: Bool = true,
-    /// Why there are no words. `nil` from an older iPhone.
-    public var failure: WatchVoiceFailure?
         detectedApprovalIntent: WatchVoiceApprovalIntent = .none,
         errorMessage: String? = nil,
         commandAck: WatchCommandAck? = nil,
@@ -1907,13 +1913,13 @@ public struct WatchVoiceTranscriptResponse: Codable, Sendable, Equatable {
         self.detectedApprovalIntent = detectedApprovalIntent
         self.errorMessage = errorMessage
         self.commandAck = commandAck
+        self.failure = failure
     }
 }
 
 // MARK: - WatchConnectivity Wire Codec & Notification Constants
 
 public enum WatchConnectivityCodec {
-        self.failure = failure
     public static let snapshotKey = "pocketion_watch_snapshot_v1"
     public static let commandKey = "pocketion_watch_command_v1"
     public static let commandAckKey = "pocketion_watch_command_ack_v1"
@@ -2123,8 +2129,9 @@ public enum WatchConnectivityCodec {
     private static func droppingOldestMessage(from detail: WatchSessionSnapshot) -> WatchSessionSnapshot {
         var next = detail
         next.recentMessages = Array(detail.recentMessages.dropFirst())
-        if let start = next.recentMessages.first?.stepIndex {
-            next.historyWindow?.startStepIndex = start
+        // The work before the message that is now first stays with it, so the next page ends right before that work.
+        if let start = detail.recentMessages.first?.stepIndex {
+            next.historyWindow?.startStepIndex = start + 1
         }
         return next
     }
@@ -2137,7 +2144,8 @@ public enum WatchConnectivityCodec {
         Array(messages.suffix(maxCount)).map { item in
             var copy = item
             if copy.text.count > maxChars {
-                copy.text = String(copy.text.prefix(maxChars)) + "…"
+                copy.text = String(WatchTranscriptProjector.withoutRows(copy.text).prefix(maxChars)) + "…"
+                copy.rows = nil
                 copy.isTruncated = true
             }
             return copy
@@ -3013,14 +3021,14 @@ public enum WatchCompanionProjector {
             showHostPrefixInAllHosts: isAllHostsView,
             includeRichDetails: true
         )
-        if let page = WatchTranscriptProjector.page(
-            in: store.stepsByCascadeId[summary.cascadeId] ?? [],
-            before: nil,
-            delivery: store.watchDelivery(for: summary.cascadeId, phoneOnline: phoneOnline, hostName: detail.hostName)
-        ) {
+        let projector = store.watchTranscriptProjector(for: summary, phoneOnline: phoneOnline, hostName: detail.hostName)
+        if let page = projector.page(in: store.stepsByCascadeId[summary.cascadeId] ?? [], before: nil) {
             detail.recentMessages = page.messages
             detail.historyWindow = page.window
+            detail.trailingWork = page.trailingWork
+            detail.liveStep = page.liveStep
         }
+        detail.files = store.watchFiles(for: summary)
         return WatchConnectivityCodec.compactSessionDetailForWire(detail, maxBytes: maxBytes)
     }
 
@@ -3074,7 +3082,7 @@ public enum WatchCompanionProjector {
             recentMessages = previewMessages(
                 from: steps,
                 fallbackPreview: summary.lastMessagePreview,
-                delivery: store.watchDelivery(for: summary.cascadeId, phoneOnline: phoneOnline, hostName: sessionHostName)
+                projector: store.watchTranscriptProjector(for: summary, phoneOnline: phoneOnline, hostName: sessionHostName)
             )
             artifactSummary = {
                 if summary.cascadeId == store.activeCascadeId,
@@ -3276,15 +3284,13 @@ public enum WatchCompanionProjector {
     private static func previewMessages(
         from steps: [CascadeStep],
         fallbackPreview: String?,
-        delivery: WatchTranscriptProjector.Delivery
+        projector: WatchTranscriptProjector
     ) -> [WatchChatBubbleItem] {
-        let bubbles = CascadeStep.canonicalizeSteps(steps).compactMap {
-            WatchTranscriptProjector.bubble(for: $0, limit: .preview, delivery: delivery)
-        }
+        let bubbles = projector.preview(of: steps, count: previewMessageCount)
         if bubbles.isEmpty, let preview = fallbackPreview?.trimmingCharacters(in: .whitespacesAndNewlines), !preview.isEmpty {
             return [WatchChatBubbleItem(id: "preview", isUser: false, text: String(preview.prefix(160)))]
         }
-        return Array(bubbles.suffix(previewMessageCount))
+        return bubbles
     }
 
     private static let previewMessageCount = 8

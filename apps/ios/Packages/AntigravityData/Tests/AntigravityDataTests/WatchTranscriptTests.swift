@@ -106,7 +106,7 @@ struct WatchTranscriptTests {
             CascadeStep(cascadeId: "c", stepIndex: 1, type: .plannerResponse, status: .done,
                         plannerResponse: PlannerResponsePayload(response: long)),
         ]
-        let page = try #require(WatchTranscriptProjector.page(in: steps, before: nil))
+        let page = try #require(WatchTranscriptProjector().page(in: steps, before: nil))
 
         #expect(page.messages.first?.text == "First line\nSecond line")
         #expect(page.messages.first?.isTruncated == false)
@@ -118,9 +118,9 @@ struct WatchTranscriptTests {
     @Test("A page stops at a hole in the steps the iPhone has")
     func pageStopsAtHole() throws {
         let steps = WatchSyncFixture.turns(10)("c").filter { $0.stepIndex != 5 }
-        let page = try #require(WatchTranscriptProjector.page(in: steps, before: nil))
+        let page = try #require(WatchTranscriptProjector().page(in: steps, before: nil))
         #expect(page.window == WatchHistoryWindow(startStepIndex: 6, endStepIndexExclusive: 10))
-        #expect(WatchTranscriptProjector.page(in: steps, before: 6) == nil)
+        #expect(WatchTranscriptProjector().page(in: steps, before: 6) == nil)
     }
 
     @Test("A reply that is too big drops its oldest messages and says where to continue")

@@ -12,7 +12,8 @@ enum WatchNeedProjector {
         guard let step else { return Waiting(need: WatchNeed(kind: .approval), question: nil) }
         let since = PocketIonTime.isKnown(step.createdAt) ? step.createdAt : nil
         if let question = question(in: step, since: since) {
-            return Waiting(need: WatchNeed(kind: .question, since: since), question: question)
+            let count = question.questionCount > 1 ? question.questionCount : nil
+            return Waiting(need: WatchNeed(kind: .question, count: count, since: since), question: question)
         }
         if isOnlyForComputer(step) {
             return Waiting(need: WatchNeed(kind: .onComputer, since: since), question: nil)

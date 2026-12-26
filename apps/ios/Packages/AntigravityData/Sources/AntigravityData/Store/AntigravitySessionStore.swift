@@ -496,6 +496,7 @@ public final class AntigravitySessionStore {
             )
         }
     }
+    @ObservationIgnored internal var watchFilesReadByCascadeId: [String: WatchFilesRead] = [:]
     /// Approval interaction keys currently submitting (`"\(cascadeId)|\(step.waitingInteractionKey)"`).
     internal var pendingApprovalChecks: [String: PendingApprovalCheck] = [:]
     @ObservationIgnored internal var checkingApprovalIDs = Set<UUID>()

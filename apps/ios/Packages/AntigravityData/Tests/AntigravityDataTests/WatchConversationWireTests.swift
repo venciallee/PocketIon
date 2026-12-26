@@ -21,7 +21,10 @@ struct WatchConversationWireTests {
             cascadeId: "c", title: "Add rate limiter", status: .running,
             recentMessages: [WatchChatBubbleItem(
                 id: "a-3", isUser: false, text: "Done.\n\n\(WatchReplyRow.placeholder)", stepIndex: 3,
-                work: work, rows: [WatchReplyRow(kind: .code, name: "Go", lineCount: 24)], wordCount: 1_240, lineCount: 9
+                work: work, rows: [
+                    WatchReplyRow(kind: .code, name: "Go", lineCount: 24),
+                    WatchReplyRow(kind: .file, file: WatchFileCard(path: "/a.png", name: "a.png", kind: .image)),
+                ], wordCount: 1_240, lineCount: 9
             )],
             updatedAt: Date(timeIntervalSince1970: 1_700_000_000),
             need: WatchNeed(kind: .subagents, count: 2),
