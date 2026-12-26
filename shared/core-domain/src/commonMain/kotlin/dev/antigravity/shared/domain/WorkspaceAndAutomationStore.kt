@@ -81,6 +81,8 @@ public data class WorkspaceAndAutomationState(
     public val unavailableAutomationHosts: List<UnavailableAutomationHost> = emptyList(),
     /** Why the last read of the whole list failed. */
     public val automationsLoadError: String? = null,
+    /** That read was answered with 401 or 403: signing in helps, reading again does not. */
+    public val wereAutomationsRefused: Boolean = false,
     /** Changes with the set of hosts to read, so that an answer about the previous set is dropped. */
     internal val automationsReadGeneration: Int = 0,
     public val cloudTriggerAuthState: CloudTriggerAuthState = CloudTriggerAuthState(),
@@ -544,6 +546,7 @@ public class WorkspaceAndAutomationStore(
                         hasLoadedAutomations = true,
                         unavailableAutomationHosts = result.unavailableHosts,
                         automationsLoadError = null,
+                        wereAutomationsRefused = false,
                         lastCapabilityError = null,
                         automationSetupIssue = prev.automationSetupIssue?.stillOpenIn(remote),
                     )
@@ -573,7 +576,8 @@ public class WorkspaceAndAutomationStore(
                 _state.value.let { it.automations.isNotEmpty() && it.automationsLoadError == null }
             if (isAboutCurrentHosts && (e is AntigravityRpcError.Unauthorized || (!silent && !isSaidBesideList))) {
                 val message = ProtocolCompatibilityEngine.formatUserFacingRpcError(e)
-                _state.update { it.copy(automationsLoadError = message) }
+                val isRefused = DiffLoadFailure.from(e, unsupportedMessage = "").kind == DiffLoadFailure.Kind.AUTH
+                _state.update { it.copy(automationsLoadError = message, wereAutomationsRefused = isRefused) }
                 recordCapabilityError(message)
             } else if (isAboutCurrentHosts) {
                 onFailureBesideList?.invoke()
@@ -605,6 +609,7 @@ public class WorkspaceAndAutomationStore(
                 hasLoadedAutomations = false,
                 unavailableAutomationHosts = emptyList(),
                 automationsLoadError = null,
+                wereAutomationsRefused = false,
                 automationSetupIssue = null,
             )
         }
@@ -1765,6 +1770,7 @@ public class WorkspaceAndAutomationStore(
                     // The host is back, but the list has still not been read.
                     hasLoadedAutomations = prev.hasLoadedAutomations && prev.automationsLoadError == null,
                     automationsLoadError = null,
+                    wereAutomationsRefused = false,
                     repoBranchErrorByKey = emptyMap(),
                     repoBranchRefusedKeys = emptySet(),
                 )
