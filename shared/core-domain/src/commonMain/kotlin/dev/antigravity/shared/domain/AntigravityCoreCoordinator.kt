@@ -3749,6 +3749,7 @@ public class AntigravityCoreCoordinator(
      * Retry on a page that wasn't sent yet. Over the relay its list says it fastest; without one, or without an answer, the
      * connection is tried. The page goes on saying what is wrong, so a failure only has to be written down.
      */
+    @Throws(Throwable::class)
     public suspend fun lookForUnsentPageComputer() {
         val conn = connectionStore.state.value
         if (conn.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY && conn.isDeviceNetworkReachable) {
