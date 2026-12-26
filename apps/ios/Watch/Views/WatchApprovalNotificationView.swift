@@ -193,7 +193,7 @@ public struct WatchApprovalNotificationView: View {
                 .watchFont(.read, weight: .semibold)
                 .foregroundStyle(WatchTheme.ink)
                 .lineLimit(textSize.isAccessibilitySize ? 2 : 1)
-                .minimumScaleFactor(0.85)
+                .minimumScaleFactor(0.75)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, WatchMetrics.wordEdge)
                 .accessibilityIdentifier("watch.approval.title")

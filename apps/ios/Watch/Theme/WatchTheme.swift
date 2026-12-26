@@ -170,6 +170,9 @@ public enum WatchTypography {
     /// True on 40–42 mm Apple Watch displays (< 184 pt wide).
     public static var isCompactWatch: Bool { screenWidth < 184 }
 
+    /// How far words may shrink before they are cut. On 40 mm those of 14 pt are then still 12.
+    public static let shrink: CGFloat = 0.86
+
     /// System Dynamic Type fonts for inline `Text` concatenation where a view modifier cannot be applied.
     public static let read = Font.body
     public static let readSemibold = Font.body.weight(.semibold)
@@ -202,6 +205,16 @@ public struct WatchFontModifier: ViewModifier {
     }
 }
 
+/// Where room is short, on the smallest Watches and with large text, a name shrinks a little before it is cut.
+private struct WatchShrinkingName: ViewModifier {
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    func body(content: Content) -> some View {
+        let isShort = WatchTypography.isCompactWatch || textSize.isAccessibilitySize
+        content.minimumScaleFactor(isShort ? WatchTypography.shrink : 1)
+    }
+}
+
 public extension Image {
     /// A sign in the size the boards draw it. The 12 pt floor is for words.
     func watchSign(_ size: CGFloat, weight: Font.Weight = .semibold) -> some View {
@@ -210,6 +223,8 @@ public extension Image {
 }
 
 public extension View {
+    func watchShrinkingName() -> some View { modifier(WatchShrinkingName()) }
+
     /// Applies a Dynamic Type Watch v4 kit text style (`read`, `act`, `glance`, `mono`).
     func watchFont(_ style: WatchTypeStyle, weight: Font.Weight? = nil) -> some View {
         modifier(WatchFontModifier(style, weight: weight))

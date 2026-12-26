@@ -19,6 +19,11 @@ public enum WatchVoiceMetrics {
     static let wordsY: CGFloat = 84.5
     static let wordsGap: CGFloat = 7
     static let nameMaxWidth: CGFloat = 176
+    /// All fourteen, or the last ones where the pill is shorter.
+    static var barsShown: Int {
+        let room = pillWidth - WatchPillMetrics.leading - WatchMetrics.pair - arrow - (WatchMetrics.control - arrow) / 2
+        return max(1, min(WatchSoundMeter.barCount, Int((room + barGap) / (barWidth + barGap))))
+    }
     /// One bar after the other, from the arrow to the left.
     static let barDelay = 0.016
     static let sampleBars: [CGFloat] = [6, 9, 14, 10, 17, 12, 20, 15, 9, 16, 11, 7, 13, 8]
@@ -243,7 +248,7 @@ struct WatchSoundBars: View {
         TimelineView(.animation(minimumInterval: 1 / 20, paused: isSample || isFlat || scenePhase != .active)) { _ in
             let levels = meter.latest()
             HStack(spacing: WatchVoiceMetrics.barGap) {
-                ForEach(0..<WatchSoundMeter.barCount, id: \.self) { index in
+                ForEach((WatchSoundMeter.barCount - WatchVoiceMetrics.barsShown)..<WatchSoundMeter.barCount, id: \.self) { index in
                     Capsule()
                         .fill(color)
                         .frame(width: WatchVoiceMetrics.barWidth, height: height(at: index, levels: levels))

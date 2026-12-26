@@ -18,6 +18,8 @@ public struct WatchDevicesView: View {
         static let titleGap: CGFloat = 10
         static let away: Double = 0.45
         static let offline: Double = 0.70
+        /// Which computer it is matters more than an even list, and the smallest Watches have no room for a long name.
+        static var nameLines: Int { WatchTypography.isCompactWatch ? 2 : 1 }
     }
 
     private var link: WatchLinkState { store.homeLinkState }
@@ -98,6 +100,7 @@ public struct WatchDevicesView: View {
         let running = computers.reduce(0) { $0 + $1.runningCount }
         return WatchRow(
             title: PocketIonWords.allComputers(language),
+            titleLines: Size.nameLines,
             action: { store.selectAllHosts() },
             lead: { WatchMark.tile(WatchDeviceKind.allHosts.sfSymbolName) },
             subtitle: {
@@ -114,6 +117,7 @@ public struct WatchDevicesView: View {
         let state = state(of: device)
         return WatchRow(
             title: device.name,
+            titleLines: Size.nameLines,
             action: { store.selectDevice(device) },
             lead: { WatchMark.tile(device.kind.sfSymbolName) },
             subtitle: { line(state.words, state.color) },

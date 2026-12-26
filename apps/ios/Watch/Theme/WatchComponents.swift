@@ -415,9 +415,10 @@ public extension WatchFrame where RightControl == EmptyView {
 
 /// Canonical Watch v4 list row (`minHeight = 54`, `platterCorner = 18`, `platter` 11% / pressed 16%).
 public struct WatchRow<Lead: View, Subtitle: View, Trailing: View>: View {
-    @Environment(\.dynamicTypeSize) private var textSize
     public let title: String
     public var titleIsMonospaced: Bool
+    /// More than one only where the whole name matters more than an even list.
+    public var titleLines: Int
     public var minHeight: CGFloat
     public var action: (() -> Void)?
     @ViewBuilder public var lead: () -> Lead
@@ -427,6 +428,7 @@ public struct WatchRow<Lead: View, Subtitle: View, Trailing: View>: View {
     public init(
         title: String,
         titleIsMonospaced: Bool = false,
+        titleLines: Int = 1,
         minHeight: CGFloat = WatchMetrics.rowMinHeight,
         action: (() -> Void)? = nil,
         @ViewBuilder lead: @escaping () -> Lead,
@@ -435,6 +437,7 @@ public struct WatchRow<Lead: View, Subtitle: View, Trailing: View>: View {
     ) {
         self.title = title
         self.titleIsMonospaced = titleIsMonospaced
+        self.titleLines = titleLines
         self.minHeight = minHeight
         self.action = action
         self.lead = lead
@@ -465,9 +468,9 @@ public struct WatchRow<Lead: View, Subtitle: View, Trailing: View>: View {
                 Text(title)
                     .watchFont(titleIsMonospaced ? .mono : .act, weight: .semibold)
                     .foregroundStyle(WatchTheme.ink)
-                    .lineLimit(1)
+                    .lineLimit(titleLines)
                     .truncationMode(titleIsMonospaced ? .middle : .tail)
-                    .minimumScaleFactor(textSize.isAccessibilitySize ? 0.85 : 1)
+                    .watchShrinkingName()
 
                 subtitle()
                     .lineLimit(1)
@@ -1228,7 +1231,10 @@ public struct WatchMarkTile: View {
     public let systemName: String
     public var size: CGFloat
 
-    public init(systemName: String, size: CGFloat = 28) {
+    /// 28, and less on the smallest Watches, where the name beside it needs the room.
+    public static var standardSize: CGFloat { WatchTypography.isCompactWatch ? 22 : 28 }
+
+    public init(systemName: String, size: CGFloat = Self.standardSize) {
         self.systemName = systemName
         self.size = size
     }

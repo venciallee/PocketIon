@@ -45,6 +45,7 @@ struct WatchPillWords: View {
         Text(text)
             .watchFont(.act, weight: .semibold)
             .lineLimit(1)
+            .minimumScaleFactor(WatchTypography.shrink)
     }
 }
 

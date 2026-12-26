@@ -14,9 +14,9 @@ struct WatchHomeControlRow: View {
 
     private enum Size {
         static let widest: CGFloat = 148
-        static let gap: CGFloat = 6
+        static var gap: CGFloat { WatchTypography.isCompactWatch ? WatchMetrics.pair : 6 }
         static let edge: CGFloat = 7
-        static let wordsEnd: CGFloat = 12
+        static var wordsEnd: CGFloat { WatchTypography.isCompactWatch ? WatchMetrics.pair : 12 }
         static let computer: CGFloat = 17
         static let brokenLink: CGFloat = 14
         static let chevron: CGFloat = 11
@@ -56,8 +56,11 @@ struct WatchHomeControlRow: View {
         return store.snapshot.isShowingAllHosts ? PocketIonWords.allComputers(language) : store.snapshot.activeDeviceName
     }
 
-    /// Nothing to choose from without a second computer, and nothing can be chosen over a broken link.
-    private var showsChevron: Bool { store.snapshot.concreteDevices.count > 1 && link.isOk }
+    /// Nothing to choose from without a second computer, and nothing can be chosen over a broken link. On the smallest
+    /// Watches the name needs its room.
+    private var showsChevron: Bool {
+        store.snapshot.concreteDevices.count > 1 && link.isOk && !WatchTypography.isCompactWatch
+    }
 
     private var computerWidth: CGFloat {
         guard isNameOut else { return WatchMetrics.control }
@@ -125,6 +128,7 @@ struct WatchHomeControlRow: View {
                 .watchFont(.act, weight: .semibold)
                 .foregroundStyle(WatchTheme.ink)
                 .lineLimit(1)
+                .watchShrinkingName()
                 .contentTransition(.identity)
             if showsChevron {
                 Image(systemName: "chevron.down")

@@ -283,7 +283,9 @@ public enum WatchVerificationFixtures {
         ageMinutes: Int = 8,
         now: Date = Date()
     ) -> WatchCompanionSnapshot {
-        let rateLimiterStatus: WatchSessionStatus = (scene == .chatStream) ? .running : .waitingApproval
+        // While it asks to be allowed, its page offers Review and not Hold to reply.
+        let canReply = scene == .chatStream || scene == .voiceInput
+        let rateLimiterStatus: WatchSessionStatus = canReply ? .running : .waitingApproval
         let rateLimiterChanges = (scene == .changedFilesGrouped) ? makeGroupedChanges() : makeCompactChanges()
         let approval = makePendingApproval()
 
@@ -317,7 +319,7 @@ public enum WatchVerificationFixtures {
                 ],
                 artifactSummary: makeWalkthroughSummary(),
                 changes: rateLimiterChanges,
-                pendingApproval: (scene == .chatStream) ? nil : approval
+                pendingApproval: canReply ? nil : approval
             ),
             WatchSessionSnapshot(
                 cascadeId: darkModeCascadeId,
