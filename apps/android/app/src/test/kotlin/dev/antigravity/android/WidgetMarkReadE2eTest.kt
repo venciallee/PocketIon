@@ -89,12 +89,18 @@ class WidgetMarkReadE2eTest {
         AppGraph.isLiveProgressForegroundServiceRunning = false
         AppGraph.isLiveQueueCardActive = false
         AppGraph.liveQueueStore(context).clear()
+        theProcessEnds()
         // The settings outlive a test, and with them that this conversation was read.
         coordinator.conversationSyncStore.clearPendingMarkRead(cid)
-        // An update that still waits for its turn must not draw into the next test.
+    }
+
+    /**
+     * Stops what is running, so that an update that waits for its turn doesn't draw into the next test. The coordinator
+     * isn't closed: it has the scope of the app, and closing it would end that scope for every test that follows.
+     */
+    private fun theProcessEnds() {
         AppGraph.appScope.coroutineContext.cancelChildren()
         useCoordinator(null)
-        runBlocking { coordinator.close() }
     }
 
     /** What the widget says, each time it is drawn, until it says [last]. [afterFirst] runs once it is on the screen. */
@@ -165,11 +171,8 @@ class WidgetMarkReadE2eTest {
     @Test
     fun aProcessThatTheTapHasStartedNeverShowsAnEmptyWidget() {
         val shard = HostProjectionShard(hostKey = "host:demo-mac", hostname = "demo-mac", summaries = listOf(newReply))
-        runBlocking {
-            AppGraph.projectionStorage(context).saveHostShards(listOf(shard))
-            coordinator.close()
-        }
-        useCoordinator(null)
+        runBlocking { AppGraph.projectionStorage(context).saveHostShards(listOf(shard)) }
+        theProcessEnds()
         coordinator = AppGraph.coordinator(context)
         assertTrue("Nothing is loaded yet", coordinator.syncState.value.summaries.isEmpty())
 
