@@ -499,6 +499,7 @@ private struct LiveActivityMinimalMark: View {
     let frontPhase: AntigravityActivityAttributes.Phase
     let isStale: Bool
     let isJustResolved: Bool
+    let notice: Int
 
     var body: some View {
         let effectivePhase: AntigravityActivityAttributes.Phase = isJustResolved ? .completed : frontPhase
@@ -506,12 +507,14 @@ private struct LiveActivityMinimalMark: View {
             PocketIonLiveStatusMark(
                 phase: effectivePhase,
                 size: 22,
-                isOfflineOrStale: isStale
+                isOfflineOrStale: isStale,
+                notice: notice
             )
             PocketIonLiveStatusMark(
                 phase: effectivePhase,
                 size: 18,
-                isOfflineOrStale: isStale
+                isOfflineOrStale: isStale,
+                notice: notice
             )
         }
     }
@@ -526,14 +529,24 @@ private struct LiveActivityCompactTrailingView: View {
     let isStale: Bool
     let isZh: Bool
 
+    private static let font = Font.system(size: 14, weight: .semibold, design: .monospaced)
+
     var body: some View {
+        // Always as wide as the longest text: the system cuts what still fades out to the width of what comes.
+        ZStack(alignment: .trailing) {
+            Text(verbatim: "0/0").font(Self.font).hidden()
+            content
+        }
+    }
+
+    @ViewBuilder private var content: some View {
         let frontPhase = state.effectiveFrontPhase
         let frontStale = isStale && state.canRenderStaleForFront
         let stateColor = frontPhase.stateColor ?? LiveActivityStyle.inkPrimary
 
         if frontStale {
             Text(state.effectiveCompactTrailingText(isChinese: isZh, isStale: true) ?? "1")
-                .font(.system(size: 14, weight: .semibold, design: .monospaced))
+                .font(Self.font)
                 .monospacedDigit()
                 .foregroundStyle(LiveActivityStyle.inkSecondary)
                 .lineLimit(1)
@@ -563,7 +576,7 @@ private struct LiveActivityCompactTrailingView: View {
         } else if frontPhase == .unread {
             let countText = state.compactTrailingText(isChinese: isZh) ?? "1"
             Text(countText)
-                .font(.system(size: 14, weight: .semibold, design: .monospaced))
+                .font(Self.font)
                 .monospacedDigit()
                 .foregroundStyle(stateColor)
                 .lineLimit(1)
@@ -571,7 +584,7 @@ private struct LiveActivityCompactTrailingView: View {
                 .accessibilityLabel(LiveActivityLocale.t("Unread", "未读", isChinese: isZh))
         } else if let text = state.compactTrailingText(isChinese: isZh) {
             Text(text)
-                .font(.system(size: 14, weight: .semibold, design: .monospaced))
+                .font(Self.font)
                 .monospacedDigit()
                 .foregroundStyle(LiveActivityStyle.inkPrimary)
                 .lineLimit(1)
@@ -951,6 +964,7 @@ public struct AntigravityLiveActivityWidget: Widget {
             let focusStale = context.isStale && context.state.canRenderStaleForFocus
             let frontStale = context.isStale && context.state.canRenderStaleForFront
             let isJustResolved = context.state.isJustAllowed == true || context.state.isJustRead == true
+            let notice = context.state.noticeCount ?? 0
             let focusCascadeId = context.state.focusCascadeId ?? context.attributes.cascadeId
             let frontCascadeId = context.state.effectiveFrontCascadeId(fallback: context.attributes.cascadeId)
             let fallbackCascadeId = context.state.effectiveIslandFallbackCascadeId(fallback: context.attributes.cascadeId)
@@ -965,7 +979,8 @@ public struct AntigravityLiveActivityWidget: Widget {
                     PocketIonLiveStatusMark(
                         phase: focusEffectivePhase,
                         size: 28,
-                        isOfflineOrStale: focusStale
+                        isOfflineOrStale: focusStale,
+                        notice: notice
                     )
                     .padding(.leading, PocketIonSpacing.s4)
                     .widgetURL(focusURL)
@@ -1003,23 +1018,27 @@ public struct AntigravityLiveActivityWidget: Widget {
                 PocketIonLiveStatusMark(
                     phase: frontEffectivePhase,
                     size: 22,
-                    isOfflineOrStale: frontStale
+                    isOfflineOrStale: frontStale,
+                    notice: notice
                 )
                 .padding(.leading, PocketIonSpacing.s4)
                 .widgetURL(frontURL)
             } compactTrailing: {
-                LiveActivityCompactTrailingView(
-                    state: context.state,
-                    isStale: context.isStale,
-                    isZh: isZh
-                )
+                IslandNoticeSide(notice: notice) {
+                    LiveActivityCompactTrailingView(
+                        state: context.state,
+                        isStale: context.isStale,
+                        isZh: isZh
+                    )
+                }
                 .padding(.trailing, PocketIonSpacing.s4)
                 .widgetURL(frontURL)
             } minimal: {
                 LiveActivityMinimalMark(
                     frontPhase: context.state.effectiveFrontPhase,
                     isStale: frontStale,
-                    isJustResolved: isJustResolved
+                    isJustResolved: isJustResolved,
+                    notice: notice
                 )
                 .widgetURL(frontURL)
             }

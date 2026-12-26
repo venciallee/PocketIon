@@ -540,6 +540,8 @@ That is iPhone. Android has the ripple.
 |---|---|---|
 | The old ring, dot and right side fade out | 120 ms | `Motion.Island.leave` |
 | Pieces of the new ring | 24 | `Motion.Island.pieces` |
+| Each reaches into the next by | 0.6° | `Motion.Island.overlap` |
+| Each is thinner than the ring by this many pixels | 1.2 px | `Motion.Island.thinner` |
 | From one piece to the next | 30 ms | `Motion.Island.step` |
 | One piece fades in | 160 ms | `Motion.Island.piece` |
 | The whole ring comes over them | 800 ms | `Motion.Island.whole` |

@@ -528,6 +528,10 @@ public object UeSpec {
             public const val LEAVE: Int = 120
             /** Pieces of the new ring */
             public const val PIECES: Int = 24
+            /** Each reaches into the next by */
+            public const val OVERLAP: Float = 0.6f
+            /** Each is thinner than the ring by this many pixels */
+            public const val THINNER: Float = 1.2f
             /** From one piece to the next */
             public const val STEP: Int = 30
             /** One piece fades in */

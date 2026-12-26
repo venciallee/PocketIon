@@ -95,6 +95,7 @@ ALL_XCUITESTS: list[str] = [
     "testComposerRowKeepsItsPlaceWithAFileAndAtTheLargestText",
     # AntigravityMarkUITests.swift, an extension of the same class
     "testIslandMarkSaysItsStateWithTheDotAlone",
+    "testMarkThatWentRoundIsTheMarkItself",
     "testActivitySheetMarksSayWhichAgentNeedsYou",
     "testWidgetMarkIsGreyOfflineAndHasTheOneColourOfTheSystem",
     # NewConversationPageUITests.swift, an extension of the same class

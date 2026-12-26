@@ -32,22 +32,29 @@ extension AntigravityActivityAttributes.Phase {
 /// The ring with `>_` is always blue and gold. Only the dot in its gap says the state (`stateColor`).
 /// - `isOfflineOrStale`: all of it grey, unless it has a dot: a new reply and a failure can't get old.
 /// - `isVibrantMonochrome`: one colour, dot included, where the system gives the colour (Lock Screen, tinted widgets).
+/// - `notice`: only in the Dynamic Island. When it changes the ring goes round once and the dot lights up. Without it,
+///   and on the Always-On display, the mark stays still.
 public struct PocketIonLiveStatusMark: View {
+    @Environment(\.isLuminanceReduced) private var isLuminanceReduced
+
     public let phase: AntigravityActivityAttributes.Phase
     public let size: CGFloat
     public let isOfflineOrStale: Bool
     public let isVibrantMonochrome: Bool
+    public let notice: Int?
 
     public init(
         phase: AntigravityActivityAttributes.Phase,
         size: CGFloat,
         isOfflineOrStale: Bool = false,
-        isVibrantMonochrome: Bool = false
+        isVibrantMonochrome: Bool = false,
+        notice: Int? = nil
     ) {
         self.phase = phase
         self.size = size
         self.isOfflineOrStale = isOfflineOrStale
         self.isVibrantMonochrome = isVibrantMonochrome
+        self.notice = notice
     }
 
     private var isGrey: Bool {
@@ -60,10 +67,13 @@ public struct PocketIonLiveStatusMark: View {
     }
 
     public var body: some View {
+        let grey = PocketIonPalette.secondaryDark.swiftUIColor
         Group {
-            if isVibrantMonochrome || isGrey {
+            if let notice, !isVibrantMonochrome, !isLuminanceReduced {
+                IslandNoticeMark(notice: notice, size: size, grey: isGrey ? grey : nil, dotColor: dotColor)
+            } else if isVibrantMonochrome || isGrey {
                 AntigravityBrandMonochromeMark(
-                    tint: isVibrantMonochrome ? .white : PocketIonPalette.secondaryDark.swiftUIColor,
+                    tint: isVibrantMonochrome ? .white : grey,
                     size: size,
                     statusDotColor: dotColor
                 )

@@ -44,6 +44,7 @@ final class LiveActivityPayloadAndLayoutTests: XCTestCase {
         XCTAssertNil(decoded.shownAt)
         XCTAssertNil(decoded.frontCascadeId)
         XCTAssertNil(decoded.frontPhase)
+        XCTAssertNil(decoded.noticeCount)
     }
 
     func testUnknownFuturePhaseAndActionKindDecodeSafely() throws {
@@ -119,6 +120,7 @@ final class LiveActivityPayloadAndLayoutTests: XCTestCase {
             activeToolAction: longSubtitle,
             pendingApprovalCommand: longCommand,
             pendingApprovalStepIndex: 42,
+            pendingApprovalRequestId: String(repeating: "request-", count: 12),
             elapsedSeconds: 372,
             additions: 1240,
             deletions: 318,
@@ -147,7 +149,9 @@ final class LiveActivityPayloadAndLayoutTests: XCTestCase {
             frontPhase: .waitingApproval,
             frontCurrentStepIndex: 4,
             frontTotalSteps: 7,
-            activeToolActionIsMonospaced: true
+            activeToolActionIsMonospaced: true,
+            processingAction: .approve,
+            noticeCount: 1_234_567
         )
 
         let encoder = JSONEncoder()
@@ -158,6 +162,27 @@ final class LiveActivityPayloadAndLayoutTests: XCTestCase {
         let trimmedBytes = try encoder.encode(trimmed).count
         XCTAssertLessThan(trimmedBytes, AntigravityActivityAttributes.ContentState.maxPayloadBytes)
         XCTAssertLessThanOrEqual(trimmed.topAgents?.count ?? 0, LiveActivityLayoutBudget.lockScreenGroupedMaxRows)
+        XCTAssertEqual(trimmed.noticeCount, 1_234_567, "A long title must not make the island go round")
+
+        let decoded = try JSONDecoder().decode(AntigravityActivityAttributes.ContentState.self, from: encoder.encode(trimmed))
+        XCTAssertEqual(decoded, trimmed)
+    }
+
+    func testTapKeepsTheNoticeAndANewOneIsWorthAnUpdate() {
+        let state = AntigravityActivityAttributes.ContentState(
+            statusRaw: CortexStepStatus.waiting.jsonName,
+            currentStepIndex: 4,
+            totalSteps: 7,
+            activeToolAction: "Needs approval",
+            hasPendingCommandApproval: true,
+            noticeCount: 3
+        )
+        for action in [AntigravityActivityAttributes.UserActionKind.approve, .deny, .stop, .markRead] {
+            XCTAssertEqual(state.applyingUserAction(action, isChinese: false, rpcSucceeded: true).noticeCount, 3, "\(action)")
+        }
+        var next = state
+        next.noticeCount = 4
+        XCTAssertFalse(state.semanticBroadcastEquals(next))
     }
 
     // MARK: - 3. Layout Budgets & Bilingual Copy Bounds (EN & ZH at 393pt and 430pt)

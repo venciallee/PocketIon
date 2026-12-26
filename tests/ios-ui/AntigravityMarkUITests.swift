@@ -30,6 +30,57 @@ extension AntigravityInteractiveUITests {
         XCTAssertFalse(pixels.has(MarkColour.oldUnreadBlue, in: count), "Unread is not blue any more")
     }
 
+    /// Something new in the Dynamic Island: the ring is drawn again, clockwise from its gap. What stands before and after
+    /// is the mark itself.
+    func testMarkThatWentRoundIsTheMarkItself() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-showcase", "UE13E_ISLAND_NOTICE", "--ui-appearance", "dark"]
+        app.launch()
+        let button = app.buttons["btn-island-notice"].firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 20), "The showcase of the notice must open")
+        XCTAssertTrue(waitUntilResting(button, for: 0.5))
+
+        let looks = ["connected", "offline"]
+        let names = looks.flatMap { look in
+            MarkColour.dots.keys.sorted().flatMap { phase in [18, 22, 28].map { "\(look)-\(phase)-\($0)" } }
+        }
+        // All from one look at the app: asking for each of the sixty takes half a minute.
+        let frames = Self.frames(in: try app.snapshot())
+        let places = try names.map { name in
+            (name: name, still: try XCTUnwrap(frames["still-\(name)"]), notice: try XCTUnwrap(frames["notice-\(name)"]))
+        }
+        func different(_ pixels: ScreenColours) -> [String] {
+            places.filter { pixels.difference($0.still, $0.notice) > MarkColour.unseen }.map(\.name)
+        }
+        XCTAssertEqual(different(try ScreenColours(of: app)), [], "Before anything new")
+
+        // On a busy machine the pictures can miss a round, so there are several.
+        let width = app.frame.width
+        var wasHalfDrawn = false
+        for round in 1...4 where !wasHalfDrawn || round <= 2 {
+            button.tap()
+            // The news comes a moment after the tap, and nothing here asks the app: both would wait until the ring is there.
+            let end = Date().addingTimeInterval(3)
+            while Date() < end, !wasHalfDrawn {
+                let pixels = try ScreenColours(width: width)
+                let rings = places.map { (name: $0.name, drawn: pixels.ringEnds(at: $0.notice)) }
+                XCTAssertEqual(rings.filter { $0.drawn == .onlyTheLast }.map(\.name), [], "The ring comes clockwise")
+                wasHalfDrawn = rings.allSatisfy { $0.drawn == .onlyTheFirst }
+            }
+            RunLoop.current.run(until: end.addingTimeInterval(1.5))
+            XCTAssertEqual(button.value as? String, "\(round)")
+            XCTAssertEqual(different(try ScreenColours(of: app)), [], "After round \(round)")
+        }
+        attachScreenshot(named: "Mark_Notice")
+        XCTAssertTrue(wasHalfDrawn, "Every ring is drawn piece by piece: its beginning is there before its end")
+    }
+
+    private static func frames(in element: any XCUIElementSnapshot) -> [String: CGRect] {
+        element.children.reduce(into: [element.identifier: element.frame]) { all, child in
+            all.merge(frames(in: child)) { first, _ in first }
+        }
+    }
+
     func testActivitySheetMarksSayWhichAgentNeedsYou() throws {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-showcase", "UE07M_ACTIVITY_SWARM", "--ui-appearance", "dark"]
@@ -111,6 +162,9 @@ private enum MarkColour {
     /// What unread was until now.
     static let oldUnreadBlue = RGB(0x8E, 0xB4, 0xFF)
 
+    /// Two pictures of the same thing may differ by this much in one pixel.
+    static let unseen = 24
+
     /// The dot of each state. `nil`: no dot.
     static let dots: [String: RGB?] = [
         "waitingApproval": amber, "unread": emerald, "failed": coral, "running": nil, "completed": nil,
@@ -128,8 +182,13 @@ private struct ScreenColours {
     private let bytes: [UInt8]
 
     init(of app: XCUIApplication) throws {
+        try self.init(width: app.frame.width)
+    }
+
+    /// - Parameter screenWidth: in points.
+    init(width screenWidth: CGFloat) throws {
         guard let picture = XCUIScreen.main.screenshot().image.cgImage,
-              let space = CGColorSpace(name: CGColorSpace.sRGB), app.frame.width > 0 else { throw NoPicture() }
+              let space = CGColorSpace(name: CGColorSpace.sRGB), screenWidth > 0 else { throw NoPicture() }
         let (width, height) = (picture.width, picture.height)
         var bytes = [UInt8](repeating: 0, count: width * height * 4)
         let isDrawn = bytes.withUnsafeMutableBytes { buffer -> Bool in
@@ -148,7 +207,7 @@ private struct ScreenColours {
         guard isDrawn else { throw NoPicture() }
         self.width = width
         self.height = height
-        self.scale = CGFloat(width) / app.frame.width
+        self.scale = CGFloat(width) / screenWidth
         self.bytes = bytes
     }
 
@@ -174,6 +233,32 @@ private struct ScreenColours {
 
     private static func isNear(_ one: MarkColour.RGB, _ other: MarkColour.RGB) -> Bool {
         (0..<3).allSatisfy { abs(one[$0] - other[$0]) <= 14 }
+    }
+
+    /// The largest difference of one colour in one pixel between two places of the same size.
+    func difference(_ one: CGRect, _ other: CGRect) -> Int {
+        let (left, top) = (Int((one.minX * scale).rounded()), Int((one.minY * scale).rounded()))
+        let (otherLeft, otherTop) = (Int((other.minX * scale).rounded()), Int((other.minY * scale).rounded()))
+        var largest = 0
+        for y in 0..<Int((one.height * scale).rounded()) {
+            for x in 0..<Int((one.width * scale).rounded()) {
+                let (a, b) = (colour(x: left + x, y: top + y), colour(x: otherLeft + x, y: otherTop + y))
+                largest = max(largest, abs(a.x - b.x), abs(a.y - b.y), abs(a.z - b.z))
+            }
+        }
+        return largest
+    }
+
+    enum RingEnds { case onlyTheFirst, onlyTheLast, alike }
+
+    /// Which end of a ring is there while the other one isn't. It begins below the gap and goes clockwise.
+    func ringEnds(at mark: CGRect) -> RingEnds {
+        func brightness(_ x: CGFloat, _ y: CGFloat) -> Int {
+            colour(at: CGPoint(x: mark.minX + mark.width * x, y: mark.minY + mark.height * y)).max()
+        }
+        let (first, last) = (brightness(0.934, 0.424), brightness(0.462, 0.061))
+        if first > 90, last < 30 { return .onlyTheFirst }
+        return last > 90 && first < 30 ? .onlyTheLast : .alike
     }
 
     func has(_ wanted: MarkColour.RGB, in frame: CGRect) -> Bool {

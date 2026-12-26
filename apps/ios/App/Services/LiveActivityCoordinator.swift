@@ -395,7 +395,7 @@ public final class LiveActivityCoordinator {
         }
     }
 
-    private func buildContentState(
+    func buildContentState(
         from queue: LiveQueueState,
         store: AntigravitySessionStore?,
         now: Date = Date(),
@@ -578,7 +578,8 @@ public final class LiveActivityCoordinator {
             frontPhase: phase(for: frontItem.group),
             frontCurrentStepIndex: frontItem.group == .running ? frontProgress.current : nil,
             frontTotalSteps: frontItem.group == .running ? frontProgress.total : nil,
-            activeToolActionIsMonospaced: runningLine?.isMonospaced
+            activeToolActionIsMonospaced: runningLine?.isMonospaced,
+            noticeCount: queue.noticeCount
         )
 
         let decidedState = decisions[focusItem.cascadeId]?.applied(to: rawState, isChinese: isZh, now: now) ?? rawState
