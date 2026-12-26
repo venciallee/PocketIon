@@ -3679,7 +3679,7 @@ public struct CascadeChatViewController: View {
                         pendingRevertStep = nil
                     }
                 )
-                .antigravityAdaptiveSheet(detents: [.height(320), .medium])
+                .pocketIonShortSheetHeight()
             }
             .background {
                 // Dedicated sibling anchors for hoisted artifact & full-screen image preview modals
@@ -4251,7 +4251,7 @@ public struct CascadeChatViewController: View {
     private func locationSheet(projectLabel: String, branchLabel: String) -> some View {
         let host = resolvedActiveRemoteHost()
         let name: String = {
-            if isActiveSessionCloud { return lang.t("Antigravity Cloud", "Antigravity 云端") }
+            if isActiveSessionCloud { return PocketIonWords.cloud(lang) }
             let known = [
                 host?.hostname,
                 activePendingDraft?.originHostName,
@@ -5268,20 +5268,8 @@ private struct CascadeComposerDockSection<Header: View>: View {
                     store.composerDraftText = updated
                     draftState.isMentionPopupDismissed = false
                 },
-                onRequestOpenActions: {
-                    draftState.isMentionPopupDismissed = true
-                    store.isSlashPopupDismissedManually = false
-                    if let prepared = MentionAutocompleteEngine.prepareSlashTriggerDraft(forDraft: draftState.draftText) {
-                        draftState.draftText = prepared
-                        store.composerDraftText = prepared
-                        draftState.isSlashPopupForced = false
-                    } else {
-                        draftState.isSlashPopupForced = true
-                    }
-                },
                 isWaitingForApproval: isWaitingForApproval,
                 isWaitingForQuestion: isWaitingForQuestion,
-                showsQueuedMessagesPill: false,
                 isEditingQueuedMessage: store.isEditingQueuedMessage,
                 onConfirmQueuedEdit: {
                     store.commitEditingQueuedMessage(newText: draftState.draftText)

@@ -4,12 +4,8 @@ import AntigravityData
 import UIKit
 #endif
 
-/// Native v2 Single-File Diff & Full-File Content Sheet (`108_iOS_Diff_单文件`):
-/// - Floating iOS 26 Liquid Glass sheet (`r=44pt`, omit solid `.presentationBackground` on partial detents)
-/// - Compact header: MIT Material Icon Theme file capsule (`34×28pt`) + mono filename + `dir · +A −D`
-///   + glass-nested Copy circle & `Done` pill (with compact Back circle when pushed in Artifacts `NavigationStack`)
-/// - Left-aligned `Diff` / `File` capsule mode toggle pills (`30pt`, active inverted monochrome)
-/// - Full-bleed `#0B0C0E` / `#F6F7F9` code canvas with `2pt` leading emerald/coral diff bars.
+/// What changed in one file, or the whole file (`108_iOS_Diff_单文件`). Nothing is typed here, so it has Close; inside
+/// another sheet it is a page with Back.
 public struct SingleFileDiffSheetView: View {
     private enum DisplayMode: String, CaseIterable {
         case diff
@@ -25,7 +21,6 @@ public struct SingleFileDiffSheetView: View {
     public let isEmbeddedInNavigationStack: Bool
 
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var displayMode: DisplayMode = .diff
     @State private var remoteResource: ResolvedEmbedResource? = nil
@@ -249,124 +244,83 @@ public struct SingleFileDiffSheetView: View {
         let mode = effectiveMode(diffLines: diffLines, textContent: textContent)
         let hasCopyable = !diffLines.isEmpty || !(textContent?.isEmpty ?? true) || !displayPath.isEmpty
 
-        VStack(spacing: 0) {
-            fileSheetHeader(
-                diffLines: diffLines,
-                textContent: textContent,
-                mode: mode,
-                canToggle: canToggle,
-                hasCopyable: hasCopyable
-            )
-
-            if canToggle {
-                modeToggleRow(mode: mode)
-                    .padding(.horizontal, PocketIonSpacing.s14)
-                    .padding(.bottom, PocketIonSpacing.s12)
-            }
-
-            Rectangle()
-                .fill(AntigravityTheme.subtleDivider)
-                .frame(height: 1)
-
-            contentBody(diffLines: diffLines, textContent: textContent, mode: mode)
-
+        Group {
             if showsReviewAllFiles && totalChangedFilesCount > 1 {
-                Rectangle()
-                    .fill(AntigravityTheme.subtleDivider)
-                    .frame(height: 1)
-                openFullReviewFooter
+                sheet(diffLines: diffLines, textContent: textContent, mode: mode, canToggle: canToggle, hasCopyable: hasCopyable) {
+                    openFullReviewButton
+                }
+            } else {
+                sheet(diffLines: diffLines, textContent: textContent, mode: mode, canToggle: canToggle, hasCopyable: hasCopyable) {
+                    EmptyView()
+                }
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .antigravityLiquidGlassSheetSurface(isNativeSheet: !isEmbeddedInNavigationStack)
-        #if os(iOS)
-        .toolbar(.hidden, for: .navigationBar)
-        #endif
         .task(id: "\(filePath)#\(stepIndex ?? -1)") {
             await loadIfNeeded(forceTurnDiffReload: false)
         }
         .accessibilityIdentifier("sheet-single-file-diff")
     }
 
-    // MARK: - 1. Board 108 Compact File Header & Diff/File Mode Pills
+    // MARK: - 1. The sheet
 
-    private func fileSheetHeader(
+    private func sheet<Pinned: View>(
         diffLines: [DiffLine],
         textContent: String?,
         mode: DisplayMode,
         canToggle: Bool,
-        hasCopyable: Bool
+        hasCopyable: Bool,
+        @ViewBuilder pinned: () -> Pinned
     ) -> some View {
-        HStack(spacing: PocketIonSpacing.s10) {
-            if isEmbeddedInNavigationStack {
-                PocketIonSheetNestedIconButton(
-                    systemImage: "chevron.left",
-                    diameter: 36,
-                    iconSize: 15,
-                    iconWeight: .semibold,
-                    accessibilityLabel: lang.t("Back", "返回"),
-                    accessibilityIdentifier: "btn-single-file-back"
+        PocketIonModalSheet(
+            .form,
+            header: .title(
+                fileName,
+                subtitle: parentDirectory.isEmpty ? nil : parentDirectory,
+                wayOut: isEmbeddedInNavigationStack ? .back : .close
+            ),
+            action: hasCopyable
+                ? .init(
+                    didCopy ? lang.t("Copied", "已复制") : lang.t("Copy", "复制"),
+                    systemImage: didCopy ? "checkmark" : "doc.on.doc"
                 ) {
-                    dismiss()
+                    copyText(buildCopyablePayload(mode: mode, diffLines: diffLines, textContent: textContent))
+                    showCopied()
                 }
+                : nil,
+            identifiers: .init(
+                close: "btn-single-file-done",
+                back: "btn-single-file-back",
+                action: "btn-single-file-copy"
+            ),
+            onClose: { store.presentedSheet = nil }
+        ) {
+            if canToggle {
+                PocketIonSheetTabs(
+                    [
+                        .init(.diff, identifier: "btn-single-file-mode-diff") { _ in lang.t("Diff", "变更") },
+                        .init(.content, identifier: "btn-single-file-mode-content") { _ in lang.t("File", "全文") }
+                    ],
+                    selection: Binding(get: { mode }, set: { displayMode = $0 }),
+                    identifier: "single-file-mode"
+                )
             }
-
-            PocketIonFileIconCapsule(path: displayPath.isEmpty ? filePath : displayPath)
-
-            VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
-                Text(fileName)
-                    .font(.system(size: 15, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-
-                headerMetadataSubtitle(diffLines: diffLines)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            HStack(spacing: PocketIonSpacing.s6) {
-                if hasCopyable {
-                    PocketIonSheetNestedIconButton(
-                        systemImage: didCopy ? "checkmark" : "doc.on.doc",
-                        diameter: 36,
-                        iconSize: 14,
-                        iconWeight: .semibold,
-                        iconTint: didCopy ? PocketIonAccentSlot.emerald.textColor : AntigravityTheme.inkSecondary,
-                        accessibilityLabel: didCopy ? lang.t("Copied", "已复制") : lang.t("Copy", "复制"),
-                        accessibilityIdentifier: "btn-single-file-copy"
-                    ) {
-                        copyText(buildCopyablePayload(mode: mode, diffLines: diffLines, textContent: textContent))
-                        withAnimation(AntigravityMotion.pressFeedback(reduceMotion: reduceMotion)) {
-                            didCopy = true
-                        }
-                        Task { @MainActor in
-                            try? await Task.sleep(for: .milliseconds(1500))
-                            withAnimation(AntigravityMotion.pressFeedback(reduceMotion: reduceMotion)) {
-                                didCopy = false
-                            }
-                        }
-                    }
-                }
-
-                if !isEmbeddedInNavigationStack {
-                    PocketIonSheetNestedPillButton(
-                        lang.t("Done", "完成"),
-                        height: 36,
-                        accessibilityIdentifier: "btn-single-file-done"
-                    ) {
-                        store.presentedSheet = nil
-                        dismiss()
-                    }
-                }
-            }
+            contentBody(diffLines: diffLines, textContent: textContent, mode: mode)
+        } pinned: {
+            pinned()
         }
-        .padding(.horizontal, PocketIonSpacing.s14)
-        .padding(.top, isEmbeddedInNavigationStack ? PocketIonSpacing.s12 : PocketIonSpacing.s16)
-        .padding(.bottom, PocketIonSpacing.s12)
+    }
+
+    private func showCopied() {
+        AntigravityHaptics.selection()
+        didCopy = true
+        Task {
+            try? await Task.sleep(for: .seconds(PocketIonSpec.Wait.say))
+            didCopy = false
+        }
     }
 
     @ViewBuilder
-    private func headerMetadataSubtitle(diffLines: [DiffLine]) -> some View {
+    private func changedLines(diffLines: [DiffLine]) -> some View {
         let adds: Int = {
             if let ca = matchedCodeAction, ca.additions > 0 || ca.deletions > 0 { return ca.additions }
             if let patch = matchedLivePatch { return patch.additions }
@@ -378,19 +332,7 @@ public struct SingleFileDiffSheetView: View {
             return diffLines.reduce(0) { $0 + ($1.kind == .deletion ? 1 : 0) }
         }()
         HStack(spacing: PocketIonSpacing.s4) {
-            if !parentDirectory.isEmpty {
-                Text(parentDirectory)
-                    .font(.system(size: 13, design: .monospaced))
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .lineLimit(1)
-                    .truncationMode(.head)
-            }
-
             if adds > 0 || dels > 0 {
-                if !parentDirectory.isEmpty {
-                    Text("·")
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                }
                 if adds > 0 {
                     Text("+\(adds)")
                         .foregroundStyle(PocketIonAccentSlot.emerald.textColor)
@@ -400,49 +342,13 @@ public struct SingleFileDiffSheetView: View {
                         .foregroundStyle(PocketIonAccentSlot.coral.textColor)
                 }
             } else if let vf = matchedViewFile, !isBinaryMediaFile {
-                if !parentDirectory.isEmpty {
-                    Text("·")
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                }
                 Text("L\(vf.startLine)–\(vf.endLine)")
                     .foregroundStyle(AntigravityTheme.inkSecondary)
             }
         }
-        .font(.system(size: 13, design: .monospaced))
+        .pocketIonFont(.monoSmall)
         .lineLimit(1)
-    }
-
-    private func modeToggleRow(mode currentMode: DisplayMode) -> some View {
-        HStack(spacing: PocketIonSpacing.s4) {
-            modePillButton(title: lang.t("Diff", "变更"), mode: .diff, currentMode: currentMode)
-            modePillButton(title: lang.t("File", "全文"), mode: .content, currentMode: currentMode)
-            Spacer(minLength: 0)
-        }
-    }
-
-    private func modePillButton(title: String, mode: DisplayMode, currentMode: DisplayMode) -> some View {
-        let isSelected = currentMode == mode
-        return Button {
-            guard currentMode != mode else { return }
-            AntigravityHaptics.selection()
-            withAnimation(AntigravityMotion.pressFeedback(reduceMotion: reduceMotion)) {
-                displayMode = mode
-            }
-        } label: {
-            Text(title)
-                .pocketIonFont(.footnoteSemibold, maxPointSize: 16)
-                .foregroundStyle(isSelected ? AntigravityTheme.pillActiveForeground : AntigravityTheme.inkSecondary)
-                .padding(.horizontal, PocketIonSpacing.s14)
-                .frame(height: 30)
-                .background(
-                    Capsule()
-                        .fill(isSelected ? AntigravityTheme.pillActiveBackground : Color.clear)
-                )
-                .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .accessibilityIdentifier("btn-single-file-mode-\(mode.rawValue)")
+        .accessibilityIdentifier("single-file-totals")
     }
 
     // MARK: - 2. Load Pipeline
@@ -498,46 +404,39 @@ public struct SingleFileDiffSheetView: View {
     ) -> some View {
         if mode == .diff && !diffLines.isEmpty {
             let hiddenLineCounts = FilePatchDiff.hiddenLineCountsByHunkLineId(diffLines)
-            ScrollView(.vertical) {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(diffLines) { line in
-                        diffLineRow(line, hiddenLineCount: hiddenLineCounts[line.id])
-                    }
+            PocketIonSheetSection(lang.t("Changes", "变更")) {
+                ForEach(diffLines) { line in
+                    diffLineRow(line, hiddenLineCount: hiddenLineCounts[line.id])
+                        .background(AntigravityTheme.surfaceCode)
                 }
-                .padding(.vertical, PocketIonSpacing.s6)
+            } trailing: {
+                changedLines(diffLines: diffLines)
             }
-            .background(AntigravityTheme.surfaceCode)
         } else if mode == .content, let text = textContent {
             let lines = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
             let startLineOffset = max(1, matchedViewFile?.startLine ?? 1)
-            ScrollView(.vertical) {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(lines.enumerated()), id: \.offset) { idx, lineText in
-                        plainCodeLineRow(lineNumber: startLineOffset + idx, text: lineText)
-                    }
+            PocketIonSheetSection(lang.t("Whole file", "全文")) {
+                ForEach(Array(lines.enumerated()), id: \.offset) { idx, lineText in
+                    plainCodeLineRow(lineNumber: startLineOffset + idx, text: lineText)
+                        .background(AntigravityTheme.surfaceCode)
                 }
-                .padding(.vertical, PocketIonSpacing.s6)
+            } trailing: {
+                changedLines(diffLines: diffLines)
             }
-            .background(AntigravityTheme.surfaceCode)
         } else if resolvedRichResource != nil && hasValidFilePath {
-            ScrollView(.vertical) {
-                MarkdownAgentEmbedCardView(
-                    src: effectiveFilePath,
-                    explicitTitle: fileName,
-                    kind: embedKind,
-                    isStreamingIncomplete: false,
-                    store: store
-                )
-                .padding(PocketIonSpacing.s16)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            MarkdownAgentEmbedCardView(
+                src: effectiveFilePath,
+                explicitTitle: fileName,
+                kind: embedKind,
+                isStreamingIncomplete: false,
+                store: store
+            )
             .accessibilityIdentifier("single-file-rich-preview")
         } else if isLoadingRemote || store.isLoadingTurnDiffs || isAwaitingFirstLoad {
-            DiffSkeletonRows(rowCount: 16, seed: 3)
-                .padding(.top, PocketIonSpacing.s8)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .background(AntigravityTheme.surfaceCode)
-                .clipped()
+            PocketIonSheetSection {
+                DiffSkeletonRows(rowCount: 16, seed: 3)
+                    .background(AntigravityTheme.surfaceCode)
+            }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(lang.t("Loading file changes…", "正在加载文件变更…"))
                 .accessibilityIdentifier("single-file-loading-skeleton")
@@ -590,110 +489,37 @@ public struct SingleFileDiffSheetView: View {
     }
 
     private var emptyDetailView: some View {
-        VStack(spacing: PocketIonSpacing.s12) {
-            PocketIonGroupedCard(cornerRadius: PocketIonRadii.card) {
-                VStack(spacing: PocketIonSpacing.s10) {
-                    PocketIonFileIconCapsule(path: displayPath.isEmpty ? filePath : displayPath)
-
-                    Text(fileName)
-                        .font(.system(size: 15, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-
-                    if let ca = matchedCodeAction, ca.hasMeaningfulDescription {
-                        Text(ca.description)
-                            .pocketIonFont(.footnote, maxPointSize: 16)
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .multilineTextAlignment(.center)
-                    }
-
-                    Text(
-                        isBinaryMediaFile
-                            ? lang.t(
-                                "Preview unavailable for this file from this host.",
-                                "当前主机暂未返回此文件的预览内容。"
-                            )
-                            : lang.t(
-                                "Line-by-line patch content was not included by this host for this step.",
-                                "当前主机未返回此步骤的逐行变更内容。"
-                            )
-                    )
-                    .pocketIonFont(.footnote, maxPointSize: 15)
-                    .foregroundStyle(AntigravityTheme.inkMuted)
-                    .multilineTextAlignment(.center)
-
-                    if isBinaryMediaFile && hasValidFilePath && !store.isVerificationMode {
-                        PocketIonCapsuleButton(
-                            lang.t("Retry", "重试"),
-                            systemImage: "arrow.clockwise",
-                            role: .prominent,
-                            size: .regular
-                        ) {
-                            Task { await loadIfNeeded(forceTurnDiffReload: true) }
-                        }
-                    }
-
-                    if hasValidFilePath {
-                        PocketIonCapsuleButton(
-                            didCopy ? lang.t("Copied path", "已复制路径") : lang.t("Copy file path", "复制文件路径"),
-                            systemImage: didCopy ? "checkmark" : "doc.on.doc",
-                            role: .secondary,
-                            size: .regular
-                        ) {
-                            copyText(displayPath)
-                            withAnimation(AntigravityMotion.pressFeedback(reduceMotion: reduceMotion)) {
-                                didCopy = true
-                            }
-                        }
-                    } else if showsReviewAllFiles && totalChangedFilesCount > 0 {
-                        PocketIonCapsuleButton(
-                            lang.t("Review changed files", "查看变更文件"),
-                            systemImage: "rectangle.stack",
-                            role: .prominent,
-                            size: .regular
-                        ) {
-                            store.presentedSheet = nil
-                            dismiss()
-                            store.currentRoute = .turnDiffReview
-                        }
-                    }
-                }
-                .frame(maxWidth: .infinity)
-                .padding(PocketIonSpacing.s20)
-            }
-        }
-        .padding(.horizontal, PocketIonSpacing.s16)
-        .padding(.top, PocketIonSpacing.s20)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        PocketIonStateCard(
+            style: .plain,
+            title: fileName,
+            message: isBinaryMediaFile
+                ? lang.t("This computer has no preview of this file.", "这台电脑没有返回此文件的预览。")
+                : lang.t("This computer didn’t send the changed lines of this step.", "这台电脑没有返回此步骤的逐行变更。"),
+            actionTitle: canRetryPreview ? PocketIonWords.retry(lang) : nil,
+            onAction: canRetryPreview ? { Task { await loadIfNeeded(forceTurnDiffReload: true) } } : nil
+        )
+        .frame(maxWidth: .infinity)
+        .padding(.top, PocketIonSpacing.s32)
     }
 
-    private var openFullReviewFooter: some View {
-        Button {
+    private var canRetryPreview: Bool {
+        isBinaryMediaFile && hasValidFilePath && !store.isVerificationMode
+    }
+
+    private var openFullReviewButton: some View {
+        PocketIonSheetPinnedButton(
+            lang.t(
+                "Review all \(totalChangedFilesCount) changed files",
+                "审查全部 \(totalChangedFilesCount) 个变更文件"
+            ),
+            accessibilityIdentifier: "btn-single-file-open-full-review"
+        ) {
             AntigravityHaptics.selection()
             store.selectedDiffFilePath = displayPath
             store.presentedSheet = nil
             dismiss()
             store.currentRoute = .turnDiffReview
-        } label: {
-            HStack(spacing: PocketIonSpacing.s6) {
-                Text(
-                    lang.t(
-                        "Review all \(totalChangedFilesCount) changed files",
-                        "审查全部 \(totalChangedFilesCount) 个变更文件"
-                    )
-                )
-                .pocketIonFont(.subheadSemibold, maxPointSize: 17)
-                .foregroundStyle(AntigravityTheme.inkReading)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-            }
-            .frame(maxWidth: .infinity)
-            .frame(height: 46)
-            .background(AntigravityTheme.surfaceCard)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("btn-single-file-open-full-review")
     }
 
     private func copyText(_ text: String) {

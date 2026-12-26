@@ -129,25 +129,12 @@ public struct ConversationActivityTask: Codable, Sendable, Equatable, Hashable, 
         !isWaiting && !isRunning
     }
 
-    public func kindDisplayTitle(for language: AppLanguage) -> String {
-        switch kind {
-        case .shell:
-            return "Shell"
-        case .subagent:
-            return language.t("Subagent", "子代理")
-        case .workflow:
-            return language.t("Workflow", "工作流")
-        case .background:
-            return language.t("Background", "后台任务")
-        }
-    }
-
     public func detailNavigationTitle(for language: AppLanguage) -> String {
         switch kind {
         case .shell:
             return "Bash"
         case .subagent:
-            return language.t("Subagent", "子代理")
+            return language.t("Subagent", "子 Agent")
         case .workflow:
             return language.t("Workflow", "工作流")
         case .background:
@@ -161,32 +148,6 @@ public struct ConversationActivityTask: Codable, Sendable, Equatable, Hashable, 
         if !isRunning, let took = PocketIonTime.tookOrNil(milliseconds: durationMs, language) { return took }
         let label = durationLabel?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return label.isEmpty ? nil : label
-    }
-
-    public func subtitleLine(for language: AppLanguage) -> String {
-        var parts: [String] = [kindDisplayTitle(for: language)]
-        if isWaiting {
-            parts.append(language.t("Needs approval", "等待审批"))
-        } else if isRunning {
-            let dur = durationText(for: language) ?? ""
-            if !dur.isEmpty && dur.lowercased() != "running" {
-                parts.append(language.t("Running \(dur)", "运行中 \(dur)"))
-            } else {
-                parts.append(language.t("Running", "运行中"))
-            }
-        } else {
-            if let dur = durationText(for: language) {
-                parts.append(dur)
-            }
-            if let code = exitCode {
-                parts.append(language.t("exit \(code)", "退出码 \(code)"))
-            } else if status == .error {
-                parts.append(language.t("Failed", "失败"))
-            } else if status == .cancelled {
-                parts.append(language.t("Stopped", "已停止"))
-            }
-        }
-        return parts.joined(separator: " · ")
     }
 }
 

@@ -56,13 +56,13 @@ public struct InteractionGateSheetController: View {
             if isDockedInline {
                 approvalView
             } else {
-                VStack(spacing: 0) {
+                PocketIonModalSheet(
+                    .list,
+                    header: .title(PocketIonWords.needsReview(store.appearancePreferences.language)),
+                    onClose: { store.presentedSheet = nil }
+                ) {
                     approvalView
-                        .padding(PocketIonSpacing.s16)
-                    Spacer(minLength: 0)
                 }
-                .antigravityLiquidGlassSheetSurface(isNativeSheet: true)
-                .pocketIonModalSheetPresentation(preset: .mediumLarge)
             }
 
         case .askQuestion:

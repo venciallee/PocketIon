@@ -36,6 +36,7 @@ struct ChatLocationSheet: View {
         ) {
             PocketIonSheetSection {
                 computerRow
+                if place.showsReconnect { reconnectRow }
                 if path.isEmpty {
                     if !project.isEmpty { row(.symbol("folder")) { title(project) } }
                 } else {
@@ -60,7 +61,6 @@ struct ChatLocationSheet: View {
                         identifier: "btn-host-popover-copy-branch"
                     )
                 }
-                if place.showsReconnect { reconnectRow }
             }
         }
         .accessibilityElement(children: .contain)
@@ -146,8 +146,9 @@ struct ChatLocationSheet: View {
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
             } trailing: {
+                // At 15 the symbol is drawn 18 wide, as on the board.
                 Image(systemName: isCopied ? "checkmark" : "square.on.square")
-                    .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .medium))
+                    .font(.system(size: PocketIonMetrics.IconSize.badge, weight: .medium))
                     .foregroundStyle(AntigravityTheme.inkMuted)
                     .frame(width: Self.glyphSlot, height: Self.glyphSlot)
             }
