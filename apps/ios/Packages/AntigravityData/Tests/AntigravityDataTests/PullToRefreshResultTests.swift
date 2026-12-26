@@ -111,7 +111,11 @@ struct PullToRefreshResultTests {
         await store.refreshConversationFromPull()
         #expect(searches == 0, "The pull must not wait for the computer")
         #expect(store.conversationsWaitingForComputer == ["cas-1"])
-        for _ in 0..<500 where !store.conversationsWaitingForComputer.isEmpty { await Task.yield() }
+        // By the clock and not by turns: on a busy Mac 500 turns are over before the search is.
+        let deadline = ContinuousClock.now + .seconds(10)
+        while !store.conversationsWaitingForComputer.isEmpty, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
         #expect(searches == 1)
         #expect(store.conversationsWaitingForComputer.isEmpty)
     }

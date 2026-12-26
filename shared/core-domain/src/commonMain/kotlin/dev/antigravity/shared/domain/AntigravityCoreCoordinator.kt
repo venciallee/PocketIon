@@ -4670,11 +4670,14 @@ public class AntigravityCoreCoordinator(
         }
     }
 
-    /** The ring is gone at once, so the next pull can come at once: it joins the reconnect that is still running. */
+    /**
+     * The ring is gone at once, so the next pull can come at once: it joins the reconnect that is still running.
+     * Without a network a pull asks nobody. Only who taps Retry may know better than the system ([reconnectNow]).
+     */
     private fun reconnectInBackground(): Deferred<Boolean> =
         pulledReconnect?.takeIf { it.isActive } ?: scope.async {
             try {
-                reconnectNow()
+                connectionStore.state.value.isDeviceNetworkReachable && reconnectNow()
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Throwable) {
