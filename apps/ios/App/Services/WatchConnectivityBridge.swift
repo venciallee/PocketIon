@@ -345,6 +345,7 @@ public final class WatchConnectivityBridge: NSObject {
         now: Date = Date()
     ) async -> WatchCommandAck {
         #if canImport(UIKit) && os(iOS)
+        LaunchMotion.appWorks()
         let bgTaskBox = BackgroundTaskBox()
         let startedId = UIApplication.shared.beginBackgroundTask(withName: "PocketIonWatchCommand") {
             bgTaskBox.endIfNeeded()
@@ -888,6 +889,7 @@ extension WatchConnectivityBridge: WCSessionDelegate {
     public nonisolated func session(_ session: WCSession, didReceiveMessage message: [String: Any]) {
         if let audioRequest = WatchConnectivityCodec.decodeVoiceAudioRequestPayload(message) {
             Task {
+                await LaunchMotion.appWorks()
                 let response = await WatchVoiceTranscriptionService.shared.transcribe(audioRequest)
                 guard let payload = WatchConnectivityCodec.encodeVoiceTranscriptResponsePayload(response) else { return }
                 let activeSession = WCSession.default
@@ -915,6 +917,7 @@ extension WatchConnectivityBridge: WCSessionDelegate {
         if let audioRequest = WatchConnectivityCodec.decodeVoiceAudioRequestPayload(message) {
             let replyBox = WatchReplyHandlerBox(replyHandler)
             Task {
+                await LaunchMotion.appWorks()
                 let response = await WatchVoiceTranscriptionService.shared.transcribe(audioRequest)
                 if let payload = WatchConnectivityCodec.encodeVoiceTranscriptResponsePayload(response) {
                     replyBox.send(payload)
@@ -960,6 +963,7 @@ extension WatchConnectivityBridge: WCSessionDelegate {
 
         Task {
             defer { try? FileManager.default.removeItem(at: stagedURL) }
+            await LaunchMotion.appWorks()
             let response = await WatchVoiceTranscriptionService.shared.transcribeAudioFile(
                 at: stagedURL,
                 sessionId: sessionId,
