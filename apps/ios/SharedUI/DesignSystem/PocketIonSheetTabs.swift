@@ -30,6 +30,9 @@ public struct PocketIonSheetTabs<ID: Hashable>: View {
 
     /// Between the track and the picked tab.
     private static var trackInset: CGFloat { PocketIonSpacing.s2 }
+    private static var tabHeight: CGFloat { PocketIonSpec.Sheet.tabs - 2 * trackInset }
+    /// The track is lower than a finger needs. This much more above and below takes the tap, and nothing moves for it.
+    private static var touchMargin: CGFloat { max(0, (PocketIonMetrics.minTouchTargetPt - tabHeight) / 2) }
 
     public init(_ tabs: [Tab], selection: Binding<ID>, identifier: String) {
         self.tabs = tabs
@@ -70,11 +73,13 @@ public struct PocketIonSheetTabs<ID: Hashable>: View {
                 .fixedSize()
                 .padding(.horizontal, PocketIonSpec.Distance.inline)
                 .padding(.vertical, PocketIonSpacing.s6)
-                .frame(maxWidth: .infinity, minHeight: PocketIonSpec.Sheet.tabs - 2 * Self.trackInset)
+                .frame(maxWidth: .infinity, minHeight: Self.tabHeight)
                 .background { if isSelected { picked } }
-                .contentShape(Capsule())
+                .padding(.vertical, Self.touchMargin)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .padding(.vertical, -Self.touchMargin)
         .accessibilityLabel(tab.label(true))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityIdentifier(tab.identifier)
