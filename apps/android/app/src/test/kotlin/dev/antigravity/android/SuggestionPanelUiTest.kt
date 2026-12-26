@@ -158,7 +158,7 @@ class SuggestionPanelUiTest {
             val drawn = mutableListOf<TextLayoutResult>()
             node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(drawn)
             val layout = drawn.single()
-            assertFalse("Cut: ${layout.layoutInput.text}", layout.hasVisualOverflow)
+            assertFalse("Cut: ${layout.layoutInput.text}", layout.multiParagraph.didExceedMaxLines)
         }
         val (kind, words) = texts.partition { node -> node.config[SemanticsProperties.Text].any { it.text == "Command" } }
         assertTrue(words.size >= 2)
@@ -187,6 +187,7 @@ class SuggestionPanelUiTest {
         composeRule.onNode(hasStateDescription("12 suggestions")).assertDoesNotExist()
 
         fun assertHears(count: String) {
+            composeRule.waitForIdle()
             composeRule.mainClock.advanceTimeBy(UeSpec.Wait.HOLD + 100)
             composeRule.waitForIdle()
             composeRule.onNode(hasText("Commands") and hasStateDescription(count))

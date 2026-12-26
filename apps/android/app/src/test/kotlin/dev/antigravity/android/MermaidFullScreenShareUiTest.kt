@@ -126,6 +126,7 @@ class MermaidFullScreenShareUiTest {
     private fun nextActivity(): Intent {
         var started: Intent? = null
         composeRule.waitUntil(5_000) {
+            composeRule.waitForIdle()
             started = shadowOf(composeRule.activity).nextStartedActivity
             started != null
         }

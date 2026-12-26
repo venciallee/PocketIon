@@ -9,6 +9,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
 import dev.antigravity.android.ui.AntigravityAppRoot
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.AppLanguage
@@ -128,6 +129,10 @@ class UndoToastUiTest {
         choose("chat-menu-pin")
         assertToast("已置顶", action = "撤销")
         undo()
+        composeRule.onNodeWithText("已取消置顶").assertIsDisplayed()
+        // It stands above the composer, over the row that is held next.
+        composeRule.onNodeWithTag("action-feedback-snackbar").performTouchInput { swipeLeft() }
+        composeRule.waitForIdle()
         choose("chat-menu-unread")
         assertToast("已标为已读", action = "撤销")
         undo()

@@ -7,9 +7,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.offset
 import dev.antigravity.android.core.ui.components.LocalPocketIonToast
 import dev.antigravity.android.core.ui.components.PocketIonSnackbarHost
 import dev.antigravity.android.core.ui.components.PocketIonToast
@@ -48,13 +49,19 @@ internal fun rememberPocketIonToast(coordinator: AntigravityCoreCoordinator): Po
 /** The toast over the app's pages: above the composer of the page and what stands on it, but always in the lower half. */
 @Composable
 internal fun AppToastHost(modifier: Modifier = Modifier) {
-    val ground = with(LocalDensity.current) { LocalPocketIonToast.current.groundHeight.toDp() }
+    val toast = LocalPocketIonToast.current
     val middle = (LocalConfiguration.current.screenHeightDp / 2).dp
     PocketIonSnackbarHost(
         modifier = modifier
             .navigationBarsPadding()
             .imePadding()
             .padding(horizontal = UeSpec.Distance.EDGE.dp)
-            .padding(bottom = minOf(ground + UeSpec.Distance.INLINE.dp, middle).coerceAtLeast(UeSpec.Distance.EDGE.dp)),
+            .layout { measurable, constraints ->
+                // Read only here: a composer that opens grows on every frame, and that must not compose anything again.
+                val bottom = minOf(toast.groundHeight + UeSpec.Distance.INLINE.dp.roundToPx(), middle.roundToPx())
+                    .coerceAtLeast(UeSpec.Distance.EDGE.dp.roundToPx())
+                val placeable = measurable.measure(constraints.offset(vertical = -bottom))
+                layout(placeable.width, placeable.height + bottom) { placeable.place(0, 0) }
+            },
     )
 }
