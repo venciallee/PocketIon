@@ -616,6 +616,21 @@ That is iPhone. Android has the ripple.
 | Reconnecting | 正在重连 | It was there a moment ago, the app tries again | Connecting again |
 | Reconnect | 重新连接 | The button under a computer that can’t be reached | Connect again, Retry |
 | Needs review | 待审查 | An artifact that waits for you to read it, in amber | Draft ready, Review needed |
+| Needs you | 需要确认 | The title over what waits for you: on Home, in its sheet, in Background tasks | Waiting, Pending approvals · 待你处理 |
+| Update | 更新 | Shows how to update Antigravity or this app | Update PC, Upgrade |
+| Versions | 版本 | The title over which Antigravity and which PocketIon go together, when nothing has to be updated | Version compatibility |
+| Update available | 发现新版本 | The title over what is new in a version of this app that can be had | Update Available, New version |
+| Enjoying PocketIon? | 喜欢 PocketIon 吗？ | The title over where this app can be rated | Rate us |
+| Cloud permissions | 云端权限 | The title over the permissions of a conversation in Cloud | Remote Permissions |
+| This conversation only. Default for new conversations: Settings › Permissions. | 只对当前对话生效。新对话的默认值在「设置 › 权限」。 | Under the permissions of one conversation | Applies to this conversation |
+| Default for new conversations. Syncs with Settings › Permissions. | 新对话的默认值，与「设置 › 权限」同步。 | Under the permissions new conversations start with | The default for this computer |
+| Default for new Cloud conversations. Syncs with Settings › Permissions. | 新云端对话的默认值，与「设置 › 权限」同步。 | The same for Cloud | Remote |
+| Auto is local-only: Cloud offers Request Review or Turbo. | 「自动」只在你自己的电脑上可用：云端提供「请求审核」或「极速」。 | After each of these three. In Chinese with the names that the rows have | Auto 仅限本机 |
+| Turbo skips command confirmations for this conversation only. The settings on your computer stay unchanged. | 「极速」只跳过当前对话的命令确认，电脑上的设置不变。 | In amber in place of the note, while Turbo is on for one conversation |  |
+| Turbo skips command confirmations everywhere on this computer. | 「极速」会跳过这台电脑上的所有命令确认。 | The same while Turbo is what new conversations start with |  |
+| Turbo skips command confirmations for new Cloud conversations. | 「极速」会跳过新云端对话的所有命令确认。 | The same for Cloud |  |
+| Couldn’t save the permissions on the computer. | 无法把权限保存到电脑上。 | The computer refused another permission. With Retry | What the computer wrote, Failed to sync |
+| Your computer is offline. Connect it to change the permissions. | 电脑已离线，连接后才能修改权限。 | Another permission was picked while the computer can’t be reached | Paired Mac/PC is offline |
 | No Network | 无网络 | The phone itself has no network. In place of the name | No internet, Offline |
 | Sign in needed | 需要重新登录 | The computer is there, but the sign-in for it has ended | Session expired, Unauthorized |
 | Show them all | 全部显示 | What a tap on “9 more” does, read aloud | Expand, Load more |
