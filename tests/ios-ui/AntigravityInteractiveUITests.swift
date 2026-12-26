@@ -5669,9 +5669,9 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
     }
 
-    /// Every other test starts the app without its launch motion. Here the second start is the one people have: with a
-    /// computer and stored data, and none of the flags of a test. The ring opens Home, nothing stays over it, and every
-    /// mark an ion turned into is back in its row.
+    /// Every other test starts the app without its launch motion. Here the starts are the ones people have: with a computer
+    /// and stored data, and none of the flags of a test. The ring opens Home, nothing stays over it, and every mark an ion
+    /// turned into looks as after a start without a launch, also when another page or leaving the app cuts it off.
     func testLaunchOpensIntoHomeAndLeavesNothingOverIt() throws {
         let server = try EmbeddedDesktopMockServer()
         defer { server.stop() }
@@ -5687,34 +5687,90 @@ final class AntigravityInteractiveUITests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(1.5))
         first.terminate()
 
-        let app = XCUIApplication()
-        app.launchEnvironment = ["NO_PROXY": "127.0.0.1,localhost,::1", "no_proxy": "127.0.0.1,localhost,::1"]
-        app.launch()
-        // XCTest finds everything that has an identifier, also what VoiceOver doesn't: that needs something to say.
-        let overlay = app.descendants(matching: .any)["launch-overlay"].firstMatch
-        if let picture = try? overlay.snapshot() {
-            XCTAssertEqual(picture.label, "", "VoiceOver must never meet the launch picture")
-            XCTAssertTrue(picture.children.isEmpty, "VoiceOver must never meet a part of the launch picture")
+        let plain = startWithStoredData(["ANTIGRAVITY_UITEST_SKIP_TCC_PROMPT": "1"])
+        let state = try settledHostState(in: plain)
+        let marks = try marksOnHome(in: plain)
+        plain.terminate()
+
+        var app = plain
+        for (launch, end) in [("page", "cut"), ("background", "cut"), ("whole", "opened")] {
+            var seen = ""
+            // On a busy Mac the launch can be over before it is cut off.
+            for _ in 0..<3 where seen.isEmpty || seen == "too late" {
+                app.terminate()
+                app = startWithStoredData(["ANTIGRAVITY_UITEST_LAUNCH": launch])
+                let witness = app.descendants(matching: .any)["launch-witness"].firstMatch
+                XCTAssertTrue(witness.waitForExistence(timeout: 10), "\(launch): the launch must end")
+                seen = witness.label
+            }
+            XCTAssertEqual(seen, end, "\(launch): the ring must open Home")
+            let overlay = app.descendants(matching: .any)["launch-overlay"].firstMatch
+            XCTAssertTrue(overlay.waitForNonExistence(timeout: 5), "\(launch): the launch picture must leave the tree")
+            let unread = app.descendants(matching: .any)["home-unread-count"].firstMatch
+            XCTAssertTrue(unread.waitForExistence(timeout: 5), "\(launch): Home must have the lists the phone has stored")
+            XCTAssertEqual(try settledHostState(in: app), state, launch)
+            for (name, mark) in try marksOnHome(in: app) {
+                let plainMark = try XCTUnwrap(marks[name])
+                XCTAssertEqual(mark.count, plainMark.count, "\(launch): \(name) must have its place")
+                let difference = zip(mark, plainMark).map { abs(Int($0) - Int($1)) }.max() ?? 0
+                XCTAssertLessThan(difference, 48, "\(launch): the mark of \(name) must look as without a launch")
+            }
+            attachScreenshot(named: "Launch_Home_At_Rest_\(launch)")
         }
-        XCTAssertTrue(overlay.waitForNonExistence(timeout: 5), "The launch picture must leave the tree when it is over")
-        let unread = app.descendants(matching: .any)["home-unread-count"].firstMatch
-        XCTAssertTrue(unread.waitForExistence(timeout: 5), "Home must come with the lists the phone has stored")
+
         XCTAssertEqual(
             app.descendants(matching: .any)["home-project-selector"].firstMatch.label, project,
             "Home must come with its project, not with No Project"
         )
-
         let sidebar = app.buttons[PocketIonAccessibilityID.Home.sidebarButton]
         XCTAssertTrue(
             waitUntilCondition(timeout: 5) { sidebar.exists && sidebar.isHittable },
             "Nothing may stay over Home after the launch"
         )
-        attachScreenshot(named: "Launch_Home_At_Rest")
         app.buttons["btn-global-search"].tap()
         XCTAssertTrue(
             app.descendants(matching: .any)["global-search-input"].firstMatch.waitForExistence(timeout: 5),
             "Home must take the finger after the launch"
         )
+    }
+
+    /// A start with what the last one has stored, and not with the address of a computer.
+    private func startWithStoredData(_ environment: [String: String]) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchEnvironment = environment.merging(
+            ["NO_PROXY": "127.0.0.1,localhost,::1", "no_proxy": "127.0.0.1,localhost,::1"],
+            uniquingKeysWith: { own, _ in own }
+        )
+        app.launch()
+        return app
+    }
+
+    /// What the capsule says about the computer when it no longer tries it: until then its mark turns.
+    private func settledHostState(in app: XCUIApplication) throws -> String {
+        let capsule = app.buttons["host-switcher-pill"].firstMatch
+        XCTAssertTrue(capsule.waitForExistence(timeout: 8), "Home must have the capsule of its computer")
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 15) { !["Connecting", "Syncing"].contains(capsule.value as? String ?? "") },
+            "The computer must have answered"
+        )
+        return try XCTUnwrap(capsule.value as? String)
+    }
+
+    /// The marks the ions of the launch turn into, as they are on the screen.
+    private func marksOnHome(in app: XCUIApplication) throws -> [String: [UInt8]] {
+        // The dot may still swell once.
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        var marks: [String: [UInt8]] = [:]
+        for name in ["host-switcher-pill", "home-unread-cid-extra-unread-1", "home-unread-cid-extra-unread-2"] {
+            let element = app.buttons[name].firstMatch
+            XCTAssertTrue(element.waitForExistence(timeout: 5), name)
+            let frame = element.frame
+            let greys = try greysOnScreen(in: CGRect(x: frame.minX, y: frame.minY + 8, width: 32, height: frame.height - 16), of: app)
+            let range = Int(greys.max() ?? 0) - Int(greys.min() ?? 0)
+            XCTAssertGreaterThan(range, 48, "\(name) must show its mark")
+            marks[name] = greys
+        }
+        return marks
     }
 
     /// Verifies that Agents Home displays the Unread section (`Unread N` + `Mark all read`),
