@@ -459,6 +459,7 @@ That is iPhone. Android has the ripple.
 | and turns on by | 200° | `Motion.Launch.turnMore` |
 | It ends this far past a corner | 24 | `Motion.Launch.beyond` |
 | Its line ends at | 1.5 | `Motion.Launch.line` |
+| and gets thinner with the radius, to the power of | 0.8 | `Motion.Launch.lineThins` |
 | Inside, Home is clear up to this part of the ring | 84 % | `Motion.Launch.holeClear` |
 | The same when phone and app differ in light and dark | 97.5 % | `Motion.Launch.holeClearOther` |
 | The launch colour inside the ring starts to fade, from go | 160 ms | `Motion.Launch.colourFrom` |
@@ -477,9 +478,14 @@ That is iPhone. Android has the ripple.
 | The computer’s dot starts to grow | 40 ms | `Motion.Launch.ionFrom` |
 | and is there | 180 ms | `Motion.Launch.ionTo` |
 | The others grow, from go | 110 ms | `Motion.Launch.ionIn` |
+| The dot of the first row starts this far round the ring from its gap | 120° | `Motion.Launch.ionFirst` |
+| of the second row | 60° | `Motion.Launch.ionSecond` |
+| of the third row | 180° | `Motion.Launch.ionThird` |
+| A dot gets slower on its way: what is left of the time, to the power of | 1.6 | `Motion.Launch.ionSlows` |
 | A dot that has landed swells once, to | 1.5 × | `Motion.Launch.swell` |
 | in | 260 ms | `Motion.Launch.swellTime` |
 | An icon that lands springs up from | 35 % | `Motion.Launch.iconScale` |
+| Home and all its marks stand still, from go | 1000 ms | `Motion.Launch.done` |
 | Opened on another page, or Reduce Motion: the launch screen fades | 200 ms | `Motion.Launch.fade` |
 
 | SignIn |  | Name |

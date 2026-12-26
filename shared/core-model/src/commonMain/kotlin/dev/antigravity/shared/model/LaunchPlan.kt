@@ -79,7 +79,7 @@ public object LaunchPlan {
     public const val GAP: Float = RING_START - (360f - RING_SWEEP) / 2f
 
     /** Where on the ring each ion starts, clockwise from the gap: far enough apart not to touch. */
-    private val BEGIN = floatArrayOf(0f, 120f, 60f, 180f)
+    private val BEGIN = floatArrayOf(0f, M.ION_FIRST, M.ION_SECOND, M.ION_THIRD)
 
     /**
      * When it goes. [readyAt]: one frame after the stored data was there, null while it isn't.
@@ -147,7 +147,7 @@ public object LaunchPlan {
     public fun isOpen(sinceGo: Float): Boolean = sinceGo >= M.WIDEN
 
     /** Home and all its marks stand still: whatever scaled or hid them is taken off. */
-    public fun isDone(sinceGo: Float): Boolean = sinceGo >= 1_000f
+    public fun isDone(sinceGo: Float): Boolean = sinceGo >= M.DONE
 
     // ---------------------------------------------------------------- turning
 
@@ -241,7 +241,7 @@ public class LaunchRing(
     public fun line(ms: Float): Float {
         if (go == null || ms <= go) return startLine * LaunchPlan.press(ms)
         val thin = UeSpec.Motion.Launch.LINE
-        return thin + (startLine * UeSpec.Motion.Launch.PRESS_SCALE - thin) * (pressed / radius(ms)).pow(0.8f)
+        return thin + (startLine * UeSpec.Motion.Launch.PRESS_SCALE - thin) * (pressed / radius(ms)).pow(UeSpec.Motion.Launch.LINE_THINS)
     }
 
     /** When the ring reaches the mark at ([x], [y]) from its middle, with Home as large as it is then. */
@@ -283,7 +283,7 @@ public class LaunchRing(
         val round = (there - begin).mod(360f)
         val way = if (round < 180f) round + 360f else round
         val left = 1f - ((ms - go) / (landsAt - go)).coerceIn(0f, 1f)
-        return at(there - way * left.pow(1.6f), radius(ms))
+        return at(there - way * left.pow(UeSpec.Motion.Launch.ION_SLOWS), radius(ms))
     }
 
     private fun at(angle: Float, radius: Float): LaunchPoint {
