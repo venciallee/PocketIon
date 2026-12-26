@@ -24,6 +24,12 @@ final class CircuitBreakerAndIosBudgetWiringTests: XCTestCase {
         var userDisplayNames: [String?] = []
         var onFetchUserDisplayName: (@MainActor () -> Void)? = nil
         var repoBranchesErrorToThrow: Error? = nil
+        var swarmBoardErrorToThrow: Error? = nil
+
+        func refreshSwarmBoard(cascadeId: String, forceRefresh: Bool) async throws -> SwarmBoardPayload? {
+            if let swarmBoardErrorToThrow { throw swarmBoardErrorToThrow }
+            return nil
+        }
 
         func connectDirectLan(endpointURLString: String, csrfToken: String, certSHA256: String?, hostName: String, isRestoringSavedSession: Bool) async throws -> BackendHandshakeResult {
             throw AntigravityRPCError.invalidEndpoint
@@ -521,13 +527,55 @@ final class CircuitBreakerAndIosBudgetWiringTests: XCTestCase {
             let store = makeTestStore(kmpEngine: engine)
             await store.refreshRepoBranches(repoUri: repo, forceRefresh: true)
             XCTAssertNotNil(store.repoBranchErrorByKey[key], "\(refusal)")
-            XCTAssertTrue(store.repoBranchRefusedKeys.contains(key), "\(refusal)")
+            XCTAssertEqual(store.repoBranchFailureByKey[key]?.kind, .signIn, "\(refusal)")
 
             engine.repoBranchesErrorToThrow = AntigravityRPCError.httpError(statusCode: 502, body: "")
             await store.refreshRepoBranches(repoUri: repo, forceRefresh: true)
             XCTAssertNotNil(store.repoBranchErrorByKey[key])
-            XCTAssertTrue(store.repoBranchRefusedKeys.isEmpty)
+            XCTAssertEqual(store.repoBranchFailureByKey[key]?.kind, .noAnswer)
         }
+    }
+
+    /// “No Swarm yet” may only be said once the computer has answered.
+    @MainActor
+    func testASwarmThatCouldNotBeReadIsNotAMissingSwarm() async {
+        let engine = MockKmpTelemetryAndFallbackEngine()
+        let store = makeTestStore(kmpEngine: engine)
+        store.activeCascadeId = "cas-swarm"
+
+        for (error, kind) in [
+            (AntigravityRPCError.httpError(statusCode: 403, body: ""), SheetListFailure.Kind.signIn),
+            (AntigravityRPCError.httpError(statusCode: 500, body: ""), .other),
+            (AntigravityRPCError.httpError(statusCode: 504, body: ""), .noAnswer),
+        ] {
+            engine.swarmBoardErrorToThrow = error
+            await store.refreshSwarmBoard(forceRefresh: true)
+            XCTAssertEqual(store.swarmBoardFailureByCascadeId["cas-swarm"]?.kind, kind)
+            XCTAssertFalse(store.answeredSwarmBoardCascadeIds.contains("cas-swarm"))
+            XCTAssertFalse(store.isRefreshingSwarmBoard)
+        }
+
+        engine.swarmBoardErrorToThrow = CancellationError()
+        await store.refreshSwarmBoard(forceRefresh: true)
+        XCTAssertEqual(store.swarmBoardFailureByCascadeId["cas-swarm"]?.kind, .noAnswer, "Cancelled: nothing new is known")
+
+        engine.swarmBoardErrorToThrow = nil
+        await store.refreshSwarmBoard(forceRefresh: true)
+        XCTAssertNil(store.swarmBoardFailureByCascadeId["cas-swarm"])
+        XCTAssertTrue(store.answeredSwarmBoardCascadeIds.contains("cas-swarm"))
+    }
+
+    @MainActor
+    func testAComputerTooOldForSwarmsHasAnswered() async {
+        let engine = MockKmpTelemetryAndFallbackEngine()
+        let store = makeTestStore(kmpEngine: engine)
+        store.activeCascadeId = "cas-swarm"
+        engine.swarmBoardErrorToThrow = AntigravityRPCError.httpError(
+            statusCode: 404, body: #"{"code":"unimplemented","message":"not implemented"}"#
+        )
+        await store.refreshSwarmBoard(forceRefresh: true)
+        XCTAssertNil(store.swarmBoardFailureByCascadeId["cas-swarm"])
+        XCTAssertTrue(store.answeredSwarmBoardCascadeIds.contains("cas-swarm"))
     }
 
     @MainActor

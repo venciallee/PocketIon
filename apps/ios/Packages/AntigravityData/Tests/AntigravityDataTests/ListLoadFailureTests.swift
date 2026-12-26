@@ -69,12 +69,44 @@ final class ListLoadFailureTests: XCTestCase {
         ListLoadURLProtocol.answers.set(everythingElse: (401, "host error"))
         await store.refreshRepoBranches(repoUri: repo, forceRefresh: true)
         XCTAssertNotNil(store.repoBranchErrorByKey[key])
-        XCTAssertTrue(store.repoBranchRefusedKeys.contains(key))
+        XCTAssertEqual(store.repoBranchFailureByKey[key]?.kind, .signIn)
 
         ListLoadURLProtocol.answers.set(everythingElse: (502, "host error"))
         await store.refreshRepoBranches(repoUri: repo, forceRefresh: true)
         XCTAssertNotNil(store.repoBranchErrorByKey[key])
-        XCTAssertTrue(store.repoBranchRefusedKeys.isEmpty)
+        XCTAssertEqual(store.repoBranchFailureByKey[key]?.kind, .noAnswer)
+    }
+
+    func testPluginsThatCouldNotBeReadSayWhy() async {
+        let store = makeStore()
+        store.isLiveBackendConnected = true
+
+        ListLoadURLProtocol.answers.set(everythingElse: (403, "host error"))
+        await store.refreshCustomizations(scope: .global)
+        XCTAssertEqual(store.customizationsLoadPhase, .error)
+        XCTAssertEqual(store.customizationsFailure?.kind, .signIn)
+        XCTAssertEqual(store.customizationsFailure?.isRefusal, true)
+
+        ListLoadURLProtocol.answers.set(everythingElse: (200, "{}"))
+        await store.refreshCustomizations(scope: .global)
+        XCTAssertEqual(store.customizationsLoadPhase, .loaded)
+        XCTAssertNil(store.customizationsFailure)
+    }
+
+    func testAComputerIsAskedThroughItsOwnChannel() {
+        let store = makeStore()
+        store.hosts = [
+            RemoteHostInstance(
+                instanceId: "relay-dev",
+                hostname: "other-mac",
+                channel: .cloudRelay,
+                endpointURL: URL(string: "https://relay.example.com")!,
+                isOnline: true
+            ),
+        ]
+        XCTAssertEqual(store.connectionChannel(of: nil), .directHost)
+        XCTAssertEqual(store.connectionChannel(of: "lan-dev"), .directHost)
+        XCTAssertEqual(store.connectionChannel(of: "relay-dev"), .cloudRelay)
     }
 
     func testAHostWithoutBranchesHasAnswered() async {

@@ -42,4 +42,22 @@ final class PageContentTests: XCTestCase {
         XCTAssertEqual(PageContent.of(hasContent: false, answered: false), .bars)
         XCTAssertEqual(PageContent.of(hasContent: false, answered: true), .empty)
     }
+
+    func testAnExpiredSignInIsSaidBeforeOfflineAndIsNoRefusalOfTheComputer() {
+        let google = SheetListFailure(kind: .signIn, isHostRefusal: false)
+        XCTAssertEqual(PageContent.of(hasContent: false, answered: false, offline: true, failure: google), .failed)
+        let host = SheetListFailure(kind: .signIn)
+        XCTAssertEqual(PageContent.of(hasContent: false, answered: false, offline: true, failure: host), .refused)
+        let silent = SheetListFailure(kind: .noAnswer)
+        XCTAssertEqual(PageContent.of(hasContent: false, answered: false, offline: true, failure: silent), .offline)
+        XCTAssertEqual(PageContent.of(hasContent: false, answered: false, failure: silent), .failed)
+        XCTAssertEqual(PageContent.of(hasContent: true, answered: true, failure: silent), .content)
+    }
+
+    func testACardThatIsTriedAgainStaysUntilThereIsAnAnswer() {
+        XCTAssertEqual(PageContent.bars.orStays(.failed), .failed)
+        XCTAssertEqual(PageContent.bars.orStays(nil), .bars)
+        XCTAssertEqual(PageContent.empty.orStays(.failed), .empty)
+        XCTAssertEqual(PageContent.refused.orStays(.failed), .refused)
+    }
 }

@@ -84,20 +84,20 @@ final class AutomationFailureReportingTests: XCTestCase {
         ]))
 
         await store.refreshAutomations()
-        XCTAssertTrue(store.wereAutomationsRefused)
+        XCTAssertEqual(store.automationsLoadFailure?.kind, .signIn)
         store.isAutomationsAuthExpired = false  // What a new connection does.
-        XCTAssertTrue(store.wereAutomationsRefused)
+        XCTAssertEqual(store.automationsLoadFailure?.kind, .signIn)
 
         await store.refreshAutomations()
         XCTAssertTrue(store.didLastAutomationsReadFail)
-        XCTAssertFalse(store.wereAutomationsRefused, "The last answer was an error and not a refusal")
+        XCTAssertEqual(store.automationsLoadFailure?.kind, .other, "The last answer was an error and not a refusal")
 
         await store.refreshAutomations()
-        XCTAssertTrue(store.wereAutomationsRefused)
+        XCTAssertEqual(store.automationsLoadFailure?.kind, .signIn)
 
         await store.refreshAutomations()
         XCTAssertFalse(store.didLastAutomationsReadFail)
-        XCTAssertFalse(store.wereAutomationsRefused)
+        XCTAssertNil(store.automationsLoadFailure)
     }
 
     /// The rows stay, and one toast says that they aren't new.

@@ -140,4 +140,21 @@ final class SheetListStateTests: XCTestCase {
             failed("Couldn’t load artifacts", "Sign in again on the computer, then retry.")
         )
     }
+
+    /// A list every computer should have: one that doesn't know the request has answered with an error.
+    func testAnUnknownRequestCanBeShownAsAnError() {
+        let unknown = AntigravityRPCError.httpError(
+            statusCode: 404, body: #"{"code":"unimplemented","message":"not implemented"}"#
+        )
+        XCTAssertNil(SheetListFailure.from(unknown))
+        XCTAssertEqual(SheetListFailure.toShow(unknown).kind, .other)
+    }
+
+    func testAFailureTheEngineRecordedIsKeptAsItIs() {
+        let failure = SheetListFailure(kind: .signIn, detail: "denied", isHostRefusal: false)
+        XCTAssertEqual(SheetListFailure.from(RecordedListFailure(failure), channel: .directHost), failure)
+        XCTAssertFalse(failure.isRefusal, "The Google sign-in ran out: the computer refused nothing")
+        XCTAssertTrue(SheetListFailure(kind: .signIn).isRefusal)
+        XCTAssertFalse(SheetListFailure(kind: .other).isRefusal)
+    }
 }
