@@ -40,6 +40,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -48,7 +49,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.antigravity.android.core.ui.components.AntigravityMaterialSheetContainer
-import dev.antigravity.android.core.ui.components.AntigravityThinSpinner
+import dev.antigravity.android.core.ui.components.PocketIonLabelOrRing
 import dev.antigravity.android.core.ui.motion.antigravityTactilePress
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
@@ -667,6 +668,7 @@ internal fun AgentQuestionPrimaryPillButton(
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val interactionSource = remember { MutableInteractionSource() }
+    val sending = tr("Sending", "正在发送")
     val containerColor = if (enabled) colors.monochromeCtaBackground else colors.surfaceWell
     val contentColor = if (enabled) colors.monochromeCtaForeground else colors.inkMuted
 
@@ -680,30 +682,25 @@ internal fun AgentQuestionPrimaryPillButton(
         shadowElevation = 0.dp,
         modifier = modifier
             .height(48.dp)
-            .antigravityTactilePress(interactionSource),
+            .antigravityTactilePress(interactionSource)
+            .then(if (isLoading) Modifier.semantics { stateDescription = sending } else Modifier),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-        ) {
-            if (isLoading) {
-                AntigravityThinSpinner(
-                    size = style.metrics.progressRingInlineSize,
-                    strokeWidth = style.metrics.progressRingStrokeWidth,
-                    tint = contentColor,
+        PocketIonLabelOrRing(isWorking = isLoading, ringTint = contentColor) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = text,
+                    style = style.typography.titleMedium,
+                    color = contentColor,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
-            Text(
-                text = text,
-                style = style.typography.titleMedium,
-                color = contentColor,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-            )
         }
     }
 }

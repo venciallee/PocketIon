@@ -37,6 +37,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.Role
+import dev.antigravity.android.core.ui.components.PocketIonLabelOrRing
 import dev.antigravity.android.core.ui.components.PocketIonSwitch
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
@@ -182,6 +183,7 @@ import dev.antigravity.android.core.ui.components.rememberIsLazyListContentOcclu
 import dev.antigravity.android.core.ui.components.spokenAs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
+import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.protocol.DesktopVersionCompatibilityEvaluator
 import dev.antigravity.android.BuildConfig
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
@@ -2031,11 +2033,7 @@ fun CascadeChatScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            CircularProgressIndicator(
-                                strokeWidth = 1.8.dp,
-                                color = colors.accentPeriwinkle,
-                                modifier = Modifier.size(14.dp),
-                            )
+                            PocketIonBrandRingSpinner(size = UeSpec.Ring.INLINE.dp)
                             Text(
                                 text = progressText,
                                 style = MaterialTheme.typography.bodySmall,
@@ -3598,6 +3596,7 @@ fun CascadeChatScreen(
                                 color = colors.inkSecondary,
                             )
                             if (isPendingDraftSendBlocked) {
+                                val checkingAgain = tr("Checking", "正在检测")
                                 FilledTonalButton(
                                     onClick = onRetryLoadSteps,
                                     enabled = !connectionState.isRefreshingRelayHosts,
@@ -3605,20 +3604,25 @@ fun CascadeChatScreen(
                                         containerColor = colors.accentPeriwinkle.copy(alpha = 0.16f),
                                         contentColor = colors.accentPeriwinkle,
                                     ),
-                                    modifier = Modifier.testTag("btn-draft-recheck-host"),
+                                    modifier = Modifier
+                                        .testTag("btn-draft-recheck-host")
+                                        .then(
+                                            if (connectionState.isRefreshingRelayHosts) {
+                                                Modifier.semantics { stateDescription = checkingAgain }
+                                            } else {
+                                                Modifier
+                                            },
+                                        ),
                                 ) {
-                                    if (connectionState.isRefreshingRelayHosts) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(14.dp),
-                                            strokeWidth = 2.dp,
-                                            color = colors.accentPeriwinkle,
+                                    PocketIonLabelOrRing(
+                                        isWorking = connectionState.isRefreshingRelayHosts,
+                                        ringTint = colors.accentPeriwinkle,
+                                    ) {
+                                        Text(
+                                            text = tr("Check Again", "重新检测"),
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                                         )
-                                        Spacer(modifier = Modifier.width(6.dp))
                                     }
-                                    Text(
-                                        text = tr("Check Again", "重新检测"),
-                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                    )
                                 }
                             }
                         }
@@ -6736,7 +6740,7 @@ fun CascadeChatScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        PocketIonBrandRingSpinner(size = 14.dp)
+                        PocketIonBrandRingSpinner(size = UeSpec.Ring.INLINE.dp)
                         Text(
                             text = tr("Checking affected files…", "正在检查受影响的文件…"),
                             style = style.typography.secondary,
@@ -7927,10 +7931,8 @@ internal fun OfflineReconnectingLiveLine(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             PocketIonBrandRingSpinner(
-                size = 13.dp,
-                strokeWidth = 1.8.dp,
+                size = UeSpec.Ring.INLINE.dp,
                 tint = colors.inkSecondary,
-                trackColor = colors.inkSecondary.copy(alpha = 0.16f),
                 animated = animated && !isNoInternet,
             )
             Text(

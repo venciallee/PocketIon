@@ -4799,6 +4799,7 @@ extension AntigravitySessionStore {
                             && !isEmptyNewSessionNow
                             && !stillActive {
                             self.stepLoadErrorText = "Could not load trajectory steps. Tap Retry to reload."
+                            self.stepLoadFailure = SheetListFailure(kind: .other, detail: "0 of \(knownCount) steps")
                         }
                     }
                     let stillConnectingToBackend = !self.isLiveBackendConnected
@@ -4922,6 +4923,7 @@ extension AntigravitySessionStore {
                                 && !(hasServerSteps && isLocalHostOfflineError)
                                 && !isEmptyNewSessionNow {
                                 self.stepLoadErrorText = ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
+                                self.stepLoadFailure = SheetListFailure.from(error, channel: self.activeHost.channel)
                             }
                         }
                     }

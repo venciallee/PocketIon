@@ -134,6 +134,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
+import dev.antigravity.shared.model.UeSpec
 import kotlin.math.roundToInt
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -997,7 +998,7 @@ internal fun UserInputStepView(
                                     horizontalArrangement = Arrangement.spacedBy(7.dp),
                                 ) {
                                     if (retryingStatus?.isRetryingNow == true) {
-                                        PocketIonBrandRingSpinner(size = 11.dp)
+                                        PocketIonBrandRingSpinner(size = UeSpec.Ring.INLINE.dp)
                                     } else {
                                         Icon(
                                             imageVector = SolidGlyphs.Clock,
@@ -1418,10 +1419,7 @@ private fun StepsRailRowContainer(
                 PocketIonBrandRingSpinner(
                     modifier = if (spinnerTestTag != null) Modifier.testTag(spinnerTestTag) else Modifier,
                     size = StepsRailSpinnerSize,
-                    strokeWidth = StepsRailSpinnerStroke,
                     tint = secColor,
-                    trackColor = secColor.copy(alpha = 0.16f),
-                    animated = true,
                 )
             }
         }
@@ -1835,9 +1833,7 @@ private fun StepsRailLineSpinner(animated: Boolean) {
     val ink = LocalPocketIonStyle.current.colors.inkSecondary
     PocketIonBrandRingSpinner(
         size = StepsRailLineSpinnerSize,
-        strokeWidth = StepsRailSpinnerStroke,
         tint = ink,
-        trackColor = ink.copy(alpha = 0.16f),
         animated = animated,
     )
 }
@@ -3117,7 +3113,6 @@ private fun StepPlanList(
                 if (isCurrent) {
                     PocketIonBrandRingSpinner(
                         size = StepPlanMarkSize,
-                        strokeWidth = 1.8.dp,
                         tint = colors.inkReading,
                         trackColor = colors.inkMuted.copy(alpha = 0.28f),
                         animated = isAnimated,
@@ -3877,7 +3872,7 @@ private fun PlannerResponseStepView(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     if (isStreamingThought) {
-                        PocketIonBrandRingSpinner(size = 13.dp)
+                        PocketIonBrandRingSpinner(size = UeSpec.Ring.INLINE.dp)
                         Text(
                             text = if (thinkingElapsedSec != null) {
                                 UeTime.clock(thinkingElapsedSec.toLong()).let { tr("Thinking · $it…", "思考中 · $it…") }
@@ -4108,7 +4103,9 @@ private fun PlannerResponseStepView(
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     if (isForkingConversation) {
-                                        PocketIonBrandRingSpinner(size = 14.dp)
+                                        PocketIonBrandRingSpinner(
+                                            label = tr("Creating the forked conversation", "正在创建分叉对话"),
+                                        )
                                     } else {
                                         Icon(
                                             imageVector = ChatGlyphs.Branch,

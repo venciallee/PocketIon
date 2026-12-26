@@ -104,6 +104,7 @@ import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.CascadeModelConfig
 import dev.antigravity.shared.model.OfficialGoogleSubscriptionLinks
 import dev.antigravity.shared.model.ThinkingEffortLevel
+import dev.antigravity.shared.model.UeWords
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -340,8 +341,8 @@ fun ModelAndModeSheetScreen(
                                 ) {
                                     if (settingsState.isRefreshingModels) {
                                         PocketIonBrandRingSpinner(
-                                            size = style.iconSizes.row,
                                             tint = colors.slotIonBlue,
+                                            label = UeWords.loading(tr("models", "模型"), LocalAppLanguage.current),
                                         )
                                     } else {
                                         Icon(
@@ -457,7 +458,7 @@ fun ModelAndModeSheetScreen(
                                         horizontalArrangement = Arrangement.spacedBy(spacing.s10),
                                     ) {
                                         if (isSyncing) {
-                                            PocketIonBrandRingSpinner(size = spacing.s16, tint = colors.slotIonBlue)
+                                            PocketIonBrandRingSpinner(tint = colors.slotIonBlue)
                                         } else {
                                             Icon(
                                                 imageVector = SolidGlyphs.Info,

@@ -35,7 +35,6 @@ import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Bolt
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -580,11 +579,7 @@ fun ComposerMorphingToolbar(
             ) {
                 when {
                     isVoiceActive && isFinishingForSend -> {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(15.dp),
-                            color = colors.monochromeCtaForeground,
-                            strokeWidth = 2.dp,
-                        )
+                        PocketIonBrandRingSpinner(tint = colors.monochromeCtaForeground)
                     }
                     !isVoiceActive && showStreamingStop -> {
                         Box(
@@ -745,11 +740,7 @@ fun VoiceRecordingToolbar(
                 contentAlignment = Alignment.Center,
             ) {
                 if (isFinishingForSend) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(15.dp),
-                        color = colors.monochromeCtaForeground,
-                        strokeWidth = 2.dp,
-                    )
+                    PocketIonBrandRingSpinner(tint = colors.monochromeCtaForeground)
                 } else {
                     Icon(
                         imageVector = if (isMidTurnSteer) {
@@ -963,10 +954,7 @@ fun VoiceComposerInputCard(
                     contentAlignment = Alignment.Center,
                 ) {
                     if (isFinishingForSend) {
-                        PocketIonBrandRingSpinner(
-                            size = style.iconSizes.inline,
-                            tint = colors.monochromeCtaForeground,
-                        )
+                        PocketIonBrandRingSpinner(tint = colors.monochromeCtaForeground)
                     } else {
                         Box(
                             modifier = Modifier

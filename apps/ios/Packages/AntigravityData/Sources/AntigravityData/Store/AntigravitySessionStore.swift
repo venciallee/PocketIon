@@ -1359,7 +1359,12 @@ public final class AntigravitySessionStore {
     @ObservationIgnored public var isHistoryCircuitBreakerOpenForTesting: Bool? = nil
     /// Foreground lifecycle state used by the unified paging policy.
     @ObservationIgnored public var isAppInForegroundForPaging: Bool = true
-    public var stepLoadErrorText: String? = nil
+    public var stepLoadErrorText: String? = nil {
+        didSet { if stepLoadFailure != nil { stepLoadFailure = nil } }
+    }
+    /// Why the messages of the open conversation could not be read. Set after `stepLoadErrorText` and gone with it;
+    /// nil when that text is about something else, a failed send for example.
+    public internal(set) var stepLoadFailure: SheetListFailure? = nil
     public internal(set) var stepReadTimeoutSince: Date?
     public internal(set) var stepReadTimeoutCascadeId: String?
     public var lastFailedSendByCascadeId: [String: FailedSendSnapshot] = [:]
