@@ -243,6 +243,16 @@ iPhone `AntigravityBrandMark, on its tile AntigravityBrandVectorBadge` · Androi
 | The glyph in a sent message, in the line of the text. It grows with it | 15 | 15 | `Chip.inMessage` |
 | From that glyph to the name | 3 | 3 | `Chip.inMessageGap` |
 
+| Top | iPhone | Android | Name |
+|---|---|---|---|
+| Room on top of a conversation, the same in every state | 44 | 44 | `Top.place` |
+| What it says there about earlier messages | 30 | 34 | `Top.capsule` |
+| The ring there, alone or before the words | 14 | 14 | `Top.ring` |
+| The ring of a list that is pulled, with what is around it | 40 | 44 | `Top.refresh` |
+| That ring without what is around it, its line included. Android: Material’s | 22 | the system’s | `Top.arc` |
+| Its line, while it is pulled and while it turns | 2.2 | the system’s | `Top.line` |
+| The page rests this much lower while it refreshes | 60 | 0 | `Top.room` |
+
 | SignIn | iPhone | Android | Name |
 |---|---|---|---|
 | The mark on the cover, its ring across | 56 | 56 | `SignIn.mark` |
@@ -410,7 +420,7 @@ That is iPhone. Android has the ripple.
 | Large text | Every page works at 200 %: rows grow, two columns become one, nothing is cut off that isn’t cut off at 100 % |
 | Read aloud | Say the thing, its state, then what a tap does. A picture without meaning is silent. Times are said in full: 5 minutes ago |
 | Colour | Never alone: a word, a glyph or a number says the same. Text 4.5 : 1 |
-| Reduce Motion | Fades of 200 ms, or nothing. Nothing turns, nothing flies |
+| Reduce Motion | Fades of 200 ms, or nothing. Nothing turns, nothing flies. One exception: the ring on top of a list goes on, it says that something works |
 | Touch | 44 on iPhone and Watch, 48 on Android, also when the picture is smaller |
 
 ## Motion
@@ -421,7 +431,7 @@ That is iPhone. Android has the ripple.
 | What moves | Position, size and opacity. No blur, no shadow, no colour that runs |
 | How long | 500 ms at most. Launch is the one exception: 1 s, once |
 | Nothing waits for it | What moves can be tapped, and the next change starts from where it is |
-| Reduce Motion | On iPhone and Watch, and with animations off on Android: a fade of 200 ms, or nothing. Nothing turns, nothing flies, no halo |
+| Reduce Motion | On iPhone and Watch, and with animations off on Android: a fade of 200 ms, or nothing. Nothing turns, nothing flies, no halo. One exception: the ring on top of a list goes on, it says that something works |
 
 | Spring | Response | Damping | Android | Name |
 |---|---|---|---|---|
@@ -593,6 +603,14 @@ That is iPhone. Android has the ripple.
 | Your text is kept. Send it when the computer is back. | 文字会保留。等电脑恢复后发送。 | The computer can’t be reached and there is no other one | Cannot send |
 | Your text is kept. Send it when the computer is back, or pick another one below. | 文字会保留。等电脑恢复后发送，或在下方换一台。 | The same with another computer to pick | Switch to an online device below to continue |
 | Your text is kept. Send it when you are back online. | 文字会保留，联网后再发送。 | Under No internet connection | Connect to the internet before sending |
+| Earlier messages | 更早消息 | On top of a conversation, the button that gets more | Load earlier messages |
+| Getting earlier messages | 正在获取更早消息 | On top of a conversation, while they come, for more than 2 s | Loading earlier messages |
+| Slow connection | 网络较慢 | On top of a conversation, while they come, for more than 10 s | Slow network |
+| Couldn’t load earlier messages | 无法加载更早消息 | On top of a conversation, when they didn’t come. With Retry | Retry loading earlier messages |
+| Beginning | 最早的消息 | On top of a conversation, between two lines, when nothing is older | Reached earliest message |
+| Refreshing | 正在刷新 | Only read aloud, for the ring of a list that was pulled | Loading |
+| Pull to refresh | 下拉刷新 | Only read aloud, for the ring of a list while the finger pulls it | Release to refresh |
+| Couldn’t refresh | 无法刷新 | A list that was pulled got nothing. With Retry | Refresh failed |
 | Couldn’t {what} | 无法{what} | Something failed. what: open the conversation · 打开对话 | Failed to, Unable to, Could not |
 | {what} is offline | {what} 已离线 | The computer can’t be reached. what: its name | Host offline |
 | {what} didn’t answer. | {what} 没有回应。 | The second line when it is there but nothing came back. what: its name | Host didn’t answer, Request timed out |

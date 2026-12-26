@@ -2045,16 +2045,17 @@ extension AntigravitySessionStore {
         if isVerificationMode && !isLiveBackendConnected {
             return
         }
+        // The page says that the computer is offline. The ring goes back at once, the phone goes on looking for it.
+        let isOffline = hasPairedBackend && (!isDeviceNetworkReachable || !isLiveBackendConnected || !activeHost.isOnline)
+        let needsReconnect = isOffline && isDeviceNetworkReachable
         let task = Task { @MainActor [weak self] in
             guard let self else { return }
-            let needsReconnect = self.hasPairedBackend
-                && self.isDeviceNetworkReachable
-                && (!self.isLiveBackendConnected || !self.activeHost.isOnline)
             if needsReconnect {
                 await self.reconnectNow(userInitiated: true, includeAutomations: false)
             }
             await self.refreshAutomations(silent: false, isScreenVisible: true)
         }
+        if isOffline { return }
         await task.value
     }
 

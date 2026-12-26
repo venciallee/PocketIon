@@ -1634,6 +1634,8 @@ public struct AntigravityRootContainerView: View {
              .tableGroups, .tableWide, .tableNames,
              .newAutomation, .newAutomationOffline, .newAutomationNoInternet, .newConversation:
             CascadeChatViewController(store: store)
+        case .topOfList:
+            EarlierMessagesShowcase(language: store.appearancePreferences.language)
         }
     }
 }

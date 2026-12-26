@@ -1,3 +1,4 @@
+import AntigravityData
 import SwiftUI
 #if canImport(UIKit) && os(iOS)
 import UIKit
@@ -13,7 +14,11 @@ public enum AntigravityPullToRefreshMetrics {
     public static let maxProgress: CGFloat = 1.35
 
     /// Room a running refresh keeps open above the content.
-    public static let restingHeight: CGFloat = 60.0
+    public static let restingHeight: CGFloat = PocketIonSpec.Top.room
+
+    /// The ring itself, in the middle of `PocketIonSpec.Top.refresh`.
+    static let ringSize: CGFloat = 22
+    static let ringLineWidth: CGFloat = 2.2
 
     /// Centre of the orb in the coordinates of the list: the middle of the room that a refresh opens above the
     /// content. A list that keeps more room than that above its content gives `visibleTop`, the edge its header
@@ -66,30 +71,26 @@ public enum AntigravityPullToRefreshMetrics {
     }
 }
 
-/// Platform-native circular pull-to-refresh orb matching PocketAntigravity's floating chrome language
-/// (`AntigravityBackButton` & `AntigravityScrollToBottomButton`):
-/// - **iOS 26+**: Native Liquid Glass (`glassEffect(.regular.tint(...), in: Circle())`) with smoked
-///   obsidian dark-mode anchoring and airy light-mode refraction.
-/// - **iOS 18–25**: Frosted `.ultraThinMaterial` orb with specular top-to-bottom hairline rim and soft shadow.
-/// - **Reduce Transparency / Reduce Motion**: Clean solid elevated surface and static arc fallback.
+/// The ring of a list that is pulled (`v2-ds-top-of-list`): plain, in the room above the content. It closes with the
+/// finger, then it turns. It goes on turning under Reduce Motion: it says that something works.
 public struct AntigravityPullToRefreshOrbView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public var progress: CGFloat
     public var isRefreshing: Bool
     public var isAnimated: Bool
-    public var diameter: CGFloat
+    public var language: AppLanguage
 
     public init(
         progress: CGFloat,
         isRefreshing: Bool,
         isAnimated: Bool = true,
-        diameter: CGFloat = 40
+        language: AppLanguage = .english
     ) {
         self.progress = progress
         self.isRefreshing = isRefreshing
         self.isAnimated = isAnimated
-        self.diameter = diameter
+        self.language = language
     }
 
     private var isThresholdReached: Bool {
@@ -97,7 +98,7 @@ public struct AntigravityPullToRefreshOrbView: View {
     }
 
     private var activeStrokeColor: Color {
-        isThresholdReached ? AntigravityTheme.brandRingStroke : AntigravityTheme.inkSecondary
+        isThresholdReached ? AntigravityTheme.inkReading : AntigravityTheme.inkSecondary
     }
 
     public var body: some View {
@@ -118,93 +119,36 @@ public struct AntigravityPullToRefreshOrbView: View {
                 pullingArc
             }
         }
-        .frame(width: diameter, height: diameter)
-        .antigravityLiquidGlass(in: Circle(), isInteractive: false)
+        .frame(width: PocketIonSpec.Top.refresh, height: PocketIonSpec.Top.refresh)
         .scaleEffect(scale)
         .opacity(opacity)
         .animation(AntigravityMotion.pressFeedback(reduceMotion: reduceMotion), value: isRefreshing)
         .animation(AntigravityMotion.stateTint(reduceMotion: reduceMotion), value: isThresholdReached)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(isRefreshing ? "Refreshing" : "Pull to refresh")
+        .accessibilityLabel(isRefreshing ? language.t("Refreshing", "正在刷新") : language.t("Pull to refresh", "下拉刷新"))
         .accessibilityIdentifier("antigravity-pull-refresh-orb")
     }
 
     private var pullingArc: some View {
         let sweep = AntigravityPullToRefreshMetrics.arcSweep(progress: progress, isRefreshing: false)
         let angle = AntigravityPullToRefreshMetrics.pullRotationDegrees(progress: progress)
-        return ZStack {
-            Circle()
-                .stroke(AntigravityTheme.ringTrack, lineWidth: 2.0)
-                .frame(width: 18, height: 18)
-
-            Circle()
-                .trim(from: 0.0, to: sweep)
-                .stroke(
-                    activeStrokeColor,
-                    style: StrokeStyle(lineWidth: 2.1, lineCap: .round)
-                )
-                .frame(width: 18, height: 18)
-                .rotationEffect(.degrees(angle))
-        }
-    }
-
-    @ViewBuilder
-    private var refreshingArc: some View {
-        if isAnimated && !reduceMotion {
-            AntigravitySpinningRefreshArcView()
-        } else {
-            AntigravityRunningArcIndicatorView(
-                isAnimated: isAnimated,
-                size: 18,
-                tint: AntigravityTheme.brandRingStroke
+        return Circle()
+            .trim(from: 0.0, to: sweep)
+            .stroke(
+                activeStrokeColor,
+                style: StrokeStyle(lineWidth: AntigravityPullToRefreshMetrics.ringLineWidth, lineCap: .round)
             )
-        }
+            .frame(width: AntigravityPullToRefreshMetrics.ringSize, height: AntigravityPullToRefreshMetrics.ringSize)
+            .rotationEffect(.degrees(angle))
     }
-}
 
-/// GPU-driven repeating brand-ring rotation + breathing arc for the pull-to-refresh orb (Board 154).
-/// Avoids 60Hz `TimelineView` SwiftUI graph & Liquid Glass relayout churn on the Main Thread.
-private struct AntigravitySpinningRefreshArcView: View {
-    @State private var isSpinning: Bool = false
-
-    var body: some View {
-        #if canImport(UIKit) && os(iOS)
-        CoreAnimationRotatingArcView(
-            size: 18,
-            trackColor: AntigravityTheme.brandRingTrack,
-            trackWidth: 2.0,
-            arcColor: AntigravityTheme.brandRingStroke,
-            arcWidth: 2.0,
-            arcFraction: CGFloat(PocketIonMotionSpec.ringArcMaxFraction),
-            startAngleDegrees: -90.0,
-            duration: PocketIonMotionSpec.ringRotateDuration,
-            variableSweep: true,
-            breatheDuration: PocketIonMotionSpec.ringArcBreatheDuration,
-            minArcFraction: CGFloat(PocketIonMotionSpec.ringArcMinFraction),
-            maxArcFraction: CGFloat(PocketIonMotionSpec.ringArcMaxFraction)
+    private var refreshingArc: some View {
+        AntigravityRunningArcIndicatorView(
+            isAnimated: isAnimated,
+            size: AntigravityPullToRefreshMetrics.ringSize,
+            tint: AntigravityTheme.inkReading,
+            keepsTurning: true
         )
-        .frame(width: 18, height: 18)
-        #else
-        ZStack {
-            Circle()
-                .stroke(AntigravityTheme.brandRingTrack, lineWidth: 2.0)
-                .frame(width: 18, height: 18)
-
-            Circle()
-                .trim(from: 0.0, to: CGFloat(PocketIonMotionSpec.ringArcMaxFraction))
-                .stroke(
-                    AntigravityTheme.brandRingStroke,
-                    style: StrokeStyle(lineWidth: 2.0, lineCap: .round)
-                )
-                .frame(width: 18, height: 18)
-                .animation(AntigravityMotion.ringRotate(reduceMotion: false)) { content in
-                    content.rotationEffect(.degrees(isSpinning ? 270.0 : -90.0))
-                }
-        }
-        .task {
-            isSpinning = true
-        }
-        #endif
     }
 }
 
@@ -215,6 +159,7 @@ private final class AntigravityRefreshVisualState {
     var progress: CGFloat = 0
     var isRefreshing: Bool = false
     var isVisible: Bool = false
+    var language: AppLanguage = .english
 }
 
 private struct AntigravityPullToRefreshOrbHostView: View {
@@ -224,11 +169,12 @@ private struct AntigravityPullToRefreshOrbHostView: View {
         if state.isVisible || state.isRefreshing {
             AntigravityPullToRefreshOrbView(
                 progress: state.progress,
-                isRefreshing: state.isRefreshing
+                isRefreshing: state.isRefreshing,
+                language: state.language
             )
         } else {
             Color.clear
-                .frame(width: 40, height: 40)
+                .frame(width: PocketIonSpec.Top.refresh, height: PocketIonSpec.Top.refresh)
         }
     }
 }
@@ -248,6 +194,11 @@ private final class AntigravityRefreshOrbPresenter {
     /// Room of the header above a list whose content may start lower than right under it.
     var visibleTopInset: CGFloat? {
         didSet { if visibleTopInset != oldValue { update() } }
+    }
+
+    var language: AppLanguage {
+        get { visualState.language }
+        set { if visualState.language != newValue { visualState.language = newValue } }
     }
 
     /// The list can be pulled, but nothing would be refreshed.
@@ -380,7 +331,7 @@ private final class AntigravityRefreshOrbPresenter {
 
 /// Drop-in `UIRefreshControl` subclass that preserves 100% of UIKit's native scroll rubber-banding,
 /// contentInset pinning, and collapse physics while replacing the legacy system spinner with
-/// `AntigravityPullToRefreshOrbView` (Liquid Glass on iOS 26+, frosted material on iOS 18–25).
+/// `AntigravityPullToRefreshOrbView`.
 @MainActor
 public final class AntigravityRefreshControl: UIRefreshControl {
     private let orb = AntigravityRefreshOrbPresenter()
@@ -395,6 +346,12 @@ public final class AntigravityRefreshControl: UIRefreshControl {
     public var visibleTopInset: CGFloat? {
         get { orb.visibleTopInset }
         set { orb.visibleTopInset = newValue }
+    }
+
+    /// What the ring says when it is read aloud.
+    public var language: AppLanguage {
+        get { orb.language }
+        set { orb.language = newValue }
     }
 
     /// The list can be pulled, but nothing would be refreshed: no orb.
@@ -471,7 +428,7 @@ private struct AntigravityScrollViewRefreshSkinBridge: UIViewRepresentable {
     @MainActor
     final class Coordinator: NSObject {
         var isEnabled: Bool
-        private let orb = AntigravityRefreshOrbPresenter()
+        let orb = AntigravityRefreshOrbPresenter()
         private weak var observedScrollView: UIScrollView?
         private weak var skinnedRefreshControl: UIRefreshControl?
         private var scrollViewRefreshControlObs: NSKeyValueObservation?
@@ -561,6 +518,7 @@ private struct AntigravityScrollViewRefreshSkinBridge: UIViewRepresentable {
 
     func updateUIView(_ uiView: ProbeView, context: Context) {
         context.coordinator.isEnabled = isEnabled
+        context.coordinator.orb.language = AppLanguage.fromTag(context.environment.locale.identifier)
         context.coordinator.sync(from: uiView)
     }
 
@@ -591,7 +549,7 @@ public extension View {
     }
 
     /// Skins the enclosing `ScrollView`'s native `.refreshable` `UIRefreshControl` with
-    /// `AntigravityPullToRefreshOrbView` (Liquid Glass on iOS 26+, frosted material on iOS 18–25).
+    /// `AntigravityPullToRefreshOrbView`.
     /// Apply inside the `ScrollView`'s content container.
     @ViewBuilder
     func antigravityPullToRefreshStyle(isEnabled: Bool = true) -> some View {

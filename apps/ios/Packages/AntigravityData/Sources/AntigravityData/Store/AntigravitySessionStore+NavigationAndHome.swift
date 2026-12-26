@@ -2541,9 +2541,13 @@ extension AntigravitySessionStore {
                     case .antigravityCloud:
                         return kmpSync.cloudSucceeded || !kmpSync.cloudProjects.isEmpty
                     case .allHosts:
+                        // The cloud can't answer for a computer that is online: its list on the phone is still the old one.
+                        let isMissingAComputer = kmpSync.availableRelayInstances.contains {
+                            $0.status.isReachable && !kmpSync.backgroundSyncInstanceUuids.contains($0.uuid)
+                        }
                         return (activeHost.channel != .cloudRelay)
                             || !succeededUuids.isEmpty
-                            || kmpSync.cloudSucceeded
+                            || (kmpSync.cloudSucceeded && !isMissingAComputer)
                     }
                 }()
                 let normalizedWorkspaces: [WorkspaceInfo] = kmpSync.workspaces.map { ws in

@@ -119,6 +119,19 @@ public object UeSpec {
         public const val IN_MESSAGE_GAP: Int = 3
     }
 
+    public object Top {
+        /** Room on top of a conversation, the same in every state */
+        public const val PLACE: Int = 44
+        /** What it says there about earlier messages */
+        public const val CAPSULE: Int = 34
+        /** The ring there, alone or before the words */
+        public const val RING: Int = 14
+        /** The ring of a list that is pulled, with what is around it */
+        public const val REFRESH: Int = 44
+        /** The page rests this much lower while it refreshes */
+        public const val ROOM: Int = 0
+    }
+
     public object SignIn {
         /** The mark on the cover, its ring across */
         public const val MARK: Int = 56
@@ -630,6 +643,22 @@ public object UeWords {
     public fun sendWhenItIsBackOrPick(language: AppLanguage): String = language.t("Your text is kept. Send it when the computer is back, or pick another one below.", "文字会保留。等电脑恢复后发送，或在下方换一台。")
     /** Under No internet connection. Not: Connect to the internet before sending */
     public fun sendWhenOnline(language: AppLanguage): String = language.t("Your text is kept. Send it when you are back online.", "文字会保留，联网后再发送。")
+    /** On top of a conversation, the button that gets more. Not: Load earlier messages */
+    public fun earlierMessages(language: AppLanguage): String = language.t("Earlier messages", "更早消息")
+    /** On top of a conversation, while they come, for more than 2 s. Not: Loading earlier messages */
+    public fun gettingEarlier(language: AppLanguage): String = language.t("Getting earlier messages", "正在获取更早消息")
+    /** On top of a conversation, while they come, for more than 10 s. Not: Slow network */
+    public fun slowConnection(language: AppLanguage): String = language.t("Slow connection", "网络较慢")
+    /** On top of a conversation, when they didn’t come. With Retry. Not: Retry loading earlier messages */
+    public fun couldntLoadEarlier(language: AppLanguage): String = language.t("Couldn’t load earlier messages", "无法加载更早消息")
+    /** On top of a conversation, between two lines, when nothing is older. Not: Reached earliest message */
+    public fun beginning(language: AppLanguage): String = language.t("Beginning", "最早的消息")
+    /** Only read aloud, for the ring of a list that was pulled. Not: Loading */
+    public fun refreshing(language: AppLanguage): String = language.t("Refreshing", "正在刷新")
+    /** Only read aloud, for the ring of a list while the finger pulls it. Not: Release to refresh */
+    public fun pullToRefresh(language: AppLanguage): String = language.t("Pull to refresh", "下拉刷新")
+    /** A list that was pulled got nothing. With Retry. Not: Refresh failed */
+    public fun couldntRefresh(language: AppLanguage): String = language.t("Couldn’t refresh", "无法刷新")
     public fun needYou(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count needs you" else "$count need you", "$count 项等你处理")
     public fun unread(count: Int, language: AppLanguage): String = language.t("$count unread", "$count 项未读")
     public fun running(count: Int, language: AppLanguage): String = language.t("$count running", "$count 项运行中")

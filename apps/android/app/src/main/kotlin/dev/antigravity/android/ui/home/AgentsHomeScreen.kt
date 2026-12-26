@@ -237,6 +237,7 @@ import dev.antigravity.shared.domain.DeviceSwitchEntryPoint
 import dev.antigravity.shared.domain.HomeRunningRowState
 import dev.antigravity.shared.domain.ApprovalRiskClassifier
 import dev.antigravity.shared.domain.BatchApprovalItemOutcome
+import dev.antigravity.shared.domain.PulledList
 import dev.antigravity.shared.domain.WorkspaceAndAutomationStore
 import dev.antigravity.shared.domain.defaultProject
 import dev.antigravity.shared.domain.homeRunningRowState
@@ -537,16 +538,7 @@ fun AgentsHomeScreen(
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             isHomePullRefreshing = true
             try {
-                if (isHostOnline) {
-                    coordinator.refreshAvailableRelayHosts(verifyEndToEnd = true)
-                    coordinator.refreshWorkspacesAndSummaries(skipRelayListRefresh = true, userInitiated = true)
-                } else {
-                    coordinator.reconnectNow()
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Throwable) {
-                // Connection and sync errors are surfaced via connectionState / syncState.
+                coordinator.refreshFromPull(PulledList.HOME)
             } finally {
                 isHomePullRefreshing = false
             }
@@ -3990,15 +3982,7 @@ fun AgentsSidebarDrawerContent(
         scope.launch {
             isPullRefreshing = true
             try {
-                if (connectionState.isConnected || connectionState.isCloudOnline) {
-                    coordinator.refreshWorkspacesAndSummaries(skipRelayListRefresh = false, userInitiated = true)
-                } else {
-                    coordinator.reconnectNow()
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Throwable) {
-                // Errors are surfaced via connectionState / syncState.
+                coordinator.refreshFromPull(PulledList.SIDEBAR)
             } finally {
                 isPullRefreshing = false
             }

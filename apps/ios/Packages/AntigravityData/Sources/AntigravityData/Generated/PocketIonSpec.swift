@@ -120,6 +120,23 @@ public enum PocketIonSpec {
         public static let inMessageGap: CGFloat = 3
     }
 
+    public enum Top {
+        /// Room on top of a conversation, the same in every state
+        public static let place: CGFloat = 44
+        /// What it says there about earlier messages
+        public static let capsule: CGFloat = 30
+        /// The ring there, alone or before the words
+        public static let ring: CGFloat = 14
+        /// The ring of a list that is pulled, with what is around it
+        public static let refresh: CGFloat = 40
+        /// That ring without what is around it, its line included. Android: Material’s
+        public static let arc: CGFloat = 22
+        /// Its line, while it is pulled and while it turns
+        public static let line: CGFloat = 2.2
+        /// The page rests this much lower while it refreshes
+        public static let room: CGFloat = 60
+    }
+
     public enum SignIn {
         /// The mark on the cover, its ring across
         public static let mark: CGFloat = 56
@@ -653,6 +670,22 @@ public enum PocketIonWords {
     public static func sendWhenItIsBackOrPick(_ language: AppLanguage) -> String { language.t("Your text is kept. Send it when the computer is back, or pick another one below.", "文字会保留。等电脑恢复后发送，或在下方换一台。") }
     /// Under No internet connection. Not: Connect to the internet before sending
     public static func sendWhenOnline(_ language: AppLanguage) -> String { language.t("Your text is kept. Send it when you are back online.", "文字会保留，联网后再发送。") }
+    /// On top of a conversation, the button that gets more. Not: Load earlier messages
+    public static func earlierMessages(_ language: AppLanguage) -> String { language.t("Earlier messages", "更早消息") }
+    /// On top of a conversation, while they come, for more than 2 s. Not: Loading earlier messages
+    public static func gettingEarlier(_ language: AppLanguage) -> String { language.t("Getting earlier messages", "正在获取更早消息") }
+    /// On top of a conversation, while they come, for more than 10 s. Not: Slow network
+    public static func slowConnection(_ language: AppLanguage) -> String { language.t("Slow connection", "网络较慢") }
+    /// On top of a conversation, when they didn’t come. With Retry. Not: Retry loading earlier messages
+    public static func couldntLoadEarlier(_ language: AppLanguage) -> String { language.t("Couldn’t load earlier messages", "无法加载更早消息") }
+    /// On top of a conversation, between two lines, when nothing is older. Not: Reached earliest message
+    public static func beginning(_ language: AppLanguage) -> String { language.t("Beginning", "最早的消息") }
+    /// Only read aloud, for the ring of a list that was pulled. Not: Loading
+    public static func refreshing(_ language: AppLanguage) -> String { language.t("Refreshing", "正在刷新") }
+    /// Only read aloud, for the ring of a list while the finger pulls it. Not: Release to refresh
+    public static func pullToRefresh(_ language: AppLanguage) -> String { language.t("Pull to refresh", "下拉刷新") }
+    /// A list that was pulled got nothing. With Retry. Not: Refresh failed
+    public static func couldntRefresh(_ language: AppLanguage) -> String { language.t("Couldn’t refresh", "无法刷新") }
     public static func needYou(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) needs you" : "\(count) need you", "\(count) 项等你处理") }
     public static func unread(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) unread", "\(count) 项未读") }
     public static func running(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) running", "\(count) 项运行中") }

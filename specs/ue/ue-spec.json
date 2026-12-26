@@ -79,6 +79,15 @@
       "inMessage": ["The glyph in a sent message, in the line of the text. It grows with it", 15, 15],
       "inMessageGap": ["From that glyph to the name", 3, 3]
     },
+    "top": {
+      "place": ["Room on top of a conversation, the same in every state", 44, 44],
+      "capsule": ["What it says there about earlier messages", 30, 34],
+      "ring": ["The ring there, alone or before the words", 14, 14],
+      "refresh": ["The ring of a list that is pulled, with what is around it", 40, 44],
+      "arc": ["That ring without what is around it, its line included. Android: Material’s", 22, null],
+      "line": ["Its line, while it is pulled and while it turns", 2.2, null],
+      "room": ["The page rests this much lower while it refreshes", 60, 0]
+    },
     "signIn": {
       "mark": ["The mark on the cover, its ring across", 56, 56],
       "higher": ["The mark and its words sit this much above the middle", 65, 65],
@@ -176,7 +185,7 @@
       ["What moves", "Position, size and opacity. No blur, no shadow, no colour that runs"],
       ["How long", "500 ms at most. Launch is the one exception: 1 s, once"],
       ["Nothing waits for it", "What moves can be tapped, and the next change starts from where it is"],
-      ["Reduce Motion", "On iPhone and Watch, and with animations off on Android: a fade of 200 ms, or nothing. Nothing turns, nothing flies, no halo"]
+      ["Reduce Motion", "On iPhone and Watch, and with animations off on Android: a fade of 200 ms, or nothing. Nothing turns, nothing flies, no halo. One exception: the ring on top of a list goes on, it says that something works"]
     ],
     "spring": {
       "press": ["A button goes in and out", 0.2, 1.0, "fastSpatial"],
@@ -489,7 +498,7 @@
     ["Large text", "Every page works at 200 %: rows grow, two columns become one, nothing is cut off that isn’t cut off at 100 %"],
     ["Read aloud", "Say the thing, its state, then what a tap does. A picture without meaning is silent. Times are said in full: 5 minutes ago"],
     ["Colour", "Never alone: a word, a glyph or a number says the same. Text 4.5 : 1"],
-    ["Reduce Motion", "Fades of 200 ms, or nothing. Nothing turns, nothing flies"],
+    ["Reduce Motion", "Fades of 200 ms, or nothing. Nothing turns, nothing flies. One exception: the ring on top of a list goes on, it says that something works"],
     ["Touch", "44 on iPhone and Watch, 48 on Android, also when the picture is smaller"]
   ],
   "words": {
@@ -567,7 +576,15 @@
       "noInternet": ["No internet connection", "无网络连接", "The title when the phone itself has no internet", "Offline, You are offline"],
       "sendWhenItIsBack": ["Your text is kept. Send it when the computer is back.", "文字会保留。等电脑恢复后发送。", "The computer can’t be reached and there is no other one", "Cannot send"],
       "sendWhenItIsBackOrPick": ["Your text is kept. Send it when the computer is back, or pick another one below.", "文字会保留。等电脑恢复后发送，或在下方换一台。", "The same with another computer to pick", "Switch to an online device below to continue"],
-      "sendWhenOnline": ["Your text is kept. Send it when you are back online.", "文字会保留，联网后再发送。", "Under No internet connection", "Connect to the internet before sending"]
+      "sendWhenOnline": ["Your text is kept. Send it when you are back online.", "文字会保留，联网后再发送。", "Under No internet connection", "Connect to the internet before sending"],
+      "earlierMessages": ["Earlier messages", "更早消息", "On top of a conversation, the button that gets more", "Load earlier messages"],
+      "gettingEarlier": ["Getting earlier messages", "正在获取更早消息", "On top of a conversation, while they come, for more than 2 s", "Loading earlier messages"],
+      "slowConnection": ["Slow connection", "网络较慢", "On top of a conversation, while they come, for more than 10 s", "Slow network"],
+      "couldntLoadEarlier": ["Couldn’t load earlier messages", "无法加载更早消息", "On top of a conversation, when they didn’t come. With Retry", "Retry loading earlier messages"],
+      "beginning": ["Beginning", "最早的消息", "On top of a conversation, between two lines, when nothing is older", "Reached earliest message"],
+      "refreshing": ["Refreshing", "正在刷新", "Only read aloud, for the ring of a list that was pulled", "Loading"],
+      "pullToRefresh": ["Pull to refresh", "下拉刷新", "Only read aloud, for the ring of a list while the finger pulls it", "Release to refresh"],
+      "couldntRefresh": ["Couldn’t refresh", "无法刷新", "A list that was pulled got nothing. With Retry", "Refresh failed"]
     },
     "counts": {
       "needYou": ["{n} needs you", "{n} need you", "{n} 项等你处理"],

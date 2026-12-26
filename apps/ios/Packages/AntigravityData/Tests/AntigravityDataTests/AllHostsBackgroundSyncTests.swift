@@ -34,6 +34,17 @@ final class AllHostsBackgroundSyncTests: XCTestCase {
         XCTAssertFalse(store.hasIncompleteSummarySync)
     }
 
+    /// The cloud can't answer for a computer that is online: its list on the phone is still the old one.
+    func testAPullSaysSoWhenOnlyTheCloudAnswered() async {
+        let store = makeStore(result: Self.cloudResult())
+        await store.refreshFromHomePull()
+        XCTAssertEqual(store.currentActionFeedback?.textEn, "Couldn’t refresh")
+
+        let quiet = makeStore(result: Self.cloudResult(computerInBackground: true))
+        await quiet.refreshFromHomePull()
+        XCTAssertNil(quiet.currentActionFeedback, "The computer is asked in the background")
+    }
+
     func testCloudOnlyPassKeepsWaitingForAMissingHost() async {
         let store = makeStore(result: Self.cloudResult())
         store.hasIncompleteSummarySync = true
@@ -93,7 +104,7 @@ final class AllHostsBackgroundSyncTests: XCTestCase {
         return store
     }
 
-    private static func cloudResult() -> KmpFederatedSyncResult {
+    private static func cloudResult(computerInBackground: Bool = false) -> KmpFederatedSyncResult {
         KmpFederatedSyncResult(
             workspaces: [],
             summaries: [],
@@ -102,7 +113,8 @@ final class AllHostsBackgroundSyncTests: XCTestCase {
             ],
             succeededInstanceUuids: [],
             cloudSucceeded: true,
-            latencyMs: 25
+            latencyMs: 25,
+            backgroundSyncInstanceUuids: computerInBackground ? [activeId] : []
         )
     }
 

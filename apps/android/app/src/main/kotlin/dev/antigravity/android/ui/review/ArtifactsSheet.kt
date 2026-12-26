@@ -167,7 +167,8 @@ fun ArtifactsSheet(
         ),
         skeleton = SheetSkeleton(tabs = true, sectionTitle = true, what = tr("artifacts", "产物")),
         lastRow = load.state.toLastRow(load.retry),
-        tags = SheetTags(empty = "overview-empty-state", failed = "artifacts-failed"),
+        tags = SheetTags(refresh = "artifacts-pull-refresh", empty = "overview-empty-state", failed = "artifacts-failed"),
+        onRefresh = load.pull,
         page = drilldownTarget?.let { target ->
             {
                 ArtifactsSheetPage(
@@ -328,7 +329,8 @@ private fun rememberSummary(coordinator: AntigravityCoreCoordinator, cascadeId: 
     )
 }
 
-private class ArtifactsLoad(val state: SheetListState, val retry: () -> Unit)
+/** @param pull null where the list can't be pulled. */
+private class ArtifactsLoad(val state: SheetListState, val retry: () -> Unit, val pull: (suspend () -> Unit)?)
 
 /**
  * Asks the computer for the list when the sheet opens, after Retry, and when the computer comes back. Someone waits for
@@ -385,6 +387,18 @@ private fun rememberArtifactsLoad(
         attempt += 1
     }
 
+    // Quiet: the ring says that it works, the last row how it ended.
+    val pull: suspend () -> Unit = {
+        thrown = try {
+            coordinator.refreshArtifactsFromPull(cascadeId)
+            null
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            SheetListFailure.from(error, latestChannel)
+        }
+    }
+
     var wasOffline by remember(cascadeId) { mutableStateOf(isOffline) }
     LaunchedEffect(isOffline) {
         // It opened or stayed without a computer: what is said now would be about nothing.
@@ -418,5 +432,6 @@ private fun rememberArtifactsLoad(
             isPhoneOffline = !coordinator.isVerificationMode && !connection.isDeviceNetworkReachable,
         ),
         retry = ::load,
+        pull = pull.takeIf { !coordinator.isVerificationMode && connection.hasPairedBackend },
     )
 }
