@@ -544,7 +544,7 @@ public struct SingleFileDiffSheetView: View {
         } else if let loadFailure {
             DiffLoadFailureView(
                 failure: loadFailure,
-                computerName: store.conversationComputerName,
+                computerName: store.openConversationComputerName(lang),
                 lang: lang,
                 title: loadFailure.kind == .other
                     ? PocketIonWords.couldnt(lang.t("load this file’s changes", "加载这个文件的变更"), lang)
@@ -613,7 +613,7 @@ public struct SingleFileDiffSheetView: View {
                         isBinaryMediaFile
                             ? lang.t("{name} didn’t send a preview of this file.", "{name} 没有返回此文件的预览。")
                             : lang.t("{name} didn’t send the line changes for this step.", "{name} 没有返回此步骤的逐行变更。"),
-                        store.conversationComputerName,
+                        store.openConversationComputerName(lang),
                         lang
                     ))
                     .pocketIonFont(.footnote, maxPointSize: 15)

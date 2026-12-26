@@ -239,7 +239,7 @@ public struct TurnDiffReviewViewController: View {
                 } else if let failure = liveLoadFailure {
                     DiffLoadFailureView(
                         failure: failure,
-                        computerName: store.conversationComputerName,
+                        computerName: store.openConversationComputerName(lang),
                         lang: lang,
                         onRetry: retryLiveLoad
                     )
@@ -263,7 +263,7 @@ public struct TurnDiffReviewViewController: View {
                     "— discards uncommitted edits in this file on {name}.",
                     "— 将丢弃 {name} 上此文件未提交的更改。"
                 ),
-                store.conversationComputerName,
+                store.openConversationComputerName(lang),
                 lang
             ),
             highlightedCodePrefix: revertTarget?.fileName,
@@ -766,7 +766,7 @@ public struct TurnDiffReviewViewController: View {
     private func refreshFailedBanner(_ failure: DiffLoadFailure) -> some View {
         DiffRefreshFailedBanner(
             failure: failure,
-            computerName: store.conversationComputerName,
+            computerName: store.openConversationComputerName(lang),
             lang: lang,
             onRetry: retryLiveLoad
         )
@@ -780,7 +780,7 @@ public struct TurnDiffReviewViewController: View {
                 .padding(.horizontal, PocketIonSpacing.s12)
                 .padding(.bottom, PocketIonSpacing.s10)
         case .syncBanner:
-            DiffSyncStrip(computerName: store.conversationComputerName, lang: lang)
+            DiffSyncStrip(computerName: store.openConversationComputerName(lang), lang: lang)
                 .padding(.horizontal, PocketIonSpacing.s12)
                 .padding(.bottom, PocketIonSpacing.s10)
         case .failureBanner(let failure):
@@ -889,7 +889,7 @@ public struct TurnDiffReviewViewController: View {
                         .padding(.bottom, PocketIonSpacing.s10)
 
                     if isLoadingLiveDiffs {
-                        DiffSyncStrip(computerName: store.conversationComputerName, lang: lang)
+                        DiffSyncStrip(computerName: store.openConversationComputerName(lang), lang: lang)
                             .padding(.bottom, PocketIonSpacing.s10)
                     } else if let failure = liveLoadFailure {
                         refreshFailedBanner(failure)

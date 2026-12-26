@@ -1539,7 +1539,7 @@ extension AntigravitySessionStore {
             turnDiffLoadFailure = DiffLoadFailure.from(
                 error,
                 unsupportedMessage: activeHostCapabilities.userFacingUnsupportedMessage(for: .turnDiff, language: appearancePreferences.language),
-                computer: conversationComputerName,
+                computer: openConversationComputerName(appearancePreferences.language),
                 channel: activeHost.channel,
                 language: appearancePreferences.language
             )

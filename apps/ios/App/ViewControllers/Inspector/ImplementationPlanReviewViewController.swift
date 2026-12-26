@@ -176,7 +176,7 @@ public struct ImplementationPlanReviewViewController: View {
                                 title: lang.t("Plan content unavailable", "暂无法加载计划内容"),
                                 message: PocketIonComputerWords.fill(
                                     lang.t("{name} didn’t send this plan’s text.", "{name} 没有返回这份计划的内容。"),
-                                    store.conversationComputerName,
+                                    store.openConversationComputerName(lang),
                                     lang
                                 )
                             )

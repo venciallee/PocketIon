@@ -36,7 +36,7 @@ public struct SideQuestionSheetView: View {
                             Text(
                                 PocketIonComputerWords.fill(
                                     lang.t("Side questions aren’t available on {name} yet.", "{name} 暂不支持旁路提问。"),
-                                    store.conversationComputerName,
+                                    store.openConversationComputerName(lang),
                                     lang
                                 )
                             )

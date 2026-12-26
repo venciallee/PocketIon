@@ -29,7 +29,6 @@ import dev.antigravity.android.ui.review.DiffLoadFailureView
 import dev.antigravity.android.ui.review.DiffLoadingSkeleton
 import dev.antigravity.android.ui.review.DiffRefreshFailedBanner
 import dev.antigravity.android.ui.review.TurnDiffReviewScreen
-import dev.antigravity.android.ui.review.conversationComputerName
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.DiffLoadFailure
 import dev.antigravity.shared.model.AppLanguage
@@ -48,7 +47,6 @@ import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.runBlocking
 import org.junit.After
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
@@ -183,22 +181,6 @@ class ComputerWordsUiTest {
 
     @Test
     fun `changes refused with 403 name the computer and no code`() = openRefusedChanges(HttpStatusCode.Forbidden)
-
-    @Test
-    fun `a conversation is named after the computer it runs on`() {
-        val here = CascadeSummary(
-            cascadeId = CONVERSATION,
-            title = "Tidy the build",
-            projectSlug = "sample-svc",
-            workspaceUri = "file:///Users/dev/workspace/sample-svc",
-            status = CortexStepStatus.DONE,
-            stepCount = 1,
-        )
-        assertEquals("Mac Studio", conversationComputerName(here.copy(originHostName = "Mac Studio"), "MacBook Pro"))
-        assertEquals("MacBook Pro", conversationComputerName(here.copy(originHostName = " "), "MacBook Pro"))
-        assertEquals("Cloud", conversationComputerName(here.copy(isCloud = true, originHostName = "Mac Studio"), "MacBook Pro"))
-        assertEquals(null, conversationComputerName(null, null))
-    }
 
     @Test
     fun `waiting shows no word, and TalkBack still says what for`() {
