@@ -50,7 +50,7 @@ class AutomationsEmptyStateTest {
     fun `an offline computer is named instead of being counted as empty`() {
         show(hasLoaded = true, isComplete = false, offlineHosts = listOf("studio-mac", "beta-mac"))
         composeRule.onNodeWithTag("automations-empty-title").assertTextEquals("No automations to show")
-        composeRule.onNodeWithText("Can’t read automations on studio-mac, beta-mac while offline").assertIsDisplayed()
+        composeRule.onNodeWithText("Can’t read automations on studio-mac, beta-mac while offline.").assertIsDisplayed()
     }
 
     @Test

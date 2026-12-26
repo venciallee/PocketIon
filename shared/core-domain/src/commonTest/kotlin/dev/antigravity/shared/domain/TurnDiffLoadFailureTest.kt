@@ -157,7 +157,7 @@ class TurnDiffLoadFailureTest {
             assertEquals(listOf(path), store.state.value.diffs.map { it.filePath })
             assertEquals("Couldn’t revert the file · host error", notices.single())
 
-            assertTrue(store.discardFile(clientResponding(HttpStatusCode.OK), "cas-diff-fail", path))
+            assertTrue(store.discardFile(clientResponding(HttpStatusCode.OK, body = "{}"), "cas-diff-fail", path))
             assertTrue(store.state.value.diffs.isEmpty())
         }
     }
@@ -176,10 +176,14 @@ class TurnDiffLoadFailureTest {
         }
     }
 
-    private fun clientResponding(status: HttpStatusCode, beforeAnswer: suspend () -> Unit = {}): AntigravityKmpRpcClient {
+    private fun clientResponding(
+        status: HttpStatusCode,
+        body: String = "host error",
+        beforeAnswer: suspend () -> Unit = {},
+    ): AntigravityKmpRpcClient {
         val engine = MockEngine {
             beforeAnswer()
-            respond("host error", status)
+            respond(body, status)
         }
         return AntigravityKmpRpcClient(
             host = RemoteHostInstance(

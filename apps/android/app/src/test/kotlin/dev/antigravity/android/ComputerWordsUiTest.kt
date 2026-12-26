@@ -120,7 +120,10 @@ class ComputerWordsUiTest {
         val layouts = mutableListOf<TextLayoutResult>()
         composeRule.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode()
             .config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
-        assertFalse("Cut: $text", layouts.single().hasVisualOverflow)
+        // Not hasVisualOverflow: a text that is shorter than its place counts as too wide there.
+        val layout = layouts.single()
+        val hasDots = (0 until layout.lineCount).any(layout::isLineEllipsized)
+        assertFalse("Cut: $text", layout.didOverflowHeight || hasDots)
     }
 
     @Composable
@@ -401,15 +404,17 @@ class ComputerWordsUiTest {
     }
 
     @Test
-    fun `the row with the computers is readable in full with the largest text`() {
+    fun `settings of a computer that is offline are readable in full with the largest text`() {
         showSettingsOffline(AppLanguage.ENGLISH)
         assertNotCut("$LONG_NAME is offline · Tap to retry or switch computer")
+        assertNotCut("$LONG_NAME · Offline")
     }
 
     @Test
-    fun `the row with the computers is readable in full in Chinese`() {
+    fun `settings of a computer that is offline are readable in full in Chinese`() {
         showSettingsOffline(AppLanguage.ZH_HANS)
         assertNotCut("$LONG_NAME 已离线 · 点按重试或切换电脑")
+        assertNotCut("$LONG_NAME · 离线")
     }
 
     @Test
