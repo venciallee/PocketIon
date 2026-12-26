@@ -7,17 +7,33 @@ extension ShowcaseSceneCase {
     var isConversationSheet: Bool {
         switch self {
         case .activity, .activityOffline, .location, .locationOffline, .locationLong, .addContext, .permissions,
-             .displayOptions, .compat:
+             .displayOptions, .compat, .sideQuestion, .agentQuestion, .newQuestion, .feedback, .commandOutput,
+             .fileChanges:
             true
         default:
             false
         }
     }
 
-    /// One waits, one runs, five are over.
     @MainActor
-    func setUpActivity(in store: AntigravitySessionStore) {
+    func setUpConversationSheet(in store: AntigravitySessionStore) {
+        if self == .appUpdate {
+            store.latestAppUpdateResult = AppUpdateCheckResult(
+                status: .updateAvailable, currentVersion: "1.0", latestVersion: "1.1", releaseDate: "2026-09-15",
+                releaseHighlights: ["Sheets open at half and grow when you scroll"]
+            )
+        }
+        if self == .sideQuestion {
+            store.sideQuestionThread = SideQuestionThread(
+                parentCascadeId: store.activeCascadeId,
+                messages: [
+                    SideQuestionMessage(isUser: true, text: "Why a token bucket?"),
+                    SideQuestionMessage(isUser: false, text: "It lets short bursts through and still holds the average."),
+                ]
+            )
+        }
         guard self == .activity || self == .activityOffline else { return }
+        // One waits, one runs, five are over.
         store.conversationOverview = ConversationOverviewSnapshot()
         store.activeSteps = ActivityShowcase.steps(of: store.activeCascadeId, now: AntigravitySessionStore.verificationNow)
     }
@@ -95,7 +111,7 @@ struct ConversationSheetShowcase: View {
     private static let twoHours: TimeInterval = 7_200
 
     var body: some View {
-        SheetShowcaseScene(store: store, isOverHome: showcaseCase == .displayOptions) {
+        SheetShowcaseScene(store: store, isOverHome: showcaseCase == .displayOptions, route: route) {
             switch showcaseCase {
             case .activityOffline:
                 ConversationActivitySheetView(store: store, showcase: .offline)
@@ -125,9 +141,52 @@ struct ConversationSheetShowcase: View {
                     hostName: "MacBook Pro", appVersion: "1.0", lang: store.appearancePreferences.language,
                     onRetryCheck: {}
                 )
+            case .sideQuestion:
+                SideQuestionSheetView(store: store)
+            case .agentQuestion:
+                StructuredQuestionCardView(store: store, sheetKind: .list)
+            case .newQuestion:
+                StructuredQuestionCardView(store: store, sheetKind: .form)
+            case .feedback:
+                FeedbackIssueSheetView(
+                    environment: FeedbackEnvironmentSnapshot(
+                        deviceModel: "iPhone", osVersion: "iOS 26.0", appVersion: "1.0", appBuild: "1"
+                    ),
+                    language: store.appearancePreferences.language,
+                    onClose: { store.presentedSheet = nil }
+                )
+            case .commandOutput:
+                CommandOutputFullScreenSheetView(
+                    commandLine: Self.command, output: Self.output, exitCode: 0, durationMs: 4_200,
+                    hostLabel: "MacBook Pro", lang: store.appearancePreferences.language,
+                    onDismiss: { store.presentedSheet = nil }
+                )
+            case .fileChanges:
+                SingleFileDiffSheetView(store: store, filePath: Self.changedFile)
             default:
                 ConversationActivitySheetView(store: store)
             }
+        }
+    }
+
+    private static let command = "go test ./internal/limit/..."
+    private static let output = "ok   ledger-svc/internal/limit   1.204s\nok   ledger-svc/internal/limit/store   0.418s"
+    private static let changedFile = "middleware/ratelimit.go"
+
+    /// What the app would have open: these sheets close by taking it away.
+    private var route: AntigravityModalSheet? {
+        switch showcaseCase {
+        case .sideQuestion: .sideQuestion
+        case .agentQuestion: .askQuestion(stepIndex: 0)
+        case .newQuestion: .newCascadeSheet
+        case .feedback: .feedbackIssue(initialTitle: nil)
+        case .commandOutput:
+            .commandOutput(
+                commandLine: Self.command, output: Self.output, exitCode: 0, durationMs: 4_200,
+                hostLabel: "MacBook Pro", isRunning: false
+            )
+        case .fileChanges: .fileDiffPreview(filePath: Self.changedFile, stepIndex: nil)
+        default: nil
         }
     }
 

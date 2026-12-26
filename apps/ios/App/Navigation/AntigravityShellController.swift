@@ -1613,8 +1613,13 @@ public struct AntigravityRootContainerView: View {
         case .sheetShortPinned:
             SheetShowcaseScene(store: store) { SheetShowcaseShort(hasPinned: true) }
         case .activity, .activityOffline, .location, .locationOffline, .locationLong, .addContext, .permissions,
-             .displayOptions, .compat:
+             .displayOptions, .compat, .sideQuestion, .agentQuestion, .newQuestion, .feedback, .commandOutput,
+             .fileChanges:
             ConversationSheetShowcase(store: store, showcaseCase: showcaseCase)
+        case .licences:
+            OpenSourceLicensesView(store: store)
+        case .appUpdate:
+            AboutPocketIonView(store: store)
         case .modelUsage:
             ModelAndModeSheetView(store: store, initialShowUsagePage: true)
         case .liveActivityLive:

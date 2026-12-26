@@ -38,6 +38,8 @@ extension ShowcaseSceneCase {
 struct SheetShowcaseScene<Sheet: View>: View {
     let store: AntigravitySessionStore
     var isOverHome = false
+    /// For a sheet that closes itself through the store.
+    var route: AntigravityModalSheet?
     @ViewBuilder let sheet: () -> Sheet
 
     @State private var isPresented = false
@@ -51,7 +53,13 @@ struct SheetShowcaseScene<Sheet: View>: View {
             }
         }
         .sheet(isPresented: $isPresented, content: sheet)
-        .task { isPresented = true }
+        .task {
+            if let route { store.presentedSheet = route }
+            isPresented = true
+        }
+        .onChange(of: store.presentedSheet) { _, new in
+            if route != nil, new == nil { isPresented = false }
+        }
     }
 }
 

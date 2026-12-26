@@ -508,6 +508,7 @@ public struct AboutPocketIonView: View {
                 }
             }
         }
+        .accessibilityIdentifier("sheet-app-update")
     }
 
     private func showToast(_ message: String) {
