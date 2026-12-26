@@ -111,7 +111,7 @@ public enum class ProjectRuntimeTarget(public val displayTitle: String) {
 
     public val descriptionText: String
         get() = when (this) {
-            MAC_BOOK_PRO -> "Runs locally on your paired desktop device with direct filesystem access."
+            MAC_BOOK_PRO -> "Runs on your paired computer with direct access to its files."
             CLOUD -> "Runs in its own cloud VM and keeps working while your computer sleeps."
         }
 }
@@ -386,15 +386,18 @@ public object RemoteFolderPathUtils {
         return if (idx >= 0) trimmed.substring(idx + 1) else trimmed
     }
 
-    public fun validateFolderName(rawName: String): String? {
+    /** Why a folder can't have this name, `null` when it can. */
+    public fun validateFolderName(rawName: String, language: AppLanguage): String? {
         val trimmed = rawName.trim()
-        if (trimmed.isEmpty()) return "Folder name cannot be empty."
-        if (trimmed == "." || trimmed == "..") return "Folder name cannot be '.' or '..'."
-        if (trimmed.length > 255) return "Folder name is too long."
-        if (trimmed.any { it == '/' || it == '\\' || it.code < 32 || it.code == 127 }) {
-            return "Folder name contains invalid characters."
+        return when {
+            trimmed.isEmpty() -> language.t("Give the folder a name", "请输入文件夹名称")
+            trimmed == "." || trimmed == ".." ->
+                language.t("A folder can’t be called “.” or “..”", "文件夹名称不能是“.”或“..”")
+            trimmed.length > 255 -> language.t("This name is too long", "文件夹名称过长")
+            trimmed.any { it == '/' || it == '\\' || it.code < 32 || it.code == 127 } ->
+                language.t("A name can’t contain / or \\", "文件夹名称不能包含 / 或 \\")
+            else -> null
         }
-        return null
     }
 
     public fun joinChildPath(parentRawPath: String, childName: String): String {
@@ -1021,6 +1024,7 @@ public object DeviceGroupingHelper {
             ?.removePrefix("Offline · ")
             ?.removePrefix("Connecting · ")
             ?.removePrefix("离线 · ")
+            ?.removePrefix("正在连接 · ")
             ?.removePrefix("连接中 · ")
             ?.trim()
             .orEmpty()
@@ -1340,9 +1344,9 @@ public data class RemoteHostInstance(
         public fun formatHostVersionAccessibilityLabel(raw: String?, language: AppLanguage): String? {
             val clean = normalizeHostVersionNumber(raw) ?: return null
             return if (language.isChinese) {
-                "Antigravity 桌面端版本 $clean"
+                "Antigravity 版本 $clean"
             } else {
-                "Antigravity Desktop version $clean"
+                "Antigravity version $clean"
             }
         }
 

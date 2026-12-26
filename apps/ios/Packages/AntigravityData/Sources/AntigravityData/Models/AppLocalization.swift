@@ -5,7 +5,7 @@ import Foundation
 public extension PrimaryTab {
     func localizedTitle(for language: AppLanguage) -> String {
         switch self {
-        case .agents: return language.t("Agents", "代理")
+        case .agents: return language.t("Agents", "Agent")
         case .automations: return language.t("Automations", "自动化")
         case .settings: return language.t("Settings", "设置")
         }
@@ -46,8 +46,8 @@ public extension ConversationSortField {
 public extension ProjectRuntimeTarget {
     func localizedTitle(for language: AppLanguage) -> String {
         switch self {
-        case .macBookPro: return language.t("Desktop", "桌面设备")
-        case .cloud: return language.t("Cloud", "云端")
+        case .macBookPro: return PocketIonWords.thisComputer(language)
+        case .cloud: return PocketIonWords.cloud(language)
         }
     }
 
@@ -55,8 +55,8 @@ public extension ProjectRuntimeTarget {
         switch self {
         case .macBookPro:
             return language.t(
-                "Runs locally on your paired desktop device with direct filesystem access.",
-                "在已配对的桌面设备上本地运行，可直接访问本地文件系统。"
+                "Runs on your paired computer with direct access to its files.",
+                "在已配对的电脑上运行，可直接访问其中的文件。"
             )
         case .cloud:
             return language.t(
@@ -123,18 +123,29 @@ public extension AgentPermissionPreset {
         }
     }
 
+    /// Why Cloud has one row less, with the names the rows have.
+    static func whereAutoRuns(_ language: AppLanguage) -> String {
+        let auto = AgentPermissionPreset.auto.localizedTitle(for: language)
+        let review = AgentPermissionPreset.requestReview.localizedTitle(for: language)
+        let turbo = AgentPermissionPreset.turbo.localizedTitle(for: language)
+        return language.t(
+            "\(auto) runs only on your own computer. Cloud offers \(review) or \(turbo).",
+            "“\(auto)”仅在你自己的电脑上运行。云端提供“\(review)”或“\(turbo)”。"
+        )
+    }
+
     func localizedSummaryDescription(for language: AppLanguage) -> String {
         switch self {
         case .requestReview, .defaultPolicy:
-            return language.t("Runs in sandbox; asks before sensitive operations.", "沙盒内自动运行，敏感操作前征求确认。")
+            return language.t("Runs in sandbox; asks before sensitive operations.", "沙箱内自动运行，敏感操作前征求确认。")
         case .auto:
             return language.t("Automatically decide if commands run.", "自动判断是否直接执行命令。")
         case .turbo:
             return language.t("Run all commands without restrictions.", "无限制自动执行所有命令。")
         case .inheritGlobal:
             return language.t(
-                "Follow your global workstation or remote agent preset.",
-                "沿用全局工作站或云端代理权限策略。"
+                "Follows the permissions set on your computer or in Cloud.",
+                "沿用电脑或云端的全局权限设置。"
             )
         }
     }
@@ -149,7 +160,7 @@ public extension AgentPermissionPreset {
         case .auto:
             return language.t(
                 "Sandboxed by default; safe outside-sandbox commands auto-evaluated.",
-                "默认沙盒运行；沙盒外安全命令自动评估放行。"
+                "默认沙箱运行；沙箱外安全命令自动评估放行。"
             )
         case .turbo:
             return language.t(
@@ -158,8 +169,8 @@ public extension AgentPermissionPreset {
             )
         case .inheritGlobal:
             return language.t(
-                "Follow your global workstation or remote agent preset.",
-                "沿用全局工作站或云端代理权限策略。"
+                "Follows the permissions set on your computer or in Cloud.",
+                "沿用电脑或云端的全局权限设置。"
             )
         }
     }
@@ -187,7 +198,7 @@ public extension InterfaceLayoutMode {
 public extension AutomationSectionKind {
     func localizedTitle(for language: AppLanguage) -> String {
         switch self {
-        case .scheduled: return language.t("SCHEDULED", "定时任务")
+        case .scheduled: return language.t("SCHEDULED", "定时")
         case .alwaysOn: return language.t("ALWAYS ON", "常驻运行")
         case .paused: return language.t("PAUSED", "已暂停")
         }
@@ -259,7 +270,7 @@ public extension DiffCompareMode {
         case .turn: return language.t("Per Turn", "按轮次")
         case .uncommitted: return language.t("Uncommitted", "未提交")
         case .branch: return language.t("Branch", "分支对比")
-        case .agentEdits: return language.t("Agent Edits", "代理修改")
+        case .agentEdits: return language.t("Agent Edits", "Agent 修改")
         }
     }
 }
@@ -289,13 +300,13 @@ public enum AppLocalizationFormatter: Sendable {
         case "connected":
             return "已连接"
         case "connecting...", "connecting…":
-            return "连接中…"
+            return "\(PocketIonWords.connecting(language))…"
         case "reconnecting...", "reconnecting…":
-            return "重连中…"
+            return "正在重连…"
         case "offline":
             return "离线"
         case "cloud online · local hosts offline":
-            return "云端在线 · 本地主机离线"
+            return "云端在线 · 本地电脑离线"
         default:
             if trimmed.hasPrefix("Offline · ") {
                 return "离线 · " + trimmed.dropFirst("Offline · ".count)
@@ -304,7 +315,7 @@ public enum AppLocalizationFormatter: Sendable {
                 return "已连接 · " + trimmed.dropFirst("Connected · ".count)
             }
             if trimmed.hasPrefix("Connecting · ") {
-                return "连接中 · " + trimmed.dropFirst("Connecting · ".count)
+                return "\(PocketIonWords.connecting(language)) · " + trimmed.dropFirst("Connecting · ".count)
             }
             if trimmed.hasSuffix(" · Offline") {
                 return trimmed.dropLast(" · Offline".count) + " · 离线"

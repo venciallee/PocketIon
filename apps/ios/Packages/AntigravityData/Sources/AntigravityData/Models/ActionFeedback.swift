@@ -46,15 +46,15 @@ public enum HostRemovalFailure: Sendable, Equatable {
     public var reason: (en: String, zh: String) {
         switch self {
         case .hostOnline:
-            return ("Turn off Remote Control on it first", "请先在该电脑上关闭远程控制")
+            return ("Turn off Remote Control on it first", "请先在该电脑上关闭 Remote Control")
         case .hostInUse:
-            return ("It's in use. Sign out & disconnect instead", "正在使用中，请改用“退出登录并断开连接”")
+            return ("It’s in use. Sign out & disconnect instead", "正在使用中，请改用“退出登录并断开连接”")
         case .signInExpired:
             return ("Google sign-in expired", "Google 登录已过期")
-        case .serverError(let statusCode):
-            return ("Google returned an error (\(statusCode))", "Google 服务返回错误（\(statusCode)）")
+        case .serverError:
+            return ("Google had a problem", "Google 服务出错")
         case .unreachable:
-            return ("Couldn't reach Google", "无法连接 Google")
+            return ("Couldn’t reach Google", "无法连接 Google")
         }
     }
 
@@ -148,12 +148,12 @@ public struct ActionFeedback: Sendable, Equatable, Hashable, Identifiable {
             if !trimmed.isEmpty {
                 return ("\(trimmed) is offline", "\(trimmed) 已离线")
             }
-            return ("Host is offline", "主机已离线")
+            return (PocketIonComputerWords.isOffline(nil, .english), PocketIonComputerWords.isOffline(nil, .zhHans))
         }
         if isMethodUnimplemented {
             return ("Needs a newer Antigravity", "需要更新版 Antigravity")
         }
-        return ("Try again", "请重试")
+        return (PocketIonWords.retry(.english), PocketIonWords.retry(.zhHans))
     }
 
     public static func pendingPin(id: String = UUID().uuidString, isPinning: Bool) -> ActionFeedback {
@@ -186,9 +186,9 @@ public struct ActionFeedback: Sendable, Equatable, Hashable, Identifiable {
         ActionFeedback(
             id: id,
             kind: isPinning ? .pin : .unpin,
-            textEn: isPinning ? "Couldn't pin \u{00B7} \(reasonEn)" : "Couldn't unpin \u{00B7} \(reasonEn)",
-            textZh: isPinning ? "置顶失败 \u{00B7} \(reasonZh)" : "取消置顶失败 \u{00B7} \(reasonZh)",
-            action: ActionFeedbackAction(id: retryActionId, labelEn: "Try again", labelZh: "重试"),
+            textEn: isPinning ? "Couldn’t pin \u{00B7} \(reasonEn)" : "Couldn’t unpin \u{00B7} \(reasonEn)",
+            textZh: isPinning ? "无法置顶 \u{00B7} \(reasonZh)" : "无法取消置顶 \u{00B7} \(reasonZh)",
+            action: ActionFeedbackAction(id: retryActionId, labelEn: PocketIonWords.retry(.english), labelZh: PocketIonWords.retry(.zhHans)),
             tone: .error
         )
     }
@@ -213,7 +213,7 @@ public struct ActionFeedback: Sendable, Equatable, Hashable, Identifiable {
             kind: isArchived ? .archive : .unarchive,
             textEn: isArchived ? "Archived" : "Moved back to the list",
             textZh: isArchived ? "已归档" : "已移回列表",
-            action: isArchived ? ActionFeedbackAction(id: undoActionId, labelEn: "Undo", labelZh: "撤销") : nil,
+            action: isArchived ? ActionFeedbackAction(id: undoActionId, labelEn: PocketIonWords.undo(.english), labelZh: PocketIonWords.undo(.zhHans)) : nil,
             tone: .success
         )
     }
@@ -228,9 +228,9 @@ public struct ActionFeedback: Sendable, Equatable, Hashable, Identifiable {
         ActionFeedback(
             id: id,
             kind: isArchiving ? .archive : .unarchive,
-            textEn: isArchiving ? "Couldn't archive \u{00B7} \(reasonEn)" : "Couldn't unarchive \u{00B7} \(reasonEn)",
-            textZh: isArchiving ? "归档失败 \u{00B7} \(reasonZh)" : "取消归档失败 \u{00B7} \(reasonZh)",
-            action: ActionFeedbackAction(id: retryActionId, labelEn: "Try again", labelZh: "重试"),
+            textEn: isArchiving ? "Couldn’t archive \u{00B7} \(reasonEn)" : "Couldn’t unarchive \u{00B7} \(reasonEn)",
+            textZh: isArchiving ? "无法归档 \u{00B7} \(reasonZh)" : "无法取消归档 \u{00B7} \(reasonZh)",
+            action: ActionFeedbackAction(id: retryActionId, labelEn: PocketIonWords.retry(.english), labelZh: PocketIonWords.retry(.zhHans)),
             tone: .error
         )
     }
@@ -264,9 +264,9 @@ public struct ActionFeedback: Sendable, Equatable, Hashable, Identifiable {
         ActionFeedback(
             id: id,
             kind: .sync,
-            textEn: "Couldn't sync \u{00B7} \(reasonEn)",
-            textZh: "同步失败 \u{00B7} \(reasonZh)",
-            action: ActionFeedbackAction(id: retryActionId, labelEn: "Try again", labelZh: "重试"),
+            textEn: "Couldn’t sync \u{00B7} \(reasonEn)",
+            textZh: "无法同步 \u{00B7} \(reasonZh)",
+            action: ActionFeedbackAction(id: retryActionId, labelEn: PocketIonWords.retry(.english), labelZh: PocketIonWords.retry(.zhHans)),
             tone: .error
         )
     }
@@ -300,10 +300,10 @@ public struct ActionFeedback: Sendable, Equatable, Hashable, Identifiable {
         return ActionFeedback(
             id: id,
             kind: .general,
-            textEn: "Couldn't remove \(name.isEmpty ? "this computer" : name) \u{00B7} \(failure.reason.en)",
-            textZh: "\(name.isEmpty ? "移除这台电脑失败" : "移除 \(name) 失败") \u{00B7} \(failure.reason.zh)",
+            textEn: "Couldn’t remove \(name.isEmpty ? "this computer" : name) \u{00B7} \(failure.reason.en)",
+            textZh: "\(name.isEmpty ? "无法移除这台电脑" : "无法移除 \(name)") \u{00B7} \(failure.reason.zh)",
             action: failure.canRetry
-                ? ActionFeedbackAction(id: retryActionId, labelEn: "Try again", labelZh: "重试")
+                ? ActionFeedbackAction(id: retryActionId, labelEn: PocketIonWords.retry(.english), labelZh: PocketIonWords.retry(.zhHans))
                 : nil,
             tone: .error
         )
@@ -372,7 +372,7 @@ public struct ActionFeedback: Sendable, Equatable, Hashable, Identifiable {
             kind: .markRead,
             textEn: "Marked \(count) as read",
             textZh: "已将 \(count) 项标为已读",
-            action: ActionFeedbackAction(id: undoActionId, labelEn: "Undo", labelZh: "撤销"),
+            action: ActionFeedbackAction(id: undoActionId, labelEn: PocketIonWords.undo(.english), labelZh: PocketIonWords.undo(.zhHans)),
             tone: .success
         )
     }

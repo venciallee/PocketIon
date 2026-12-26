@@ -2560,7 +2560,7 @@ final class KmpEnginePortTests: XCTestCase {
                 errorText: "HTTP 400: instance not registered",
                 isChinese: false
             ),
-            "Desktop offline or tunnel disconnected"
+            "Computer offline or Remote Control off"
         )
         XCTAssertEqual(
             ConnectionPowerPolicy.formatRetryCountdownLabel(remainingSeconds: 12, isChinese: true),

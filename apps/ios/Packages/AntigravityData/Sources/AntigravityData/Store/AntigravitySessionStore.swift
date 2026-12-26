@@ -1653,6 +1653,33 @@ public final class AntigravitySessionStore {
         capability: HostCapability,
         fallbackActionLabel: String
     ) async {
+        await noteFailedCapabilityWrite(error)
+        if ProtocolCompatibilityEngine.isMethodUnimplementedError(error) {
+            presentCompatibilityNotice(unsupportedSentence(for: capability, computer: nil, instanceUuid: nil))
+        } else {
+            let formatted = ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
+            presentCompatibilityNotice("\(fallbackActionLabel) failed: \(formatted)")
+        }
+    }
+
+    /// The same in the app's language: what didn't work and why. `what` continues "Couldn’t …", `computer` is the one
+    /// that was asked, `nil` when that isn't certain.
+    internal func handleLiveCapabilityWriteError(
+        _ error: Error,
+        capability: HostCapability,
+        couldnt what: String,
+        computer: String? = nil
+    ) async {
+        await noteFailedCapabilityWrite(error)
+        presentCompatibilityNotice(PocketIonComputerFailureWords.couldnt(
+            what,
+            error,
+            why: failureSentence(error, capability: capability, computer: computer),
+            language: appearancePreferences.language
+        ))
+    }
+
+    private func noteFailedCapabilityWrite(_ error: Error) async {
         await refreshHostCapabilitiesFromClient()
         if ProtocolCompatibilityEngine.isInstanceNotRegisteredError(error) {
             markLocalHostOffline(
@@ -1661,23 +1688,57 @@ public final class AntigravitySessionStore {
                 error: error
             )
         }
+    }
+
+    /// Why a call failed, for the screen: that the computer needs a newer Antigravity, or what went wrong.
+    /// `computer` is the name of the one that was asked, `nil` when that isn't certain, and `instanceUuid` its id when it
+    /// may be another one than the connected computer. Kotlin twin: `failureSentence`.
+    public func failureSentence(
+        _ error: Error,
+        capability: HostCapability,
+        computer: String? = nil,
+        instanceUuid: String? = nil
+    ) -> String {
         if ProtocolCompatibilityEngine.isMethodUnimplementedError(error) {
-            presentCompatibilityNotice(activeHostCapabilities.userFacingUnsupportedMessage(for: capability))
-        } else {
-            let formatted = ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
-            presentCompatibilityNotice("\(fallbackActionLabel) failed: \(formatted)")
+            return unsupportedSentence(for: capability, computer: computer, instanceUuid: instanceUuid)
         }
+        return PocketIonComputerFailureWords.sentence(
+            error,
+            computer: computer,
+            language: appearancePreferences.language,
+            isCloudRelay: activeHost.channel == .cloudRelay
+        )
+    }
+
+    /// The same when it is known that the computer needs a newer Antigravity.
+    public func unsupportedSentence(for capability: HostCapability, computer: String?, instanceUuid: String?) -> String {
+        capabilities(ofComputer: computer, instanceUuid: instanceUuid)
+            .userFacingUnsupportedMessage(for: capability, language: appearancePreferences.language, computer: computer)
+    }
+
+    /// Only the profile of the computer that was asked can say which version it has. Of another one it would be wrong.
+    private func capabilities(ofComputer computer: String?, instanceUuid: String?) -> HostCapabilityProfile {
+        let id = instanceUuid ?? ""
+        let isOther = id.isEmpty
+            ? computer != nil && PocketIonComputerWords.name(computer) != PocketIonComputerWords.name(activeHost.hostname)
+            : id != activeHost.instanceId
+        guard isOther else { return activeHostCapabilities }
+        return hostCapabilitiesByKey[id] ?? HostCapabilityProfile(
+            hostKey: id,
+            reportedVersion: hosts.first { $0.instanceId == id }?.version
+        )
     }
 
     /// Standardized live-backend write transaction template eliminating ad-hoc `try?` fake successes.
     /// - Executes `optimistic()` immediately on `@MainActor`.
     /// - In offline/ESDD verification mode (`!isLiveBackendActive`), returns `offlineResult()` without network I/O.
     /// - Against a live host, dispatches `remote(client)`; on error, runs `rollback()` and posts an honest
-    ///   compatibility or failure notice via `handleLiveCapabilityWriteError`.
+    ///   compatibility or failure notice via `handleLiveCapabilityWriteError`: "Couldn’t `what` · why".
     @discardableResult
     public func performLiveCapabilityWrite<ResultValue: Sendable>(
         capability: HostCapability,
-        actionLabel: String,
+        couldnt what: String,
+        computer: String? = nil,
         optimistic: () -> Void = {},
         offlineResult: () -> ResultValue? = { nil },
         remote: @escaping @Sendable (AntigravityRPCClient) async throws -> ResultValue,
@@ -1700,7 +1761,8 @@ public final class AntigravitySessionStore {
             await handleLiveCapabilityWriteError(
                 error,
                 capability: capability,
-                fallbackActionLabel: actionLabel
+                couldnt: what,
+                computer: computer
             )
             return nil
         }

@@ -41,8 +41,10 @@ import androidx.compose.ui.platform.testTag
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.motion.withUnscaledMotion
+import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.shared.model.UeWords
 import kotlinx.coroutines.launch
 
 /**
@@ -167,7 +169,7 @@ fun PocketIonDocumentViewerFrame(
                 navigationIcon = {
                     PocketIonTopBarIconButton(
                         icon = Icons.Rounded.Close,
-                        contentDescription = tr("Close", "关闭"),
+                        contentDescription = UeWords.close(LocalAppLanguage.current),
                         onClick = onDismiss,
                         iconSize = style.iconSizes.androidBar,
                         modifier = if (closeTestTag != null) Modifier.testTag(closeTestTag) else Modifier,
@@ -192,7 +194,7 @@ fun PocketIonDocumentViewerFrame(
                     if (onEdit != null) {
                         PocketIonTopBarIconButton(
                             icon = LineGlyphs.Edit,
-                            contentDescription = tr("Edit", "编辑"),
+                            contentDescription = UeWords.edit(LocalAppLanguage.current),
                             onClick = onEdit,
                             modifier = if (editTestTag != null) Modifier.testTag(editTestTag) else Modifier,
                         )

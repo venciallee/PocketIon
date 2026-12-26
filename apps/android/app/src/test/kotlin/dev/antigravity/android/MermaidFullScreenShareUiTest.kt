@@ -85,7 +85,7 @@ class MermaidFullScreenShareUiTest {
         composeRule.waitForIdle()
         webView().send("onPicture", "")
         composeRule.waitUntil(5_000) { ShadowToast.getLatestToast() != null }
-        assertEquals("Couldn't share the diagram", ShadowToast.getTextOfLatestToast())
+        assertEquals("Couldn’t share the diagram", ShadowToast.getTextOfLatestToast())
         assertNull(shadowOf(composeRule.activity).nextStartedActivity)
     }
 

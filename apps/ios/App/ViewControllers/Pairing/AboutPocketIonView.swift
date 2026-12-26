@@ -337,7 +337,7 @@ public struct AboutPocketIonView: View {
             } label: {
                 PocketIonListRow(
                     leading: .badge(systemName: "sparkles", slot: .neutral),
-                    title: lang.t("Features & What's New", "功能介绍"),
+                    title: lang.t("Features & what’s new", "功能介绍"),
                     showsChevron: true,
                     minHeight: PocketIonSpacing.streamCardMinHeight
                 )
@@ -353,7 +353,7 @@ public struct AboutPocketIonView: View {
             } label: {
                 PocketIonListRow(
                     leading: .badge(systemName: "arrow.down.circle.fill", slot: .neutral),
-                    title: lang.t("Check for Updates", "版本更新"),
+                    title: lang.t("Check for updates", "版本更新"),
                     showsChevron: !store.isCheckingAppUpdate,
                     minHeight: PocketIonSpacing.streamCardMinHeight
                 ) {
@@ -391,7 +391,7 @@ public struct AboutPocketIonView: View {
                     .pocketIonFont(.footnote, maxPointSize: 15)
                     .foregroundStyle(AntigravityTheme.inkSecondary)
             case .failed where didPerformManualCheck:
-                Text(lang.t("Failed · Retry", "检查失败 · 重试"))
+                Text(lang.t("Failed", "检查失败") + " · " + PocketIonWords.retry(lang))
                     .pocketIonFont(.footnote, maxPointSize: 15)
                     .foregroundStyle(PocketIonAccentSlot.coral.textColor)
             default:
@@ -447,8 +447,8 @@ public struct AboutPocketIonView: View {
                 ))
             case .failed:
                 showToast(lang.t(
-                    "Unable to check for updates. Check your connection.",
-                    "检查更新失败，请检查网络连接后重试"
+                    "Couldn’t check for updates. Check your connection.",
+                    "无法检查更新，请检查网络连接。"
                 ))
             }
         }
@@ -461,13 +461,13 @@ public struct AboutPocketIonView: View {
                 return lang.t("Update on App Store", "前往 App Store 更新")
             }
             if distributionChannel == .iosTestFlight {
-                return lang.t("View Release Notes & TestFlight", "查看新版发布说明")
+                return lang.t("View release notes & TestFlight", "查看新版发布说明")
             }
-            return lang.t("Open Release on GitHub", "前往 GitHub 查看新版")
+            return lang.t("Open release on GitHub", "前往 GitHub 查看新版")
         }()
 
         return PocketIonTitledSheet(
-            title: lang.t("Update Available", "发现新版本"),
+            title: lang.t("Update available", "发现新版本"),
             onClose: { activeModalSheet = nil }
         ) {
             HStack(spacing: PocketIonSpacing.s14) {
@@ -617,7 +617,7 @@ public struct AboutFeaturesView: View {
                 }
 
                 PocketIonCapsuleButton(
-                    lang.t("View Full Release Notes on GitHub", "在 GitHub 查看完整更新日志"),
+                    lang.t("View full release notes on GitHub", "在 GitHub 查看完整更新日志"),
                     systemImage: "arrow.up.right",
                     role: .secondary,
                     size: .regular,
@@ -638,7 +638,7 @@ public struct AboutFeaturesView: View {
         .safeAreaInset(edge: .top, spacing: 0) {
             if !duoLayout.usesVerticalSystemBar {
                 ZStack {
-                    Text(lang.t("Features & What's New", "功能介绍"))
+                    Text(lang.t("Features & what’s new", "功能介绍"))
                         .pocketIonFont(.headline, maxPointSize: 20)
                         .foregroundStyle(AntigravityTheme.inkReading)
                         .lineLimit(1)
@@ -739,7 +739,7 @@ public struct OpenSourceLicensesView: View {
                 }
 
                 PocketIonCapsuleButton(
-                    lang.t("View Full NOTICE on GitHub", "在 GitHub 查看完整 NOTICE"),
+                    lang.t("View full NOTICE on GitHub", "在 GitHub 查看完整 NOTICE"),
                     systemImage: "arrow.up.right",
                     role: .secondary,
                     size: .regular,
@@ -852,7 +852,7 @@ public struct OpenSourceLicensesView: View {
             }
 
             PocketIonCapsuleButton(
-                lang.t("Open Project Website", "访问项目主页"),
+                lang.t("Open project website", "访问项目主页"),
                 systemImage: "arrow.up.right",
                 role: .secondary,
                 size: .regular,

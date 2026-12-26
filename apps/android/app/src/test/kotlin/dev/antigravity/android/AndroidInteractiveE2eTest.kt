@@ -900,10 +900,10 @@ class AndroidInteractiveE2eTest {
             nightlyAfterRetry.recentRuns.first { it.id == "run-3" }.status,
         )
 
-        // Navigate to Edit screen (UE06C), verify Edit Automation title, the Schedule group,
+        // Navigate to Edit screen (UE06C), verify the Edit automation title, the Schedule group,
         // and dynamic model menu (no hardcoded Flash Lite / Flash / Pro segments), then save
         composeRule.onNodeWithTag("btn-edit-automation").performClick()
-        composeRule.onNodeWithText("Edit Automation").assertIsDisplayed()
+        composeRule.onNodeWithText("Edit automation").assertIsDisplayed()
         composeRule.onNodeWithTag("input-edit-automation-name").assertIsDisplayed()
         composeRule.onNodeWithTag("label-automation-trigger").performScrollTo().assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithText("Flash Lite").fetchSemanticsNodes().size)
@@ -938,7 +938,7 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("automation-recent-runs-empty").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("No runs yet").assertIsDisplayed()
         composeRule.onNodeWithText("Mon, 09:00 (GMT+8:00)").assertIsDisplayed()
-        assertEquals(0, composeRule.onAllNodesWithText("Google sign-in expired").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithText("Google sign-in", substring = true).fetchSemanticsNodes().size)
     }
 
     @Test
@@ -1253,7 +1253,7 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("btn-close-rate-sheet").performClick()
         composeRule.onNodeWithTag("btn-about-rate-github").assertDoesNotExist()
 
-        // Open About PocketIon subpage (Help & support, Privacy policy, Features, Check for Updates)
+        // Open About PocketIon subpage (Help & support, Privacy policy, Features, Check for updates)
         composeRule.onNodeWithTag("row-settings-about").performScrollTo().performClick()
         composeRule.onNodeWithTag("screen-about-pocketion").assertIsDisplayed()
         composeRule.onNodeWithTag("brand-tile").assertIsDisplayed()
@@ -1266,7 +1266,7 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("btn-about-feedback").assertDoesNotExist()
         composeRule.onNodeWithTag("card-about-copyright").performScrollTo().assertIsDisplayed()
 
-        // Navigate into Features & What's New and back
+        // Navigate into Features & what’s new and back
         composeRule.onNodeWithTag("row-about-features").performScrollTo().performClick()
         composeRule.onNodeWithTag("screen-about-features").assertIsDisplayed()
         composeRule.onNodeWithTag("btn-features-back").performClick()
@@ -1281,7 +1281,7 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("btn-licenses-back").performClick()
         composeRule.onNodeWithTag("screen-about-pocketion").assertIsDisplayed()
 
-        // Trigger Check for Updates in verification mode (zero network, deterministic up-to-date)
+        // Trigger Check for updates in verification mode (zero network, deterministic up-to-date)
         composeRule.onNodeWithTag("row-about-check-update").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("btn-about-back").performClick()
@@ -2448,10 +2448,10 @@ class AndroidInteractiveE2eTest {
             )
         }
 
-        // 1. Initial English baseline renders Settings, Language, and Hosts & Connection
+        // 1. Initial English baseline renders Settings, Language, and Computers
         composeRule.onNodeWithText("Settings").assertIsDisplayed()
         composeRule.onNodeWithText("Language").assertIsDisplayed()
-        composeRule.onNodeWithText("Hosts & Connection").assertIsDisplayed()
+        composeRule.onNodeWithText("Computers").assertIsDisplayed()
 
         // 2. Switch to Simplified Chinese -> UI recomposes in real time without recreating Activity
         composeRule.onNodeWithTag("row-settings-language").performClick()
@@ -2459,7 +2459,7 @@ class AndroidInteractiveE2eTest {
         assertEquals(AppLanguage.ZH_HANS, coordinator.settingsStore.state.value.appearance.language)
         composeRule.onNodeWithText("设置").assertIsDisplayed()
         composeRule.onNodeWithText("语言").assertIsDisplayed()
-        composeRule.onNodeWithText("主机与连接").assertIsDisplayed()
+        composeRule.onNodeWithText("电脑").assertIsDisplayed()
 
         // 3. Navigate into Permissions subpage -> Chinese labels preserved
         composeRule.onNodeWithTag("row-settings-permissions").performClick()
@@ -2492,7 +2492,7 @@ class AndroidInteractiveE2eTest {
         assertEquals(AppLanguage.ENGLISH, coordinator.settingsStore.state.value.appearance.language)
         composeRule.onNodeWithText("Settings").assertIsDisplayed()
         composeRule.onNodeWithText("Language").assertIsDisplayed()
-        composeRule.onNodeWithText("Hosts & Connection").assertIsDisplayed()
+        composeRule.onNodeWithText("Computers").assertIsDisplayed()
 
         // 5. Cold-start persistence across live coordinator instances sharing preferences store
         val sharedPrefs = dev.antigravity.shared.platform.InMemoryPreferencesStore()
@@ -3380,7 +3380,7 @@ class AndroidInteractiveE2eTest {
         assertEquals(AgentPermissionPreset.AUTO, coordinator.settingsStore.state.value.localPermissionPreset)
         assertEquals(AgentPermissionPreset.TURBO, coordinator.settingsStore.state.value.remotePermissionPreset)
 
-        // 2. Switching Home project picker to a Cloud project opens Remote Permissions (no Auto) via `+` -> Permission
+        // 2. Switching Home project picker to a Cloud project opens Cloud permissions (no Auto) via `+` -> Permission
         composeRule.onNodeWithTag("home-project-picker").performClick()
         composeRule.onNodeWithTag("home-project-option-web-console").performClick()
         composeRule.waitForIdle()
@@ -3389,7 +3389,7 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("ctx-menu-permission").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("permissions-preset-popover").assertIsDisplayed()
-        composeRule.onNodeWithText("Remote permissions", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Cloud permissions", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Default for new Cloud conversations.", substring = true, useUnmergedTree = true).assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithTag("preset-option-auto").fetchSemanticsNodes().size)
         composeRule.onNodeWithTag("preset-option-request_review").performClick()
@@ -3473,12 +3473,12 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithText("All Hosts", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("host-switcher-word", useUnmergedTree = true).assertIsDisplayed()
 
-        // Navigate into Settings via Sidebar -> Offline alert banner + Hosts & Diagnostics subpage must show Host Offline + Reconnect button
+        // Navigate into Settings via Sidebar -> Offline alert banner + the Computers subpage must name the offline computer and offer Reconnect
         composeRule.onNodeWithTag("btn-sidebar").performClick()
         composeRule.onNodeWithTag("drawer-settings").performClick()
         composeRule.onNodeWithTag("banner-settings-connection-alert").assertIsDisplayed()
         composeRule.onNodeWithTag("row-settings-hosts").performClick()
-        composeRule.onNodeWithText("Local Host Offline", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("MacBook Pro is offline", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("MacBook Pro", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("btn-reconnect-host").assertIsDisplayed()
     }
@@ -5251,8 +5251,8 @@ class AndroidInteractiveE2eTest {
 
         composeRule.onNodeWithTag("sheet-single-file-diff").assertIsDisplayed()
         composeRule.onNodeWithText("L1–120", substring = true, useUnmergedTree = true).assertDoesNotExist()
-        composeRule.onNodeWithText("Line-by-line patch content", substring = true, useUnmergedTree = true).assertDoesNotExist()
-        composeRule.onNodeWithText("Preview unavailable for this file from this host.", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("line changes for this step", substring = true, useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithText("Your computer didn’t send a preview of this file.", useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test
@@ -5317,7 +5317,7 @@ class AndroidInteractiveE2eTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("diff-load-failed").assertIsDisplayed()
-        composeRule.onNodeWithText("The host rejected access", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Your computer refused access", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("btn-diff-retry").assertIsDisplayed()
         composeRule.onNodeWithTag("diff-empty-state").assertDoesNotExist()
     }
@@ -5443,16 +5443,16 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("host-switcher-pill").assert(hasStateDescription("Offline"))
 
         // 3. Settings keeps the selected desktop offline and shows cloud availability separately.
-        //    + "Reconnect Local" (NOT scary "Host Offline"), while Your Devices lists Mac Mini as Offline.
+        //    + "Reconnect computer" (NOT scary "Host Offline"), while Your Devices lists Mac Mini as Offline.
         composeRule.onNodeWithTag("btn-sidebar").performClick()
         composeRule.onNodeWithTag("drawer-settings").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Mac Mini · Offline", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("Antigravity Cloud", substring = true, useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Connected to Cloud", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("row-settings-hosts").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Connected to Antigravity Cloud", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("Reconnect Local", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Connected to Cloud", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Reconnect computer", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("btn-reconnect-host").assertIsDisplayed()
         composeRule.onNodeWithText("Host Offline: Mac Mini", useUnmergedTree = true).assertDoesNotExist()
         composeRule.onNodeWithText("Mac Mini", useUnmergedTree = true).assertIsDisplayed()
@@ -5567,7 +5567,7 @@ class AndroidInteractiveE2eTest {
         )
         assertNull(dev.antigravity.android.ui.pairing.computeSuggestedQrZoomRatio(1.05f, 1.0f, 1.0f, 4.0f))
 
-        // Settings "Scan New QR" opens the scanner. There is no camera here: the rows come first, then the link and Photos.
+        // Settings "Scan new QR" opens the scanner. There is no camera here: the rows come first, then the link and Photos.
         val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
         composeRule.setContent {
             AntigravityAppRoot(
@@ -5629,7 +5629,7 @@ class AndroidInteractiveE2eTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("host-menu-offline-reason", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText(
-            "Desktop offline or tunnel disconnected",
+            "Computer offline or Remote Control off",
             substring = true,
             useUnmergedTree = true,
         ).assertIsDisplayed()
@@ -5648,10 +5648,10 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("banner-settings-connection-alert").assertIsDisplayed()
         composeRule.onNodeWithTag("row-settings-hosts").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Local Host Offline", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("devmac01a2-dark-ray is offline", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("devmac01a2-dark-ray", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText(
-            "Desktop offline or tunnel disconnected",
+            "Computer offline or Remote Control off",
             substring = true,
             useUnmergedTree = true,
         ).assertIsDisplayed()
@@ -5987,10 +5987,10 @@ class AndroidInteractiveE2eTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("settings-customizations-screen").assertIsDisplayed()
-        composeRule.onNodeWithText("Not Connected").assertIsDisplayed()
+        composeRule.onNodeWithText("Not connected").assertIsDisplayed()
         composeRule.onNodeWithTag("row-settings-hosts").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Scan New QR").assertIsDisplayed()
+        composeRule.onNodeWithText("Scan new QR").assertIsDisplayed()
         composeRule.onNodeWithTag("btn-settings-subpage-back").performClick()
         composeRule.waitForIdle()
 
@@ -6439,7 +6439,7 @@ class AndroidInteractiveE2eTest {
         }
         composeRule.waitForIdle()
 
-        // 1. Open Automations from sidebar -> "Create with Prompt" is immediately available with zero blocking spinner
+        // 1. Open Automations from sidebar -> "Create with a prompt" is immediately available with zero blocking spinner
         // and without a duplicate inline Create card stacked above the empty-state card.
         composeRule.onNodeWithTag("btn-sidebar").performClick()
         composeRule.onNodeWithTag("drawer-automations").performClick()
@@ -9617,7 +9617,7 @@ class AndroidInteractiveE2eTest {
                 )
                 assertTrue("Direct LAN handshake must succeed", handshake.isSelectedHostOnline)
             }
-            // Start in offline state so Plugins screen initially displays Desktop Host Unavailable
+            // Start in offline state so Plugins screen initially says that the computer is offline
             coordinator.connectionStore.markAllChannelHostsOffline(
                 errorMessage = "Mac Studio offline",
                 preserveCloudOnline = false,
@@ -9633,8 +9633,9 @@ class AndroidInteractiveE2eTest {
                     )
                 }
             }
+            // The same card says "Loading" until the list from last time was looked up.
             composeRule.waitUntil(timeoutMillis = 5_000L) {
-                composeRule.onAllNodesWithTag("customizations-status-card").fetchSemanticsNodes().isNotEmpty()
+                composeRule.onAllNodesWithText("Mac Studio is offline", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
             }
             composeRule.onNodeWithTag("customizations-status-card").assertIsDisplayed()
 
@@ -10556,7 +10557,7 @@ class AndroidInteractiveE2eTest {
 
             // 1. Offline OAuth consent callout & Connect CTA render in live mode
             composeRule.onNodeWithTag("banner-cloud-trigger-oauth-consent").assertIsDisplayed()
-            composeRule.onNodeWithText("run automations while you're offline", substring = true).assertIsDisplayed()
+            composeRule.onNodeWithText("run automations while you’re offline", substring = true).assertIsDisplayed()
             composeRule.onNodeWithTag("btn-cloud-trigger-oauth-connect").assertIsDisplayed()
 
             // 2. Clicking Connect scrubs one-time URI from memory and arms foreground return polling

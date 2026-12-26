@@ -35,11 +35,18 @@ final class RemoteFolderPickerTests: XCTestCase {
         XCTAssertEqual(RemoteFolderPathUtils.joinChildPath(parent: "/", childName: "new-proj"), "/new-proj")
         XCTAssertEqual(RemoteFolderPathUtils.joinChildPath(parent: "C:\\Users", childName: "new-proj"), "C:\\Users\\new-proj")
 
-        XCTAssertNil(RemoteFolderPathUtils.validateFolderName("sample-svc"))
-        XCTAssertNotNil(RemoteFolderPathUtils.validateFolderName(""))
-        XCTAssertNotNil(RemoteFolderPathUtils.validateFolderName(".."))
-        XCTAssertNotNil(RemoteFolderPathUtils.validateFolderName("a/b"))
-        XCTAssertNotNil(RemoteFolderPathUtils.validateFolderName("a\\b"))
+        XCTAssertNil(RemoteFolderPathUtils.validateFolderName("sample-svc", language: .english))
+        let refused: [(name: String, english: String, chinese: String)] = [
+            ("", "Give the folder a name", "请输入文件夹名称"),
+            ("..", "A folder can’t be called “.” or “..”", "文件夹名称不能是“.”或“..”"),
+            ("a/b", "A name can’t contain / or \\", "文件夹名称不能包含 / 或 \\"),
+            ("a\\b", "A name can’t contain / or \\", "文件夹名称不能包含 / 或 \\"),
+            (String(repeating: "a", count: 256), "This name is too long", "文件夹名称过长"),
+        ]
+        for folder in refused {
+            XCTAssertEqual(RemoteFolderPathUtils.validateFolderName(folder.name, language: .english), folder.english)
+            XCTAssertEqual(RemoteFolderPathUtils.validateFolderName(folder.name, language: .zhHans), folder.chinese)
+        }
 
         let crumbs = RemoteFolderPathUtils.breadcrumbs(for: "/Users/dev/workspace")
         XCTAssertEqual(crumbs.map(\.label), ["/", "Users", "dev", "workspace"])

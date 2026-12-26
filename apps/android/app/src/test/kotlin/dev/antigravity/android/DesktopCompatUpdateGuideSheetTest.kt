@@ -13,6 +13,7 @@ import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.protocol.DesktopCompatibilityAction
 import dev.antigravity.shared.protocol.DesktopCompatibilityAssessment
 import dev.antigravity.shared.protocol.DesktopCompatibilityRange
+import dev.antigravity.shared.protocol.HostCapability
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -77,7 +78,7 @@ class DesktopCompatUpdateGuideSheetTest {
         val assessment = DesktopCompatibilityAssessment(
             action = DesktopCompatibilityAction.RecommendDesktopUpgrade(
                 serverVersion = "2.35.0",
-                missingCapabilities = listOf("Steer"),
+                missingCapabilities = listOf(HostCapability.SIDE_QUESTION),
             ),
             serverVersion = "2.35.0",
             range = range,
@@ -99,7 +100,7 @@ class DesktopCompatUpdateGuideSheetTest {
 
         composeRule.onNodeWithText("Update Antigravity").assertIsDisplayed()
         composeRule.onNodeWithText("Check for Updates", substring = true).assertIsDisplayed()
-        composeRule.onNodeWithText("Steer").assertIsDisplayed()
+        composeRule.onNodeWithText("Side question").assertIsDisplayed()
         composeRule.onAllNodesWithText("Copy steps", substring = true).assertCountEquals(0)
 
         composeRule.onNodeWithTag("btn-compat-sheet-done").performClick()

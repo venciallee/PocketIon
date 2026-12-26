@@ -399,7 +399,7 @@ class ExtendedDomainStoresTest {
         // 2. Shared model localization helpers & dynamic status formatters
         assertEquals("设置", dev.antigravity.shared.model.PrimaryTab.SETTINGS.localizedTitle(dev.antigravity.shared.model.AppLanguage.ZH_HANS))
         assertEquals("跟随系统", AppAppearanceMode.SYSTEM.localizedTitle(dev.antigravity.shared.model.AppLanguage.ZH_HANS))
-        assertEquals("工作区", DiffCompareMode.WORKING_TREE.localizedTitle(AppLanguage.ZH_HANS))
+        assertEquals("工作树", DiffCompareMode.WORKING_TREE.localizedTitle(AppLanguage.ZH_HANS))
         assertEquals("极速", AgentPermissionPreset.TURBO.localizedTitle(AppLanguage.ZH_HANS))
         assertEquals("运行中", dev.antigravity.shared.model.CortexStepStatus.IN_PROGRESS.localizedTitle(AppLanguage.ZH_HANS))
         assertEquals("WAITING", dev.antigravity.shared.model.CortexStepStatus.WAITING.localizedTitle(AppLanguage.ENGLISH))
@@ -1414,10 +1414,10 @@ class ExtendedDomainStoresTest {
             coordinator.settingsStore.state.value.customizationsLoadPhase,
         )
         assertTrue(
-            coordinator.settingsStore.state.value.customizationsErrorMessage?.contains("Connect to Antigravity Desktop") == true,
+            coordinator.settingsStore.state.value.customizationsErrorMessage?.contains("Connect a computer") == true,
         )
 
-        // Cloud workspace must report DISCONNECTED explaining local Desktop inventory is unavailable
+        // A Cloud project must report DISCONNECTED and say where plugins are managed
         val cloudCatalog = coordinator.refreshCustomizations(
             workspaceUri = "cloud://acme/web-console",
             isCloudProject = true,
@@ -1429,7 +1429,7 @@ class ExtendedDomainStoresTest {
         )
         assertEquals("Cloud", coordinator.settingsStore.state.value.customizationsHostName)
         assertTrue(
-            coordinator.settingsStore.state.value.customizationsErrorMessage?.contains("Cloud workspaces") == true,
+            coordinator.settingsStore.state.value.customizationsErrorMessage?.contains("runs in Cloud") == true,
         )
         coordinator.close()
     }
@@ -2026,7 +2026,7 @@ class ExtendedDomainStoresTest {
         )
         assertFalse(failedLocal.succeeded)
         assertEquals(AgentPermissionPreset.TURBO, store.state.value.localPermissionPreset)
-        assertTrue(!store.state.value.permissionSyncError.isNullOrBlank())
+        assertTrue(store.state.value.permissionSyncError.orEmpty().startsWith("Couldn’t sync permission settings · "))
 
         // 5. Offline PC rejects global Settings write without silently pretending it synced
         failNextWrite = false

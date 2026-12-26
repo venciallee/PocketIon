@@ -299,6 +299,7 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
     case tableGroups = "UE07I_TABLE_GROUPS"
     case tableWide = "UE07J_TABLE_WIDE"
     case tableNames = "UE07K_TABLE_NAMES"
+    case wordStates = "UE16_WORD_STATES"
     case topOfList = "UE07L_TOP_OF_LIST"
     case activitySwarm = "UE07M_ACTIVITY_SWARM"
 
@@ -418,6 +419,8 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
             return .tableWide
         case "ue07k", "table-names":
             return .tableNames
+        case "ue16", "word-states":
+            return .wordStates
         case "ue07l", "top-of-list":
             return .topOfList
         case "ue07m", "activity-swarm":

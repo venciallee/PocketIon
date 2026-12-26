@@ -79,16 +79,19 @@ import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.motion.antigravityTactilePress
 import dev.antigravity.android.core.ui.theme.AntigravityExtendedColors
+import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.DiffLoadFailure
 import dev.antigravity.shared.markdown.MarkdownEmbedKind
 import dev.antigravity.shared.model.CodeActionPayload
+import dev.antigravity.shared.model.ComputerWords
 import dev.antigravity.shared.model.DiffLine
 import dev.antigravity.shared.model.EmbedResourceSource
 import dev.antigravity.shared.model.FilePatchDiff
 import dev.antigravity.shared.model.ResolvedEmbedResource
+import dev.antigravity.shared.model.UeWords
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -158,6 +161,8 @@ internal fun SingleFileDiffContent(
     )
     val activeCascadeId = chatSlice.first
     val activeSteps = chatSlice.second
+    val lang = LocalAppLanguage.current
+    val computerName = rememberConversationComputerName(coordinator, activeCascadeId)
     val reviewState by coordinator.reviewStore.state.collectAsStateWithLifecycle()
 
     val matchedStep = remember(activeSteps, filePath, stepIndex) {
@@ -517,7 +522,7 @@ internal fun SingleFileDiffContent(
             }
 
             PocketIonTextActionButton(
-                text = tr("Done", "完成"),
+                text = UeWords.done(lang),
                 onClick = onDismiss,
                 size = PocketIonButtonSize.SMALL_40,
                 tint = colors.inkReading,
@@ -645,7 +650,7 @@ internal fun SingleFileDiffContent(
 
                 isLoading -> {
                     DiffLoadingSkeleton(
-                        label = tr("Loading file changes…", "正在加载文件变更…"),
+                        contentDescription = UeWords.loading(tr("file changes", "文件变更"), lang),
                         rowCount = 3,
                         modifier = Modifier
                             .fillMaxSize()
@@ -657,8 +662,9 @@ internal fun SingleFileDiffContent(
                 loadFailure != null -> loadFailure?.let { failure ->
                     DiffLoadFailureView(
                         failure = failure,
+                        computerName = computerName,
                         title = if (failure.kind == DiffLoadFailure.Kind.OTHER) {
-                            tr("Couldn't load this file's changes", "无法获取这个文件的变更")
+                            UeWords.couldnt(tr("load this file’s changes", "加载这个文件的变更"), lang)
                         } else {
                             null
                         },
@@ -698,17 +704,15 @@ internal fun SingleFileDiffContent(
                         }
                         Spacer(modifier = Modifier.height(spacing.s8))
                         Text(
-                            text = if (isBinaryMediaFile) {
-                                tr(
-                                    "Preview unavailable for this file from this host.",
-                                    "当前主机暂未返回此文件的预览内容。",
-                                )
-                            } else {
-                                tr(
-                                    "Line-by-line patch content was not included by this host for this step.",
-                                    "当前主机未返回此步骤的逐行变更内容。",
-                                )
-                            },
+                            text = ComputerWords.fill(
+                                if (isBinaryMediaFile) {
+                                    tr("{name} didn’t send a preview of this file.", "{name} 没有返回此文件的预览。")
+                                } else {
+                                    tr("{name} didn’t send the line changes for this step.", "{name} 没有返回此步骤的逐行变更。")
+                                },
+                                computerName,
+                                lang,
+                            ),
                             style = style.typography.secondary,
                             color = colors.inkMuted,
                             textAlign = TextAlign.Center,
@@ -716,7 +720,7 @@ internal fun SingleFileDiffContent(
                         if (isBinaryMediaFile && hasValidFilePath && !coordinator.isVerificationMode) {
                             Spacer(modifier = Modifier.height(spacing.s14))
                             PocketIonPrimaryButton(
-                                text = tr("Retry", "重试"),
+                                text = UeWords.retry(lang),
                                 onClick = { scope.launch { loadIfNeeded(true) } },
                                 size = PocketIonButtonSize.SMALL_40,
                             )

@@ -25,7 +25,7 @@ public enum ShellTab: String, CaseIterable, Sendable, Identifiable {
 
     public func localizedTitle(for language: AppLanguage) -> String {
         switch self {
-        case .agents:      return language.t("Agents", "代理")
+        case .agents:      return language.t("Agents", "Agent")
         case .automations: return language.t("Automations", "自动化")
         case .settings:    return language.t("Settings", "设置")
         }
@@ -1656,6 +1656,8 @@ public struct AntigravityRootContainerView: View {
              .newAutomation, .newAutomationOffline, .newAutomationNoInternet,
              .newConversation, .newConversationOffline, .newConversationOneComputer:
             CascadeChatViewController(store: store)
+        case .wordStates:
+            WordStatesShowcase()
         case .topOfList:
             EarlierMessagesShowcase(language: store.appearancePreferences.language)
         }

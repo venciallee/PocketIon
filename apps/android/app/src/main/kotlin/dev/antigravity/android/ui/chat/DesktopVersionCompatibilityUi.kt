@@ -32,7 +32,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
@@ -41,6 +40,8 @@ import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.shared.model.AppLanguage
+import dev.antigravity.shared.model.ComputerWords
+import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.protocol.DesktopCompatibilityAction
 import dev.antigravity.shared.protocol.DesktopCompatibilityAssessment
 import dev.antigravity.shared.protocol.DesktopVersionSettingsStatus
@@ -67,7 +68,7 @@ fun DesktopCompatBanner(
     val colors = LocalPocketIonStyle.current.colors
     val isZh = lang == AppLanguage.ZH_HANS
     fun tr(en: String, zh: String): String = if (isZh) zh else en
-    val host = hostName.ifBlank { "PC" }
+    fun named(sentence: String): String = ComputerWords.fill(sentence, hostName, lang)
 
     val dotColor = when (val action = assessment.action) {
         is DesktopCompatibilityAction.RecommendDesktopUpgrade -> CompatAmber
@@ -82,18 +83,20 @@ fun DesktopCompatBanner(
     val headline = when (val action = assessment.action) {
         is DesktopCompatibilityAction.RecommendDesktopUpgrade -> {
             if (action.serverVersion != null) {
-                tr("$host has Antigravity ${action.serverVersion}", "$host 当前为 Antigravity ${action.serverVersion}")
+                named(tr("{name} has Antigravity ${action.serverVersion}", "{name} 当前为 Antigravity ${action.serverVersion}"))
             } else {
-                tr("$host is missing newer features", "$host 缺少部分新版能力")
+                named(tr("{name} is missing newer features", "{name} 缺少部分新版能力"))
             }
         }
         is DesktopCompatibilityAction.RequireDesktopUpgrade -> {
             if (assessment.activeProtocolError != null) {
-                tr("Request failed · $host is on ${action.serverVersion}", "请求失败 · $host 当前版本 ${action.serverVersion}")
+                named(tr("Request failed · {name} is on ${action.serverVersion}", "请求失败 · {name} 当前版本 ${action.serverVersion}"))
             } else {
-                tr(
-                    "$host has Antigravity ${action.serverVersion} (recommended ${action.minRequiredVersion}+)",
-                    "$host 为 ${action.serverVersion}（建议升级至 ${action.minRequiredVersion}+）",
+                named(
+                    tr(
+                        "{name} has Antigravity ${action.serverVersion} (recommended ${action.minRequiredVersion} or later)",
+                        "{name} 为 ${action.serverVersion}（建议更新到 ${action.minRequiredVersion} 或更高版本）",
+                    ),
                 )
             }
         }
@@ -107,25 +110,28 @@ fun DesktopCompatBanner(
             if (action.serverVersion != null) {
                 tr("Protocol error on Antigravity ${action.serverVersion}", "与 Antigravity ${action.serverVersion} 通信异常")
             } else {
-                tr("Couldn't confirm Antigravity version", "无法确认桌面端版本号")
+                tr("Couldn’t confirm the Antigravity version", "无法确认 Antigravity 版本")
             }
         is DesktopCompatibilityAction.Compatible -> ""
     }
 
     val subtitle = when (val action = assessment.action) {
         is DesktopCompatibilityAction.RecommendDesktopUpgrade -> {
-            val names = action.missingCapabilities.take(2).joinToString(" · ")
+            val names = action.missingCapabilities.take(2).joinToString(" · ") { it.title(lang) }
             if (names.isBlank()) {
-                tr("Update desktop for the newest capabilities. Chat keeps working.", "升级电脑端以解锁新功能，当前聊天与审批不受影响。")
+                tr(
+                    "Update it for the newest features. Conversations keep working.",
+                    "更新后可使用新功能，当前对话和审批不受影响。",
+                )
             } else {
-                tr("$names requires a newer Antigravity desktop version", "$names 需要更新版 Antigravity 桌面端")
+                tr("$names needs a newer Antigravity", "$names 需要更新版本的 Antigravity")
             }
         }
         is DesktopCompatibilityAction.RequireDesktopUpgrade -> {
             assessment.activeProtocolError
                 ?: tr(
-                    "Chat still works, or update PC to ${action.minRequiredVersion}+ for full compatibility.",
-                    "仍可继续使用，建议将电脑端升级至 ${action.minRequiredVersion}+。",
+                    "Conversations still work. Update to ${action.minRequiredVersion} or later for everything.",
+                    "对话仍可继续。更新到 ${action.minRequiredVersion} 或更高版本即可使用全部功能。",
                 )
         }
         is DesktopCompatibilityAction.RecommendMobileUpgrade -> action.triggerError
@@ -160,8 +166,6 @@ fun DesktopCompatBanner(
                     color = colors.inkReading,
                     fontSize = 13.5.sp,
                     fontWeight = FontWeight.SemiBold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
                 )
                 if (!subtitle.isNullOrBlank()) {
                     Spacer(modifier = Modifier.height(3.dp))
@@ -169,8 +173,6 @@ fun DesktopCompatBanner(
                         text = subtitle,
                         color = colors.inkSecondary,
                         fontSize = 12.5.sp,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 Spacer(modifier = Modifier.height(6.dp))
@@ -187,7 +189,7 @@ fun DesktopCompatBanner(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    text = tr("How to update", "查看升级步骤"),
+                                    text = tr("How to update", "查看更新步骤"),
                                     color = colors.inkReading,
                                     fontSize = 12.5.sp,
                                     fontWeight = FontWeight.SemiBold,
@@ -211,7 +213,7 @@ fun DesktopCompatBanner(
                         }
                         is DesktopCompatibilityAction.VerifyBothSides -> {
                             Text(
-                                text = tr("Retry", "重试"),
+                                text = UeWords.retry(lang),
                                 color = colors.inkReading,
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.SemiBold,
@@ -235,7 +237,7 @@ fun DesktopCompatBanner(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Close,
-                    contentDescription = tr("Dismiss version notice", "关闭版本提示"),
+                    contentDescription = tr("Close version notice", "关闭版本提示"),
                     tint = colors.inkSecondary,
                     modifier = Modifier.size(16.dp),
                 )
@@ -262,17 +264,17 @@ fun DesktopCompatUpdateGuideSheet(
     val spacing = style.spacing
     val isZh = lang == AppLanguage.ZH_HANS
     fun tr(en: String, zh: String): String = if (isZh) zh else en
-    val resolvedHost = hostName.trim().ifEmpty { tr("Desktop", "桌面端") }
+    val resolvedHost = ComputerWords.label(hostName, lang)
 
     val steps = listOf(
-        tr("On $resolvedHost, open Antigravity.", "在 $resolvedHost 上打开 Antigravity。"),
+        ComputerWords.fill(tr("On {name}, open Antigravity.", "在 {name} 上打开 Antigravity。"), hostName, lang),
         tr("Antigravity menu › Check for Updates…", "点击菜单栏 Antigravity › 检查更新…"),
         tr("Restart Antigravity when it asks. PocketIon reconnects by itself.", "按提示重启 Antigravity，PocketIon 会自动重连。"),
     )
 
     val sheetTitle = when (assessment.settingsStatus) {
         DesktopVersionSettingsStatus.UPDATE_PC ->
-            tr("Update Antigravity", "更新电脑端")
+            tr("Update Antigravity", "更新 Antigravity")
         DesktopVersionSettingsStatus.UPDATE_APP ->
             tr("Update PocketIon", "更新 PocketIon")
         DesktopVersionSettingsStatus.CHECK_VERSIONS ->
@@ -312,7 +314,7 @@ fun DesktopCompatUpdateGuideSheet(
         ) {
             Column {
                 VersionSummaryLine(
-                    label = tr("$resolvedHost now", "$resolvedHost 当前版本"),
+                    label = ComputerWords.fill(tr("{name} now", "{name} 当前版本"), hostName, lang),
                     value = assessment.serverVersion ?: tr("Unknown", "未知"),
                     valueColor = serverVersionColor,
                 )
@@ -324,7 +326,7 @@ fun DesktopCompatUpdateGuideSheet(
                 )
                 HorizontalDivider(color = colors.cardBorder)
                 VersionSummaryLine(
-                    label = tr("Minimum desktop version", "最低桌面端要求"),
+                    label = tr("Minimum Antigravity version", "Antigravity 最低版本"),
                     value = "${assessment.range.minSupportedDesktopVersion}+",
                     valueColor = colors.inkReading,
                 )
@@ -350,9 +352,13 @@ fun DesktopCompatUpdateGuideSheet(
         when (assessment.settingsStatus) {
             DesktopVersionSettingsStatus.COMPATIBLE -> {
                 Text(
-                    text = tr(
-                        "Antigravity on $resolvedHost meets the minimum requirement (${assessment.range.minSupportedDesktopVersion}+). No update needed.",
-                        "$resolvedHost 上的 Antigravity 满足最低版本要求（${assessment.range.minSupportedDesktopVersion}+），无需更新。",
+                    text = ComputerWords.fill(
+                        tr(
+                            "Antigravity on {name} meets the minimum version (${assessment.range.minSupportedDesktopVersion} or later). No update needed.",
+                            "{name} 上的 Antigravity 满足最低版本要求（${assessment.range.minSupportedDesktopVersion} 或更高版本），无需更新。",
+                        ),
+                        hostName,
+                        lang,
                     ),
                     style = style.typography.bodyMedium,
                     color = colors.inkSecondary,
@@ -386,8 +392,8 @@ fun DesktopCompatUpdateGuideSheet(
                 ) {
                     Text(
                         text = tr(
-                            "You are on the latest PocketIon build. Try reconnecting, or copy diagnostics if this desktop version changed a protocol field.",
-                            "当前已是最新 PocketIon 版本。请尝试重连，若新版桌面端调整了协议字段，可复制诊断信息反馈。",
+                            "You are on the latest PocketIon build. Try reconnecting, or copy diagnostics if this Antigravity version changed a protocol field.",
+                            "当前已是最新 PocketIon 版本。请尝试重连，若新版 Antigravity 调整了协议字段，可复制诊断信息反馈。",
                         ),
                         style = style.typography.bodyMedium,
                         color = colors.inkSecondary,
@@ -437,7 +443,7 @@ fun DesktopCompatUpdateGuideSheet(
                 modifier = Modifier.padding(horizontal = spacing.s4),
             ) {
                 Text(
-                    text = tr("Turns on", "升级后解锁"),
+                    text = tr("Turns on", "更新后可用"),
                     style = style.typography.secondary,
                     fontWeight = FontWeight.SemiBold,
                     color = colors.inkSecondary,
@@ -455,7 +461,7 @@ fun DesktopCompatUpdateGuideSheet(
                             border = BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
                         ) {
                             Text(
-                                text = capability,
+                                text = capability.title(lang),
                                 color = colors.inkReading,
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.Medium,
@@ -468,7 +474,7 @@ fun DesktopCompatUpdateGuideSheet(
         }
 
         PocketIonPrimaryButton(
-            text = tr("Done", "完成"),
+            text = UeWords.done(lang),
             onClick = {
                 onRetryCheck()
                 onDismiss()
@@ -505,14 +511,13 @@ fun NeedsPcUpdateBadge(
     lang: AppLanguage,
     modifier: Modifier = Modifier,
 ) {
-    val label = if (lang == AppLanguage.ZH_HANS) "需升级电脑端" else "Needs PC update"
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(12.dp),
         color = CompatAmber.copy(alpha = 0.14f),
     ) {
         Text(
-            text = label,
+            text = UeWords.needsUpdate(lang),
             color = CompatAmber,
             fontSize = 11.5.sp,
             fontWeight = FontWeight.SemiBold,

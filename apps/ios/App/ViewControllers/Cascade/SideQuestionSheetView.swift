@@ -34,9 +34,10 @@ public struct SideQuestionSheetView: View {
                     LazyVStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
                         if isLiveDesktopUnsupported {
                             Text(
-                                lang.t(
-                                    "Side questions aren’t supported on this computer yet.",
-                                    "此电脑暂不支持旁路提问。"
+                                PocketIonComputerWords.fill(
+                                    lang.t("Side questions aren’t available on {name} yet.", "{name} 暂不支持旁路提问。"),
+                                    store.openConversationComputerName(lang),
+                                    lang
                                 )
                             )
                             .font(.system(size: 13))
@@ -48,7 +49,7 @@ public struct SideQuestionSheetView: View {
                             if !isLiveDesktopUnsupported {
                                 Text(
                                     lang.t(
-                                        "Answers stay here unless you add them to the chat.",
+                                        "Answers stay here unless you add them to the conversation.",
                                         "回答只留在这里，除非你主动添加到对话。"
                                     )
                                 )
@@ -183,7 +184,7 @@ public struct SideQuestionSheetView: View {
                 diameter: 36,
                 iconSize: 14,
                 iconWeight: .bold,
-                accessibilityLabel: lang.t("Close", "关闭"),
+                accessibilityLabel: PocketIonWords.close(lang),
                 accessibilityIdentifier: "btn_close_side_question"
             ) {
                 store.presentedSheet = nil
@@ -192,12 +193,12 @@ public struct SideQuestionSheetView: View {
         }
     }
 
-    // MARK: - Single Action (`↑ Add to chat`)
+    // MARK: - Single Action (`↑ Add to conversation`)
 
     private var assistantActionRow: some View {
         HStack(spacing: 0) {
             PocketIonSheetNestedPillButton(
-                lang.t("Add to chat", "添加到对话"),
+                lang.t("Add to conversation", "添加到对话"),
                 leadingSystemImage: "arrow.up",
                 foregroundColor: AntigravityTheme.inkReading,
                 height: PocketIonMetrics.Button.compactHeight,
@@ -216,7 +217,7 @@ public struct SideQuestionSheetView: View {
     private var bottomInputCapsule: some View {
         let hasText = !trimmedDraft.isEmpty
         let placeholder = isLiveDesktopUnsupported
-            ? lang.t("Unavailable on this computer", "此电脑暂不支持")
+            ? lang.t("Unavailable on this computer", "这台电脑暂不支持")
             : lang.t("Ask without stopping the agent", "不打断 Agent 直接提问")
         return HStack(spacing: PocketIonSpacing.s4) {
             TextField(

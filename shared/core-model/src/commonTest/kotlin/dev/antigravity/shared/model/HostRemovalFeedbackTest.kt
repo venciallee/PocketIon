@@ -11,7 +11,7 @@ class HostRemovalFeedbackTest {
 
     @Test
     fun retryIsOfferedOnlyWhenTheSameRequestCanSucceed() {
-        assertEquals("Try again", feedback(HostRemovalFailure.Unreachable).action?.labelEn)
+        assertEquals("Retry", feedback(HostRemovalFailure.Unreachable).action?.labelEn)
         assertEquals("重试", feedback(HostRemovalFailure.ServerError(500)).action?.labelZh)
         assertNull(feedback(HostRemovalFailure.HostOnline).action)
         assertNull(feedback(HostRemovalFailure.HostInUse).action)
@@ -20,12 +20,12 @@ class HostRemovalFeedbackTest {
 
     @Test
     fun messageNamesTheComputerAndTheReason() {
-        assertEquals("Couldn't remove demo-pc · Couldn't reach Google", feedback(HostRemovalFailure.Unreachable).textEn)
-        assertEquals("移除 demo-pc 失败 · 无法连接 Google", feedback(HostRemovalFailure.Unreachable).textZh)
+        assertEquals("Couldn’t remove demo-pc · Couldn’t reach Google", feedback(HostRemovalFailure.Unreachable).textEn)
+        assertEquals("无法移除 demo-pc · 无法连接 Google", feedback(HostRemovalFailure.Unreachable).textZh)
         assertEquals(
-            "Couldn't remove this computer · Google sign-in expired",
+            "Couldn’t remove this computer · Google sign-in expired",
             feedback(HostRemovalFailure.SignInExpired, hostName = "").textEn,
         )
-        assertEquals("移除这台电脑失败 · Google 登录已过期", feedback(HostRemovalFailure.SignInExpired, hostName = "").textZh)
+        assertEquals("无法移除这台电脑 · Google 登录已过期", feedback(HostRemovalFailure.SignInExpired, hostName = "").textZh)
     }
 }

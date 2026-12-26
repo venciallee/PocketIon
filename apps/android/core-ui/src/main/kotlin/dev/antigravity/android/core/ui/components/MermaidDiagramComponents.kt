@@ -749,7 +749,7 @@ internal fun MermaidDiagramCard(
     if (didFail) {
         Column(modifier = modifier.testTag("mermaid-diagram-card")) {
             PocketIonMarkdownCodeBlockCard(language = "mermaid", code = source)
-            ReplyCaption(tr("This diagram couldn't be drawn", "这张图表无法绘制"))
+            ReplyCaption(tr("This diagram couldn’t be drawn", "这张图表无法绘制"))
         }
         return
     }
@@ -887,7 +887,7 @@ private fun MermaidFullScreenDialog(
     val scope = rememberCoroutineScope()
     val picture = remember { MermaidPicture() }
     val kindLabel = metadata.kind.localizedLabel(isChinese = LocalAppLanguage.current == AppLanguage.ZH_HANS)
-    val shareFailed = tr("Couldn't share the diagram", "无法分享这张图表")
+    val shareFailed = tr("Couldn’t share the diagram", "无法分享这张图表")
 
     var isSharing by remember { mutableStateOf(false) }
     var showCode by remember { mutableStateOf(showsSource) }
@@ -1060,7 +1060,7 @@ private fun MermaidFullScreenDialog(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Remove,
-                                        contentDescription = tr("Zoom Out", "缩小"),
+                                        contentDescription = tr("Zoom out", "缩小"),
                                         tint = colors.inkReading,
                                         modifier = Modifier.size(style.iconSizes.row),
                                     )
@@ -1092,7 +1092,7 @@ private fun MermaidFullScreenDialog(
                                 ) {
                                     Icon(
                                         imageVector = LineGlyphs.Plus,
-                                        contentDescription = tr("Zoom In", "放大"),
+                                        contentDescription = tr("Zoom in", "放大"),
                                         tint = colors.inkReading,
                                         modifier = Modifier.size(style.iconSizes.row),
                                     )

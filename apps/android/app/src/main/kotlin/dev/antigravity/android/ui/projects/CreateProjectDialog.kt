@@ -44,7 +44,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
 import dev.antigravity.android.core.ui.components.PocketIonGroupCaption
@@ -64,15 +63,18 @@ import dev.antigravity.android.core.ui.components.StatusDot
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
+import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
+import dev.antigravity.shared.model.ComputerWords
 import dev.antigravity.shared.model.GitHubRepoItem
 import dev.antigravity.shared.model.NewProjectDraft
 import dev.antigravity.shared.model.ProjectRuntimeTarget
 import dev.antigravity.shared.model.ProjectSourceKind
 import dev.antigravity.shared.model.RemoteFolderPathUtils
+import dev.antigravity.shared.model.UeWords
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 
@@ -104,6 +106,7 @@ fun CreateProjectScreen(
     val radii = style.radii
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
+    val lang = LocalAppLanguage.current
     val workspaceState by coordinator.workspaceStore.state.collectAsStateWithLifecycle()
     val connectionState by coordinator.connectionState.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
@@ -253,7 +256,7 @@ fun CreateProjectScreen(
                 .background(colors.canvasObsidian),
             footer = {
                 PocketIonPrimaryButton(
-                    text = tr("Create Project", "创建项目"),
+                    text = tr("Create project", "创建项目"),
                     onClick = submitProject,
                     size = PocketIonButtonSize.MEDIUM_56,
                     enabled = canSubmit,
@@ -280,10 +283,10 @@ fun CreateProjectScreen(
 
                     if (!targetResolution.hasAnyAvailableTarget) {
                         PocketIonStateCard(
-                            title = tr("No online devices or Cloud connection", "暂无在线设备或云端连接"),
+                            title = tr("No computer or Cloud online", "没有在线的电脑或云端"),
                             subtitle = tr(
-                                "Connect a desktop device or sign in to Antigravity Cloud before creating a project.",
-                                "请先连接一台在线桌面设备，或登录 Antigravity 云端后再创建项目。",
+                                "Connect a computer or sign in to Cloud first.",
+                                "请先连接电脑或登录云端。",
                             ),
                             icon = Icons.Rounded.WifiOff,
                             iconSlot = PocketIonAccentSlot.CORAL,
@@ -291,10 +294,10 @@ fun CreateProjectScreen(
                         )
                     } else if (targetResolution.onlineHosts.isEmpty()) {
                         PocketIonListRow(
-                            title = tr("Cloud", "云端"),
+                            title = UeWords.cloud(lang),
                             subtitle = tr(
-                                "No desktop devices are online. This project will run in Antigravity Cloud.",
-                                "当前没有在线的桌面设备，该项目将在云端运行。",
+                                "No computers are online. This project runs in Cloud.",
+                                "没有在线的电脑，项目将在云端运行。",
                             ),
                             rhythm = PocketIonRowRhythm.ANDROID_M3,
                             segmentPosition = PocketIonSegmentedPosition.SINGLE,
@@ -306,7 +309,7 @@ fun CreateProjectScreen(
                             },
                             trailingContent = {
                                 PocketIonStatusPill(
-                                    text = tr("Online", "在线"),
+                                    text = UeWords.online(lang),
                                     slot = PocketIonAccentSlot.EMERALD,
                                     showLeadingDot = true,
                                 )
@@ -314,8 +317,8 @@ fun CreateProjectScreen(
                             modifier = Modifier.testTag("runtime-cloud"),
                         )
                     } else {
-                        val activeDesktopLabel = selectedOnlineHost?.displayName ?: tr("Desktop", "桌面设备")
-                        val cloudLabel = tr("Cloud", "云端")
+                        val activeDesktopLabel = ComputerWords.label(selectedOnlineHost?.displayName, lang)
+                        val cloudLabel = UeWords.cloud(lang)
                         PocketIonSegmentedControl(
                             options = listOfNotNull(
                                 ProjectRuntimeTarget.MAC_BOOK_PRO,
@@ -354,16 +357,16 @@ fun CreateProjectScreen(
                     ) {
                         when (activeTarget) {
                             ProjectRuntimeTarget.MAC_BOOK_PRO -> {
-                                val hostName = selectedOnlineHost?.displayName ?: tr("Desktop", "桌面设备")
+                                val hostName = selectedOnlineHost?.displayName
                                 val trimmedFolder = localFolderPath.trim()
 
                                 if (targetResolution.canSwitchLocalHosts) {
                                     Box(modifier = Modifier.fillMaxWidth()) {
                                         PocketIonListRow(
-                                            title = hostName,
+                                            title = ComputerWords.label(hostName, lang),
                                             subtitle = tr(
-                                                "${targetResolution.onlineHosts.size} online devices",
-                                                "${targetResolution.onlineHosts.size} 台在线设备",
+                                                "${targetResolution.onlineHosts.size} computers online",
+                                                "${targetResolution.onlineHosts.size} 台电脑在线",
                                             ),
                                             rhythm = PocketIonRowRhythm.ANDROID_M3,
                                             segmentPosition = PocketIonSegmentedPosition.SINGLE,
@@ -381,7 +384,7 @@ fun CreateProjectScreen(
                                             trailingContent = {
                                                 Icon(
                                                     imageVector = LineGlyphs.ChevronDown,
-                                                    contentDescription = tr("Switch online device", "切换在线设备"),
+                                                    contentDescription = UeWords.pickAnotherComputer(lang),
                                                     tint = colors.inkSecondary,
                                                     modifier = Modifier.size(style.iconSizes.toolbar),
                                                 )
@@ -405,11 +408,9 @@ fun CreateProjectScreen(
                                                     },
                                                     text = {
                                                         Text(
-                                                            text = host.displayName,
+                                                            text = ComputerWords.label(host.displayName, lang),
                                                             style = style.typography.bodyLarge,
                                                             color = colors.inkReading,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis,
                                                         )
                                                     },
                                                     trailingIcon = if (isChosen) {
@@ -454,12 +455,12 @@ fun CreateProjectScreen(
                                     PocketIonSegmentedGroup {
                                         PocketIonListRow(
                                             title = if (trimmedFolder.isEmpty()) {
-                                                tr("Folder on $hostName", "$hostName 上的文件夹")
+                                                ComputerWords.fill(tr("Folder on {name}", "{name} 上的文件夹"), hostName, lang)
                                             } else {
                                                 RemoteFolderPathUtils.basename(trimmedFolder)
                                             },
                                             subtitle = if (trimmedFolder.isEmpty()) {
-                                                tr("Browse directories", "浏览远程目录")
+                                                tr("Browse folders", "浏览文件夹")
                                             } else {
                                                 trimmedFolder
                                             },
@@ -481,7 +482,11 @@ fun CreateProjectScreen(
                                         value = localFolderPath,
                                         onValueChange = { localFolderPath = it },
                                         label = tr("Folder path (optional)", "文件夹路径（可选）"),
-                                        placeholder = tr("/path/to/folder on $hostName", "$hostName 上的目录绝对路径"),
+                                        placeholder = ComputerWords.fill(
+                                            tr("/path/to/folder on {name}", "{name} 上的文件夹完整路径"),
+                                            hostName,
+                                            lang,
+                                        ),
                                         trailingContent = if (trimmedFolder.isNotEmpty()) {
                                             {
                                                 IconButton(
@@ -490,7 +495,7 @@ fun CreateProjectScreen(
                                                 ) {
                                                     Icon(
                                                         imageVector = Icons.Rounded.Close,
-                                                        contentDescription = tr("Clear folder path", "清除目录路径"),
+                                                        contentDescription = tr("Clear folder path", "清除文件夹路径"),
                                                         tint = colors.inkSecondary,
                                                         modifier = Modifier.size(style.iconSizes.row),
                                                     )
@@ -578,7 +583,7 @@ fun CreateProjectScreen(
                                         PocketIonListRow(
                                             title = tr("Google Drive folder", "Google Drive 文件夹"),
                                             subtitle = driveFolderUrl.trim().ifEmpty {
-                                                tr("Mount a Drive folder in Cloud", "挂载云端目录")
+                                                tr("Mount a Drive folder in Cloud", "挂载到云端的 Drive 文件夹")
                                             },
                                             rhythm = PocketIonRowRhythm.ANDROID_M3,
                                             segmentPosition = PocketIonSegmentedPosition.BOTTOM,
@@ -747,7 +752,7 @@ fun CreateProjectScreen(
             RemoteFolderPickerDialog(
                 coordinator = coordinator,
                 targetHostId = selectedOnlineHost?.instanceId,
-                targetHostName = selectedOnlineHost?.displayName ?: tr("Desktop", "桌面设备"),
+                targetHostName = selectedOnlineHost?.displayName.orEmpty(),
                 initialPath = localFolderPath,
                 onSelectFolder = { pickedPath ->
                     localFolderPath = pickedPath

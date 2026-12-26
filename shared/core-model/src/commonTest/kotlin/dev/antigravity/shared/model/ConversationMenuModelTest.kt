@@ -196,8 +196,8 @@ class ConversationMenuModelTest {
         )
         assertEquals("MacBook is offline", offlineReason.first)
         val failed = ActionFeedback.failedPin("4", isPinning = true, reasonEn = offlineReason.first, reasonZh = offlineReason.second)
-        assertEquals("Couldn't pin \u00B7 MacBook is offline", failed.textEn)
-        assertEquals("Try again", failed.action?.labelEn)
+        assertEquals("Couldn’t pin \u00B7 MacBook is offline", failed.textEn)
+        assertEquals("Retry", failed.action?.labelEn)
         assertEquals(3000L, failed.autoDismissMs)
 
         val unimplementedReason = ActionFeedback.resolveFailureReason(

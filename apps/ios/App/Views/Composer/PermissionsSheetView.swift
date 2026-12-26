@@ -108,10 +108,10 @@ public struct PermissionsPresetListCard: View {
                         isGlobalSettings
                             ? (
                                 isRemote
-                                    ? lang.t("Turbo skips command confirmations for Remote sessions by default.", "Turbo 将默认跳过云端会话的所有命令审批。")
-                                    : lang.t("Turbo skips command confirmations globally on this host.", "Turbo 将跳过本主机的所有全局命令审批。")
+                                    ? lang.t("Turbo skips command confirmations for Cloud conversations by default.", "“极速”默认会跳过云端对话的所有命令确认。")
+                                    : lang.t("Turbo skips command confirmations for every conversation on this computer.", "“极速”会跳过这台电脑上所有对话的命令确认。")
                             )
-                            : lang.t("Turbo skips command confirmations for this conversation only. Mac/PC global settings stay unchanged.", "Turbo 将跳过当前对话的所有命令审批（仅作用于本对话，不修改主机全局设置）。")
+                            : lang.t("Turbo skips command confirmations for this conversation only. The settings on your computer stay unchanged.", "“极速”只会跳过当前对话的命令确认，不会更改电脑上的设置。")
                     )
                     .pocketIonFont(.footnote, maxPointSize: 16)
                     .fixedSize(horizontal: false, vertical: true)
@@ -144,21 +144,18 @@ public struct PermissionsPresetListCard: View {
                                             "新云端对话的默认权限，将与「设置 › 权限」同步。"
                                         )
                                         : lang.t(
-                                            "Default for new conversations on this Mac/PC. Syncs with Settings › Permissions and Antigravity Desktop.",
-                                            "此电脑上新对话的默认权限，将与「设置 › 权限」及桌面端同步。"
+                                            "Default for new conversations on this computer. Syncs with Settings › Permissions and Antigravity.",
+                                            "这台电脑上新对话的默认权限，会与「设置 › 权限」和 Antigravity 同步。"
                                         )
                                 )
                                 : (
                                     isRemote
-                                        ? lang.t(
-                                            "Applies to this conversation. Auto is local-only: Cloud conversations offer Request Review or Turbo.",
-                                            "仅作用于当前对话。Auto 仅限本机：云端对话提供 Request Review 或 Turbo。"
-                                        )
+                                        ? lang.t("Applies to this conversation. ", "仅作用于当前对话。")
                                         : lang.t(
-                                            "Applies to this conversation without changing your Mac/PC Settings. Auto is local-only: Cloud conversations offer Request Review or Turbo.",
-                                            "仅作用于当前对话，不会修改 Mac/PC 全局设置。Auto 仅限本机：云端对话提供 Request Review 或 Turbo。"
+                                            "Applies to this conversation without changing the settings on your computer. ",
+                                            "仅作用于当前对话，不会更改电脑上的设置。"
                                         )
-                                )
+                                ) + AgentPermissionPreset.whereAutoRuns(lang)
                         )
                     )
                     .font(.system(size: 13))
@@ -236,7 +233,7 @@ public struct PermissionsPresetListCard: View {
         case .auto:
             return language.t(
                 "Sandboxed, agent decides the rest.",
-                "沙箱隔离，由代理自动判断其余命令。"
+                "沙箱隔离，由 Agent 判断其余命令。"
             )
         default:
             return preset.localizedSummaryDescription(for: language)
@@ -294,7 +291,7 @@ private struct PermissionsPresetRowView: View, Equatable {
                             .lineLimit(1)
                             .fixedSize(horizontal: true, vertical: false)
                             .padding(.horizontal, PocketIonSpacing.s8)
-                            .frame(height: 22)
+                            .frame(minHeight: 22)
                             .background(AntigravityTheme.surfaceWell, in: Capsule())
                         }
 
@@ -305,7 +302,7 @@ private struct PermissionsPresetRowView: View, Equatable {
                                 .lineLimit(1)
                                 .fixedSize(horizontal: true, vertical: false)
                                 .padding(.horizontal, PocketIonSpacing.s8)
-                                .frame(height: 22)
+                                .frame(minHeight: 22)
                                 .background(AntigravityTheme.statusWaiting.opacity(0.14), in: Capsule())
                         }
                     }
@@ -350,7 +347,7 @@ private struct PermissionsPresetRowView: View, Equatable {
     }
 }
 
-/// Native iOS sheet for selecting `Permissions` / `Remote Permissions` (Boards `094`, `095`).
+/// Native iOS sheet for selecting `Permissions` / `Cloud permissions` (Boards `094`, `095`).
 public struct PermissionsSheetView: View {
     @Bindable public var store: AntigravitySessionStore
     public var isRemoteOverride: Bool?
@@ -392,7 +389,7 @@ public struct PermissionsSheetView: View {
 
     private var headerTitle: String {
         if resolvedIsRemote {
-            return lang.t("Remote Permissions", "远程权限")
+            return PocketIonWords.cloudPermissions(lang)
         }
         return lang.t("Permissions", "权限设置")
     }
@@ -406,7 +403,7 @@ public struct PermissionsSheetView: View {
                 EmptyView()
             } trailing: {
                 PocketIonSheetNestedPillButton(
-                    lang.t("Done", "完成"),
+                    PocketIonWords.done(lang),
                     foregroundColor: AntigravityTheme.inkReading,
                     height: 40,
                     accessibilityIdentifier: "btn-permissions-done"
@@ -520,7 +517,7 @@ public struct PermissionsPresetPopoverView: View {
                 VStack(alignment: .leading, spacing: PocketIonSpacing.s6) {
                     Text(
                         resolvedIsRemote
-                            ? lang.t("Remote Permissions", "远程权限")
+                            ? PocketIonWords.cloudPermissions(lang)
                             : (
                                 isGlobalScope
                                     ? lang.t("Default permissions", "默认权限")
@@ -696,7 +693,7 @@ public struct SlashCommandMenuOverlayView: View {
                 ("/plan", lang.t("Explore first, then draft a reviewable plan", "先探索代码库，再起草可审查的方案")),
                 ("/goal", lang.t("Keep working until the goal is verified", "持续执行直至目标验证通过")),
                 ("/schedule", lang.t("Wake this conversation later", "稍后自动唤醒此对话")),
-                ("/automation", lang.t("Set up a recurring automation", "配置定时循环自动化任务"))
+                ("/automation", lang.t("Set up a recurring automation", "配置定时循环自动化"))
             ]
             if store.includeSideQuestionInSlashMenu {
                 items.append(("/btw", lang.t("Side question in a read-only fork", "在只读分支中提出临时旁路问题")))

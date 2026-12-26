@@ -77,8 +77,8 @@ private struct DiffRatioBarLayout: Layout {
 
 // MARK: - 1. Loading Card & Code Skeleton Rows (Board 109 & Board 154 — Zero GeometryReader)
 
-/// Board 109 **LOADING** card: solid card (`PocketIonRadii.card`) with brand open-ring spinner + `"Loading changed files…"`
-/// header and shimmering file-card placeholder rows (Board 154, zero `GeometryReader`).
+/// Board 109 **LOADING** card: solid card (`PocketIonRadii.card`) with brand open-ring spinner and shimmering
+/// file-card placeholder rows (Board 154, zero `GeometryReader`). It shows no word; VoiceOver says one.
 struct DiffLoadingCard: View {
     let lang: AppLanguage
     var rowCount: Int = 3
@@ -94,10 +94,6 @@ struct DiffLoadingCard: View {
                     size: 13,
                     respectsShowDelay: false
                 )
-                Text(lang.t("Loading changed files…", "正在加载变更文件…"))
-                    .pocketIonFont(.footnote, maxPointSize: 16)
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .lineLimit(1)
                 Spacer(minLength: 0)
             }
             .padding(.top, PocketIonSpacing.s10)
@@ -113,7 +109,7 @@ struct DiffLoadingCard: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(lang.t("Loading changed files…", "正在加载变更文件…"))
+        .accessibilityLabel(PocketIonWords.loading(lang.t("changed files", "变更文件"), lang))
         .accessibilityIdentifier("diff-loading-skeleton")
     }
 }
@@ -147,10 +143,26 @@ struct DiffSkeletonRows: View {
     }
 }
 
+/// The lines of one file are on their way: bars where they will be, and a word only for VoiceOver.
+struct DiffLinesLoadingRows: View {
+    let lang: AppLanguage
+
+    var body: some View {
+        VStack(spacing: 0) {
+            DiffSkeletonRows(rowCount: 4, seed: 2)
+        }
+        .padding(.vertical, PocketIonSpacing.s4)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(PocketIonWords.loading(lang.t("the changes of this file", "此文件的变更"), lang))
+        .accessibilityIdentifier("diff-file-lines-loading")
+    }
+}
+
 // MARK: - 2. Syncing Card (Board 109 — SYNCING)
 
 /// Solid card shown while fresher changes sync behind visible content (`PocketIonRingSpinner`).
 struct DiffSyncStrip: View {
+    let computerName: String?
     let lang: AppLanguage
 
     var body: some View {
@@ -161,10 +173,14 @@ struct DiffSyncStrip: View {
                     size: 14,
                     respectsShowDelay: false
                 )
-                Text(lang.t("Syncing latest changes from host…", "正在从主机同步最新变更…"))
+                Text(PocketIonComputerWords.fill(
+                    lang.t("Syncing changes from {name}", "正在从 {name} 同步变更"),
+                    computerName,
+                    lang
+                ))
                     .pocketIonFont(.footnote, maxPointSize: 16)
                     .foregroundStyle(AntigravityTheme.inkReading)
-                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, PocketIonSpacing.s14)
@@ -181,6 +197,7 @@ struct DiffSyncStrip: View {
 /// and monochrome `.prominent` Retry CTA with refresh glyph.
 struct DiffLoadFailureView: View {
     let failure: DiffLoadFailure
+    let computerName: String?
     let lang: AppLanguage
     var title: String? = nil
     let onRetry: () -> Void
@@ -194,12 +211,12 @@ struct DiffLoadFailureView: View {
                         slot: .coral
                     )
 
-                    Text(title ?? Self.defaultTitle(for: failure, lang: lang))
+                    Text(title ?? Self.defaultTitle(for: failure, computerName: computerName, lang: lang))
                         .pocketIonFont(.calloutSemibold, maxPointSize: 20)
                         .foregroundStyle(AntigravityTheme.inkReading)
                         .multilineTextAlignment(.center)
 
-                    Text(Self.message(for: failure, lang: lang))
+                    Text(Self.message(for: failure, computerName: computerName, lang: lang))
                         .pocketIonFont(.footnote, maxPointSize: 16)
                         .foregroundStyle(AntigravityTheme.inkSecondary)
                         .multilineTextAlignment(.center)
@@ -215,7 +232,7 @@ struct DiffLoadFailureView: View {
 
                     if failure.kind != .unsupported {
                         PocketIonCapsuleButton(
-                            lang.t("Retry", "重试"),
+                            PocketIonWords.retry(lang),
                             systemImage: "arrow.clockwise",
                             role: .prominent,
                             size: .regular,
@@ -237,18 +254,34 @@ struct DiffLoadFailureView: View {
         .accessibilityIdentifier("diff-load-failed")
     }
 
-    static func defaultTitle(for failure: DiffLoadFailure, lang: AppLanguage) -> String {
+    static func defaultTitle(for failure: DiffLoadFailure, computerName: String?, lang: AppLanguage) -> String {
         switch failure.kind {
-        case .auth: return lang.t("The host rejected access", "主机拒绝了访问")
-        case .unsupported: return lang.t("This host can't load changes", "此主机不支持加载变更")
-        case .other: return lang.t("Couldn't load changes", "变更加载失败")
+        case .auth where !needsGoogleSignIn(failure):
+            return PocketIonComputerWords.refusedAccess(computerName, lang)
+        case .unsupported:
+            return PocketIonComputerWords.fill(
+                lang.t("{name} can’t load changes", "{name} 无法加载变更"),
+                computerName,
+                lang
+            )
+        case .auth, .other:
+            return PocketIonWords.couldnt(lang.t("load changes", "加载变更"), lang)
         }
     }
 
-    static func message(for failure: DiffLoadFailure, lang: AppLanguage) -> String {
+    /// The Google sign-in has run out, so no computer was asked and none refused anything.
+    static func needsGoogleSignIn(_ failure: DiffLoadFailure) -> Bool {
+        failure.kind == .auth && failure.listFailure?.isHostRefusal == false
+    }
+
+    static func message(for failure: DiffLoadFailure, computerName: String?, lang: AppLanguage) -> String {
         switch failure.kind {
-        case .auth: return lang.t("Sign in again on the host, then retry.", "请在主机端重新登录后再重试。")
-        case .unsupported, .other: return failure.detail
+        case .auth:
+            return needsGoogleSignIn(failure)
+                ? PocketIonWords.googleSignInExpired(lang)
+                : PocketIonComputerWords.signInAgain(computerName, lang)
+        case .unsupported, .other:
+            return failure.detail
         }
     }
 }
@@ -260,25 +293,32 @@ struct DiffLoadFailureView: View {
 /// - `.auth` / `.other` renders Board 109's **STALE · REFRESH FAILED** amber-washed card with compact Retry pill.
 struct DiffRefreshFailedBanner: View {
     let failure: DiffLoadFailure
+    let computerName: String?
     let lang: AppLanguage
     let onRetry: () -> Void
 
     private var text: String {
         switch failure.kind {
+        case .auth where DiffLoadFailureView.needsGoogleSignIn(failure):
+            return "\(PocketIonWords.couldntRefresh(lang)) · \(PocketIonWords.googleSignInExpired(lang))"
         case .auth:
-            return lang.t(
-                "Host rejected access · these may not be the latest changes",
-                "主机拒绝了访问，当前显示的可能不是最新变更"
+            return PocketIonComputerWords.fill(
+                lang.t(
+                    "{name} refused access · these may not be the latest changes",
+                    "{name} 拒绝了访问，当前显示的可能不是最新变更"
+                ),
+                computerName,
+                lang
             )
         case .unsupported:
             return lang.t(
                 "Full diff unavailable · showing edits recorded in this conversation",
-                "主机不支持完整对比，以下是对话中记录的编辑"
+                "无法显示完整对比，以下是对话中记录的编辑"
             )
         case .other:
             return lang.t(
                 "Couldn’t refresh · these may not be the latest changes",
-                "未能刷新，当前显示的可能不是最新变更"
+                "无法刷新，当前显示的可能不是最新变更"
             )
         }
     }
@@ -296,7 +336,7 @@ struct DiffRefreshFailedBanner: View {
                         Text(text)
                             .pocketIonFont(.footnote, maxPointSize: 16)
                             .foregroundStyle(AntigravityTheme.inkLabel)
-                            .lineLimit(3)
+                            .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .padding(.horizontal, PocketIonSpacing.s14)
@@ -313,11 +353,11 @@ struct DiffRefreshFailedBanner: View {
                         Text(text)
                             .pocketIonFont(.footnote, maxPointSize: 16)
                             .foregroundStyle(PocketIonAccentSlot.amber.textColor)
-                            .lineLimit(3)
+                            .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
 
                         PocketIonCapsuleButton(
-                            lang.t("Retry", "重试"),
+                            PocketIonWords.retry(lang),
                             role: .secondary,
                             size: .compact,
                             accessibilityIdentifier: "btn-diff-banner-retry",
@@ -350,7 +390,7 @@ struct DiffEmptyStateCard: View {
                 title: lang.t("No changed files yet", "暂无变更文件"),
                 message: lang.t(
                     "Edits show up here as the agent makes them.",
-                    "智能体修改文件后会显示在这里。"
+                    "Agent 修改文件后会显示在这里。"
                 )
             )
             .padding(.horizontal, PocketIonSpacing.s12)

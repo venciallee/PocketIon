@@ -70,12 +70,15 @@ import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.ui.time.LocalPageNow
 import dev.antigravity.shared.domain.ConnectionState
 import dev.antigravity.shared.model.AgentsHostFilterScope
+import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.AutomationItem
 import dev.antigravity.shared.model.AutomationListPresentation
 import dev.antigravity.shared.model.AutomationRunStatus
 import dev.antigravity.shared.model.AutomationSectionKind
+import dev.antigravity.shared.model.ComputerWords
 import dev.antigravity.shared.model.RemoteHostInstance
 import dev.antigravity.shared.model.UeTime
+import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.model.localizedTitle
 
 /*
@@ -97,24 +100,24 @@ internal fun automationHostLabel(
     state: ConnectionState,
     pairedHosts: List<RemoteHostInstance>,
     isVerificationMode: Boolean,
-    t: (String, String) -> String,
+    lang: AppLanguage,
 ): AutomationHostLabel {
     val active = state.activeHost
-    val fallbackName = active?.hostname?.takeIf { it.isNotBlank() } ?: t("Host", "主机")
+    val fallbackName = ComputerWords.label(active?.hostname, lang)
     if (isVerificationMode) return AutomationHostLabel(fallbackName, isOnline = true)
     val online = pairedHosts.filter { state.isLocalHostOnline(it.instanceId, it.hostname) }
     val scope = state.selectedHostScope
     if (scope is AgentsHostFilterScope.LocalHost) {
         val name = scope.name.ifBlank { fallbackName }
-        return AutomationHostLabel(name, isOnline = state.isLocalHostOnline(scope.id, name))
+        return AutomationHostLabel(ComputerWords.label(name, lang), isOnline = state.isLocalHostOnline(scope.id, name))
     }
     val isActiveOnline = active != null && state.isLocalHostOnline(active.instanceId, active.hostname)
     return when {
-        pairedHosts.size > 1 && online.isNotEmpty() -> AutomationHostLabel(t("All hosts", "全部主机"), isOnline = true)
+        pairedHosts.size > 1 && online.isNotEmpty() -> AutomationHostLabel(UeWords.allComputers(lang), isOnline = true)
         isActiveOnline -> AutomationHostLabel(fallbackName, isOnline = true)
-        online.isNotEmpty() -> AutomationHostLabel(online.first().hostname, isOnline = true)
-        state.isCloudOnline -> AutomationHostLabel(t("Cloud", "云端"), isOnline = true, isCloud = true)
-        pairedHosts.size > 1 -> AutomationHostLabel(t("All hosts", "全部主机"), isOnline = false)
+        online.isNotEmpty() -> AutomationHostLabel(ComputerWords.label(online.first().hostname, lang), isOnline = true)
+        state.isCloudOnline -> AutomationHostLabel(UeWords.cloud(lang), isOnline = true, isCloud = true)
+        pairedHosts.size > 1 -> AutomationHostLabel(UeWords.allComputers(lang), isOnline = false)
         else -> AutomationHostLabel(fallbackName, isOnline = false)
     }
 }
@@ -133,7 +136,8 @@ internal fun AutomationHostAccessory(
         label.isCloud -> PocketIonAccentSlot.ION_BLUE
         else -> PocketIonAccentSlot.EMERALD
     }
-    val problem = if (label.isOnline) null else tr("Offline", "离线")
+    val lang = LocalAppLanguage.current
+    val problem = if (label.isOnline) null else UeWords.offline(lang)
     if (onSelectScope == null) {
         PocketIonHostLabel(name = label.name, slot = slot, problem = problem)
         return
@@ -149,7 +153,7 @@ internal fun AutomationHostAccessory(
         )
         PocketIonDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             PocketIonChoiceMenuItem(
-                label = tr("All hosts", "全部主机"),
+                label = UeWords.allComputers(lang),
                 selected = selectedScope is AgentsHostFilterScope.AllHosts,
                 onClick = {
                     expanded = false
@@ -158,9 +162,9 @@ internal fun AutomationHostAccessory(
             )
             PocketIonMenuDivider()
             pairedHosts.forEach { host ->
-                val suffix = if (isOnline(host)) "" else tr(" (Offline)", "（离线）")
+                val suffix = if (isOnline(host)) "" else UeWords.offline(lang).let { tr(" ($it)", "（$it）") }
                 PocketIonChoiceMenuItem(
-                    label = "${host.hostname}$suffix",
+                    label = "${ComputerWords.label(host.hostname, lang)}$suffix",
                     selected = selectedScope is AgentsHostFilterScope.LocalHost && selectedScope.id == host.instanceId,
                     onClick = {
                         expanded = false
@@ -495,6 +499,6 @@ private fun AutomationRowMenu(
                 entry(tr("Resume", "恢复"), LineGlyphs.Play, "menu-resume-automation", action = actions.onResume)
         }
         PocketIonMenuDivider()
-        entry(tr("Delete", "删除"), LineGlyphs.Trash, "menu-delete-automation", isDestructive = true, action = actions.onDelete)
+        entry(UeWords.delete(LocalAppLanguage.current), LineGlyphs.Trash, "menu-delete-automation", isDestructive = true, action = actions.onDelete)
     }
 }

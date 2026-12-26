@@ -70,6 +70,7 @@ import dev.antigravity.shared.model.FeedbackMarkdownBuilder
 import dev.antigravity.shared.model.FeedbackSubmissionOutcome
 import dev.antigravity.shared.model.PocketIonAppMetadata
 import dev.antigravity.shared.model.UeTime
+import dev.antigravity.shared.model.UeWords
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -442,8 +443,8 @@ private fun FeedbackIssueSheetContent(
                         )
                         Text(
                             text = lang.t(
-                                "Never included: conversations, prompts, code, file paths, host names, or screenshots.",
-                                "绝不附带：对话内容、提示词、代码、文件路径、主机名或截图。",
+                                "Never included: conversations, prompts, code, file paths, computer names, or screenshots.",
+                                "绝不附带：对话内容、提示词、代码、文件路径、电脑名称或截图。",
                             ),
                             style = style.typography.labelSmall,
                             color = colors.inkSecondary,
@@ -521,7 +522,7 @@ private fun FeedbackIssueSheetContent(
                         isSubmitting -> lang.t("Posting…", "正在提交…")
                         usesDirectBrowserSubmit -> lang.t("Open on GitHub", "前往 GitHub 提交")
                         activeError?.requiresReconnect == true -> lang.t("Connect again", "重新连接 GitHub")
-                        activeError != null -> lang.t("Try again", "重试提交")
+                        activeError != null -> UeWords.retry(lang)
                         !connectedHandle.isNullOrBlank() -> lang.t("Post issue", "提交 Issue")
                         else -> lang.t("Continue with GitHub", "连接 GitHub 并提交")
                     }

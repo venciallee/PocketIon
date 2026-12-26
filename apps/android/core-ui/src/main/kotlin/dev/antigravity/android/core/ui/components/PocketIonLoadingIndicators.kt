@@ -657,16 +657,12 @@ fun PocketIonStatusBanner(
                     text = title,
                     style = style.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                     color = titleColor,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
                 )
                 if (!subtitle.isNullOrBlank()) {
                     Text(
                         text = subtitle,
                         style = style.typography.secondary,
                         color = colors.inkSecondary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }

@@ -223,19 +223,19 @@ public object ConnectionPowerPolicy {
         }
         val lower = errorText?.trim()?.lowercase().orEmpty()
         if (lower.isEmpty()) {
-            return if (isChinese) "桌面端远程隧道未在线" else "Desktop tunnel offline"
+            return if (isChinese) "你的电脑未连接" else "Your computer isn’t connected"
         }
         return when {
             lower.contains("401") || lower.contains("403") || lower.contains("unauthorized") || lower.contains("sign in") || lower.contains("sign-in") ->
-                if (isChinese) "登录态已失效，请重新登录" else "Session expired · Sign in again"
+                if (isChinese) "登录已过期，请重新登录" else "Sign-in expired · Sign in again"
             lower.contains("not registered") || lower.contains("tunnel") || lower.contains("unregistered") || lower.contains("offline or disconnected") || lower.contains("no online antigravity desktop") || lower.contains("no reachable") ->
-                if (isChinese) "桌面端未在线或远程隧道已断开" else "Desktop offline or tunnel disconnected"
+                if (isChinese) "电脑已离线，或未开启 Remote Control" else "Computer offline or Remote Control off"
             lower.contains("timed out") || lower.contains("timeout") || lower.contains("504") ->
                 if (isChinese) "连接超时，正在等待网络恢复" else "Connection timed out"
             lower.contains("502") || lower.contains("503") ->
                 if (isChinese) "中继服务暂时不可用" else "Relay temporarily unavailable"
             lower.contains("offline") ->
-                if (isChinese) "桌面端当前离线" else "Desktop host is offline"
+                if (isChinese) "你的电脑已离线" else "Your computer is offline"
             else ->
                 if (isChinese) "连接已断开，正在自动重试" else "Connection interrupted"
         }

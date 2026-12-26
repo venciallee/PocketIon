@@ -2,6 +2,7 @@ package dev.antigravity.shared.protocol
 
 import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AntigravityCloudDetector
+import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.ArtifactSnapshot
 import dev.antigravity.shared.model.AutomationItem
 import dev.antigravity.shared.model.AutomationListResult
@@ -19,6 +20,7 @@ import dev.antigravity.shared.model.CloudTriggerAuthState
 import dev.antigravity.shared.model.CloudTriggerOption
 import dev.antigravity.shared.model.CloudTriggerRenewCredentialsResult
 import dev.antigravity.shared.model.ComposerAttachmentChip
+import dev.antigravity.shared.model.ComputerWords
 import dev.antigravity.shared.model.ConversationOverviewSnapshot
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
@@ -23691,9 +23693,6 @@ public class AntigravityKmpRpcClient(
             !AntigravityCloudDetector.isNoProjectSlug(projectSlug)
     }
 
-    private fun projectNotFound(projectSlug: String) =
-        IllegalArgumentException("Project \"$projectSlug\" was not found on this computer. Refresh and try again.")
-
     private suspend fun resolveLocalProjectIdIfNeeded(
         projectSlug: String,
         explicitProjectId: String? = null,
@@ -23936,7 +23935,7 @@ public class AntigravityKmpRpcClient(
                         effectiveAllProjects -> sidecarActionFailure(createdId, SidecarManageAction.SET_ALL_PROJECTS, relayUuid) {
                             put("allProjects", true)
                         }
-                        namesLocalProject(projectSlug) -> projectNotFound(projectSlug)
+                        namesLocalProject(projectSlug) -> ProjectNotFoundException(projectSlug)
                         else -> null
                     }
                 }
@@ -24044,12 +24043,17 @@ public class AntigravityKmpRpcClient(
     ): AutomationSetupIssue? {
         val failures = listOfNotNull(projectFailure, enableFailure)
         if (failures.isEmpty()) return null
+        fun detail(language: AppLanguage) = failures
+            .map { ComputerFailureWords.sentence(it, computer = ComputerWords.PLACE, language = language) }
+            .distinct()
+            .joinToString("\n")
         return AutomationSetupIssue(
             automationId = automationId,
             title = title,
             missingProject = projectSlug.takeIf { projectFailure != null },
             isNotEnabled = enableFailure != null,
-            detail = failures.map(ProtocolCompatibilityEngine::formatUserFacingRpcError).distinct().joinToString("\n"),
+            detail = detail(AppLanguage.ENGLISH),
+            detailZh = detail(AppLanguage.ZH_HANS),
         )
     }
 
@@ -24191,7 +24195,7 @@ public class AntigravityKmpRpcClient(
             allProjects = change.allProjects,
             instanceUuidOverride = relayUuid,
         )
-        if (projectId == null && !change.allProjects) throw projectNotFound(projectSlug)
+        if (projectId == null && !change.allProjects) throw ProjectNotFoundException(projectSlug)
         return buildJsonObject {
             put("sidecarId", automationId)
             if (projectId != null) {

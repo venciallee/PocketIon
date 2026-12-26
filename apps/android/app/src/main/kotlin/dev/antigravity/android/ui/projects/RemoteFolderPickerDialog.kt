@@ -41,6 +41,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -61,12 +63,18 @@ import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
 import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
+import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
+import dev.antigravity.shared.model.ComputerWords
+import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.RemoteDirectoryEntry
 import dev.antigravity.shared.model.RemoteFolderPathUtils
+import dev.antigravity.shared.model.UeWords
+import dev.antigravity.shared.protocol.ComputerFailureWords
+import dev.antigravity.shared.protocol.HostCapability
 import dev.antigravity.shared.protocol.ProtocolCompatibilityEngine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -90,6 +98,7 @@ fun RemoteFolderPickerDialog(
     val colors = style.colors
     val spacing = style.spacing
     val radii = style.radii
+    val lang = LocalAppLanguage.current
     val scope = rememberCoroutineScope()
 
     var currentPath by remember { mutableStateOf("") }
@@ -110,10 +119,24 @@ fun RemoteFolderPickerDialog(
     var pendingMissingPathToCreate by remember { mutableStateOf<String?>(null) }
 
     val unsupportedBrowseCopy = tr(
-        "Folder browsing is not supported on this host version. Enter a folder path manually above.",
-        "当前桌面主机版本暂不支持目录浏览，请在上方手动输入目录路径。",
+        "This version of Antigravity can’t browse folders. Enter a path above.",
+        "这个版本的 Antigravity 暂不支持浏览文件夹，请在上方输入路径。",
     )
     val fileExistsPrefix = tr("A file already exists at ", "该路径已存在同名文件：")
+
+    suspend fun failureSentence(error: Throwable): String {
+        val client = coordinator.connectionStore.activeClient()
+        if (client != null && ProtocolCompatibilityEngine.isMethodUnimplementedError(error)) {
+            return client.capabilityProfile(targetHostId)
+                .userFacingUnsupportedMessage(HostCapability.REMOTE_DIRECTORY_BROWSER, lang, targetHostName)
+        }
+        return ComputerFailureWords.sentence(
+            error = error,
+            computer = targetHostName,
+            language = lang,
+            isCloudRelay = coordinator.connectionState.value.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY,
+        )
+    }
 
     suspend fun loadDirectory(path: String) {
         val normalized = RemoteFolderPathUtils.normalizeDisplayPath(path)
@@ -143,7 +166,7 @@ fun RemoteFolderPickerDialog(
                 isEditingPathManually = true
                 errorMessage = unsupportedBrowseCopy
             } else {
-                errorMessage = ProtocolCompatibilityEngine.formatUserFacingRpcError(e)
+                errorMessage = failureSentence(e)
             }
         }
     }
@@ -184,7 +207,7 @@ fun RemoteFolderPickerDialog(
             throw e
         } catch (e: Throwable) {
             if (selectOnValid) {
-                inlineError = ProtocolCompatibilityEngine.formatUserFacingRpcError(e)
+                inlineError = failureSentence(e)
             } else {
                 isEditingPathManually = false
                 loadDirectory(normalized)
@@ -195,7 +218,7 @@ fun RemoteFolderPickerDialog(
     }
 
     suspend fun createSubfolder(rawName: String) {
-        val validationError = RemoteFolderPathUtils.validateFolderName(rawName)
+        val validationError = RemoteFolderPathUtils.validateFolderName(rawName, lang)
         if (validationError != null) {
             inlineError = validationError
             return
@@ -218,7 +241,7 @@ fun RemoteFolderPickerDialog(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            inlineError = ProtocolCompatibilityEngine.formatUserFacingRpcError(e)
+            inlineError = failureSentence(e)
         } finally {
             isCreatingFolder = false
         }
@@ -239,7 +262,7 @@ fun RemoteFolderPickerDialog(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            inlineError = ProtocolCompatibilityEngine.formatUserFacingRpcError(e)
+            inlineError = failureSentence(e)
         } finally {
             isCreatingFolder = false
         }
@@ -283,7 +306,7 @@ fun RemoteFolderPickerDialog(
     }
 
 
-    val resolvedHostLabel = targetHostName.ifBlank { tr("Desktop", "桌面设备") }
+    val resolvedHostLabel = ComputerWords.label(targetHostName, lang)
     val manualTrimmed = manualPathInput.trim()
     val canConfirmCurrent = currentPath.isNotEmpty() && !isLoading && errorMessage == null
     val canConfirmManual = isEditingPathManually && manualTrimmed.isNotEmpty() && !isResolvingManualPath
@@ -295,7 +318,7 @@ fun RemoteFolderPickerDialog(
     }
 
     PocketIonModalSheet(
-        title = tr("Choose folder", "选择目录"),
+        title = tr("Choose folder", "选择文件夹"),
         onDismiss = onDismiss,
         showCloseButton = true,
         closeTestTag = "btn-cancel-folder-picker",
@@ -388,7 +411,7 @@ fun RemoteFolderPickerDialog(
                         onValueChange = { manualPathInput = it },
                         placeholder = {
                             Text(
-                                text = tr("/path/to/folder", "输入目录绝对路径"),
+                                text = tr("/path/to/folder", "输入文件夹的完整路径"),
                                 style = style.typography.mono14,
                                 color = colors.inkMuted,
                             )
@@ -498,20 +521,12 @@ fun RemoteFolderPickerDialog(
         ) {
             when {
                 isLoading -> {
-                    Column(
-                        modifier = Modifier.align(Alignment.Center),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(spacing.s12),
-                    ) {
-                        PocketIonBrandRingSpinner(
-                            size = style.metrics.progressRingHeroSize,
-                        )
-                        Text(
-                            text = tr("Loading folders…", "正在读取目录…"),
-                            style = style.typography.bodyMedium,
-                            color = colors.inkSecondary,
-                        )
-                    }
+                    PocketIonBrandRingSpinner(
+                        size = style.metrics.progressRingHeroSize,
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .semantics { contentDescription = UeWords.loading(lang.t("folders", "文件夹"), lang) },
+                    )
                 }
 
                 errorMessage != null -> {
@@ -524,7 +539,7 @@ fun RemoteFolderPickerDialog(
                         verticalArrangement = Arrangement.spacedBy(spacing.s12),
                     ) {
                         PocketIonStateCard(
-                            title = tr("Couldn't read directory", "无法读取目录"),
+                            title = UeWords.couldnt(tr("load the folder", "读取文件夹"), lang),
                             subtitle = errorMessage.orEmpty(),
                             icon = Icons.Rounded.ErrorOutline,
                             iconSlot = if (isReadDirUnsupported) {
@@ -536,7 +551,7 @@ fun RemoteFolderPickerDialog(
                         Row(horizontalArrangement = Arrangement.spacedBy(spacing.s10)) {
                             if (!isReadDirUnsupported) {
                                 PocketIonPrimaryButton(
-                                    text = tr("Retry", "重试"),
+                                    text = UeWords.retry(lang),
                                     onClick = { scope.launch { loadDirectory(currentPath.ifEmpty { "/" }) } },
                                     size = PocketIonButtonSize.SMALL_40,
                                     modifier = Modifier.testTag("btn-retry-folder-picker"),
@@ -570,7 +585,7 @@ fun RemoteFolderPickerDialog(
                                 )
                                 PocketIonListRow(
                                     title = "..",
-                                    subtitle = tr("Parent folder", "上一级目录"),
+                                    subtitle = tr("Parent folder", "上一级文件夹"),
                                     rhythm = PocketIonRowRhythm.ANDROID_M3,
                                     segmentPosition = position,
                                     containerColor = colors.surfacePopover,
@@ -590,11 +605,11 @@ fun RemoteFolderPickerDialog(
                         if (visibleEntries.isEmpty()) {
                             item(key = "empty-folder") {
                                 PocketIonStateCard(
-                                    title = tr("No subfolders in this directory", "此目录下没有子文件夹"),
+                                    title = tr("No subfolders here", "此处没有子文件夹"),
                                     subtitle = if (hiddenCount > 0 && !showHiddenFolders) {
                                         tr(
                                             "$hiddenCount hidden folder(s) available.",
-                                            "包含 $hiddenCount 个隐藏目录。",
+                                            "包含 $hiddenCount 个隐藏文件夹。",
                                         )
                                     } else {
                                         null
@@ -602,7 +617,7 @@ fun RemoteFolderPickerDialog(
                                     icon = SolidGlyphs.Folder,
                                     iconSlot = PocketIonAccentSlot.NEUTRAL,
                                     actionText = if (hiddenCount > 0 && !showHiddenFolders) {
-                                        tr("Show hidden folders", "显示隐藏目录")
+                                        tr("Show hidden folders", "显示隐藏文件夹")
                                     } else {
                                         null
                                     },
@@ -683,7 +698,7 @@ fun RemoteFolderPickerDialog(
                 onDismiss = { showCreateFolderDialog = false },
                 actions = {
                     PocketIonTextActionButton(
-                        text = tr("Cancel", "取消"),
+                        text = UeWords.cancel(lang),
                         onClick = { showCreateFolderDialog = false },
                     )
                     PocketIonPrimaryButton(
@@ -733,12 +748,12 @@ fun RemoteFolderPickerDialog(
         pendingMissingPathToCreate?.let { missingPath ->
             val folderName = RemoteFolderPathUtils.basename(missingPath)
             PocketIonConfirmDialog(
-                title = tr("Create folder?", "创建该目录？"),
+                title = tr("Create folder?", "创建该文件夹？"),
                 message = tr(
-                    "The folder \"$folderName\" does not exist at $missingPath. Create it now?",
-                    "目录「$folderName」不存在（$missingPath），是否立即创建？",
+                    "The folder “$folderName” does not exist at $missingPath. Create it now?",
+                    "文件夹“$folderName”不存在（$missingPath），是否立即创建？",
                 ),
-                confirmText = tr("Create & Select", "创建并选择"),
+                confirmText = tr("Create and select", "创建并选择"),
                 onConfirm = {
                     pendingMissingPathToCreate = null
                     scope.launch { createAndSelectPath(missingPath) }

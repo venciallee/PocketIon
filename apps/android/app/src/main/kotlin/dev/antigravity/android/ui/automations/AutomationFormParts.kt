@@ -66,9 +66,13 @@ import dev.antigravity.android.core.ui.components.fieldOutline
 import dev.antigravity.android.core.ui.components.pocketIonSegmentedShape
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
+import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.shared.model.AutomationRunStatus
+import dev.antigravity.shared.model.ComputerWords
+import dev.antigravity.shared.model.localizedTitle
 
 /*
  * The parts New and Edit Automation share (UE `v2-and-automation-new` / `v2-and-automation-edit`): Instructions first,
@@ -396,7 +400,7 @@ internal fun AutomationAlwaysOnSection() {
         PocketIonListRow(
             title = tr("Always on", "持续运行"),
             titleWeight = FontWeight.Normal,
-            subtitle = tr("Runs on matching host events", "在主机匹配事件发生时运行"),
+            subtitle = tr("Runs on matching events on your computer", "电脑上发生匹配事件时运行"),
             segmentPosition = PocketIonSegmentedPosition.SINGLE,
             leadingContent = { PocketIonLeadingIconBox(icon = SolidGlyphs.Bolt, slot = PocketIonAccentSlot.EMERALD) },
         )
@@ -493,19 +497,25 @@ internal fun AutomationNameRow(name: String, onNameChange: (String) -> Unit, tes
     }
 }
 
-/** The one note of the form. [host] is `null` for an automation that runs in the cloud. */
+/** The one note of the form. [computerName] is only asked for when it doesn't run in the cloud. */
 @Composable
-internal fun automationRunNote(host: String?): String {
+internal fun automationRunNote(isCloud: Boolean, computerName: String?): String {
+    val lang = LocalAppLanguage.current
+    val needsReview = AutomationRunStatus.NEEDS_REVIEW.localizedTitle(lang)
     val approvals = tr(
-        "Anything that needs approval is denied and marked Needs review.",
-        "需要确认的操作会被拒绝，并标记为“待审核”。",
+        "Anything that needs approval is denied and marked $needsReview.",
+        "需要确认的操作会被拒绝，并标记为“$needsReview”。",
     )
-    return if (host == null) {
+    return if (isCloud) {
         tr("Runs in the cloud, each time in a new conversation. ", "在云端运行，每次都会开启新对话。") + approvals
     } else {
-        tr(
-            "Runs on $host with your files and tools, each time in a new conversation. ",
-            "在 $host 上使用你的文件与工具运行，每次都会开启新对话。",
+        ComputerWords.fill(
+            tr(
+                "Runs on {name} with your files and tools, each time in a new conversation. ",
+                "在 {name} 上使用你的文件与工具运行，每次都会开启新对话。",
+            ),
+            computerName,
+            lang,
         ) + approvals
     }
 }
@@ -549,7 +559,7 @@ internal fun AutomationSaveErrorBanner(message: String, onSignIn: (() -> Unit)?)
             )
             if (onSignIn != null) {
                 PocketIonSecondaryButton(
-                    text = tr("Sign In", "重新登录"),
+                    text = tr("Sign in", "重新登录"),
                     onClick = onSignIn,
                     size = PocketIonButtonSize.SMALL_40,
                 )

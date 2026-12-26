@@ -3,6 +3,7 @@ package dev.antigravity.shared.domain
 import dev.antigravity.shared.model.AgentDisplayOptions
 import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.AntigravityCloudDetector
+import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.AutomationItem
 import dev.antigravity.shared.model.AutomationSectionKind
 import dev.antigravity.shared.model.AutomationSetupIssue
@@ -128,6 +129,10 @@ public data class WorkspaceAndAutomationState(
 public class WorkspaceAndAutomationStore(
     private val preferencesStore: KeyValuePreferencesStore = InMemoryPreferencesStore(),
     private val onCapabilityError: (String) -> Unit = {},
+    /** The language of the app, read when a failure is put into words. */
+    private val language: () -> AppLanguage = { AppLanguage.ENGLISH },
+    /** The name of the computer with this id, Cloud included. No id: the connected one. `null` when it isn't known. */
+    private val computerName: (instanceUuid: String?) -> String? = { null },
 ) {
     private var isFixtureSeeded: Boolean = false
     private var persistedSelectedProjectByScope: Map<String, String> =
@@ -570,7 +575,7 @@ public class WorkspaceAndAutomationStore(
             val isSaidBesideList = onFailureBesideList != null &&
                 _state.value.let { it.automations.isNotEmpty() && it.automationsLoadError == null }
             if (isAboutCurrentHosts && (e is AntigravityRpcError.Unauthorized || (!silent && !isSaidBesideList))) {
-                val message = ProtocolCompatibilityEngine.formatUserFacingRpcError(e)
+                val message = client.failureSentence(e, HostCapability.SIDECAR_AUTOMATIONS, language())
                 _state.update { it.copy(automationsLoadError = message) }
                 recordCapabilityError(message)
             } else if (isAboutCurrentHosts) {
@@ -853,6 +858,7 @@ public class WorkspaceAndAutomationStore(
             val result = performLiveCapabilityWrite(
                 client = client,
                 capability = HostCapability.SIDECAR_AUTOMATIONS,
+                failed = failedWrite(DirectOnePlatformCodec.CLOUD_TRIGGER_ORIGIN_UUID) { lang -> lang.t("refresh credentials", "刷新凭证") },
                 onUnsupported = { msg ->
                     writeFailed = true
                     recordCapabilityError(msg)
@@ -974,6 +980,9 @@ public class WorkspaceAndAutomationStore(
         val remote = performLiveCapabilityWrite(
             client = client,
             capability = HostCapability.CONVERSATION_ANNOTATIONS,
+            failed = failedWrite(if (isCloud) DirectOnePlatformCodec.CLOUD_TRIGGER_ORIGIN_UUID else resolvedInstanceUuid) { lang ->
+                lang.t("create the project", "创建项目")
+            },
             onUnsupported = ::recordCapabilityError,
             rollback = {
                 selectedProjectIsFallback = previousIsFallback
@@ -1116,6 +1125,7 @@ public class WorkspaceAndAutomationStore(
         val remote = performLiveCapabilityWrite(
             client = client,
             capability = HostCapability.SIDECAR_AUTOMATIONS,
+            failed = failedWrite(null) { lang -> lang.t("create the automation", "创建自动化") },
             onUnsupported = { recordCapabilityError(it, automationId = optimistic.id) },
             rollback = { _state.update { it.copy(automations = previous) } },
         ) { rpc ->
@@ -1187,6 +1197,7 @@ public class WorkspaceAndAutomationStore(
         performLiveCapabilityWrite(
             client = client,
             capability = HostCapability.SIDECAR_AUTOMATIONS,
+            failed = failedWrite(targetOrigin) { lang -> lang.t("run the automation", "运行自动化") },
             onUnsupported = { msg ->
                 writeFailed = true
                 recordCapabilityError(msg, automationId)
@@ -1274,7 +1285,7 @@ public class WorkspaceAndAutomationStore(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: AntigravityRpcError.Unauthorized) {
-                    recordCapabilityError(ProtocolCompatibilityEngine.formatUserFacingRpcError(e), automationId)
+                    recordCapabilityError(client.couldntLoadRun(e, targetOrigin), automationId)
                     return false
                 } catch (_: Throwable) {
                     continue
@@ -1295,7 +1306,7 @@ public class WorkspaceAndAutomationStore(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: AntigravityRpcError.Unauthorized) {
-                    recordCapabilityError(ProtocolCompatibilityEngine.formatUserFacingRpcError(e), automationId)
+                    recordCapabilityError(client.couldntLoadRun(e, targetOrigin), automationId)
                     return false
                 } catch (_: Throwable) {
                     continue
@@ -1313,6 +1324,16 @@ public class WorkspaceAndAutomationStore(
             }
         }
         return false
+    }
+
+    private suspend fun AntigravityKmpRpcClient.couldntLoadRun(error: Throwable, instanceUuid: String?): String {
+        val failed = failedWrite(instanceUuid) { lang -> lang.t("load the run", "加载这次运行") }
+        return failureSentence(error, HostCapability.SIDECAR_AUTOMATIONS, failed)
+    }
+
+    private fun failedWrite(instanceUuid: String?, couldnt: (AppLanguage) -> String): FailedWrite {
+        val lang = language()
+        return FailedWrite(couldnt(lang), computerName(instanceUuid), lang, instanceUuid)
     }
 
     private fun replaceAutomation(updated: AutomationItem) {
@@ -1411,6 +1432,7 @@ public class WorkspaceAndAutomationStore(
         performLiveCapabilityWrite(
             client = client,
             capability = HostCapability.SIDECAR_AUTOMATIONS,
+            failed = failedWrite(targetOrigin) { lang -> lang.t("resume the automation", "恢复自动化") },
             onUnsupported = { recordCapabilityError(it, automationId) },
             rollback = { _state.update { it.copy(automations = previous) } },
         ) { rpc ->
@@ -1459,6 +1481,7 @@ public class WorkspaceAndAutomationStore(
         performLiveCapabilityWrite(
             client = client,
             capability = HostCapability.SIDECAR_AUTOMATIONS,
+            failed = failedWrite(targetOrigin) { lang -> lang.t("pause the automation", "暂停自动化") },
             onUnsupported = { recordCapabilityError(it, automationId) },
             rollback = { _state.update { it.copy(automations = previous) } },
         ) { rpc ->
@@ -1496,6 +1519,7 @@ public class WorkspaceAndAutomationStore(
         performLiveCapabilityWrite(
             client = client,
             capability = HostCapability.SIDECAR_AUTOMATIONS,
+            failed = failedWrite(targetOrigin) { lang -> lang.t("restart the automation", "重启自动化") },
             onUnsupported = { recordCapabilityError(it, automationId) },
             rollback = { _state.update { it.copy(automations = previous) } },
         ) { rpc ->
@@ -1561,6 +1585,7 @@ public class WorkspaceAndAutomationStore(
         performLiveCapabilityWrite(
             client = client,
             capability = HostCapability.SIDECAR_AUTOMATIONS,
+            failed = failedWrite(targetOrigin) { lang -> lang.t("save the automation", "保存自动化") },
             onUnsupported = { recordCapabilityError(it, automationId) },
             rollback = { _state.update { it.copy(automations = previous) } },
         ) { rpc ->
@@ -1600,6 +1625,7 @@ public class WorkspaceAndAutomationStore(
         performLiveCapabilityWrite(
             client = client,
             capability = HostCapability.SIDECAR_AUTOMATIONS,
+            failed = failedWrite(targetOrigin) { lang -> lang.t("delete the automation", "删除自动化") },
             onUnsupported = { recordCapabilityError(it, automationId) },
             rollback = { _state.update { it.copy(automations = previous) } },
         ) { rpc ->
@@ -1658,6 +1684,7 @@ public class WorkspaceAndAutomationStore(
         performLiveCapabilityWrite(
             client = client,
             capability = HostCapability.SIDECAR_AUTOMATIONS,
+            failed = failedWrite(targetOrigin) { lang -> lang.t("retry the run", "重试这次运行") },
             onUnsupported = { msg ->
                 writeFailed = true
                 recordCapabilityError(msg, automationId)

@@ -293,7 +293,7 @@ public struct AntigravityMarkdownView: View {
                     ),
                     presenting: desktopOnlyLinkNotice
                 ) { _ in
-                    Button(lang.t("OK", "知道了"), role: .cancel) {
+                    Button(PocketIonWords.done(lang), role: .cancel) {
                         desktopOnlyLinkNotice = nil
                     }
                 } message: { kind in

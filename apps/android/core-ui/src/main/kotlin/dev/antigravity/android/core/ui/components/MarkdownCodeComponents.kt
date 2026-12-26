@@ -80,7 +80,7 @@ fun PocketIonMarkdownCodeBlockCard(
     val holdActions = listOf(
         ReplyHoldAction(tr("Copy code", "复制代码"), tag = "markdown-code-copy-action", onAction = copy),
         ReplyHoldAction(
-            label = if (wrapsLines) tr("Don't wrap lines", "不换行") else tr("Wrap lines", "自动换行"),
+            label = if (wrapsLines) tr("Don’t wrap lines", "不换行") else tr("Wrap lines", "自动换行"),
             tag = "markdown-code-wrap-action",
         ) { wrapsLines = !wrapsLines },
     )

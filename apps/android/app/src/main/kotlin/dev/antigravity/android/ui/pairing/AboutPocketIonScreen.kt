@@ -271,8 +271,8 @@ fun AboutPocketIonScreen(
         "已复制：PocketIon v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
     )
     val checkFailedMessage = tr(
-        "Unable to check for updates. Check your connection.",
-        "检查更新失败，请检查网络连接后重试",
+        "Couldn’t check for updates. Check your connection.",
+        "无法检查更新，请检查网络连接。",
     )
     val lang = LocalAppLanguage.current
 
@@ -452,7 +452,7 @@ fun AboutPocketIonScreen(
                             // 3. App Updates & Features (preserves channel-aware update flow & E2E tags)
                             PocketIonSegmentedGroup {
                                 PocketIonListRow(
-                                    title = tr("Check for Updates", "版本更新"),
+                                    title = tr("Check for updates", "版本更新"),
                                     segmentPosition = PocketIonSegmentedPosition.TOP,
                                     showChevron = !isCheckingUpdate,
                                     leadingContent = {
@@ -557,7 +557,7 @@ fun AboutPocketIonScreen(
                                     modifier = Modifier.testTag("row-about-check-update"),
                                 )
                                 PocketIonListRow(
-                                    title = tr("Features & What's New", "功能介绍"),
+                                    title = tr("Features & what’s new", "功能介绍"),
                                     segmentPosition = PocketIonSegmentedPosition.BOTTOM,
                                     showChevron = true,
                                     leadingContent = {
@@ -616,7 +616,7 @@ fun AboutPocketIonScreen(
 
                 PocketIonModalSheet(
                     title = tr(
-                        "Update Available · v${result.latestVersion.orEmpty()}",
+                        "Update available · v${result.latestVersion.orEmpty()}",
                         "发现新版本 v${result.latestVersion.orEmpty()}",
                     ),
                     subtitle = tr(
@@ -662,9 +662,9 @@ fun AboutPocketIonScreen(
                         text = if (isPlayChannel) {
                             tr("Update on Google Play", "前往 Google Play 更新")
                         } else if (targetUrl.endsWith(".apk", ignoreCase = true)) {
-                            tr("Download Signed APK", "下载新版签名 APK")
+                            tr("Download signed APK", "下载新版签名 APK")
                         } else {
-                            tr("Open Release on GitHub", "前往 GitHub 查看新版")
+                            tr("Open release on GitHub", "前往 GitHub 查看新版")
                         },
                         onClick = {
                             activeSheet = AboutActiveSheet.NONE
@@ -722,7 +722,7 @@ fun AboutFeaturesScreen(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             PocketIonTopAppBar(
-                title = tr("Features & What's New", "功能介绍"),
+                title = tr("Features & what’s new", "功能介绍"),
                 navigationIcon = {
                     AntigravityBackButton(
                         onClick = onBack,
@@ -843,7 +843,7 @@ fun AboutFeaturesScreen(
 
             // 3. Full Release Notes Link
             PocketIonSecondaryButton(
-                text = tr("View Full Release Notes on GitHub", "在 GitHub 查看完整更新日志"),
+                text = tr("View full release notes on GitHub", "在 GitHub 查看完整更新日志"),
                 leadingIcon = Icons.Rounded.OpenInNew,
                 onClick = {
                     runCatching { uriHandler.openUri(PocketIonAppMetadata.GITHUB_RELEASES_URL) }
@@ -974,7 +974,7 @@ fun OpenSourceLicensesScreen(
                 }
 
                 PocketIonSecondaryButton(
-                    text = tr("View Full NOTICE on GitHub", "在 GitHub 查看完整 NOTICE"),
+                    text = tr("View full NOTICE on GitHub", "在 GitHub 查看完整 NOTICE"),
                     leadingIcon = Icons.Rounded.OpenInNew,
                     onClick = {
                         runCatching { uriHandler.openUri(PocketIonAppMetadata.GITHUB_NOTICE_URL) }
@@ -1002,7 +1002,7 @@ fun OpenSourceLicensesScreen(
                 closeTestTag = "btn-close-license-detail",
                 footer = {
                     PocketIonSecondaryButton(
-                        text = tr("Open Project Website", "访问项目主页"),
+                        text = tr("Open project website", "访问项目主页"),
                         leadingIcon = Icons.Rounded.OpenInNew,
                         onClick = {
                             runCatching { uriHandler.openUri(activeNotice.homepageUrl) }

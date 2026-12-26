@@ -615,9 +615,14 @@ That is iPhone. Android has the ripple.
 | No Network | 无网络 | The phone itself has no network. In place of the name | No internet, Offline |
 | Sign in needed | 需要重新登录 | The computer is there, but the sign-in for it has ended | Session expired, Unauthorized |
 | Show them all | 全部显示 | What a tap on “9 more” does, read aloud | Expand, Load more |
-| Cloud | 云端 | The name of the computer in the cloud | Antigravity, Remote |
-| The computer | 电脑 | Starts a sentence about a computer without a name | The host |
+| Cloud | 云端 | The name of the computer in the cloud | Antigravity, Remote, VM |
+| This computer | 这台电脑 | Alone, in a list or as a title: a computer whose name isn’t known | Desktop, This Mac/PC, Host |
+| Your computer | 你的电脑 | In a sentence about a computer without a name. Inside the sentence without its capital | The computer, The host |
+| All computers | 全部电脑 | The choice that shows every computer | All hosts |
 | Your Google sign-in has expired. Sign in again, then retry. | Google 登录已过期。请重新登录，然后重试。 | The computer is reached through Google, and the sign-in on this phone ran out | Sign in again on the computer |
+| Needs an update | 需要更新 | The Antigravity on the computer is too old for it | Needs PC update |
+| Update | 更新 | Shows how to update Antigravity or this app | Update PC, Upgrade |
+| Close | 关闭 | Said by VoiceOver and TalkBack for ×, never shown | Dismiss |
 | Not available | 不可用 | Only read aloud, for a row that can’t be picked. Its second line says why | Disabled |
 | Edit | 编辑 | Puts a message back into the box | Modify, Re-edit |
 | Clear search | 清除搜索内容 | Only read aloud, for the button that empties a search field | Reset |
@@ -630,6 +635,11 @@ That is iPhone. Android has the ripple.
 | Pull to refresh | 下拉刷新 | Only read aloud, for the ring of a list while the finger pulls it | Release to refresh |
 | Couldn’t refresh | 无法刷新 | A list that was pulled got nothing. With Retry | Refresh failed |
 | New automation | 新建自动化 | The bar over an automation that wasn’t sent yet | New Automation, Create automation |
+| Edit automation | 编辑自动化 | The title over the form of an automation, and the button that opens it | Edit Automation |
+| Run now | 立即运行 | Starts an automation without waiting for its time | Run Now, Trigger |
+| Schedule | 时间安排 | When an automation runs | Timing, Cron · 定时计划 |
+| Always on | 常驻运行 | An automation that waits for something to happen instead of a time | Always On, Event-driven · 持续运行 |
+| Cloud permissions | 云端权限 | The title over the permissions of a conversation in Cloud | Remote Permissions |
 | New conversation | 新建对话 | The bar over a conversation that wasn’t sent yet | New chat, New session |
 | Say what should run, and when | 说说要做什么、什么时候做 | The middle of a new automation | Create Automation with Prompt |
 | The agent sets up the schedule with you. | Agent 会和你一起定好计划。 | The line under it | Review or edit the prompt below, then tap Send |
@@ -642,11 +652,13 @@ That is iPhone. Android has the ripple.
 | Pick another computer | 换一台电脑 | Only read aloud, for what a tap on the computer above the composer does | Target Device, Switch host |
 | Couldn’t {what} | 无法{what} | Something failed. what: open the conversation · 打开对话 | Failed to, Unable to, Could not |
 | {what} is offline | {what} 已离线 | The computer can’t be reached. what: its name | Host offline |
+| No matches for “{what}” | 没有找到“{what}” | A search without results | No results |
 | {what} didn’t answer. | {what} 没有回应。 | The second line when it is there but nothing came back. what: its name | Host didn’t answer, Request timed out |
 | {what} answered with an error. | {what} 返回了错误。 | The second line when something came back that the app can’t use. what: its name | HTTP 500, what the computer wrote |
+| {what} refused access | {what} 拒绝了访问 | The title when the computer said no to this phone. what: its name | Host rejected access, 401, 403 |
 | Sign in again on {what}, then retry. | 请在 {what} 上重新登录，然后重试。 | The computer rejected this phone. what: its name | Unauthorized, HTTP 401 |
 | Loading {what} | 正在加载{what} | Only read aloud, while grey bars show. what: artifacts · 产物 | Loading… |
-| No matches for “{what}” | 没有找到“{what}” | A search without results | No results |
+| Connecting to {what} | 正在连接 {what} | Under grey bars or a ring, after 2 s. what: the computer’s name | Loading, Please wait |
 | Couldn’t find {what} | 没有找到 {what} | The computer doesn’t know a skill any more, under the message that asked for it. what: its name | Unknown skill, Skill not found |
 | Remove {what} | 移除 {what} | The ✕ of a chip, only read aloud. what: /automation | Remove workflow, Tap to remove |
 | {what}, command | {what}，命令 | A chip, only read aloud. what: /automation | Workflow |
@@ -654,7 +666,6 @@ That is iPhone. Android has the ripple.
 | {what}, plugin | {what}，插件 | A chip, only read aloud. what: its name | Extension |
 | {what}, file | {what}，文件 | A chip, only read aloud. what: its name | Document |
 | {what}, folder | {what}，文件夹 | A chip, only read aloud. what: its name | Directory |
-| Connecting to {what} | 正在连接 {what} | Under grey bars or a ring, after 2 s. what: the computer’s name | Loading, Please wait |
 | Project, {what} | 项目，{what} | Only read aloud, for the project above the composer. what: its name, or No Project · 无项目 | The name alone |
 | Computer, {what} | 电脑，{what} | Only read aloud, for the computer above the composer. what: its name | The name alone |
 

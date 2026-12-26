@@ -73,7 +73,7 @@ public struct RemoteFolderPickerSheetView: View {
     }
 
     private var resolvedHostName: String {
-        targetHostName.isEmpty ? lang.t("Desktop", "桌面设备") : targetHostName
+        PocketIonComputerWords.label(targetHostName, lang)
     }
 
     public var body: some View {
@@ -106,7 +106,7 @@ public struct RemoteFolderPickerSheetView: View {
             )
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled(true)
-            Button(lang.t("Cancel", "取消"), role: .cancel) {
+            Button(PocketIonWords.cancel(lang), role: .cancel) {
                 newFolderNameInput = ""
                 createFolderError = nil
             }
@@ -125,16 +125,16 @@ public struct RemoteFolderPickerSheetView: View {
             )
         }
         .alert(
-            lang.t("Create folder?", "创建该目录？"),
+            lang.t("Create folder?", "创建该文件夹？"),
             isPresented: Binding(
                 get: { pendingMissingPathToCreate != nil },
                 set: { if !$0 { pendingMissingPathToCreate = nil } }
             )
         ) {
-            Button(lang.t("Cancel", "取消"), role: .cancel) {
+            Button(PocketIonWords.cancel(lang), role: .cancel) {
                 pendingMissingPathToCreate = nil
             }
-            Button(lang.t("Create & Select", "创建并选择")) {
+            Button(lang.t("Create and select", "创建并选择")) {
                 if let path = pendingMissingPathToCreate {
                     pendingMissingPathToCreate = nil
                     Task {
@@ -147,8 +147,8 @@ public struct RemoteFolderPickerSheetView: View {
                 let name = RemoteFolderPathUtils.basename(of: path)
                 Text(
                     lang.t(
-                        "The folder \"\(name)\" does not exist at \(path). Create it now?",
-                        "目录「\(name)」不存在（\(path)），是否立即创建？"
+                        "The folder “\(name)” does not exist at \(path). Create it now?",
+                        "文件夹“\(name)”不存在（\(path)），是否立即创建？"
                     )
                 )
             }
@@ -159,7 +159,7 @@ public struct RemoteFolderPickerSheetView: View {
 
     private var headerBar: some View {
         PocketIonSheetHeaderBar(
-            title: lang.t("Choose folder", "选择目录"),
+            title: lang.t("Choose folder", "选择文件夹"),
             horizontalPadding: PocketIonSpacing.s16,
             leading: {
                 PocketIonSheetNestedIconButton(
@@ -168,7 +168,7 @@ public struct RemoteFolderPickerSheetView: View {
                     iconSize: 15,
                     iconWeight: .semibold,
                     accessibilityLabel: parentPath != nil
-                        ? lang.t("Parent folder", "上一级目录")
+                        ? lang.t("Parent folder", "上一级文件夹")
                         : lang.t("Back", "返回"),
                     accessibilityIdentifier: "btn-back-folder-picker"
                 ) {
@@ -185,7 +185,7 @@ public struct RemoteFolderPickerSheetView: View {
                     diameter: 40,
                     iconSize: 15,
                     iconWeight: .bold,
-                    accessibilityLabel: lang.t("Close", "关闭"),
+                    accessibilityLabel: PocketIonWords.close(lang),
                     accessibilityIdentifier: "btn-cancel-folder-picker"
                 ) {
                     onDismiss()
@@ -201,7 +201,7 @@ public struct RemoteFolderPickerSheetView: View {
             if isEditingPathManually {
                 HStack(spacing: PocketIonSpacing.s8) {
                     TextField(
-                        lang.t("/path/to/folder", "输入目录绝对路径"),
+                        lang.t("/path/to/folder", "输入文件夹的完整路径"),
                         text: $manualPathInput
                     )
                     .pocketIonFont(.monoRegular, maxPointSize: 16)
@@ -378,12 +378,12 @@ public struct RemoteFolderPickerSheetView: View {
                         systemImage: isReadDirUnsupported ? "folder.badge.questionmark" : "exclamationmark.triangle.fill",
                         slot: isReadDirUnsupported ? .neutral : .coral,
                         title: isReadDirUnsupported
-                            ? lang.t("Directory browsing unavailable", "暂不支持目录浏览")
-                            : lang.t("Couldn’t load folder", "无法读取目录"),
+                            ? lang.t("Can’t browse folders", "暂不支持浏览文件夹")
+                            : PocketIonWords.couldnt(lang.t("load the folder", "读取文件夹"), lang),
                         message: errorMessage,
                         actionTitle: isReadDirUnsupported
                             ? lang.t("Enter path manually", "手动输入路径")
-                            : lang.t("Retry", "重试"),
+                            : PocketIonWords.retry(lang),
                         actionRole: .secondary
                     ) {
                         if isReadDirUnsupported {
@@ -411,7 +411,7 @@ public struct RemoteFolderPickerSheetView: View {
                                     PocketIonListRow(
                                         leading: .badge(systemName: "arrow.up.left", slot: .neutral),
                                         title: "..",
-                                        subtitle: lang.t("Parent folder", "上一级目录")
+                                        subtitle: lang.t("Parent folder", "上一级文件夹")
                                     )
                                 }
                                 .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.82))
@@ -427,7 +427,7 @@ public struct RemoteFolderPickerSheetView: View {
                                     Image(systemName: "folder")
                                         .font(.system(size: 24, weight: .regular))
                                         .foregroundStyle(AntigravityTheme.inkMuted)
-                                    Text(lang.t("No subfolders in this directory", "此目录下没有子文件夹"))
+                                    Text(lang.t("No subfolders here", "此处没有子文件夹"))
                                         .pocketIonFont(.footnote, maxPointSize: 16)
                                         .foregroundStyle(AntigravityTheme.inkSecondary)
                                 }
@@ -466,7 +466,7 @@ public struct RemoteFolderPickerSheetView: View {
                             leading: .badge(systemName: showHiddenFolders ? "eye.fill" : "eye.slash.fill", slot: .neutral),
                             title: lang.t("Show hidden folders", "显示隐藏文件夹"),
                             subtitle: hiddenCount > 0
-                                ? lang.t("\(hiddenCount) hidden in this folder", "当前目录含 \(hiddenCount) 个隐藏项")
+                                ? lang.t("\(hiddenCount) hidden in this folder", "此文件夹含 \(hiddenCount) 个隐藏项")
                                 : nil
                         ) {
                             Toggle("", isOn: Binding(
@@ -579,11 +579,11 @@ public struct RemoteFolderPickerSheetView: View {
                 isReadDirUnsupported = true
                 isEditingPathManually = true
                 errorMessage = lang.t(
-                    "Folder browsing is not supported on this host version. Enter a folder path manually above.",
-                    "当前桌面主机版本暂不支持目录浏览，请在上方手动输入目录路径。"
+                    "This version of Antigravity can’t browse folders. Enter a path above.",
+                    "这个版本的 Antigravity 暂不支持浏览文件夹，请在上方输入路径。"
                 )
             } else {
-                errorMessage = ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
+                errorMessage = failureSentence(error)
             }
         }
     }
@@ -648,13 +648,13 @@ public struct RemoteFolderPickerSheetView: View {
                 pendingMissingPathToCreate = normalized
             }
         } catch {
-            createFolderError = ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
+            createFolderError = failureSentence(error)
         }
     }
 
     @MainActor
     private func createSubfolder(named rawName: String) async {
-        if let validationError = RemoteFolderPathUtils.validateFolderName(rawName) {
+        if let validationError = RemoteFolderPathUtils.validateFolderName(rawName, language: lang) {
             createFolderError = validationError
             return
         }
@@ -671,7 +671,7 @@ public struct RemoteFolderPickerSheetView: View {
             AntigravityHaptics.selection()
             await loadDirectory(path: created)
         } catch {
-            createFolderError = ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
+            createFolderError = failureSentence(error)
         }
     }
 
@@ -686,8 +686,19 @@ public struct RemoteFolderPickerSheetView: View {
             AntigravityHaptics.selection()
             onSelectFolder(created)
         } catch {
-            createFolderError = ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
+            createFolderError = failureSentence(error)
         }
+    }
+
+    private func failureSentence(_ error: Error) -> String {
+        isUnsupportedCapabilityError(error)
+            ? store.unsupportedSentence(for: .remoteDirectoryBrowser, computer: targetHostName, instanceUuid: targetHostId)
+            : store.failureSentence(
+                error,
+                capability: .remoteDirectoryBrowser,
+                computer: targetHostName,
+                instanceUuid: targetHostId
+            )
     }
 
     private func isUnsupportedCapabilityError(_ error: Error) -> Bool {

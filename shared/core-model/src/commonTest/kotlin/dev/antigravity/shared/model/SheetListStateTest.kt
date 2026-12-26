@@ -95,17 +95,17 @@ class SheetListStateTest {
         val other = SheetListFailure(SheetListFailure.Kind.OTHER, "HTTP 500: internal")
         assertEquals("MacBook Pro answered with an error.", other.message("MacBook Pro", AppLanguage.ENGLISH))
         assertEquals("MacBook Pro 返回了错误。", other.message("MacBook Pro", AppLanguage.ZH_HANS))
-        assertEquals("The computer answered with an error.", other.message("", AppLanguage.ENGLISH))
+        assertEquals("Your computer answered with an error.", other.message("", AppLanguage.ENGLISH))
     }
 
     @Test
     fun aComputerWithoutAName() {
-        assertEquals("The computer didn’t answer.", noAnswer.message(" ", AppLanguage.ENGLISH))
-        assertEquals("Sign in again on the computer, then retry.", signIn.message(" ", AppLanguage.ENGLISH))
-        assertEquals("请在 电脑 上重新登录，然后重试。", signIn.message("", AppLanguage.ZH_HANS))
-        assertEquals(LastRow.Note("The computer is offline"), state(hasRows = true, isOffline = true, computer = "").lastRow)
+        assertEquals("Your computer didn’t answer.", noAnswer.message(" ", AppLanguage.ENGLISH))
+        assertEquals("Sign in again on your computer, then retry.", signIn.message(" ", AppLanguage.ENGLISH))
+        assertEquals("请在你的电脑上重新登录，然后重试。", signIn.message("", AppLanguage.ZH_HANS))
+        assertEquals(LastRow.Note("Your computer is offline"), state(hasRows = true, isOffline = true, computer = "").lastRow)
         assertEquals(
-            "Sign in again on the computer, then retry.",
+            "Sign in again on your computer, then retry.",
             (state(failure = signIn, computer = "").body as Body.Failed).message,
         )
     }

@@ -82,6 +82,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -93,6 +95,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.motion.antigravityTactilePress
+import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
@@ -104,6 +107,7 @@ import dev.antigravity.shared.model.EmbedSignInException
 import dev.antigravity.shared.model.InlineMediaBudget
 import dev.antigravity.shared.model.ResolvedEmbedResource
 import dev.antigravity.shared.model.StepMediaAttachment
+import dev.antigravity.shared.model.UeWords
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
@@ -986,7 +990,7 @@ internal fun MarkdownInlineImageCard(
             val interactionSource = remember { MutableInteractionSource() }
             val description = tr("Preview image $caption", "预览图片 $caption")
             var showsMenu by remember { mutableStateOf(false) }
-            val copyFailed = tr("Couldn't copy this picture", "无法复制这张图片")
+            val copyFailed = tr("Couldn’t copy this picture", "无法复制这张图片")
             val holdActions = listOf(
                 ReplyHoldAction(tr("Copy picture", "复制图片")) {
                     scope.launch { copyPicture(context, previewItem, bitmap, name, copyFailed, resolveEmbed) }
@@ -1044,7 +1048,7 @@ internal fun MarkdownInlineImageCard(
 
         isOnWeb || lower.startsWith("data:") -> ReplyFailedRow(
             name = name,
-            reason = tr("Couldn't load this picture", "无法加载这张图片"),
+            reason = tr("Couldn’t load this picture", "无法加载这张图片"),
             actionLabel = if (isOnWeb) tr("Open", "打开") else null,
             onAction = onFallbackClick,
             modifier = modifier,
@@ -1053,7 +1057,7 @@ internal fun MarkdownInlineImageCard(
         else -> ReplyFailedRow(
             name = name,
             reason = embedHostReason(refusal),
-            actionLabel = if (resolveEmbed != null) tr("Retry", "重试") else null,
+            actionLabel = if (resolveEmbed != null) UeWords.retry(LocalAppLanguage.current) else null,
             onAction = { attempt += 1 },
             modifier = modifier,
         )
@@ -1219,7 +1223,7 @@ fun FullScreenImagePreviewDialog(
                     )
 
                     Text(
-                        text = activeItem.title.ifBlank { tr("Image Preview", "图片预览") },
+                        text = activeItem.title.ifBlank { tr("Image preview", "图片预览") },
                         style = style.typography.titleLarge.copy(
                             fontSize = style.typography.headline.fontSize,
                             fontWeight = FontWeight.Normal,
@@ -1296,7 +1300,7 @@ fun FullScreenImagePreviewDialog(
                             DropdownMenuItem(
                                 text = {
                                     Text(
-                                        text = tr("Copy filename", "复制文件名"),
+                                        text = tr("Copy file name", "复制文件名"),
                                         style = style.typography.bodyMedium,
                                         color = colors.inkReading,
                                     )
@@ -1355,7 +1359,7 @@ fun FullScreenImagePreviewDialog(
                     verticalArrangement = Arrangement.spacedBy(spacing.s6),
                 ) {
                     Text(
-                        text = activeItem.title.ifBlank { tr("Image Preview", "图片预览") },
+                        text = activeItem.title.ifBlank { tr("Image preview", "图片预览") },
                         style = style.typography.bodyEmphasis,
                         color = lightboxInk,
                         maxLines = 1,
@@ -1474,6 +1478,7 @@ private fun ZoomableImagePreviewPage(
     val dismissThresholdPx = with(density) { 140.dp.toPx() }
     val resolveEmbed = LocalEmbedResourceResolver.current
     val designProfile = style.profile
+    val lang = LocalAppLanguage.current
     val hasFetchableSource = !item.uri.isNullOrBlank()
 
     val syncFullBitmap = remember(item.id, item.uri, item.inlineBase64Data, item.binaryData) {
@@ -1723,11 +1728,7 @@ private fun ZoomableImagePreviewPage(
                                 size = style.metrics.progressRingInlineSize,
                                 tint = Color.White,
                                 trackColor = Color.White.copy(alpha = 0.22f),
-                            )
-                            Text(
-                                text = tr("Loading full image…", "正在加载原图…"),
-                                style = style.typography.labelMedium,
-                                color = Color.White.copy(alpha = 0.92f),
+                                modifier = Modifier.semantics { contentDescription = UeWords.loading(lang.t("full image", "原图"), lang) },
                             )
                         }
                     }
@@ -1757,7 +1758,7 @@ private fun ZoomableImagePreviewPage(
                                 text = if (refusal != null) {
                                     embedHostReason(refusal)
                                 } else {
-                                    tr("Full image unavailable", "原图加载失败")
+                                    tr("Full image unavailable", "原图无法显示")
                                 },
                                 style = style.typography.labelMedium,
                                 color = Color.White.copy(alpha = 0.9f),
@@ -1783,7 +1784,7 @@ private fun ZoomableImagePreviewPage(
                                         modifier = Modifier.size(style.iconSizes.inline),
                                     )
                                     Text(
-                                        text = tr("Retry", "重试"),
+                                        text = UeWords.retry(lang),
                                         style = style.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                         color = Color.White,
                                     )
@@ -1809,11 +1810,7 @@ private fun ZoomableImagePreviewPage(
                             size = style.metrics.progressRingHeroSize,
                             tint = Color.White,
                             trackColor = Color.White.copy(alpha = 0.22f),
-                        )
-                        Text(
-                            text = tr("Loading image…", "正在加载图片…"),
-                            style = style.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.82f),
+                            modifier = Modifier.semantics { contentDescription = UeWords.loading(lang.t("image", "图片"), lang) },
                         )
                     }
                 }
@@ -1833,7 +1830,7 @@ private fun ZoomableImagePreviewPage(
                         modifier = Modifier.size(style.spacing.s32),
                     )
                     Text(
-                        text = tr("Failed to load image", "图片加载失败"),
+                        text = UeWords.couldnt(tr("load the image", "加载图片"), lang),
                         style = style.typography.bodyEmphasis,
                         color = Color.White.copy(alpha = 0.92f),
                         textAlign = TextAlign.Center,
@@ -1851,7 +1848,7 @@ private fun ZoomableImagePreviewPage(
                     Text(
                         text = when {
                             refusal != null -> embedHostReason(refusal)
-                            hasFetchableSource -> tr("Check host or network connection and try again.", "请检查主机或网络连接后重试。")
+                            hasFetchableSource -> tr("Check your computer or the network, then retry.", "请检查电脑或网络连接，然后重试。")
                             else -> tr("Image data is unavailable.", "图片数据不可用。")
                         },
                         style = style.typography.bodySmall,
@@ -1886,7 +1883,7 @@ private fun ZoomableImagePreviewPage(
                                     modifier = Modifier.size(style.iconSizes.row),
                                 )
                                 Text(
-                                    text = tr("Retry", "重试"),
+                                    text = UeWords.retry(lang),
                                     style = style.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                                     color = Color.White,
                                 )

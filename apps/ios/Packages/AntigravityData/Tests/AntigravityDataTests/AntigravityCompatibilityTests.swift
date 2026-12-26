@@ -85,7 +85,21 @@ final class AntigravityCompatibilityTests: XCTestCase {
         profile.recordMethodUnsupported("GitCommit")
         XCTAssertEqual(profile.supportState(for: .gitVcs), .unsupported)
         XCTAssertTrue(profile.isMethodKnownUnsupported("GitCommit"))
-        XCTAssertTrue(profile.userFacingUnsupportedMessage(for: .gitVcs).contains("v2.31.0"))
+        let title = HostCapability.turnDiff.title(.english)
+        XCTAssertEqual(title, "Changed files")
+        let needed = HostCapability.turnDiff.minimumRecommendedVersion.map { String($0.description.drop { $0 == "v" }) } ?? ""
+        XCTAssertEqual(
+            profile.userFacingUnsupportedMessage(for: .turnDiff, computer: "MacBook Pro"),
+            "\(title) needs Antigravity \(needed) or later. MacBook Pro has 2.31.0."
+        )
+        XCTAssertEqual(
+            profile.userFacingUnsupportedMessage(for: .turnDiff, language: .zhHans),
+            "文件变更需要 Antigravity \(needed) 或更高版本。你的电脑上是 2.31.0。"
+        )
+        XCTAssertEqual(
+            HostCapabilityProfile(hostKey: "host-b", reportedVersion: nil).userFacingUnsupportedMessage(for: .turnDiff),
+            "\(title) needs Antigravity \(needed) or later."
+        )
 
         // Bridge polyfill overrides negative cache cleanly
         profile.recordBridgeCapabilities(["GitCommit", "GetTurnDiff"])
@@ -966,7 +980,7 @@ final class AntigravityCompatibilityTests: XCTestCase {
         var rolledBack = false
         let offlineRes = await offlineStore.performLiveCapabilityWrite(
             capability: .gitVcs,
-            actionLabel: "Test write",
+            couldnt: "save",
             optimistic: { value = "optimistic" },
             offlineResult: { "offline-ok" },
             remote: { _ in "remote-ok" },
@@ -1000,7 +1014,8 @@ final class AntigravityCompatibilityTests: XCTestCase {
         var stateFlag = false
         let liveRes: Bool? = await liveStore.performLiveCapabilityWrite(
             capability: .gitVcs,
-            actionLabel: "Git push",
+            couldnt: "push the branch",
+            computer: "Old Mac",
             optimistic: { stateFlag = true },
             offlineResult: { true },
             remote: { client in
@@ -1010,8 +1025,24 @@ final class AntigravityCompatibilityTests: XCTestCase {
         )
         XCTAssertNil(liveRes)
         XCTAssertFalse(stateFlag, "Failed live capability write must invoke rollback")
-        XCTAssertNotNil(liveStore.compatibilityNoticeText)
+        let needed = HostCapability.gitVcs.minimumRecommendedVersion.map { String($0.description.drop { $0 == "v" }) } ?? ""
+        XCTAssertEqual(
+            liveStore.compatibilityNoticeText,
+            "Couldn’t push the branch · Commit and push needs Antigravity \(needed) or later. Old Mac has 2.31.0."
+        )
         XCTAssertFalse(liveStore.isCapabilitySupportedOnActiveHost(.gitVcs))
+    }
+
+    /// People read these in the version notice, so none is a name from the code or one of an old Antigravity.
+    func testEveryCapabilityHasAShortNameInBothLanguages() {
+        for capability in HostCapability.allCases {
+            for language in [AppLanguage.english, .zhHans] {
+                let title = capability.title(language)
+                XCTAssertFalse(title.isEmpty, capability.rawValue)
+                XCTAssertNotEqual(title, capability.rawValue)
+                XCTAssertFalse(title.lowercased().contains("workspace") || title.contains("工作区"), title)
+            }
+        }
     }
 
     // MARK: - 7. Binary-First Adaptive Trajectory Sync (Zero Hardcoded Thresholds)

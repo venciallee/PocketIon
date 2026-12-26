@@ -967,6 +967,9 @@ public protocol AntigravityKmpEnginePort: Sendable {
         instanceUuidOverride: String?
     ) async throws -> SyncedPermissionSettingsSnapshot?
 
+    /// The language the engine puts its own failures into (`PermissionPresetWriteResult.errorMessage`).
+    func setAppLanguage(_ language: AppLanguage)
+
     /// Writes the synced global permission preset (`JetboxWriteState` / `UpdatePermissionSettings`).
     func updateGlobalPermissionPreset(
         _ preset: AgentPermissionPreset,
@@ -1042,6 +1045,7 @@ public extension AntigravityKmpEnginePort {
     var supportsNativeDurableOutbox: Bool { false }
     var supportsNativeCustomizations: Bool { false }
     var supportsNativePermissionSync: Bool { false }
+    func setAppLanguage(_ language: AppLanguage) { _ = language }
     func fetchSyncedPermissionSettings(
         instanceUuidOverride: String?
     ) async throws -> SyncedPermissionSettingsSnapshot? { nil }

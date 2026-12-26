@@ -40,10 +40,10 @@ internal class OldForm(
 
 /** The forms that wait for their new sheet (21 to 23). A swipe must not throw away what somebody wrote. */
 internal val oldForms: Map<String, OldForm> = mapOf(
-    "new-automation" to OldForm("New Automation", "input-new-automation-prompt") { coordinator, onDismiss ->
+    "new-automation" to OldForm("New automation", "input-new-automation-prompt") { coordinator, onDismiss ->
         AutomationNewScreen(coordinator = coordinator, onDismiss = onDismiss, onCreated = {})
     },
-    "edit-automation" to OldForm("Edit Automation", "input-edit-automation-prompt") { coordinator, onDismiss ->
+    "edit-automation" to OldForm("Edit automation", "input-edit-automation-prompt") { coordinator, onDismiss ->
         AutomationEditScreen(coordinator = coordinator, onDismiss = onDismiss)
     },
     "new-project" to OldForm("New project", "input-project-name") { coordinator, onDismiss ->
