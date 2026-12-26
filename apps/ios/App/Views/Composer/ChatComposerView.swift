@@ -1039,6 +1039,13 @@ public struct ChatComposerView: View {
                 }
                 if hasAttachmentsOrWorkflow && !isVoiceActive {
                     addedThings
+                        // As far from the top of the box as from its side.
+                        .padding(
+                            .top,
+                            isEditingQueuedMessage
+                                ? 0
+                                : PocketIonMetrics.Composer.textInset - PocketIonMetrics.Composer.topPadding
+                        )
                         // The line of the text has room of its own above it.
                         .padding(.bottom, errorLines.isEmpty ? -PocketIonSpacing.s4 : 0)
                 }

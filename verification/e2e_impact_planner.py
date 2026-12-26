@@ -94,13 +94,13 @@ ALL_XCUITESTS: list[str] = [
     "testComposerRowKeepsItsPlaceWithAFileAndAtTheLargestText",
     # MessageChipsUITests.swift, an extension of the same class
     "testOnlyTheCrossOfAChipRemovesIt",
-    "testAChipAloneCanBeSentAndItsLineIsAsHighAsTheOthers",
-    "testWhatIsTypedAfterASlashIsBlueWithoutABox",
     "testAChipHasNoBorderAndNoBlueFillAndASentCommandHasNoFillAtAll",
     "testManyFilesScrollAboveTheTextAndTheNewestIsInView",
     "testChipsGoOnToTheNextLineWithTheLargestTextAndAreReadInChinese",
+    "testAChipAloneCanBeSentAndItsLineIsAsHighAsTheOthers",
     "testAPickedSkillIsAChipAndAWordOfTheLineOnceItIsSent",
     "testASentFileIsAWordOfTheMessageAndOpens",
+    "testWhatIsTypedAfterASlashIsBlueWithoutABox",
     "testAMessageWithASkillThatIsGoneCanBeEdited",
     # AntigravityMarkUITests.swift, an extension of the same class
     "testIslandMarkSaysItsStateWithTheDotAlone",

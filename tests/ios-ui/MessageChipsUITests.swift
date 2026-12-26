@@ -43,7 +43,10 @@ extension AntigravityInteractiveUITests {
         input.typeText(letters)
         let skill = app.buttons["composer-slash-item-\(name)"].firstMatch
         XCTAssertTrue(skill.waitForExistence(timeout: 8), line: line)
+        // The list moves with the keyboard, and a tap in that moment misses it.
+        XCTAssertTrue(waitUntilResting(skill, for: 0.4, timeout: 6), line: line)
         skill.tap()
+        XCTAssertTrue(app.buttons[Self.commandChip].waitForExistence(timeout: 6), "A picked skill is a chip", line: line)
     }
 
     private func textInput(in app: XCUIApplication) -> XCUIElement {
@@ -57,6 +60,7 @@ extension AntigravityInteractiveUITests {
     private func send(in app: XCUIApplication, line: UInt = #line) {
         let send = app.buttons[PocketIonAccessibilityID.Composer.send].firstMatch
         XCTAssertTrue(send.waitForExistence(timeout: 8) && send.isEnabled, line: line)
+        XCTAssertTrue(waitUntilResting(send, for: 0.4, timeout: 6), line: line)
         send.tap()
     }
 
@@ -125,11 +129,13 @@ extension AntigravityInteractiveUITests {
                 in: CGRect(x: name.frame.maxX + 1, y: name.frame.midY - chip, width: 1, height: 2 * chip),
                 of: app
             ).column(1)
-            let fill = column[column.count / 2]
-            let above = column[..<(column.count / 2)].reversed().prefix { $0.isLike(fill) }.count
-            let under = column[(column.count / 2)...].prefix { $0.isLike(fill) }.count
-            let height = CGFloat(above + under) * 2 * chip / CGFloat(column.count)
-            XCTAssertEqual(height, chip, accuracy: 0.8, "\(look): one colour from edge to edge, a border would be another")
+            let middle = column.count / 2
+            let fill = column[middle]
+            // The glass under the chip gets lighter from pixel to pixel, an edge or a border is a jump.
+            let jumps = (1..<column.count).filter { !column[$0].isLike(column[$0 - 1]) }
+            let top = try XCTUnwrap(jumps.last { $0 <= middle }), bottom = try XCTUnwrap(jumps.first { $0 > middle })
+            let height = CGFloat(bottom - top) * 2 * chip / CGFloat(column.count)
+            XCTAssertEqual(height, chip, accuracy: 0.5, "\(look): nothing but the fill from edge to edge, no border")
             XCTAssertLessThan(fill.tint, 18, "\(look): the fill must be grey, it is \(fill)")
 
             send(in: app)
@@ -204,8 +210,10 @@ extension AntigravityInteractiveUITests {
         XCTAssertEqual(crossOfFile.label, "移除 \(file)")
 
         let end = composerBox(in: app).frame.maxX - (try size("distance", "inset"))
-        XCTAssertLessThanOrEqual(cross.frame.maxX, end + 0.5)
-        XCTAssertLessThanOrEqual(crossOfFile.frame.maxX, end + 0.5, "A long name is shortened, the ✕ stays")
+        // The ✕ can be touched beyond the chip, so the chip is measured from the middle of its ✕.
+        let behindTheCross = try size("chip", "removeRoom") / 2 + size("chip", "between")
+        XCTAssertLessThanOrEqual(cross.frame.midX + behindTheCross, end + 0.5)
+        XCTAssertLessThanOrEqual(crossOfFile.frame.midX + behindTheCross, end + 0.5, "A long name is shortened, the ✕ stays")
         XCTAssertGreaterThan(crossOfFile.frame.midY - cross.frame.midY, try size("button", "chip"), "Each has a line of its own")
 
         let name = app.staticTexts["composer-chip-\(file)-name"].firstMatch.frame

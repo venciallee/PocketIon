@@ -258,7 +258,9 @@ class MessageChipsUiTest {
     @Test
     fun aNameIsNeverBrokenOverTwoLines() {
         val name = "/check-the-release-notes"
-        val message = PromptCapsule.ofCommand(name)!!.unbrokenLabel
+        // Its glyph always stands in front of it, and the line may only end before that.
+        val glyph = "\uFFFC"
+        val message = glyph + PromptCapsule.WORD_JOINER + PromptCapsule.ofCommand(name)!!.unbrokenLabel
         val whole = mutableListOf<Boolean>()
         show {
             val measurer = rememberTextMeasurer()
@@ -268,7 +270,7 @@ class MessageChipsUiTest {
             for (width in narrowest..narrowest * 2 step 16) {
                 val text = "Please $message now"
                 val layout = measurer.measure(text, style, constraints = Constraints(maxWidth = width))
-                val first = layout.getLineForOffset(text.indexOf('/'))
+                val first = layout.getLineForOffset(text.indexOf(glyph))
                 whole += first == layout.getLineForOffset(text.indexOf(" now") - 1)
             }
         }
