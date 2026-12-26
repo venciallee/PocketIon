@@ -109,7 +109,7 @@ extension AntigravitySessionStore {
                 AutomationRunRecord(
                     id: "run-starting",
                     status: .starting,
-                    relativeTimeLabel: "Just now",
+                    at: Date(),
                     summaryText: "Waiting for host to record this run…"
                 )
             ]
