@@ -26,16 +26,16 @@ internal fun searchEverything(
     projects: List<ProjectWorkspace>,
     query: String,
 ): GlobalSearchResults {
-    val candidates = summaries
+    val inOrder = summaries.asSequence()
         .distinctBy { it.cascadeId }
         .filter { !it.isArchived && !coordinator.isUnsentLocalNewConversation(it.cascadeId) }
-    val projectNames = candidates.mapNotNull { summary ->
-        ConversationSearchMatcher.resolveProjectDisplayName(summary, projects)?.let { summary.cascadeId to it }
-    }.toMap()
     val tokens = ConversationSearchMatcher.tokenize(query)
     if (tokens.isEmpty()) {
-        return GlobalSearchResults(query, candidates.take(RECENT_CONVERSATIONS), emptyList(), projectNames)
+        val latest = inOrder.take(RECENT_CONVERSATIONS).toList()
+        return GlobalSearchResults(query, latest, emptyList(), latest.projectNames(projects))
     }
+    val candidates = inOrder.toList()
+    val projectNames = candidates.projectNames(projects)
     val normalizedQuery = tokens.joinToString(" ")
     return GlobalSearchResults(
         query = query,
@@ -44,6 +44,10 @@ internal fun searchEverything(
         projectNamesById = projectNames,
     )
 }
+
+private fun List<CascadeSummary>.projectNames(projects: List<ProjectWorkspace>): Map<String, String> = mapNotNull { summary ->
+    ConversationSearchMatcher.resolveProjectDisplayName(summary, projects)?.let { summary.cascadeId to it }
+}.toMap()
 
 private fun List<CascadeSummary>.matching(
     coordinator: AntigravityCoreCoordinator,

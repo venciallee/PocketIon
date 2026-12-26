@@ -17,6 +17,7 @@ import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
 import dev.antigravity.shared.protocol.ProtocolCompatibilityEngine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /** What the folder list says in its own words; everything else comes from the computer. */
@@ -72,13 +73,19 @@ internal class FolderPicker(
     val canGo: Boolean get() = typedPath.isNotBlank() && !isWorking
     val canCreateFolder: Boolean get() = path.isNotEmpty() && !cannotBrowse && !isWorking
 
+    /** The folder that is on its way. The next one takes its place: a slow answer must not come over a newer list. */
+    private var opening: Job? = null
+
     suspend fun start(at: String) {
         val wanted = at.trim()
-        read(if (wanted.isNotEmpty()) RemoteFolderPathUtils.normalizeDisplayPath(wanted) else home())
+        val first = if (wanted.isNotEmpty()) RemoteFolderPathUtils.normalizeDisplayPath(wanted) else home()
+        // Somebody may have typed a path in the meantime.
+        if (opening == null) open(first)
     }
 
     fun open(path: String) {
-        scope.launch { read(path) }
+        opening?.cancel()
+        opening = scope.launch { read(path) }
     }
 
     fun retry() = open(path.ifEmpty { "/" })
@@ -115,7 +122,7 @@ internal class FolderPicker(
         actionError = RemoteFolderPathUtils.validateFolderName(name)
         if (actionError != null) return
         val target = RemoteFolderPathUtils.joinChildPath(parentRawPath = path.ifEmpty { "/" }, childName = name)
-        scope.launch { create(target)?.let { read(it) } }
+        scope.launch { create(target)?.let { open(it) } }
     }
 
     fun createMissing() {
@@ -185,7 +192,7 @@ internal class FolderPicker(
                 uses -> onChoose(found.path)
                 else -> {
                     isTypingPath = false
-                    read(found.path)
+                    open(found.path)
                 }
             }
         } catch (e: CancellationException) {
@@ -196,7 +203,7 @@ internal class FolderPicker(
             } else {
                 // The list says what is wrong with it.
                 isTypingPath = false
-                read(wanted)
+                open(wanted)
             }
         } finally {
             isWorking = false

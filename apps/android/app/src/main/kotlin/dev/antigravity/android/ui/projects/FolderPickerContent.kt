@@ -293,7 +293,7 @@ private fun FoldersFailed(picker: FolderPicker, message: String, modifier: Modif
         verticalArrangement = Arrangement.spacedBy(spacing.s12),
     ) {
         PocketIonStateCard(
-            title = tr("Couldn't read directory", "无法读取目录"),
+            title = UeWords.couldnt(tr("load folder", "读取目录"), LocalAppLanguage.current),
             subtitle = message,
             icon = Icons.Rounded.ErrorOutline,
             iconSlot = if (picker.cannotBrowse) {

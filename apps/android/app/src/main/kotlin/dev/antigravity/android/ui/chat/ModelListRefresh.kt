@@ -88,13 +88,7 @@ internal fun modelListNote(
         }
         return ModelListNote("${UeWords.couldnt(language.t("refresh models", "刷新模型"), language)} · $why")
     }
-    if (isOwnList) return null
-    return ModelListNote(
-        language.t(
-            "Showing default catalog · Tap Refresh to sync account models",
-            "当前为默认列表 · 点击刷新以同步账号模型",
-        ),
-    )
+    return if (isOwnList) null else ModelListNote(UeWords.defaultModels(language))
 }
 
 @Composable

@@ -7,7 +7,9 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.mapSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
@@ -23,8 +25,9 @@ import dev.antigravity.shared.model.RemoteFolderPathUtils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.Json
 
-/** What was typed and chosen for a new project. It outlives the folder list, which stands in its place for a moment. */
+/** What was typed and chosen for a new project. The folder list in its place and turning the phone leave it as it is. */
 @Stable
 internal class NewProjectForm(
     private val coordinator: AntigravityCoreCoordinator,
@@ -168,13 +171,49 @@ internal class NewProjectForm(
             localFolderPath = if (isCloud) "" else localFolderPath.trim(),
         )
     }
+
+    private fun toSaved(): Map<String, Any?> = mapOf(
+        "target" to wantedTarget.name,
+        "computer" to wantedComputerId,
+        "source" to sourceKind.name,
+        "repoQuery" to repoSearchQuery,
+        "repo" to selectedRepo?.let { Json.encodeToString(GitHubRepoItem.serializer(), it) },
+        "drive" to driveFolderUrl,
+        "folder" to localFolderPath,
+        "name" to projectName,
+        "filledInName" to filledInName,
+        "isPickingFolder" to isPickingFolder,
+    )
+
+    private fun fillIn(saved: Map<String, Any?>) {
+        fun text(key: String) = saved[key] as? String ?: ""
+        wantedTarget = ProjectRuntimeTarget.valueOf(text("target"))
+        wantedComputerId = saved["computer"] as? String
+        sourceKind = ProjectSourceKind.valueOf(text("source"))
+        repoSearchQuery = text("repoQuery")
+        selectedRepo = (saved["repo"] as? String)?.let { Json.decodeFromString(GitHubRepoItem.serializer(), it) }
+        driveFolderUrl = text("drive")
+        localFolderPath = text("folder")
+        projectName = text("name")
+        filledInName = text("filledInName")
+        isPickingFolder = saved["isPickingFolder"] == true
+    }
+
+    companion object {
+        /** [create] makes an untouched form; what was typed goes back into it. */
+        fun saver(create: () -> NewProjectForm): Saver<NewProjectForm, Any> = mapSaver(
+            save = { form -> form.toSaved() },
+            restore = { saved -> create().also { it.fillIn(saved) } },
+        )
+    }
 }
 
 @Composable
 internal fun rememberNewProjectForm(coordinator: AntigravityCoreCoordinator): NewProjectForm {
     val connection = coordinator.connectionState.collectAsStateWithLifecycle()
     val workspace = coordinator.workspaceStore.state.collectAsStateWithLifecycle()
-    val form = remember(coordinator) { NewProjectForm(coordinator, connection, workspace) }
+    val create = { NewProjectForm(coordinator, connection, workspace) }
+    val form = rememberSaveable(coordinator, saver = NewProjectForm.saver(create), init = create)
     LaunchedEffect(form, form.targets) { form.followTargets() }
     return form
 }

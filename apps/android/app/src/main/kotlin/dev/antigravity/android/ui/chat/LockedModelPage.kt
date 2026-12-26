@@ -24,6 +24,7 @@ import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.model.CascadeModelConfig
 import dev.antigravity.shared.model.OfficialGoogleSubscriptionLinks
+import dev.antigravity.shared.model.UeWords
 
 /** Why a model can't be picked and what helps, one page behind the list of models. */
 @Composable
@@ -67,7 +68,7 @@ internal fun LockedModelPage(model: CascadeModelConfig, onRefresh: () -> Unit, o
                 modifier = Modifier.fillMaxWidth().padding(top = spacing.s8).testTag("btn-sheet-google-app"),
             )
             PocketIonInkButton(
-                text = tr("Refresh models", "刷新模型"),
+                text = UeWords.alreadySubscribed(lang),
                 onClick = onRefresh,
                 modifier = Modifier.fillMaxWidth().testTag("btn-sheet-refresh-models"),
             )

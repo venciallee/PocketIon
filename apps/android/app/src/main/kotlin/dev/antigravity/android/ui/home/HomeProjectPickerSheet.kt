@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -68,17 +69,21 @@ internal fun HomeProjectPickerSheet(
     modifier: Modifier = Modifier,
 ) {
     val lang = LocalAppLanguage.current
-    // Rows are fixed while the sheet is open: a project that syncs in would move the row under a pressed finger. An empty
-    // sheet still fills in.
-    val fixedProjects = remember(projects.isEmpty()) { projects }
+    // Rows stay where they are while the sheet is open: a project that syncs in would move the one under a pressed finger.
+    var shown by remember { mutableStateOf(projects) }
+    LaunchedEffect(projects) { shown = ProjectSheet.adding(projects, shown) }
     var query by rememberSaveable { mutableStateOf("") }
-    val sheet = remember(fixedProjects, query) { ProjectSheet.of(fixedProjects, query) }
+    val sheet = remember(shown, query) { ProjectSheet.of(shown, query) }
     val form = rememberNewProjectForm(coordinator)
     var isCreating by rememberSaveable { mutableStateOf(false) }
 
     PocketIonModalSheet(
         kind = SheetKind.List,
-        header = SheetHeader.Search(query, { query = it }, UeWords.searchProjects(sheet.total, lang)),
+        header = SheetHeader.Search(
+            query = query,
+            onQueryChange = { query = it },
+            placeholder = if (sheet.total == 0) UeWords.searchProjectNames(lang) else UeWords.searchProjects(sheet.total, lang),
+        ),
         onDismiss = onDismiss,
         modifier = modifier.testTag("home-project-sheet"),
         state = if (sheet.hasMatches || sheet.showsNoProject) {
@@ -184,7 +189,7 @@ private fun NoRepositoriesRow(noRepositories: NoRepositories) {
         )
         if (!noRepositories.isSyncing) {
             PocketIonInkButton(
-                text = tr("Sync Repositories", "同步仓库"),
+                text = tr("Sync repositories", "同步仓库"),
                 onClick = noRepositories.onSync,
                 size = PocketIonButtonSize.SMALL_40,
                 modifier = Modifier.testTag("btn-sync-repositories"),

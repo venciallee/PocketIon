@@ -77,16 +77,14 @@ internal fun PickSheetShowcase(scene: AndroidShowcaseScene, coordinator: Antigra
 
 @Composable
 private fun SearchShowcase(coordinator: AntigravityCoreCoordinator, typed: String, onClose: () -> Unit) {
-    var query by rememberSaveable { mutableStateOf(typed) }
     GlobalSearchSheet(
         coordinator = coordinator,
-        query = query,
-        onQueryChange = { query = it },
         summaries = remember(coordinator) { coordinator.syncState.value.summaries },
         projects = PickSheetSamples.projects,
         onSelectConversation = { onClose() },
         onSelectProject = { onClose() },
         onDismiss = onClose,
+        initialQuery = typed,
     )
 }
 
@@ -96,7 +94,7 @@ private fun BranchShowcase(scene: AndroidShowcaseScene, onClose: () -> Unit) {
     var typed by rememberSaveable { mutableStateOf("") }
     var createNewWorktree by rememberSaveable { mutableStateOf(false) }
     val query = typed.trim()
-    val pages = remember(query) { BranchPages() }
+    val pages = rememberSaveable(query, saver = BranchPages.Saver) { BranchPages() }
     val branches = remember { PickSheetSamples.branches() }
     val isLoading = scene == AndroidShowcaseScene.PICK_BRANCH_LOADING
     val hasFailed = scene == AndroidShowcaseScene.PICK_BRANCH_FAILED

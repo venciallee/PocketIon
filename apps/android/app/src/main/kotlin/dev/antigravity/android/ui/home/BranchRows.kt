@@ -19,7 +19,6 @@ import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
 import dev.antigravity.android.core.ui.components.PocketIonSwitch
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
-import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.model.BranchSheet
 import dev.antigravity.shared.model.RepoBranchInfo
 import dev.antigravity.shared.model.UeWords
@@ -43,7 +42,7 @@ internal fun BranchRow(
     val ink = if (canBeChosen) colors.inkReading else colors.inkMuted
     val quiet = if (canBeChosen) colors.inkSecondary else colors.inkMuted
     val name = remember(branch.name, query, ink, quiet) { drawnBranchName(branch.name, query, ink, quiet) }
-    val elsewhere = tr("In another worktree", "在另一个 worktree 中")
+    val elsewhere = UeWords.inAnotherWorktree(LocalAppLanguage.current)
     PickRow(
         title = branch.name,
         titleParts = name,
@@ -79,12 +78,12 @@ private fun drawnBranchName(name: String, query: String, ink: Color, quiet: Colo
 /** The whole box is the switch, for a finger and for a screen reader. */
 @Composable
 internal fun NewWorktreeSwitch(isOn: Boolean, onChange: (Boolean) -> Unit) {
+    val lang = LocalAppLanguage.current
     val touches = remember { MutableInteractionSource() }
     Box(modifier = Modifier.testTag("home-branch-new-worktree-row")) {
         PocketIonListRow(
-            title = UeWords.newWorktree(LocalAppLanguage.current),
-            // ui-standard-allow: android-word the words of the design: git's checkout, not the project
-            subtitle = tr("Keeps your checkout untouched", "保持当前工作区不变"),
+            title = UeWords.newWorktree(lang),
+            subtitle = UeWords.keepsCheckout(lang),
             segmentPosition = PocketIonSegmentedPosition.SINGLE,
             modifier = Modifier
                 .testTag("home-branch-new-worktree-toggle")
