@@ -443,6 +443,9 @@ private fun AgentQuestionPanelContent(
                         text = tr("Back", "上一步"),
                         onClick = { currentStepIndex = (safeIndex - 1).coerceAtLeast(0) },
                         enabled = !isSubmitting,
+                        containerColor = Color.Transparent,
+                        borderColor = colors.hairlineStrong,
+                        labelStyle = style.typography.titleMedium,
                         modifier = Modifier
                             .widthIn(min = QuestionBackMinWidth)
                             .testTag("q-btn-back"),
@@ -454,6 +457,7 @@ private fun AgentQuestionPanelContent(
                     onClick = { handlePrimaryAction() },
                     enabled = hasCurrentAnswer,
                     isLoading = isSubmitting,
+                    labelStyle = style.typography.titleMedium,
                     modifier = Modifier
                         .weight(1f)
                         .testTag("q-btn-next"),

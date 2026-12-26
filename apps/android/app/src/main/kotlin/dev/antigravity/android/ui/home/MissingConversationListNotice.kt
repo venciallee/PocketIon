@@ -74,7 +74,6 @@ internal fun MissingConversationListNotice(
                 text = tr("Retry", "重试"),
                 onClick = onRetry,
                 isLoading = isReloading,
-                workingLabel = tr("Loading conversations", "正在加载会话"),
                 modifier = Modifier.testTag("btn-missing-conversation-list-retry"),
             )
         }

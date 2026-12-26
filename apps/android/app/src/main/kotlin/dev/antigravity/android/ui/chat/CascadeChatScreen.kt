@@ -2160,30 +2160,22 @@ fun CascadeChatScreen(
                         color = colors.surfaceCard,
                         border = BorderStroke(1.dp, colors.statusWaiting.copy(alpha = 0.4f)),
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ChatBannerContent(
+                            text = chatState.forkWarningText.orEmpty(),
+                            textColor = colors.inkReading,
+                            mark = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Warning,
+                                    contentDescription = null,
+                                    tint = colors.statusWaiting,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                            },
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Warning,
-                                contentDescription = null,
-                                tint = colors.statusWaiting,
-                                modifier = Modifier.size(15.dp),
-                            )
-                            Text(
-                                text = chatState.forkWarningText.orEmpty(),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.inkReading,
-                                maxLines = 4,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
                             PocketIonTextActionButton(
                                 text = tr("Dismiss", "关闭"),
                                 onClick = { coordinator.dismissForkWarning() },
+                                horizontalPadding = style.spacing.s8,
                                 modifier = Modifier.testTag("chat-fork-warning-dismiss"),
                             )
                         }
@@ -2217,28 +2209,19 @@ fun CascadeChatScreen(
                         color = colors.surfaceCard,
                         border = BorderStroke(1.dp, colors.statusError.copy(alpha = 0.35f)),
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ChatBannerContent(
+                            text = missingSkill?.let { UeWords.couldntFind(it, lang) }
+                                ?: chatState.stepLoadErrorText.orEmpty(),
+                            textColor = colors.statusError,
+                            mark = {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.statusError),
+                                )
+                            },
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(colors.statusError),
-                            )
-                            Text(
-                                text = missingSkill?.let { UeWords.couldntFind(it, lang) }
-                                    ?: chatState.stepLoadErrorText.orEmpty(),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.statusError,
-                                maxLines = 4,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
                             PocketIonTextActionButton(
                                 text = if (missingSkill != null) UeWords.edit(lang) else tr("Retry", "重试"),
                                 onClick = {
@@ -2264,6 +2247,7 @@ fun CascadeChatScreen(
                                         onRetryLoadSteps()
                                     }
                                 },
+                                horizontalPadding = style.spacing.s8,
                                 modifier = Modifier.testTag(
                                     if (missingSkill != null) "chat-inline-error-edit" else "chat-inline-error-retry",
                                 ),
@@ -2288,6 +2272,7 @@ fun CascadeChatScreen(
                                         coordinator.chatStore.clearStepLoadError()
                                     }
                                 },
+                                horizontalPadding = style.spacing.s8,
                                 modifier = Modifier.testTag("chat-inline-error-dismiss"),
                             )
                         }
@@ -2379,6 +2364,7 @@ fun CascadeChatScreen(
                             step = takeoverStep,
                             requested = takeoverInteraction,
                             isSubmitting = chatState.isSubmittingApproval(activeCascadeId, takeoverStep),
+                            isDenying = chatState.isSubmittingDenial(activeCascadeId, takeoverStep),
                             failureMessage = chatState.approvalFailureMessage(activeCascadeId, takeoverStep),
                             onResolve = { decision ->
                                 keyboardController?.hide()

@@ -6,10 +6,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -75,6 +77,7 @@ internal fun ApprovalCheckButton(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = style.metrics.minTouchTarget)
+            .clip(RoundedCornerShape(style.radii.capsule))
             .clickable(enabled = canCheck, role = Role.Button, onClick = onCheck)
             .testTag("btn-chat-check-approval")
             .semantics { liveRegion = LiveRegionMode.Polite }

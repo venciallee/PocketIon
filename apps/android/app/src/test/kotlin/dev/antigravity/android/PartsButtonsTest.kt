@@ -17,12 +17,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -31,6 +34,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -40,6 +44,7 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -59,11 +64,14 @@ import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
 import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
+import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
 import dev.antigravity.android.core.ui.components.WORKING_RING_TEST_TAG
+import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.ui.ApprovalCheckButton
 import dev.antigravity.android.ui.chat.CascadeChatScreen
+import dev.antigravity.android.ui.chat.ChatBannerContent
 import dev.antigravity.android.ui.chat.DockedAgentQuestionPanel
 import dev.antigravity.android.ui.chat.GenericFallbackInteractionCard
 import dev.antigravity.android.ui.chat.InChatAutomationCard
@@ -84,6 +92,7 @@ import dev.antigravity.shared.model.RequestedInteraction
 import dev.antigravity.shared.model.UeSpec
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -288,7 +297,7 @@ class PartsButtonsTest {
         nowWorking(false)
         advanceBy(came + UeSpec.Wait.HOLD - 1 - composeRule.mainClock.currentTime)
         ring.assertExists()
-        advanceBy(1 + 3 * FRAME)
+        advanceBy(1 + AntigravityMotion.Loading.SHOW_FADE_IN_MS + 5 * FRAME)
         ring.assertDoesNotExist()
     }
 
@@ -326,6 +335,49 @@ class PartsButtonsTest {
 
     private fun hasRing(): Boolean =
         composeRule.onAllNodesWithTag(WORKING_RING_TEST_TAG, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+
+    // --- A button with only a glyph ---
+
+    @Composable
+    private fun IconOnlyButton(isLoading: Boolean = isWorking) = PocketIonTopBarIconButton(
+        icon = Icons.Rounded.Refresh,
+        contentDescription = "Refresh models",
+        onClick = { taps += 1 },
+        isLoading = isLoading,
+        modifier = Modifier.testTag("icon-button"),
+    )
+
+    @Test
+    fun aGlyphMakesRoomForTheRingAndTheButtonKeepsItsSizeAndItsName() {
+        show { IconOnlyButton() }
+        val iconButton = composeRule.onNodeWithTag("icon-button")
+        val idle = bounds(iconButton)
+        iconButton.assertIsEnabled().assert(stateIs(null)).assertContentDescriptionEquals("Refresh models")
+
+        workUntilTheRingShows()
+        iconButton.assertIsNotEnabled().assert(stateIs("Working")).assertContentDescriptionEquals("Refresh models").performClick()
+        assertSameSize("Refresh models", idle, bounds(iconButton))
+        assertEquals(0, taps)
+
+        isWorking = false
+        composeRule.waitForIdle()
+        advanceBy(UeSpec.Wait.HOLD + AntigravityMotion.Loading.SHOW_FADE_IN_MS + 5 * FRAME)
+        assertFalse(hasRing())
+        iconButton.assertIsEnabled().performClick()
+        assertEquals(1, taps)
+    }
+
+    @Test
+    fun aGlyphWaitsLikeTheWordsBeforeItsRingComes() {
+        composeRule.mainClock.autoAdvance = false
+        show { IconOnlyButton() }
+        composeRule.mainClock.advanceTimeByFrame()
+        nowWorking(true)
+        advanceBy(UeSpec.Wait.SHOW - 1)
+        ring.assertDoesNotExist()
+        advanceBy(1 + 3 * FRAME)
+        ring.assertExists()
+    }
 
     // --- Taps ---
 
@@ -387,6 +439,28 @@ class PartsButtonsTest {
         isWorking = true
         show(language = AppLanguage.ZH_HANS) { AnyButton(Kind.PRIMARY, text = "保存") }
         button.assert(stateIs("正在处理")).assertTextEquals("保存")
+    }
+
+    @Test
+    fun talkBackStillReachesTheNameUnderTheRing() {
+        show {
+            Column {
+                AnyButton(Kind.PRIMARY, isLoading = true)
+                IconOnlyButton(isLoading = true)
+                Text("Gone", Modifier.alpha(0f))
+            }
+        }
+        assertTrue(talkBackReaches(composeRule.onNodeWithText("Save", useUnmergedTree = true)))
+        assertTrue(talkBackReaches(composeRule.onNodeWithContentDescription("Refresh models", useUnmergedTree = true)))
+        // What isn't drawn at all is out of its reach, so the two lines above say something.
+        assertFalse(talkBackReaches(composeRule.onNodeWithText("Gone", useUnmergedTree = true)))
+    }
+
+    private fun talkBackReaches(node: SemanticsNodeInteraction): Boolean {
+        val id = node.fetchSemanticsNode().id
+        return composeRule.runOnIdle {
+            page.accessibilityNodeProvider.createAccessibilityNodeInfo(id)?.isVisibleToUser == true
+        }
     }
 
     // --- Colours ---
@@ -467,7 +541,14 @@ class PartsButtonsTest {
     )
 
     @Test
-    fun allowKeepsItsNameAndItsSizeWhileTheAnswerIsOnItsWay() {
+    fun allowKeepsItsNameAndItsSizeWhileTheAnswerIsOnItsWay() =
+        assertRingInTheTappedAnswer(isDenying = false, tapped = "allow", name = "Allow", state = "Allowing…", other = "deny")
+
+    @Test
+    fun denyKeepsItsNameAndItsSizeWhileTheAnswerIsOnItsWay() =
+        assertRingInTheTappedAnswer(isDenying = true, tapped = "deny", name = "Deny", state = "Denying…", other = "allow")
+
+    private fun assertRingInTheTappedAnswer(isDenying: Boolean, tapped: String, name: String, state: String, other: String) {
         val requested = RequestedInteraction(
             kind = RequestedInteraction.MemberKind.PERMISSION,
             permission = PermissionInteractionSpec(action = "command", target = "echo hello"),
@@ -479,18 +560,24 @@ class PartsButtonsTest {
                 step = waitingStep(requested),
                 requested = requested,
                 isSubmitting = isWorking,
+                isDenying = isDenying,
                 onResolve = { answers += 1 },
             )
         }
-        val allow = composeRule.onNodeWithTag("btn-generic-gate-allow-7")
-        val idle = bounds(allow)
+        val tappedButton = composeRule.onNodeWithTag("btn-generic-gate-$tapped-7")
+        val otherButton = composeRule.onNodeWithTag("btn-generic-gate-$other-7")
+        val idle = bounds(tappedButton)
         workUntilTheRingShows()
-        allow.assertIsNotEnabled().assert(stateIs("Allowing…")).assertTextEquals("Allow").performClick()
-        composeRule.onNodeWithTag("btn-generic-gate-deny-7").assertIsNotEnabled()
-        composeRule.onNodeWithText("Allowing…").assertDoesNotExist()
-        assertSameSize("Allow", idle, bounds(allow))
+        // One ring only: `ring` fails when there are two.
+        assertTrue(place(tappedButton).contains(place(ring).center))
+        tappedButton.assertIsNotEnabled().assert(stateIs(state)).assertTextEquals(name).performClick()
+        otherButton.assertIsNotEnabled().assert(stateIs(null)).performClick()
+        composeRule.onNodeWithText(state).assertDoesNotExist()
+        assertSameSize(name, idle, bounds(tappedButton))
         assertEquals(0, answers)
     }
+
+    private fun place(node: SemanticsNodeInteraction) = node.fetchSemanticsNode().boundsInRoot
 
     @Test
     fun submittingAnAnswerPutsTheRingInItsButton() {
@@ -534,6 +621,33 @@ class PartsButtonsTest {
         composeRule.waitForIdle()
         line.assertHeightIsEqualTo(48.dp).assertIsNotEnabled().assertTextEquals("Checking approval…").performClick()
         assertEquals(1, checks)
+    }
+
+    @Composable
+    private fun Banner() = ChatBannerContent(text = LONG_MESSAGE, textColor = Color.Black, mark = {}) {
+        PocketIonTextActionButton("Retry", {}, Modifier.testTag("banner-retry"))
+        PocketIonTextActionButton("Dismiss", {}, Modifier.testTag("banner-dismiss"))
+    }
+
+    @Test
+    fun theButtonsOfABannerStandBesideItsWords() {
+        show { Banner() }
+        val words = bounds(composeRule.onNodeWithText(LONG_MESSAGE))
+        listOf("banner-retry", "banner-dismiss").forEach {
+            assertTrue(it, bounds(composeRule.onNodeWithTag(it)).left >= words.right)
+        }
+    }
+
+    @Test
+    fun atTwiceTheTextSizeTheButtonsOfABannerStandUnderItsWords() {
+        show(fontScale = 2f) { Banner() }
+        val words = bounds(composeRule.onNodeWithText(LONG_MESSAGE))
+        assertTrue("the words have only ${words.width}", words.width > 300.dp)
+        listOf("banner-retry" to "Retry", "banner-dismiss" to "Dismiss").forEach { (tag, name) ->
+            val place = bounds(composeRule.onNodeWithTag(tag).assertTextEquals(name))
+            assertTrue("$name is not under the words", place.top >= words.bottom)
+            assertTrue("$name leaves the page", place.right <= 412.dp)
+        }
     }
 
     private fun failedSend(cascadeId: String) = FailedSendRequest(
@@ -671,5 +785,6 @@ class PartsButtonsTest {
 
     private companion object {
         const val LONG_LABEL = "Continue with GitHub"
+        const val LONG_MESSAGE = "Couldn't load the older messages of this conversation"
     }
 }

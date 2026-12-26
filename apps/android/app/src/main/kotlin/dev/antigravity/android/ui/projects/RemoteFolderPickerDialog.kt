@@ -71,6 +71,9 @@ import dev.antigravity.shared.protocol.ProtocolCompatibilityEngine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
+/** The button whose tap has the typed path checked. The ring is in that one. */
+private enum class PathCheck { GO, USE_THIS_FOLDER }
+
 /**
  * Board 032 (`v2-and-folder-picker.png`): Android 16 Material 3 Expressive Remote Folder Picker
  * modal bottom sheet (`GetLocalUserInfo` -> `ReadDir` -> `StatUri` -> `CreateDirectory`), with
@@ -101,7 +104,7 @@ fun RemoteFolderPickerDialog(
 
     var isEditingPathManually by remember { mutableStateOf(false) }
     var manualPathInput by remember { mutableStateOf("") }
-    var isResolvingManualPath by remember { mutableStateOf(false) }
+    var pathCheck by remember { mutableStateOf<PathCheck?>(null) }
 
     var showCreateFolderDialog by remember { mutableStateOf(false) }
     var newFolderNameInput by remember { mutableStateOf("") }
@@ -150,13 +153,13 @@ fun RemoteFolderPickerDialog(
 
     suspend fun navigateOrValidateManualPath(selectOnValid: Boolean) {
         val trimmed = manualPathInput.trim()
-        if (trimmed.isEmpty()) return
+        if (trimmed.isEmpty() || pathCheck != null) return
         val normalized = RemoteFolderPathUtils.normalizeDisplayPath(trimmed)
         if (isReadDirUnsupported) {
             onSelectFolder(normalized)
             return
         }
-        isResolvingManualPath = true
+        pathCheck = if (selectOnValid) PathCheck.USE_THIS_FOLDER else PathCheck.GO
         inlineError = null
         try {
             val rpcClient = if (coordinator.isVerificationMode) null else coordinator.connectionStore.activeClient()
@@ -190,7 +193,7 @@ fun RemoteFolderPickerDialog(
                 loadDirectory(normalized)
             }
         } finally {
-            isResolvingManualPath = false
+            pathCheck = null
         }
     }
 
@@ -286,8 +289,8 @@ fun RemoteFolderPickerDialog(
     val resolvedHostLabel = targetHostName.ifBlank { tr("Desktop", "桌面设备") }
     val manualTrimmed = manualPathInput.trim()
     val canConfirmCurrent = currentPath.isNotEmpty() && !isLoading && errorMessage == null
-    val canConfirmManual = isEditingPathManually && manualTrimmed.isNotEmpty() && !isResolvingManualPath
-    val confirmEnabled = canConfirmCurrent || canConfirmManual
+    val canConfirmManual = isEditingPathManually && manualTrimmed.isNotEmpty()
+    val confirmEnabled = pathCheck == null && (canConfirmCurrent || canConfirmManual)
     val footerPathDisplay = if (isEditingPathManually && manualTrimmed.isNotEmpty()) {
         manualTrimmed
     } else {
@@ -365,6 +368,7 @@ fun RemoteFolderPickerDialog(
                     },
                     size = PocketIonButtonSize.MEDIUM_56,
                     enabled = confirmEnabled,
+                    isLoading = pathCheck == PathCheck.USE_THIS_FOLDER,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("btn-confirm-select-folder"),
@@ -414,8 +418,8 @@ fun RemoteFolderPickerDialog(
                     PocketIonTextActionButton(
                         text = tr("Go", "前往"),
                         onClick = { scope.launch { navigateOrValidateManualPath(selectOnValid = false) } },
-                        enabled = manualPathInput.trim().isNotEmpty(),
-                        isLoading = isResolvingManualPath,
+                        enabled = manualTrimmed.isNotEmpty() && pathCheck == null,
+                        isLoading = pathCheck == PathCheck.GO,
                         tint = colors.slotIonBlueText,
                         modifier = Modifier.testTag("btn-folder-picker-go"),
                     )

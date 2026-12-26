@@ -29,6 +29,7 @@ import dev.antigravity.android.core.ui.theme.LocalAntigravityColors
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.core.ui.theme.wholeLines
+import dev.antigravity.shared.model.WorkingButton
 
 /**
  * Reusable native Material 3 navigation back button for pushed secondary screens.
@@ -58,6 +59,7 @@ fun AntigravityBackButton(
 
 /**
  * Standardized `48×48dp` circular Material 3 Top App Bar icon button (`v2-ds-standard` + Android boards).
+ * While it works a ring takes the place of its glyph; its size and its name stay.
  */
 @Composable
 fun PocketIonTopBarIconButton(
@@ -68,23 +70,32 @@ fun PocketIonTopBarIconButton(
     tint: Color = LocalAntigravityColors.current.inkReading,
     iconSize: Dp = LocalPocketIonStyle.current.iconSizes.composer,
     enabled: Boolean = true,
+    isLoading: Boolean = false,
+    /** Read aloud while it works. Null: "Working". */
+    workingLabel: String? = null,
 ) {
     val style = LocalPocketIonStyle.current
+    val showsRing = rememberWorkingRing(isLoading)
+    val looksDisabled = WorkingButton.looksDisabled(enabled, isLoading || showsRing)
+    val glyphColor = if (looksDisabled) tint.copy(alpha = 0.4f) else tint
     IconButton(
         onClick = onClick,
-        enabled = enabled,
+        enabled = WorkingButton.takesTaps(enabled, isLoading),
         modifier = modifier
             .defaultMinSize(
                 minWidth = style.metrics.minTouchTarget,
                 minHeight = style.metrics.minTouchTarget,
-            ),
+            )
+            .pocketIonWorking(isLoading, workingLabel),
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = contentDescription,
-            tint = if (enabled) tint else tint.copy(alpha = 0.4f),
-            modifier = Modifier.size(iconSize),
-        )
+        PocketIonWorkingContent(showsRing = showsRing, color = glyphColor) { contentModifier ->
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = glyphColor,
+                modifier = contentModifier.size(iconSize),
+            )
+        }
     }
 }
 

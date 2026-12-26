@@ -546,27 +546,13 @@ private fun ActivityRootContent(
             closeTestTag = "btn-activity-close",
             trailingContent = if (isSwarmFocused) {
                 {
-                    if (isRefreshingSwarm) {
-                        Box(
-                            modifier = Modifier
-                                .size(style.metrics.minTouchTarget)
-                                .testTag("btn-swarm-refresh"),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = colors.accentPeriwinkle,
-                            )
-                        }
-                    } else {
-                        PocketIonTopBarIconButton(
-                            icon = Icons.Rounded.Refresh,
-                            contentDescription = tr("Refresh Swarm", "刷新 Swarm"),
-                            onClick = onRefreshSwarm,
-                            modifier = Modifier.testTag("btn-swarm-refresh"),
-                        )
-                    }
+                    PocketIonTopBarIconButton(
+                        icon = Icons.Rounded.Refresh,
+                        contentDescription = tr("Refresh Swarm", "刷新 Swarm"),
+                        onClick = onRefreshSwarm,
+                        isLoading = isRefreshingSwarm,
+                        modifier = Modifier.testTag("btn-swarm-refresh"),
+                    )
                 }
             } else {
                 null

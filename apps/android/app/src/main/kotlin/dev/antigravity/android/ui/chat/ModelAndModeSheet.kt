@@ -319,7 +319,9 @@ fun ModelAndModeSheetScreen(
                         showCloseButton = false,
                         trailingContent = {
                             if (isLivePairedMode) {
-                                IconButton(
+                                PocketIonTopBarIconButton(
+                                    icon = LineGlyphs.Refresh,
+                                    contentDescription = tr("Refresh models", "刷新模型列表"),
                                     onClick = {
                                         coroutineScope.launch {
                                             try {
@@ -331,25 +333,10 @@ fun ModelAndModeSheetScreen(
                                             }
                                         }
                                     },
-                                    enabled = !settingsState.isRefreshingModels,
-                                    modifier = Modifier
-                                        .size(style.metrics.minTouchTarget)
-                                        .testTag("btn-refresh-models"),
-                                ) {
-                                    if (settingsState.isRefreshingModels) {
-                                        PocketIonBrandRingSpinner(
-                                            size = style.iconSizes.row,
-                                            tint = colors.slotIonBlue,
-                                        )
-                                    } else {
-                                        Icon(
-                                            imageVector = LineGlyphs.Refresh,
-                                            contentDescription = tr("Refresh models", "刷新模型列表"),
-                                            tint = colors.inkReading,
-                                            modifier = Modifier.size(style.iconSizes.toolbar),
-                                        )
-                                    }
-                                }
+                                    iconSize = style.iconSizes.toolbar,
+                                    isLoading = settingsState.isRefreshingModels,
+                                    modifier = Modifier.testTag("btn-refresh-models"),
+                                )
                             }
                             PocketIonTextActionButton(
                                 text = tr("Done", "完成"),

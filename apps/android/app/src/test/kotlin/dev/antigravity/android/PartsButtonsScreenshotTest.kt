@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -28,6 +29,7 @@ import dev.antigravity.android.core.ui.components.PocketIonDestructiveButton
 import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
 import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
+import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
@@ -123,6 +125,11 @@ internal fun PartsButtonsGallery() {
             val cancel = tr("Cancel", "取消")
             PocketIonTextActionButton(text = cancel, onClick = {})
             PocketIonTextActionButton(text = cancel, onClick = {}, isLoading = true)
+        }
+        GalleryLine {
+            val refresh = tr("Refresh", "刷新")
+            PocketIonTopBarIconButton(icon = Icons.Rounded.Refresh, contentDescription = refresh, onClick = {})
+            PocketIonTopBarIconButton(icon = Icons.Rounded.Refresh, contentDescription = refresh, onClick = {}, isLoading = true)
         }
         listOf(false, true).forEach { isWorking ->
             PocketIonPrimaryButton(

@@ -329,6 +329,9 @@ object AntigravityMotion {
         const val CARET_BLINK_MS: Int = 1000
         const val DONE_CHECK_DRAW_MS: Int = 220
 
+        fun showFadeSpec(reducedMotion: Boolean = false): TweenSpec<Float> =
+            tween(durationMillis = if (reducedMotion) 0 else SHOW_FADE_IN_MS, easing = EaseOutEasing)
+
         fun ringRotateSpec(): InfiniteRepeatableSpec<Float> = infiniteRepeatable(
             animation = tween(durationMillis = RING_ROTATE_MS, easing = LinearEasing),
             repeatMode = RepeatMode.Restart,
@@ -600,7 +603,6 @@ object AntigravityMotion {
     // Motion 08 · Board 160: Model Switch
     // -------------------------------------------------------------------------
     object ModelSwitch {
-        const val PRESS_MS: Int = 90
         const val OLD_CHECK_FADE_MS: Int = 90
         const val CHECK_STROKE_DRAW_MS: Int = 170
         const val SHEET_ROW_VALUE_FADE_MS: Int = 150

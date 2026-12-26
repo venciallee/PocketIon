@@ -108,6 +108,8 @@ fun StructuredQuestionScreen(
     var submittedBanner by remember { mutableStateOf<String?>(null) }
     var answerError by remember { mutableStateOf<String?>(null) }
     var isSubmitting by remember { mutableStateOf(false) }
+    // The button that was tapped has the ring. The other one is only turned off.
+    var isSubmittingChoices by remember { mutableStateOf(false) }
     val voiceController = rememberVoiceDictationController()
 
     /** Says that the answer was sent only once it was. Returns false when there was nothing to answer. */
@@ -150,6 +152,7 @@ fun StructuredQuestionScreen(
                     ?: lang.t("Couldn't send your answer. Try again.", "回答发送失败，请重试。")
             } finally {
                 isSubmitting = false
+                isSubmittingChoices = false
             }
         }
         return true
@@ -245,6 +248,9 @@ fun StructuredQuestionScreen(
                                     onClick = {
                                         coordinator.chatStore.setActiveQuestionStepIndex(activeIdx - 1)
                                     },
+                                    containerColor = Color.Transparent,
+                                    borderColor = colors.hairlineStrong,
+                                    labelStyle = style.typography.titleMedium,
                                     modifier = Modifier
                                         .widthIn(min = QuestionBackMinWidth)
                                         .testTag("btn-question-prev"),
@@ -275,11 +281,14 @@ fun StructuredQuestionScreen(
                                                 "已将选择提交给 Gemini 4 Neon",
                                             ),
                                         )
+                                        isSubmittingChoices = isSending && isSubmitting
                                         // The conversation shows the error if sending fails after this.
                                         if (isSending) onBack()
                                     }
                                 },
-                                isLoading = isSubmitting,
+                                enabled = !isSubmitting,
+                                isLoading = isSubmittingChoices,
+                                labelStyle = style.typography.titleMedium,
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("btn-question-next"),

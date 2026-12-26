@@ -1175,7 +1175,7 @@ internal fun UserInputStepView(
                         modifier = Modifier.testTag("btn-user-failed-dismiss"),
                     )
                     PocketIonSecondaryButton(
-                        text = if (missingSkill != null) UeWords.edit(LocalAppLanguage.current) else tr("Retry", "重试发送"),
+                        text = if (missingSkill != null) UeWords.edit(LocalAppLanguage.current) else tr("Retry", "重试"),
                         onClick = if (missingSkill != null) onEditFailedSend else onRetryFailedSend,
                         size = PocketIonButtonSize.SMALL_40,
                         leadingIcon = if (missingSkill != null) LineGlyphs.Edit else Icons.Rounded.Refresh,
@@ -3373,6 +3373,8 @@ internal fun GenericFallbackInteractionCard(
     step: CascadeStep,
     requested: RequestedInteraction,
     isSubmitting: Boolean = false,
+    /** The answer that is on its way is Deny. */
+    isDenying: Boolean = false,
     failureMessage: String? = null,
     onResolve: (InteractionDecision) -> Unit,
     onRejectWithFeedback: (String) -> Unit = { onResolve(InteractionDecision.Reject) },
@@ -3631,8 +3633,8 @@ internal fun GenericFallbackInteractionCard(
                     null
                 },
                 enabled = !isSubmitting,
-                isAllowLoading = isSubmitting,
-                workingLabel = tr("Allowing…", "允许中…"),
+                isDenyLoading = isSubmitting && isDenying,
+                isAllowLoading = isSubmitting && !isDenying,
                 denyTestTag = "btn-generic-gate-deny-${step.stepIndex}",
                 allowTestTag = "btn-generic-gate-allow-${step.stepIndex}",
             )
@@ -5238,9 +5240,8 @@ private fun ChatApprovalActionRow(
     onAllowInConversation: (() -> Unit)? = null,
     onAlwaysAllow: (() -> Unit)? = null,
     enabled: Boolean = true,
+    isDenyLoading: Boolean = false,
     isAllowLoading: Boolean = false,
-    /** Read aloud with Allow while the answer is on its way. */
-    workingLabel: String? = null,
     denyTestTag: String? = null,
     allowTestTag: String? = null,
 ) {
@@ -5249,6 +5250,9 @@ private fun ChatApprovalActionRow(
     val haptics = LocalHapticFeedback.current
     val pillShape = RoundedCornerShape(24.dp)
     val denyBorderColor = if (colors.isDark) Color.White.copy(alpha = 0.16f) else colors.cardBorder
+    val showsDenyRing = rememberWorkingRing(isDenyLoading)
+    val isDenyGrey = WorkingButton.looksDisabled(enabled, isDenyLoading || showsDenyRing)
+    val denyContentColor = if (isDenyGrey) colors.inkMuted else colors.inkReading
     val showsAllowRing = rememberWorkingRing(isAllowLoading)
     val isAllowGrey = WorkingButton.looksDisabled(enabled, isAllowLoading || showsAllowRing)
     val allowContainerColor = if (isAllowGrey) colors.surfaceWell else colors.monochromeCtaBackground
@@ -5279,8 +5283,9 @@ private fun ChatApprovalActionRow(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .pocketIonWorking(isDenyLoading, tr("Denying…", "拒绝中…"))
                     .clickable(
-                        enabled = enabled && !isAllowLoading,
+                        enabled = WorkingButton.takesTaps(enabled, isDenyLoading),
                         role = Role.Button,
                         onClickLabel = denyText,
                         onClick = onDeny,
@@ -5288,17 +5293,20 @@ private fun ChatApprovalActionRow(
                     .then(if (denyTestTag != null) Modifier.testTag(denyTestTag) else Modifier),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    text = denyText,
-                    style = style.typography.labelLarge.copy(
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Medium,
-                    ),
-                    color = if (enabled && !isAllowLoading) colors.inkReading else colors.inkMuted,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                PocketIonWorkingContent(showsRing = showsDenyRing, color = denyContentColor) { contentModifier ->
+                    Text(
+                        text = denyText,
+                        style = style.typography.labelLarge.copy(
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium,
+                        ),
+                        color = denyContentColor,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = contentModifier,
+                    )
+                }
             }
         }
 
@@ -5315,7 +5323,7 @@ private fun ChatApprovalActionRow(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .pocketIonWorking(isAllowLoading, workingLabel)
+                        .pocketIonWorking(isAllowLoading, tr("Allowing…", "允许中…"))
                         .combinedClickable(
                             enabled = WorkingButton.takesTaps(enabled, isAllowLoading),
                             role = Role.Button,
@@ -5360,7 +5368,7 @@ private fun ChatApprovalActionRow(
 
             if (hasScopedAllowMenu) {
                 DropdownMenu(
-                    expanded = allowMenuExpanded && enabled && !isAllowLoading,
+                    expanded = allowMenuExpanded && WorkingButton.takesTaps(enabled, isAllowLoading),
                     onDismissRequest = { allowMenuExpanded = false },
                     containerColor = colors.surfaceMenu,
                     shape = RoundedCornerShape(style.radii.card),

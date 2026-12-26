@@ -34,9 +34,9 @@ import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.wholeLines
 import dev.antigravity.shared.model.UeWords
 
-/** From here a title gets a second line instead of being cut. */
+/** From here a title or a button gets a second line instead of being cut. */
 @Composable
-internal fun isLargeText(): Boolean = LocalDensity.current.fontScale >= LocalPocketIonStyle.current.typography.largeTextFrom
+fun isLargeText(): Boolean = LocalDensity.current.fontScale >= LocalPocketIonStyle.current.typography.largeTextFrom
 
 /**
  * The first line of a sheet, with the room above it and half of the room under it. The other half is the list's, so that

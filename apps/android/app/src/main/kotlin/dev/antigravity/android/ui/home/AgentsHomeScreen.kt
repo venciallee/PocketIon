@@ -3297,14 +3297,13 @@ private fun HomeNeedsYouSegmentedRow(
         when {
             // The place of the chevron stays: the words beside it do not move.
             mark != null -> Spacer(Modifier.size(style.iconSizes.toolbar))
-            isChecking -> PocketIonBrandRingSpinner(
-                size = HomeRowRingSize,
-                strokeWidth = HomeRowRingStroke,
-                animated = motion != HomeMotion.NONE,
-                modifier = Modifier.testTag("home-check-approval-spinner-$cascadeIdForTags"),
-            )
             onCheckClick != null -> {
-                PocketIonTextActionButton(text = tr("Check status", "核对状态"), onClick = onCheckClick)
+                PocketIonTextActionButton(
+                    text = tr("Check status", "核对状态"),
+                    onClick = onCheckClick,
+                    isLoading = isChecking,
+                    modifier = if (isChecking) Modifier.testTag("home-check-approval-spinner-$cascadeIdForTags") else Modifier,
+                )
             }
             failureReason != null && onRetryClick != null && !isOffline -> {
                 PocketIonTextActionButton(

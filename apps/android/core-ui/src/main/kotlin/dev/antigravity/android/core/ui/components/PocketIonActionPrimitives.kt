@@ -35,11 +35,11 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -68,9 +68,6 @@ enum class PocketIonButtonSize {
     SMALL_40,
 }
 
-/** From this text size on a label may take a second line, and the button grows with it. */
-private const val LARGE_TEXT_FONT_SCALE = 1.3f
-
 /**
  * Primary monochrome capsule CTA (`monochromeCtaBackground` / `monochromeCtaForeground` — Porcelain White
  * on Dark, Obsidian Ink on Light, 18:1 contrast, Board 002 + `v2-ds-standard`).
@@ -89,6 +86,8 @@ fun PocketIonPrimaryButton(
     contentDescription: String? = null,
     /** The room beside the label when a board asks for more than [size] gives. */
     horizontalPadding: Dp? = null,
+    /** The label when a board asks for another than [size] gives. */
+    labelStyle: TextStyle? = null,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
@@ -107,6 +106,7 @@ fun PocketIonPrimaryButton(
         leadingIcon = leadingIcon,
         contentDescription = contentDescription,
         horizontalPadding = horizontalPadding,
+        labelStyle = labelStyle,
     )
 }
 
@@ -126,8 +126,11 @@ fun PocketIonSecondaryButton(
     leadingIcon: ImageVector? = null,
     contentDescription: String? = null,
     containerColor: Color = LocalPocketIonStyle.current.colors.tonalButtonBackground,
+    borderColor: Color = Color.Transparent,
     /** The room beside the label when a board asks for more than [size] gives. */
     horizontalPadding: Dp? = null,
+    /** The label when a board asks for another than [size] gives. */
+    labelStyle: TextStyle? = null,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
@@ -136,7 +139,7 @@ fun PocketIonSecondaryButton(
         onClick = onClick,
         containerColor = containerColor,
         contentColor = colors.tonalButtonForeground,
-        borderColor = Color.Transparent,
+        borderColor = borderColor,
         modifier = modifier,
         size = size,
         enabled = enabled,
@@ -145,6 +148,7 @@ fun PocketIonSecondaryButton(
         leadingIcon = leadingIcon,
         contentDescription = contentDescription,
         horizontalPadding = horizontalPadding,
+        labelStyle = labelStyle,
     )
 }
 
@@ -258,6 +262,7 @@ private fun PocketIonCapsuleButtonCore(
     leadingIcon: ImageVector?,
     contentDescription: String?,
     horizontalPadding: Dp? = null,
+    labelStyle: TextStyle? = null,
     disabledContainerColor: Color = containerColor,
 ) {
     val style = LocalPocketIonStyle.current
@@ -267,7 +272,7 @@ private fun PocketIonCapsuleButtonCore(
     // A caller turns the button off while it works. That alone doesn't grey it out.
     val looksDisabled = WorkingButton.looksDisabled(enabled, isLoading || showsRing)
     val inkColor = if (looksDisabled) style.colors.inkMuted else contentColor
-    val allowsTwoLines = LocalDensity.current.fontScale >= LARGE_TEXT_FONT_SCALE
+    val allowsTwoLines = isLargeText()
 
     val visualHeight = when (size) {
         PocketIonButtonSize.MEDIUM_56 -> metrics.buttonMediumHeight
@@ -279,7 +284,7 @@ private fun PocketIonCapsuleButtonCore(
         PocketIonButtonSize.REGULAR_48 -> metrics.ctaHorizontalPadding
         PocketIonButtonSize.SMALL_40 -> metrics.buttonSmallHorizontalPadding
     }
-    val textStyle = when (size) {
+    val textStyle = labelStyle ?: when (size) {
         PocketIonButtonSize.MEDIUM_56 -> style.typography.titleMedium
         PocketIonButtonSize.REGULAR_48,
         PocketIonButtonSize.SMALL_40 -> style.typography.labelLarge
