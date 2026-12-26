@@ -118,13 +118,6 @@ struct SidebarPinnedMoreRow: View {
     }
 }
 
-extension View {
-    /// The ring is drawn on the line of its box, half of the stroke outside. In the sidebar it ends where the rest does.
-    func sidebarRingEndsOnTheEdge(size: CGFloat) -> some View {
-        padding(.trailing, PocketIonRingSpinner.lineWidth(size: size) / 2)
-    }
-}
-
 /// `+` of a project and of Recents.
 struct SidebarAddGlyph: View {
     /// The symbol is narrower than its box.

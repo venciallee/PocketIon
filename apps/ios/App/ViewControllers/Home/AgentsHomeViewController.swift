@@ -5013,7 +5013,6 @@ public struct AgentsSidebarDrawerPanelView: View {
                 tint: PocketIonAccentSlot.amber.swatchColor,
                 label: lang.t("Retrying send", "正在重试发送")
             )
-            .sidebarRingEndsOnTheEdge(size: PocketIonSpec.Ring.inline)
             .accessibilityIdentifier("drawer-retrying-\(row.id)")
         } else if row.statusCategory == .waiting {
             stateDot(.needsYou, .amber)
@@ -5035,7 +5034,6 @@ public struct AgentsSidebarDrawerPanelView: View {
                 size: PocketIonSpec.Ring.inline,
                 label: lang.t("Running", "运行中")
             )
-            .sidebarRingEndsOnTheEdge(size: PocketIonSpec.Ring.inline)
             .accessibilityIdentifier("loading-four-dots-\(row.id)")
         } else if row.statusCategory == .failed {
             stateDot(.failed, .coral)

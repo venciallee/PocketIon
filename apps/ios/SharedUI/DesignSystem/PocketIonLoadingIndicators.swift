@@ -80,8 +80,8 @@ public struct PocketIonRingSpinner: View {
         .modifier(RingAccessibilityModifier(label: label))
     }
 
-    /// The line lies on the edge of the `size` box: half of it is outside.
-    public static func lineWidth(size: CGFloat) -> CGFloat {
+    /// The line lies inside the `size` box, whether the ring turns, stands still or is done.
+    static func lineWidth(size: CGFloat) -> CGFloat {
         max(1.4, size * (PocketIonMetrics.Progress.inlineRingLineWidth / PocketIonMetrics.Progress.inlineRingSize))
     }
 
@@ -89,7 +89,7 @@ public struct PocketIonRingSpinner: View {
         let strokeWidth = Self.lineWidth(size: size)
         return ZStack {
             Circle()
-                .stroke(completedTint.opacity(0.28), lineWidth: strokeWidth)
+                .strokeBorder(completedTint.opacity(0.28), lineWidth: strokeWidth)
             PocketIonCheckmarkShape()
                 .trim(from: 0, to: checkTrim)
                 .stroke(
@@ -184,6 +184,7 @@ internal struct PocketIonRingDrawing: View {
                     .stroke(stroke, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
                     .rotationEffect(.degrees(-85))
             }
+            .padding(lineWidth / 2)
             .frame(width: size, height: size)
         }
     }
