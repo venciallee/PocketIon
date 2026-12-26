@@ -471,14 +471,40 @@ public class WorkspaceAndAutomationStore(
         targetInstanceUuid: String? = null,
         isScreenVisible: Boolean = true,
         isUnderPressure: Boolean = false,
+    ): List<AutomationItem> = readAutomations(
+        client = client,
+        silent = silent,
+        includeAllOnlineLocalHosts = includeAllOnlineLocalHosts,
+        targetInstanceUuid = targetInstanceUuid,
+        isScreenVisible = isScreenVisible,
+        isUnderPressure = isUnderPressure,
+    )
+
+    /**
+     * @param onFailureBesideList for a list that was pulled: it got nothing new, and the rows it has stay without a banner.
+     *   The page itself still says that the sign-in has expired, and why it is empty.
+     */
+    @Throws(Throwable::class)
+    internal suspend fun readAutomations(
+        client: AntigravityKmpRpcClient?,
+        silent: Boolean = false,
+        includeAllOnlineLocalHosts: Boolean = false,
+        targetInstanceUuid: String? = null,
+        isScreenVisible: Boolean = true,
+        isUnderPressure: Boolean = false,
+        onFailureBesideList: (() -> Unit)? = null,
     ): List<AutomationItem> {
-        if (client == null) return _state.value.automations
+        if (client == null) {
+            onFailureBesideList?.invoke()
+            return _state.value.automations
+        }
         val targetHostKey = targetInstanceUuid?.trim()?.takeIf { it.isNotEmpty() } ?: client.host.instanceId
         val circuitState = client.heartbeatArbiter?.effectiveCircuitState(targetHostKey) ?: HostCircuitState.HEALTHY
         val pressureOrShedding = isUnderPressure || client.isWeakNetworkLink(targetHostKey)
         if ((silent && shouldShedAuxiliaryMetadata(isScreenVisible = isScreenVisible, circuitState = circuitState, isUnderPressure = pressureOrShedding)) ||
             circuitState == HostCircuitState.CIRCUIT_OPEN
         ) {
+            onFailureBesideList?.invoke()
             return _state.value.automations
         }
         val readGeneration = _state.updateAndGet {
@@ -540,10 +566,15 @@ public class WorkspaceAndAutomationStore(
             if (!silent) endLoadingAutomations(readGeneration)
             // An expired sign-in stays until the user acts on it, so even a quiet refresh has to say so.
             val isAboutCurrentHosts = _state.value.automationsReadGeneration == readGeneration
-            if (isAboutCurrentHosts && (!silent || e is AntigravityRpcError.Unauthorized)) {
+            // A banner that is there already says the newest reason itself.
+            val isSaidBesideList = onFailureBesideList != null &&
+                _state.value.let { it.automations.isNotEmpty() && it.automationsLoadError == null }
+            if (isAboutCurrentHosts && (e is AntigravityRpcError.Unauthorized || (!silent && !isSaidBesideList))) {
                 val message = ProtocolCompatibilityEngine.formatUserFacingRpcError(e)
                 _state.update { it.copy(automationsLoadError = message) }
                 recordCapabilityError(message)
+            } else if (isAboutCurrentHosts) {
+                onFailureBesideList?.invoke()
             }
             _state.value.automations
         }
