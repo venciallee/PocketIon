@@ -2671,9 +2671,9 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertEqual(close.label, "Close")
         attachScreenshot(named: "Version_Sheet")
         let screen = app.windows.firstMatch.frame
-        let boxes = app.descendants(matching: .any).matching(identifier: "sheet-section-box")
-        let lowest = boxes.element(boundBy: boxes.count - 1)
-        XCTAssertLessThan(screen.maxY - lowest.frame.maxY, 60, "The sheet must end below its last box, without empty room")
+        let advice = app.descendants(matching: .any)["compat-sheet-advice"].firstMatch
+        XCTAssertTrue(advice.exists, "Nothing to update: the last thing in the sheet is what that means")
+        XCTAssertLessThan(screen.maxY - advice.frame.maxY, 60, "The sheet must end below its last line, without empty room")
         close.tap()
         XCTAssertTrue(waitForNonExistence(close, timeout: 5))
 
@@ -5897,6 +5897,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
             unreadSheet.waitForExistence(timeout: 5),
             "Tapping home-unread-overflow must open home-unread-sheet"
         )
+        assertHomeListFrame(unreadSheet, in: app)
         XCTAssertTrue(
             unreadSheet.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Unread · ")).firstMatch.exists,
             "The title says how many"
