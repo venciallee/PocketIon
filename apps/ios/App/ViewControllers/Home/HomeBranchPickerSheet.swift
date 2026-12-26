@@ -396,7 +396,7 @@ struct HomeBranchPickerSheet: View {
     private func stateCard(_ content: PageContent, query: String) -> some View {
         switch content {
         case .refused:
-            failedCard(content, PocketIonWords.refusedAccess(computer, lang), PocketIonWords.signInThere(lang))
+            failedCard(content, PocketIonWords.refusedAccess(computer, lang), PocketIonWords.signInAgain(computer, lang))
         case .offline:
             failedCard(content, PocketIonWords.isOffline(computer, lang), startOnDefaultBranch)
         case .failed:

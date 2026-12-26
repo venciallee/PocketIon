@@ -76,8 +76,13 @@ public struct PocketIonRingSpinner: View {
         .modifier(RingAccessibilityModifier(label: label))
     }
 
+    /// The line lies on the edge of the `size` box: half of it is outside.
+    public static func lineWidth(size: CGFloat) -> CGFloat {
+        max(1.4, size * (PocketIonMetrics.Progress.inlineRingLineWidth / PocketIonMetrics.Progress.inlineRingSize))
+    }
+
     private var checkMark: some View {
-        let strokeWidth = PocketIonRingDrawing.strokeWidth(for: size)
+        let strokeWidth = Self.lineWidth(size: size)
         return ZStack {
             Circle()
                 .stroke(completedTint.opacity(0.28), lineWidth: strokeWidth)
@@ -147,14 +152,10 @@ internal struct PocketIonRingDrawing: View {
     /// How much of the circle the arc covers when its length stands still.
     private static let stillArcFraction: CGFloat = 0.28
 
-    static func strokeWidth(for size: CGFloat) -> CGFloat {
-        max(1.4, size * (PocketIonMetrics.Progress.inlineRingLineWidth / PocketIonMetrics.Progress.inlineRingSize))
-    }
-
     var body: some View {
         let stroke = tint ?? AntigravityTheme.brandRingStroke
         let track = tint.map { $0.opacity(0.16) } ?? AntigravityTheme.brandRingTrack
-        let lineWidth = Self.strokeWidth(for: size)
+        let lineWidth = PocketIonRingSpinner.lineWidth(size: size)
 
         if isAnimated {
             CoreAnimationRotatingArcView(
@@ -179,6 +180,19 @@ internal struct PocketIonRingDrawing: View {
                     .rotationEffect(.degrees(-85))
             }
             .frame(width: size, height: size)
+        }
+    }
+}
+
+/// The usual ring under a mark that would turn (`TurningBrandRing`) but stands still. Nothing unless Reduce Motion is on.
+public struct UsualRingUnderStillMark: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    public init() {}
+
+    public var body: some View {
+        if reduceMotion {
+            PocketIonRingSpinner(size: PocketIonSpec.SignIn.ring)
         }
     }
 }
@@ -569,6 +583,17 @@ internal struct WidthShareLayout: Layout {
             at: bounds.origin,
             proposal: ProposedViewSize(width: bounds.width * share, height: bounds.height)
         )
+    }
+}
+
+extension View {
+    /// Gives a grey bar the height of the line it stands for, at every text size, so that nothing jumps when the text comes.
+    func pocketIonStandsForText(_ style: PocketIonTypography.Style, maxPointSize: CGFloat? = nil) -> some View {
+        Text(verbatim: " ")
+            .pocketIonFont(style, maxPointSize: maxPointSize)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .hidden()
+            .overlay(alignment: .leading) { self }
     }
 }
 

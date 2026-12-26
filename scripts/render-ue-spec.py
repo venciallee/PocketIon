@@ -66,21 +66,35 @@ def ago(then: int, now: int, offset: int, style: str, zh: bool) -> str:
     return f"{month} {a.day}" if a.year == b.year else f"{month} {a.day}, {a.year}"
 
 
+def known(then: int, now: int, ahead: int) -> bool:
+    """A time that is missing (0) or in the future shows nothing. Two clocks are never quite the same: a little ahead is now."""
+    return 0 < then <= now + ahead
+
+
+def took_ms(ms: int | None, zh: bool) -> str | None:
+    return None if ms is None or ms <= 0 else took(max(1, ms // 1000), zh)
+
+
 def clock(seconds: int) -> str:
     s = max(0, seconds)
     return f"{s // 3600}:{s // 60 % 60:02}:{s % 60:02}" if s >= 3600 else f"{s // 60}:{s % 60:02}"
 
 
-def took(seconds: int, zh: bool) -> str:
+def took(seconds: int, zh: bool, style: str = "row") -> str:
+    def unit(n: int, short: str, long: str, han: str) -> str:
+        if zh:
+            return f"{n} {han}"
+        return f"{n} {long}{'' if n == 1 else 's'}" if style == "voice" else f"{n}{short}"
+
     s = max(0, seconds)
     if s < 60:
-        return f"{s} 秒" if zh else f"{s}s"
-    if s < 3600:
-        return f"{s // 60} 分钟" if zh else f"{s // 60}m"
+        return unit(s, "s", "second", "秒")
     h, m = s // 3600, s // 60 % 60
-    if m == 0:
-        return f"{h} 小时" if zh else f"{h}h"
-    return f"{h} 小时 {m} 分钟" if zh else f"{h}h {m}m"
+    minutes = unit(m, "m", "minute", "分钟")
+    if h == 0:
+        return minutes
+    hours = unit(h, "h", "hour", "小时")
+    return hours if m == 0 else f"{hours} {minutes}"
 
 
 def at(text: str) -> int:
@@ -97,7 +111,11 @@ AGO_CASES = [
     ("2026-03-08 17:00:00", NOW, 8), ("2026-03-08 15:00:00", NOW, 8), ("2026-03-09 03:00:00", NOW, -7),
 ]
 CLOCK_CASES = [0, 42, 372, 3599, 3849]
-TOOK_CASES = [0, 42, 60, 372, 3600, 3849, 7200]
+TOOK_CASES = [0, 1, 42, 60, 372, 3600, 3849, 7200]
+TOOK_MS_CASES = [None, -1, 0, 450, 2400, 59999, 372000]
+# then: missing, 1970, one minute ahead, a second more, yesterday 23:50 at 00:10, a row that said now, a minute later
+KNOWN_CASES = [(0, NOW), (-86400, NOW), ("2026-03-10 09:31:00", NOW), ("2026-03-10 09:31:01", NOW), ("2026-03-09 23:50:00", "2026-03-10 00:10:00"),
+               ("2026-03-10 09:29:30", NOW), ("2026-03-10 09:29:30", "2026-03-10 09:31:00")]
 
 
 # ------------------------------------------------------------------ helpers
@@ -117,8 +135,13 @@ def sq(text: str) -> str:
     return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-def num(value: float) -> str:
-    return f"{value:g}"
+def num(value: float | None) -> str:
+    """None: this platform's own part decides, so it has no number of ours."""
+    return "the system’s" if value is None else f"{value:g}"
+
+
+def timed(template: str, d: dict) -> str:
+    return template.strip("\n").replace("@EVERY@", str(d["time"]["every"])).replace("@AHEAD@", str(d["time"]["ahead"]))
 
 
 # ------------------------------------------------------------------ Swift
@@ -128,9 +151,9 @@ def swift(d: dict) -> str:
     for group, items in d["size"].items():
         o.append(f"    public enum {cap(group)} {{")
         for k, (use, ios, _) in items.items():
-            o += [f"        /// {use}", f"        public static let {k}: CGFloat = {num(ios)}"]
+            o += [f"        /// {use}", f"        public static let {k}: CGFloat = {num(ios)}"] if ios is not None else []
         o += ["    }", ""]
-    o += ["    /// The only distances there are.", f"    public static let steps: [CGFloat] = {d['steps']}", "", "    /// How many a list shows before the rest", "    public enum Limit {"]
+    o += ["    /// The only distances there are.", f"    public static let steps: [CGFloat] = {d['steps']}", "", "    /// From here on a list or a row looks different", "    public enum Limit {"]
     for k, (use, n) in d["limit"].items():
         o += [f"        /// {use}", f"        public static let {k}: Int = {n}"]
     o += ["    }", "", "    /// Grey bars, where a list will be. Heights in points, widths and opacity as shares of 1", "    public enum Bars {"]
@@ -180,7 +203,7 @@ def swift(d: dict) -> str:
     for k, (en, zh, use, never) in d["words"]["patterns"].items():
         f = lambda s: sq(s).replace("{what}", "\\(what)")
         o += [f"    /// {use}. Not: {never}", f"    public static func {k}(_ what: String, _ language: AppLanguage) -> String {{ language.t({f(en)}, {f(zh)}) }}"]
-    o += ["    /// 7, 99+", "    public static func short(_ count: Int) -> String { count > 99 ? \"99+\" : \"\\(count)\" }", "}", "", SWIFT_TIME.strip("\n"), ""]
+    o += ["    /// 7, 99+", "    public static func short(_ count: Int) -> String { count > 99 ? \"99+\" : \"\\(count)\" }", "}", "", timed(SWIFT_TIME, d), ""]
     return "\n".join(o)
 
 
@@ -209,6 +232,26 @@ public enum PocketIonTime {
         case line
         /// For VoiceOver: 5 minutes ago
         case voice
+    }
+
+    /// Seconds. A page that shows times makes them again this often while it is on the screen.
+    public static let every: Double = @EVERY@
+    /// Seconds. Two clocks are never quite the same: up to this far ahead of the phone’s is now, more isn’t shown.
+    public static let ahead: Int = @AHEAD@
+
+    /// `ago` for a time that may be missing. nil, so no text and no space for it, when there is none or it is in the future.
+    public static func agoOrNil(
+        _ then: Date?, now: Date = Date(), timeZone: TimeZone = .current, style: Style = .row, _ language: AppLanguage
+    ) -> String? {
+        guard let then, isKnown(then, now: now) else { return nil }
+        return ago(then, now: now, timeZone: timeZone, style: style, language)
+    }
+
+    /// False for a time that is missing (nil, 1970 or before) or in the future.
+    public static func isKnown(_ then: Date?, now: Date = Date()) -> Bool {
+        guard let then else { return false }
+        let at = then.timeIntervalSince1970.rounded(.down)
+        return at > 0 && at <= now.timeIntervalSince1970.rounded(.down) + Double(ahead)
     }
 
     public static func ago(
@@ -257,13 +300,24 @@ public enum PocketIonTime {
         return s >= 3_600 ? "\(s / 3_600):\(two(s / 60 % 60)):\(two(s % 60))" : "\(s / 60):\(two(s % 60))"
     }
 
-    /// How long it took: 42s, 6m, 1h 4m
-    public static func took(_ seconds: Int, _ language: AppLanguage) -> String {
+    /// How long it took: 42s, 6m, 1h 4m. `.voice` says it in full: 1 hour 4 minutes
+    public static func took(_ seconds: Int, style: Style = .row, _ language: AppLanguage) -> String {
+        func unit(_ n: Int, _ short: String, _ long: String, _ han: String) -> String {
+            language.t(style == .voice ? "\(n) \(long)\(n == 1 ? "" : "s")" : "\(n)\(short)", "\(n) \(han)")
+        }
         let s = max(0, seconds)
-        if s < 60 { return language.t("\(s)s", "\(s) 秒") }
-        if s < 3_600 { return language.t("\(s / 60)m", "\(s / 60) 分钟") }
+        if s < 60 { return unit(s, "s", "second", "秒") }
         let h = s / 3_600, m = s / 60 % 60
-        return m == 0 ? language.t("\(h)h", "\(h) 小时") : language.t("\(h)h \(m)m", "\(h) 小时 \(m) 分钟")
+        let minutes = unit(m, "m", "minute", "分钟")
+        if h == 0 { return minutes }
+        let hours = unit(h, "h", "hour", "小时")
+        return m == 0 ? hours : "\(hours) \(minutes)"
+    }
+
+    /// `took` for milliseconds: whole seconds, at least one. nil when nobody measured it.
+    public static func tookOrNil(milliseconds: Int?, style: Style = .row, _ language: AppLanguage) -> String? {
+        guard let milliseconds, milliseconds > 0 else { return nil }
+        return took(max(1, milliseconds / 1_000), style: style, language)
     }
 
     private static let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
@@ -295,9 +349,9 @@ def kotlin(d: dict) -> str:
     for group, items in d["size"].items():
         o.append(f"    public object {cap(group)} {{")
         for k, (use, _, android) in items.items():
-            o += [f"        /** {use} */", f"        public const val {up(k)}: Int = {num(android)}"]
+            o += [f"        /** {use} */", f"        public const val {up(k)}: Int = {num(android)}"] if android is not None else []
         o += ["    }", ""]
-    o += ["    /** The only distances there are. */", f"    public val steps: List<Int> = listOf({', '.join(map(str, d['steps']))})", "", "    /** How many a list shows before the rest */", "    public object Limit {"]
+    o += ["    /** The only distances there are. */", f"    public val steps: List<Int> = listOf({', '.join(map(str, d['steps']))})", "", "    /** From here on a list or a row looks different */", "    public object Limit {"]
     for k, (use, n) in d["limit"].items():
         o += [f"        /** {use} */", f"        public const val {up(k)}: Int = {n}"]
     o += ["    }", "", "    /** Grey bars, where a list will be. Heights in dp, widths and opacity as shares of 1 */", "    public object Bars {"]
@@ -339,7 +393,7 @@ def kotlin(d: dict) -> str:
     for k, (en, zh, use, never) in d["words"]["patterns"].items():
         f = lambda s: q(s).replace("{what}", "${what}")
         o += [f"    /** {use}. Not: {never} */", f"    public fun {k}(what: String, language: AppLanguage): String = language.t({f(en)}, {f(zh)})"]
-    o += ["    /** 7, 99+ */", "    public fun short(count: Int): String = if (count > 99) \"99+\" else \"$count\"", "}", "", KOTLIN_TIME.strip("\n"), ""]
+    o += ["    /** 7, 99+ */", "    public fun short(count: Int): String = if (count > 99) \"99+\" else \"$count\"", "}", "", timed(KOTLIN_TIME, d), ""]
     return "\n".join(o)
 
 
@@ -372,6 +426,20 @@ public object UeTime {
         /** For TalkBack: 5 minutes ago */
         VOICE,
     }
+
+    /** A page that shows times makes them again this often while it is on the screen. */
+    public const val EVERY_MS: Long = @EVERY@_000L
+
+    /** Two clocks are never quite the same: up to this far ahead of the phone’s is now, more isn’t shown. */
+    public const val AHEAD_MS: Long = @AHEAD@_000L
+
+    /** [ago] for a time that may be missing. `null`, so no text and no space for it, when there is none or it is in the future. */
+    public fun agoOrNull(thenMs: Long?, nowMs: Long, utcOffsetSeconds: Int, language: AppLanguage, style: Style = Style.ROW): String? =
+        if (thenMs != null && isKnown(thenMs, nowMs)) ago(thenMs, nowMs, utcOffsetSeconds, language, style) else null
+
+    /** False for a time that is missing (`null`, 1970 or before) or in the future. */
+    public fun isKnown(thenMs: Long?, nowMs: Long): Boolean =
+        thenMs != null && thenMs > 0L && thenMs.floorDiv(1_000L) <= (nowMs + AHEAD_MS).floorDiv(1_000L)
 
     /** [utcOffsetSeconds] is the phone's own, at [nowMs]: `TimeZone.getDefault().getOffset(nowMs) / 1000`. */
     public fun ago(thenMs: Long, nowMs: Long, utcOffsetSeconds: Int, language: AppLanguage, style: Style = Style.ROW): String {
@@ -414,18 +482,23 @@ public object UeTime {
         return if (s >= 3_600L) "${s / 3_600L}:${two(s / 60L % 60L)}:${two(s % 60L)}" else "${s / 60L}:${two(s % 60L)}"
     }
 
-    /** How long it took: 42s, 6m, 1h 4m */
-    public fun took(seconds: Long, language: AppLanguage): String {
+    /** How long it took: 42s, 6m, 1h 4m. [Style.VOICE] says it in full: 1 hour 4 minutes */
+    public fun took(seconds: Long, language: AppLanguage, style: Style = Style.ROW): String {
+        fun unit(n: Long, short: String, long: String, han: String): String =
+            language.t(if (style == Style.VOICE) "$n $long${if (n == 1L) "" else "s"}" else "$n$short", "$n $han")
         val s = seconds.coerceAtLeast(0L)
+        if (s < 60L) return unit(s, "s", "second", "秒")
         val h = s / 3_600L
         val m = s / 60L % 60L
-        return when {
-            s < 60L -> language.t("${s}s", "$s 秒")
-            s < 3_600L -> language.t("${m}m", "$m 分钟")
-            m == 0L -> language.t("${h}h", "$h 小时")
-            else -> language.t("${h}h ${m}m", "$h 小时 $m 分钟")
-        }
+        val minutes = unit(m, "m", "minute", "分钟")
+        if (h == 0L) return minutes
+        val hours = unit(h, "h", "hour", "小时")
+        return if (m == 0L) hours else "$hours $minutes"
     }
+
+    /** [took] for milliseconds: whole seconds, at least one. `null` when nobody measured it. */
+    public fun tookOrNull(milliseconds: Long?, language: AppLanguage, style: Style = Style.ROW): String? =
+        milliseconds?.takeIf { it > 0L }?.let { took((it / 1_000L).coerceAtLeast(1L), language, style) }
 
     private val months = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
     private val monthsFull = listOf(
@@ -453,6 +526,11 @@ def cases() -> list[tuple[int, int, int, str, bool, str]]:
     return [(at(a), at(b), h * 3600, style, zh, ago(at(a), at(b), h * 3600, style, zh)) for a, b, h in AGO_CASES for style in ("row", "line", "voice") for zh in (False, True)]
 
 
+def known_cases(d: dict) -> list[tuple[int, int, str | None]]:
+    seconds = [(a if isinstance(a, int) else at(a), at(b)) for a, b in KNOWN_CASES]
+    return [(a, b, ago(a, b, 0, "line", False) if known(a, b, d["time"]["ahead"]) else None) for a, b in seconds]
+
+
 def swift_test(d: dict) -> str:
     o = [f"// {HEAD}", "", "import Foundation", "import XCTest", "@testable import AntigravityData", "", "final class PocketIonSpecTests: XCTestCase {", "    func testAgo() {",
          "        let cases: [(Int, Int, Int, PocketIonTime.Style, AppLanguage, String)] = ["]
@@ -462,6 +540,16 @@ def swift_test(d: dict) -> str:
     o += [f"        XCTAssertEqual(PocketIonTime.clock({s}), {sq(clock(s))})" for s in CLOCK_CASES]
     for s in TOOK_CASES:
         o += [f"        XCTAssertEqual(PocketIonTime.took({s}, .english), {sq(took(s, False))})", f"        XCTAssertEqual(PocketIonTime.took({s}, .zhHans), {sq(took(s, True))})"]
+        o += [f"        XCTAssertEqual(PocketIonTime.took({s}, style: .voice, .{lang}), {sq(took(s, zh, 'voice'))})" for lang, zh in (("english", False), ("zhHans", True))]
+    o += ["    }", "", "    func testATimeThatIsMissingOrInTheFutureShowsNothing() {",
+          "        func shown(_ then: Int, _ now: Int, _ style: PocketIonTime.Style) -> String? {",
+          "            PocketIonTime.agoOrNil(Date(timeIntervalSince1970: Double(then)), now: Date(timeIntervalSince1970: Double(now)), timeZone: TimeZone(secondsFromGMT: 0)!, style: style, .english)",
+          "        }", "        XCTAssertNil(PocketIonTime.agoOrNil(nil, .english))", "        XCTAssertNil(PocketIonTime.agoOrNil(.distantPast, .english))", "        XCTAssertNil(PocketIonTime.agoOrNil(.distantFuture, .english))"]
+    for a, b, want in known_cases(d):
+        o.append(f"        XCTAssertEqual(shown({a}, {b}, .line), {sq(want) if want else 'nil'})")
+    for ms in TOOK_MS_CASES:
+        for lang, zh in ((".english", False), (".zhHans", True)):
+            o.append(f"        XCTAssertEqual(PocketIonTime.tookOrNil(milliseconds: {'nil' if ms is None else ms}, {lang}), {sq(took_ms(ms, zh)) if took_ms(ms, zh) else 'nil'})")
     o += ["    }", "", "    func testTheFirstStateThatIsTrue() {"]
     for args, want in STATE_CASES:
         o.append("        XCTAssertEqual(PocketIonConversationState.of(" + ", ".join(f"{k}: {str(v).lower()}" for k, v in args.items()) + f"), .{want})")
@@ -485,6 +573,15 @@ def kotlin_test(d: dict) -> str:
     o += [f"        assertEquals({q(clock(s))}, UeTime.clock({s}L))" for s in CLOCK_CASES]
     for s in TOOK_CASES:
         o += [f"        assertEquals({q(took(s, False))}, UeTime.took({s}L, AppLanguage.ENGLISH))", f"        assertEquals({q(took(s, True))}, UeTime.took({s}L, AppLanguage.ZH_HANS))"]
+        o += [f"        assertEquals({q(took(s, zh, 'voice'))}, UeTime.took({s}L, AppLanguage.{lang}, UeTime.Style.VOICE))" for lang, zh in (("ENGLISH", False), ("ZH_HANS", True))]
+    o += ["    }", "", "    @Test", "    fun aTimeThatIsMissingOrInTheFutureShowsNothing() {",
+          "        fun shown(then: Long, now: Long): String? = UeTime.agoOrNull(then * 1_000L, now * 1_000L, 0, AppLanguage.ENGLISH, UeTime.Style.LINE)",
+          "        assertEquals(null, UeTime.agoOrNull(null, 1L, 0, AppLanguage.ENGLISH))"]
+    for a, b, want in known_cases(d):
+        o.append(f"        assertEquals({q(want) if want else 'null'}, shown({a}L, {b}L))")
+    for ms in TOOK_MS_CASES:
+        for lang, zh in (("ENGLISH", False), ("ZH_HANS", True)):
+            o.append(f"        assertEquals({q(took_ms(ms, zh)) if took_ms(ms, zh) else 'null'}, UeTime.tookOrNull({'null' if ms is None else f'{ms}L'}, AppLanguage.{lang}))")
     o += ["    }", "", "    @Test", "    fun theFirstStateThatIsTrue() {"]
     for args, want in STATE_CASES:
         o.append(f"        assertEquals(UeConversationState.{up(want)}, UeConversationState.of(" + ", ".join(f"{k} = {str(v).lower()}" for k, v in args.items()) + "))")
@@ -541,7 +638,7 @@ def text(d: dict) -> str:
     w = d["words"]
     o += ["## Words", ""] + table(["", ""], w["rules"]) + table(["Say", "说", "It is", "Not"], [[x["en"], x["zh"], x["is"], x["not"]] for x in w["things"]])
     o += table(["Button, state", "", "When", "Not"], [[en, zh, use, never] for en, zh, use, never in w["fixed"].values()] + [[en, zh, use, never] for en, zh, use, never in w["patterns"].values()])
-    o += ["## Time and numbers", ""] + table(["Where", "English", "中文"], d["time"]["rules"]) + [d["time"]["note"], ""]
+    o += ["## Time and numbers", ""] + table(["Where", "English", "中文"], d["time"]["rules"]) + [d["time"]["note"], "", d["time"]["missing"], ""]
     return "\n".join(o)
 
 

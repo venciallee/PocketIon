@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
@@ -29,6 +30,8 @@ import dev.antigravity.android.core.ui.theme.AntigravityExtendedColors
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
+import dev.antigravity.android.ui.time.LocalPageNow
+import dev.antigravity.android.ui.time.RowTime
 import dev.antigravity.shared.model.ConversationRowActivity
 import dev.antigravity.shared.model.UeSpec
 
@@ -58,7 +61,7 @@ internal fun SearchConversationRow(
     cascadeId: String,
     title: String,
     project: String,
-    relativeTime: String,
+    updatedAtMs: Long?,
     activity: ConversationRowActivity?,
     segmentPosition: PocketIonSegmentedPosition,
     animated: Boolean,
@@ -68,6 +71,7 @@ internal fun SearchConversationRow(
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val word = activity?.localizedLabel(LocalAppLanguage.current.isChinese)
+    val hasTime = LocalPageNow.current.isKnown(updatedAtMs)
     PocketIonListRow(
         title = title,
         titleWeight = FontWeight.Normal,
@@ -89,23 +93,22 @@ internal fun SearchConversationRow(
                 overflow = TextOverflow.Ellipsis,
             )
         },
-        trailingContent = {
-            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.Top) {
-                Box(modifier = Modifier.height(style.spacing.s24), contentAlignment = Alignment.CenterEnd) {
-                    Text(
-                        text = relativeTime,
-                        style = style.typography.bodyMedium,
-                        color = colors.inkSecondary,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                }
-                Box(modifier = Modifier.height(style.spacing.s20), contentAlignment = Alignment.CenterEnd) {
-                    if (activity != null) {
-                        SearchActivityMark(cascadeId = cascadeId, activity = activity, animated = animated)
+        trailingContent = when {
+            hasTime -> ({
+                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.Top) {
+                    Box(modifier = Modifier.heightIn(min = style.spacing.s24), contentAlignment = Alignment.CenterEnd) {
+                        RowTime(cascadeId = cascadeId, thenMs = updatedAtMs)
+                    }
+                    Box(modifier = Modifier.height(style.spacing.s20), contentAlignment = Alignment.CenterEnd) {
+                        if (activity != null) {
+                            SearchActivityMark(cascadeId = cascadeId, activity = activity, animated = animated)
+                        }
                     }
                 }
-            }
+            })
+            // Without a time the mark is alone and stands in the middle of the row.
+            activity != null -> ({ SearchActivityMark(cascadeId = cascadeId, activity = activity, animated = animated) })
+            else -> null
         },
     )
 }

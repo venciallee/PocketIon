@@ -1,0 +1,163 @@
+package dev.antigravity.android
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import dev.antigravity.android.core.ui.components.PocketIonPopupSpec
+import dev.antigravity.android.core.ui.components.SheetKind
+import dev.antigravity.android.core.ui.theme.AntigravityTheme
+import dev.antigravity.android.ui.review.ArtifactsSheet
+import dev.antigravity.shared.domain.AntigravityCoreCoordinator
+import dev.antigravity.shared.model.UeSpec
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.ParameterizedRobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import kotlin.math.abs
+
+internal class SheetUnderTest(
+    val name: String,
+    val kind: SheetKind,
+    val content: @Composable (onDismiss: () -> Unit) -> Unit,
+) {
+    override fun toString(): String = name
+}
+
+/** Every sheet that is built from PocketIonModalSheet. Add yours, and it is measured like the others. */
+internal val sheetsUnderTest: List<SheetUnderTest> = listOf(
+    SheetUnderTest("artifacts", SheetKind.List) { onDismiss ->
+        ArtifactsSheet(
+            coordinator = remember { AntigravityCoreCoordinator.createEsddVerificationCoordinator() },
+            onDismiss = onDismiss,
+        )
+    },
+    SheetUnderTest("sample-list", SheetKind.List) { SampleBranchesSheet(onDismiss = it) },
+    SheetUnderTest("sample-short", SheetKind.Short) { SamplePermissionsSheet(onDismiss = it, onBack = {}) },
+    SheetUnderTest("sample-form", SheetKind.Form) { SampleFormSheet(onDismiss = it) },
+)
+
+/** Where things are in every sheet, whatever it is about. */
+@RunWith(ParameterizedRobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w412dp-h915dp-xhdpi")
+class PocketIonSheetFrameTest(private val name: String) {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private val sheet = sheetsUnderTest.first { it.name == name }
+
+    @After
+    fun resetTheNumber() {
+        PocketIonPopupSpec.edge = UeSpec.Distance.EDGE.dp
+    }
+
+    private fun open() {
+        composeRule.setContent { AntigravityTheme(darkTheme = true) { sheet.content {} } }
+        composeRule.waitForIdle()
+    }
+
+    private fun top(): Dp = composeRule.onNodeWithTag("sheet-handle", useUnmergedTree = true).getUnclippedBoundsInRoot().top
+
+    private fun assertDp(expected: Dp, actual: Dp, what: String) =
+        assertEquals("$name: $what should be $expected", expected.value, actual.value, 0.6f)
+
+    private fun assertBoxesAt(edge: Dp) {
+        val boxes = composeRule.onAllNodesWithTag("sheet-section-box", useUnmergedTree = true)
+        val count = boxes.fetchSemanticsNodes().size
+        assertTrue("$name has no box", count > 0)
+        repeat(count) { index ->
+            val box = boxes[index].getUnclippedBoundsInRoot()
+            assertDp(edge, box.left, "start of box $index")
+            assertDp(ScreenWidth - edge, box.right, "end of box $index")
+        }
+    }
+
+    @Test
+    fun `boxes are 16 from the sheet`() {
+        open()
+        assertBoxesAt(16.dp)
+    }
+
+    @Test
+    fun `text in a box starts at 32, or at 88 after an icon`() {
+        open()
+        val density = composeRule.density.density
+        val boxes = composeRule.onAllNodesWithTag("sheet-section-box", useUnmergedTree = true).fetchSemanticsNodes()
+        assertTrue("$name has no box", boxes.isNotEmpty())
+        boxes.forEachIndexed { index, box ->
+            val start = box.texts().minOf { it.positionInRoot.x } / density
+            assertTrue("$name: the text of box $index starts at $start", listOf(32f, 88f).any { abs(start - it) < 0.6f })
+        }
+    }
+
+    private fun SemanticsNode.texts(): List<SemanticsNode> {
+        val isText = SemanticsProperties.Text in config || SemanticsProperties.EditableText in config
+        return (if (isText) listOf(this) else emptyList()) + children.flatMap { it.texts() }
+    }
+
+    @Test
+    fun `one number moves the boxes of every sheet`() {
+        PocketIonPopupSpec.edge = 24.dp
+        open()
+        assertBoxesAt(24.dp)
+    }
+
+    @Test
+    fun `buttons in the header are 48`() {
+        open()
+        listOf("btn-sheet-back", "btn-sheet-action", "btn-sheet-search-clear").forEach { tag ->
+            val buttons = composeRule.onAllNodesWithTag(tag, useUnmergedTree = true)
+            repeat(buttons.fetchSemanticsNodes().size) { index ->
+                val button = buttons[index].getUnclippedBoundsInRoot()
+                assertDp(48.dp, button.bottom - button.top, "height of $tag")
+                assertTrue("$name: $tag is narrower than 48", button.right - button.left >= 47.5.dp)
+            }
+        }
+    }
+
+    @Test
+    fun `a list opens at half and is full once it is scrolled`() {
+        assumeTrue(sheet.kind == SheetKind.List)
+        open()
+        val opened = top()
+        assertTrue("$name opens at $opened, higher than half", opened >= ScreenHeight / 2 - 1.dp)
+        composeRule.onNodeWithTag("sheet-list").performTouchInput { swipeUp() }
+        composeRule.waitForIdle()
+        assertTrue("$name is at ${top()} after a scroll", top() <= FullTop)
+    }
+
+    @Test
+    fun `only a list has a handle`() {
+        open()
+        val handles = composeRule.onAllNodesWithTag("sheet-handle", useUnmergedTree = true).fetchSemanticsNodes().size
+        assertEquals(name, if (sheet.kind == SheetKind.List) 1 else 0, handles)
+    }
+
+    companion object {
+        val ScreenWidth = 412.dp
+        val ScreenHeight = 915.dp
+
+        /** Under the status bar, whatever its height is here. */
+        val FullTop = 56.dp
+
+        @JvmStatic
+        @ParameterizedRobolectricTestRunner.Parameters(name = "{0}")
+        fun sheets(): List<Array<Any>> = sheetsUnderTest.map { arrayOf(it.name) }
+    }
+}

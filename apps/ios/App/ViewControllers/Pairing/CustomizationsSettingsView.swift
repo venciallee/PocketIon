@@ -489,7 +489,7 @@ public struct CustomizationsSettingsView: View {
                 failedCard(
                     "lock.fill", .coral,
                     PocketIonWords.refusedAccess(computer, lang),
-                    PocketIonWords.signInThere(lang)
+                    PocketIonWords.signInAgain(computer, lang)
                 )
             } else {
                 failedCard(
@@ -540,6 +540,17 @@ public struct CustomizationsSettingsView: View {
             searchQuery = ""
         }
         .accessibilityIdentifier("customizations-empty-card")
+    }
+
+    /// The plugins came and the skills didn't. The skills that are there stay under it.
+    @ViewBuilder
+    private var skillsFailure: some View {
+        let title = PocketIonWords.couldnt(lang.t("load skills", "加载技能"), lang)
+        if catalog.skills.isEmpty {
+            failedCard("exclamationmark.triangle.fill", .coral, title, PocketIonWords.didntAnswer(computer, lang))
+        } else {
+            LoadFailedLine(text: title, retryIdentifier: "btn-skills-retry", onRetry: retryLoad)
+        }
     }
 
     private func nothingInTabCard(_ systemImage: String, _ title: String) -> some View {
@@ -623,9 +634,19 @@ public struct CustomizationsSettingsView: View {
     private var activeListCard: some View {
         switch selectedTab {
         case .skills:
-            if catalog.skills.isEmpty {
+            if catalog.hasSkillFailure && !store.isRefreshingCustomizations {
+                skillsFailure
+            } else if catalog.skills.isEmpty && store.isRefreshingCustomizations {
+                PocketIonSkeletonListCard(
+                    label: lang.t("skills", "技能"),
+                    lines: 2,
+                    hasLead: true,
+                    identifier: "skills-loading"
+                )
+            } else if catalog.skills.isEmpty {
                 nothingInTabCard("sparkles", lang.t("No skills yet", "暂无技能"))
-            } else {
+            }
+            if !catalog.skills.isEmpty {
                 PocketIonGroupedCard {
                     ForEach(Array(catalog.skills.enumerated()), id: \.element.id) { idx, skill in
                         let isPluginSkill = skill.scope.caseInsensitiveCompare("Plugin") == .orderedSame

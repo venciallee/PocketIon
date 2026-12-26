@@ -59,7 +59,7 @@ export const en: TranslationSchema = {
         number: '1',
         title: "Scan once, you're in",
         description:
-          'Open Remote Control on your computer and point your phone at the QR code. Done.',
+          'On your computer, open Antigravity → Settings → Environments and point your phone at the QR code. Done.',
       },
       {
         number: '2',

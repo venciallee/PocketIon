@@ -10,7 +10,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -52,20 +51,24 @@ fun PocketIonStateCard(
 ) {
     val style = LocalPocketIonStyle.current
     val spacing = style.spacing
-    val isOnPage = place == PocketIonStateCardPlace.PAGE
+
+    if (place == PocketIonStateCardPlace.SHEET) {
+        PlainStateMessage(title, modifier, subtitle, actionText, Modifier.testTag(actionTestTag), onActionClick, isWorking)
+        return
+    }
 
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(style.radii.card),
-        color = if (isOnPage) style.colors.surfaceElevated else Color.Transparent,
+        color = style.colors.surfaceElevated,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = spacing.s16, vertical = if (isOnPage) spacing.s20 else spacing.s24),
+                .padding(horizontal = spacing.s16, vertical = spacing.s20),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            if (isOnPage && icon != null) {
+            if (icon != null) {
                 AntigravityIconBadge(
                     icon = icon,
                     slot = iconSlot,

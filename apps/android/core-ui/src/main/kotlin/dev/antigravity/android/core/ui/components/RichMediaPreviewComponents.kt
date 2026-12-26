@@ -97,6 +97,7 @@ import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.markdown.InlineEmbedSizingPolicy
 import dev.antigravity.shared.model.CloudRelayWebNavigationPolicy
 import dev.antigravity.shared.model.UeSpec
+import dev.antigravity.shared.model.UeTime
 import dev.antigravity.shared.model.UeWords
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -1093,12 +1094,7 @@ internal fun SandboxedAudioPreviewRow(
     }
 }
 
-internal fun formatAudioDuration(ms: Int): String {
-    val totalSeconds = (ms / 1000).coerceAtLeast(0)
-    val minutes = totalSeconds / 60
-    val seconds = totalSeconds % 60
-    return "$minutes:${seconds.toString().padStart(2, '0')}"
-}
+internal fun formatAudioDuration(ms: Int): String = UeTime.clock(ms / 1_000L)
 
 /**
  * Native Android `PdfRenderer` page viewer for binary PDF bytes.

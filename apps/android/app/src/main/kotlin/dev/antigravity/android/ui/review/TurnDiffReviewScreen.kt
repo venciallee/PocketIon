@@ -3,7 +3,6 @@ package dev.antigravity.android.ui.review
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -327,8 +326,6 @@ fun TurnDiffReviewScreen(
         mgr?.setPrimaryClip(ClipData.newPlainText(clean, clean))
         feedbackBanner = lang.t("Copied $clean", "已复制 $clean")
     }
-
-    BackHandler(enabled = openedFilePath != null) { openedFilePath = null }
 
     Box(modifier = modifier.fillMaxSize()) {
         Scaffold(
@@ -1199,13 +1196,6 @@ fun RichArtifactViewerSheet(
             resolvedResource?.textContent.orEmpty()
         }.ifBlank { artifact.summary.ifBlank { cleanPath } }
     }
-    val metaCaption = remember(artifact.version, artifact.updatedAtEpochMs, lang) {
-        val rel = formatRelativeArtifactTime(artifact.updatedAtEpochMs, lang.isChinese)
-        buildList {
-            add("v${artifact.version}")
-            if (rel.isNotBlank()) add(rel)
-        }.joinToString(" · ")
-    }
 
     fun copyPayload(text: String) {
         val mgr = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -1300,10 +1290,10 @@ fun RichArtifactViewerSheet(
                 contentPadding = PaddingValues(horizontal = spacing.s20, vertical = spacing.s12),
                 header = {
                     item(key = "artifact-meta", contentType = "chrome") {
-                        Text(
-                            text = metaCaption,
-                            style = style.typography.secondary,
-                            color = colors.inkSecondary,
+                        ArtifactVersionCaption(
+                            version = artifact.version,
+                            updatedAtMs = artifact.updatedAtEpochMs,
+                            textStyle = style.typography.secondary,
                         )
                     }
                 },
@@ -1321,10 +1311,10 @@ fun RichArtifactViewerSheet(
             verticalArrangement = Arrangement.spacedBy(spacing.s12),
         ) {
             if (!loading.isWaiting) {
-                Text(
-                    text = metaCaption,
-                    style = style.typography.secondary,
-                    color = colors.inkSecondary,
+                ArtifactVersionCaption(
+                    version = artifact.version,
+                    updatedAtMs = artifact.updatedAtEpochMs,
+                    textStyle = style.typography.secondary,
                 )
             }
 

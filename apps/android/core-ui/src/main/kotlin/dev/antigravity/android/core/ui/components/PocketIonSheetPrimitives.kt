@@ -30,7 +30,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.motion.antigravityTactilePress
 import dev.antigravity.android.core.ui.theme.LocalAntigravityColors
@@ -150,13 +149,7 @@ fun PocketIonGroupCaption(
     }
 }
 
-/**
- * Full PocketIon v2 modal bottom sheet primitive built on [AntigravityMaterialSheetContainer]
- * (`shadowElevation = 0.dp`, single-source `28dp` top corners, `32×4dp` drag handle, hairline rim,
- * Board 153 spring/scrim motion, and standardized [PocketIonSheetHeader]).
- *
- * Feature screens should prefer this wrapper over hand-rolling sheet headers, padding, or scrims.
- */
+/** The sheet from before the one with a [SheetKind], which is the one to call. It goes in 21 to 23. */
 @Composable
 fun PocketIonModalSheet(
     title: String,
@@ -168,9 +161,12 @@ fun PocketIonModalSheet(
     trailingActionDestructive: Boolean = false,
     onTrailingActionClick: (() -> Unit)? = null,
     showCloseButton: Boolean = true,
+    /** The header's button, where it goes one step back instead of closing. */
+    onClose: () -> Unit = onDismiss,
     showDragHandle: Boolean = true,
     enableBackHandler: Boolean = true,
-    scrimTestTag: String? = null,
+    /** Something was typed or changed: a swipe or a tap outside doesn't throw it away. */
+    isDirty: Boolean = false,
     closeTestTag: String? = null,
     containerColor: Color = LocalAntigravityColors.current.surfaceSheetContainer,
     contentPadding: PaddingValues = PaddingValues(
@@ -178,7 +174,6 @@ fun PocketIonModalSheet(
         end = LocalPocketIonStyle.current.spacing.s12,
         bottom = LocalPocketIonStyle.current.spacing.s24,
     ),
-    animated: Boolean = true,
     backdrop: (@Composable BoxScope.() -> Unit)? = null,
     headerTrailingContent: (@Composable RowScope.() -> Unit)? = null,
     alignHeaderToContentEdge: Boolean = false,
@@ -192,13 +187,11 @@ fun PocketIonModalSheet(
         onDismiss = onDismiss,
         modifier = modifier,
         sheetModifier = sheetModifier,
-        scrimTestTag = scrimTestTag,
         enableBackHandler = enableBackHandler,
+        isDirty = isDirty,
         showDragHandle = showDragHandle,
         containerColor = containerColor,
-        shadowElevation = 0.dp,
         backdrop = backdrop,
-        animated = animated,
     ) {
         Column(
             modifier = Modifier
@@ -213,7 +206,7 @@ fun PocketIonModalSheet(
                 trailingActionDestructive = trailingActionDestructive,
                 onTrailingActionClick = onTrailingActionClick,
                 showCloseButton = showCloseButton,
-                onClose = onDismiss,
+                onClose = onClose,
                 closeTestTag = closeTestTag,
                 trailingContent = headerTrailingContent,
                 alignToContentEdge = alignHeaderToContentEdge,

@@ -1373,6 +1373,37 @@ extension AntigravitySessionStore {
         }
     }
 
+    private func showArtifacts(remote: [ArtifactSnapshot], steps: [CascadeStep]) {
+        let artifacts = ArtifactSnapshot.mergeUserVisible(remote: remote, steps: steps)
+        activeArtifacts = artifacts
+        harvestEmbedResources(from: artifacts)
+        if !artifacts.contains(where: { $0.artifactPath == selectedArtifactPath }) {
+            selectedArtifactPath = artifacts.first?.artifactPath ?? ""
+        }
+    }
+
+    /// A request that failed keeps the artifacts that are there and says why. A computer without this list has none of
+    /// its own: only those of the steps.
+    private func applyArtifacts(_ answer: Result<[ArtifactSnapshot], any Error>, steps: [CascadeStep]) {
+        switch answer {
+        case .success(let snapshots):
+            artifactsLoadFailure = nil
+            hasReadArtifacts = true
+            showArtifacts(remote: snapshots, steps: steps)
+        case .failure(let error) where SheetListFailure.isCancellation(error):
+            break
+        case .failure(let error):
+            let failure = SheetListFailure.from(error, channel: activeHost.channel)
+            artifactsLoadFailure = failure
+            hasReadArtifacts = failure == nil
+            // The sheet only says that the computer answered with an error. What it said is in the diagnostics.
+            if let failure {
+                recordConnectionDiagnostic(code: "Artifacts.failed", detail: "kind=\(failure.kind) \(failure.detail)")
+            }
+            showArtifacts(remote: failure == nil ? [] : activeArtifacts, steps: steps)
+        }
+    }
+
     public func loadLiveArtifactsAndDiffs(
         for cascadeId: String? = nil,
         includeArtifacts: Bool = true,
@@ -1384,7 +1415,9 @@ extension AntigravitySessionStore {
         let fallbackSteps = stepsByCascadeId[cid] ?? activeSteps
         guard let client = rpcClient else {
             if includeArtifacts {
-                showArtifacts([], of: cid, steps: fallbackSteps)
+                // Nothing was asked: what is there stays, with what the steps add, and none isn't "none".
+                artifactsLoadFailure = failureWithoutClient
+                showArtifacts(remote: activeArtifacts, steps: fallbackSteps)
             }
             hydrateLiveTurnDiffsFromStepsIfEmpty(for: cid)
             recordConnectionDiagnostic(code: "Diff.skipped", detail: "noClient files=\(activeTurnDiffs.count)")
@@ -1448,9 +1481,9 @@ extension AntigravitySessionStore {
                 stepIndex: cloudLatestTurnStepIndex,
                 isCloudHint: isCloudConversation
             )
-            let artifactsResult = await remoteArtifactsTask
+            let artifactsAnswer = await remoteArtifactsTask
             guard !Task.isCancelled, activeCascadeId == cid else { return }
-            applyArtifactsRead(artifactsResult, of: cid, steps: fallbackSteps)
+            if let artifactsAnswer { applyArtifacts(artifactsAnswer, steps: fallbackSteps) }
             outcome = diffs.isEmpty ? "remoteEmpty" : "remote"
             if !diffs.isEmpty {
                 activeTurnDiffs = diffs
@@ -1468,14 +1501,15 @@ extension AntigravitySessionStore {
             _ = await remoteArtifactsTask
             return
         } catch {
-            let artifactsResult = await remoteArtifactsTask
+            let artifactsAnswer = await remoteArtifactsTask
             guard !Task.isCancelled, activeCascadeId == cid else { return }
-            applyArtifactsRead(artifactsResult, of: cid, steps: fallbackSteps)
+            if let artifactsAnswer { applyArtifacts(artifactsAnswer, steps: fallbackSteps) }
             turnDiffLoadFailure = DiffLoadFailure.from(
                 error,
-                unsupportedMessage: activeHostCapabilities.userFacingUnsupportedMessage(for: .turnDiff)
+                unsupportedMessage: activeHostCapabilities.userFacingUnsupportedMessage(for: .turnDiff),
+                channel: activeHost.channel
             )
-            outcome = "failed kind=\(turnDiffLoadFailure?.kind.rawValue ?? "other")"
+            outcome = "failed kind=\(turnDiffLoadFailure?.kind.rawValue ?? "other") \(turnDiffLoadFailure?.detail ?? "")"
             if activeTurnDiffs.isEmpty {
                 let synthesized = FilePatchDiff.synthesizeFromSteps(fallbackSteps)
                 if !synthesized.isEmpty {
@@ -1484,40 +1518,6 @@ extension AntigravitySessionStore {
             }
             applyPendingSelectedDiffFileSelection()
             await refreshHostCapabilitiesFromClient()
-        }
-    }
-
-    /// A read that failed keeps the artifacts this conversation already had and says why. nil: none was asked for.
-    private func applyArtifactsRead(
-        _ result: Result<[ArtifactSnapshot], any Error>?,
-        of cascadeId: String,
-        steps: [CascadeStep]
-    ) {
-        switch result {
-        case nil:
-            return
-        case .success(let snapshots):
-            showArtifacts(snapshots, of: cascadeId, steps: steps)
-            artifactsLoadFailure = nil
-            hasReadArtifacts = true
-        case .failure(let error):
-            if error is CancellationError || (error as? URLError)?.code == .cancelled { return }
-            let failure = DiffLoadFailure.from(error, unsupportedMessage: "")
-            let kept = artifactsCascadeId == cascadeId ? activeArtifacts : []
-            showArtifacts(kept, of: cascadeId, steps: steps)
-            // A computer without the method has nothing to add to what the steps say.
-            artifactsLoadFailure = failure.kind == .unsupported ? nil : failure
-            hasReadArtifacts = failure.kind == .unsupported
-        }
-    }
-
-    private func showArtifacts(_ snapshots: [ArtifactSnapshot], of cascadeId: String, steps: [CascadeStep]) {
-        let merged = ArtifactSnapshot.mergeUserVisible(remote: snapshots, steps: steps)
-        activeArtifacts = merged
-        artifactsCascadeId = cascadeId
-        harvestEmbedResources(from: merged)
-        if !merged.contains(where: { $0.artifactPath == selectedArtifactPath }) {
-            selectedArtifactPath = merged.first?.artifactPath ?? ""
         }
     }
 
@@ -1911,9 +1911,12 @@ extension AntigravitySessionStore {
         return "\(scopeKey)|\(targetState)"
     }
 
+    /// `skillRead` limits how old the page's skills may be; without it, a refresh (`probeIfOffline`) asks the
+    /// computer and an open uses a recent saved list.
     public func refreshCustomizations(
         scope: CustomizationsPresentationScope? = nil,
-        probeIfOffline: Bool = false
+        probeIfOffline: Bool = false,
+        skillRead: SkillRead? = nil
     ) async {
         let effectiveScope = scope ?? customizationsPresentationScope
         let scopeKey = effectiveScope.scopeKey
@@ -1923,6 +1926,18 @@ extension AntigravitySessionStore {
             isRefreshingCustomizations = false
             return
         }
+
+        // A read for the plugins page wins over one that only shows what is saved, which only the engine has.
+        let isForPage = skillRead != .savedOnly
+        let hasEngine = kmpEngine?.supportsNativeCustomizations == true && kmpEngine?.hasActiveBackendClient == true
+        if !isForPage, runningPluginsPageReads > 0 || !hasEngine { return }
+        let earlierPageReads = startedPluginsPageReads
+        if isForPage {
+            startedPluginsPageReads += 1
+            runningPluginsPageReads += 1
+        }
+        defer { if isForPage { runningPluginsPageReads -= 1 } }
+        func mayShow() -> Bool { isForPage || startedPluginsPageReads == earlierPageReads }
 
         if case .project(_, _, let wsUri, _, let isCloud) = effectiveScope,
            isCloud || (wsUri.map { AntigravityCloudDetector.isCloudWorkspaceURI($0) } ?? false) {
@@ -2017,7 +2032,14 @@ extension AntigravitySessionStore {
             if let engine = kmpEngine, engine.supportsNativeCustomizations, engine.hasActiveBackendClient {
                 fetched = try await engine.fetchCustomizationsCatalog(
                     workspaceUris: workspaceUris,
-                    instanceUuidOverride: targetInstanceUuid
+                    instanceUuidOverride: targetInstanceUuid,
+                    skillRead: skillRead ?? (probeIfOffline ? .refresh : .opened),
+                    onPartialCatalog: { [weak self] partial in
+                        Task { @MainActor [weak self] in
+                            guard let self, isForPage || self.startedPluginsPageReads == earlierPageReads else { return }
+                            self.showPartialCustomizations(partial, scopeKey: scopeKey, hostName: targetHostName)
+                        }
+                    }
                 )
             } else if let client = rpcClient {
                 fetched = try await client.fetchCustomizationsCatalog(
@@ -2031,6 +2053,7 @@ extension AntigravitySessionStore {
                 isRefreshingCustomizations = false
                 return
             }
+            guard mayShow() else { return }
             customizations = fetched
             customizationsLoadPhase = .loaded
             customizationsErrorMessage = nil
@@ -2038,8 +2061,9 @@ extension AntigravitySessionStore {
             hasLiveCustomizationsCatalog = true
             await refreshHostCapabilitiesFromClient()
         } catch is CancellationError {
-            isRefreshingCustomizations = false
+            if mayShow() { isRefreshingCustomizations = false }
         } catch {
+            guard mayShow() else { return }
             let isUnimplemented = ProtocolCompatibilityEngine.isMethodUnimplementedError(error)
             customizations = .empty
             wereCustomizationsRefused = DiffLoadFailure.from(error, unsupportedMessage: "").kind == .auth
@@ -2050,6 +2074,15 @@ extension AntigravitySessionStore {
             isRefreshingCustomizations = false
             await refreshHostCapabilitiesFromClient()
         }
+    }
+
+    /// Shows the plugins while the skills still load.
+    private func showPartialCustomizations(_ partial: CustomizationsCatalog, scopeKey: String, hostName: String) {
+        guard isRefreshingCustomizations,
+              customizationsScopeKey == scopeKey,
+              customizationsHostName == hostName else { return }
+        customizations = partial
+        hasLiveCustomizationsCatalog = true
     }
 
     private func resolvedSlashCommandsScopeKey(
@@ -2127,6 +2160,9 @@ extension AntigravitySessionStore {
     /// Refreshes live Desktop slash commands from upstream `GetSlashCommands`, `GetAllSkills`,
     /// `GetAllWorkflows`, and `ListMcpPrompts` (throttled per host/workspace unless `force == true`).
     ///
+    /// Skills can be several MB, so only `userInitiated` (the user opened the list) or `force` asks the computer.
+    /// Without them this shows what is saved on the phone.
+    ///
     /// The best known list is shown at once and live results are added to it as they arrive; only the
     /// finished catalog replaces it. Callers of the same scope share one refresh, which belongs to the
     /// store: closing the popup does not throw away a half-finished skill download.
@@ -2143,10 +2179,8 @@ extension AntigravitySessionStore {
             instanceUuidOverride: instanceUuidOverride
         )
         let scopeKey = resolved.scopeKey
-        if userInitiated {
-            slashMenuScopeKey = scopeKey
-            syncSlashRefreshingFlag()
-        }
+        slashMenuScopeKey = scopeKey
+        syncSlashRefreshingFlag()
         if !force, hasFreshSlashCommands(scopeKey: scopeKey) { return }
 
         let request = SlashRefreshRequest(
@@ -2174,28 +2208,27 @@ extension AntigravitySessionStore {
             lastSlashCommandsFetchDate = nil
             lastSlashCommandsIncomplete = false
         }
-        // Never let an earlier background connect failure's cooldown block an explicit interactive `/` open.
-        let cooldownApplies = !userInitiated || lastSlashCommandsFailedUserInitiated
-        let failureCooldownSeconds: TimeInterval = userInitiated ? 1.5 : 5.0
+        guard userInitiated || force else {
+            await showSavedSlashCommands(for: request)
+            return
+        }
+        let failureCooldownSeconds: TimeInterval = 1.5
         if !force,
-           cooldownApplies,
            lastSlashCommandsFailedScopeKey == scopeKey,
            let lastFailedDate = lastSlashCommandsFailedDate,
            Date().timeIntervalSince(lastFailedDate) < failureCooldownSeconds {
             return
         }
         let hasLiveEngine = (kmpEngine?.supportsNativeCustomizations == true && kmpEngine?.hasActiveBackendClient == true)
-        guard hasLiveEngine || rpcClient != nil else {
-            return
+        if !hasLiveEngine {
+            await showSavedSlashCommands(for: request)
+            guard rpcClient != nil else { return }
         }
 
-        // An interactive open does not wait behind a background refresh: it starts its own, and the client
-        // joins the RPCs already in flight at the higher priority.
         let running = slashRefreshFlights.first {
             $0.request.scopeKey == scopeKey
                 && $0.request.hostGeneration == hostSwitchGeneration
                 && ($0.request.force || !force)
-                && ($0.request.userInitiated || !userInitiated)
         }
         if let running {
             await running.task?.value
@@ -2212,33 +2245,15 @@ extension AntigravitySessionStore {
         await task.value
     }
 
-    /// Loads `/` for the composer the user would open next: the open chat's workspace, else the selected project's.
-    internal func prefetchSlashCommandsForVisibleComposer() async {
-        let summary = activeCascadeId.isEmpty ? nil : activeSummary
-        let workspaceUri: String
-        let originUuid: String?
-        if let summary, !summary.workspaceUri.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            workspaceUri = summary.workspaceUri
-            originUuid = summary.originInstanceUuid
-        } else {
-            workspaceUri = selectedWorkspaceUri
-            originUuid = selectedProject?.originInstanceUuid
-        }
-        await refreshSlashCommands(
-            workspaceUris: workspaceUri.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? [] : [workspaceUri],
-            instanceUuidOverride: originUuid?.isEmpty == false ? originUuid : nil
-        )
-    }
-
-    /// Skill lists can be several MB: composer focus loads each scope once and leaves refreshes to `/` itself.
-    internal func prefetchSlashCommandsIfNeverLoaded(workspaceUri: String, instanceUuidOverride: String?) async {
-        let workspaceUris = workspaceUri.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? [] : [workspaceUri]
-        let scopeKey = resolvedSlashCommandsScopeKey(
-            workspaceUris: workspaceUris,
-            instanceUuidOverride: instanceUuidOverride
-        ).scopeKey
-        guard !loadedSlashScopeKeys.contains(scopeKey) else { return }
-        await refreshSlashCommands(workspaceUris: workspaceUris, instanceUuidOverride: instanceUuidOverride)
+    /// Fills an empty `/` list with the skills saved on the phone, for example before the connection is there.
+    private func showSavedSlashCommands(for request: SlashRefreshRequest) async {
+        guard liveSlashCommands?.isEmpty != false,
+              let saved = await kmpEngine?.savedSlashCommands(
+                  workspaceUris: request.workspaceUris,
+                  instanceUuidOverride: request.hostKey
+              ),
+              liveSlashCommands?.isEmpty != false else { return }
+        showPartialSlashCommands(saved, for: request)
     }
 
     private func runSlashRefresh(_ flight: SlashRefreshFlight) async {
@@ -2267,6 +2282,8 @@ extension AntigravitySessionStore {
                     cascadeId: request.cascadeId,
                     instanceUuidOverride: request.instanceUuidOverride,
                     userInitiated: request.userInitiated,
+                    modelId: selectedModelConfig.resolvedModelId(),
+                    isModelAlias: selectedModelConfig.resolvedIsModelAlias(),
                     onPartialCommands: onPartial
                 )
             } else {
@@ -2292,11 +2309,9 @@ extension AntigravitySessionStore {
         if isComplete {
             if lastSlashCommandsFailedScopeKey == request.scopeKey { clearSlashFailure() }
             if !request.hostKey.isEmpty { cachedSlashCommandsByHostId[request.hostKey] = usable }
-            loadedSlashScopeKeys.insert(request.scopeKey)
         } else {
             lastSlashCommandsFailedScopeKey = request.scopeKey
             lastSlashCommandsFailedDate = completedAt
-            lastSlashCommandsFailedUserInitiated = request.userInitiated
         }
         guard mayPublishSlashCommands(for: request) else { return }
         lastSlashCommandsIncomplete = !isComplete
@@ -2346,7 +2361,6 @@ extension AntigravitySessionStore {
     private func clearSlashFailure() {
         lastSlashCommandsFailedScopeKey = nil
         lastSlashCommandsFailedDate = nil
-        lastSlashCommandsFailedUserInitiated = false
     }
 
     /// Forgets which scope the `/` list shows. `cancelsRefreshes` also stops running downloads (sign-out, disconnect).
@@ -2362,7 +2376,6 @@ extension AntigravitySessionStore {
                 flight.task?.cancel()
             }
             slashRefreshFlights.removeAll()
-            loadedSlashScopeKeys.removeAll()
         }
         syncSlashRefreshingFlag()
     }
@@ -2501,38 +2514,6 @@ extension AntigravitySessionStore {
                 break
             }
         }
-    }
-
-    public func consumePendingSharePayload(id: String? = nil) async -> Bool {
-        guard let payload = await SharedAppGroupBridge.shared.consumeSharePayload(id: id) else {
-            return false
-        }
-        var parts: [String] = []
-        if !payload.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            parts.append(payload.text.trimmingCharacters(in: .whitespacesAndNewlines))
-        }
-        if let urlStr = payload.urlString, !urlStr.isEmpty {
-            parts.append(urlStr)
-            composerAttachments.append(
-                ComposerAttachmentChip(kind: .genericFile, label: urlStr, targetUri: urlStr)
-            )
-        }
-        if let fname = payload.fileName, !fname.isEmpty {
-            composerAttachments.append(
-                ComposerAttachmentChip(kind: .genericFile, label: fname, targetUri: "share://\(fname)")
-            )
-        }
-        let joined = parts.joined(separator: "\n")
-        if !joined.isEmpty {
-            composerDraftText = composerDraftText.isEmpty ? joined : "\(composerDraftText)\n\(joined)"
-        }
-        if activeCascadeId.isEmpty, let first = summaries.first {
-            activeCascadeId = first.cascadeId
-        }
-        if !activeCascadeId.isEmpty {
-            activeRoute = .cascadeChat(activeCascadeId)
-        }
-        return true
     }
 
     /// Evaluates NotificationPolicy on a status transition and emits a local notification payload when eligible.

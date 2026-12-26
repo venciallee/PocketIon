@@ -1,7 +1,7 @@
 import AntigravityData
 import SwiftUI
 
-/// Grey rows where a list will be, `PocketIonSpec.Bars.rows` of them. VoiceOver reads the whole block as one thing.
+/// Grey rows where a list will be, `PocketIonSpec.Limit.skeletonRows` of them. VoiceOver reads the whole block as one thing.
 public struct PocketIonSkeletonListCard: View {
     @Environment(\.appLanguage) private var lang
 
@@ -45,9 +45,9 @@ public struct PocketIonSkeletonListCard: View {
     }
 
     private var rows: some View {
-        ForEach(0..<PocketIonSpec.Bars.rows, id: \.self) { index in
+        ForEach(0..<PocketIonSpec.Limit.skeletonRows, id: \.self) { index in
             PocketIonSkeletonRow(index: index, lines: lines, hasLead: hasLead)
-            if isInBox && index < PocketIonSpec.Bars.rows - 1 {
+            if isInBox && index < PocketIonSpec.Limit.skeletonRows - 1 {
                 PocketIonInsetDivider(
                     leadingInset: hasLead ? PocketIonSpacing.rowDividerInset : PocketIonSpec.Distance.inset
                 )

@@ -312,14 +312,13 @@ fun PocketIonSkeletonListCard(
     hasLead: Boolean,
     modifier: Modifier = Modifier,
     inBox: Boolean = true,
-    rowCount: Int = UeSpec.Bars.ROWS,
+    rowCount: Int = UeSpec.Limit.SKELETON_ROWS,
     animated: Boolean = true,
 ) {
     val style = LocalPocketIonStyle.current
     val spokenLabel = UeWords.loading(label, LocalAppLanguage.current)
     val shimmer = rememberShimmer(animated)
     val boxColor = if (LocalIsOnSheet.current) style.colors.surfacePopover else style.colors.surfaceElevated
-    val rowModifier = Modifier.fillMaxWidth().heightIn(min = skeletonRowHeight(lines))
 
     PocketIonSegmentedGroup(
         modifier = modifier
@@ -328,11 +327,11 @@ fun PocketIonSkeletonListCard(
     ) {
         repeat(rowCount) { index ->
             val inBoxModifier = if (inBox) {
-                rowModifier
+                Modifier
                     .clip(pocketIonSegmentedShape(PocketIonSegmentedPosition.forIndex(index, rowCount)))
                     .background(boxColor)
             } else {
-                rowModifier
+                Modifier
             }
             SkeletonListRow(
                 index = index,
@@ -343,6 +342,29 @@ fun PocketIonSkeletonListCard(
             )
         }
     }
+}
+
+/**
+ * One grey row while a list loads, exactly as high as the [PocketIonListRow] that takes its place: 72, or 56 with one
+ * line, and higher with large text. It draws no box of its own and says nothing: whoever holds the rows does.
+ *
+ * @param index which row it is, so that not all bars are equally long.
+ */
+@Composable
+fun PocketIonSkeletonRow(
+    modifier: Modifier = Modifier,
+    showsIcon: Boolean = true,
+    showsSecondLine: Boolean = true,
+    index: Int = 0,
+    animated: Boolean = true,
+) {
+    SkeletonListRow(
+        index = index,
+        lines = if (showsSecondLine) 2 else 1,
+        hasLead = showsIcon,
+        shimmer = rememberShimmer(animated),
+        modifier = modifier,
+    )
 }
 
 /** As high as a real row: from the tokens, or from its text once that is larger than they allow for. */
@@ -373,7 +395,10 @@ private fun SkeletonListRow(
     val spacing = style.spacing
     val bars = UeSpec.Bars
     Row(
-        modifier = modifier.padding(start = spacing.androidRowLeadingInset, end = spacing.androidRowTrailingInset),
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = skeletonRowHeight(lines))
+            .padding(start = spacing.androidRowLeadingInset, end = spacing.androidRowTrailingInset),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(spacing.androidRowLeadToTextGap),
     ) {

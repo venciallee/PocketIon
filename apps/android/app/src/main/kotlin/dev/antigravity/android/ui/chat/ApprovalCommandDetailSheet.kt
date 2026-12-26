@@ -39,10 +39,11 @@ import dev.antigravity.android.core.ui.components.AntigravityMaterialSheetContai
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
 import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
 import dev.antigravity.android.core.ui.theme.AntigravityExtendedColors
+import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
-import dev.antigravity.shared.model.RunCommandPayload
+import dev.antigravity.shared.model.UeTime
 import kotlinx.coroutines.delay
 
 internal data class CommandRiskFinding(
@@ -279,10 +280,9 @@ internal fun ApprovalCommandDetailBottomSheet(
         }
     }
 
-    val resolvedDuration = remember(preview.durationLabel, preview.durationMs) {
-        preview.durationLabel?.trim()?.takeIf { it.isNotEmpty() }
-            ?: RunCommandPayload.formatDuration(preview.durationMs)
-    }
+    // The computer's own text comes first.
+    val resolvedDuration = preview.durationLabel?.trim()?.takeIf { it.isNotEmpty() }
+        ?: UeTime.tookOrNull(preview.durationMs?.toLong(), LocalAppLanguage.current)
 
     val subtitleText: String? = when {
         preview.isRunning -> tr("Running…", "运行中…")
@@ -313,12 +313,10 @@ internal fun ApprovalCommandDetailBottomSheet(
 
     AntigravityMaterialSheetContainer(
         onDismiss = onDismiss,
-        scrimTestTag = "approval-command-sheet-scrim",
         sheetModifier = Modifier
             .fillMaxWidth()
             .fillMaxHeight(0.94f),
         showDragHandle = true,
-        showBorder = false,
         containerColor = colors.surfaceSheetContainer,
     ) {
         Column(

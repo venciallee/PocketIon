@@ -45,6 +45,7 @@ import dev.antigravity.shared.domain.DiffLoadFailure
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.PageContent
+import dev.antigravity.shared.model.SheetListFailure
 import dev.antigravity.shared.model.UeWords
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -115,22 +116,26 @@ internal fun rememberConversationComputer(
 internal fun artifactsPageContent(
     hasContent: Boolean,
     hasReadArtifacts: Boolean,
-    failure: DiffLoadFailure?,
+    failure: SheetListFailure?,
     computer: AwaitedComputer,
 ): PageContent {
     val answered = hasReadArtifacts || computer.isMissing
+    // An expired sign-in makes the computer look offline too, and signing in again is what helps.
+    val asksForSignIn = failure?.kind == SheetListFailure.Kind.SIGN_IN
+    // The store calls it a failure when there is no way to the computer yet. While the app still connects it is a wait.
+    val isStillConnecting = !computer.canAnswer && !computer.isOffline
     return PageContent.of(
         hasContent = hasContent,
         answered = answered,
-        refused = failure?.kind == DiffLoadFailure.Kind.AUTH,
-        offline = !answered && computer.isOffline,
-        failed = failure != null,
+        refused = asksForSignIn && failure?.isHostRefusal == true,
+        offline = !answered && computer.isOffline && !asksForSignIn,
+        failed = failure != null && (asksForSignIn || !isStillConnecting),
     )
 }
 
 /** The one line under a title. What the host said can be English or a status code: that stays in the log. */
 internal fun DiffLoadFailure.reason(computer: String, language: AppLanguage): String = when (kind) {
-    DiffLoadFailure.Kind.AUTH -> UeWords.signInThere(language)
+    DiffLoadFailure.Kind.AUTH -> UeWords.signInAgain(computer, language)
     DiffLoadFailure.Kind.UNSUPPORTED -> detail
     DiffLoadFailure.Kind.OTHER -> UeWords.didntAnswer(computer, language)
 }
@@ -226,7 +231,7 @@ internal fun LoadFailedCard(
             else -> UeWords.couldnt(what, language)
         },
         subtitle = when {
-            isRefused -> UeWords.signInThere(language)
+            isRefused -> UeWords.signInAgain(computerName, language)
             isOffline -> offlineLine
             else -> failedLine ?: UeWords.didntAnswer(computerName, language)
         },

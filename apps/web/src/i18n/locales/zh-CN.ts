@@ -58,7 +58,7 @@ export const zhCN: TranslationSchema = {
       {
         number: '1',
         title: '扫个码，马上认主',
-        description: '打开电脑端 Antigravity 远程控制，手机对准二维码扫一下就配对完成。',
+        description: '在电脑上打开 Antigravity → Settings → Environments，手机对准二维码扫一下就配对完成。',
       },
       {
         number: '2',

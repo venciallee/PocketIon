@@ -1,0 +1,361 @@
+package dev.antigravity.android.core.ui.components
+
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.ExperimentalAnimationApi
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.updateTransition
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTag
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import dev.antigravity.android.core.ui.theme.LocalAppLanguage
+import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
+import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.android.core.ui.theme.wholeLines
+import dev.antigravity.shared.model.UeSpec
+import dev.antigravity.shared.model.UeWords
+import kotlinx.coroutines.delay
+
+/** Grey rows that were seen stay for at least half a second, so that a quick answer doesn't make them flash. */
+@Composable
+internal fun rememberShownState(state: SheetContentState): SheetContentState {
+    val isLoading by rememberUpdatedState(state is SheetContentState.Loading)
+    var holds by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        snapshotFlow { isLoading }.collect { loads ->
+            if (loads) {
+                holds = true
+                delay(UeSpec.Wait.HOLD)
+                holds = false
+            }
+        }
+    }
+    return if (holds) SheetContentState.Loading else state
+}
+
+/** Everything between a sheet's header and what is pinned. */
+@OptIn(ExperimentalAnimationApi::class)
+@Composable
+internal fun SheetBody(
+    shown: SheetContentState,
+    listState: LazyListState,
+    place: SheetPlace,
+    skeleton: SheetSkeleton,
+    loadingWhat: String,
+    lastRow: SheetLastRow?,
+    hasPinned: Boolean,
+    tags: SheetTags,
+    content: SheetListScope.() -> Unit,
+) {
+    updateTransition(shown, label = "sheet-state").Crossfade(
+        animationSpec = tween(PocketIonPopupSpec.contentFade),
+        // Only another kind of content fades. New words in the same message, or a new Retry, don't.
+        contentKey = { it::class },
+    ) { target ->
+        when (target) {
+            is SheetContentState.Loading -> SheetSkeletonRows(skeleton, loadingWhat, tags)
+            is SheetContentState.Content -> SheetRowsList(listState, lastRow, hasPinned, tags, content)
+            is SheetContentState.Empty -> SheetMessage(place, target.title, target.message, null, tags.empty, tags)
+            is SheetContentState.Failed ->
+                SheetMessage(place, target.title, target.message, target.onRetry, tags.failed, tags)
+        }
+    }
+}
+
+@Composable
+private fun SheetRowsList(
+    state: LazyListState,
+    lastRow: SheetLastRow?,
+    hasPinned: Boolean,
+    tags: SheetTags,
+    content: SheetListScope.() -> Unit,
+) {
+    val bottom = if (hasPinned) {
+        // The last row can be scrolled out from under the fade.
+        PocketIonPopupSpec.pinnedFade
+    } else {
+        PocketIonPopupSpec.pinnedBottom + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    }
+    LazyColumn(
+        state = state,
+        contentPadding = PaddingValues(top = PocketIonPopupSpec.underHeader / 2, bottom = bottom),
+        modifier = Modifier.fillMaxWidth().testTag(tags.list),
+    ) {
+        SheetListScope().apply(content).emitTo(this, boxTag = tags.sectionBox)
+        if (lastRow != null) {
+            item(key = "sheet-last-row", contentType = "last-row") { SheetLastRowView(lastRow, tags) }
+        }
+    }
+}
+
+@Composable
+private fun SheetLastRowView(row: SheetLastRow, tags: SheetTags) {
+    val style = LocalPocketIonStyle.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = PocketIonPopupSpec.edge)
+            .heightIn(min = style.spacing.streamCardMinHeight)
+            .padding(horizontal = style.spacing.s16)
+            .testTag(tags.lastRow),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(style.spacing.s12, Alignment.CenterHorizontally),
+    ) {
+        when (row) {
+            is SheetLastRow.Loading -> {
+                val spoken = UeWords.loading("", LocalAppLanguage.current).trim()
+                PocketIonBrandRingSpinner(
+                    size = UeSpec.Ring.ROW.dp,
+                    tint = style.colors.inkSecondary,
+                    label = spoken,
+                )
+            }
+            is SheetLastRow.Note -> LastRowWords(row.text, TextAlign.Center)
+            is SheetLastRow.Failed -> {
+                LastRowWords(row.text, TextAlign.Start, Modifier.weight(1f))
+                PocketIonInkButton(
+                    text = UeWords.retry(LocalAppLanguage.current),
+                    onClick = row.onRetry,
+                    size = PocketIonButtonSize.SMALL_40,
+                    modifier = Modifier.testTag(tags.lastRowRetry),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LastRowWords(text: String, align: TextAlign, modifier: Modifier = Modifier) {
+    val style = LocalPocketIonStyle.current
+    Text(
+        text = text,
+        style = style.typography.bodyMedium.wholeLines(),
+        color = style.colors.inkSecondary,
+        textAlign = align,
+        modifier = modifier.semantics { liveRegion = LiveRegionMode.Polite },
+    )
+}
+
+/** Grey rows, where the real ones will be. */
+@Composable
+private fun SheetSkeletonRows(skeleton: SheetSkeleton, what: String, tags: SheetTags) {
+    val style = LocalPocketIonStyle.current
+    val spacing = style.spacing
+    val spoken = UeWords.loading(what, LocalAppLanguage.current).trim()
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clipToBounds()
+            // As long as its rows, whatever room there is; it isn't there to be scrolled.
+            .verticalScroll(rememberScrollState(), enabled = false)
+            .navigationBarsPadding()
+            .padding(top = PocketIonPopupSpec.underHeader / 2, bottom = PocketIonPopupSpec.pinnedBottom)
+            .clearAndSetSemantics {
+                contentDescription = spoken
+                testTag = tags.skeleton
+            },
+    ) {
+        if (skeleton.tabs) {
+            Row(
+                modifier = Modifier.padding(horizontal = PocketIonPopupSpec.edge),
+                horizontalArrangement = Arrangement.spacedBy(spacing.s8),
+            ) {
+                repeat(SKELETON_TABS) {
+                    PocketIonSkeletonBox(
+                        modifier = Modifier.size(width = style.metrics.filterPillHeight * 2, height = style.metrics.filterPillHeight),
+                        cornerRadius = style.radii.chip,
+                    )
+                }
+            }
+        }
+        val above = if (skeleton.tabs) PocketIonPopupSpec.section else NoGap
+        if (skeleton.sectionTitle) {
+            Box(
+                // As high as the title that comes here.
+                modifier = Modifier
+                    .padding(top = above, bottom = PocketIonPopupSpec.underTitle)
+                    .padding(horizontal = PocketIonPopupSpec.edge)
+                    .height(spacing.s20),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                PocketIonSkeletonBox(
+                    modifier = Modifier.size(width = PocketIonPopupSpec.greyTitle, height = spacing.s12),
+                    cornerRadius = spacing.s10 / 2,
+                )
+            }
+        }
+        repeat(PocketIonPopupSpec.skeletonRows) { index ->
+            SheetBoxRow(
+                position = PocketIonSegmentedPosition.forIndex(index, PocketIonPopupSpec.skeletonRows),
+                above = when {
+                    index > 0 -> spacing.androidSegmentedRowGap
+                    skeleton.sectionTitle -> NoGap
+                    else -> above
+                },
+                tag = tags.sectionBox,
+            ) {
+                PocketIonSkeletonRow(
+                    showsIcon = skeleton.showsIcon,
+                    showsSecondLine = skeleton.showsSecondLine,
+                    index = index,
+                )
+            }
+        }
+    }
+}
+
+/** Empty or failed, in the middle of what is visible of the sheet. */
+@Composable
+private fun SheetMessage(
+    place: SheetPlace,
+    title: String,
+    message: String?,
+    onRetry: (() -> Unit)?,
+    tag: String,
+    tags: SheetTags,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(top = PocketIonPopupSpec.underHeader / 2)
+            // Half of the sheet may be under the screen: the middle is that of the other half.
+            .graphicsLayer { translationY = -place.hiddenHeight / 2 },
+        contentAlignment = Alignment.Center,
+    ) {
+        PocketIonStateCard(
+            title = title,
+            subtitle = message,
+            place = PocketIonStateCardPlace.SHEET,
+            actionText = if (onRetry != null) UeWords.retry(LocalAppLanguage.current) else null,
+            onActionClick = onRetry,
+            actionTestTag = tags.retry,
+            modifier = Modifier
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = PocketIonPopupSpec.edge)
+                // A little above the middle, where the eye looks for it.
+                .padding(bottom = PocketIonPopupSpec.headerHeight + LocalPocketIonStyle.current.spacing.s12)
+                .testTag(tag),
+        )
+    }
+}
+
+/** What stays at the lower end of what is visible, over the list, which fades out above it. */
+@Composable
+internal fun SheetPinned(place: SheetPlace, tag: String, content: @Composable () -> Unit) {
+    val containerColor = LocalPocketIonStyle.current.colors.surfaceSheetContainer
+    val fade = PocketIonPopupSpec.pinnedFade
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .graphicsLayer { translationY = -place.hiddenHeight }
+            .semantics { isTraversalGroup = true }
+            .testTag(tag)
+            .drawBehind {
+                val height = fade.toPx()
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(containerColor.copy(alpha = 0f), containerColor),
+                        startY = -height,
+                        endY = 0f,
+                    ),
+                    topLeft = Offset(0f, -height),
+                    size = Size(size.width, height),
+                )
+            }
+            .background(containerColor)
+            .navigationBarsPadding()
+            .padding(horizontal = PocketIonPopupSpec.edge)
+            .padding(top = PocketIonPopupSpec.pinnedTop, bottom = PocketIonPopupSpec.pinnedBottom),
+    ) { content() }
+}
+
+private const val SKELETON_TABS = 3
+private val NoGap = 0.dp
+
+/** [PocketIonStateCard] in a sheet: straight on it, without card and icon. */
+@Composable
+internal fun PlainStateMessage(
+    title: String,
+    modifier: Modifier,
+    message: String?,
+    actionText: String?,
+    actionModifier: Modifier,
+    onAction: (() -> Unit)?,
+    isWorking: Boolean = false,
+) {
+    val style = LocalPocketIonStyle.current
+    val spacing = style.spacing
+    Column(
+        modifier = modifier.fillMaxWidth().padding(horizontal = spacing.s16),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            text = title,
+            style = style.typography.titleMedium.wholeLines(),
+            color = style.colors.inkReading,
+            textAlign = TextAlign.Center,
+            // It takes the place of grey rows, which said nothing: read it out.
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        )
+        if (!message.isNullOrBlank()) {
+            Text(
+                text = message,
+                style = style.typography.bodyMedium.wholeLines(),
+                color = style.colors.inkSecondary,
+                textAlign = TextAlign.Center,
+            )
+        }
+        if (!actionText.isNullOrBlank() && onAction != null) {
+            PocketIonInkButton(
+                text = actionText,
+                onClick = onAction,
+                isLoading = isWorking,
+                loadingDescription = tr("Retrying", "正在重试"),
+                modifier = Modifier.padding(top = spacing.s16).then(actionModifier),
+            )
+        }
+    }
+}

@@ -85,7 +85,7 @@ struct DiffSkeletonRows: View {
     var body: some View {
         let height = PocketIonSpec.Bars.line * max(1, textScale)
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(0..<PocketIonSpec.Bars.rows, id: \.self) { index in
+            ForEach(0..<PocketIonSpec.Limit.skeletonRows, id: \.self) { index in
                 HStack(spacing: PocketIonSpacing.s12) {
                     PocketIonSkeletonBar(width: 18, height: height)
                     WidthShareLayout(share: PocketIonSpec.Bars.oneWidths[index % PocketIonSpec.Bars.oneWidths.count]) {

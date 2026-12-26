@@ -74,7 +74,7 @@ internal fun DiffSkeletonRows(
             .clearAndSetSemantics { contentDescription = description },
         verticalArrangement = Arrangement.spacedBy(spacing.s4),
     ) {
-        repeat(UeSpec.Bars.ROWS) { index ->
+        repeat(UeSpec.Limit.SKELETON_ROWS) { index ->
             Row(
                 modifier = Modifier
                     .fillMaxWidth()

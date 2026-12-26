@@ -213,6 +213,7 @@ public struct AutomationsViewController: View {
             await store.refreshAutomationsFromPull()
         }
         .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
+        .pageNow()
         .task {
             guard isLiveMode else { return }
             store.selectedTab = .automations
@@ -751,13 +752,14 @@ public struct AutomationsViewController: View {
     /// Over the relay it is this phone's own Google sign-in that ran out, so the way back is here and not on the computer.
     private var refusedCard: some View {
         let signsInHere = store.activeHost.channel == .cloudRelay
+        let refusing = computers(store.signInRequiredAutomationHostNames)
         return PocketIonStateCard(
             systemImage: "lock.fill",
             slot: .coral,
-            title: PocketIonWords.refusedAccess(computers(store.signInRequiredAutomationHostNames), lang),
+            title: PocketIonWords.refusedAccess(refusing, lang),
             message: signsInHere
                 ? lang.t("Sign in to Google again to load automations.", "请重新登录 Google 以加载自动化。")
-                : PocketIonWords.signInThere(lang),
+                : PocketIonWords.signInAgain(refusing, lang),
             actionTitle: signsInHere ? lang.t("Sign in to Google", "重新登录 Google") : PocketIonWords.retry(lang),
             isWorking: retriedContent != nil
         ) {
@@ -789,8 +791,14 @@ public struct AutomationsViewController: View {
         .accessibilityIdentifier(identifier)
     }
 
-    private func compactScheduleSubtitle(for item: AutomationItem) -> String {
-        if item.needsReview, item.section != .scheduled, !item.lastRunText.isEmpty { return item.lastRunText }
+    private func compactScheduleSubtitle(for item: AutomationItem) -> TimedText {
+        if item.needsReview, item.section != .scheduled, !item.lastRunText.isEmpty {
+            return TimedText([item.localizedLastRunText(for: lang)], item.lastRunAt, lang)
+        }
+        return TimedText([scheduleSubtitle(for: item)], nil, lang)
+    }
+
+    private func scheduleSubtitle(for item: AutomationItem) -> String {
         let base: String = {
             let summary = AutomationListPresentation.rowSubtitle(
                 scheduleSummary: item.scheduleSummary,
@@ -822,13 +830,13 @@ public struct AutomationsViewController: View {
                     ? .spinner(isAnimated: true, tint: PocketIonAccentSlot.ionBlue.glyphColor)
                     : .badge(systemName: "clock.fill", slot: .violet),
                 title: item.title,
-                subtitle: compactScheduleSubtitle(for: item),
                 showsChevron: true
             ) {
                 if item.needsReview {
                     PocketIonStatusDot(slot: .amber, diameter: 7)
                 }
             }
+            .subtitle(compactScheduleSubtitle(for: item))
         }
         .buttonStyle(.plain)
         .contentShape(
@@ -854,7 +862,7 @@ public struct AutomationsViewController: View {
             }
         } preview: {
             CompactContextPreviewCard(
-                title: item.title,
+                title: TimedText([item.title], nil, lang),
                 subtitle: compactScheduleSubtitle(for: item),
                 systemImage: "clock.fill",
                 accentSlot: .violet
@@ -870,9 +878,9 @@ public struct AutomationsViewController: View {
             PocketIonListRow(
                 leading: .badge(systemName: "bolt.fill", slot: item.needsReview ? .amber : .emerald),
                 title: item.title,
-                subtitle: compactScheduleSubtitle(for: item),
                 showsChevron: true
             )
+            .subtitle(compactScheduleSubtitle(for: item))
         }
         .buttonStyle(.plain)
         .contentShape(
@@ -898,7 +906,7 @@ public struct AutomationsViewController: View {
             }
         } preview: {
             CompactContextPreviewCard(
-                title: item.title,
+                title: TimedText([item.title], nil, lang),
                 subtitle: compactScheduleSubtitle(for: item),
                 systemImage: "bolt.fill",
                 accentSlot: item.needsReview ? .amber : .emerald
@@ -914,13 +922,13 @@ public struct AutomationsViewController: View {
             } label: {
                 PocketIonListRow(
                     leading: .badge(systemName: "clock.fill", slot: .neutral),
-                    title: item.title,
-                    subtitle: compactScheduleSubtitle(for: item)
+                    title: item.title
                 ) {
                     resumeButton(accessibilityIdentifier: "toggle-automation-\(item.id)") {
                         store.resumeAutomation(item.id)
                     }
                 }
+                .subtitle(compactScheduleSubtitle(for: item))
             }
             .buttonStyle(.plain)
         }
@@ -942,7 +950,7 @@ public struct AutomationsViewController: View {
             }
         } preview: {
             CompactContextPreviewCard(
-                title: item.title,
+                title: TimedText([item.title], nil, lang),
                 subtitle: compactScheduleSubtitle(for: item),
                 systemImage: "clock.fill",
                 accentSlot: .neutral

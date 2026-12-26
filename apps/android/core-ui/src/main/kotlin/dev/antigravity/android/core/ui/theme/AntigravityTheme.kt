@@ -147,6 +147,10 @@ data class AntigravityExtendedColors(
     val surfaceSheetContainer: Color = if (isDark) Color(0xFF141517) else Color(0xFFF9FAFB),
     /** Android 16 40×40dp r12 neutral leading icon box (Board 005: `#222326` / `#EEF0F3`). */
     val androidIconBoxNeutral: Color = if (isDark) Color(0xFF222326) else Color(UeSpec.Palette.WELL_LIGHT),
+    /** The same box in a sheet, where the row already has that colour (`v2-ds-sheets`). */
+    val iconBoxOnSheet: Color = inkReading.copy(alpha = 0.07f),
+    /** A button in a sheet that isn't the main one: Retry, Cancel (`v2-ds-sheets`). */
+    val buttonOnSheet: Color = inkReading.copy(alpha = if (isDark) 0.12f else 0.08f),
     /** Android M3 Expressive tonal button fill (`v2-ds-standard`: `#2B2C2F` dark / `#E6E8EC` light). */
     val tonalButtonBackground: Color = if (isDark) Color(0xFF2B2C2F) else Color(0xFFE6E8EC),
     /** Android M3 Expressive tonal button foreground (`v2-ds-standard`: `#F4F5F6` dark / `#0C0D10` light). */
@@ -194,7 +198,7 @@ data class AntigravityExtendedColors(
     // -------------------------------------------------------------------------
     /** The one surface for code, files, plugins, sound, diagrams and loading. No border. */
     val surfaceReply: Color = if (isDark) Color(0xFF1B1C1E) else Color(UeSpec.Palette.BUBBLE_LIGHT),
-    /** Line under a table head, the bar of a quote and the edge of a still column. [cardBorder] is the plain hairline. */
+    /** Line under a table head and the bar of a quote. [cardBorder] is the plain hairline. */
     val hairlineStrong: Color = if (isDark) Color.White.copy(alpha = 0.14f) else Color(UeSpec.Palette.INK_LIGHT).copy(alpha = 0.16f),
     /** Code and keys in a sentence. */
     val surfaceInlineChip: Color = if (isDark) Color.White.copy(alpha = 0.11f) else Color(UeSpec.Palette.INK_LIGHT).copy(alpha = 0.06f),
@@ -308,6 +312,9 @@ object AntigravityDesignTokens {
     val ChipCornerRadius = 8.dp
     val FabCornerRadius = 16.dp
     val FabSize = 56.dp
+
+    /** The middle of the ground behind a camera's picture, dark in both themes. It ends in `surfaceCodeBlock`. */
+    val CameraGround = Color(0xFF2A2C31)
 
     /** Centralized v2 style token tables for fast global adjustments (`v2-ds-standard`). */
     val TypographyScale: PocketIonTypographyScale = PocketIonTypographyScale()

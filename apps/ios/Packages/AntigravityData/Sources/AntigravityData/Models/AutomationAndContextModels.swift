@@ -67,7 +67,8 @@ public enum AutomationRunStatus: String, ResilientStringEnum, CaseIterable, Iden
 public struct AutomationRunRecord: Codable, Sendable, Equatable, Identifiable {
     public var id: String
     public var status: AutomationRunStatus
-    public var relativeTimeLabel: String
+    /// When it finished or, while it runs, when it started. `nil` when the computer didn't say.
+    public var at: Date?
     public var summaryText: String
     public var durationLabel: String
     public var cascadeId: String?
@@ -75,14 +76,14 @@ public struct AutomationRunRecord: Codable, Sendable, Equatable, Identifiable {
     public init(
         id: String,
         status: AutomationRunStatus,
-        relativeTimeLabel: String,
+        at: Date? = nil,
         summaryText: String,
         durationLabel: String = "",
         cascadeId: String? = nil
     ) {
         self.id = id
         self.status = status
-        self.relativeTimeLabel = relativeTimeLabel
+        self.at = at
         self.summaryText = summaryText
         self.durationLabel = durationLabel
         self.cascadeId = cascadeId
@@ -128,7 +129,7 @@ public struct UnavailableAutomationHost: Sendable, Equatable {
 }
 
 public extension AutomationItem {
-    static let awaitingRunReportText = "Triggered · just now"
+    static let awaitingRunReportText = "Triggered"
 
     /// The host accepted "Run Now" but has not reported a run yet.
     var isAwaitingRunReport: Bool { lastRunText == Self.awaitingRunReportText }
@@ -144,6 +145,8 @@ public struct AutomationItem: Codable, Sendable, Equatable, Identifiable {
     public var section: AutomationSectionKind
     public var nextRunText: String
     public var lastRunText: String
+    /// When `lastRunText` happened, `nil` when it has no time of its own ("Active", "Scheduled · Ready").
+    public var lastRunAt: Date?
     public var needsReview: Bool
     public var isRunningNow: Bool
 
@@ -178,6 +181,7 @@ public struct AutomationItem: Codable, Sendable, Equatable, Identifiable {
         section: AutomationSectionKind,
         nextRunText: String,
         lastRunText: String,
+        lastRunAt: Date? = nil,
         needsReview: Bool = false,
         isRunningNow: Bool = false,
         descriptionText: String = "",
@@ -207,6 +211,7 @@ public struct AutomationItem: Codable, Sendable, Equatable, Identifiable {
         self.section = section
         self.nextRunText = nextRunText
         self.lastRunText = lastRunText
+        self.lastRunAt = lastRunAt
         self.needsReview = needsReview
         self.isRunningNow = isRunningNow
         self.descriptionText = descriptionText
@@ -231,7 +236,7 @@ public struct AutomationItem: Codable, Sendable, Equatable, Identifiable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, title, projectSlug, scheduleSummary, section, nextRunText, lastRunText
+        case id, title, projectSlug, scheduleSummary, section, nextRunText, lastRunText, lastRunAt
         case needsReview, isRunningNow
         case descriptionText, prompt, cronExpression, projectId, allProjects
         case modelLabel, lastRunCascadeId, lastError, isEnabled, isScheduleBuiltin
@@ -249,7 +254,9 @@ public struct AutomationItem: Codable, Sendable, Equatable, Identifiable {
         let decodedSection = try c.decodeIfPresent(AutomationSectionKind.self, forKey: .section) ?? .scheduled
         self.section = decodedSection
         self.nextRunText = try c.decodeIfPresent(String.self, forKey: .nextRunText) ?? ""
-        self.lastRunText = try c.decodeIfPresent(String.self, forKey: .lastRunText) ?? ""
+        let decodedLastRunText = try c.decodeIfPresent(String.self, forKey: .lastRunText) ?? ""
+        self.lastRunAt = try c.decodeIfPresent(Date.self, forKey: .lastRunAt)
+        self.lastRunText = lastRunAt == nil ? Self.withoutOldTime(decodedLastRunText) : decodedLastRunText
         self.needsReview = try c.decodeIfPresent(Bool.self, forKey: .needsReview) ?? false
         self.isRunningNow = try c.decodeIfPresent(Bool.self, forKey: .isRunningNow) ?? false
         self.descriptionText = try c.decodeIfPresent(String.self, forKey: .descriptionText) ?? ""
@@ -270,6 +277,11 @@ public struct AutomationItem: Codable, Sendable, Equatable, Identifiable {
         self.optionId = try c.decodeIfPresent(String.self, forKey: .optionId)
         self.credentialExpirationTimeEpochMs = try c.decodeIfPresent(Int64.self, forKey: .credentialExpirationTimeEpochMs)
         self.modelArg = try c.decodeIfPresent(String.self, forKey: .modelArg)
+    }
+
+    /// Older versions wrote the time into the text, `Failed · 22h ago`. Stored like that it never counts on.
+    private static func withoutOldTime(_ text: String) -> String {
+        text.replacing(#/ · (just now|now|recently|yesterday|\d+[smhdw]( ago)?)?$| just now$/#, with: "")
     }
 
     public var category: AutomationSectionKind {
@@ -947,16 +959,6 @@ public enum AutomationScheduleCodec: Sendable {
         return "\(names[weekdayIdx]), \(hm)"
     }
 
-    /// Formats a millisecond Unix timestamp into concise relative age (`"just now"`, `"14m ago"`, `"22h ago"`, `"2d"`).
-    public static func relativeTimeLabel(from timestampMs: Int64, now: Date = Date()) -> String {
-        let date = Date(timeIntervalSince1970: TimeInterval(timestampMs) / 1000.0)
-        let delta = max(0, Int(now.timeIntervalSince(date)))
-        if delta < 60 { return "just now" }
-        if delta < 3600 { return "\(delta / 60)m ago" }
-        if delta < 86_400 { return "\(delta / 3600)h ago" }
-        return "\(delta / 86_400)d ago"
-    }
-
     /// Parses natural-language English or Chinese schedule input into a native `CRON_TZ` schedule + title + prompt.
     public static func parseNaturalLanguagePrompt(
         _ rawInput: String,
@@ -1188,6 +1190,8 @@ public struct ContextCandidateItem: Codable, Sendable, Equatable, Identifiable {
     public var targetUri: String?
     public var isRecent: Bool
     public var arrivedLate: Bool
+    /// A conversation's last change, `nil` for everything else.
+    public var updatedAt: Date?
 
     public init(
         id: String,
@@ -1199,7 +1203,8 @@ public struct ContextCandidateItem: Codable, Sendable, Equatable, Identifiable {
         isSelected: Bool = false,
         targetUri: String? = nil,
         isRecent: Bool = false,
-        arrivedLate: Bool = false
+        arrivedLate: Bool = false,
+        updatedAt: Date? = nil
     ) {
         self.id = id
         self.category = category
@@ -1211,6 +1216,13 @@ public struct ContextCandidateItem: Codable, Sendable, Equatable, Identifiable {
         self.targetUri = targetUri
         self.isRecent = isRecent
         self.arrivedLate = arrivedLate
+        self.updatedAt = updatedAt
+    }
+
+    /// The second line: the project and how long ago, `ledger-svc · 2h ago`. The page that shows it says how long ago.
+    public func subtitleText(ago: String?) -> String {
+        let place = subtitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        return [place.isEmpty ? nil : place, ago].compactMap { $0 }.joined(separator: " · ")
     }
 
     public var attachmentKind: ComposerAttachmentChip.Kind {

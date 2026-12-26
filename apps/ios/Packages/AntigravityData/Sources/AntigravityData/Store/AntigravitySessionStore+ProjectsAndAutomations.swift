@@ -500,7 +500,6 @@ extension AntigravitySessionStore {
             currentStepIndex: 1,
             totalSteps: 1,
             updatedAt: Date(),
-            relativeTimeLabel: "now",
             statusSubtitle: hasInitialPayload ? "Sending..." : "Ready for instructions",
             isPinned: displayOptions.autoPinOnMessage,
             isArchived: false,
@@ -1321,6 +1320,7 @@ extension AntigravitySessionStore {
                         : nil)
                 if let existing = matchedExisting {
                     matchedExistingIds.insert(existing.cascadeId)
+                    copy.keepTime(of: existing)
                     if remote.isCloud {
                         let canonicalId = AntigravityCloudDetector.preferCanonicalCascadeId(
                             existingId: existing.cascadeId,
@@ -1339,7 +1339,7 @@ extension AntigravitySessionStore {
                         }
                     }
                     let hasNewActivity = remote.stepCount > existing.stepCount
-                        || remote.updatedAt.timeIntervalSince(existing.updatedAt) > 0.5
+                        || remote.isLater(than: existing)
                     if existing.hasResolvedTitle && !copy.hasResolvedTitle {
                         copy.title = existing.title
                         copy.hasResolvedTitle = true
@@ -1381,7 +1381,7 @@ extension AntigravitySessionStore {
                         copy.originHostName = copy.originHostName ?? existing.originHostName
                     }
                     let stepCountAdvanced = copy.stepCount > existing.stepCount
-                    let timestampAdvanced = remote.updatedAt.timeIntervalSince(existing.updatedAt) > 0.5
+                    let timestampAdvanced = remote.isLater(than: existing)
                     applyApprovalPreservingSummaryMerge(
                         existing: existing,
                         merged: &copy,
@@ -1469,7 +1469,7 @@ extension AntigravitySessionStore {
             // `ListConversations` actually has a non-empty `nextPageToken` (`hasMoreCloudPages`).
             // Otherwise, deleted Cloud conversations/automations would linger in cache indefinitely.
             let oldestReturnedCloudDate = (federated.cloudSucceeded && federated.hasMoreCloudPages)
-                ? mergedList.filter(\.isCloud).map(\.updatedAt).min()
+                ? Self.oldestCloudDate(in: mergedList)
                 : nil
 
             // Preserve in-flight optimistic iOS sessions (`cas-*`) AND recently created/migrated/active
@@ -1809,6 +1809,11 @@ extension AntigravitySessionStore {
         return true
     }
 
+    /// The oldest Cloud conversation of a page. One without a time says nothing about how far the page goes back.
+    internal static func oldestCloudDate(in summaries: [CascadeSummary]) -> Date? {
+        summaries.filter { $0.isCloud && $0.updatedAt.timeIntervalSince1970 > 0 }.map(\.updatedAt).min()
+    }
+
     /// Reconciles live Cascade summary state (`running`, `waiting`, `error`, `done`) onto Automations
     /// whose latest `GetSidecarEvents` payload references a `lastRunCascadeId`.
     public static func reconcileAutomations(
@@ -1829,22 +1834,26 @@ extension AntigravitySessionStore {
             case .inProgress, .pending:
                 copy.isRunningNow = true
                 copy.needsReview = false
-                copy.lastRunText = "Running · \(summary.relativeTimeLabel)"
+                copy.lastRunText = "Running"
+                copy.lastRunAt = summary.updatedAt
             case .waiting, .blocked:
                 copy.isRunningNow = false
                 copy.needsReview = true
-                copy.lastRunText = "Needs review · \(summary.relativeTimeLabel)"
+                copy.lastRunText = "Needs review"
+                copy.lastRunAt = summary.updatedAt
             case .error:
                 copy.isRunningNow = false
                 copy.needsReview = true
                 let lower = copy.lastRunText.lowercased()
                 if !lower.hasPrefix("failed") && !lower.hasPrefix("error") {
-                    copy.lastRunText = "Failed · \(summary.relativeTimeLabel)"
+                    copy.lastRunText = "Failed"
+                    copy.lastRunAt = summary.updatedAt
                 }
             case .done:
                 copy.isRunningNow = false
                 if copy.lastRunText.lowercased().hasPrefix("running") {
-                    copy.lastRunText = "Succeeded · \(summary.relativeTimeLabel)"
+                    copy.lastRunText = "Succeeded"
+                    copy.lastRunAt = summary.updatedAt
                 }
             case .unspecified, .cancelled:
                 copy.isRunningNow = false
@@ -2309,7 +2318,8 @@ extension AntigravitySessionStore {
             scheduleSummary: "\(slug) · \(parsed.humanScheduleLabel) · Flash",
             section: .scheduled,
             nextRunText: AutomationScheduleCodec.nextFireDescription(from: parsed.cronExpression),
-            lastRunText: (hasPairedBackend || isLiveBackendConnected) ? "Creating..." : "Created just now",
+            lastRunText: (hasPairedBackend || isLiveBackendConnected) ? "Creating..." : "Created",
+            lastRunAt: (hasPairedBackend || isLiveBackendConnected) ? nil : Date(),
             needsReview: false,
             isRunningNow: false,
             descriptionText: "\(parsed.humanScheduleLabel): \(parsed.prompt)",
@@ -2456,7 +2466,8 @@ extension AntigravitySessionStore {
                 scheduleSummary: "\(slugLabel) · \(humanSched) · \(modelBadge)",
                 section: enableImmediately ? .scheduled : .paused,
                 nextRunText: enableImmediately ? AutomationScheduleCodec.nextFireDescription(from: trimmedCron) : "Paused",
-                lastRunText: enableImmediately ? "Created just now" : "Paused · New",
+                lastRunText: enableImmediately ? "Created" : "Paused · New",
+                lastRunAt: enableImmediately ? Date() : nil,
                 descriptionText: description,
                 prompt: trimmedPrompt,
                 cronExpression: trimmedCron,
@@ -2663,7 +2674,7 @@ extension AntigravitySessionStore {
         let startingRun = AutomationRunRecord(
             id: "starting-\(automationId)",
             status: .starting,
-            relativeTimeLabel: "just now",
+            at: Date(),
             summaryText: "Waiting for host to record this run…"
         )
         let withoutStaleStarting = previous.recentRuns.filter {
@@ -2672,6 +2683,7 @@ extension AntigravitySessionStore {
         automations[idx].isRunningNow = true
         automations[idx].needsReview = false
         automations[idx].lastRunText = "Starting..."
+        automations[idx].lastRunAt = nil
         automations[idx].recentRuns = [startingRun] + withoutStaleStarting
         automationsErrorText = nil
 
@@ -2783,8 +2795,7 @@ extension AntigravitySessionStore {
                           ) {
                     runs = AntigravityRPCClient.buildRecentRunRecords(
                         sidecarId: automationId,
-                        events: events,
-                        now: Date()
+                        events: events
                     )
                 } else {
                     continue
@@ -2845,6 +2856,7 @@ extension AntigravitySessionStore {
                 if finishedRuns.first?.id == baselineTopRunId {
                     automations[idx].isRunningNow = false
                     automations[idx].lastRunText = AutomationItem.awaitingRunReportText
+                    automations[idx].lastRunAt = Date()
                     automations[idx].recentRuns = finishedRuns
                 }
             }
@@ -2875,17 +2887,17 @@ extension AntigravitySessionStore {
         if let cid = latest.cascadeId, !cid.isEmpty {
             item.lastRunCascadeId = cid
         }
-        let rel = latest.relativeTimeLabel.isEmpty ? "just now" : latest.relativeTimeLabel
+        item.lastRunAt = latest.at
         if latest.status == .failed {
             item.lastError = latest.summaryText
             item.needsReview = true
             item.isRunningNow = false
-            item.lastRunText = "Failed · \(rel)"
+            item.lastRunText = "Failed"
         } else {
             item.lastError = nil
             item.needsReview = false
             item.isRunningNow = (latest.status == .running)
-            item.lastRunText = latest.status == .running ? "Running · \(rel)" : "Succeeded · \(rel)"
+            item.lastRunText = latest.status == .running ? "Running" : "Succeeded"
         }
         item.recentRuns = runs
         let reconciled = Self.reconcileAutomations([item], with: summaries).first ?? item
@@ -2899,7 +2911,8 @@ extension AntigravitySessionStore {
         automations[idx].isEnabled = false
         automations[idx].isRunningNow = false
         automations[idx].nextRunText = "Paused"
-        automations[idx].lastRunText = "Paused · just now"
+        automations[idx].lastRunText = "Paused"
+        automations[idx].lastRunAt = Date()
         automationsErrorText = nil
 
         let isLive = (hasPairedBackend || isLiveBackendConnected) && rpcClient != nil
@@ -2942,7 +2955,8 @@ extension AntigravitySessionStore {
         } else {
             automations[idx].nextRunText = "Listening"
         }
-        automations[idx].lastRunText = "Resumed · just now"
+        automations[idx].lastRunText = "Resumed"
+        automations[idx].lastRunAt = Date()
         automationsErrorText = nil
 
         let isLive = (hasPairedBackend || isLiveBackendConnected) && rpcClient != nil
@@ -3053,7 +3067,7 @@ extension AntigravitySessionStore {
         guard let idx = automations.firstIndex(where: { $0.id == automationId }) else { return }
         if let runIdx = automations[idx].recentRuns.firstIndex(where: { $0.id == runId }) {
             automations[idx].recentRuns[runIdx].status = .running
-            automations[idx].recentRuns[runIdx].relativeTimeLabel = "now"
+            automations[idx].recentRuns[runIdx].at = Date()
             automations[idx].recentRuns[runIdx].summaryText = "Retrying run..."
         }
         triggerAutomationNow(automationId)
@@ -3063,6 +3077,7 @@ extension AntigravitySessionStore {
         guard let idx = automations.firstIndex(where: { $0.id == automationId }) else { return }
         let originUuid = automations[idx].originInstanceUuid
         automations[idx].lastRunText = "Restarting..."
+        automations[idx].lastRunAt = nil
         automationsErrorText = nil
 
         let isLive = (hasPairedBackend || isLiveBackendConnected) && rpcClient != nil

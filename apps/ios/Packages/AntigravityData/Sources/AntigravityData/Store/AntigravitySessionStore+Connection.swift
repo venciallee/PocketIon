@@ -631,6 +631,7 @@ extension AntigravitySessionStore {
         if activeHost.instanceId == "unpaired" || activeHost.instanceId == placeholderHost.instanceId || !hasPairedBackend {
             activeHost = placeholderHost
         }
+        unansweredRelayLink = channel == .cloudRelay ? endpointURLString : nil
 
         let alreadyVerified = hasPairedBackend && !isOptimisticInitialPairing
         if !isRestoringSaved {
@@ -679,6 +680,7 @@ extension AntigravitySessionStore {
         isPresentingCloudReauthSheet = false
         shouldClearCookiesOnNextCloudReauth = false
         connectionErrorText = nil
+        unansweredRelayLink = trimmedTarget
         isConnectingToBackend = true
         connectionLifecyclePhase = .connecting
         connectionStatusText = "Connecting · \(displayHost)..."
@@ -722,6 +724,7 @@ extension AntigravitySessionStore {
         }
         updated.isOnline = selected.status.isReachable
         activeHost = updated
+        unansweredRelayLink = nil
         if let idx = hosts.firstIndex(where: {
             $0.instanceId == updated.instanceId
                 || RemoteHostInstance.isRawUuidPlaceholder($0.hostname)
@@ -1004,6 +1007,7 @@ extension AntigravitySessionStore {
         }
 
         if !isBackgroundRecovery {
+            unansweredRelayLink = nil
             isConnectingToBackend = true
             connectionErrorText = nil
             connectionStatusText = "Handshaking with \(url.host ?? endpointURLString)..."
@@ -1054,8 +1058,7 @@ extension AntigravitySessionStore {
                 handshake: handshake
             )
             Task { [weak self] in
-                await self?.refreshCustomizations()
-                await self?.prefetchSlashCommandsForVisibleComposer()
+                await self?.refreshCustomizations(skillRead: .savedOnly)
             }
             startKmpSummarySubscriptionIfNeeded()
             let savedCredentials = SavedBackendCredentials(
@@ -1296,6 +1299,7 @@ extension AntigravitySessionStore {
             isSleepingBetweenStepPolls = false
             pendingStreamResyncCascadeId = nil
 
+            unansweredRelayLink = trimmedInput
             isConnectingToBackend = true
             connectionLifecyclePhase = .connecting
             connectionErrorText = nil
@@ -1338,6 +1342,7 @@ extension AntigravitySessionStore {
                 parsedTarget = resolvedTarget
                 canonicalURLString = resolvedTarget.canonicalRelayURLString
                 lastScannedRelayURL = canonicalURLString
+                if !isBackgroundRecovery { unansweredRelayLink = canonicalURLString }
             }
         }
 
@@ -1649,7 +1654,7 @@ extension AntigravitySessionStore {
             }
             isCloudReauthRequired = true
             // Preserve `accounts.google.com` SSO cookies in WebKit so re-sign-in is 1-tap or silent
-            // (users still have the explicit "Reset Cookies" button inside the sign-in sheet).
+            // (users still have the explicit "Use another account" inside the sign-in sheet).
             shouldClearCookiesOnNextCloudReauth = false
             let errMsg = "Google session unauthorized: please sign in again. (\(reason))"
             if isRestoringSavedSession {
@@ -2037,6 +2042,7 @@ extension AntigravitySessionStore {
         preferencesStore.set(nil, forKey: Self.userDisplayNameDefaultsKey)
         clearAllPendingMarkReadsOnDisconnect()
         LiveQueueSnapshotStore.clear()
+        await shareBridge.clearShares()
         _ = await projectionStore.drainOutbox()
         await projectionStore.clearCachedProjections()
         await secretStore.clearCredentials()
@@ -2247,6 +2253,7 @@ extension AntigravitySessionStore {
         cancelPendingTargetRecheck()
         networkPathReconnectTask?.cancel()
         networkPathReconnectTask = nil
+        isRetryingAfterLostNetwork = false
         hostSwitchTask?.cancel()
         hostSwitchTask = nil
         deferredMenuHostSwitchTask?.cancel()
@@ -2704,7 +2711,8 @@ extension AntigravitySessionStore {
         }
     }
 
-    internal func startNetworkPathMonitoringIfNeeded() {
+    /// Public for the pairing scanner: before the first computer nothing else asks whether there is a network.
+    public func startNetworkPathMonitoringIfNeeded() {
         guard !isVerificationMode, !isNetworkingSuspended else { return }
         networkMonitor.start { [weak self] status in
             Task { @MainActor [weak self] in
@@ -2712,6 +2720,8 @@ extension AntigravitySessionStore {
             }
         }
     }
+
+    private static let noNetworkErrorText = "iPhone is offline. Waiting for Wi-Fi or cellular network..."
 
     internal func handleNetworkPathChange(_ status: NetworkReachabilityStatus) {
         let previous = lastNetworkStatus
@@ -2741,9 +2751,10 @@ extension AntigravitySessionStore {
             isCloudOnline = false
             lastPingLatencyMs = nil
             nextReconnectAt = nil
+            isRetryingAfterLostNetwork = false
             connectionLifecyclePhase = .noNetwork
             connectionStatusText = "No Internet Connection"
-            connectionErrorText = "iPhone is offline. Waiting for Wi-Fi or cellular network..."
+            connectionErrorText = Self.noNetworkErrorText
             return
         }
 
@@ -2757,6 +2768,9 @@ extension AntigravitySessionStore {
             return prevFp != nextFp
         }()
 
+        // The phone has a network again, whether the computer answers or not.
+        if connectionErrorText == Self.noNetworkErrorText { connectionErrorText = nil }
+
         if recoveredFromNoNetwork || interfaceSwitched {
             recordConnectionDiagnostic(
                 code: recoveredFromNoNetwork ? "network-recovered" : "network-handoff",
@@ -2766,9 +2780,14 @@ extension AntigravitySessionStore {
             cancelAllSummaryStreams()
             let settleSeconds = interfaceSwitched ? networkHandoffSettleSeconds : 0.0
             networkPathReconnectTask?.cancel()
+            isRetryingAfterLostNetwork = isRetryingAfterLostNetwork || recoveredFromNoNetwork
             networkPathReconnectTask = Task { [weak self] in
                 defer {
-                    self?.networkPathReconnectTask = nil
+                    // Whoever cancelled this has already said what comes next.
+                    if !Task.isCancelled {
+                        self?.networkPathReconnectTask = nil
+                        self?.isRetryingAfterLostNetwork = false
+                    }
                 }
                 if settleSeconds > 0 {
                     do {
@@ -2968,8 +2987,15 @@ extension AntigravitySessionStore {
         return (code == -1 || code == 408 || (500...599).contains(code)) && body.hasPrefix("ListInstances ")
     }
 
+    // Matches KMP HttpError.isPhonePathFailure and isLocalCircuitOpen: neither one heard from the Desktop host.
+    internal static func isFailureWithoutHostEvidence(_ error: Error) -> Bool {
+        guard case let AntigravityRPCError.httpError(code, body) = error else { return false }
+        return (code == 504 && body.contains("no answer on the phone network path"))
+            || (code == 503 && body.hasPrefix("CIRCUIT_OPEN:"))
+    }
+
     internal static func isBackendOfflineError(_ error: Error) -> Bool {
-        if isRelayDiscoveryFailure(error) { return false }
+        if isRelayDiscoveryFailure(error) || isFailureWithoutHostEvidence(error) { return false }
         if error is CancellationError {
             return false
         }
@@ -3026,7 +3052,7 @@ extension AntigravitySessionStore {
             return true
         }
         if case let AntigravityRPCError.httpError(statusCode, _) = error {
-            return statusCode == 503
+            return statusCode == 503 || OutboxWaitPolicy.isNotSent(error)
         }
         return false
     }
@@ -3569,9 +3595,6 @@ extension AntigravitySessionStore {
                 }
                 if self?.userDisplayName == nil {
                     await self?.refreshUserProfile()
-                }
-                if self?.liveSlashCommands?.isEmpty != false {
-                    await self?.prefetchSlashCommandsForVisibleComposer()
                 }
             }
         }
@@ -4724,6 +4747,7 @@ extension AntigravitySessionStore {
                     : nil)
             if let existing = matchedExisting {
                 matchedExistingIds.insert(existing.cascadeId)
+                copy.keepTime(of: existing)
                 if remote.isCloud {
                     let canonicalId = AntigravityCloudDetector.preferCanonicalCascadeId(
                         existingId: existing.cascadeId,
@@ -4787,7 +4811,7 @@ extension AntigravitySessionStore {
                     merged: &copy,
                     incoming: remote,
                     stepCountAdvanced: remote.stepCount > existing.stepCount,
-                    timestampAdvanced: remote.updatedAt.timeIntervalSince(existing.updatedAt) > 0.5,
+                    timestampAdvanced: remote.isLater(than: existing),
                     fromAuthoritativeKmp: kmpEngine != nil
                 )
                 applyActivityStatePreservingMerge(
@@ -4821,7 +4845,7 @@ extension AntigravitySessionStore {
         }
         let incomingSummaryIds = Set(mergedIncomingSummaries.map(\.cascadeId))
         let oldestIncomingCloudDate = handshake.hasMoreCloudPages
-            ? mergedIncomingSummaries.filter(\.isCloud).map(\.updatedAt).min()
+            ? Self.oldestCloudDate(in: mergedIncomingSummaries)
             : nil
         let now = Date()
         let preservedOfflineSummaries = existingSummariesBeforeConnect.compactMap { existing -> CascadeSummary? in
@@ -4984,7 +5008,8 @@ extension AntigravitySessionStore {
         if !shouldPreserveActiveComposer {
             pendingDraftConversation = nil
             composerWorkflowCommand = nil
-            composerAttachments = []
+            // Pictures and files from the phone stay; mentions belong to the computer that was connected before.
+            composerAttachments = composerAttachments.filter { !($0.inlineBase64Data ?? "").isEmpty }
             if !wasAlreadyPaired {
                 hydratePersistedComposerDrafts()
             } else {
@@ -5065,9 +5090,6 @@ extension AntigravitySessionStore {
                     }
                     group.addTask { [weak self] in
                         await self?.refreshModelCatalog()
-                    }
-                    group.addTask { [weak self] in
-                        await self?.prefetchSlashCommandsForVisibleComposer()
                     }
                     if shouldLaunchDeferredAutomations {
                         group.addTask { [weak self] in

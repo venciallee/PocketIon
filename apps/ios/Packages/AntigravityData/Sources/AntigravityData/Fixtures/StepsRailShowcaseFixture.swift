@@ -14,7 +14,7 @@ extension AntigravitySessionStore {
     public static func makeStepsRailVerificationStore(mode: StepsRailShowcaseMode) -> AntigravitySessionStore {
         let store = makeESDDVerificationStore()
         let cid = "steps-rail-\(mode.rawValue)"
-        let now = Date()
+        let now = madeUpNow
         let ws = "file:///Users/dev/code/ledger-svc"
         var steps: [CascadeStep] = []
 

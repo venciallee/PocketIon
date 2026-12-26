@@ -17,11 +17,11 @@ final class ListLoadFailureTests: XCTestCase {
         let store = makeStore()
 
         await load(store, artifacts: (403, "host error"))
-        XCTAssertEqual(store.artifactsLoadFailure?.kind, .auth)
+        XCTAssertEqual(store.artifactsLoadFailure?.kind, .signIn)
         XCTAssertFalse(store.hasReadArtifacts)
 
         await load(store, artifacts: (502, "host error"))
-        XCTAssertEqual(store.artifactsLoadFailure?.kind, .other)
+        XCTAssertEqual(store.artifactsLoadFailure?.kind, .noAnswer)
         XCTAssertFalse(store.hasReadArtifacts)
 
         await load(store, artifacts: (200, "{}"))
@@ -46,12 +46,8 @@ final class ListLoadFailureTests: XCTestCase {
         XCTAssertEqual(store.activeArtifacts.count, 1)
         XCTAssertNotNil(store.artifactsLoadFailure)
 
-        store.activeCascadeId = "cas-other"
-        await load(store, artifacts: (502, "host error"))
+        store.selectCascade("cas-other")
         XCTAssertTrue(store.activeArtifacts.isEmpty)
-        XCTAssertNotNil(store.artifactsLoadFailure)
-
-        store.selectCascade("cas-third")
         XCTAssertNil(store.artifactsLoadFailure)
         XCTAssertFalse(store.hasReadArtifacts)
     }

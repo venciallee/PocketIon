@@ -2532,7 +2532,7 @@ public actor AntigravityRPCClient {
                    ) {
                     continue
                 }
-                if ProtocolCompatibilityEngine.isMethodUnimplementedError(err),
+                if ProtocolCompatibilityEngine.isMethodMissingOnHost(method, error: err),
                    HostCapability.shouldNegativeCacheOnUnimplemented(method) {
                     mutateCapabilityProfile(for: instanceUuidOverride) { p in
                         p.recordMethodUnsupported(method)

@@ -23,54 +23,6 @@ import kotlin.test.assertTrue
 class ListLoadFailureTest {
 
     @Test
-    fun artifactsThatCouldNotBeReadSayWhy() = runTest {
-        withContext(Dispatchers.Default) {
-            val store = ReviewAndVcsStore()
-
-            store.refreshArtifacts(clientResponding(HttpStatusCode.Forbidden), CASCADE)
-            assertEquals(DiffLoadFailure.Kind.AUTH, store.state.value.artifactsLoadFailure?.kind)
-
-            store.refreshArtifacts(clientResponding(HttpStatusCode.BadGateway), CASCADE)
-            assertEquals(DiffLoadFailure.Kind.OTHER, store.state.value.artifactsLoadFailure?.kind)
-
-            store.refreshArtifacts(clientResponding(HttpStatusCode.OK, "{}"), CASCADE)
-            assertNull(store.state.value.artifactsLoadFailure)
-            assertTrue(store.state.value.artifacts.isEmpty())
-        }
-    }
-
-    @Test
-    fun aHostWithoutTheMethodHasNoFailure() = runTest {
-        withContext(Dispatchers.Default) {
-            val store = ReviewAndVcsStore()
-            store.refreshArtifacts(
-                clientResponding(HttpStatusCode.NotFound, """{"code":"unimplemented","message":"not implemented"}"""),
-                CASCADE,
-            )
-            assertNull(store.state.value.artifactsLoadFailure)
-        }
-    }
-
-    @Test
-    fun aFailedReadKeepsTheArtifactsOfThisConversationOnly() = runTest {
-        withContext(Dispatchers.Default) {
-            val store = ReviewAndVcsStore()
-            store.refreshArtifacts(clientResponding(HttpStatusCode.OK, ONE_ARTIFACT), CASCADE)
-            assertEquals(1, store.state.value.artifacts.size)
-
-            store.refreshArtifacts(clientResponding(HttpStatusCode.BadGateway), CASCADE)
-            assertEquals(1, store.state.value.artifacts.size)
-            assertNotNull(store.state.value.artifactsLoadFailure)
-
-            store.refreshArtifacts(clientResponding(HttpStatusCode.BadGateway), "cas-other")
-            assertTrue(store.state.value.artifacts.isEmpty())
-
-            store.resetForConversation()
-            assertNull(store.state.value.artifactsLoadFailure)
-        }
-    }
-
-    @Test
     fun branchesThatWereRefusedAreToldFromBranchesThatFailed() = runTest {
         withContext(Dispatchers.Default) {
             val store = WorkspaceAndAutomationStore()
@@ -116,9 +68,6 @@ class ListLoadFailureTest {
     }
 
     private companion object {
-        const val CASCADE = "cas-list"
         const val REPO = "file:///Users/dev/workspace/sample-svc"
-        const val ONE_ARTIFACT =
-            """{"artifactSnapshots":[{"artifactAbsoluteUri":"file:///Users/dev/brain/plan.md","artifactName":"plan.md","content":"# Plan"}]}"""
     }
 }

@@ -37,12 +37,15 @@ extension AntigravitySessionStore {
     func artifactsPageContent(hasContent: Bool) -> PageContent {
         let hasComputer = hasPairedBackend || isLiveBackendConnected
         let answered = hasReadArtifacts || isVerificationMode || !hasComputer
+        // An expired sign-in makes the computer look offline too, and signing in again is what helps.
+        let asksForSignIn = artifactsLoadFailure?.kind == .signIn
+        // The store calls it a failure when there is no way to the computer yet. While the app still connects it is a wait.
         return PageContent.of(
             hasContent: hasContent,
             answered: answered,
-            refused: artifactsLoadFailure?.kind == .auth,
-            offline: !answered && isConversationComputerOffline,
-            failed: artifactsLoadFailure != nil
+            refused: artifactsLoadFailure?.isRefusal == true,
+            offline: !answered && isConversationComputerOffline && !asksForSignIn,
+            failed: artifactsLoadFailure != nil && (asksForSignIn || !isConnectingNow)
         )
     }
 }
@@ -54,11 +57,16 @@ extension PageContent {
     }
 }
 
+extension SheetListFailure {
+    /// The computer itself turned this phone down. An expired Google sign-in is something else: `message` says so.
+    var isRefusal: Bool { kind == .signIn && isHostRefusal }
+}
+
 extension DiffLoadFailure {
     /// The one line under a title. What the host said can be English or a status code: that stays in the log.
     func reason(_ computer: String, _ lang: AppLanguage) -> String {
         switch kind {
-        case .auth: return PocketIonWords.signInThere(lang)
+        case .auth: return PocketIonWords.signInAgain(computer, lang)
         case .unsupported: return detail
         case .other: return PocketIonWords.didntAnswer(computer, lang)
         }

@@ -31,6 +31,8 @@ internal data class RelayAnswer(
     val status: HttpStatusCode = HttpStatusCode.OK,
     /** Send this many chunks, then go silent without closing the connection. */
     val stallAfterChunks: Int? = null,
+    /** Time between the headers and the first piece of the body. */
+    val bodyDelayMs: Long = 0L,
 )
 
 internal data class RelayArrival(val method: String, val atMs: Long)
@@ -124,6 +126,7 @@ internal class WeakRelayFixture(
         val bytes = """["${payload.encodeToByteArray().encodeBase64()}",[]]""".encodeToByteArray()
         val size = (bytes.size + plan.chunks - 1) / plan.chunks
         try {
+            delay(plan.bodyDelayMs)
             for (index in 0 until plan.chunks) {
                 if (index == plan.stallAfterChunks) return
                 if (index > 0) delay(plan.chunkGapMs)

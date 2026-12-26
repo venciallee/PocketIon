@@ -8,6 +8,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.test.espresso.Espresso
 import androidx.activity.ComponentActivity
 import dev.antigravity.android.ui.AntigravityAppRoot
 import io.ktor.http.HttpStatusCode
@@ -43,7 +44,8 @@ class AutomationSignInRoundTripTest {
     }
 
     private fun back() {
-        composeRule.runOnUiThread { composeRule.activity.onBackPressedDispatcher.onBackPressed() }
+        // To the window in front: the form is a sheet, and the activity never hears of it.
+        Espresso.pressBack()
         composeRule.waitForIdle()
     }
 
