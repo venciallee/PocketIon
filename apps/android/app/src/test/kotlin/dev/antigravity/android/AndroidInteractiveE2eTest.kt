@@ -6815,8 +6815,10 @@ class AndroidInteractiveE2eTest {
         composeRule.waitForIdle()
 
         // 2. Starts at /Users/dev with non-hidden folders visible and hidden .config hidden by default
-        composeRule.onNode(hasTestTag("sheet-list") and hasAnyAncestor(hasTestTag("remote-folder-picker-dialog")))
-            .performScrollToNode(hasTestTag("folder-row-workspace"))
+        val folders = hasTestTag("sheet-list") and hasAnyAncestor(hasTestTag("remote-folder-picker-dialog"))
+        // Grey rows stay for half a second once they were seen.
+        composeRule.waitUntil(5_000) { composeRule.onAllNodes(folders).fetchSemanticsNodes().size == 1 }
+        composeRule.onNode(folders).performScrollToNode(hasTestTag("folder-row-workspace"))
         composeRule.onNodeWithTag("folder-row-workspace").assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithTag("folder-row-.config").fetchSemanticsNodes().size)
 
