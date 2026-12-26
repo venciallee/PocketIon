@@ -327,7 +327,7 @@ public struct AutomationsViewController: View {
                 systemImage: "plus",
                 diameter: PocketIonMetrics.GlassControl.iconButtonSize,
                 iconSize: PocketIonMetrics.IconSize.toolbar - 1,
-                accessibilityLabel: lang.t("New Automation", "新建自动化"),
+                accessibilityLabel: PocketIonWords.newAutomation(lang),
                 accessibilityIdentifier: "btn-automations-new"
             ) {
                 isShowingEditorSheet = true
@@ -660,16 +660,28 @@ public struct AutomationsViewController: View {
     private var unavailableHostsMessage: String {
         let signInNames = store.signInRequiredAutomationHostNames
         if !signInNames.isEmpty {
-            return lang.t(
-                "Sign in to Google again to load automations on \(signInNames.joined(separator: ", ")).",
-                "请重新登录 Google，以加载 \(signInNames.joined(separator: "、")) 上的自动化任务。"
+            return sentence(
+                lang.t(
+                    "Sign in to Google again to load automations on {name}.",
+                    "请重新登录 Google，以加载 {name} 上的自动化任务。"
+                ),
+                about: signInNames
             )
         }
-        let names = store.unavailableAutomationHostNames
-        return lang.t(
-            "Couldn’t refresh automations on \(names.joined(separator: ", ")). Showing the last known list.",
-            "未能刷新 \(names.joined(separator: "、")) 上的自动化任务，当前显示上次的结果。"
+        return sentence(
+            lang.t(
+                "Couldn’t refresh automations on {name}. Showing the last known list.",
+                "未能刷新 {name} 上的自动化任务，当前显示上次的结果。"
+            ),
+            about: store.unavailableAutomationHostNames
         )
+    }
+
+    /// The names of all these computers in one sentence. "Your computer" when none is known.
+    private func sentence(_ sentence: String, about computers: [String]) -> String {
+        let known = computers.compactMap(PocketIonComputerWords.name)
+        let others = known.isEmpty || known.count == computers.count ? [] : [lang.t("another computer", "另一台电脑")]
+        return PocketIonComputerWords.fill(sentence, (known + others).joined(separator: lang.t(", ", "、")), lang)
     }
 
     /// `nil` when the list waits for more than one computer.
@@ -678,15 +690,20 @@ public struct AutomationsViewController: View {
         return store.pairedLocalHosts.count > 1 ? nil : store.activeHost.hostname
     }
 
+    /// These two rows name computers, so a long name or large text wraps instead of being cut off.
+    private static let noticeLines = 3
+
     private var notLoadedRow: some View {
         PocketIonGroupedCard {
             PocketIonListRow(
                 title: lang.t("Automations haven’t loaded yet", "自动化任务尚未加载"),
+                titleLines: Self.noticeLines,
                 subtitle: PocketIonComputerWords.fill(
                     lang.t("Waiting for a connection to {name}.", "正在等待连接 {name}。"),
                     awaitedComputerName,
                     lang
-                )
+                ),
+                subtitleLineLimit: Self.noticeLines
             ) {
                 PocketIonCapsuleButton(PocketIonWords.retry(lang), role: .secondary, size: .compact) {
                     Task { await store.refreshAutomations() }
@@ -697,14 +714,15 @@ public struct AutomationsViewController: View {
     }
 
     private var offlineHostsRow: some View {
-        let names = store.offlineAutomationHostNames
-        return PocketIonGroupedCard {
+        PocketIonGroupedCard {
             PocketIonListRow(
                 title: lang.t("No automations to show", "暂无可显示的自动化任务"),
-                subtitle: lang.t(
-                    "Can’t read automations on \(names.joined(separator: ", ")) while offline.",
-                    "\(names.joined(separator: "、")) 离线，无法读取其自动化任务。"
-                )
+                titleLines: Self.noticeLines,
+                subtitle: sentence(
+                    lang.t("Can’t read automations on {name} while offline.", "{name} 离线，无法读取其自动化任务。"),
+                    about: store.offlineAutomationHostNames
+                ),
+                subtitleLineLimit: Self.noticeLines
             )
         }
         .accessibilityIdentifier("automations-hosts-offline")
@@ -719,7 +737,7 @@ public struct AutomationsViewController: View {
                 "Run a prompt on a schedule, like a morning summary of yesterday's changes. Runs show up here.",
                 "按计划定时执行提示词，例如每天早上汇总昨天的变更。运行记录将显示在此处。"
             ),
-            actionTitle: lang.t("New Automation", "新建自动化"),
+            actionTitle: PocketIonWords.newAutomation(lang),
             actionSystemImage: "plus",
             actionRole: .prominent
         ) {

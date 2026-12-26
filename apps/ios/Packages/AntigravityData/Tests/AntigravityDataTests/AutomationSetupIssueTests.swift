@@ -30,7 +30,7 @@ final class AutomationSetupIssueTests: XCTestCase {
         XCTAssertEqual(issue.title, "Drink Water")
         XCTAssertTrue(issue.isNotEnabled)
         XCTAssertNil(issue.missingProject)
-        XCTAssertTrue(issue.detail.contains("sidecar is busy"), issue.detail)
+        XCTAssertEqual(issue.detail, "sidecar is busy", "What the computer said, without the code")
         XCTAssertEqual(computer.actions.filter { $0 == "SIDECAR_ACTION_CREATE" }.count, 1)
     }
 

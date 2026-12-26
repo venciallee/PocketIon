@@ -2149,7 +2149,7 @@ extension AntigravityRPCClient {
     ) -> AutomationSetupIssue? {
         var details: [String] = []
         for failure in [projectFailure, enableFailure].compactMap({ $0 }) {
-            let detail = ProtocolCompatibilityEngine.formatUserFacingRpcError(failure)
+            let detail = PocketIonComputerFailureWords.sentence(failure, computer: nil, language: .english)
             if !details.contains(detail) { details.append(detail) }
         }
         guard !details.isEmpty else { return nil }

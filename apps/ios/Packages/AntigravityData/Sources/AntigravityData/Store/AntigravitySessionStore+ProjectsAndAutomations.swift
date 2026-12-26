@@ -2437,7 +2437,10 @@ extension AntigravitySessionStore {
         let trimmedPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedCron = cronExpression.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedName.isEmpty, !trimmedPrompt.isEmpty, !trimmedCron.isEmpty else {
-            automationsErrorText = "Please enter a name, schedule, and prompt."
+            automationsErrorText = appearancePreferences.language.t(
+                "Enter a name, instructions and a schedule.",
+                "请填写名称、执行指令和时间安排。"
+            )
             automationsErrorAutomationId = Self.newAutomationErrorId
             return false
         }
@@ -2559,7 +2562,10 @@ extension AntigravitySessionStore {
         let trimmedPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedCron = cronExpression.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedName.isEmpty, !trimmedPrompt.isEmpty, !trimmedCron.isEmpty else {
-            automationsErrorText = "Please enter a name, schedule, and prompt."
+            automationsErrorText = appearancePreferences.language.t(
+                "Enter a name, instructions and a schedule.",
+                "请填写名称、执行指令和时间安排。"
+            )
             automationsErrorAutomationId = automationId
             return false
         }

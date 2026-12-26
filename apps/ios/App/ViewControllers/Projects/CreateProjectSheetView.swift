@@ -419,10 +419,12 @@ public struct CreateProjectSheetView: View {
             PocketIonListRow(
                 leading: .badge(systemName: "wifi.slash", slot: .coral),
                 title: lang.t("No computer or Cloud online", "没有在线的电脑或云端"),
+                titleLines: 2,
                 subtitle: lang.t(
                     "Connect a computer or sign in to Cloud first.",
                     "请先连接电脑或登录云端。"
-                )
+                ),
+                subtitleLineLimit: 2
             )
         }
         .accessibilityIdentifier("banner-no-online-targets")
