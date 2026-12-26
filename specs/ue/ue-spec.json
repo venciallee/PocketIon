@@ -82,6 +82,16 @@
       "lock": ["The lock before the address. It grows with the text", 11, 11],
       "line": ["How far the page has loaded, under the bar", 2, 2]
     },
+    "newPage": {
+      "tile": ["The tile in the middle of a page nobody has written in yet. It doesn’t grow with the text", 56, 56],
+      "corner": ["Its corner", 16, 16],
+      "glyph": ["What stands on it", 28, 28],
+      "underTile": ["From the tile to the title", 16, 16],
+      "underTitle": ["From the title to the line under it", 8, 8],
+      "text": ["The words are at most this wide", 310, 310],
+      "aboveButton": ["From the line to Retry", 16, 16],
+      "pills": ["Between the two pills, and from them to the composer", 8, 8]
+    },
     "computer": {
       "height": ["Its capsule in the bar of Home", 44, 44],
       "mark": ["Room for the dot or the ring", 14, 14],
@@ -237,6 +247,9 @@
         "swellTime": ["in", 260, "ms"],
         "iconScale": ["An icon that lands springs up from", 0.35, "x"],
         "fade": ["Opened on another page, or Reduce Motion: the launch screen fades", 200, "ms"]
+      },
+      "composer": {
+        "blocked": ["Send stays where it is while nothing can be sent, this strong", 0.42, "x"]
       },
       "signIn": {
         "cover": ["The cover comes and goes", 200, "ms"],
@@ -518,7 +531,16 @@
       "theComputer": ["The computer", "电脑", "Starts a sentence about a computer without a name", "The host"],
       "googleSignInExpired": ["Your Google sign-in has expired. Sign in again, then retry.", "Google 登录已过期。请重新登录，然后重试。", "The computer is reached through Google, and the sign-in on this phone ran out", "Sign in again on the computer"],
       "notAvailable": ["Not available", "不可用", "Only read aloud, for a row that can’t be picked. Its second line says why", "Disabled"],
-      "clearSearch": ["Clear search", "清除搜索内容", "Only read aloud, for the button that empties a search field", "Reset"]
+      "clearSearch": ["Clear search", "清除搜索内容", "Only read aloud, for the button that empties a search field", "Reset"],
+      "newAutomation": ["New automation", "新建自动化", "The bar over an automation that wasn’t sent yet", "New Automation, Create automation"],
+      "newConversation": ["New conversation", "新建对话", "The bar over a conversation that wasn’t sent yet", "New chat, New session"],
+      "whatToRun": ["Say what should run, and when", "说说要做什么、什么时候做", "The middle of a new automation", "Create Automation with Prompt"],
+      "agentSetsItUp": ["The agent sets up the schedule with you.", "Agent 会和你一起定好计划。", "The line under it", "Review or edit the prompt below, then tap Send"],
+      "whatToBuild": ["What should we build?", "要做点什么？", "The middle of a new conversation, without a line under it", "Conversation Ready"],
+      "noInternet": ["No internet connection", "无网络连接", "The title when the phone itself has no internet", "Offline, You are offline"],
+      "sendWhenItIsBack": ["Your text is kept. Send it when the computer is back.", "文字会保留。等电脑恢复后发送。", "The computer can’t be reached and there is no other one", "Cannot send"],
+      "sendWhenItIsBackOrPick": ["Your text is kept. Send it when the computer is back, or pick another one below.", "文字会保留。等电脑恢复后发送，或在下方换一台。", "The same with another computer to pick", "Switch to an online device below to continue"],
+      "sendWhenOnline": ["Your text is kept. Send it when you are back online.", "文字会保留，联网后再发送。", "Under No internet connection", "Connect to the internet before sending"]
     },
     "counts": {
       "needYou": ["{n} needs you", "{n} need you", "{n} 项等你处理"],
