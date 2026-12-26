@@ -2,7 +2,6 @@ package dev.antigravity.android.ui.chat
 
 import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.CortexStepType
-import dev.antigravity.shared.model.UeSpec
 
 /**
  * Scenario-tiered timeline transition classification for `CascadeChatScreen`.
@@ -67,37 +66,6 @@ internal sealed interface ChatTimelineTransitionMode {
                 BatchCrossDissolve
             }
         }
-    }
-}
-
-/**
- * Board 154 hysteresis rules for the chat top floating sync pill (`AntigravityFloatingLoadingPill`).
- * Mirrors iOS `ChatFloatingPillHysteresisPolicy`: a sync shorter than `Wait.SHOW` stays silent when cached
- * messages are already visible; once shown, the pill dwells for at least `Wait.HOLD` to prevent flicker.
- */
-internal object ChatFloatingPillHysteresisPolicy {
-    const val SHOW_DELAY_MS: Long = UeSpec.Wait.SHOW
-    const val MIN_VISIBLE_MS: Long = UeSpec.Wait.HOLD
-
-    fun shouldDelayShow(
-        hasVisibleContent: Boolean,
-        isVerificationMode: Boolean,
-    ): Boolean = hasVisibleContent && !isVerificationMode
-
-    fun shouldEnforceMinDwell(
-        hasVisibleContent: Boolean,
-        isVerificationMode: Boolean,
-    ): Boolean = hasVisibleContent && !isVerificationMode
-
-    fun <T> effectivePill(
-        targetPill: T,
-        hysteresisDisplayedPill: T,
-        hasVisibleContent: Boolean,
-        isVerificationMode: Boolean,
-    ): T = if (!shouldDelayShow(hasVisibleContent = hasVisibleContent, isVerificationMode = isVerificationMode)) {
-        targetPill
-    } else {
-        hysteresisDisplayedPill
     }
 }
 

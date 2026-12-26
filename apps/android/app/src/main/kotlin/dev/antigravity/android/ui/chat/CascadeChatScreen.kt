@@ -1,7 +1,6 @@
 package dev.antigravity.android.ui.chat
 
 import android.os.SystemClock
-import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
@@ -127,16 +126,13 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -217,9 +213,12 @@ import dev.antigravity.android.core.ui.components.PocketIonConfirmDialog
 import dev.antigravity.android.core.ui.components.KeyboardFriendlyBox
 import dev.antigravity.android.core.ui.components.animatedRim
 import dev.antigravity.android.core.ui.components.keepsEndInView
+import dev.antigravity.android.core.ui.haptics.ended
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.shared.model.ConversationMenuModel
 import dev.antigravity.shared.model.ConversationMenuSurface
 import dev.antigravity.shared.model.InteractionDecision
+import dev.antigravity.shared.model.LoadingPhase
 import dev.antigravity.shared.model.MessageDeliveryStrategy
 import dev.antigravity.shared.model.PendingDraftConversation
 import dev.antigravity.shared.model.ProjectRuntimeTarget
@@ -235,6 +234,7 @@ import dev.antigravity.shared.model.SlashCommandExecutionKind
 import dev.antigravity.shared.model.StepInterval
 import dev.antigravity.shared.model.SlashCommandItem
 import dev.antigravity.shared.model.StepDisplayPathFormatter
+import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeTime
 import dev.antigravity.shared.model.availableForkTargets
 import dev.antigravity.shared.model.canForkAssistantStep
@@ -255,6 +255,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -856,7 +857,6 @@ fun CascadeChatScreen(
     var renameDraftTitle by remember(activeCascadeId) { mutableStateOf("") }
     var isDockedApprovalExpanded by remember(activeCascadeId) { mutableStateOf(false) }
     val clipboardManager = LocalClipboardManager.current
-    val headerHaptics = LocalHapticFeedback.current
     LaunchedEffect(activeCascadeId) {
         voiceController.stopRecording()
     }
@@ -953,6 +953,10 @@ fun CascadeChatScreen(
         }
     }
 
+    val haptics = rememberAntigravityHaptics()
+
+    FailedMessageHaptic(activeCascadeId, chatState.lastFailedSendByCascadeId[activeCascadeId])
+
     fun dispatchWaitingInteractionDecision(
         step: CascadeStep,
         decision: InteractionDecision,
@@ -979,6 +983,9 @@ fun CascadeChatScreen(
 
         if (chatState.isSubmittingApproval(activeCascadeId, step)) return
         coordinator.chatStore.clearStepLoadError()
+        val askedAtMs = SystemClock.elapsedRealtime()
+        // What is said in words was felt when it was sent.
+        val isPlainAnswer = decision !is InteractionDecision.AnswerQuestion && trimmedFeedback == null
         effectiveSendScope.launch {
             var approvalFailed = false
             try {
@@ -995,6 +1002,10 @@ fun CascadeChatScreen(
             } catch (_: Throwable) {
                 approvalFailed = true
                 // CascadeChatDomainStore rolls back step status and sets stepLoadErrorText = "Approval failed: ..."
+            }
+            val isStillOpen = scope.isActive && coordinator.chatState.value.activeCascadeId == activeCascadeId
+            if (isStillOpen && (approvalFailed || isPlainAnswer)) {
+                haptics.ended(hasWorked = !approvalFailed, waitedMs = SystemClock.elapsedRealtime() - askedAtMs)
             }
             if (!approvalFailed) {
                 if (trimmedFeedback != null && activeCascadeId.isNotBlank()) {
@@ -1691,7 +1702,6 @@ fun CascadeChatScreen(
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(if (isHostInfoPopoverVisible) subtitleActiveHighlight else Color.Transparent)
                                     .clickable {
-                                        headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         isHostInfoPopoverVisible = !isHostInfoPopoverVisible
                                     }
                                     .padding(horizontal = 8.dp, vertical = 2.dp)
@@ -1911,11 +1921,9 @@ fun CascadeChatScreen(
                                 menuTestTag = "chat-more-menu",
                                 offset = DpOffset(x = (-8).dp, y = 0.dp),
                                 onOverview = {
-                                    headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     onOpenOverview()
                                 },
                                 onPinToggle = {
-                                    headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     coordinator.toggleConversationPinned(activeCascadeId)
                                 },
                                 onRename = {
@@ -1944,16 +1952,13 @@ fun CascadeChatScreen(
                                     }
                                 },
                                 onBackgroundTasks = {
-                                    headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     onOpenActivityCenter()
                                 },
                                 onCopyId = {
                                     clipboardManager.setText(AnnotatedString(activeCascadeId))
-                                    headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     coordinator.notifyConversationIdCopied(activeCascadeId)
                                 },
                                 onArchiveToggle = {
-                                    headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     coordinator.setConversationArchived(activeCascadeId, isArchived = !isArchived)
                                 },
                                 onDelete = {
@@ -2338,6 +2343,7 @@ fun CascadeChatScreen(
                                 )
                             },
                             onRejectWithFeedback = { feedback ->
+                                haptics.sent()
                                 keyboardController?.hide()
                                 focusManager.clearFocus()
                                 dispatchWaitingInteractionDecision(
@@ -3256,7 +3262,6 @@ fun CascadeChatScreen(
             }
         }
 
-        val chatView = LocalView.current
         fun triggerPullRefresh() {
             if (!latestPullToRefreshPolicy.canStartRefresh) return
             remoteRelayTracker.clearFailureBoundary()
@@ -3264,7 +3269,6 @@ fun CascadeChatScreen(
             earlierServerHistoryErrorMessage = null
             manualDataVersionOffset += 1L
             val targetCascadeId = activeCascadeId
-            val initialStepCount = coordinator.chatState.value.activeSteps.size
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 isPullRefreshing = true
                 try {
@@ -3304,11 +3308,7 @@ fun CascadeChatScreen(
                 } catch (_: Throwable) {
                     // Sync errors are surfaced via chatStore.stepLoadErrorText.
                 } finally {
-                    val didReceiveNewSteps = coordinator.chatState.value.activeSteps.size > initialStepCount
                     isPullRefreshing = false
-                    if (!didReceiveNewSteps && !coordinator.isVerificationMode) {
-                        chatView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    }
                 }
             }
         }
@@ -3341,85 +3341,12 @@ fun CascadeChatScreen(
             isSendingActiveMessage = activeCascadeId in chatState.inFlightSendCascadeIds,
         )
         val isShowingHistoryLoadPill = floatingPillKind != AndroidChatFloatingPillKind.NONE
-        val hasVisibleTimelineContent = displayItems.isNotEmpty()
-        // Board 154 hysteresis: syncs shorter than `SHOW_DELAY_MS` remain silent when cached messages are already
-        // visible; once shown, the pill dwells for `MIN_VISIBLE_MS` so it never flashes in and out.
-        var hysteresisFloatingPillKind by remember(activeCascadeId) {
-            mutableStateOf(
-                if (ChatFloatingPillHysteresisPolicy.shouldDelayShow(
-                        hasVisibleContent = hasVisibleTimelineContent,
-                        isVerificationMode = coordinator.isVerificationMode,
-                    )
-                ) {
-                    AndroidChatFloatingPillKind.NONE
-                } else {
-                    floatingPillKind
-                },
-            )
-        }
-        var floatingPillShownAtMs by remember(activeCascadeId) { mutableLongStateOf(0L) }
-        LaunchedEffect(activeCascadeId, floatingPillKind, hasVisibleTimelineContent, coordinator.isVerificationMode) {
-            val useDelay = ChatFloatingPillHysteresisPolicy.shouldDelayShow(
-                hasVisibleContent = hasVisibleTimelineContent,
-                isVerificationMode = coordinator.isVerificationMode,
-            )
-            val useMinDwell = ChatFloatingPillHysteresisPolicy.shouldEnforceMinDwell(
-                hasVisibleContent = hasVisibleTimelineContent,
-                isVerificationMode = coordinator.isVerificationMode,
-            )
-            if (floatingPillKind != AndroidChatFloatingPillKind.NONE) {
-                if (hysteresisFloatingPillKind != AndroidChatFloatingPillKind.NONE) {
-                    hysteresisFloatingPillKind = floatingPillKind
-                } else {
-                    if (useDelay) {
-                        delay(ChatFloatingPillHysteresisPolicy.SHOW_DELAY_MS)
-                    }
-                    floatingPillShownAtMs = if (useDelay) SystemClock.elapsedRealtime() else 0L
-                    hysteresisFloatingPillKind = floatingPillKind
-                }
-            } else if (hysteresisFloatingPillKind != AndroidChatFloatingPillKind.NONE) {
-                if (useMinDwell && floatingPillShownAtMs > 0L) {
-                    val elapsed = SystemClock.elapsedRealtime() - floatingPillShownAtMs
-                    val remaining = ChatFloatingPillHysteresisPolicy.MIN_VISIBLE_MS - elapsed
-                    if (remaining > 10L) {
-                        delay(remaining)
-                    }
-                }
-                floatingPillShownAtMs = 0L
-                hysteresisFloatingPillKind = AndroidChatFloatingPillKind.NONE
-            }
-        }
-        val effectiveFloatingPillKind = ChatFloatingPillHysteresisPolicy.effectivePill(
-            targetPill = floatingPillKind,
-            hysteresisDisplayedPill = hysteresisFloatingPillKind,
-            hasVisibleContent = hasVisibleTimelineContent,
-            isVerificationMode = coordinator.isVerificationMode,
-        )
-        val activeFloatingPillTitle: String? = when (effectiveFloatingPillKind) {
-            AndroidChatFloatingPillKind.NONE -> null
-            AndroidChatFloatingPillKind.CONNECTING ->
-                tr("Connecting to $cleanHostLabel...", "正在连接 $cleanHostLabel...")
-            AndroidChatFloatingPillKind.SYNCING_LATEST ->
-                tr("Syncing latest messages...", "正在同步最新消息...")
-            AndroidChatFloatingPillKind.LOADING_INITIAL_CONVERSATION ->
-                if (isFirstOpenSlowHintActive) {
-                    tr("Taking longer than usual...", "响应较慢，仍在加载...")
-                } else {
-                    tr("Loading conversation...", "正在加载对话...")
-                }
-            AndroidChatFloatingPillKind.AWAITING_HISTORICAL_PREFIX ->
-                tr("Loading older messages...", "正在加载历史消息...")
-        }
-        val activeFloatingPillTag = when (effectiveFloatingPillKind) {
-            AndroidChatFloatingPillKind.SYNCING_LATEST -> "chat-syncing-latest-pill"
-            else -> "chat-loading-steps"
-        }
-        var lastFloatingPillTitle by remember(activeCascadeId) { mutableStateOf("") }
-        var lastFloatingPillTag by remember(activeCascadeId) { mutableStateOf("chat-loading-steps") }
-        if (activeFloatingPillTitle != null) {
-            lastFloatingPillTitle = activeFloatingPillTitle
-            lastFloatingPillTag = activeFloatingPillTag
-        }
+        val pillWait = rememberChatPillWait(cascadeId = activeCascadeId, kind = floatingPillKind)
+        // It stays a moment after the wait, and fades out with what it said.
+        var pillKind by remember(activeCascadeId) { mutableStateOf(floatingPillKind) }
+        var pillPhase by remember(activeCascadeId) { mutableStateOf(LoadingPhase.NOTHING) }
+        if (isShowingHistoryLoadPill) pillKind = floatingPillKind
+        if (pillWait.phase != LoadingPhase.NOTHING) pillPhase = pillWait.phase
 
         KeyboardFriendlyBox(
             modifier = Modifier
@@ -3440,7 +3367,7 @@ fun CascadeChatScreen(
             val delayedRead by produceState(false, activeCascadeId, timeoutSince) {
                 value = false
                 if (timeoutSince != null) {
-                    delay((10_000L - (System.currentTimeMillis() - timeoutSince)).coerceIn(0L, 10_000L))
+                    delay((UeSpec.Wait.WAY_OUT - (System.currentTimeMillis() - timeoutSince)).coerceIn(0L, UeSpec.Wait.WAY_OUT))
                     value = true
                 }
             }
@@ -6283,7 +6210,7 @@ fun CascadeChatScreen(
             }
 
             AnimatedVisibility(
-                visible = activeFloatingPillTitle != null,
+                visible = pillWait.phase != LoadingPhase.NOTHING,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .padding(top = 10.dp),
@@ -6293,11 +6220,21 @@ fun CascadeChatScreen(
                     slideOutVertically(animationSpec = tween(durationMillis = 180)) { -it / 2 },
             ) {
                 AntigravityFloatingLoadingPill(
-                    title = activeFloatingPillTitle ?: lastFloatingPillTitle,
+                    title = if (pillPhase >= LoadingPhase.SAYS) pillKind.words(cleanHostLabel, isFirstOpenSlowHintActive) else null,
                     animated = !coordinator.isVerificationMode,
-                    modifier = Modifier.testTag(
-                        if (activeFloatingPillTitle != null) activeFloatingPillTag else lastFloatingPillTag,
-                    ),
+                    onRetry = if (pillPhase == LoadingPhase.WAY_OUT) {
+                        {
+                            pillWait.startAgain()
+                            if (pillKind == AndroidChatFloatingPillKind.CONNECTING) {
+                                scope.launch { coordinator.reconnectNow() }
+                            } else {
+                                onRetryLoadSteps()
+                            }
+                        }
+                    } else {
+                        null
+                    },
+                    modifier = Modifier.testTag(pillKind.testTag),
                 )
             }
 
@@ -7308,7 +7245,7 @@ private fun ChatComposerCard(
     val appLanguage = LocalAppLanguage.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
-    val view = LocalView.current
+    val haptics = rememberAntigravityHaptics()
     val composerScope = rememberCoroutineScope()
     val inputFocusRequester = remember { FocusRequester() }
 
@@ -7336,11 +7273,11 @@ private fun ChatComposerCard(
             isRecording = isVoiceRecording,
             isFinishingForSend = isVoiceFinishing,
             onCancel = {
-                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                haptics.sent()
                 voiceController.cancelRecordingAndRestoreDraft()
             },
             onStopToEdit = {
-                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                haptics.sent()
                 voiceController.stopRecordingAndKeepDraft()
                 if (draftText.isNotBlank() || voiceController.confirmedTranscript.isNotBlank()) {
                     composerScope.launch {
@@ -7688,7 +7625,7 @@ private fun ChatComposerCard(
                                         role = Role.Button,
                                         onClickLabel = tr("Dictate message", "语音听写"),
                                         onClick = {
-                                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                            haptics.sent()
                                             onOpenVoice()
                                         },
                                         onLongClick = { chatVoiceMenuExpanded = true },
@@ -7788,7 +7725,7 @@ private fun ChatComposerCard(
                                             role = Role.Button,
                                             onClickLabel = tr("Dictate message", "语音听写"),
                                             onClick = {
-                                                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                                haptics.sent()
                                                 onOpenVoice()
                                             },
                                             onLongClick = { chatVoiceMenuExpanded = true },
