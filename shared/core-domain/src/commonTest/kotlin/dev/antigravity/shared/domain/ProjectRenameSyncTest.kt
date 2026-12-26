@@ -437,4 +437,132 @@ class ProjectRenameSyncTest {
         assertEquals("NewApp", coldRenamed.projectSlug)
         assertEquals("file:///Users/dev/workspace/NewApp", coldRenamed.workspaceUri)
     }
+
+    @Test
+    fun backgroundEnrichedWorkspacesReconcilesRenamedLocalProjectAndSummariesAndPersistsShard() = runTest {
+        val storage = InMemoryProjectionStorage()
+        val store = ConversationSyncStore(scope = backgroundScope, projectionStorage = storage)
+        val stableProjectId = "cccccccc-dddd-4eee-8fff-111111111111"
+
+        // 1. Initial fast sync (`awaitLocalProjectIndex = false`):
+        //    GetWorkspaceInfos returns the renamed NewApp folder without localProjectId,
+        //    while historical conversations carry pre-rename OldApp / OldApp (2) URIs with stable localProjectId
+        //    and a brand-new conversation under NewApp has not yet been bound to localProjectId.
+        store.applyHandshake(
+            host = testHost,
+            handshake = BackendHandshakeResult(
+                latencyMs = 10,
+                workspaces = listOf(
+                    WorkspaceInfo(
+                        workspaceUri = "file:///Users/dev/workspace/NewApp",
+                        displayName = "NewApp",
+                        activeBranch = "main",
+                        isCloud = false,
+                        localProjectId = null,
+                        originInstanceUuid = testHost.instanceId,
+                        originHostName = testHost.hostname,
+                    ),
+                ),
+                summaries = listOf(
+                    CascadeSummary(
+                        cascadeId = "cas-new-1",
+                        title = "Post-rename chat",
+                        projectSlug = "NewApp",
+                        workspaceUri = "file:///Users/dev/workspace/NewApp",
+                        branchName = "main",
+                        status = CortexStepStatus.DONE,
+                        stepCount = 2,
+                        updatedAtEpochMs = 1_740_000_200_000L,
+                        isCloud = false,
+                        localProjectId = null,
+                        originInstanceUuid = testHost.instanceId,
+                        originHostName = testHost.hostname,
+                        hasResolvedTitle = true,
+                    ),
+                    CascadeSummary(
+                        cascadeId = "cas-old-1",
+                        title = "Pre-rename chat 1",
+                        projectSlug = "OldApp",
+                        workspaceUri = "file:///Users/dev/workspace/OldApp",
+                        branchName = "main",
+                        status = CortexStepStatus.DONE,
+                        stepCount = 12,
+                        updatedAtEpochMs = 1_740_000_100_000L,
+                        isCloud = false,
+                        localProjectId = stableProjectId,
+                        originInstanceUuid = testHost.instanceId,
+                        originHostName = testHost.hostname,
+                        hasResolvedTitle = true,
+                    ),
+                    CascadeSummary(
+                        cascadeId = "cas-old-2",
+                        title = "Pre-rename chat 2",
+                        projectSlug = "OldApp (2)",
+                        workspaceUri = "file:///Users/dev/workspace/OldApp (2)",
+                        branchName = "main",
+                        status = CortexStepStatus.DONE,
+                        stepCount = 8,
+                        updatedAtEpochMs = 1_740_000_050_000L,
+                        isCloud = false,
+                        localProjectId = stableProjectId,
+                        originInstanceUuid = testHost.instanceId,
+                        originHostName = testHost.hostname,
+                        hasResolvedTitle = true,
+                    ),
+                ),
+                succeededInstanceUuids = listOf(testHost.instanceId),
+                authoritativeSummaryInstanceUuids = listOf(testHost.instanceId),
+                authoritativeWorkspaceInstanceUuids = listOf(testHost.instanceId),
+            ),
+        )
+        // Before background ListProjects/ReadProject completes, OldApp is split from NewApp
+        // because NewApp workspace does not yet carry stableProjectId.
+        assertEquals(
+            setOf("NewApp", "OldApp"),
+            store.state.value.projects.filterNot { it.isNoProject }.map { it.name }.toSet(),
+        )
+
+        // 2. Background ReadProject hydration completes and supplies authoritative localProjectId + NewApp metadata.
+        val enrichedWorkspaces = listOf(
+            WorkspaceInfo(
+                workspaceUri = "file:///Users/dev/workspace/NewApp",
+                displayName = "NewApp",
+                activeBranch = "main",
+                isCloud = false,
+                localProjectId = stableProjectId,
+                originInstanceUuid = testHost.instanceId,
+                originHostName = testHost.hostname,
+            ),
+        )
+        val enrichedSummaries = store.state.value.summaries.map {
+            it.copy(
+                projectSlug = "NewApp",
+                workspaceUri = "file:///Users/dev/workspace/NewApp",
+            )
+        }
+        store.applyBackgroundEnrichedWorkspaces(
+            hostKey = "host:${testHost.instanceId}",
+            host = testHost,
+            enrichedWorkspaces = enrichedWorkspaces,
+            enrichedSummaries = enrichedSummaries,
+        )
+
+        val stateAfterBg = store.state.value
+        assertEquals(
+            listOf("NewApp"),
+            stateAfterBg.projects.filterNot { it.isNoProject }.map { it.name },
+            "Background enrichment must merge duplicate pre-rename groups into NewApp",
+        )
+        assertEquals(stableProjectId, stateAfterBg.projects.single { !it.isNoProject }.localProjectId)
+        assertEquals(3, stateAfterBg.summaries.size)
+        assertTrue(stateAfterBg.summaries.all { it.projectSlug == "NewApp" })
+        assertTrue(stateAfterBg.summaries.all { it.workspaceUri == "file:///Users/dev/workspace/NewApp" })
+
+        // Verify async shard persistence also stores the reconciled renamed project.
+        testScheduler.runCurrent()
+        testScheduler.advanceUntilIdle()
+        val persistedShard = storage.loadAllHostShards().first { it.hostKey == "host:${testHost.instanceId}" }
+        assertEquals(listOf("NewApp"), persistedShard.projects.filterNot { it.isNoProject }.map { it.name })
+        assertTrue(persistedShard.summaries.all { it.projectSlug == "NewApp" })
+    }
 }
