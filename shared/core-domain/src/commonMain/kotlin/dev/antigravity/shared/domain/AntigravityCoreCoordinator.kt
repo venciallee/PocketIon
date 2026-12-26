@@ -259,6 +259,10 @@ public class AntigravityCoreCoordinator(
     public val currentActionFeedback: StateFlow<ActionFeedback?> = _currentActionFeedback.asStateFlow()
     private var currentActionFeedbackHandler: (() -> Unit)? = null
     private var actionFeedbackDismissJob: Job? = null
+    @kotlin.concurrent.Volatile
+    private var pulledReconnect: Deferred<Boolean>? = null
+    private var automationsAfterReconnect: Job? = null
+    private var conversationAfterReconnect: Job? = null
     private var isActionFeedbackHeld: Boolean = false
     private val pendingActionFeedbackJobs = mutableMapOf<String, Job>()
     internal var actionFeedbackPendingDelayMs: Long = ActionFeedback.PENDING_SPINNER_DELAY_MS
@@ -4421,6 +4425,172 @@ public class AntigravityCoreCoordinator(
         startForegroundConnectivityLoopIfNeeded()
         connectionStore.state.value.isConnected
     }
+
+    /**
+     * The pull on Home and in the sidebar. Returns when the list is new, when it failed (a toast says so), or at once
+     * while the computer is offline: the ring goes back, and the phone goes on looking for the computer.
+     * Swift twin: `refreshFromHomePull`, `refreshFromDrawerPull`.
+     */
+    @Throws(CancellationException::class)
+    public suspend fun refreshFromPull(list: PulledList) {
+        val scopeAtStart = connectionStore.state.value.selectedHostScope
+        val isOnline = when (list) {
+            PulledList.HOME -> true
+            PulledList.SIDEBAR -> connectionStore.state.value.let { it.isConnected || it.isCloudOnline }
+        }
+        if (!isOnline || isShownOffline(scopeAtStart)) {
+            reconnectInBackground()
+            return
+        }
+        val isNew = try {
+            if (list == PulledList.HOME) refreshAvailableRelayHosts(verifyEndToEnd = true)
+            refreshWorkspacesAndSummaries(skipRelayListRefresh = list == PulledList.HOME, userInitiated = true)
+                .hasReached(scopeAtStart, connectionStore.state.value.activeHost)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            false
+        }
+        // An offline computer says so in its own capsule.
+        if (isNew || connectionStore.state.value.selectedHostScope != scopeAtStart || isShownOffline(scopeAtStart)) return
+        postFailedRefresh { refreshFromPull(list) }
+    }
+
+    /**
+     * Pulling Automations. A list on the page stays, and a toast says that it isn't new. An empty page, or one that needs a
+     * new sign-in, says itself what is wrong. Swift twin: `refreshAutomationsFromPull`.
+     */
+    @Throws(Throwable::class)
+    public suspend fun refreshAutomationsFromPull() {
+        val connection = connectionStore.state.value
+        if (!connection.hasPairedBackend && !connection.isConnected) return
+        val scopeAtStart = connection.selectedHostScope
+        if (isShownOffline(scopeAtStart)) {
+            val reconnect = reconnectInBackground()
+            if (automationsAfterReconnect?.isActive != true) {
+                automationsAfterReconnect = launchAfterPull { if (reconnect.await()) refreshAutomations(silent = true) }
+            }
+            return
+        }
+        var isToldByToast = false
+        readAutomations(silent = false, onFailureBesideList = { isToldByToast = true })
+        val isAboutThisList = connectionStore.state.value.selectedHostScope == scopeAtStart && !isShownOffline(scopeAtStart)
+        if (isToldByToast && isAboutThisList) postFailedRefresh { refreshAutomationsFromPull() }
+    }
+
+    /** Pulling Artifacts. The sheet says itself, in its last row, that it failed. Swift twin: `refreshArtifactsFromPull`. */
+    @Throws(Throwable::class)
+    public suspend fun refreshArtifactsFromPull(cascadeId: String) {
+        val connection = connectionStore.state.value
+        val state = conversationSyncStore.state.value.summaries.firstOrNull { it.cascadeId == cascadeId }
+            ?.let { connection.displaySyncState(it, hostSyncHealthFlow.value, isVerificationMode) }
+            ?: connection.displaySyncState(connection.selectedHostScope, hostSyncHealthFlow.value, isVerificationMode)
+        if (state == HostBusinessSyncState.UNAVAILABLE) {
+            reconnectInBackground()
+            return
+        }
+        refreshConversationOverview(cascadeId)
+    }
+
+    /**
+     * Pulling the computers in Settings. Their list comes from the relay, also while a computer is offline. A toast says that
+     * it didn't come. Without a network, or when a new sign-in is needed, the page says so already.
+     */
+    @Throws(CancellationException::class)
+    public suspend fun refreshHostsFromPull() {
+        val connection = connectionStore.state.value
+        if (isVerificationMode || !connection.hasPairedBackend || !connection.isDeviceNetworkReachable) return
+        // The list is on its way already.
+        if (connection.isRefreshingRelayHosts) return
+        if (refreshAvailableRelayHosts(verifyEndToEnd = true) == null) {
+            val isSaidOnPage = connectionStore.state.value.let { !it.isDeviceNetworkReachable || it.requiresCloudSignIn }
+            if (!isSaidOnPage) postFailedRefresh { refreshHostsFromPull() }
+            return
+        }
+        try {
+            refreshWorkspacesAndSummaries(skipRelayListRefresh = true, userInitiated = true)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            // The computers are new. Home and the sidebar say it themselves when their own lists aren't.
+        }
+    }
+
+    /**
+     * Pulling the open conversation. While its computer is offline the header says so: the ring goes back at once, and the new
+     * messages come when the computer is back. Swift twin: `performPullToRefresh`.
+     */
+    @Throws(Throwable::class)
+    public suspend fun refreshConversationFromPull(cascadeId: String) {
+        if (chatStore.state.value.lastFailedSendByCascadeId[cascadeId] == null) chatStore.clearStepLoadError()
+        if (isPulledConversationOnline(cascadeId)) {
+            readPulledConversation(cascadeId)
+            return
+        }
+        if (conversationAfterReconnect?.isActive == true) return
+        conversationAfterReconnect = launchAfterPull {
+            val isOverRelay = connectionStore.state.value.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY
+            // The relay's list is quick and enough when the computer has just come back.
+            if (isOverRelay) refreshAvailableRelayHosts(verifyEndToEnd = false)
+            if (!isPulledConversationOnline(cascadeId)) reconnectInBackground().await()
+            // Another conversation can be open by now, and its pull has joined this one.
+            val open = chatStore.state.value.activeCascadeId
+            if (isPulledConversationOnline(open)) readPulledConversation(open)
+        }
+    }
+
+    private fun isPulledConversationOnline(cascadeId: String): Boolean {
+        val connection = connectionStore.state.value
+        if (!connection.hasPairedBackend) return true
+        val summary = routingSummary(cascadeId)
+        return if (isSummaryCloudRuntime(cascadeId, summary)) {
+            connection.isHostScopeOnline(AgentsHostFilterScope.AntigravityCloud)
+        } else {
+            isHostOnlineForSummary(summary)
+        }
+    }
+
+    private suspend fun readPulledConversation(cascadeId: String) {
+        val summary = routingSummary(cascadeId)
+        refreshLatestSteps(
+            cascadeId = cascadeId,
+            knownStepCount = summary?.stepCount ?: 0,
+            isCloud = isSummaryCloudRuntime(cascadeId, summary),
+            instanceUuidOverride = summary?.originInstanceUuid,
+        )
+    }
+
+    private fun isShownOffline(hostScope: AgentsHostFilterScope): Boolean = connectionStore.state.value
+        .displaySyncState(hostScope, hostSyncHealthFlow.value, isVerificationMode) == HostBusinessSyncState.UNAVAILABLE
+
+    private fun postFailedRefresh(again: suspend () -> Unit) {
+        postActionFeedback(ActionFeedback.failedRefresh(id = nextActionFeedbackId("refresh"))) {
+            scope.launch { again() }
+        }
+    }
+
+    private fun launchAfterPull(block: suspend () -> Unit): Job = scope.launch {
+        try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            // The page says it: `stepLoadErrorText`, `automationsLoadError`.
+        }
+    }
+
+    /** The ring is gone at once, so the next pull can come at once: it joins the reconnect that is still running. */
+    private fun reconnectInBackground(): Deferred<Boolean> =
+        pulledReconnect?.takeIf { it.isActive } ?: scope.async {
+            try {
+                reconnectNow()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // The computer's capsule says what is wrong.
+                false
+            }
+        }.also { pulledReconnect = it }
 
     @Throws(Throwable::class)
     public suspend fun refreshWorkspacesAndSummaries(
@@ -11850,8 +12020,14 @@ public class AntigravityCoreCoordinator(
     public suspend fun refreshAutomations(
         silent: Boolean = false,
         includeAllOnlineLocalHosts: Boolean? = null,
+    ): List<AutomationItem> = readAutomations(silent, includeAllOnlineLocalHosts)
+
+    private suspend fun readAutomations(
+        silent: Boolean,
+        includeAllOnlineLocalHosts: Boolean? = null,
+        onFailureBesideList: (() -> Unit)? = null,
     ): List<AutomationItem> = withContext(workDispatcher) {
-        val client = awaitActiveClientIfConnecting() ?: return@withContext workspaceStore.state.value.automations
+        val client = awaitActiveClientIfConnecting()
         val scope = connectionStore.state.value.selectedHostScope
         val effectiveAllHosts = includeAllOnlineLocalHosts
             ?: (scope !is AgentsHostFilterScope.LocalHost)
@@ -11860,11 +12036,12 @@ public class AntigravityCoreCoordinator(
         } else {
             null
         }
-        workspaceStore.refreshAutomations(
+        workspaceStore.readAutomations(
             client = client,
             silent = silent,
             includeAllOnlineLocalHosts = effectiveAllHosts,
             targetInstanceUuid = scopedInstanceUuid,
+            onFailureBesideList = onFailureBesideList,
         )
     }
 

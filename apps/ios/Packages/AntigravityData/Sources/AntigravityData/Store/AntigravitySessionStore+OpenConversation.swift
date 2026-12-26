@@ -83,6 +83,11 @@ extension AntigravitySessionStore {
         return !isDeviceNetworkReachable || !isOpenConversationHostOnline
     }
 
+    /// Whether anybody can be asked for the older messages of a conversation. Only for the open one is it known where it runs.
+    public func canAskForEarlierMessages(of cascadeId: String) -> Bool {
+        isDeviceNetworkReachable && !isNetworkingSuspended && !(cascadeId == activeCascadeId && isOpenConversationOffline)
+    }
+
     /// What a sentence calls the computer of the open conversation. The one in the cloud is called Cloud.
     public func openConversationComputerName(_ language: AppLanguage) -> String {
         if isOpenConversationInCloud { return PocketIonWords.cloud(language) }

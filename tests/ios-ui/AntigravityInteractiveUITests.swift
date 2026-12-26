@@ -94,6 +94,14 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
         lock.unlock()
     }
 
+    private var artifacts: (status: Int, names: [String])?
+    /// What the computer answers when it is asked for the artifacts of a conversation.
+    func setArtifacts(_ names: [String], status: Int = 200) {
+        lock.lock()
+        artifacts = (status, names)
+        lock.unlock()
+    }
+
     func fileReadCount(uri: String) -> Int {
         lock.lock()
         defer { lock.unlock() }
@@ -1041,10 +1049,16 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
         if let method = path.split(separator: "/").last.map(String.init), Self.fileReadMethods.contains(method) {
             lock.lock()
             let isRefusing = isRefusingFileReads
+            let list = method == "GetArtifactSnapshots" ? artifacts : nil
             let file = method == "ReadFile" ? (jsonBody["uri"] as? String).flatMap { filesByUri[$0] } : nil
             lock.unlock()
             if isRefusing {
                 return (401, "application/json", Data(#"{"code":"unauthenticated","message":"unauthenticated"}"#.utf8))
+            }
+            if let list {
+                let snapshots = list.names.map { ["artifactName": $0, "artifactAbsoluteUri": "file:///demo/brain/\($0)"] }
+                let answer = list.status == 200 ? ["artifactSnapshots": snapshots] : [:]
+                return (list.status, "application/json", (try? JSONSerialization.data(withJSONObject: answer)) ?? Data())
             }
             if let file {
                 let answer: [String: Any] = [
@@ -5604,7 +5618,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
 
         // The search for the first message ends by itself. More is loaded by hand.
         let loadEarlier = app.buttons
-            .matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "btn-load-earlier-server-history", "Load earlier"))
+            .matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "btn-load-earlier-server-history", "Earlier messages"))
             .firstMatch
         XCTAssertTrue(
             loadEarlier.waitForExistence(timeout: 30),

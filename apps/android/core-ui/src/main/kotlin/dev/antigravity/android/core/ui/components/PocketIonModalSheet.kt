@@ -100,6 +100,7 @@ data class SheetTags(
     val searchField: String = "sheet-search-field",
     val searchClear: String = "btn-sheet-search-clear",
     val list: String = "sheet-list",
+    val refresh: String = "sheet-pull-refresh",
     val sectionBox: String = "sheet-section-box",
     val skeleton: String = "sheet-skeleton",
     val empty: String = "sheet-empty",
@@ -120,6 +121,8 @@ data class SheetTags(
  * @param modifier for the content, a test tag for example. Not for its height.
  * @param isDirty something was typed: no swipe and no tap outside closes it any more. Back does, without asking.
  * @param lastRow under the rows, only with [SheetContentState.Content].
+ * @param onRefresh for a list from the computer: it can be pulled. The ring goes when it returns; how it ended is said by
+ *   [lastRow].
  * @param page what was opened inside: it takes the place of header, list and [pinned]. A sheet never opens a sheet.
  * @param pinned one button, or one box with a switch: a [PocketIonListRow] with [PocketIonSegmentedPosition.SINGLE]. It stays
  *   at the lower end of what is visible.
@@ -136,6 +139,7 @@ fun PocketIonModalSheet(
     skeleton: SheetSkeleton = SheetSkeleton(),
     lastRow: SheetLastRow? = null,
     tags: SheetTags = SheetTags(),
+    onRefresh: (suspend () -> Unit)? = null,
     page: (@Composable () -> Unit)? = null,
     pinned: (@Composable () -> Unit)? = null,
     content: SheetListScope.() -> Unit,
@@ -195,6 +199,7 @@ fun PocketIonModalSheet(
                                 lastRow = lastRow,
                                 hasPinned = pinned != null,
                                 tags = tags,
+                                onRefresh = onRefresh,
                                 content = content,
                             )
                         }

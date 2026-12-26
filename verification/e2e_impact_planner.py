@@ -111,6 +111,11 @@ ALL_XCUITESTS: list[str] = [
     "testRowThatCannotBePickedDoesNotTakeTheTap",
     "testSmallControlsInArtifactsAreBigEnoughToTouch",
     "testArtifactsSayWhyTheyDidNotLoad",
+    # AntigravityTopOfListUITests.swift, an extension of the same class
+    "testEarlierMessagesTakeTheSameRoomInEveryState",
+    "testEarlierMessagesSayWhatTheyDoAndWhatCanBeDoneIsAButton",
+    "testPullOnHomeSaysOnlyThatItFailed",
+    "testArtifactsCanBePulledAndSayInTheLastRowThatItFailed",
 ]
 
 # Opt-in PR smoke subset (`--ui-smoke`, set by the `ui-smoke` PR label):
@@ -201,7 +206,11 @@ STORE_EXTRA_XCUITESTS: list[tuple[str, list[str]]] = [
         "testSidebarCollapsedProjectShowsStatusSignalsWithoutSummaryBar",
     ]),
     ("Device", ["testTopHostSwitcherMenuHorizontalStability"]),
-    ("Drawer", ["testSidebarPinnedSectionDefaultsExpandedAndSupportsCollapse"]),
+    ("Drawer", ["testSidebarPinnedSectionDefaultsExpandedAndSupportsCollapse", "testPullOnHomeSaysOnlyThatItFailed"]),
+    ("EarlierMessages", [
+        "testEarlierMessagesTakeTheSameRoomInEveryState",
+        "testLongRunningTurnKeepsStatusAtTheTopAndToDoUnderTheSteps",
+    ]),
     ("SharedFile", ["testSharedPictureReachesTheComputerAndABrokenOneIsNamed"]),
 ]
 
@@ -744,6 +753,7 @@ def classify_file(path: str) -> dict[str, Any]:
             "testSidebarCollapsedProjectShowsStatusSignalsWithoutSummaryBar",
             "testTopHostSwitcherMenuHorizontalStability",
             "testHomeHostMenuHidesSyncNowAndPullToRefreshSyncsHome",
+            "testPullOnHomeSaysOnlyThatItFailed",
             "testMissingConversationListIsShownUntilItArrives",
             "testConversationRowShowsATimeOnlyWhenItIsKnown",
             "testAnswerSaysItsAgeAndRunningRowCountsFromTheStartOfItsTurn",
@@ -843,6 +853,9 @@ def classify_file(path: str) -> dict[str, Any]:
             "testTableWithOneNameForSeveralRowsNeedsNoSwipe",
             "testWideTableMovesAsOneWithItsNames",
             "testNameOfSeveralRowsHoldsStillWhileItsTableMoves",
+            "testEarlierMessagesTakeTheSameRoomInEveryState",
+            "testEarlierMessagesSayWhatTheyDoAndWhatCanBeDoneIsAButton",
+            "testArtifactsCanBePulledAndSayInTheLastRowThatItFailed",
         ]
         res["simulator_screens"] = ["UE07_CHAT_AND_COMPOSER"]
         res["esdd_stages"] = [1, 3, 4]
@@ -1131,6 +1144,7 @@ UITEST_SUITE_FILES = (
     "tests/ios-ui/AntigravityDesignSizeUITests.swift",
     "tests/ios-ui/AntigravityBrandUITests.swift",
     "tests/ios-ui/PocketIonSheetUITests.swift",
+    "tests/ios-ui/AntigravityTopOfListUITests.swift",
 )
 _SWIFT_MEMBER = re.compile(
     r"^    (?:@\w+(?:\([^)]*\))?\s+)*(?:(?:private|fileprivate|internal|public|static|final|override|lazy)\s+)*"

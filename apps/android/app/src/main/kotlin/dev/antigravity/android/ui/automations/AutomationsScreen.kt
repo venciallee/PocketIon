@@ -302,13 +302,7 @@ fun AutomationsScreen(
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             isPullRefreshing = true
             try {
-                val needsReconnect = connectionState.hasPairedBackend &&
-                    connectionState.isDeviceNetworkReachable &&
-                    (!connectionState.isConnected || connectionState.activeHost?.isOnline == false)
-                if (needsReconnect) {
-                    coordinator.reconnectNow()
-                }
-                coordinator.refreshAutomations(silent = false)
+                coordinator.refreshAutomationsFromPull()
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Throwable) {

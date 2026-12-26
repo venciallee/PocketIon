@@ -290,6 +290,7 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
     case tableGroups = "UE07I_TABLE_GROUPS"
     case tableWide = "UE07J_TABLE_WIDE"
     case tableNames = "UE07K_TABLE_NAMES"
+    case topOfList = "UE07L_TOP_OF_LIST"
 
     public static func resolve(_ raw: String) -> ShowcaseSceneCase? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -389,6 +390,8 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
             return .tableWide
         case "ue07k", "table-names":
             return .tableNames
+        case "ue07l", "top-of-list":
+            return .topOfList
         default:
             return nil
         }

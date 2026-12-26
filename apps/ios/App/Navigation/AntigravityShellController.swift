@@ -1633,6 +1633,8 @@ public struct AntigravityRootContainerView: View {
         case .richMediaStress, .markdownPreviewStress, .stepsRailRunning, .stepsRailDone, .stepsRailOpen, .stepsRailWaiting,
              .tableGroups, .tableWide, .tableNames:
             CascadeChatViewController(store: store)
+        case .topOfList:
+            EarlierMessagesShowcase(language: store.appearancePreferences.language)
         }
     }
 }

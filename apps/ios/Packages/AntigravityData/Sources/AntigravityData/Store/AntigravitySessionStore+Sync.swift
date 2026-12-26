@@ -5187,7 +5187,7 @@ extension AntigravitySessionStore {
             networkTier: budget.tier,
             adjacentPagePrefetchDepth: budget.adjacentPagePrefetchDepth,
             recommendedRemotePageSteps: recommendedSteps,
-            isNetworkReachable: isDeviceNetworkReachable && !isNetworkingSuspended,
+            isNetworkReachable: canAskForEarlierMessages(of: cascadeId),
             isLowPowerMode: isLowPowerModeEnabled,
             isThermalThrottled: isThermalThrottled,
             isMemoryUnderPressure: isMemoryUnderPressure,
@@ -5689,7 +5689,7 @@ extension AntigravitySessionStore {
                        self.earlierHistoryLoadFailureByCascadeId[cascadeId] == nil {
                         // The page was cancelled or dropped, not answered. After the user left (another chat, background)
                         // the next open tries again. With the chat still open every live update asks for this backfill,
-                        // so it runs one more time only: "Load earlier messages" is there to go on by hand.
+                        // so it runs one more time only: "Earlier messages" is there to go on by hand.
                         let didLeaveChat = Task.isCancelled
                             || self.activeCascadeId != cascadeId
                             || !self.isAppInForegroundForPaging
