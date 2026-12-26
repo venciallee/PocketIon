@@ -88,6 +88,15 @@ extension AntigravityInteractiveUITests {
         attachScreenshot(named: "Mark_Widget_Offline")
         let scrolled = try ScreenColours(of: app)
         XCTAssertFalse(scrolled.isColourful(in: widget.frame), "An empty widget without a connection is all grey")
+
+        let opened = app.descendants(matching: .any)["widget-spec-small-failure-opened-connected"].firstMatch
+        for _ in 0..<10 where !app.frame.insetBy(dx: 0, dy: 60).contains(opened.frame) { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(waitUntilResting(opened, for: 0.5))
+        attachScreenshot(named: "Mark_Widget_Failure_Opened")
+        let failure = try ScreenColours(of: app)
+        XCTAssertFalse(failure.has(MarkColour.coral, in: opened.frame), "The dot of a failure goes out when it is opened")
+        let says = app.staticTexts.matching(NSPredicate(format: "label == %@", "Failed")).allElementsBoundByIndex
+        XCTAssertTrue(says.contains { opened.frame.contains($0.frame) }, "It still says that it failed, not Done")
     }
 }
 

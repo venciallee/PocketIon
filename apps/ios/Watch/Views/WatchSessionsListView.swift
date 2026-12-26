@@ -391,8 +391,8 @@ public struct WatchSessionsListView: View {
         if hasQueued {
             return .cached
         }
-        // Failed is still true without a connection. That it needs you may not be.
-        if session.status == .error {
+        // A failure nobody has opened is still true without a connection. That it needs you may not be.
+        if session.status == .error, session.hasUnread {
             return .error
         }
         guard store.linkState(for: session).isOk else {
@@ -406,7 +406,8 @@ public struct WatchSessionsListView: View {
         case .done:
             return .done(isUnread: session.hasUnread)
         case .error:
-            return .error
+            // Opened, so the dot is out, as in the lists. The word still says that it failed.
+            return .done()
         case .idle:
             return .idle
         }

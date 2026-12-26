@@ -315,6 +315,7 @@ final class PocketIonWatchUITests: XCTestCase {
             ("cas-upgrade-go-125", .emerald),
             ("cas-config-keys", .none),
             ("cas-flaky-test", .coral),
+            ("cas-ledger-migration", .none),
         ]
         for (session, dot) in dots {
             let row = app.buttons["watch.home.session.\(session)"]
@@ -331,6 +332,7 @@ final class PocketIonWatchUITests: XCTestCase {
         )
         let dots: [(session: String, dot: MarkDot)] = [
             ("cas-rate-limiter", .none), ("cas-upgrade-go-125", .emerald), ("cas-flaky-test", .coral),
+            ("cas-ledger-migration", .none),
         ]
         for (session, dot) in dots {
             let row = app.buttons["watch.home.session.\(session)"]

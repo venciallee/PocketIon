@@ -1280,11 +1280,13 @@ public final class LiveActivityCoordinator {
         }
 
         func urgencyRank(_ summary: CascadeSummary) -> Int {
-            if summary.status == .waiting || summary.status == .blocked { return 0 }
-            if summary.isEffectivelyRunning { return 1 }
-            if summary.status == .error { return 2 }
-            if summary.isUnread { return 3 }
-            return 4
+            switch AntigravityActivityAttributes.Phase(of: summary) {
+            case .waitingApproval: return 0
+            case .running: return 1
+            case .failed: return 2
+            case .unread: return 3
+            case .completed: return 4
+            }
         }
 
         let sorted = nonArchived.sorted { lhs, rhs in
@@ -1296,13 +1298,6 @@ public final class LiveActivityCoordinator {
 
         let widgetItems: [PocketIonWidgetConversationItem] = sorted.prefix(3).map { summary in
             let progress = resolveStepProgress(for: summary, in: store)
-            let phase: AntigravityActivityAttributes.Phase = {
-                if summary.status == .waiting || summary.status == .blocked { return .waitingApproval }
-                if summary.isEffectivelyRunning { return .running }
-                if summary.status == .error { return .failed }
-                if summary.isUnread { return .unread }
-                return .completed
-            }()
             let hostLabel = summary.isCloud
                 ? "Cloud"
                 : store.resolvedHostName(forInstanceUuid: summary.originInstanceUuid, fallback: summary.originHostName)
@@ -1310,7 +1305,8 @@ public final class LiveActivityCoordinator {
                 id: summary.cascadeId,
                 title: summary.title,
                 shortTitle: compactShortTitle(summary.title),
-                phase: phase,
+                phase: AntigravityActivityAttributes.Phase(of: summary),
+                hasFailed: summary.status == .error,
                 currentStepIndex: progress.current,
                 totalSteps: progress.total,
                 isCloud: summary.isCloud,

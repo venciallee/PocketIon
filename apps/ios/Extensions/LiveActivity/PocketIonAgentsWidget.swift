@@ -402,7 +402,7 @@ struct PocketIonAgentsWidgetView: View {
         case .unread:
             return t("New reply", "新回复")
         case .completed:
-            return t("Done", "已完成")
+            return item.hasFailed == true ? t("Failed", "失败") : t("Done", "已完成")
         case .failed:
             return t("Failed", "失败")
         }
@@ -540,7 +540,7 @@ struct PocketIonAgentsWidgetView: View {
         case .unread:
             return t("New reply", "新回复")
         case .completed:
-            return t("Done", "完成")
+            return item.hasFailed == true ? t("Failed", "失败") : t("Done", "完成")
         case .failed:
             return t("Failed", "失败")
         }
@@ -622,7 +622,7 @@ struct PocketIonAgentsWidgetView: View {
         case .unread:
             return t("New reply", "新回复")
         case .completed:
-            return t("Done", "已完成")
+            return item.hasFailed == true ? t("Failed", "失败") : t("Done", "已完成")
         case .failed:
             return t("Failed", "失败")
         }
@@ -666,7 +666,7 @@ struct PocketIonAgentsWidgetView: View {
         case .unread:
             parts.append(t("unread", "未读"))
         case .completed:
-            parts.append(t("done", "完成"))
+            parts.append(item.hasFailed == true ? t("failed", "失败") : t("done", "完成"))
         case .failed:
             parts.append(t("failed", "失败"))
         }

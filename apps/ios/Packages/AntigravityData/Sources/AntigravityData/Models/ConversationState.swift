@@ -16,6 +16,24 @@ extension AntigravityActivityAttributes.Phase {
     }
 }
 
+extension AntigravityActivityAttributes.Phase {
+    /// What the widgets show of a conversation. Opening it or marking it as read puts the dot out, also after a
+    /// failure, as in the lists (`SidebarTaskStatusHelper`).
+    ///
+    /// Mirrors `CascadeSummary.conversationState` in `ConversationState.kt`.
+    public init(of summary: CascadeSummary) {
+        if summary.status == .waiting || summary.status == .blocked {
+            self = .waitingApproval
+        } else if summary.isEffectivelyRunning {
+            self = .running
+        } else if summary.isUnread {
+            self = summary.status == .error ? .failed : .unread
+        } else {
+            self = .completed
+        }
+    }
+}
+
 extension PocketIonConversationState {
     /// Grey says that it can't be trusted to be up to date. A failure and a new reply can't get old, so they keep the mark's colours.
     public func hasGreyMark(isConnected: Bool) -> Bool {

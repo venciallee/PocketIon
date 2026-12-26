@@ -448,7 +448,7 @@ class DesignSystemAndPlatformUnitTest {
         )
     }
 
-    /** Android draws the icon and, before 16, the bar in the notification's colour. */
+    /** Android draws the circle of the icon in the notification's colour. */
     @Test
     fun theCardHasTheColourOfItsState() {
         val context = ApplicationProvider.getApplicationContext<Context>()

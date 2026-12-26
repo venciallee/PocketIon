@@ -14,6 +14,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -339,6 +340,13 @@ private const val ONE_LINE_TITLE_FONT_SCALE = 1.5f
 private fun titleLines(context: Context): Int =
     if (context.resources.configuration.fontScale > ONE_LINE_TITLE_FONT_SCALE) 1 else 2
 
+private val PILL_HEIGHT = 30.dp
+private const val PILL_MAX_GROWTH = 1f
+
+/** The button grows with the text, or its word is cut off. The limit leaves air around it in its row of 48 dp. */
+private fun pillHeight(context: Context): Dp =
+    PILL_HEIGHT * context.resources.configuration.fontScale.coerceIn(1f, PILL_MAX_GROWTH)
+
 @Composable
 internal fun AntigravityGlanceSmall2x2(presentation: GlanceWidgetPresentation) {
     val context = LocalContext.current
@@ -564,8 +572,8 @@ internal fun AntigravityGlanceWide4x2(presentation: GlanceWidgetPresentation) {
                             // Board 143 + Board 001: ONLY "needs you" gets a button, monochrome white pill
                             Box(
                                 modifier = GlanceModifier
-                                    .height(30.dp)
-                                    .cornerRadius(radii.attachmentChip)
+                                    .height(pillHeight(context))
+                                    .cornerRadius(pillHeight(context) / 2)
                                     .background(colors.monochromeCtaBackground)
                                     .clickable(actionStartActivity(rowIntent))
                                     .padding(horizontal = spacing.s12),

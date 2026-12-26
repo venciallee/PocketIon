@@ -15,6 +15,7 @@ public enum WatchVerificationFixtures {
     public static let upgradeGoCascadeId = "cas-upgrade-go-125"
     public static let readCascadeId = "cas-config-keys"
     public static let failedCascadeId = "cas-flaky-test"
+    public static let openedFailureCascadeId = "cas-ledger-migration"
 
     public static func makeDevices() -> [WatchDeviceSnapshot] {
         [
@@ -376,11 +377,13 @@ public enum WatchVerificationFixtures {
         )
     }
 
-    /// `--watch-finished`: one that was read and one that failed, next to the unread one of `makeSnapshot`.
+    /// `--watch-finished`: one that was read, one that failed and a failure that was opened, next to the unread one of
+    /// `makeSnapshot`.
     public static func makeFinishedSessions() -> [WatchSessionSnapshot] {
-        let items: [(id: String, title: String, status: WatchSessionStatus, subtitle: String)] = [
-            (readCascadeId, "Rename the config keys", .done, "Done"),
-            (failedCascadeId, "Fix flaky test", .error, "Failed"),
+        let items: [(id: String, title: String, status: WatchSessionStatus, subtitle: String, hasUnread: Bool)] = [
+            (readCascadeId, "Rename the config keys", .done, "Done", false),
+            (failedCascadeId, "Fix flaky test", .error, "Failed", true),
+            (openedFailureCascadeId, "Migrate the ledger", .error, "Failed", false),
         ]
         return items.map { item in
             WatchSessionSnapshot(
@@ -391,7 +394,7 @@ public enum WatchVerificationFixtures {
                 currentStepIndex: 3,
                 totalSteps: 3,
                 statusSubtitle: item.subtitle,
-                hasUnread: false,
+                hasUnread: item.hasUnread,
                 hostId: "macbook-pro",
                 hostName: "MacBook Pro"
             )

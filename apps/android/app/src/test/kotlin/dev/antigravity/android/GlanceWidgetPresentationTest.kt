@@ -365,6 +365,19 @@ class GlanceWidgetPresentationTest {
             assertTrue(word, text.height >= text.layout.height)
         }
         picture("LARGE_TEXT", present(listOf(needsYou, running, unread)))
+        picture("LARGE_TEXT_ZH", present(listOf(needsYou, failed, unread), AppLanguage.ZH_HANS))
+    }
+
+    /** Chinese letters are taller, so they are the first to be cut off by the button. */
+    @Test
+    @Config(qualifiers = "en-w412dp-h915dp-xhdpi", fontScale = 2f)
+    fun withLargeTextTheWordInTheButtonIsNotCutOff() {
+        for (language in AppLanguage.entries) for (summary in all) {
+            val presentation = present(listOf(summary), language)
+            val word = presentation.rows.single().trailingLabel
+            val text = draw(presentation, isWide = true).all().filterIsInstance<TextView>().last { it.text.toString() == word }
+            assertTrue("$word has ${text.height}, needs ${text.layout.height}", text.height >= text.layout.height)
+        }
     }
 
     private companion object {

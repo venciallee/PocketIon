@@ -30,6 +30,7 @@ struct PocketIonWidgetSpecShowcaseView: View {
                 smallPair("failed", .failed)
                 smallPair("running", .running)
                 smallPair("read", .completed)
+                smallPair("failure-opened", .completed, hasFailed: true)
                 smallPair("empty", nil)
 
                 HStack(spacing: PocketIonSpacing.s16) {
@@ -68,11 +69,13 @@ struct PocketIonWidgetSpecShowcaseView: View {
 
     // MARK: Widgets
 
-    private func smallPair(_ name: String, _ phase: Phase?) -> some View {
+    private func smallPair(_ name: String, _ phase: Phase?, hasFailed: Bool = false) -> some View {
         let phases = phase.map { [$0] } ?? []
+        let online = snapshot(phases: phases, hasFailed: hasFailed)
+        let offline = snapshot(isOnline: false, phases: phases, hasFailed: hasFailed)
         return HStack(spacing: PocketIonSpacing.s16) {
-            widget("small-\(name)-connected", snapshot(phases: phases), .systemSmall, 158, 158)
-            widget("small-\(name)-offline", snapshot(isOnline: false, phases: phases), .systemSmall, 158, 158)
+            widget("small-\(name)-connected", online, .systemSmall, 158, 158)
+            widget("small-\(name)-offline", offline, .systemSmall, 158, 158)
         }
     }
 
@@ -118,6 +121,7 @@ struct PocketIonWidgetSpecShowcaseView: View {
     private func snapshot(
         isOnline: Bool = true,
         phases: [Phase] = [.waitingApproval, .unread, .failed],
+        hasFailed: Bool = false,
         language: String? = nil
     ) -> PocketIonWidgetSnapshot {
         PocketIonWidgetSnapshot(
@@ -133,6 +137,7 @@ struct PocketIonWidgetSpecShowcaseView: View {
                     title: Self.title(for: phase),
                     shortTitle: Self.title(for: phase),
                     phase: phase,
+                    hasFailed: hasFailed,
                     currentStepIndex: 4,
                     totalSteps: 7,
                     isCloud: false,
