@@ -4188,7 +4188,6 @@ class AndroidInteractiveE2eTest {
         coordinator.chatStore.setDraftInputText("")
         composeRule.waitForIdle()
         assertEquals(0, composeRule.onAllNodesWithTag("composer-queued-messages-strip").fetchSemanticsNodes().size)
-        assertEquals(0, composeRule.onAllNodesWithTag("queued-messages-sheet").fetchSemanticsNodes().size)
         composeRule.onNodeWithText("预期", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Sends after this turn", substring = true, useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Send now", substring = true, useUnmergedTree = true).assertIsDisplayed()
@@ -4212,7 +4211,6 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithText("预期", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("第二条排队消息", useUnmergedTree = true).assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithText("+1", useUnmergedTree = true).fetchSemanticsNodes().size)
-        assertEquals(0, composeRule.onAllNodesWithTag("queued-messages-sheet").fetchSemanticsNodes().size)
 
         // 6. In-place editing preserves slot/order; Send now steers queued items with NEXT_INVOCATION while preserving draft
         coordinator.beginEditingQueuedMessage(queuedB.id)
@@ -9390,7 +9388,6 @@ class AndroidInteractiveE2eTest {
             //    (question + choices + Submit). Removed: modal sheet, "Question pending" header,
             //    badge, close button, and "Something else…" row (composer is the free answer).
             composeRule.onNodeWithTag("chat-waiting-approval-strip").assertDoesNotExist()
-            composeRule.onNodeWithTag("answer-question-modal-sheet").assertDoesNotExist()
             composeRule.onNodeWithTag("q-input-something-else").assertDoesNotExist()
             assertEquals(0, composeRule.onAllNodesWithText("Question pending", substring = true, useUnmergedTree = true).fetchSemanticsNodes().size)
             assertEquals(0, composeRule.onAllNodesWithText("Something else", substring = true, useUnmergedTree = true).fetchSemanticsNodes().size)
@@ -9408,7 +9405,6 @@ class AndroidInteractiveE2eTest {
             }
             composeRule.waitForIdle()
 
-            composeRule.onNodeWithTag("answer-question-modal-sheet").assertDoesNotExist()
             val dispatched = coordinator.chatState.value.lastDispatchedInteraction?.askQuestion
             assertEquals(listOf("opt_dry_run"), dispatched?.selectedOptions)
             assertEquals(
@@ -12150,7 +12146,6 @@ class AndroidInteractiveE2eTest {
 
             // 1. UE v3 Simple: queued messages render directly in chat as dimmed bubbles (NO queue sheet,
             //    NO tray panel, NO "Queued · 3" header, NO "Next" label, NO drag reorder).
-            assertEquals(0, composeRule.onAllNodesWithTag("queued-messages-sheet").fetchSemanticsNodes().size)
             assertEquals(0, composeRule.onAllNodesWithTag("composer-queued-messages-strip").fetchSemanticsNodes().size)
             composeRule.onNodeWithText("Use 1000/s instead — staging is smaller.", useUnmergedTree = true).assertIsDisplayed()
             composeRule.onNodeWithText("Sends after this turn", substring = true, useUnmergedTree = true).assertIsDisplayed()

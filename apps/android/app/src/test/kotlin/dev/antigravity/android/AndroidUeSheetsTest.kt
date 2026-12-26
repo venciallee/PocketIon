@@ -17,11 +17,23 @@ import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.ui.AndroidShowcaseScene
 import dev.antigravity.android.ui.AntigravityAppRoot
 import dev.antigravity.android.ui.automations.AutomationLiveHost
+import dev.antigravity.android.ui.chat.AddContextSheetScreen
+import dev.antigravity.android.ui.chat.ApprovalCommandDetailBottomSheet
+import dev.antigravity.android.ui.chat.ChatLocationSheet
+import dev.antigravity.android.ui.chat.ConversationActivitySheet
+import dev.antigravity.android.ui.chat.PermissionsPresetOverlayScreen
+import dev.antigravity.android.ui.chat.sampleCommand
+import dev.antigravity.android.ui.chat.sampleLocation
+import dev.antigravity.android.ui.chat.seedSampleTasks
+import dev.antigravity.android.ui.home.DisplayOptionsSheet
 import dev.antigravity.android.ui.review.ArtifactsSheet
 import dev.antigravity.android.ui.review.openSampleConversation
 import dev.antigravity.android.ui.review.storeSampleArtifacts
+import dev.antigravity.android.ui.time.ProvidePageNow
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
+import dev.antigravity.shared.domain.EsddVerificationFixtures
 import dev.antigravity.shared.model.AppLanguage
+import dev.antigravity.shared.model.ConversationPlace
 import dev.antigravity.shared.platform.NetworkReachabilityStatus
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.CompletableDeferred
@@ -32,7 +44,7 @@ import org.robolectric.ParameterizedRobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** Pictures of the sheets at the size of their boards (`docs/ue/android/v2-and-artifacts*.png`, 412x915 at 2x), in both themes. */
+/** Pictures of the sheets at the size of their boards (`docs/ue/android/v2-and-*.png`, 412x915 at 2x), in both themes. */
 @RunWith(ParameterizedRobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "w412dp-h915dp-xhdpi")
@@ -50,11 +62,16 @@ class AndroidUeSheetsTest(private val theme: String) {
     private fun show(language: AppLanguage = AppLanguage.ENGLISH, fontScale: Float = 1f, sheet: @Composable () -> Unit) {
         composeRule.setContent {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
-                AntigravityTheme(darkTheme = theme == DARK, language = language) { sheet() }
+                AntigravityTheme(darkTheme = theme == DARK, language = language) {
+                    ProvidePageNow(clock = { EsddVerificationFixtures.BASE_NOW_EPOCH_MS }) { sheet() }
+                }
             }
         }
         composeRule.waitForIdle()
     }
+
+    private fun demo(prepare: AntigravityCoreCoordinator.() -> Unit = {}) =
+        AntigravityCoreCoordinator.createEsddVerificationCoordinator().apply(prepare)
 
     private fun waitFor(tag: String) = composeRule.waitUntil("no $tag", 20_000) {
         composeRule.onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
@@ -132,6 +149,96 @@ class AndroidUeSheetsTest(private val theme: String) {
         scrollUp()
         scrollUp()
         capture("artifacts-offline")
+    }
+
+    @Test
+    fun activity() {
+        val coordinator = demo(AntigravityCoreCoordinator::seedSampleTasks)
+        show { ConversationActivitySheet(coordinator = coordinator, onDismiss = {}) }
+        capture("activity")
+        scrollUp()
+        capture("activity-full")
+    }
+
+    @Test
+    fun activityInChineseWithLargeText() {
+        val coordinator = demo(AntigravityCoreCoordinator::seedSampleTasks)
+        show(AppLanguage.ZH_HANS, fontScale = 2f) { ConversationActivitySheet(coordinator = coordinator, onDismiss = {}) }
+        capture("activity-zh-200")
+    }
+
+    @Test
+    fun activityOffline() {
+        val host = AutomationLiveHost(name = "MacBook Pro")
+        try {
+            host.openSampleConversation()
+            host.coordinator.seedSampleTasks()
+            host.failsWith = HttpStatusCode.GatewayTimeout
+            host.coordinator.connectionStore.onNetworkStatusChanged(NetworkReachabilityStatus.Unsatisfied)
+            show { ConversationActivitySheet(coordinator = host.coordinator, onDismiss = {}) }
+            scrollUp()
+            capture("activity-offline")
+        } finally {
+            host.close()
+        }
+    }
+
+    @Test
+    fun chatLocation() {
+        val coordinator = demo()
+        show { ChatLocationSheet(coordinator, sampleLocation(), onReconnect = {}, onDismiss = {}) }
+        capture("chat-location")
+    }
+
+    @Test
+    fun chatLocationOfflineInChinese() {
+        val coordinator = demo()
+        val away = sampleLocation(ConversationPlace.State.OFFLINE)
+        show(AppLanguage.ZH_HANS) { ChatLocationSheet(coordinator, away, onReconnect = {}, onDismiss = {}) }
+        capture("chat-location-offline-zh")
+    }
+
+    @Test
+    fun chatLocationWithLargeText() {
+        val coordinator = demo()
+        show(fontScale = 2f) { ChatLocationSheet(coordinator, sampleLocation(), onReconnect = {}, onDismiss = {}) }
+        capture("chat-location-200")
+    }
+
+    @Test
+    fun addContext() {
+        val coordinator = demo()
+        show { AddContextSheetScreen(coordinator = coordinator, onDismiss = {}, showHomeBackdrop = false) }
+        capture("add-context")
+    }
+
+    @Test
+    fun addContextInChineseWithLargeText() {
+        val coordinator = demo()
+        show(AppLanguage.ZH_HANS, fontScale = 2f) {
+            AddContextSheetScreen(coordinator = coordinator, onDismiss = {}, showHomeBackdrop = false)
+        }
+        capture("add-context-zh-200")
+    }
+
+    @Test
+    fun permissions() {
+        val coordinator = demo()
+        show { PermissionsPresetOverlayScreen(coordinator = coordinator, onDismiss = {}, showHomeBackdrop = false) }
+        capture("permissions")
+    }
+
+    @Test
+    fun displayOptions() {
+        val coordinator = demo()
+        show { DisplayOptionsSheet(coordinator = coordinator, onDismiss = {}) }
+        capture("display-options")
+    }
+
+    @Test
+    fun commandDetail() {
+        show { ApprovalCommandDetailBottomSheet(preview = sampleCommand, onDismiss = {}) }
+        capture("command-detail")
     }
 
     @Test

@@ -56,14 +56,7 @@ class ActivitySheetTest {
     @After
     fun close() = host.close()
 
-    private val tasks = listOf(
-        BackgroundTaskItem("deploy", "Deploy to staging", "make deploy", CortexStepStatus.WAITING),
-        BackgroundTaskItem("race", "Race test", "go test -race ./...", CortexStepStatus.IN_PROGRESS, elapsedLabel = "2m 41s"),
-        BackgroundTaskItem("lint", "Lint", "make lint", CortexStepStatus.DONE),
-        BackgroundTaskItem("bench", "Benchmark", "make bench", CortexStepStatus.ERROR),
-    )
-
-    private fun seed(items: List<BackgroundTaskItem> = tasks, board: SwarmBoardPayload? = null) {
+    private fun seed(items: List<BackgroundTaskItem> = sampleTasks, board: SwarmBoardPayload? = null) {
         host.coordinator.orchestrationStore.seedFixture(
             overview = ConversationOverviewSnapshot(backgroundTasks = items),
             swarmBoard = board,

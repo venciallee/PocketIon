@@ -15,7 +15,22 @@ import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.ui.components.PocketIonPopupSpec
 import dev.antigravity.android.core.ui.components.SheetKind
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
+import dev.antigravity.android.ui.chat.AddContextSheetScreen
+import dev.antigravity.android.ui.chat.ApprovalCommandDetailBottomSheet
+import dev.antigravity.android.ui.chat.ChatLocationSheet
+import dev.antigravity.android.ui.chat.ConversationActivitySheet
+import dev.antigravity.android.ui.chat.PermissionsPresetOverlayScreen
+import dev.antigravity.android.ui.chat.sampleCommand
+import dev.antigravity.android.ui.chat.sampleLocation
+import dev.antigravity.android.ui.chat.seedSampleTasks
+import dev.antigravity.android.ui.feedback.FeedbackIssueSheet
+import dev.antigravity.android.ui.feedback.samplePhone
+import dev.antigravity.android.ui.home.ConversationContextSheetScreen
+import dev.antigravity.android.ui.home.DisplayOptionsSheet
+import dev.antigravity.android.ui.projects.CreateProjectScreen
 import dev.antigravity.android.ui.review.ArtifactsSheet
+import dev.antigravity.android.ui.review.GoToFileSheet
+import dev.antigravity.android.ui.review.sampleDiffs
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.UeSpec
 import org.junit.After
@@ -42,17 +57,36 @@ internal class SheetUnderTest(
 
 /** Every sheet that is built from PocketIonModalSheet. Add yours, and it is measured like the others. */
 internal val sheetsUnderTest: List<SheetUnderTest> = listOf(
-    SheetUnderTest("artifacts", SheetKind.List) { onDismiss ->
-        ArtifactsSheet(
-            coordinator = remember { AntigravityCoreCoordinator.createEsddVerificationCoordinator() },
-            onDismiss = onDismiss,
-        )
+    SheetUnderTest("artifacts", SheetKind.List) { ArtifactsSheet(coordinator = rememberDemo(), onDismiss = it) },
+    SheetUnderTest("background-tasks", SheetKind.List, isLong = false) {
+        ConversationActivitySheet(coordinator = rememberDemo(AntigravityCoreCoordinator::seedSampleTasks), onDismiss = it)
     },
+    SheetUnderTest("go-to-file", SheetKind.List, isLong = false) {
+        GoToFileSheet(diffs = sampleDiffs, onSelect = {}, onDismiss = it)
+    },
+    SheetUnderTest("where-it-runs", SheetKind.Short) {
+        ChatLocationSheet(coordinator = rememberDemo(), location = sampleLocation(), onReconnect = {}, onDismiss = it)
+    },
+    SheetUnderTest("add-context", SheetKind.Short) {
+        AddContextSheetScreen(coordinator = rememberDemo(), onDismiss = it, showHomeBackdrop = false)
+    },
+    SheetUnderTest("permissions", SheetKind.Short) {
+        PermissionsPresetOverlayScreen(coordinator = rememberDemo(), onDismiss = it, showHomeBackdrop = false)
+    },
+    SheetUnderTest("display-options", SheetKind.Short) { DisplayOptionsSheet(coordinator = rememberDemo(), onDismiss = it) },
+    SheetUnderTest("conversation", SheetKind.Short) { ConversationContextSheetScreen(coordinator = rememberDemo(), onDismiss = it) },
+    SheetUnderTest("command", SheetKind.Form) { ApprovalCommandDetailBottomSheet(preview = sampleCommand, onDismiss = it) },
+    SheetUnderTest("new-project", SheetKind.Form) { CreateProjectScreen(coordinator = rememberDemo(), onDismiss = it) },
+    SheetUnderTest("feedback", SheetKind.Form) { FeedbackIssueSheet(environment = samplePhone, onDismiss = it) },
     SheetUnderTest("sample-list", SheetKind.List) { SampleBranchesSheet(onDismiss = it) },
     SheetUnderTest("sample-short", SheetKind.Short) { SamplePermissionsSheet(onDismiss = it, onBack = {}) },
     SheetUnderTest("sample-runs", SheetKind.List, isLong = false) { SampleRunsSheet(onDismiss = it) },
     SheetUnderTest("sample-form", SheetKind.Form) { SampleFormSheet(onDismiss = it) },
 )
+
+@Composable
+private fun rememberDemo(prepare: AntigravityCoreCoordinator.() -> Unit = {}): AntigravityCoreCoordinator =
+    remember { AntigravityCoreCoordinator.createEsddVerificationCoordinator().apply(prepare) }
 
 /** Where things are in every sheet, whatever it is about. */
 @RunWith(ParameterizedRobolectricTestRunner::class)
