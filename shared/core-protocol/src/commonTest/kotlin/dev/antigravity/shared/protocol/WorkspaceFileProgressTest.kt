@@ -2,6 +2,7 @@ package dev.antigravity.shared.protocol
 
 import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.RemoteHostInstance
+import dev.antigravity.shared.model.SheetListFailure
 import dev.antigravity.shared.model.WorkspaceFileSearchResult
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
@@ -137,6 +138,7 @@ class WorkspaceFileProgressTest {
         val failed = host.client.searchWorkspaceFilesWithProgress("", workspace) {}
         assertEquals(shown, failed.paths())
         assertNotNull(failed.errorMessage, "A host error must not hide behind the last list")
+        assertEquals(SheetListFailure.Kind.OTHER, failed.failure?.kind)
         host.client.close()
     }
 
@@ -160,6 +162,7 @@ class WorkspaceFileProgressTest {
         val failed = host.client.searchWorkspaceFilesWithProgress("", workspace) {}
         assertEquals(shown - "old.txt", failed.paths())
         assertNotNull(failed.errorMessage, "An auth error must stay visible")
+        assertEquals(SheetListFailure.Kind.SIGN_IN, failed.failure?.kind)
         host.client.close()
     }
 

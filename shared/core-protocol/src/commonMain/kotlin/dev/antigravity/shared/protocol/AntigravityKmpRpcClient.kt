@@ -25408,6 +25408,7 @@ public class AntigravityKmpRpcClient(
                 dev.antigravity.shared.model.WorkspaceFileSearchResult(
                     files = emptyList(),
                     errorMessage = userMessage,
+                    failure = e.toListFailure(channel),
                 )
             }
         }
@@ -25543,6 +25544,7 @@ public class AntigravityKmpRpcClient(
             return dev.antigravity.shared.model.WorkspaceFileSearchResult(
                 files = emptyList(),
                 errorMessage = userMessage,
+                failure = e.toListFailure(channel),
             )
         }
         val entries = res["entries"] as? JsonArray ?: return null

@@ -14,10 +14,10 @@ import dev.antigravity.shared.model.PlanProposedFileChange
 import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.SheetListFailure
 import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
-import dev.antigravity.shared.protocol.AntigravityRpcError
 import dev.antigravity.shared.protocol.HostCapability
 import dev.antigravity.shared.protocol.ProtocolCompatibilityEngine
 import dev.antigravity.shared.protocol.currentTimeMillis
+import dev.antigravity.shared.protocol.toListFailure
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -106,20 +106,7 @@ public data class DiffLoadFailure(
 public fun SheetListFailure.Companion.from(
     error: Throwable,
     channel: RemoteConnectionChannel? = null,
-): SheetListFailure? {
-    val detail = error.message.orEmpty()
-    val code = (error as? AntigravityRpcError.HttpError)?.statusCode
-    val kind = when {
-        error is AntigravityRpcError.Unauthorized || code == 401 || code == 403 -> SheetListFailure.Kind.SIGN_IN
-        ProtocolCompatibilityEngine.isMethodUnimplementedError(error) -> return null
-        error !is AntigravityRpcError || code in noAnswerCodes -> SheetListFailure.Kind.NO_ANSWER
-        else -> SheetListFailure.Kind.OTHER
-    }
-    return SheetListFailure(kind, detail, isHostRefusal = channel != RemoteConnectionChannel.CLOUD_RELAY)
-}
-
-/** -1: the connection broke. */
-private val noAnswerCodes = setOf(-1, 408, 502, 503, 504)
+): SheetListFailure? = error.toListFailure(channel)
 
 /**
  * Shared KMP domain store managing Implementation Plan Review (`UE11`), Turn Diff Review (`UE12`),
