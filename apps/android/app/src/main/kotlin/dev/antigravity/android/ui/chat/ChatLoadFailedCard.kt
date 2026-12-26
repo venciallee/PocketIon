@@ -13,6 +13,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import dev.antigravity.android.core.ui.components.PocketIonStateCard
+import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
@@ -85,5 +86,50 @@ internal fun ChatLoadFailedCard(
         actionTestTag = "btn-chat-load-retry",
         onActionClick = onRetry,
         modifier = modifier.testTag("chat-load-failed"),
+    )
+}
+
+/** The computer answered, but with nothing that can be shown. */
+@Composable
+internal fun ChatNothingToShowCard(
+    hasSteps: Boolean,
+    computerName: String,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    PocketIonStateCard(
+        title = if (hasSteps) {
+            tr("No visible messages in this conversation", "该对话暂无可显示的消息")
+        } else {
+            tr("No conversation history loaded", "未加载到对话记录")
+        },
+        subtitle = tr("$computerName has sent nothing to show yet.", "$computerName 还没有发来可显示的内容。"),
+        icon = SolidGlyphs.Chat,
+        actionText = UeWords.retry(LocalAppLanguage.current),
+        actionTestTag = "btn-chat-reload-empty",
+        onActionClick = onRetry,
+        modifier = modifier.testTag("chat-empty-history-card"),
+    )
+}
+
+/** Nobody has asked for the messages yet: the phone knows the conversation only from its list. */
+@Composable
+internal fun ChatHistoryNotLoadedCard(
+    stepCount: Int,
+    computerName: String,
+    onLoad: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    PocketIonStateCard(
+        title = tr("Conversation history not loaded", "对话记录还没有加载"),
+        subtitle = tr(
+            if (stepCount == 1) "It has 1 step on $computerName." else "It has $stepCount steps on $computerName.",
+            "它在 $computerName 上有 $stepCount 个步骤。",
+        ),
+        icon = SolidGlyphs.Chat,
+        actionText = tr("Load history", "加载历史记录"),
+        actionTestTag = "chat-btn-load-unhydrated-history",
+        onActionClick = onLoad,
+        modifier = modifier.testTag("chat-unhydrated-history-card"),
     )
 }

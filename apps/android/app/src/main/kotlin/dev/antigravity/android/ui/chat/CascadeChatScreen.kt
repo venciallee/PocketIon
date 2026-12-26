@@ -69,13 +69,10 @@ import androidx.compose.material.icons.rounded.Difference
 import androidx.compose.material.icons.rounded.ForkLeft
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PriorityHigh
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -144,7 +141,6 @@ import dev.antigravity.android.core.ui.components.AntigravityFloatingLoadingPill
 import dev.antigravity.android.core.ui.components.AntigravityPullToRefreshIndicator
 import dev.antigravity.android.core.ui.components.AntigravityScrollOcclusionMetrics
 import dev.antigravity.android.core.ui.components.AntigravityScrollToBottomOverlay
-import dev.antigravity.android.core.ui.components.AntigravitySurfaceCard
 import androidx.compose.runtime.CompositionLocalProvider
 import dev.antigravity.android.core.ui.components.AndroidInlineWebViewPool
 import dev.antigravity.android.core.ui.components.EmbedHost
@@ -3787,6 +3783,10 @@ fun CascadeChatScreen(
                     Box(modifier = Modifier.fillMaxSize())
                 } else {
                     val knownStepCount = activeSummary?.stepCount ?: 0
+                    val readStepsAgain: () -> Unit = {
+                        coordinator.chatStore.clearStepLoadError()
+                        onRetryLoadSteps()
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -3795,124 +3795,17 @@ fun CascadeChatScreen(
                         contentAlignment = Alignment.TopCenter,
                     ) {
                         if ((connectionState.hasPairedBackend || connectionState.isConnected) && !isBrandNewEmpty) {
-                            val rawStepCount = chatState.activeSteps.size
-                            AntigravitySurfaceCard(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 8.dp)
-                                    .testTag("chat-empty-history-card"),
-                                contentPadding = PaddingValues(18.dp),
-                            ) {
-                                Column(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    Text(
-                                        text = if (rawStepCount > 0) {
-                                            tr("No visible messages in this conversation", "该对话暂无可显示的消息")
-                                        } else {
-                                            tr("No conversation history loaded", "未加载到对话记录")
-                                        },
-                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                        color = colors.inkReading,
-                                    )
-                                    Text(
-                                        text = if (rawStepCount > 0) {
-                                            tr(
-                                                "$rawStepCount internal steps were synced from $effectiveHeaderHostLabel. Tap Reload to refresh.",
-                                                "已从 $effectiveHeaderHostLabel 同步 $rawStepCount 条内部步骤，可点击重新加载刷新。",
-                                            )
-                                        } else {
-                                            tr(
-                                                "$effectiveHeaderHostLabel returned no trajectory steps for this conversation yet. Tap Reload to try again.",
-                                                "$effectiveHeaderHostLabel 暂未返回此对话的执行轨迹，可点击重新加载重试。",
-                                            )
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = colors.inkSecondary,
-                                    )
-                                    FilledTonalButton(
-                                        onClick = {
-                                            coordinator.chatStore.clearStepLoadError()
-                                            onRetryLoadSteps()
-                                        },
-                                        colors = ButtonDefaults.filledTonalButtonColors(
-                                            containerColor = colors.accentPeriwinkle.copy(alpha = 0.16f),
-                                            contentColor = colors.accentPeriwinkle,
-                                        ),
-                                        modifier = Modifier.testTag("btn-chat-reload-empty"),
-                                    ) {
-                                        Text(
-                                            text = tr("Reload", "重新加载"),
-                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                        )
-                                    }
-                                }
-                            }
+                            ChatNothingToShowCard(
+                                hasSteps = chatState.activeSteps.isNotEmpty(),
+                                computerName = effectiveHeaderHostLabel,
+                                onRetry = readStepsAgain,
+                            )
                         } else if (knownStepCount > 0) {
-                            AntigravitySurfaceCard(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 12.dp)
-                                    .testTag("chat-unhydrated-history-card"),
-                                contentPadding = PaddingValues(18.dp),
-                            ) {
-                                Column(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Refresh,
-                                            contentDescription = null,
-                                            tint = colors.accentPeriwinkle,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                        Text(
-                                            text = tr("Conversation history not loaded", "未加载会话记录"),
-                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                            color = colors.inkReading,
-                                        )
-                                    }
-                                    Text(
-                                        text = tr(
-                                            "This conversation has $knownStepCount steps on $effectiveHeaderHostLabel. Tap below to sync them.",
-                                            "此会话在 $effectiveHeaderHostLabel 上包含 $knownStepCount 个步骤。点击下方重新同步。",
-                                        ),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = colors.inkSecondary,
-                                    )
-                                    FilledTonalButton(
-                                        onClick = {
-                                            coordinator.chatStore.clearStepLoadError()
-                                            onRetryLoadSteps()
-                                        },
-                                        colors = ButtonDefaults.filledTonalButtonColors(
-                                            containerColor = colors.accentPeriwinkle.copy(alpha = 0.16f),
-                                            contentColor = colors.accentPeriwinkle,
-                                        ),
-                                        modifier = Modifier.testTag("chat-btn-load-unhydrated-history"),
-                                    ) {
-                                        Row(
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Refresh,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(14.dp),
-                                            )
-                                            Text(
-                                                text = tr("Load History", "加载历史记录"),
-                                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                            )
-                                        }
-                                    }
-                                }
-                            }
+                            ChatHistoryNotLoadedCard(
+                                stepCount = knownStepCount,
+                                computerName = effectiveHeaderHostLabel,
+                                onLoad = readStepsAgain,
+                            )
                         }
                     }
                 }
