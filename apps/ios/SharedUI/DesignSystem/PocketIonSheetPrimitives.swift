@@ -10,8 +10,6 @@ public enum PocketIonSheetDetentPreset: Sendable, Equatable {
     case mediumLarge
     /// Tall 80% → Large sheet (`[.fraction(0.80), .large]`, e.g. Model, Permissions, Add Context).
     case tallLarge
-    /// Compact 55% → Large sheet (`[.fraction(0.55), .large]`, e.g. Display Options, Queued).
-    case compactLarge
     /// Large-only modal sheet (`[.large]`, e.g. Search, Full Artifact Viewer).
     case largeOnly
     /// Custom detent set.
@@ -21,7 +19,6 @@ public enum PocketIonSheetDetentPreset: Sendable, Equatable {
         switch self {
         case .mediumLarge: return [.medium, .large]
         case .tallLarge: return [.fraction(0.80), .large]
-        case .compactLarge: return [.fraction(0.55), .large]
         case .largeOnly: return [.large]
         case .custom(let set): return set
         }

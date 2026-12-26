@@ -33,11 +33,12 @@ public struct PocketIonModalSheet<Content: View, Pinned: View>: View {
     private let action: PocketIonSheetAction?
     private let state: PocketIonSheetState
     private let isDirty: Bool
-    private let skeleton: PocketIonSheetSkeleton
+    private let skeleton: PocketIonSheetSkeleton?
     private let lastRow: PocketIonSheetLastRow?
     private let identifiers: PocketIonSheetIdentifiers
     private let onRefresh: (@MainActor () async -> Void)?
     private let onClose: (() -> Void)?
+    private let showsPinned: Bool
     private let content: Content
     private let pinned: Pinned
 
@@ -52,17 +53,21 @@ public struct PocketIonModalSheet<Content: View, Pinned: View>: View {
     ///
     /// `onClose` is for a caller that keeps "open" somewhere else than in the binding of `.sheet`: it runs when Close or
     /// Cancel is tapped, on top of closing.
+    ///
+    /// `skeleton`: nil for a list that is on the phone. It has no grey rows, and after Retry the ring is on that button
+    /// (`isRetrying` of `.failed`). `showsPinned` is for a button that isn't always there.
     public init(
         _ kind: PocketIonSheetKind,
         header: PocketIonSheetHeader,
         action: PocketIonSheetAction? = nil,
         state: PocketIonSheetState = .content,
         isDirty: Bool = false,
-        skeleton: PocketIonSheetSkeleton = .init(),
+        skeleton: PocketIonSheetSkeleton? = .init(),
         lastRow: PocketIonSheetLastRow? = nil,
         identifiers: PocketIonSheetIdentifiers = .init(),
         onRefresh: (@MainActor () async -> Void)? = nil,
         onClose: (() -> Void)? = nil,
+        showsPinned: Bool = true,
         @ViewBuilder content: () -> Content,
         @ViewBuilder pinned: () -> Pinned
     ) {
@@ -76,6 +81,7 @@ public struct PocketIonModalSheet<Content: View, Pinned: View>: View {
         self.identifiers = identifiers
         self.onRefresh = onRefresh
         self.onClose = onClose
+        self.showsPinned = showsPinned
         self.content = content()
         self.pinned = pinned()
         self._ownHeight = State(initialValue: PocketIonSheetHeight(kind: kind))
@@ -145,8 +151,10 @@ public struct PocketIonModalSheet<Content: View, Pinned: View>: View {
         state.isLoading || greySince != nil
     }
 
+    /// For VoiceOver. Gone while Retry is at it, so that the same answer is said again.
     private var messageTitle: String? {
-        isGrey ? nil : state.message?.title
+        guard !isGrey, let message = state.message, !message.isRetrying else { return nil }
+        return message.title
     }
 
     private func letGreyRowsGo() async {
@@ -164,8 +172,10 @@ public struct PocketIonModalSheet<Content: View, Pinned: View>: View {
 
     /// The tap shows at once, also when the answer takes a while or comes back wrong right away.
     private func retry(_ action: @escaping () -> Void) {
-        greySince = .now
-        retries += 1
+        if skeleton != nil {
+            greySince = .now
+            retries += 1
+        }
         action()
     }
 
@@ -182,7 +192,9 @@ public struct PocketIonModalSheet<Content: View, Pinned: View>: View {
         } content: {
             middle
         } pinned: {
-            PocketIonSheetPinned(identifier: identifiers.pinned) { pinned }
+            if hasPinned {
+                PocketIonSheetPinned(identifier: identifiers.pinned) { pinned }
+            }
         }
         .accessibilityElement(children: .contain)
     }
@@ -261,7 +273,7 @@ public struct PocketIonModalSheet<Content: View, Pinned: View>: View {
     }
 
     private var hasPinned: Bool {
-        Pinned.self != EmptyView.self
+        showsPinned && Pinned.self != EmptyView.self
     }
 
     // MARK: Way out
@@ -283,7 +295,7 @@ public extension PocketIonModalSheet where Pinned == EmptyView {
         action: PocketIonSheetAction? = nil,
         state: PocketIonSheetState = .content,
         isDirty: Bool = false,
-        skeleton: PocketIonSheetSkeleton = .init(),
+        skeleton: PocketIonSheetSkeleton? = .init(),
         lastRow: PocketIonSheetLastRow? = nil,
         identifiers: PocketIonSheetIdentifiers = .init(),
         onRefresh: (@MainActor () async -> Void)? = nil,
