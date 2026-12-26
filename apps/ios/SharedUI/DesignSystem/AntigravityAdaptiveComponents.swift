@@ -175,7 +175,7 @@ public struct AntigravitySegmentedPill<Option: Hashable>: View {
                 let isSelected = (option == selected)
                 Button {
                     guard option != selected else { return }
-                    AntigravityHaptics.selection()
+                    AntigravityHaptics.changed()
                     withAnimation(AntigravityMotion.selectionPill(reduceMotion: reduceMotion)) {
                         onSelect(option)
                     }
@@ -308,7 +308,6 @@ public struct AntigravityTopNoticeBanner: View {
 
             if let actionTitle, let onAction {
                 Button {
-                    AntigravityHaptics.selection()
                     onAction()
                 } label: {
                     Text(actionTitle)
@@ -322,7 +321,6 @@ public struct AntigravityTopNoticeBanner: View {
             }
 
             Button {
-                AntigravityHaptics.softImpact()
                 onDismiss()
             } label: {
                 Image(systemName: "xmark")
@@ -357,7 +355,6 @@ public struct AntigravityTopNoticeBanner: View {
                     let shouldDismiss = value.translation.height < -24
                         || value.predictedEndTranslation.height < -48
                     if shouldDismiss {
-                        AntigravityHaptics.softImpact()
                         onDismiss()
                     } else {
                         withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {

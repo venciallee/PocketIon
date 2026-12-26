@@ -153,7 +153,7 @@ struct AutomationScheduleSection: View {
             ForEach(Self.weekdayItems, id: \.0) { day, enLabel, zhLabel in
                 let isActive = schedule.weekday == day
                 Button {
-                    AntigravityHaptics.selection()
+                    if !isActive { AntigravityHaptics.changed() }
                     schedule.weekday = day
                 } label: {
                     Text(lang.t(enLabel, zhLabel))

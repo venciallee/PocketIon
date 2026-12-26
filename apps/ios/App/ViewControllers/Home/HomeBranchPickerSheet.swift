@@ -189,7 +189,7 @@ struct HomeBranchPickerSheet: View {
                                 highlightQuery: trimmedQuery,
                                 language: lang,
                                 onTap: {
-                                    AntigravityHaptics.selection()
+                                    if !isSelected { AntigravityHaptics.changed() }
                                     onSelect(branch.name, createNewWorktree)
                                 }
                             )
@@ -331,7 +331,6 @@ struct HomeBranchPickerSheet: View {
 
             if !searchQuery.isEmpty {
                 Button {
-                    AntigravityHaptics.selection()
                     searchQuery = ""
                 } label: {
                     Image(systemName: "xmark.circle.fill")
@@ -409,7 +408,6 @@ struct HomeBranchPickerSheet: View {
                 .lineLimit(2)
             Spacer(minLength: 0)
             Button {
-                AntigravityHaptics.selection()
                 Task { @MainActor in
                     _ = await store.refreshRepoBranches(
                         repoUri: project.workspaceUri,
@@ -455,7 +453,7 @@ struct HomeBranchPickerSheet: View {
             Toggle("", isOn: Binding(
                 get: { createNewWorktree },
                 set: { newValue in
-                    AntigravityHaptics.selection()
+                    AntigravityHaptics.changed()
                     createNewWorktree = newValue
                 }
             ))

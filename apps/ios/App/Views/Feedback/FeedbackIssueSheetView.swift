@@ -145,6 +145,7 @@ public struct FeedbackIssueSheetView: View {
                 }
                 .pickerStyle(.segmented)
                 .accessibilityIdentifier("picker-feedback-kind")
+                .onChange(of: draft.kind) { _, _ in AntigravityHaptics.changed() }
 
                 // Title (required)
                 VStack(alignment: .leading, spacing: PocketIonSpacing.s6) {
@@ -192,7 +193,6 @@ public struct FeedbackIssueSheetView: View {
                         PocketIonSectionEyebrow(language.t("Also included", "同时附带"))
                         Spacer()
                         Button {
-                            AntigravityHaptics.selection()
                             step = .preview
                         } label: {
                             HStack(spacing: 4) {
@@ -224,6 +224,7 @@ public struct FeedbackIssueSheetView: View {
                         .padding(.horizontal, PocketIonSpacing.s14)
                         .padding(.vertical, PocketIonSpacing.s10)
                         .accessibilityIdentifier("switch-feedback-versions")
+                        .onChange(of: draft.includeVersions) { _, _ in AntigravityHaptics.changed() }
 
                         if let errorSummary = environment.lastErrorSummaryLine {
                             PocketIonInsetDivider()
@@ -242,6 +243,7 @@ public struct FeedbackIssueSheetView: View {
                             .padding(.horizontal, PocketIonSpacing.s14)
                             .padding(.vertical, PocketIonSpacing.s10)
                             .accessibilityIdentifier("switch-feedback-last-error")
+                            .onChange(of: draft.includeLastError) { _, _ in AntigravityHaptics.changed() }
                         }
                     }
 
@@ -325,7 +327,6 @@ public struct FeedbackIssueSheetView: View {
 
                     if usesDirectBrowserSubmit {
                         Button {
-                            AntigravityHaptics.selection()
                             copyFullReport()
                         } label: {
                             Text(language.t("Copy report", "复制反馈内容"))
@@ -339,7 +340,6 @@ public struct FeedbackIssueSheetView: View {
                         .accessibilityIdentifier("btn-feedback-copy-report")
                     } else {
                         Button {
-                            AntigravityHaptics.selection()
                             openInBrowserFallback()
                         } label: {
                             Text(language.t("Open in browser instead", "改在浏览器中打开"))
@@ -628,17 +628,19 @@ public struct FeedbackIssueSheetView: View {
                 isSubmitting = false
                 activeError = nil
                 cancelAuthTasks()
-                AntigravityHaptics.successNotification()
+                AntigravityHaptics.worked()
                 onCompleted(.posted(posted))
                 onClose()
             } catch let err as FeedbackGitHubError {
                 isSubmitting = false
                 activeError = err
+                AntigravityHaptics.failed()
             } catch is CancellationError {
                 isSubmitting = false
             } catch {
                 isSubmitting = false
                 activeError = .unknown(error.localizedDescription)
+                AntigravityHaptics.failed()
             }
         }
     }
@@ -661,12 +663,14 @@ public struct FeedbackIssueSheetView: View {
             } catch let err as FeedbackGitHubError {
                 countdownTask?.cancel()
                 activeError = err
+                AntigravityHaptics.failed()
                 step = .compose
             } catch is CancellationError {
                 countdownTask?.cancel()
             } catch {
                 countdownTask?.cancel()
                 activeError = .unknown(error.localizedDescription)
+                AntigravityHaptics.failed()
                 step = .compose
             }
         }
@@ -717,7 +721,6 @@ public struct FeedbackIssueSheetView: View {
         #if canImport(UIKit)
         UIPasteboard.general.string = text
         #endif
-        AntigravityHaptics.selection()
         copiedNotice = notice
     }
 

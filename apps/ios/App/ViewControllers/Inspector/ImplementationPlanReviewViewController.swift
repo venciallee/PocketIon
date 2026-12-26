@@ -292,7 +292,6 @@ public struct ImplementationPlanReviewViewController: View {
                     accessibilityLabel: isEmbeddedInNavigationStack ? lang.t("Back", "返回") : lang.t("Close", "关闭"),
                     accessibilityIdentifier: "btn-back-from-plan"
                 ) {
-                    AntigravityHaptics.selection()
                     if isEmbeddedInNavigationStack {
                         dismiss()
                     } else {

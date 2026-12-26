@@ -98,6 +98,7 @@ public struct AntigravityApp: App {
         if launchCase != nil || showcaseCase != nil, let language = DebugSceneFactory.launchLanguageOverride() {
             initialStore.appearancePreferences.language = language
         }
+        initialStore.onFeel = { AntigravityHaptics.play($0) }
         self._store = State(initialValue: initialStore)
         self._activeVerifyCase = State(initialValue: launchCase)
         self._activeShowcaseCase = State(initialValue: showcaseCase)
@@ -165,6 +166,9 @@ public struct AntigravityApp: App {
                 .preferredColorScheme(resolvedColorScheme)
                 .onAppear {
                     applyUIKitWindowInterfaceStyle(resolvedColorScheme)
+                    #if DEBUG
+                    DebugFeelLog.startIfAsked()
+                    #endif
                 }
                 .onChange(of: resolvedColorScheme) { _, newScheme in
                     applyUIKitWindowInterfaceStyle(newScheme)

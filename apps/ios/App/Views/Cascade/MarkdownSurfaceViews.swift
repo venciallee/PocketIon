@@ -46,7 +46,6 @@ internal struct MarkdownExpandCapsule: View {
         let height = max(Self.leastHeight, word.lineHeight + 12)
         let touchHeight = max(Self.touchHeight, height)
         Button {
-            AntigravityHaptics.selection()
             action()
         } label: {
             HStack(spacing: 6) {

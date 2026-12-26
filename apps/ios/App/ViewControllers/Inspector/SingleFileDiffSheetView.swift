@@ -424,7 +424,7 @@ public struct SingleFileDiffSheetView: View {
         let isSelected = currentMode == mode
         return Button {
             guard currentMode != mode else { return }
-            AntigravityHaptics.selection()
+            AntigravityHaptics.changed()
             withAnimation(AntigravityMotion.pressFeedback(reduceMotion: reduceMotion)) {
                 displayMode = mode
             }
@@ -668,7 +668,6 @@ public struct SingleFileDiffSheetView: View {
 
     private var openFullReviewFooter: some View {
         Button {
-            AntigravityHaptics.selection()
             store.selectedDiffFilePath = displayPath
             store.presentedSheet = nil
             dismiss()

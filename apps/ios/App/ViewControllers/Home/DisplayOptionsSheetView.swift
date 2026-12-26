@@ -52,7 +52,7 @@ public struct DisplayOptionsSheetView: View {
         Binding(
             get: { store.displayOptions.autoPinOnMessage },
             set: { newValue in
-                AntigravityHaptics.selection()
+                AntigravityHaptics.changed()
                 store.updateDisplayOptions { $0.autoPinOnMessage = newValue }
             }
         )
@@ -62,7 +62,7 @@ public struct DisplayOptionsSheetView: View {
         Binding(
             get: { store.displayOptions.archivedOnly },
             set: { newValue in
-                AntigravityHaptics.selection()
+                AntigravityHaptics.changed()
                 store.updateDisplayOptions { $0.archivedOnly = newValue }
             }
         )
@@ -224,7 +224,7 @@ public struct DisplayOptionsSheetView: View {
             VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
                 PocketIonSectionEyebrow(lang.t("Sort by", "排序方式")) {
                     Button {
-                        AntigravityHaptics.selection()
+                        AntigravityHaptics.changed()
                         store.updateDisplayOptions { $0.newestFirst.toggle() }
                     } label: {
                         HStack(spacing: PocketIonSpacing.s4) {
@@ -286,7 +286,7 @@ public struct DisplayOptionsSheetView: View {
                     PocketIonInsetDivider()
 
                     Button {
-                        AntigravityHaptics.selection()
+                        AntigravityHaptics.changed()
                         let nextOrder = (store.displayOptions.sortProjectsOrder == "Custom Order")
                             ? "Alphabetical"
                             : "Custom Order"
@@ -305,7 +305,7 @@ public struct DisplayOptionsSheetView: View {
                     PocketIonInsetDivider()
 
                     Button {
-                        AntigravityHaptics.selection()
+                        AntigravityHaptics.changed()
                         let nextFilter = (store.displayOptions.filterScopeLabel == "All conversations")
                             ? "Active only"
                             : "All conversations"
@@ -325,7 +325,6 @@ public struct DisplayOptionsSheetView: View {
 
             PocketIonSheetNestedCard {
                 Button {
-                    AntigravityHaptics.selection()
                     store.markAllConversationsAsRead()
                 } label: {
                     PocketIonListRow(
@@ -354,7 +353,7 @@ public struct DisplayOptionsSheetView: View {
                 let isSelected = (option == selected)
                 Button {
                     guard !isSelected else { return }
-                    AntigravityHaptics.selection()
+                    AntigravityHaptics.changed()
                     withAnimation(AntigravityMotion.pressFeedback(reduceMotion: reduceMotion)) {
                         onSelect(option)
                     }

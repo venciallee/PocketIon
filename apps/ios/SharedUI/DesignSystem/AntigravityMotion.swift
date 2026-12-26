@@ -625,54 +625,39 @@ public enum AntigravityMotion {
 
 public typealias PocketIonMotion = AntigravityMotion
 
-/// Extension-safe tactile haptic helpers for iOS controls (never references `UIApplication.shared`).
+/// What you feel, named after what happened. A tap on a button, a row or a link has none: it shows, and that is enough.
 ///
-/// Per Section 4 UI Performance Guardrails, invoke these directly inside button/selection action handlers
-/// rather than attaching body-level `.sensoryFeedback(..., trigger: store.*)` modifiers to sheets.
+/// One per act. The system adds its own for a long press and the edge of a list, and plays none of these when the phone's
+/// haptics are off. They aren't motion: Reduce Motion keeps them. Also for extensions (no `UIApplication.shared`).
 @MainActor
 public enum AntigravityHaptics {
-    public static func selection() {
-        #if canImport(UIKit) && os(iOS)
-        let generator = UISelectionFeedbackGenerator()
-        generator.selectionChanged()
-        #endif
-    }
+    /// Another value: a switch, a segment, a step of a slider. Not for a tap on what is chosen already.
+    public static func changed() { play(.changed) }
 
-    public static func lightImpact() {
-        #if canImport(UIKit) && os(iOS)
-        let generator = UIImpactFeedbackGenerator(style: .light)
-        generator.impactOccurred()
-        #endif
-    }
+    /// Send, stop, speaking starts or ends.
+    public static func sent() { play(.sent) }
 
-    public static func softImpact() {
-        #if canImport(UIKit) && os(iOS)
-        let generator = UIImpactFeedbackGenerator(style: .soft)
-        generator.impactOccurred()
-        #endif
-    }
+    /// It worked, after you waited.
+    public static func worked() { play(.worked) }
 
-    /// Warning notification haptic (Board 156: Dynamic Island / "Needs you" approval alert).
-    public static func warningNotification() {
-        #if canImport(UIKit) && os(iOS)
-        let generator = UINotificationFeedbackGenerator()
-        generator.notificationOccurred(.warning)
-        #endif
-    }
+    /// It failed: once, when the line with Retry appears. Not for a tap that can't work now, which only says why.
+    public static func failed() { play(.failed) }
 
-    /// Success notification haptic (approval allowed / task done / copy confirmed).
-    public static func successNotification() {
-        #if canImport(UIKit) && os(iOS)
-        let generator = UINotificationFeedbackGenerator()
-        generator.notificationOccurred(.success)
-        #endif
-    }
+    /// Something needs you while the app is open.
+    public static func needsYou() { play(.needsYou) }
 
-    /// Error notification haptic (destructive failure / rejected action).
-    public static func errorNotification() {
+    public static func play(_ what: PocketIonFeel) { player(what) }
+
+    /// The motor. A test listens here.
+    public static var player: @MainActor (PocketIonFeel) -> Void = { what in
         #if canImport(UIKit) && os(iOS)
-        let generator = UINotificationFeedbackGenerator()
-        generator.notificationOccurred(.error)
+        switch what {
+        case .changed: UISelectionFeedbackGenerator().selectionChanged()
+        case .sent: UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        case .worked: UINotificationFeedbackGenerator().notificationOccurred(.success)
+        case .failed: UINotificationFeedbackGenerator().notificationOccurred(.error)
+        case .needsYou: UINotificationFeedbackGenerator().notificationOccurred(.warning)
+        }
         #endif
     }
 }

@@ -262,7 +262,6 @@ private final class AntigravityRefreshOrbPresenter {
     private weak var scrollView: UIScrollView?
     private weak var refreshControl: UIRefreshControl?
     private var offsetObservation: NSKeyValueObservation?
-    private var hasTriggeredThresholdHaptic = false
     private var isSettledReadScheduled = false
 
     func attach(to scrollView: UIScrollView, refreshControl: UIRefreshControl) {
@@ -304,7 +303,6 @@ private final class AntigravityRefreshOrbPresenter {
         visualState.isRefreshing = false
         visualState.isVisible = false
         visualState.progress = 0
-        hasTriggeredThresholdHaptic = false
     }
 
     private func offsetDidChange() {
@@ -333,12 +331,6 @@ private final class AntigravityRefreshOrbPresenter {
         if isVisible {
             hideNativeSpinner()
             place()
-        }
-        if !isRefreshing, isVisible, progress >= 1, !hasTriggeredThresholdHaptic {
-            hasTriggeredThresholdHaptic = true
-            AntigravityHaptics.lightImpact()
-        } else if !isRefreshing, pullDistance <= 4 {
-            hasTriggeredThresholdHaptic = false
         }
 
         if visualState.isRefreshing != isRefreshing {

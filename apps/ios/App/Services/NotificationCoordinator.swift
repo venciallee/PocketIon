@@ -189,8 +189,20 @@ public final class NotificationCoordinator: NSObject {
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 0.5, repeats: false)
         let request = UNNotificationRequest(identifier: event.id, content: content, trigger: trigger)
         UNUserNotificationCenter.current().add(request)
+        if event.isApproval, activeStore?.isAppInForeground == true { feelRequestWithoutSound() }
         #endif
     }
+
+    #if canImport(UserNotifications) && os(iOS)
+    /// In the open app a notification with a sound can be felt already. One that may not show, or has no sound, can't.
+    private func feelRequestWithoutSound() {
+        Task {
+            let settings = await UNUserNotificationCenter.current().notificationSettings()
+            guard settings.authorizationStatus != .authorized || settings.soundSetting != .enabled else { return }
+            AntigravityHaptics.needsYou()
+        }
+    }
+    #endif
 
     public func deliverIfNeeded(
         event: (id: String, title: String, body: String, cascadeId: String)?,

@@ -413,7 +413,7 @@ public struct CascadeChatViewController: View {
                 .replacingOccurrences(of: "Connecting · ", with: "")
                 .replacingOccurrences(of: "连接中 · ", with: "")
             return (
-                lang.t("Connecting to \(cleanHost)...", "正在连接 \(cleanHost)..."),
+                PocketIonWords.connectingTo(cleanHost, lang),
                 "chat-loading-steps"
             )
         }
@@ -3523,9 +3523,9 @@ public struct CascadeChatViewController: View {
 
                 CascadeFloatingSyncPillHost(
                     pill: activeFloatingPillModel,
-                    hasVisibleContent: !allDisplayItems.isEmpty,
-                    isVerificationMode: !shouldAnimateLive,
-                    isAnimated: shouldAnimateLive
+                    isAnimated: shouldAnimateLive,
+                    retryTitle: PocketIonWords.retry(lang),
+                    onRetry: retryWaitInPill
                 )
                 .id(store.activeCascadeId)
             }
@@ -4436,6 +4436,11 @@ public struct CascadeChatViewController: View {
         }
     }
 
+    private func retryWaitInPill() {
+        guard isActivelyConnectingForChat else { return triggerRetryOrReconnect() }
+        Task { await store.reconnectNow(userInitiated: true) }
+    }
+
     private func triggerRetryOrReconnect() {
         if activePendingDraft != nil {
             Task {
@@ -4674,7 +4679,6 @@ public struct CascadeChatViewController: View {
 
                 // Clean tappable subtitle (`[dot if offline] repo · ⎇ branch ⌄`) anchoring Board 037 popover
                 Button {
-                    AntigravityHaptics.selection()
                     isHostInfoPopoverPresented.toggle()
                 } label: {
                     HStack(spacing: PocketIonSpacing.s4) {
@@ -4822,10 +4826,8 @@ public struct CascadeChatViewController: View {
     ) {
         switch item {
         case .overview:
-            AntigravityHaptics.selection()
             store.presentedSheet = .conversationOverview
         case .pinToggle:
-            AntigravityHaptics.selection()
             guard !menu.cascadeId.isEmpty else { return }
             store.togglePinCascade(menu.cascadeId)
         case .rename:
@@ -4835,17 +4837,14 @@ public struct CascadeChatViewController: View {
             guard let forkTarget, let forkStep = latestForkableStepForMenu, !store.isForkingConversation else { return }
             store.forkConversation(fromStep: forkStep, target: forkTarget)
         case .backgroundTasks:
-            AntigravityHaptics.selection()
             store.presentedSheet = .activityCenter(initialTab: nil, initialTaskId: nil)
         case .copyID:
             guard !menu.cascadeId.isEmpty else { return }
             #if canImport(UIKit)
             UIPasteboard.general.string = menu.cascadeId
             #endif
-            AntigravityHaptics.selection()
             store.notifyConversationIdCopied(menu.cascadeId)
         case .archiveToggle:
-            AntigravityHaptics.selection()
             guard !menu.cascadeId.isEmpty else { return }
             store.setCascadeArchived(menu.cascadeId, isArchived: !menu.isArchived)
         case .delete:
@@ -4914,7 +4913,6 @@ public struct CascadeChatViewController: View {
         }()
 
         return Button {
-            AntigravityHaptics.lightImpact()
             store.syncActiveLiveQuestionFromSteps(stepIndex: waitingStep.stepIndex)
             store.presentedSheet = .askQuestion(stepIndex: waitingStep.stepIndex)
         } label: {
@@ -5015,7 +5013,7 @@ private struct RevertConfirmationSheetView: View {
                         get: { !effectiveConversationOnly },
                         set: { revertFiles in
                             guard supportsConversationOnly else { return }
-                            AntigravityHaptics.selection()
+                            AntigravityHaptics.changed()
                             savedConversationOnly = !revertFiles
                         }
                     )
@@ -5076,7 +5074,6 @@ private struct RevertConfirmationSheetView: View {
                 .accessibilityIdentifier("btn-cancel-user-revert")
 
                 Button {
-                    AntigravityHaptics.lightImpact()
                     onConfirm(effectiveConversationOnly)
                 } label: {
                     Text(lang.t("Revert", "回退"))
@@ -5282,113 +5279,60 @@ private struct CascadeFloatingSyncPillModel: Equatable, Sendable {
     let accessibilityId: String
 }
 
-/// Leaf host for `AntigravityFloatingLoadingPill` implementing Board 154 hysteresis
-/// (`300ms` show delay + `500ms` minimum dwell when cached messages are already visible)
-/// and binding an explicit spring animation to the pill's top-edge transition so it never
-/// hard-flashes in 0ms. Isolated from `CascadeChatViewController.body` to avoid parent redraws.
+/// What the pill over the chat shows of a wait (`LoadingWait`): nothing, a ring, words, Retry. Its own view, so that a new
+/// phase doesn't draw the chat again.
 private struct CascadeFloatingSyncPillHost: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// `nil`: nothing is waited for.
     let pill: CascadeFloatingSyncPillModel?
-    let hasVisibleContent: Bool
-    let isVerificationMode: Bool
     let isAnimated: Bool
+    let retryTitle: String
+    let onRetry: () -> Void
 
-    @State private var displayedPill: CascadeFloatingSyncPillModel?
-    @State private var shownAtUptime: TimeInterval?
+    @State private var wait = LoadingWait()
+    /// It stays a moment after the wait, and goes with what it said.
+    @State private var lastPill: CascadeFloatingSyncPillModel?
 
-    init(
-        pill: CascadeFloatingSyncPillModel?,
-        hasVisibleContent: Bool,
-        isVerificationMode: Bool,
-        isAnimated: Bool
-    ) {
-        self.pill = pill
-        self.hasVisibleContent = hasVisibleContent
-        self.isVerificationMode = isVerificationMode
-        self.isAnimated = isAnimated
-        let showImmediately = pill != nil && !ChatFloatingPillHysteresisPolicy.shouldDelayShow(
-            hasVisibleContent: hasVisibleContent,
-            isVerificationMode: isVerificationMode
-        )
-        _displayedPill = State(initialValue: showImmediately ? pill : nil)
-        _shownAtUptime = State(initialValue: nil)
+    private struct TaskKey: Hashable {
+        let isWaiting: Bool
+        let attempt: Int
     }
 
-    private var taskKey: String {
-        let pillKey = pill.map { "\($0.accessibilityId)|\($0.title)" } ?? "none"
-        return "\(pillKey)|\(hasVisibleContent)|\(isVerificationMode)"
-    }
-
-    private var effectiveDisplayedPill: CascadeFloatingSyncPillModel? {
-        ChatFloatingPillHysteresisPolicy.effectivePill(
-            targetPill: pill,
-            hysteresisDisplayedPill: displayedPill,
-            hasVisibleContent: hasVisibleContent,
-            isVerificationMode: isVerificationMode
-        )
+    /// A picture has no time to wait: it shows the words.
+    private var phase: LoadingPhase {
+        isAnimated ? wait.phase : (pill == nil ? .nothing : .says)
     }
 
     var body: some View {
-        let transition: AnyTransition = reduceMotion
-            ? .opacity
-            : .move(edge: .top).combined(with: .opacity)
-        let activePill = effectiveDisplayedPill
-
-        // Always keep a concrete mounted leaf inside `ZStack` (never a conditional `Group`, which
-        // drops `.task(id:)` when its child `if let` evaluates to nil so the pill can never appear).
+        let shown = phase == .nothing ? nil : (pill ?? lastPill)
+        // `.task` needs a view that is always there, also while nothing shows.
         ZStack {
             Color.clear
                 .frame(width: 0, height: 0)
                 .accessibilityHidden(true)
 
-            if let activePill {
+            if let shown {
                 AntigravityFloatingLoadingPill(
-                    title: activePill.title,
-                    isAnimated: isAnimated
+                    title: phase >= .says ? shown.title : nil,
+                    isAnimated: isAnimated,
+                    retryTitle: retryTitle,
+                    onRetry: phase == .wayOut ? {
+                        wait.startAgain()
+                        onRetry()
+                    } : nil
                 )
-                .allowsHitTesting(false)
-                .transition(transition)
-                .accessibilityIdentifier(activePill.accessibilityId)
+                .accessibilityLabel(shown.title)
+                .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+                .accessibilityIdentifier(shown.accessibilityId)
             }
         }
-        .allowsHitTesting(false)
-        .animation(
-            isAnimated ? AntigravityMotion.disclosure(reduceMotion: reduceMotion) : nil,
-            value: activePill
-        )
-        .task(id: taskKey) {
-            if let target = pill {
-                if displayedPill != nil {
-                    if displayedPill != target {
-                        displayedPill = target
-                    }
-                    return
-                }
-                let useDelay = ChatFloatingPillHysteresisPolicy.shouldDelayShow(
-                    hasVisibleContent: hasVisibleContent,
-                    isVerificationMode: isVerificationMode
-                )
-                if useDelay {
-                    try? await Task.sleep(for: .seconds(ChatFloatingPillHysteresisPolicy.showDelaySeconds))
-                    guard !Task.isCancelled else { return }
-                }
-                shownAtUptime = useDelay ? ProcessInfo.processInfo.systemUptime : nil
-                displayedPill = target
-            } else if displayedPill != nil {
-                if ChatFloatingPillHysteresisPolicy.shouldEnforceMinDwell(
-                    hasVisibleContent: hasVisibleContent,
-                    isVerificationMode: isVerificationMode
-                ), let shownAt = shownAtUptime {
-                    let elapsed = ProcessInfo.processInfo.systemUptime - shownAt
-                    let remaining = ChatFloatingPillHysteresisPolicy.minVisibleSeconds - elapsed
-                    if remaining > 0.01 {
-                        try? await Task.sleep(for: .seconds(remaining))
-                        guard !Task.isCancelled else { return }
-                    }
-                }
-                shownAtUptime = nil
-                displayedPill = nil
-            }
+        .allowsHitTesting(phase == .wayOut)
+        .animation(isAnimated ? AntigravityMotion.disclosure(reduceMotion: reduceMotion) : nil, value: phase)
+        .onChange(of: pill, initial: true) { _, new in
+            if let new { lastPill = new }
+        }
+        .task(id: TaskKey(isWaiting: pill != nil, attempt: wait.attempt)) {
+            if pill != nil { await wait.run() } else { await wait.finish() }
         }
     }
 }
@@ -6402,7 +6346,6 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
     private var isCascadeStreaming: Bool = false
     private var isVerificationMode: Bool = false
     private var lastRefreshEndedAtUptime: TimeInterval = 0
-    private var refreshInitialItemCount: Int = 0
     private var hiddenPrefixCount: Int = 0
     private var hasUnloadedServerHistoryPrefix: Bool = false
     private var oldestLoadedStepIndex: Int = 0
@@ -7663,17 +7606,12 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
             return
         }
         isPerformingRefresh = true
-        refreshInitialItemCount = currentItemIds.count
         Task { @MainActor [weak self] in
             defer {
                 if let self {
-                    let didReceiveNewItems = self.currentItemIds.count > self.refreshInitialItemCount
                     self.isPerformingRefresh = false
                     self.lastRefreshEndedAtUptime = ProcessInfo.processInfo.systemUptime
                     self.refreshControlInstance?.endRefreshing()
-                    if !didReceiveNewItems {
-                        AntigravityHaptics.lightImpact()
-                    }
                 }
             }
             await action()

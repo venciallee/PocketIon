@@ -277,7 +277,6 @@ public struct MentionAutocompletePopupView: View {
         let isMono = isFileOrFolder
 
         return Button {
-            AntigravityHaptics.selection()
             onSelectCandidate(item)
         } label: {
             HStack(spacing: PocketIonSpacing.s12) {

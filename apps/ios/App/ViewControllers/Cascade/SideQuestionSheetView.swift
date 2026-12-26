@@ -237,7 +237,7 @@ public struct SideQuestionSheetView: View {
 
             if hasText && !isLiveDesktopUnsupported {
                 Button {
-                    AntigravityHaptics.lightImpact()
+                    AntigravityHaptics.sent()
                     sendCurrentSideQuestion()
                 } label: {
                     Image(systemName: "arrow.up")
@@ -252,7 +252,7 @@ public struct SideQuestionSheetView: View {
             } else {
                 Button {
                     guard !isLiveDesktopUnsupported else { return }
-                    AntigravityHaptics.selection()
+                    AntigravityHaptics.sent()
                     voiceManager.toggleRecording(
                         existingDraft: draftText,
                         appLanguage: lang,

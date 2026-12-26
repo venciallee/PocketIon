@@ -318,7 +318,7 @@ public struct ConversationOverviewSheetView: View {
                 let isSelected = effectiveSelectedTab == tab
                 Button {
                     guard selectedTab != tab else { return }
-                    AntigravityHaptics.selection()
+                    AntigravityHaptics.changed()
                     withAnimation(AntigravityMotion.pressFeedback(reduceMotion: reduceMotion)) {
                         selectedTab = tab
                     }
@@ -380,7 +380,6 @@ public struct ConversationOverviewSheetView: View {
         PocketIonSheetSection(lang.t("Documents", "文档")) {
             ForEach(documentArtifacts) { artifact in
                 Button {
-                    AntigravityHaptics.selection()
                     store.selectedArtifactPath = artifact.artifactPath
                     if artifact.kind == .implementationPlan && artifact.requestFeedback {
                         navigationPath.append(.planReview(path: artifact.artifactPath))
@@ -432,7 +431,6 @@ public struct ConversationOverviewSheetView: View {
 
             ForEach(changedFiles) { file in
                 Button {
-                    AntigravityHaptics.selection()
                     navigationPath.append(.fileDiff(filePath: file.filePath))
                 } label: {
                     fileRow(file, hasLine: file.id != changedFiles.first?.id)
@@ -516,7 +514,6 @@ public struct ConversationOverviewSheetView: View {
 
     private var reviewAllRow: some View {
         Button {
-            AntigravityHaptics.selection()
             store.presentedSheet = nil
             store.activeRoute = .turnDiffReview
         } label: {
@@ -545,7 +542,6 @@ public struct ConversationOverviewSheetView: View {
         PocketIonSheetSection {
             ForEach(mediaArtifacts) { media in
                 Button {
-                    AntigravityHaptics.selection()
                     store.selectedArtifactPath = media.artifactPath
                     navigationPath.append(.artifact(path: media.artifactPath))
                 } label: {

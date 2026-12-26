@@ -114,9 +114,6 @@ TOKENS: dict[str, dict[str, tuple[str, ...]]] = {
     "apps/android/core-ui/src/main/kotlin/dev/antigravity/android/core/ui/theme/AntigravityDesignProfile.kt": {
         "AntigravityDesignProfile": ("cardCornerRadius", "sheetCornerRadius"),
     },
-    "apps/ios/Packages/AntigravityData/Sources/AntigravityData/Store/ChatSyncTransitionPolicy.swift": {
-        "ChatFloatingPillHysteresisPolicy": ("showDelaySeconds", "minVisibleSeconds"),
-    },
 }
 # Under Reduce Motion everything takes the same fade: a length typed right after the question is a second one. 0 and 1 ms are no fade.
 OTHER_FADE_RE = re.compile(r"\breduced?Motion\b\)?\s*(?:\?|->|\{)?\s*(?:return\s+)?(?:\.?\w+\(\s*)?(?:\w+\s*[:=]\s*)?(\d+(?:\.\d+)?)")

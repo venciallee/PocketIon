@@ -234,11 +234,6 @@ public struct ConversationContextPreviewMenu: View {
     ) -> some View {
         let fg = isDestructive ? PocketIonAccentSlot.coral.textColor : AntigravityTheme.inkReading
         return Button {
-            if isDestructive {
-                AntigravityHaptics.softImpact()
-            } else {
-                AntigravityHaptics.selection()
-            }
             action()
         } label: {
             HStack(spacing: PocketIonSpacing.s12) {

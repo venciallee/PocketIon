@@ -4208,7 +4208,8 @@ extension AntigravitySessionStore {
         decision: InteractionDecision,
         stepOverride: CascadeStep? = nil,
         denialFeedback: String? = nil,
-        denialFeedbackAttachments: [ComposerAttachmentChip] = []
+        denialFeedbackAttachments: [ComposerAttachmentChip] = [],
+        followsAnother: Bool = false
     ) {
         let trimmedFeedback = (decision == .reject)
             ? (denialFeedback?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
@@ -4306,6 +4307,7 @@ extension AntigravitySessionStore {
             let isRejection = (decision == .reject)
             let usesSwiftApprovalOutbox = (engineRef?.supportsNativeDurableOutbox != true)
             let entry = OutboxEntry(cascadeId: cid, kind: .interactionApproval, messageText: "\(payload.stepIndex)")
+            let askedAt = waitClock.now()
             Task { [weak self] in
                 if usesSwiftApprovalOutbox {
                     await storeRef.enqueueOutbox(entry)
@@ -4359,7 +4361,10 @@ extension AntigravitySessionStore {
                     if self.activeCascadeId == cid {
                         self.stepLoadErrorText = "Approval failed: \(interactionError)"
                     }
+                    if !followsAnother { self.feelEnd(in: cid, worked: false, since: askedAt) }
                 } else {
+                    // Requests that the same answer covers are one act with it.
+                    if !followsAnother, !interactionExpiredOnHost { self.feelEnd(in: cid, worked: true, since: askedAt) }
                     self.stepConfirmedWaitingCascadeIds.remove(cid)
                     self.approvalSyncCoordinator.markSubmissionConfirmed(identity: approvalIdentity)
                     self.hostSyncHealthTracker.recordApprovalVerified(hostId: approvalHostId, fromCache: false)
@@ -4393,7 +4398,8 @@ extension AntigravitySessionStore {
                             self.resolveWaitingStep(
                                 stepIndex: sibling.stepIndex,
                                 decision: .allowOnce,
-                                stepOverride: sibling
+                                stepOverride: sibling,
+                                followsAnother: true
                             )
                         }
                     }
@@ -5595,6 +5601,7 @@ extension AntigravitySessionStore {
         let storeRef = projectionStore
         let isLive = !isVerificationMode && (hasPairedBackend || isLiveBackendConnected)
         let sourceStepsSnapshot = stepsByCascadeId[trimmedCid] ?? []
+        let askedAt = waitClock.now()
 
         Task { [weak self] in
             defer {
@@ -5704,6 +5711,7 @@ extension AntigravitySessionStore {
                     self.forkWarningBannerText = forkResult.warnings.joined(separator: "\n")
                 }
 
+                self.feelEnd(in: trimmedCid, worked: true, since: askedAt)
                 self.selectCascade(newId, prioritizeLatestRefresh: true)
 
                 if isLive {
@@ -5718,6 +5726,7 @@ extension AntigravitySessionStore {
                     capability: .forkConversation,
                     fallbackActionLabel: "Forking conversation"
                 )
+                self.feelEnd(in: trimmedCid, worked: false, since: askedAt)
             }
         }
     }

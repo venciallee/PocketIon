@@ -197,7 +197,6 @@ struct ChatLocationPopover: View {
         #if canImport(UIKit)
         UIPasteboard.general.string = row == .path ? workspacePath : branchLabel
         #endif
-        AntigravityHaptics.selection()
         copiedRow = row
         onCopied(
             ActionFeedback(

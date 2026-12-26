@@ -330,7 +330,6 @@ public struct RemotePairingViewController: View {
                 PocketIonPageSection(lang.t("System", "系统")) {
                     PocketIonGroupedCard {
                         Button {
-                            AntigravityHaptics.selection()
                             activeSubpage = .hosts
                         } label: {
                             hostsRootSummaryRow(
@@ -660,7 +659,6 @@ public struct RemotePairingViewController: View {
     ) -> some View {
         let slot: PocketIonAccentSlot = conn.isUnpaired ? .ionBlue : .coral
         return Button {
-            AntigravityHaptics.selection()
             if conn.isGoogleAuthExpired {
                 let targetURL = store.lastScannedRelayURL.isEmpty
                     ? store.activeHost.endpointURL.absoluteString
@@ -718,7 +716,6 @@ public struct RemotePairingViewController: View {
         accessibilityId: String
     ) -> some View {
         Button {
-            AntigravityHaptics.selection()
             if let url = URL(string: urlString) {
                 openURL(url)
             }
@@ -747,7 +744,6 @@ public struct RemotePairingViewController: View {
         action: @escaping () -> Void
     ) -> some View {
         Button {
-            AntigravityHaptics.selection()
             action()
         } label: {
             PocketIonListRow(
@@ -835,7 +831,7 @@ public struct RemotePairingViewController: View {
                 let isSelected = (lang == option)
                 let nextIsSelected = (index + 1 < languages.count) && (lang == languages[index + 1])
                 Button {
-                    AntigravityHaptics.selection()
+                    if !isSelected { AntigravityHaptics.changed() }
                     withAnimation(AntigravityMotion.selectionPill(reduceMotion: reduceMotion)) {
                         store.setAppLanguage(option)
                     }
@@ -891,7 +887,6 @@ public struct RemotePairingViewController: View {
         // 1. Hosts Section Eyebrow
         PocketIonSectionEyebrow(lang.t("Hosts", "主机")) {
             Button {
-                AntigravityHaptics.selection()
                 Task {
                     await store.refreshAvailableRelayHosts(verifyEndToEnd: true)
                 }
@@ -954,7 +949,6 @@ public struct RemotePairingViewController: View {
 
                 if hostSlice.canCollapse {
                     Button {
-                        AntigravityHaptics.selection()
                         withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
                             showAllHosts.toggle()
                         }
@@ -983,7 +977,7 @@ public struct RemotePairingViewController: View {
 
                 // Antigravity Cloud Row (Board 124)
                 Button {
-                    AntigravityHaptics.selection()
+                    if !isCloudSelected { AntigravityHaptics.changed() }
                     withAnimation(AntigravityMotion.selectionPill(reduceMotion: reduceMotion)) {
                         store.selectHostScope(.antigravityCloud)
                     }
@@ -1057,7 +1051,6 @@ public struct RemotePairingViewController: View {
         // 3. Actions Grouped Card: Scan New QR + Connection Diagnostics
         PocketIonGroupedCard {
             Button {
-                AntigravityHaptics.selection()
                 presentModalSheet(.qrScanner)
             } label: {
                 PocketIonListRow(
@@ -1073,7 +1066,6 @@ public struct RemotePairingViewController: View {
             PocketIonInsetDivider()
 
             Button {
-                AntigravityHaptics.selection()
                 withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
                     isDiagnosticsExpanded.toggle()
                 }
@@ -1214,7 +1206,7 @@ public struct RemotePairingViewController: View {
 
         HStack(spacing: 0) {
             Button {
-                AntigravityHaptics.selection()
+                if !isSelected { AntigravityHaptics.changed() }
                 if store.isVerificationMode {
                     withAnimation(AntigravityMotion.selectionPill(reduceMotion: reduceMotion)) {
                         store.selectHostScope(.localHost(id: inst.uuid, name: inst.name))
@@ -1260,7 +1252,6 @@ public struct RemotePairingViewController: View {
 
             if isRemovable {
                 Button {
-                    AntigravityHaptics.selection()
                     pendingDeleteHost = inst
                 } label: {
                     Image(systemName: "trash")
@@ -1459,7 +1450,7 @@ public struct RemotePairingViewController: View {
                 let slot = permissionAccentSlot(for: preset)
 
                 Button {
-                    AntigravityHaptics.selection()
+                    if !isSelected { AntigravityHaptics.changed() }
                     Task {
                         _ = await store.updateGlobalPermissionPreset(preset, isRemote: isRemoteTab)
                     }
@@ -1559,7 +1550,7 @@ public struct RemotePairingViewController: View {
                 ForEach(orderedModes) { mode in
                     let isSelected = (currentMode == mode)
                     Button {
-                        AntigravityHaptics.selection()
+                        if !isSelected { AntigravityHaptics.changed() }
                         withAnimation(AntigravityMotion.selectionPill(reduceMotion: reduceMotion)) {
                             store.setAppearanceMode(mode)
                         }
@@ -1709,6 +1700,7 @@ public struct RemotePairingViewController: View {
                         .accessibilityLabel(lang.t("Approvals and results", "审批与完成提醒"))
                         .accessibilityIdentifier("toggle-notifications-enabled")
                         .onChange(of: store.appearancePreferences.notificationsEnabled) { _, _ in
+                            AntigravityHaptics.changed()
                             store.saveAppearancePreferences()
                             NotificationCoordinator.shared.requestAuthorizationIfNeeded(preferences: store.appearancePreferences)
                         }
@@ -1728,6 +1720,7 @@ public struct RemotePairingViewController: View {
                         .accessibilityLabel(lang.t("Quiet on manual stop", "手动停止时静默"))
                         .accessibilityIdentifier("toggle-notifications-suppress-manual-stop")
                         .onChange(of: store.appearancePreferences.suppressManualStopNotification) { _, _ in
+                            AntigravityHaptics.changed()
                             store.saveAppearancePreferences()
                         }
                 }
@@ -1758,6 +1751,7 @@ public struct RemotePairingViewController: View {
                             isOn: Binding(
                                 get: { liveActivitiesEnabled },
                                 set: { next in
+                                    AntigravityHaptics.changed()
                                     liveActivitiesEnabled = next
                                     LiveActivitySettingsStorage.setLiveActivitiesEnabled(next)
                                     store.appearancePreferences.liveUpdatesEnabled = next
@@ -1792,6 +1786,7 @@ public struct RemotePairingViewController: View {
                             isOn: Binding(
                                 get: { showCommandInDynamicIsland },
                                 set: { next in
+                                    AntigravityHaptics.changed()
                                     showCommandInDynamicIsland = next
                                     LiveActivitySettingsStorage.setShowCommandInIslandEnabled(next)
                                 }
@@ -1836,7 +1831,7 @@ public struct RemotePairingViewController: View {
                     let isSelected = (selected == strategy)
                     let nextIsSelected = (idx + 1 < options.count) && (selected == options[idx + 1].0)
                     Button {
-                        AntigravityHaptics.selection()
+                        if !isSelected { AntigravityHaptics.changed() }
                         withAnimation(AntigravityMotion.selectionPill(reduceMotion: reduceMotion)) {
                             store.appearancePreferences.queuedMessageDeliveryStrategy = strategy
                             store.saveAppearancePreferences()
@@ -1894,7 +1889,6 @@ public struct RemotePairingViewController: View {
             }
         }()
         return Button {
-            AntigravityHaptics.selection()
             presentModalSheet(.versionsGuide)
         } label: {
             PocketIonListRow(
@@ -1951,7 +1945,6 @@ public struct RemotePairingViewController: View {
                         }
                         Spacer()
                         Button(role: .destructive) {
-                            AntigravityHaptics.lightImpact()
                             githubService.disconnect()
                         } label: {
                             Text(lang.t("Disconnect", "断开"))
@@ -1972,7 +1965,6 @@ public struct RemotePairingViewController: View {
                 PocketIonInsetDivider()
 
                 Button {
-                    AntigravityHaptics.selection()
                     handleRateTap()
                 } label: {
                     PocketIonListRow(
@@ -2153,7 +2145,10 @@ public struct RemotePairingViewController: View {
                 ignoreCachedRelayApiKey: (payload.relayApiKey?.isEmpty == false)
             )
             if ok {
+                AntigravityHaptics.worked()
                 onConnectedCallback?()
+            } else if activeStore.connectionErrorText != nil {
+                AntigravityHaptics.failed()
             }
         }
     }
@@ -2167,6 +2162,8 @@ public struct RemotePairingViewController: View {
                 let ok = await store.connectWithPairingURI(trimmed, fallbackCookie: "")
                 if ok {
                     onConnected?()
+                } else if store.connectionErrorText != nil {
+                    AntigravityHaptics.failed()
                 }
             }
             return
@@ -2206,6 +2203,8 @@ public struct RemotePairingViewController: View {
                 errorText: store.connectionErrorText
             ) {
                 presentModalSheet(.googleSignIn)
+            } else if store.connectionErrorText != nil {
+                AntigravityHaptics.failed()
             }
             return
         }

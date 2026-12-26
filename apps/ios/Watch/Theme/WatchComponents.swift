@@ -874,7 +874,7 @@ public struct WatchCodeWell: View {
 }
 
 /// Hold-to-Approve capsule CTA (`button = 40 pt`, white capsule, left-to-right emerald fill in `0.85 s`,
-/// `WatchHaptics.click()` progress ticks while holding, `WatchHaptics.success()` on confirm).
+/// `WatchHaptics.click()` progress ticks while holding; whoever sends the answer plays how that ended).
 public struct WatchHoldToConfirmButton: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     public let title: String
@@ -1023,7 +1023,8 @@ public struct WatchHoldToConfirmButton: View {
         holdTask = nil
         isPressing = false
         holdProgress = 1.0
-        WatchHaptics.success()
+        // The last tick. `success` comes when the computer has it.
+        WatchHaptics.click()
         onConfirm()
     }
 }

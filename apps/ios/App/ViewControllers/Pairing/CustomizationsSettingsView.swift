@@ -796,6 +796,7 @@ public struct CustomizationsSettingsView: View {
 
     private func handlePluginToggle(plugin: PluginCatalogItem, enable: Bool) {
         if !enable || store.isVerificationMode {
+            AntigravityHaptics.changed()
             store.togglePlugin(plugin.id, isEnabled: enable)
             return
         }

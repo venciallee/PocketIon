@@ -588,7 +588,6 @@ public struct RichArtifactViewerSheet: View {
             closeAccessibilityLabel: isEmbeddedInNavigationStack ? lang.t("Back", "返回") : lang.t("Close", "关闭"),
             closeAccessibilityIdentifier: "btn-artifact-viewer-close",
             onClose: {
-                AntigravityHaptics.selection()
                 if !isEmbeddedInNavigationStack {
                     store.presentedSheet = nil
                 }
@@ -811,7 +810,6 @@ public struct RichArtifactViewerSheet: View {
                                             .foregroundStyle(AntigravityTheme.inkSecondary)
                                         Spacer()
                                         Button(lang.t("Comment", "评论")) {
-                                            AntigravityHaptics.selection()
                                             store.quoteDiffLinesToComposer(
                                                 filePath: art.artifactPath,
                                                 startLine: idx + 1,
@@ -867,7 +865,7 @@ public struct RichArtifactViewerSheet: View {
 
     private func notebookModePill(title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
         Button {
-            AntigravityHaptics.selection()
+            if !isSelected { AntigravityHaptics.changed() }
             withAnimation(AntigravityMotion.pressFeedback(reduceMotion: reduceMotion)) {
                 action()
             }

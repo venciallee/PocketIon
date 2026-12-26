@@ -107,7 +107,6 @@ public struct AutomationDetailView: View {
     }
 
     private func openEdit(for item: AutomationItem) {
-        AntigravityHaptics.selection()
         if let onEdit {
             onEdit(item.id)
         } else {
@@ -357,7 +356,7 @@ public struct AutomationDetailView: View {
                     isOn: Binding(
                         get: { !paused },
                         set: { active in
-                            AntigravityHaptics.selection()
+                            AntigravityHaptics.changed()
                             if active {
                                 store.resumeAutomation(item.id)
                             } else {
@@ -506,7 +505,6 @@ public struct AutomationDetailView: View {
             PocketIonSectionEyebrow(lang.t("Runs · \(runs.count)", "运行记录 · \(runs.count)")) {
                 if runs.count > 3 {
                     Button {
-                        AntigravityHaptics.selection()
                         withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
                             isShowingAllRuns.toggle()
                         }
@@ -590,7 +588,6 @@ public struct AutomationDetailView: View {
 
         if let cid = targetCascadeId, !cid.isEmpty {
             let rowButton = Button {
-                AntigravityHaptics.selection()
                 store.selectCascade(cid)
             } label: {
                 rowView
@@ -979,8 +976,10 @@ public struct AutomationEditSheetView: View {
         // The verification scenes have no host to save to.
         guard didSave || store.isVerificationMode else {
             saveError = store.automationsErrorText ?? lang.t("Failed to save automation.", "保存自动化任务失败。")
+            AntigravityHaptics.failed()
             return
         }
+        AntigravityHaptics.worked()
         if let idx = store.automations.firstIndex(where: { $0.id == id }) {
             if let cadence = schedule.cadence {
                 store.automations[idx].repeatsLabel = "\(cadence.rawValue) · \(schedule.timeLabel)"

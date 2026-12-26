@@ -192,7 +192,7 @@ public struct RemoteControlQRScannerSheet: View {
     private var pictureButtons: some View {
         HStack {
             Button {
-                AntigravityHaptics.selection()
+                AntigravityHaptics.changed()
                 isTorchOn.toggle()
             } label: {
                 QRPictureButtonLabel(systemImage: isTorchOn ? "bolt.fill" : "bolt", isOn: isTorchOn)
@@ -250,12 +250,13 @@ public struct RemoteControlQRScannerSheet: View {
         let isNew = next != scan
         scan = next
         if let code = next.codeToPair {
-            AntigravityHaptics.successNotification()
+            AntigravityHaptics.worked()
             onScannedQR(code)
         } else if let notice = next.notice, isAct || isNew {
             // Also when it is the same as before: without it a second try seems to do nothing.
             AccessibilityNotification.Announcement(notice.text(lang)).post()
-            if isAct { AntigravityHaptics.errorNotification() }
+            // Without a network it can't work now, which isn't a failure.
+            if isAct, notice != .noNetwork { AntigravityHaptics.failed() }
         }
     }
 
@@ -264,7 +265,6 @@ public struct RemoteControlQRScannerSheet: View {
     private var linkCard: some View {
         PocketIonSheetNestedCard {
             Button {
-                AntigravityHaptics.selection()
                 withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
                     isLinkExpanded.toggle()
                 }
@@ -1151,7 +1151,6 @@ private final class QRCameraScannerViewController: UIViewController {
         guard let previewLayer else { return }
         let locationInView = recognizer.location(in: view)
         let devicePoint = previewLayer.captureDevicePointConverted(fromLayerPoint: locationInView)
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
         animateFocusRing(at: locationInView)
         sessionController.focusAndExpose(at: devicePoint)
     }

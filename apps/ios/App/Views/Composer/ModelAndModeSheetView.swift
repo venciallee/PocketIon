@@ -291,7 +291,6 @@ public struct ModelAndModeSheetView: View {
                         Spacer(minLength: PocketIonSpacing.s8)
 
                         Button {
-                            AntigravityHaptics.selection()
                             selectedLockedModelForNotice = model
                         } label: {
                             Image(systemName: "info.circle")
@@ -309,7 +308,6 @@ public struct ModelAndModeSheetView: View {
                     .frame(minHeight: 48)
                     .contentShape(Rectangle())
                     .onTapGesture {
-                        AntigravityHaptics.selection()
                         selectedLockedModelForNotice = model
                     }
                     .accessibilityIdentifier("model-row-disabled-\(model.modelId)")
@@ -573,7 +571,7 @@ public struct ModelAndModeSheetView: View {
         store.selectModel(option, for: conversationCascadeId)
         let updated = effectiveSelectedConfig
         if updated.modelId != previousModelId {
-            AntigravityHaptics.selection()
+            AntigravityHaptics.changed()
         }
         onSelectConfiguration?(
             updated.mode.rawValue,
@@ -587,7 +585,7 @@ public struct ModelAndModeSheetView: View {
         store.selectThinkingEffort(effort, for: conversationCascadeId)
         let updated = effectiveSelectedConfig
         if updated.effort != previousEffort {
-            AntigravityHaptics.selection()
+            AntigravityHaptics.changed()
         }
         onSelectConfiguration?(
             updated.mode.rawValue,
@@ -861,7 +859,6 @@ private struct ModelPickerListSection: View {
 
     private var moreModelsToggleRow: some View {
         Button {
-            AntigravityHaptics.selection()
             withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
                 showMoreModels.toggle()
             }
@@ -1151,7 +1148,6 @@ private struct ModelUsageInlineRefreshButton: View {
 
     var body: some View {
         Button {
-            AntigravityHaptics.selection()
             Task {
                 await store.refreshModelCatalog(forceRefresh: true)
             }
@@ -1246,7 +1242,6 @@ private struct ModelPickerQuotaFooter: View {
         VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
             PocketIonSectionEyebrow(headerTitle, horizontalPadding: PocketIonSpacing.s4) {
                 Button {
-                    AntigravityHaptics.selection()
                     onOpenUsage()
                 } label: {
                     HStack(spacing: 3) {
@@ -1290,7 +1285,6 @@ private struct ModelPickerQuotaFooter: View {
         }()
 
         return Button {
-            AntigravityHaptics.selection()
             onOpenUsage()
         } label: {
             PocketIonSheetNestedCard(cornerRadius: PocketIonRadii.card) {

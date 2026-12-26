@@ -611,11 +611,9 @@ public struct QueuedDimmedUserBubbleView: View, Equatable {
                         )
                     )
                     .accessibilityAction(named: Text(lang.t("Edit", "编辑"))) {
-                        AntigravityHaptics.selection()
                         onEdit(item)
                     }
                     .accessibilityAction(named: Text(lang.t("Unsend", "撤回"))) {
-                        AntigravityHaptics.lightImpact()
                         onUnsend(item)
                     }
                     .accessibilityIdentifier(
@@ -636,7 +634,6 @@ public struct QueuedDimmedUserBubbleView: View, Equatable {
     @ViewBuilder
     private var bubbleMenuActions: some View {
         Button {
-            AntigravityHaptics.selection()
             onEdit(item)
         } label: {
             Label(lang.t("Edit", "编辑"), systemImage: "pencil")
@@ -644,7 +641,6 @@ public struct QueuedDimmedUserBubbleView: View, Equatable {
         .accessibilityIdentifier("btn-queued-bubble-edit-\(item.id)")
 
         Button(role: .destructive) {
-            AntigravityHaptics.lightImpact()
             onUnsend(item)
         } label: {
             Label(lang.t("Unsend", "撤回"), systemImage: "arrow.uturn.backward")
@@ -782,7 +778,6 @@ public struct QueuedUnsentSlotView: View, Equatable {
                     .accessibilityHidden(true)
 
                 Button {
-                    AntigravityHaptics.selection()
                     onReedit(unsentText)
                 } label: {
                     Text(lang.t("Re-edit", "重新编辑"))
@@ -845,7 +840,7 @@ public struct QueuedInlineCaptionView: View, Equatable {
                             .accessibilityHidden(true)
 
                         Button {
-                            AntigravityHaptics.lightImpact()
+                            AntigravityHaptics.sent()
                             onSendNow()
                         } label: {
                             Text(lang.t("Send now", "立即发送"))

@@ -606,7 +606,7 @@ public struct V3DockedQuestionPanelView: View {
             : Color(red: 12.0 / 255.0, green: 13.0 / 255.0, blue: 16.0 / 255.0, opacity: 0.04)
 
         return Button {
-            AntigravityHaptics.selection()
+            if step.isMultiSelect || !isSelected { AntigravityHaptics.changed() }
             withAnimation(AntigravityMotion.selectionPill(reduceMotion: reduceMotion)) {
                 if hydratedIdentity != questionIdentity {
                     hydrateSelectionStateIfNeeded()
@@ -726,12 +726,12 @@ public struct V3DockedQuestionPanelView: View {
 
     private func advanceOrSubmit(steps: [V3QuestionStepModel]) {
         guard !isSubmitting else { return }
-        AntigravityHaptics.lightImpact()
         if currentStepIndex < steps.count - 1 {
             withAnimation(AntigravityMotion.selectionPill(reduceMotion: reduceMotion)) {
                 currentStepIndex += 1
             }
         } else {
+            AntigravityHaptics.sent()
             submitSelectedAnswers(steps: steps)
         }
     }

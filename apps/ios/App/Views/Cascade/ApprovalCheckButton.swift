@@ -53,7 +53,6 @@ struct ApprovalCheckButton: View {
         let isChecking = connectionLost == nil && progress.isChecking
         let canCheck = connectionLost == nil && !isChecking
         Button {
-            AntigravityHaptics.selection()
             Task { await store.requestApprovalCheck(cascadeId) }
         } label: {
             HStack(spacing: PocketIonSpacing.s8) {

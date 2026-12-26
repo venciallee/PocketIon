@@ -608,14 +608,6 @@ public struct PocketIonCapsuleButton: View {
     public var body: some View {
         Button {
             guard !isLoading else { return }
-            switch role {
-            case .destructive:
-                AntigravityHaptics.softImpact()
-            case .prominent, .accent:
-                AntigravityHaptics.lightImpact()
-            case .secondary, .glass:
-                AntigravityHaptics.selection()
-            }
             action()
         } label: {
             HStack(spacing: PocketIonSpacing.s8) {
@@ -825,7 +817,7 @@ public struct PocketIonFilterPill: View {
 
     public var body: some View {
         Button {
-            AntigravityHaptics.selection()
+            if !isSelected { AntigravityHaptics.changed() }
             action()
         } label: {
             HStack(spacing: PocketIonSpacing.s4) {
@@ -913,7 +905,6 @@ public struct PocketIonAttachmentChip: View {
 
             if let onRemove {
                 Button {
-                    AntigravityHaptics.softImpact()
                     onRemove()
                 } label: {
                     Image(systemName: "xmark")
@@ -975,7 +966,6 @@ public struct PocketIonDisclosureCard<Header: View, ExpandedContent: View>: View
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         VStack(alignment: .leading, spacing: 0) {
             Button {
-                AntigravityHaptics.selection()
                 let anim = isExpanded
                     ? AntigravityMotion.collapseHeight(reduceMotion: reduceMotion)
                     : AntigravityMotion.expandHeight(reduceMotion: reduceMotion)
@@ -1034,7 +1024,6 @@ public struct PocketIonCollapsedCodeFadePill: View {
 
     public var body: some View {
         Button {
-            AntigravityHaptics.selection()
             action()
         } label: {
             HStack(spacing: PocketIonSpacing.s4) {

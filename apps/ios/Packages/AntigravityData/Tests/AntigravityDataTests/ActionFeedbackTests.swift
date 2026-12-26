@@ -229,6 +229,8 @@ final class ActionFeedbackTests: XCTestCase {
         }
         XCTAssertTrue(showedPending, "Expected pending spinner toast after delay")
         XCTAssertEqual(store.currentActionFeedback?.textEn, "Pinning\u{2026}")
+        var felt: [PocketIonFeel] = []
+        store.onFeel = { felt.append($0) }
 
         engine.resolvePin()
         let confirmed = try await waitUntil {
@@ -236,6 +238,7 @@ final class ActionFeedbackTests: XCTestCase {
         }
         XCTAssertTrue(confirmed, "Expected confirmed pin toast after host confirmation")
         XCTAssertEqual(store.currentActionFeedback?.textEn, "Pinned to the top")
+        XCTAssertEqual(felt, [.worked], "It worked, after a wait that could be seen")
     }
 
     func testFailedPinRollsBackAndPostsToastWithTryAgainAndNoTopBanner() async throws {

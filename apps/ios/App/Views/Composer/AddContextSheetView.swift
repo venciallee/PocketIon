@@ -474,7 +474,6 @@ public struct AddContextSheetView: View {
         var nextPath = RemoteFolderPathUtils.fileUriToPath(item.uri)
         while nextPath.count > 1 && nextPath.hasSuffix("/") { nextPath.removeLast() }
         guard !nextPath.isEmpty else { return }
-        AntigravityHaptics.selection()
         withAnimation(AntigravityMotion.sheetSubpage(reduceMotion: reduceMotion)) {
             if effectiveBrowseRootUri.isEmpty {
                 activeBrowseRootUri = item.uri
@@ -567,7 +566,6 @@ public struct AddContextSheetView: View {
                                 accessibilityIdentifier: "btn-add-context-back"
                             ) {
                                 if canNavigateUpDirectory {
-                                    AntigravityHaptics.selection()
                                     navigateUpDirectory()
                                 } else {
                                     withAnimation(AntigravityMotion.sheetSubpage(reduceMotion: reduceMotion)) {
@@ -747,7 +745,6 @@ public struct AddContextSheetView: View {
                                 subtitle: lang.t("Browse workspace files", "浏览工作区文件"),
                                 testId: PocketIonAccessibilityID.AddContext.files
                             ) {
-                                AntigravityHaptics.selection()
                                 withAnimation(AntigravityMotion.sheetSubpage(reduceMotion: reduceMotion)) {
                                     searchQuery = ""
                                     resetWorkspaceBrowseState()
@@ -764,7 +761,6 @@ public struct AddContextSheetView: View {
                                 subtitle: lang.t("Attach a workspace directory", "附加工作区目录"),
                                 testId: PocketIonAccessibilityID.AddContext.folder
                             ) {
-                                AntigravityHaptics.selection()
                                 withAnimation(AntigravityMotion.sheetSubpage(reduceMotion: reduceMotion)) {
                                     searchQuery = ""
                                     resetWorkspaceBrowseState()
@@ -784,7 +780,6 @@ public struct AddContextSheetView: View {
                                 : lang.t("Rules, conversations & plugins", "规则、历史对话与插件"),
                             testId: PocketIonAccessibilityID.AddContext.mentions
                         ) {
-                            AntigravityHaptics.selection()
                             if let onTriggerMentions {
                                 onTriggerMentions("@")
                             } else {
@@ -807,7 +802,6 @@ public struct AddContextSheetView: View {
                                 : lang.t("Commands, skills & workflows", "指令、技能与工作流"),
                             testId: PocketIonAccessibilityID.AddContext.actions
                         ) {
-                            AntigravityHaptics.selection()
                             if let onTriggerActions {
                                 onTriggerActions()
                             } else {
@@ -830,7 +824,6 @@ public struct AddContextSheetView: View {
                             isAdded: isBrowserAttached,
                             testId: PocketIonAccessibilityID.AddContext.browser
                         ) {
-                            AntigravityHaptics.selection()
                             if let onActivateBrowserWorkflow {
                                 onActivateBrowserWorkflow()
                             } else {
@@ -849,7 +842,6 @@ public struct AddContextSheetView: View {
                                 subtitle: lang.t("Search Google Drive with @drive:", "使用 @drive: 搜索云端硬盘文件"),
                                 testId: PocketIonAccessibilityID.AddContext.drive
                             ) {
-                                AntigravityHaptics.selection()
                                 if let onTriggerMentions {
                                     onTriggerMentions("@drive:")
                                 } else {
@@ -871,7 +863,6 @@ public struct AddContextSheetView: View {
                     isNewConversationContext: isNewConversationContext ?? (showHomeBackdrop || store.activeRoute == .tabRoot),
                     lang: lang,
                     onOpenPermissions: {
-                        AntigravityHaptics.selection()
                         if let onOpenPermissions {
                             onOpenPermissions()
                         } else {
@@ -964,7 +955,6 @@ public struct AddContextSheetView: View {
                                 let isLast = (idx == crumbs.count - 1)
                                 Button {
                                     guard !isLast else { return }
-                                    AntigravityHaptics.selection()
                                     withAnimation(AntigravityMotion.sheetSubpage(reduceMotion: reduceMotion)) {
                                         if crumb.clearsRoot {
                                             activeBrowseRootUri = ""
@@ -1042,7 +1032,6 @@ public struct AddContextSheetView: View {
                         .lineLimit(2)
                     Spacer(minLength: 4)
                     Button {
-                        AntigravityHaptics.selection()
                         liveSearchResult = WorkspaceFileSearchResult(files: liveSearchResult.files)
                         searchRetryNonce += 1
                     } label: {
@@ -1187,7 +1176,6 @@ public struct AddContextSheetView: View {
                     size: .regular,
                     accessibilityIdentifier: "btn-add-to-message"
                 ) {
-                    AntigravityHaptics.lightImpact()
                     commitLiveWorkspaceSelection()
                 }
             }
@@ -1199,7 +1187,7 @@ public struct AddContextSheetView: View {
     }
 
     private func toggleCandidateSelection(_ item: ContextCandidateItem) {
-        AntigravityHaptics.selection()
+        AntigravityHaptics.changed()
         withAnimation(AntigravityMotion.selectionPill(reduceMotion: reduceMotion)) {
             if liveSelectedIds.contains(item.id) {
                 liveSelectedIds.remove(item.id)
@@ -1512,7 +1500,7 @@ public struct AddContextSheetView: View {
                     ForEach(CategoryTile.allCases) { tile in
                         let isSelected = activeCategoryFilter == tile
                         Button {
-                            AntigravityHaptics.selection()
+                            AntigravityHaptics.changed()
                             withAnimation(AntigravityMotion.selectionPill(reduceMotion: reduceMotion)) {
                                 activeCategoryFilter = (activeCategoryFilter == tile) ? nil : tile
                             }
@@ -1593,7 +1581,6 @@ public struct AddContextSheetView: View {
                     Spacer()
 
                     Button {
-                        AntigravityHaptics.lightImpact()
                         commitVerificationSelection()
                     } label: {
                         Text(lang.t("Add to message", "添加到消息"))

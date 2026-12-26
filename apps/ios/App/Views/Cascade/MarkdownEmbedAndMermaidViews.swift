@@ -933,7 +933,6 @@ internal struct QuickLookDocumentLauncher<Label: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Button {
-                AntigravityHaptics.selection()
                 openPreview()
             } label: {
                 label

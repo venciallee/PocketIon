@@ -8,20 +8,51 @@ extension AntigravitySessionStore {
         _ feedback: ActionFeedback,
         onAction: (@MainActor () -> Void)? = nil
     ) {
-        actionFeedbackDismissTask?.cancel()
-        actionFeedbackDismissTask = nil
+        actionFeedbackHoldTask?.cancel()
+        actionFeedbackHoldTask = nil
+        guard feedback.tone != .progress else { return showActionFeedback(feedback, onAction: onAction) }
+        afterActionFeedbackRing { [weak self] in self?.showActionFeedback(feedback, onAction: onAction) }
+    }
+
+    private func showActionFeedback(_ feedback: ActionFeedback, onAction: (@MainActor () -> Void)?) {
+        let shown = currentActionFeedback
         currentActionFeedback = feedback
         actionFeedbackActionHandler = onAction
+        actionFeedbackRingShownAt = feedback.tone == .progress ? waitClock.now() : nil
+        restartActionFeedbackTimer()
+        feelToast(feedback, replacing: shown)
+    }
 
-        guard actionFeedbackAutoDismissEnabled,
-              let dismissMs = feedback.autoDismissMilliseconds else {
+    /// A ring that was seen stays for `Wait.hold` before what came of it takes its place. Without one, at once.
+    private func afterActionFeedbackRing(_ next: @escaping @MainActor () -> Void) {
+        let left = LoadingPhase.hold(shown: actionFeedbackRingShownAt.map { waitClock.now() - $0 })
+        guard left > 0 else { return next() }
+        actionFeedbackHoldTask = Task { @MainActor [weak self] in
+            await self?.waitClock.sleep(left)
+            guard !Task.isCancelled else { return }
+            next()
+        }
+    }
+
+    /// VoiceOver. While it is on, a toast with a button stays until it is closed.
+    public func setScreenReaderOn(_ isOn: Bool) {
+        guard isScreenReaderOn != isOn else { return }
+        isScreenReaderOn = isOn
+        restartActionFeedbackTimer()
+    }
+
+    private func restartActionFeedbackTimer() {
+        actionFeedbackDismissTask?.cancel()
+        actionFeedbackDismissTask = nil
+        guard let feedback = currentActionFeedback,
+              actionFeedbackAutoDismissEnabled,
+              let dismissMs = feedback.dismissAfterMilliseconds(isScreenReaderOn: isScreenReaderOn) else {
             return
         }
-        let feedbackId = feedback.id
         actionFeedbackDismissTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: dismissMs * 1_000_000)
+            await self?.waitClock.sleep(TimeInterval(dismissMs) / 1000)
             guard !Task.isCancelled else { return }
-            self?.dismissActionFeedback(id: feedbackId)
+            self?.dismissActionFeedback(id: feedback.id)
         }
     }
 
@@ -29,6 +60,7 @@ extension AntigravitySessionStore {
         if let id, currentActionFeedback?.id != id {
             return
         }
+        actionFeedbackRingShownAt = nil
         actionFeedbackDismissTask?.cancel()
         actionFeedbackDismissTask = nil
         currentActionFeedback = nil
@@ -51,11 +83,9 @@ extension AntigravitySessionStore {
         feedback: ActionFeedback
     ) {
         cancelPendingActionFeedback(operationKey: operationKey)
-        let delayNs = actionFeedbackPendingDelayNanoseconds
+        let delay = TimeInterval(actionFeedbackPendingDelayNanoseconds) / 1_000_000_000
         pendingActionFeedbackTasks[operationKey] = Task { @MainActor [weak self] in
-            if delayNs > 0 {
-                try? await Task.sleep(nanoseconds: delayNs)
-            }
+            await self?.waitClock.sleep(delay)
             guard !Task.isCancelled, let self else { return }
             self.pendingActionFeedbackTasks.removeValue(forKey: operationKey)
             self.postActionFeedback(feedback)
@@ -92,15 +122,14 @@ extension AntigravitySessionStore {
     }
 
     /// Runs "Sync latest messages" from the conversation menu with unified toast feedback:
-    /// shows "Syncing…" immediately, clears silently if new messages arrive, or posts "Up to date"
+    /// shows "Syncing…" once that takes a moment, clears it if new messages arrive, or posts "Up to date"
     /// when nothing new arrived.
     public func syncLatestMessagesWithFeedback(_ cascadeId: String) async {
         guard !cascadeId.isEmpty else { return }
         let beforeSteps = stepsByCascadeId[cascadeId] ?? []
         let beforeCount = beforeSteps.count
         let beforeLastIndex = beforeSteps.last?.stepIndex ?? -1
-        let syncingFeedback = ActionFeedback.syncing()
-        postActionFeedback(syncingFeedback)
+        let operationKey = "sync:\(cascadeId)"
 
         if !isVerificationMode && (hasPairedBackend || isLiveBackendConnected) && !activeHost.isOnline && rpcClient == nil {
             let reason = resolveActionFailureReason(nil)
@@ -116,8 +145,11 @@ extension AntigravitySessionStore {
             return
         }
 
+        let syncingFeedback = ActionFeedback.syncing()
+        schedulePendingActionFeedback(operationKey: operationKey, feedback: syncingFeedback)
         await refreshStepsForCascade(cascadeId)
-        guard !Task.isCancelled else { return }
+        cancelPendingActionFeedback(operationKey: operationKey)
+        guard !Task.isCancelled else { return dismissActionFeedback(id: syncingFeedback.id) }
 
         if let errorText = stepLoadErrorText, !errorText.isEmpty {
             let reason = resolveActionFailureReason(nil)
@@ -137,7 +169,11 @@ extension AntigravitySessionStore {
         let afterCount = afterSteps.count
         let afterLastIndex = afterSteps.last?.stepIndex ?? -1
         if afterCount > beforeCount || afterLastIndex > beforeLastIndex {
-            dismissActionFeedback(id: syncingFeedback.id)
+            guard currentActionFeedback?.id == syncingFeedback.id else { return }
+            afterActionFeedbackRing { [weak self] in
+                self?.dismissActionFeedback(id: syncingFeedback.id)
+                self?.feel(.worked)
+            }
         } else {
             postActionFeedback(.upToDate())
         }
