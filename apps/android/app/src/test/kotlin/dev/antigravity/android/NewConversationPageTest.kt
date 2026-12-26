@@ -5,6 +5,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -422,7 +423,7 @@ class NewConversationPageTest {
         composeRule.mainClock.autoAdvance = false
         fun send() {
             middle = null
-            repeat(3) { composeRule.mainClock.advanceTimeByFrame() }
+            showChange()
             node("page").assertDoesNotExist()
         }
         send()
@@ -430,12 +431,13 @@ class NewConversationPageTest {
 
         isReduced = true
         middle = NewPageMiddle.Conversation
-        repeat(3) { composeRule.mainClock.advanceTimeByFrame() }
+        showChange()
         node("page").assertIsDisplayed()
         send()
         composeRule.mainClock.advanceTimeBy(UeSpec.Motion.Base.FADE / 2L)
         node("page-leaving").assertExists()
         composeRule.mainClock.advanceTimeBy(UeSpec.Motion.Base.FADE.toLong())
+        showChange()
         node("page-leaving").assertDoesNotExist()
     }
 
@@ -451,10 +453,18 @@ class NewConversationPageTest {
         composeRule.onNodeWithTag("retry").assertIsEnabled()
         composeRule.mainClock.autoAdvance = false
         isLoading = true
+        showChange()
         composeRule.mainClock.advanceTimeBy(AntigravityMotion.Loading.SHOW_DELAY_MS * 2L)
         assertEquals(before, bounds("retry"))
         composeRule.onNodeWithTag("retry").assertIsNotEnabled().assertTextEquals("Retry")
         composeRule.onNodeWithTag("retry").captureRoboImage(File("$Pictures/retry-looking.png"))
+    }
+
+    /** While the test holds the clock nobody else tells Compose that a value has changed. */
+    private fun showChange() = repeat(3) {
+        Snapshot.sendApplyNotifications()
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitForIdle()
     }
 
     private companion object {
