@@ -116,6 +116,7 @@ public struct CascadeChatViewController: View {
     @Environment(\.antigravityDuoLayoutProfile) private var duoLayout
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(PocketIonToastGround.self) private var toastGround: PocketIonToastGround?
     @State private var isCheckingDraftComputer: Bool = false
     @State private var isTurnStopped: Bool = false
     @State private var earlierMessagesTimer = EarlierMessagesTimer()
@@ -3370,6 +3371,10 @@ public struct CascadeChatViewController: View {
                             }
                             .antigravityReadableContentWidth()
                         }
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { newHeight in
+                            guard let toastGround, abs(toastGround.height - newHeight) > 1 else { return }
+                            toastGround.height = newHeight
+                        }
                     }
 
                     CascadeAutocompleteOverlay(
@@ -5480,14 +5485,14 @@ private struct CascadeAutocompleteOverlay: View {
         let activeChatBodyHeight: CGFloat = isPopupVisible
             ? (draftState.isAutocompletePopupVisible ? draftState.chatBodyHeight : draftState.latestChatBodyHeight)
             : 520
-        let bottomOffset = max(activeComposerHeight, 92) + PocketIonSpacing.s8
+        let bottomOffset = activeComposerHeight + PocketIonSpec.Distance.inline
         let popupMaxHeight = max(120, activeChatBodyHeight - effectiveTopChrome - bottomOffset - PocketIonSpacing.s2)
 
         ZStack(alignment: .bottom) {
             if isPopupVisible {
                 Color.clear
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .padding(.bottom, max(activeComposerHeight, 92))
+                    .padding(.bottom, activeComposerHeight)
                     .contentShape(Rectangle())
                     .onTapGesture {
                         if isSlashPopupVisible {

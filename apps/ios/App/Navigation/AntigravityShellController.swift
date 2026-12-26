@@ -213,6 +213,7 @@ public struct AntigravityRootContainerView: View {
     @State private var settingsScannerTriggered: Bool = false
     @State private var drawerMotion = SidebarDrawerMotionState()
     @State private var shellWidth: CGFloat = 393.0
+    @State private var toastGround = PocketIonToastGround()
     #if canImport(UIKit)
     @State private var popGestureHandler = InteractivePopGestureHandler()
     @State private var sidebarGestureHandler = SidebarDrawerGestureHandler()
@@ -541,9 +542,10 @@ public struct AntigravityRootContainerView: View {
             #endif
         }
         .overlay(alignment: .bottom) {
-            ShellActionFeedbackOverlay(store: store)
+            ShellActionFeedbackOverlay(store: store, ground: toastGround)
         }
         .background { ShellFullScreenCover(store: store) }
+        .environment(toastGround)
         .onAppear {
             var transaction = Transaction()
             transaction.disablesAnimations = true
@@ -2400,18 +2402,23 @@ private struct ShellFullScreenCover: View {
 /// It also tells the store what a toast has to wait for: a sheet that covers it, and VoiceOver.
 private struct ShellActionFeedbackOverlay: View {
     let store: AntigravitySessionStore
+    let ground: PocketIonToastGround
 
     private var isInChat: Bool {
         if case .cascadeChat = store.activeRoute { return true }
         return false
     }
 
+    /// In a chat it stands above the composer, also when that has more lines, chips or a question on it.
+    private var bottomPadding: CGFloat {
+        guard isInChat else { return PocketIonToastLayer.restingBottomPadding }
+        // Without a toast nobody needs to know how the composer grows.
+        guard store.currentActionFeedback != nil else { return 84 }
+        return max(84, ground.height + PocketIonSpec.Distance.inline)
+    }
+
     var body: some View {
-        // In a chat it stands above the composer.
-        PocketIonToastLayer(
-            store: store,
-            bottomPadding: isInChat ? 84 : PocketIonToastLayer.restingBottomPadding
-        )
+        PocketIonToastLayer(store: store, bottomPadding: bottomPadding)
         #if canImport(UIKit)
         .onReceive(
             NotificationCenter.default.publisher(for: UIAccessibility.voiceOverStatusDidChangeNotification)

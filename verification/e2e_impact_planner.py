@@ -138,6 +138,7 @@ ALL_XCUITESTS: list[str] = [
     "testDeletingAConversationAsksTheSameOnHomeAndInTheChat",
     "testDeletingAnAutomationNamesIt",
     "testPinningOffersUndoInTheToast",
+    "testSuggestionsAndToastKeepClearOfAHighComposer",
     "testABannerHasOneButtonAndAWayToCloseIt",
     "testTheDiagnosticsAreInTheMenuOfTheVersionBanner",
     "testSuggestionsStayOpenWhenNothingMatches",

@@ -99,6 +99,36 @@ extension AntigravityInteractiveUITests {
         )
     }
 
+    /// The composer of a conversation gets higher with more lines. Neither the list of commands nor a toast may cover it.
+    func testSuggestionsAndToastKeepClearOfAHighComposer() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+        let app = launchLiveApp(serverPort: server.port)
+        XCTAssertTrue(openSampleReviewFromHome(in: app))
+        let input = app.descendants(matching: .any)[PocketIonAccessibilityID.Composer.textInput].firstMatch
+        let box = app.descendants(matching: .any)[PocketIonAccessibilityID.Composer.box].firstMatch
+        XCTAssertTrue(input.waitForExistence(timeout: 8))
+        input.tap()
+        input.typeText("one\ntwo\nthree\n/zzz")
+        let list = app.descendants(matching: .any)["composer-slash-popup"].firstMatch
+        XCTAssertTrue(list.waitForExistence(timeout: 5))
+        settle()
+        XCTAssertEqual(box.frame.minY - list.frame.maxY, 8, accuracy: 1, "The list stands 8 above the composer")
+        XCTAssertEqual(list.frame.minX, 16, accuracy: 1)
+
+        input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 4))
+        XCTAssertTrue(waitForNonExistence(list, timeout: 4))
+        app.buttons[PocketIonAccessibilityID.ChatMenu.moreButton].tap()
+        let pin = app.buttons["Pin"].firstMatch
+        XCTAssertTrue(pin.waitForExistence(timeout: 5))
+        settle()
+        pin.tap()
+        let toast = app.descendants(matching: .any)["pocketion-action-toast"].firstMatch
+        XCTAssertTrue(toast.waitForExistence(timeout: 5))
+        XCTAssertLessThanOrEqual(toast.frame.maxY, box.frame.minY, "The toast must not cover what is being written")
+        attachScreenshot(named: "Popup_Toast_Above_High_Composer")
+    }
+
     // MARK: Banner
 
     func testABannerHasOneButtonAndAWayToCloseIt() {
@@ -145,17 +175,18 @@ extension AntigravityInteractiveUITests {
         let empty = app.staticTexts["composer-slash-empty"].firstMatch
         XCTAssertTrue(empty.waitForExistence(timeout: 5), "A list without a match must stay and say so")
         XCTAssertEqual(empty.label, "No matches for “zzz”")
+        let list = app.descendants(matching: .any)["composer-slash-popup"].firstMatch
+        let box = app.descendants(matching: .any)[PocketIonAccessibilityID.Composer.box].firstMatch
+        settle()
+        XCTAssertEqual(box.frame.minY - list.frame.maxY, 8, accuracy: 1, "The list stands 8 above the composer")
         attachScreenshot(named: "Popup_Suggestions_Empty")
 
         input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 3))
         XCTAssertTrue(waitForNonExistence(empty, timeout: 4), "With the letters gone the commands are back")
-        XCTAssertTrue(app.descendants(matching: .any)["composer-slash-popup"].firstMatch.exists)
+        XCTAssertTrue(list.exists)
 
         input.typeText(XCUIKeyboardKey.delete.rawValue)
-        XCTAssertTrue(
-            waitForNonExistence(app.descendants(matching: .any)["composer-slash-popup"].firstMatch, timeout: 4),
-            "Deleting the / closes the list"
-        )
+        XCTAssertTrue(waitForNonExistence(list, timeout: 4), "Deleting the / closes the list")
     }
 
     // MARK: Full screen

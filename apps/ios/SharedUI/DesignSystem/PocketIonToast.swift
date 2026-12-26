@@ -166,6 +166,15 @@ public struct PocketIonToast: View {
     }
 }
 
+/// How high the composer and what stands on it are. The chat says it, and the toast over the pages keeps clear of them.
+@MainActor
+@Observable
+public final class PocketIonToastGround {
+    public var height: CGFloat = 0
+
+    public init() {}
+}
+
 /// The app's one toast, wherever it has to be drawn: over the pages, and in a view that covers the whole screen and with
 /// it the pages. Both show the same one from the store.
 public struct PocketIonToastLayer: View {
