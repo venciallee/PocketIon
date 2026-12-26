@@ -173,7 +173,6 @@ struct HomeApproveButton: View {
     var body: some View {
         let phase = isBatchOnScreen ? progress.phase : nil
         Button {
-            AntigravityHaptics.lightImpact()
             action()
         } label: {
             HomeListCapsule(text: label(for: phase), isSolid: true, isWide: isWide) {
@@ -215,7 +214,6 @@ struct HomeMarkReadButton: View {
 
     var body: some View {
         Button {
-            AntigravityHaptics.lightImpact()
             action()
         } label: {
             HomeListCapsule(
@@ -454,7 +452,6 @@ struct HomeNeedsYouRow: View {
     var body: some View {
         HStack(spacing: 0) {
             Button {
-                AntigravityHaptics.selection()
                 onOpen()
             } label: {
                 HomeListRowText(title: title) {
@@ -487,7 +484,6 @@ struct HomeNeedsYouRow: View {
                     .padding(.leading, HomeListMetrics.chevronGap)
             case .checkStatus:
                 Button {
-                    AntigravityHaptics.selection()
                     onCheck()
                 } label: {
                     Text(language.t("Check status", "核对状态"))
@@ -506,7 +502,6 @@ struct HomeNeedsYouRow: View {
                     .accessibilityIdentifier("home-check-approval-spinner-\(cascadeId)")
             case .retry:
                 Button {
-                    AntigravityHaptics.selection()
                     onRetry()
                 } label: {
                     HStack(spacing: PocketIonSpacing.s4) {

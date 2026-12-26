@@ -1,6 +1,5 @@
 package dev.antigravity.android.core.ui.components
 
-import android.view.HapticFeedbackConstants
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
@@ -17,11 +16,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -30,7 +25,6 @@ import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
@@ -107,7 +101,6 @@ fun AntigravityPullToRefreshIndicator(
     val metrics = style.metrics
     val radii = style.radii
     val reducedMotion = style.reducedMotion
-    val view = LocalView.current
     val density = LocalDensity.current
 
     val rawFraction = state.distanceFraction
@@ -117,16 +110,6 @@ fun AntigravityPullToRefreshIndicator(
     val isExpressive = profile.designLanguage == AndroidDesignLanguage.ANDROID_16_EXPRESSIVE
     val isThresholdReached = isRefreshing || rawFraction >= 1f
     val allowMotion = animated && !reducedMotion
-
-    var hasFiredThresholdHaptic by remember { mutableStateOf(false) }
-    LaunchedEffect(rawFraction >= 1f, isRefreshing, rawFraction <= 0.05f) {
-        if (!isRefreshing && rawFraction >= 1f && !hasFiredThresholdHaptic) {
-            hasFiredThresholdHaptic = true
-            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-        } else if (!isRefreshing && rawFraction <= 0.05f) {
-            hasFiredThresholdHaptic = false
-        }
-    }
 
     val containerSize = when (profile.designLanguage) {
         AndroidDesignLanguage.ANDROID_16_EXPRESSIVE -> metrics.glassCircleButtonSize

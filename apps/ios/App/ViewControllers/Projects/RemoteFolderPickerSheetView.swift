@@ -232,7 +232,6 @@ public struct RemoteFolderPickerSheetView: View {
 
                     if !isReadDirUnsupported {
                         Button {
-                            AntigravityHaptics.selection()
                             isEditingPathManually = false
                         } label: {
                             Image(systemName: "xmark.circle.fill")
@@ -260,7 +259,6 @@ public struct RemoteFolderPickerSheetView: View {
                                     let isLast = (idx == breadcrumbs.count - 1)
                                     Button {
                                         guard !isLast else { return }
-                                        AntigravityHaptics.selection()
                                         Task { await loadDirectory(path: crumb.path) }
                                     } label: {
                                         Text(crumb.label)
@@ -301,7 +299,6 @@ public struct RemoteFolderPickerSheetView: View {
 
                     HStack(spacing: PocketIonSpacing.s6) {
                         Button {
-                            AntigravityHaptics.selection()
                             newFolderNameInput = ""
                             createFolderError = nil
                             showCreateFolderAlert = true
@@ -323,7 +320,6 @@ public struct RemoteFolderPickerSheetView: View {
                         .accessibilityIdentifier("btn-new-folder")
 
                         Button {
-                            AntigravityHaptics.selection()
                             manualPathInput = currentPath
                             isEditingPathManually = true
                         } label: {
@@ -405,7 +401,6 @@ public struct RemoteFolderPickerSheetView: View {
                         LazyVStack(spacing: 0) {
                             if let parent = parentPath {
                                 Button {
-                                    AntigravityHaptics.selection()
                                     Task { await loadDirectory(path: parent) }
                                 } label: {
                                     PocketIonListRow(
@@ -437,7 +432,6 @@ public struct RemoteFolderPickerSheetView: View {
                             } else {
                                 ForEach(Array(visibleEntries.enumerated()), id: \.element.id) { index, entry in
                                     Button {
-                                        AntigravityHaptics.selection()
                                         Task { await loadDirectory(path: entry.path) }
                                     } label: {
                                         PocketIonListRow(
@@ -472,7 +466,7 @@ public struct RemoteFolderPickerSheetView: View {
                             Toggle("", isOn: Binding(
                                 get: { showHiddenFolders },
                                 set: { next in
-                                    AntigravityHaptics.selection()
+                                    AntigravityHaptics.changed()
                                     showHiddenFolders = next
                                 }
                             ))
@@ -649,6 +643,7 @@ public struct RemoteFolderPickerSheetView: View {
             }
         } catch {
             createFolderError = ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
+            AntigravityHaptics.failed()
         }
     }
 
@@ -668,10 +663,11 @@ public struct RemoteFolderPickerSheetView: View {
 
         do {
             let created = try await store.createRemoteDirectory(path: targetPath, targetHostId: targetHostId)
-            AntigravityHaptics.selection()
+            AntigravityHaptics.worked()
             await loadDirectory(path: created)
         } catch {
             createFolderError = ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
+            AntigravityHaptics.failed()
         }
     }
 
@@ -683,10 +679,11 @@ public struct RemoteFolderPickerSheetView: View {
 
         do {
             let created = try await store.createRemoteDirectory(path: targetPath, targetHostId: targetHostId)
-            AntigravityHaptics.selection()
+            AntigravityHaptics.worked()
             onSelectFolder(created)
         } catch {
             createFolderError = ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
+            AntigravityHaptics.failed()
         }
     }
 

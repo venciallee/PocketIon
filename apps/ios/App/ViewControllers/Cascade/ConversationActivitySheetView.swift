@@ -233,7 +233,6 @@ public struct ConversationActivitySheetView: View {
         if !finished.isEmpty {
             VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
                 Button {
-                    AntigravityHaptics.selection()
                     withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
                         isFinishedExpanded.toggle()
                     }
@@ -265,7 +264,6 @@ public struct ConversationActivitySheetView: View {
             LazyVStack(spacing: 0) {
                 ForEach(Array(items.enumerated()), id: \.element.id) { index, task in
                     Button {
-                        AntigravityHaptics.selection()
                         navPath.append(.taskDetail(task.id))
                     } label: {
                         HStack(alignment: .center, spacing: PocketIonSpacing.rowLeadToTextGap) {
@@ -467,7 +465,6 @@ public struct ConversationActivitySheetView: View {
 
                         if hasBoardRow {
                             Button {
-                                AntigravityHaptics.selection()
                                 navPath.append(.discussionBoard)
                             } label: {
                                 HStack(spacing: PocketIonSpacing.rowLeadToTextGap) {
@@ -617,7 +614,6 @@ public struct ConversationActivitySheetView: View {
         }()
 
         return Button {
-            AntigravityHaptics.selection()
             navPath.append(.workerDetail(member.name))
         } label: {
             PocketIonSheetNestedCard {
@@ -1125,7 +1121,7 @@ public struct ConversationActivitySheetView: View {
         action: @escaping () -> Void
     ) -> some View {
         Button {
-            AntigravityHaptics.selection()
+            if !isSelected { AntigravityHaptics.changed() }
             action()
         } label: {
             HStack(spacing: PocketIonSpacing.s6) {
@@ -1177,7 +1173,6 @@ public struct ConversationActivitySheetView: View {
         #if canImport(UIKit)
         UIPasteboard.general.string = text
         #endif
-        AntigravityHaptics.selection()
         copiedTargetKey = key
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(1.5))
@@ -1259,7 +1254,6 @@ internal struct ChatHeaderActivityMenuCluster<MenuContent: View>: View {
             AntigravityGlassEffectGroup(spacing: 0) {
                 HStack(spacing: 0) {
                     Button {
-                        AntigravityHaptics.selection()
                         store.presentedSheet = .activityCenter(initialTab: nil, initialTaskId: nil)
                     } label: {
                         ChatActivityCircularRingBadge(
@@ -1376,7 +1370,6 @@ internal struct ChatHeaderActivityToolbarButton: View {
         let activity = store.currentConversationActivitySnapshot()
         if activity.hasAnyActivity {
             Button {
-                AntigravityHaptics.selection()
                 store.presentedSheet = .activityCenter(initialTab: nil, initialTaskId: nil)
             } label: {
                 Label(
@@ -1397,7 +1390,6 @@ private struct SwarmSheetRefreshLeafButton: View {
 
     var body: some View {
         Button {
-            AntigravityHaptics.selection()
             Task { @MainActor in
                 await store.refreshSwarmBoard(forceRefresh: true)
             }

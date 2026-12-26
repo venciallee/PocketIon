@@ -8,10 +8,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 
-/** The one on/off switch of the app: emerald with a check mark when on, a quiet outline when off. */
+/** The one on/off switch of the app: emerald with a check mark when on, a quiet outline when off. A tap on it plays `changed`. */
 @Composable
 fun PocketIonSwitch(
     checked: Boolean,
@@ -20,9 +21,15 @@ fun PocketIonSwitch(
     enabled: Boolean = true,
 ) {
     val colors = LocalPocketIonStyle.current.colors
+    val haptics = rememberAntigravityHaptics()
     Switch(
         checked = checked,
-        onCheckedChange = onCheckedChange,
+        onCheckedChange = onCheckedChange?.let { onChange ->
+            { isOn ->
+                haptics.changed(isOn)
+                onChange(isOn)
+            }
+        },
         modifier = modifier,
         enabled = enabled,
         thumbContent = if (checked) {

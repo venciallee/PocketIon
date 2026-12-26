@@ -340,10 +340,6 @@ public struct AntigravityMarkdownView: View {
             if url.scheme == "antigravity-desktop" {
                 let kind = MarkdownLinkFormatting.extractDesktopOnlyLinkKind(from: url)
                 Task { @MainActor in
-                    #if canImport(UIKit)
-                    let generator = UINotificationFeedbackGenerator()
-                    generator.notificationOccurred(.warning)
-                    #endif
                     if let parentShowDesktopOnlyLinkNotice {
                         parentShowDesktopOnlyLinkNotice(kind)
                     } else {
@@ -988,8 +984,6 @@ internal enum MarkdownClipboardHelper {
     static func copyText(_ text: String) {
         #if canImport(UIKit)
         UIPasteboard.general.string = text
-        let generator = UIImpactFeedbackGenerator(style: .light)
-        generator.impactOccurred()
         #endif
     }
 }

@@ -35,8 +35,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
@@ -212,7 +210,6 @@ fun QueuedInlineMessageBubble(
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
-    val haptics = LocalHapticFeedback.current
     var menuExpanded by remember(item.id) { mutableStateOf(false) }
 
     val editLabel = tr("Edit", "编辑")
@@ -263,7 +260,6 @@ fun QueuedInlineMessageBubble(
                             alpha = bubbleAlpha,
                             borderOverride = bubbleBorder,
                             onLongClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                 menuExpanded = true
                             },
                             onClick = { bounds ->
@@ -301,7 +297,6 @@ fun QueuedInlineMessageBubble(
                                 onLongClickLabel = actionsLabel,
                                 onClick = { menuExpanded = true },
                                 onLongClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                     menuExpanded = true
                                 },
                             )

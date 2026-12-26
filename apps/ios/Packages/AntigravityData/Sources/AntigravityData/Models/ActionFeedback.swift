@@ -67,12 +67,14 @@ public enum HostRemovalFailure: Sendable, Equatable {
     }
 }
 
-/// App-level transient result toast payload.
+/// App-level transient result toast payload. How long it stays is in `PocketIonSpec.Toast`: longer with an action, so there
+/// is time to read it and reach its button.
 /// Pure Swift 6 model (no UIKit/SwiftUI); callbacks are held separately by the store.
 public struct ActionFeedback: Sendable, Equatable, Hashable, Identifiable {
-    public static let pendingSpinnerDelayMilliseconds: UInt64 = 600
-    public static let autoDismissNoActionMilliseconds: UInt64 = 2000
-    public static let autoDismissWithActionMilliseconds: UInt64 = 3000
+    /// Quicker than this and only the result is said.
+    public static let pendingSpinnerDelayMilliseconds = UInt64(PocketIonSpec.Wait.show * 1000)
+    public static let autoDismissNoActionMilliseconds: UInt64 = PocketIonSpec.Toast.plain
+    public static let autoDismissWithActionMilliseconds: UInt64 = PocketIonSpec.Toast.withAction
 
     public let id: String
     public let kind: ActionFeedbackKind
@@ -112,6 +114,12 @@ public struct ActionFeedback: Sendable, Equatable, Hashable, Identifiable {
             return nil
         }
         return hasAction ? autoDismissWithActionMilliseconds : autoDismissNoActionMilliseconds
+    }
+
+    /// How long it stays, `nil` until it is closed. With VoiceOver nobody reaches a button in three seconds,
+    /// so a toast that has one waits.
+    public func dismissAfterMilliseconds(isScreenReaderOn: Bool) -> UInt64? {
+        isScreenReaderOn && action != nil ? nil : autoDismissMilliseconds
     }
 
     public func localizedText(isChinese: Bool) -> String {

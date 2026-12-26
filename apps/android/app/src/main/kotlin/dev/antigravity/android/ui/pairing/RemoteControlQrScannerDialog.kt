@@ -71,11 +71,9 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -92,6 +90,7 @@ import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.ZoomSuggestionOptions
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.motion.antigravityTactilePress
 import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
@@ -124,7 +123,7 @@ fun RemoteControlQrScannerDialog(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
-    val haptic = LocalHapticFeedback.current
+    val haptics = rememberAntigravityHaptics()
     val scope = rememberCoroutineScope()
     val camera = rememberScannerCamera()
 
@@ -142,10 +141,10 @@ fun RemoteControlQrScannerDialog(
         scan = next
         val code = next.codeToPair
         if (code != null) {
-            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            haptics.worked()
             onSubmitLink(code)
         } else if (isAct && next.notice != null) {
-            haptic.performHapticFeedback(HapticFeedbackType.Reject)
+            haptics.failed()
         }
     }
 
@@ -409,7 +408,6 @@ private fun CameraXQrPreviewView(
     val colors = style.colors
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
 
     val previewView = remember(context) {
@@ -633,7 +631,6 @@ private fun CameraXQrPreviewView(
             }
             .pointerInput(boundCamera) {
                 detectTapGestures { offset ->
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     triggerFocusAndExposure(offset.x, offset.y, showRing = true)
                 }
             },

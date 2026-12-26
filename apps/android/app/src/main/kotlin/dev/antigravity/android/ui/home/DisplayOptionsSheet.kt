@@ -26,6 +26,7 @@ import dev.antigravity.android.core.ui.components.PocketIonSegmentedGroup
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
 import dev.antigravity.android.core.ui.components.PocketIonSheetHeader
 import dev.antigravity.android.core.ui.components.PocketIonSwitch
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
@@ -127,6 +128,7 @@ private fun DisplayOptionsSheetBody(
     modifier: Modifier = Modifier,
 ) {
     val style = LocalPocketIonStyle.current
+    val haptics = rememberAntigravityHaptics()
     val colors = style.colors
     val spacing = style.spacing
     val workspaceState by coordinator.workspaceStore.state.collectAsStateWithLifecycle()
@@ -212,6 +214,7 @@ private fun DisplayOptionsSheetBody(
                 rhythm = PocketIonRowRhythm.ANDROID_M3,
                 segmentPosition = PocketIonSegmentedPosition.TOP,
                 onClick = {
+                    haptics.changed(!options.autoPinOnMessage)
                     coordinator.workspaceStore.updateDisplayOptions {
                         it.copy(autoPinOnMessage = !it.autoPinOnMessage)
                     }
@@ -233,6 +236,7 @@ private fun DisplayOptionsSheetBody(
                 rhythm = PocketIonRowRhythm.ANDROID_M3,
                 segmentPosition = PocketIonSegmentedPosition.BOTTOM,
                 onClick = {
+                    haptics.changed(!options.archivedOnly)
                     coordinator.workspaceStore.updateDisplayOptions {
                         it.copy(archivedOnly = !it.archivedOnly)
                     }

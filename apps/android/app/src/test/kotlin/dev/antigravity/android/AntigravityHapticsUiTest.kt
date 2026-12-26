@@ -1,0 +1,301 @@
+package dev.antigravity.android
+
+import android.os.Build
+import android.view.HapticFeedbackConstants
+import android.view.View
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
+import dev.antigravity.android.core.ui.components.AntigravityFloatingLoadingPill
+import dev.antigravity.android.core.ui.components.PocketIonSegmentedControl
+import dev.antigravity.android.core.ui.components.PocketIonSwitch
+import dev.antigravity.android.core.ui.haptics.AntigravityHaptics
+import dev.antigravity.android.core.ui.haptics.LocalAntigravityHaptics
+import dev.antigravity.android.core.ui.haptics.ended
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
+import dev.antigravity.android.core.ui.theme.AntigravityTheme
+import dev.antigravity.android.ui.AntigravityAppRoot
+import dev.antigravity.android.ui.ToastHaptics
+import dev.antigravity.android.ui.chat.FailedMessageHaptic
+import dev.antigravity.android.ui.home.DisplayOptionsSheetContent
+import dev.antigravity.shared.domain.AntigravityCoreCoordinator
+import dev.antigravity.shared.domain.FailedSendRequest
+import dev.antigravity.shared.model.ActionFeedback
+import dev.antigravity.shared.model.ActionFeedbackKind
+import dev.antigravity.shared.model.ActionFeedbackTone
+import dev.antigravity.shared.model.EsddVerifySceneCase
+import dev.antigravity.shared.model.UeSpec
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
+
+/** What you feel means something: one per act, and nothing for a tap. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w412dp-h915dp-xxhdpi")
+class AntigravityHapticsUiTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private val spy = HapticsSpy()
+
+    /** Also what a screen would play past the five calls. */
+    private val pastTheFiveCalls = object : HapticFeedback {
+        override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) {
+            spy.felt += "Compose: $hapticFeedbackType"
+        }
+    }
+
+    private fun show(content: @Composable () -> Unit) {
+        composeRule.setContent {
+            CompositionLocalProvider(
+                LocalAntigravityHaptics provides spy,
+                LocalHapticFeedback provides pastTheFiveCalls,
+            ) {
+                AntigravityTheme(content = content)
+            }
+        }
+        composeRule.waitForIdle()
+    }
+
+    private fun assertFelt(vararg expected: String) {
+        composeRule.waitForIdle()
+        assertEquals(expected.toList(), spy.felt)
+    }
+
+    private fun tap(tag: String) {
+        composeRule.onNodeWithTag(tag).performClick()
+        composeRule.waitForIdle()
+    }
+
+    @Test
+    fun openingTenConversationsPlaysNothing() {
+        val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
+        show { AntigravityAppRoot(coordinator = coordinator, initialVerifyScene = EsddVerifySceneCase.AGENTS_HOME) }
+        repeat(10) { turn ->
+            tap("btn-sidebar")
+            tap(if (turn % 2 == 0) "conversation-row-cas-rate-limiter" else "conversation-row-cas-release-checklist")
+            composeRule.onNodeWithTag("btn-chat-back").assertIsDisplayed()
+            tap("btn-chat-back")
+        }
+        assertFelt()
+    }
+
+    @Test
+    fun aSwitchPlaysOnceForEachWay() {
+        var isOn by mutableStateOf(false)
+        show { PocketIonSwitch(checked = isOn, onCheckedChange = { isOn = it }, modifier = Modifier.testTag("switch")) }
+        tap("switch")
+        assertFelt("on")
+        tap("switch")
+        assertFelt("on", "off")
+    }
+
+    @Test
+    fun aRowWithASwitchPlaysOnceWhereverItIsTapped() {
+        val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
+        show { DisplayOptionsSheetContent(coordinator = coordinator, onDismiss = {}) }
+        composeRule.onNodeWithTag("switch-archived-only").assertIsOff()
+        composeRule.onNodeWithText("Show archived").performClick()
+        composeRule.onNodeWithTag("switch-archived-only").assertIsOn()
+        assertFelt("on")
+        tap("switch-archived-only")
+        assertFelt("on", "off")
+    }
+
+    @Test
+    fun aSegmentPlaysWhenItIsAnotherOne() {
+        var selected by mutableStateOf("Dark")
+        show {
+            PocketIonSegmentedControl(
+                options = listOf("Dark", "Light", "System"),
+                selectedOption = selected,
+                labelFor = { it },
+                onSelect = { selected = it },
+            )
+        }
+        composeRule.onNodeWithText("Dark").performClick()
+        assertFelt()
+        composeRule.onNodeWithText("Light").performClick()
+        assertFelt("changed")
+    }
+
+    @Test
+    fun aMessageThatFailsPlaysOnceHoweverOftenItIsTried() {
+        var failed by mutableStateOf<FailedSendRequest?>(null)
+        show { FailedMessageHaptic(cascadeId = CHAT, failedSend = failed) }
+        assertFelt()
+
+        failed = failedSend(attempts = 1)
+        assertFelt("failed")
+        failed = failedSend(attempts = 2)
+        assertFelt("failed")
+        // Retry takes the line away, and the next failure brings it back.
+        failed = null
+        composeRule.waitForIdle()
+        failed = failedSend(attempts = 3)
+        assertFelt("failed")
+
+        failed = failedSend(attempts = 1, message = "Another one")
+        assertFelt("failed", "failed")
+    }
+
+    @Test
+    fun aMessageThatHadFailedBeforeIsOnlySeen() {
+        var chat by mutableStateOf("cas-other")
+        show { FailedMessageHaptic(cascadeId = chat, failedSend = failedSend(attempts = 1).takeIf { chat == CHAT }) }
+        chat = CHAT
+        assertFelt()
+    }
+
+    @Test
+    fun aToastIsFeltWhenItEndsAWaitOrAFailure() {
+        var toast by mutableStateOf<ActionFeedback?>(null)
+        show { ToastHaptics(toast = toast, isComputerThere = true) }
+
+        // Quick: what you see is enough.
+        toast = toast("pinned", ActionFeedbackTone.SUCCESS)
+        assertFelt()
+        // You waited for it.
+        toast = toast("ring", ActionFeedbackTone.PROGRESS)
+        assertFelt()
+        val done = toast("archived", ActionFeedbackTone.SUCCESS)
+        toast = done
+        assertFelt("worked")
+        // A sheet covered it for a moment.
+        toast = null
+        composeRule.waitForIdle()
+        toast = done
+        assertFelt("worked")
+        toast = toast("not archived", ActionFeedbackTone.ERROR)
+        assertFelt("worked", "failed")
+    }
+
+    @Test
+    fun withoutTheComputerAnActIsNoFailure() {
+        var toast by mutableStateOf<ActionFeedback?>(null)
+        show { ToastHaptics(toast = toast, isComputerThere = false) }
+        toast = toast("offline", ActionFeedbackTone.ERROR)
+        assertFelt()
+        toast = toast("not copied", ActionFeedbackTone.ERROR, ActionFeedbackKind.GENERAL)
+        assertFelt("failed")
+    }
+
+    @Test
+    fun anActThatEndsBeforeAWaitShowsIsOnlySeen() {
+        spy.ended(hasWorked = true, waitedMs = UeSpec.Wait.SHOW - 1)
+        assertEquals(emptyList<String>(), spy.felt)
+        spy.ended(hasWorked = true, waitedMs = UeSpec.Wait.SHOW)
+        spy.ended(hasWorked = false, waitedMs = 0L)
+        assertEquals(listOf("worked", "failed"), spy.felt)
+    }
+
+    @Test
+    fun thePillHasRetryUnderItsWords() {
+        var retries = 0
+        show { AntigravityFloatingLoadingPill(title = "Connecting to MacBook Pro", animated = false, onRetry = { retries += 1 }) }
+        composeRule.onNodeWithText("Connecting to MacBook Pro").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-pill-retry").assertHeightIsAtLeast(48.dp).performClick()
+        assertEquals(1, retries)
+        // A tap on a button.
+        assertFelt()
+    }
+
+    @Test
+    fun eachCallIsAConstantOfThePhone() {
+        val phone = phoneHaptics()
+        assertPlays(HapticFeedbackConstants.SEGMENT_TICK) { phone.changed() }
+        assertPlays(HapticFeedbackConstants.TOGGLE_ON) { phone.changed(isOn = true) }
+        assertPlays(HapticFeedbackConstants.TOGGLE_OFF) { phone.changed(isOn = false) }
+        assertPlays(HapticFeedbackConstants.VIRTUAL_KEY) { phone.sent() }
+        assertPlays(HapticFeedbackConstants.CONFIRM) { phone.worked() }
+        assertPlays(HapticFeedbackConstants.REJECT) { phone.failed() }
+        // The notification does it.
+        assertPlays(HapticFeedbackConstants.REJECT) { phone.needsYou() }
+    }
+
+    @Test
+    fun anOlderAndroidWithoutTheConstantStaysSilent() {
+        val phone = phoneHaptics()
+        assertPlays(HapticFeedbackConstants.VIRTUAL_KEY) { phone.sent() }
+        onAndroid(Build.VERSION_CODES.TIRAMISU) {
+            assertPlays(HapticFeedbackConstants.VIRTUAL_KEY) {
+                phone.changed()
+                phone.changed(isOn = true)
+            }
+            assertPlays(HapticFeedbackConstants.CONFIRM) { phone.worked() }
+        }
+        onAndroid(Build.VERSION_CODES.Q) {
+            assertPlays(HapticFeedbackConstants.VIRTUAL_KEY) {
+                phone.sent()
+                phone.worked()
+                phone.failed()
+            }
+        }
+    }
+
+    private lateinit var view: View
+
+    private fun phoneHaptics(): AntigravityHaptics {
+        lateinit var phone: AntigravityHaptics
+        composeRule.setContent {
+            view = LocalView.current
+            phone = rememberAntigravityHaptics()
+        }
+        composeRule.waitForIdle()
+        return phone
+    }
+
+    private fun assertPlays(constant: Int, act: () -> Unit) {
+        composeRule.runOnUiThread(act)
+        assertEquals(constant, shadowOf(view).lastHapticFeedbackPerformed())
+    }
+
+    private fun onAndroid(version: Int, block: () -> Unit) {
+        val before = Build.VERSION.SDK_INT
+        ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", version)
+        try {
+            block()
+        } finally {
+            ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", before)
+        }
+    }
+
+    private fun failedSend(attempts: Int, message: String = "Add a test") = FailedSendRequest(
+        cascadeId = CHAT,
+        stepIndex = 4,
+        message = message,
+        errorMessage = "MacBook Pro is offline",
+        attemptCount = attempts,
+        clientMessageId = "message-$message",
+    )
+
+    private fun toast(text: String, tone: ActionFeedbackTone, kind: ActionFeedbackKind = ActionFeedbackKind.ARCHIVE) =
+        ActionFeedback(id = text, kind = kind, textEn = text, textZh = text, tone = tone)
+
+    private companion object {
+        const val CHAT = "cas-demo"
+    }
+}

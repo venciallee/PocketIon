@@ -111,6 +111,10 @@ import kotlinx.coroutines.delay
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import dev.antigravity.shared.markdown.AntigravityMarkdownParser
 import dev.antigravity.shared.markdown.MarkdownAlertKind
 import dev.antigravity.shared.markdown.MarkdownBlock
@@ -121,6 +125,7 @@ import dev.antigravity.shared.markdown.MarkdownListMarker
 import dev.antigravity.shared.markdown.MarkdownTableAlignment
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.ResolvedEmbedResource
+import dev.antigravity.shared.model.UeWords
 
 /**
  * Resolves the locked semantic status color for a KMP [CortexStepStatus].
@@ -1984,12 +1989,14 @@ fun AntigravityThinSpinner(
 
 /**
  * Floating top-center capsule pill overlaid over the chat viewport while loading historical or older messages.
+ * First only a ring, then [title], and [onRetry] once it takes very long.
  */
 @Composable
 fun AntigravityFloatingLoadingPill(
-    title: String,
+    title: String?,
     modifier: Modifier = Modifier,
     animated: Boolean = true,
+    onRetry: (() -> Unit)? = null,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
@@ -2009,22 +2016,45 @@ fun AntigravityFloatingLoadingPill(
         shadowElevation = if (style.profile.supportsSurfaceBlur) spacing.s6 else spacing.s4,
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = spacing.s14, vertical = spacing.s8),
+            modifier = Modifier.padding(horizontal = if (title == null) spacing.s8 else spacing.s14),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(spacing.s8),
         ) {
             AntigravityRunningArcIndicator(
                 animated = animated,
                 size = style.metrics.progressRingInlineSize,
+                modifier = Modifier.padding(vertical = spacing.s8),
             )
-            Text(
-                text = title,
-                style = style.typography.secondary.copy(fontWeight = FontWeight.Medium),
-                color = colors.inkBody,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-            )
+            if (title != null) {
+                Text(
+                    text = title,
+                    style = style.typography.secondary.copy(fontWeight = FontWeight.Medium),
+                    color = colors.inkBody,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
+            if (onRetry != null) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .heightIn(min = style.metrics.minTouchTarget)
+                        .clickable(role = Role.Button, onClick = onRetry)
+                        .padding(horizontal = spacing.s8)
+                        .testTag("btn-pill-retry"),
+                ) {
+                    Text(
+                        text = UeWords.retry(LocalAppLanguage.current),
+                        style = style.typography.secondary.copy(fontWeight = FontWeight.SemiBold),
+                        color = colors.slotIonBlueText,
+                        maxLines = 1,
+                    )
+                }
+            }
         }
     }
 }

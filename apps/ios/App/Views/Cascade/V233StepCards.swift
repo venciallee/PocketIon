@@ -370,7 +370,6 @@ internal struct SubagentStepCardView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Button {
-                AntigravityHaptics.selection()
                 if let onOpenActivity {
                     onOpenActivity()
                 } else {
@@ -466,7 +465,6 @@ internal struct DynamicWorkflowStepCardView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Button {
-                AntigravityHaptics.selection()
                 if let onOpenActivity {
                     onOpenActivity()
                 } else {
@@ -577,7 +575,6 @@ internal struct SwarmStepCardView: View {
 
     var body: some View {
         Button {
-            AntigravityHaptics.selection()
             onOpenBoard()
         } label: {
             ProcessPlainSentenceRow(
@@ -666,7 +663,6 @@ public struct ProcessAskHistoryRowView: View {
         }
         if let onTap {
             Button {
-                AntigravityHaptics.selection()
                 onTap()
             } label: {
                 row
@@ -707,7 +703,6 @@ internal struct McpToolStepCardView: View {
             VStack(alignment: .leading, spacing: 0) {
                 Button {
                     guard hasExpandablePayload else { return }
-                    AntigravityHaptics.selection()
                     let anim = isExpanded
                         ? AntigravityMotion.collapseHeight(reduceMotion: reduceMotion)
                         : AntigravityMotion.expandHeight(reduceMotion: reduceMotion)
@@ -1106,7 +1101,6 @@ public struct StepInlineApprovalCardView: View {
 
     private var questionPendingCard: some View {
         Button {
-            AntigravityHaptics.selection()
             store.syncActiveLiveQuestionFromSteps(stepIndex: step.stepIndex)
             store.presentedSheet = .askQuestion(stepIndex: step.stepIndex)
         } label: {
@@ -1331,7 +1325,6 @@ public struct StepInlineApprovalCardView: View {
                     VStack(spacing: 4) {
                         HStack(spacing: PocketIonSpacing.s8) {
                             Button {
-                                AntigravityHaptics.selection()
                                 resolve(decision: .allowInConversation)
                             } label: {
                                 Text(lang.t("Allow in this chat", "本会话内允许"))
@@ -1348,7 +1341,6 @@ public struct StepInlineApprovalCardView: View {
 
                             if allowAlways {
                                 Button {
-                                    AntigravityHaptics.selection()
                                     resolve(decision: .alwaysAllow)
                                 } label: {
                                     Text(lang.t("Always allow", "始终允许"))
@@ -1545,7 +1537,6 @@ internal struct ApprovalScrollableCodeBox: View {
 
             if let toggleTitle = fadePillTitle, let onToggleExpand {
                 Button {
-                    AntigravityHaptics.selection()
                     onToggleExpand()
                 } label: {
                     HStack(spacing: PocketIonSpacing.s4) {
@@ -1641,7 +1632,6 @@ internal struct ReferencedFilePillsRow: View {
             HStack(spacing: PocketIonSpacing.s6) {
                 ForEach(paths, id: \.self) { rawPath in
                     Button {
-                        AntigravityHaptics.selection()
                         onTap(rawPath)
                     } label: {
                         HStack(spacing: 5) {

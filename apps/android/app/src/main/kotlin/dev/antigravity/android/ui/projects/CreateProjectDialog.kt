@@ -39,9 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.style.TextOverflow
@@ -103,7 +101,6 @@ fun CreateProjectScreen(
     val spacing = style.spacing
     val radii = style.radii
     val context = LocalContext.current
-    val haptic = LocalHapticFeedback.current
     val workspaceState by coordinator.workspaceStore.state.collectAsStateWithLifecycle()
     val connectionState by coordinator.connectionState.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
@@ -326,7 +323,6 @@ fun CreateProjectScreen(
                                 if (target == ProjectRuntimeTarget.CLOUD) cloudLabel else activeDesktopLabel
                             },
                             onSelect = { target ->
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 runsOn = target
                                 if (target == ProjectRuntimeTarget.CLOUD) {
                                     deviceRowMenuExpanded = false
@@ -368,7 +364,6 @@ fun CreateProjectScreen(
                                             rhythm = PocketIonRowRhythm.ANDROID_M3,
                                             segmentPosition = PocketIonSegmentedPosition.SINGLE,
                                             onClick = {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                 deviceRowMenuExpanded = true
                                             },
                                             modifier = Modifier.testTag("btn-switch-desktop-host"),
@@ -425,7 +420,6 @@ fun CreateProjectScreen(
                                                         null
                                                     },
                                                     onClick = {
-                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                         if (selectedHostId != host.instanceId) {
                                                             localFolderPath = ""
                                                             val curName = projectName.trim()

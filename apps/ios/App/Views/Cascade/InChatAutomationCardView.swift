@@ -212,7 +212,6 @@ struct InChatAutomationCardView: View {
             switch visualState {
             case .off:
                 Button {
-                    AntigravityHaptics.selection()
                     store.resumeAutomation(item.id)
                 } label: {
                     Text(lang.t("Turn on", "开启"))
@@ -226,7 +225,6 @@ struct InChatAutomationCardView: View {
                 .buttonStyle(.plain)
 
                 Button {
-                    AntigravityHaptics.selection()
                     store.openAutomationEdit(item.id)
                 } label: {
                     Text(lang.t("Edit", "编辑"))
@@ -243,7 +241,6 @@ struct InChatAutomationCardView: View {
 
             case .on:
                 Button {
-                    AntigravityHaptics.selection()
                     isStartingLocally = true
                     store.triggerAutomationNow(item.id)
                 } label: {
@@ -268,7 +265,7 @@ struct InChatAutomationCardView: View {
                     isOn: Binding(
                         get: { item.isEnabled },
                         set: { enabled in
-                            AntigravityHaptics.selection()
+                            AntigravityHaptics.changed()
                             if enabled {
                                 store.resumeAutomation(item.id)
                             } else {
@@ -282,7 +279,6 @@ struct InChatAutomationCardView: View {
 
             case .starting, .running:
                 Button {
-                    AntigravityHaptics.selection()
                     if let cid = item.lastRunCascadeId, !cid.isEmpty {
                         store.selectCascade(cid)
                     } else {
@@ -300,7 +296,7 @@ struct InChatAutomationCardView: View {
                 Spacer()
 
                 Button {
-                    AntigravityHaptics.selection()
+                    AntigravityHaptics.sent()
                     isStartingLocally = false
                     if let cid = item.lastRunCascadeId, !cid.isEmpty {
                         store.stopCascadeStreaming(cid)
@@ -318,7 +314,6 @@ struct InChatAutomationCardView: View {
 
             case .failed:
                 Button {
-                    AntigravityHaptics.selection()
                     isStartingLocally = true
                     store.triggerAutomationNow(item.id)
                 } label: {
@@ -337,7 +332,6 @@ struct InChatAutomationCardView: View {
                 .buttonStyle(.plain)
 
                 Button {
-                    AntigravityHaptics.selection()
                     store.openAutomationEdit(item.id)
                 } label: {
                     Text(lang.t("Edit", "编辑"))

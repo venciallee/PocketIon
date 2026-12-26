@@ -98,6 +98,8 @@ public struct PocketIonToast: View {
         )
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("pocketion-action-toast")
+        // With VoiceOver a toast with a button stays: a scrub with two fingers closes it, as the swipe does.
+        .accessibilityAction(.escape, onDismiss)
     }
 
     @ViewBuilder

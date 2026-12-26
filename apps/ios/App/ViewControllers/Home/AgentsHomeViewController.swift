@@ -1105,9 +1105,9 @@ public struct AgentsHomeViewController: View {
             guard !Task.isCancelled else { return }
             presentation.endRequests(allApproved: approvedCount == targets.count)
             if failedCount > 0 {
-                AntigravityHaptics.errorNotification()
+                AntigravityHaptics.failed()
             } else if approvedCount > 0 {
-                AntigravityHaptics.successNotification()
+                AntigravityHaptics.worked()
             }
             await presentation.leave(batch: batch, isButtonBatch: true)
         }
@@ -1128,10 +1128,10 @@ public struct AgentsHomeViewController: View {
             settleApproval(cid, outcome: outcome, batch: batch, countsInBatch: false)
             switch outcome {
             case .approved:
-                AntigravityHaptics.successNotification()
+                AntigravityHaptics.worked()
                 await presentation.leave(batch: batch, isButtonBatch: false)
             case .failed, .changed:
-                AntigravityHaptics.errorNotification()
+                AntigravityHaptics.failed()
             case .checking, .skippedQuestion:
                 break
             }
@@ -1260,7 +1260,6 @@ public struct AgentsHomeViewController: View {
             return selectedHost == .allHosts ? "\(envLabel) · \(fallback)" : fallback
         }()
         return Button {
-            AntigravityHaptics.selection()
             triggerOpenConversation(summary.cascadeId)
         } label: {
             HomeListRow(
@@ -1352,7 +1351,6 @@ public struct AgentsHomeViewController: View {
         let start = rowState.showsElapsedTime ? store.turnStartedAt(forCascadeId: summary.cascadeId) : nil
 
         return Button {
-            AntigravityHaptics.selection()
             triggerOpenConversation(summary.cascadeId)
         } label: {
             HomeListRow(
@@ -1392,7 +1390,6 @@ public struct AgentsHomeViewController: View {
         case .running: .runningConversations
         }
         return Button {
-            AntigravityHaptics.selection()
             dismissHomeKeyboard()
             listContentHeight = 0
             homeListOrder = order.map(\.cascadeId)
@@ -1889,7 +1886,6 @@ private struct HomeComposerProjectSelectorBarView: View {
             if let activeProject = selectedProject {
                 let chipTitle = resolvedBranchChipTitle(for: activeProject)
                 Button {
-                    AntigravityHaptics.selection()
                     onOpenBranchPicker()
                 } label: {
                     HStack(spacing: PocketIonSpacing.s6) {
@@ -3992,7 +3988,6 @@ public struct AgentsSidebarDrawerPanelView: View {
                 .padding(.bottom, PocketIonSpacing.s8)
 
             Button {
-                AntigravityHaptics.selection()
                 if let onOpenSettings {
                     onOpenSettings()
                 } else {
@@ -4218,7 +4213,6 @@ public struct AgentsSidebarDrawerPanelView: View {
     ) -> some View {
         let pinnedLabel = lang.t("Pinned", "已置顶")
         let toggleAction: () -> Void = {
-            AntigravityHaptics.selection()
             let collapsing = !isPinnedCollapsed
             disclose(opens: !collapsing) {
                 if collapsing { isPinnedOpen = false }
@@ -4827,7 +4821,6 @@ public struct AgentsSidebarDrawerPanelView: View {
         action: @escaping () -> Void
     ) -> some View {
         Button {
-            AntigravityHaptics.selection()
             action()
         } label: {
             HStack(spacing: PocketIonSpacing.s12) {
@@ -4910,7 +4903,6 @@ public struct AgentsSidebarDrawerPanelView: View {
     /// The name starts where its section title or its project starts. What is on the right ends 16 from the edge.
     private func drawerConversationItem(_ row: DrawerConversationRow, nameStart: CGFloat) -> some View {
         Button {
-            AntigravityHaptics.selection()
             if let onOpenConversation {
                 onOpenConversation(row.id)
             } else {
@@ -5399,7 +5391,6 @@ private struct GlobalConversationSearchSheet: View {
                                     LazyVStack(spacing: 0) {
                                         ForEach(Array(projectResults.enumerated()), id: \.element.id) { index, proj in
                                             Button {
-                                                AntigravityHaptics.selection()
                                                 onSelectProject(proj.id)
                                             } label: {
                                                 PocketIonListRow(
@@ -5482,7 +5473,6 @@ private struct GlobalConversationSearchSheet: View {
 
         return VStack(spacing: 0) {
             Button {
-                AntigravityHaptics.selection()
                 onSelectConversation(summary.cascadeId)
             } label: {
                 // Without a time the mark is alone at the end of the row and stands in its middle.

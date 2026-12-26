@@ -296,7 +296,6 @@ public struct AutomationsViewController: View {
     // MARK: - 1. Page Bar (UE v2-ds-pages: sidebar, title, plus)
 
     private func triggerOpenAutomationDetail(_ id: String) {
-        AntigravityHaptics.selection()
         if let onOpenAutomationDetail {
             onOpenAutomationDetail(id)
         } else {
@@ -510,7 +509,6 @@ public struct AutomationsViewController: View {
     /// Paused is said by its section; the row only offers the way out of it.
     private func resumeButton(accessibilityIdentifier: String, action: @escaping () -> Void) -> some View {
         Button {
-            AntigravityHaptics.selection()
             action()
         } label: {
             Text(lang.t("Resume", "恢复"))

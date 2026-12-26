@@ -191,7 +191,6 @@ internal struct MarkdownDetailsCardView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Button {
-                AntigravityHaptics.selection()
                 let opens = !isExpanded
                 withAnimation(
                     opens
@@ -298,7 +297,6 @@ internal struct MarkdownPluginCardView: View {
             },
             trailing: {
                 Button {
-                    AntigravityHaptics.selection()
                     // Plugins only open on the computer; the link handler says so.
                     if let url = MarkdownLinkFormatting.resolvedActionURL(for: "antigravity://plugin/\(catalogId)") {
                         openURL(url)
@@ -499,7 +497,6 @@ internal struct MarkdownImageBlockView: View {
     private func picture(_ image: Image, pixelWidth: CGFloat?) -> some View {
         let shape = RoundedRectangle(cornerRadius: PocketIonRadii.contentSurface, style: .continuous)
         Button {
-            AntigravityHaptics.selection()
             openPreview()
         } label: {
             if let stripSize {

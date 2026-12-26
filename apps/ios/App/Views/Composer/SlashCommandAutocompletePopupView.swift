@@ -183,7 +183,6 @@ public struct SlashCommandAutocompletePopupView: View {
 
     private func commandRow(_ cmd: SlashCommandItem, isHighlighted: Bool) -> some View {
         Button {
-            AntigravityHaptics.selection()
             onSelect(cmd)
         } label: {
             HStack(spacing: PocketIonSpacing.s12) {

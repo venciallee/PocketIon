@@ -6,10 +6,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.hapticfeedback.HapticFeedback
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertContentDescriptionEquals
@@ -30,6 +27,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.createBitmap
+import dev.antigravity.android.core.ui.haptics.LocalAntigravityHaptics
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.ui.AntigravityAppRoot
 import dev.antigravity.android.ui.pairing.PairingScannerActions
@@ -68,7 +66,7 @@ class PairingScannerTest {
     private val submitted = mutableListOf<String>()
     private lateinit var pageView: View
     private var isNetworkReachable by mutableStateOf(true)
-    private val haptics = mutableListOf<HapticFeedbackType>()
+    private val haptics = HapticsSpy()
 
     private fun showPage(
         state: PairingScannerState,
@@ -94,12 +92,7 @@ class PairingScannerTest {
     private fun showScanner(link: String) {
         composeRule.setContent {
             AntigravityTheme(reducedMotionOverride = true) {
-                val recorder = object : HapticFeedback {
-                    override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) {
-                        haptics += hapticFeedbackType
-                    }
-                }
-                CompositionLocalProvider(LocalHapticFeedback provides recorder) {
+                CompositionLocalProvider(LocalAntigravityHaptics provides haptics) {
                     RemoteControlQrScannerDialog(
                         isNetworkReachable = isNetworkReachable,
                         initialValue = link,
@@ -239,7 +232,7 @@ class PairingScannerTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("qr-notice").assertExists()
         assertEquals("still no network", emptyList<String>(), submitted)
-        assertEquals("both tries are answered", List(2) { HapticFeedbackType.Reject }, haptics)
+        assertEquals("both tries are answered", listOf("failed", "failed"), haptics.felt)
 
         isNetworkReachable = true
         composeRule.waitForIdle()

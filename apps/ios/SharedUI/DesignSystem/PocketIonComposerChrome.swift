@@ -153,7 +153,6 @@ public struct PocketIonComposerPlusButton: View {
             : PocketIonMetrics.Composer.plusSlotWidth)
 
         Button {
-            AntigravityHaptics.selection()
             action()
         } label: {
             Image(systemName: "plus")
@@ -217,14 +216,8 @@ public struct PocketIonComposerActionButton: View {
 
         Button {
             guard !isDisabled else { return }
-            switch mode {
-            case .mic:
-                AntigravityHaptics.lightImpact()
-            case .send, .confirmEdit:
-                AntigravityHaptics.lightImpact()
-            case .stop, .voiceStop:
-                AntigravityHaptics.softImpact()
-            }
+            // Send, stop, speaking starts or ends. Whoever uses this button plays nothing more.
+            AntigravityHaptics.sent()
             action()
         } label: {
             ZStack {
@@ -364,7 +357,6 @@ public struct PocketIonComposerQueuedEditBar: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
 
             Button {
-                AntigravityHaptics.selection()
                 onCancel()
             } label: {
                 Image(systemName: "xmark")
@@ -407,7 +399,6 @@ public struct PocketIonQueuedBannerPill: View {
 
     public var body: some View {
         Button {
-            AntigravityHaptics.selection()
             action()
         } label: {
             HStack(spacing: PocketIonSpacing.s6) {

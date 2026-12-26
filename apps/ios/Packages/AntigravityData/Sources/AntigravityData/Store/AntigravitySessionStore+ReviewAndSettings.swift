@@ -2609,6 +2609,7 @@ extension AntigravitySessionStore {
         _ transitions: [(previous: CascadeSummary?, updated: CascadeSummary)]
     ) {
         guard !isVerificationMode, !transitions.isEmpty else { return }
+        feelRequestsElsewhere(transitions)
         for item in transitions {
             let updated = item.updated
             guard !updated.isArchived else { continue }

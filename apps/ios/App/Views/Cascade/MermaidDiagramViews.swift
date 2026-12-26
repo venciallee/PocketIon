@@ -1291,7 +1291,6 @@ internal struct MermaidFullScreenModalView: View {
     private var zoomPill: some View {
         HStack(spacing: PocketIonSpacing.s2) {
             Button {
-                AntigravityHaptics.selection()
                 zoomCommand = MermaidZoomCommand(.zoomOut)
             } label: {
                 Image(systemName: "minus")
@@ -1304,7 +1303,6 @@ internal struct MermaidFullScreenModalView: View {
             .accessibilityLabel(lang.t("Zoom Out", "缩小"))
 
             Button {
-                AntigravityHaptics.selection()
                 zoomCommand = MermaidZoomCommand(.reset100)
             } label: {
                 Text(zoomPercentageText)
@@ -1318,7 +1316,6 @@ internal struct MermaidFullScreenModalView: View {
             .accessibilityLabel(lang.t("Reset zoom to 100%", "重置缩放到 100%"))
 
             Button {
-                AntigravityHaptics.selection()
                 zoomCommand = MermaidZoomCommand(.zoomIn)
             } label: {
                 Image(systemName: "plus")
@@ -1336,7 +1333,6 @@ internal struct MermaidFullScreenModalView: View {
                 .padding(.horizontal, PocketIonSpacing.s4)
 
             Button {
-                AntigravityHaptics.selection()
                 zoomCommand = MermaidZoomCommand(.fit)
             } label: {
                 Text(lang.t("Fit", "适配"))

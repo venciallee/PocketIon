@@ -3949,7 +3949,8 @@ class AndroidInteractiveE2eTest {
             }
         }
 
-        // Floating top-center pill appears during historical conversation entry (never the old bulky card)
+        // Floating top-center pill appears during historical conversation entry (never the old bulky card), and says why
+        composeRule.mainClock.advanceTimeBy(dev.antigravity.shared.model.UeSpec.Wait.SAY)
         composeRule.onNodeWithTag("chat-loading-steps").assertIsDisplayed()
         composeRule.onNodeWithText("Loading conversation...", useUnmergedTree = true).assertIsDisplayed()
         assertEquals(
@@ -4234,6 +4235,7 @@ class AndroidInteractiveE2eTest {
         composeRule.waitForIdle()
 
         // 3. New Conversation must never display the floating "Loading conversation..." pill
+        composeRule.mainClock.advanceTimeBy(dev.antigravity.shared.model.UeSpec.Wait.SAY)
         assertEquals(
             "New Conversation draft must never render chat-loading-steps pill",
             0,
@@ -4249,6 +4251,7 @@ class AndroidInteractiveE2eTest {
         // 4. Even if setLoadingSteps(draftId, true) is triggered (e.g. lifecycle resume), pill stays hidden
         coordinator.chatStore.setLoadingSteps(draftId, true)
         composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeBy(dev.antigravity.shared.model.UeSpec.Wait.SAY)
         assertFalse(coordinator.chatState.value.isLoadingSteps)
         assertEquals(
             0,
@@ -6606,6 +6609,7 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("composer-workflow-chip").assertIsDisplayed()
         composeRule.onNodeWithTag("draft-project-selector").assertIsDisplayed()
         composeRule.onNodeWithTag("draft-host-selector").assertIsDisplayed()
+        composeRule.mainClock.advanceTimeBy(dev.antigravity.shared.model.UeSpec.Wait.SAY)
         composeRule.onNodeWithTag("chat-loading-steps").assertDoesNotExist()
 
         // 3. Selected device (Mac mini) is offline -> Send is disabled and offline hint is visible.
@@ -8583,6 +8587,7 @@ class AndroidInteractiveE2eTest {
             // UE v3 Simple: no top status strip; running state uses live line + Stop composer action
             composeRule.onNodeWithTag("chat-top-status-strip").assertDoesNotExist()
             composeRule.onNodeWithTag("composer-btn-stop").assertIsDisplayed()
+            composeRule.mainClock.advanceTimeBy(dev.antigravity.shared.model.UeSpec.Wait.SAY)
             assertEquals(0, composeRule.onAllNodesWithTag("chat-loading-steps").fetchSemanticsNodes().size)
             assertEquals(0, composeRule.onAllNodesWithTag("chat-empty-history-card").fetchSemanticsNodes().size)
         } finally {
@@ -9953,6 +9958,7 @@ class AndroidInteractiveE2eTest {
                 composeRule.onAllNodesWithTag("chat-syncing-latest-pill").fetchSemanticsNodes().isNotEmpty()
             }
             composeRule.onNodeWithTag("chat-syncing-latest-pill").assertIsDisplayed()
+            composeRule.mainClock.advanceTimeBy(dev.antigravity.shared.model.UeSpec.Wait.SAY)
             composeRule.onNodeWithText("Syncing latest messages...", useUnmergedTree = true).assertIsDisplayed()
 
             // Release fresh server response -> pill clears and latest message appears

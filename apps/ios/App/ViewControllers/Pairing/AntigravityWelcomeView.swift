@@ -235,7 +235,6 @@ public struct AntigravityWelcomeView: View {
                         accessibilityLabel: lang.t("Settings", "设置"),
                         accessibilityIdentifier: "btn-welcome-settings"
                     ) {
-                        AntigravityHaptics.lightImpact()
                         isShowingSettingsSheet = true
                     }
 
@@ -391,7 +390,6 @@ public struct AntigravityWelcomeView: View {
 
                 if store.isConnectingToBackend {
                     Button {
-                        AntigravityHaptics.selection()
                         store.cancelPendingConnectionAttempt()
                     } label: {
                         Text(PocketIonWords.cancel(lang))
@@ -471,7 +469,6 @@ public struct AntigravityWelcomeView: View {
         let hasDetail = detailText.map { !$0.isEmpty } ?? false
         return VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
             Button {
-                AntigravityHaptics.selection()
                 withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
                     isErrorBannerExpanded.toggle()
                 }
@@ -643,7 +640,6 @@ public struct AntigravityWelcomeView: View {
                     }
 
                     Button {
-                        AntigravityHaptics.selection()
                         dismissConnectSheet()
                         store.enterInteractiveDemoMode()
                         onConnected?()
@@ -673,7 +669,6 @@ public struct AntigravityWelcomeView: View {
     // MARK: - Helpers
 
     private func presentConnectSheet() {
-        AntigravityHaptics.lightImpact()
         connectSheetDragOffset = 0
         withAnimation(AntigravityMotion.sheetPresent(reduceMotion: reduceMotion)) {
             isShowingConnectSheet = true
@@ -736,7 +731,10 @@ public struct AntigravityWelcomeView: View {
                 ignoreCachedRelayApiKey: (payload.relayApiKey?.isEmpty == false)
             )
             if ok {
+                AntigravityHaptics.worked()
                 onConnectedCallback?()
+            } else if activeStore.connectionErrorText != nil {
+                AntigravityHaptics.failed()
             }
         }
     }
@@ -762,6 +760,8 @@ public struct AntigravityWelcomeView: View {
                 let ok = await activeStore.connectWithPairingURI(trimmed, fallbackCookie: "")
                 if ok {
                     onConnectedCallback?()
+                } else if activeStore.connectionErrorText != nil {
+                    AntigravityHaptics.failed()
                 }
             }
             return
@@ -792,6 +792,8 @@ public struct AntigravityWelcomeView: View {
             ) {
                 shouldClearGoogleCookiesOnSignIn = false
                 presentModalSheet(.googleSignIn)
+            } else if store.connectionErrorText != nil {
+                AntigravityHaptics.failed()
             }
             return
         }

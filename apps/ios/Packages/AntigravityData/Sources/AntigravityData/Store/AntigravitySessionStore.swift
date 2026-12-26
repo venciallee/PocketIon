@@ -416,6 +416,10 @@ public final class AntigravitySessionStore {
                 reconcileStreamingIdleHysteresis()
             }
             noteReplacedRequest(before: oldValue[activeCascadeId], after: stepsByCascadeId[activeCascadeId])
+            if let before = oldValue[activeCascadeId], !before.isEmpty, let after = stepsByCascadeId[activeCascadeId],
+               !Self.sameStepArrayBuffer(before, after) {
+                feelNewRequest(before: before, after: after)
+            }
             guard !isApplyingPrecomputedSteps else { return }
             // O(1) Copy-on-Write buffer-identity diff across stored conversations:
             // detects ANY mid-array mutation regardless of list size (39/40/41, 63/64/65, 218, 1000+)
@@ -493,6 +497,9 @@ public final class AntigravitySessionStore {
                 before: oldValue[activeCascadeId],
                 after: pendingSubagentWaitingStepsByCascadeId[activeCascadeId]
             )
+            if let after = pendingSubagentWaitingStepsByCascadeId[activeCascadeId] {
+                feelNewRequest(before: oldValue[activeCascadeId] ?? [], after: after)
+            }
         }
     }
     /// Approval interaction keys currently submitting (`"\(cascadeId)|\(step.waitingInteractionKey)"`).
@@ -969,6 +976,13 @@ public final class AntigravitySessionStore {
     /// contextually instead of interrupting cold launch.
     public var onUserTaskDispatched: (@MainActor () -> Void)? = nil
 
+    /// Says on `MainActor` what has happened, once for each act, so that the app can play it.
+    @ObservationIgnored public var onFeel: (@MainActor (PocketIonFeel) -> Void)? = nil
+    /// Failed messages and requests that were noticed already, played or not.
+    @ObservationIgnored internal var feltFailedMessages: Set<String> = []
+    @ObservationIgnored internal var feltRequests: Set<String> = []
+    @ObservationIgnored internal let createdAt = Date()
+
     /// Optional hook fired whenever Watch-relevant state (`summaries` or `stepsByCascadeId`) changes.
     /// `immediate == true` signals a waiting-approval transition or resolution that should bypass coalescing.
     @ObservationIgnored public var onWatchCompanionStateDidChange: (@MainActor (_ immediate: Bool) -> Void)? = nil
@@ -1356,7 +1370,9 @@ public final class AntigravitySessionStore {
     public var stepLoadErrorText: String? = nil
     public internal(set) var stepReadTimeoutSince: Date?
     public internal(set) var stepReadTimeoutCascadeId: String?
-    public var lastFailedSendByCascadeId: [String: FailedSendSnapshot] = [:]
+    public var lastFailedSendByCascadeId: [String: FailedSendSnapshot] = [:] {
+        didSet { feelFailedMessages(before: oldValue) }
+    }
     public var retryingOutboxByCascadeId: [String: KmpOutboxRetryInfo] = [:]
     public var activeFailedSend: FailedSendSnapshot? {
         lastFailedSendByCascadeId[activeCascadeId]
@@ -1736,6 +1752,11 @@ public final class AntigravitySessionStore {
     public var currentActionFeedback: ActionFeedback? = nil
     @ObservationIgnored internal var actionFeedbackActionHandler: (@MainActor () -> Void)? = nil
     @ObservationIgnored internal var actionFeedbackDismissTask: Task<Void, Never>? = nil
+    /// A result that waits until the ring was there long enough to be seen.
+    @ObservationIgnored internal var actionFeedbackHoldTask: Task<Void, Never>? = nil
+    @ObservationIgnored internal var actionFeedbackRingShownAt: TimeInterval? = nil
+    @ObservationIgnored internal var waitClock: WaitClock = .system
+    public internal(set) var isScreenReaderOn: Bool = false
     @ObservationIgnored internal var pendingActionFeedbackTasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored internal var actionFeedbackPendingDelayNanoseconds: UInt64 = ActionFeedback.pendingSpinnerDelayMilliseconds * 1_000_000
     @ObservationIgnored internal var actionFeedbackAutoDismissEnabled: Bool = true

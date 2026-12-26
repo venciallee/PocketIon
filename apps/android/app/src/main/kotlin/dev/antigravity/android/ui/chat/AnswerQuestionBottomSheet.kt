@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.antigravity.android.core.ui.components.AntigravityMaterialSheetContainer
 import dev.antigravity.android.core.ui.components.AntigravityThinSpinner
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.motion.antigravityTactilePress
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
@@ -317,7 +318,10 @@ private fun AgentQuestionPanelContent(
         parts[0].trim() to parts.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }
     }
 
+    val haptics = rememberAntigravityHaptics()
+
     fun submitAllAnswers() {
+        haptics.sent()
         val orderedAnswers = buildList {
             for (item in modalSteps) {
                 val chosen = selectedByStep[item.index].orEmpty()

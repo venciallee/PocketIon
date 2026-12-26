@@ -385,7 +385,7 @@ public struct CreateProjectSheetView: View {
     ) -> some View {
         Button {
             guard !isSelected else { return }
-            AntigravityHaptics.selection()
+            AntigravityHaptics.changed()
             action()
         } label: {
             Text(title)
@@ -442,7 +442,7 @@ public struct CreateProjectSheetView: View {
                     Menu {
                         ForEach(targetResolution.onlineHosts) { host in
                             Button {
-                                AntigravityHaptics.selection()
+                                if host.instanceId != selectedOnlineHost?.instanceId { AntigravityHaptics.changed() }
                                 selectedHostId = host.instanceId
                                 runsOn = .macBookPro
                             } label: {
@@ -472,7 +472,6 @@ public struct CreateProjectSheetView: View {
                 }
 
                 Button {
-                    AntigravityHaptics.selection()
                     showFolderPicker = true
                 } label: {
                     PocketIonListRow(
@@ -507,7 +506,6 @@ public struct CreateProjectSheetView: View {
 
                     if !trimmedFolder.isEmpty {
                         Button {
-                            AntigravityHaptics.selection()
                             localFolderPath = ""
                         } label: {
                             Image(systemName: "xmark")
@@ -534,7 +532,6 @@ public struct CreateProjectSheetView: View {
             PocketIonSectionEyebrow(lang.t("Source · optional", "来源 · 可选")) {
                 if sourceKind != .noResource {
                     Button {
-                        AntigravityHaptics.selection()
                         sourceKind = .noResource
                         selectedRepoId = ""
                         driveFolderURL = ""
@@ -550,7 +547,7 @@ public struct CreateProjectSheetView: View {
 
             PocketIonSheetNestedCard {
                 Button {
-                    AntigravityHaptics.selection()
+                    AntigravityHaptics.changed()
                     withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
                         sourceKind = (sourceKind == .githubRepo) ? .noResource : .githubRepo
                     }
@@ -576,7 +573,7 @@ public struct CreateProjectSheetView: View {
                 PocketIonInsetDivider()
 
                 Button {
-                    AntigravityHaptics.selection()
+                    AntigravityHaptics.changed()
                     withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
                         sourceKind = (sourceKind == .driveFolder) ? .noResource : .driveFolder
                     }
@@ -657,7 +654,7 @@ public struct CreateProjectSheetView: View {
                             ForEach(Array(visibleRepos.enumerated()), id: \.element.id) { index, repo in
                                 let isSelected = (selectedRepoId == repo.id)
                                 Button {
-                                    AntigravityHaptics.selection()
+                                    AntigravityHaptics.changed()
                                     if isSelected {
                                         selectedRepoId = ""
                                     } else {

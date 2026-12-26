@@ -707,16 +707,23 @@ public struct AntigravityThinSpinnerView: View {
 }
 
 /// Floating top-center capsule pill overlaid over the chat viewport while loading historical or older messages.
+/// First only a ring, then `title`, and Retry (`onRetry`) once it takes very long.
 public struct AntigravityFloatingLoadingPill: View {
-    public var title: String
+    public var title: String?
     public var isAnimated: Bool
+    public var retryTitle: String
+    public var onRetry: (() -> Void)?
 
     public init(
-        title: String,
-        isAnimated: Bool = true
+        title: String?,
+        isAnimated: Bool = true,
+        retryTitle: String = "",
+        onRetry: (() -> Void)? = nil
     ) {
         self.title = title
         self.isAnimated = isAnimated
+        self.retryTitle = retryTitle
+        self.onRetry = onRetry
     }
 
     public var body: some View {
@@ -725,16 +732,30 @@ public struct AntigravityFloatingLoadingPill: View {
                 isAnimated: isAnimated,
                 size: PocketIonMetrics.Progress.inlineRingSize
             )
-            Text(title)
-                .pocketIonFont(.chrome, maxPointSize: 16)
-                .foregroundStyle(AntigravityTheme.inkLabel)
-                .lineLimit(1)
+            if let title {
+                Text(title)
+                    .pocketIonFont(.chrome, maxPointSize: 16)
+                    .foregroundStyle(AntigravityTheme.inkLabel)
+                    .lineLimit(1)
+            }
+            if let onRetry {
+                Button(action: onRetry) {
+                    Text(retryTitle)
+                        .pocketIonFont(.chrome, maxPointSize: 16)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(AntigravityTheme.accentPeriwinkle)
+                        .frame(minHeight: PocketIonMetrics.minTouchTargetPt)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("btn-pill-retry")
+            }
         }
-        .padding(.horizontal, PocketIonMetrics.GlassControl.pillHorizontalPadding)
+        .padding(.horizontal, title == nil ? PocketIonSpacing.s8 : PocketIonMetrics.GlassControl.pillHorizontalPadding)
         .frame(height: PocketIonMetrics.GlassControl.diffPillHeight)
         .antigravityLiquidGlass(in: Capsule(), isInteractive: false)
         .fixedSize()
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: onRetry == nil ? .combine : .contain)
     }
 }
 

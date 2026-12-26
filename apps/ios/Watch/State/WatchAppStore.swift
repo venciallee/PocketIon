@@ -761,12 +761,10 @@ public final class WatchAppStore {
     public func selectDevice(_ device: WatchDeviceSnapshot) {
         if !isVerificationMode && homeLinkState.isPhoneLevelBreak {
             showToast(homeLinkState.devicesDiagnosticTitle ?? "iPhone not connected")
-            WatchHaptics.failure()
             return
         }
         guard device.isOnline else {
             showToast("\(device.name) is offline")
-            WatchHaptics.failure()
             return
         }
         snapshot.showsAllHosts = false
@@ -804,7 +802,6 @@ public final class WatchAppStore {
     public func selectAllHosts() {
         if !isVerificationMode && homeLinkState.isPhoneLevelBreak {
             showToast(homeLinkState.devicesDiagnosticTitle ?? "iPhone not connected")
-            WatchHaptics.failure()
             return
         }
         snapshot.showsAllHosts = true
@@ -1169,14 +1166,12 @@ public final class WatchAppStore {
     /// After Allow, dismisses `activeApprovalSheet` and returns to wherever the user came from (`navigationPath` preserved).
     public func approveCommand(_ approval: WatchPendingApproval) {
         guard approval.canAllowOnWatch else {
-            WatchHaptics.failure()
             showToast("Open on iPhone to approve")
             return
         }
 
         let link = linkState(for: approval)
         if !isVerificationMode && link.isBlockedForApproval {
-            WatchHaptics.failure()
             showToast(link.approvalBlockedReason ?? "Needs iPhone to approve")
             return
         }
@@ -1255,7 +1250,6 @@ public final class WatchAppStore {
     public func denyCommand(_ approval: WatchPendingApproval) {
         let link = linkState(for: approval)
         if !isVerificationMode && link.isBlockedForApproval {
-            WatchHaptics.failure()
             showToast(link.approvalBlockedReason ?? "Needs iPhone to approve")
             return
         }
@@ -1324,7 +1318,6 @@ public final class WatchAppStore {
     public func proceedPlan(cascadeId: String, artifact: WatchArtifactSummarySnapshot) {
         let link = linkState(for: session(for: cascadeId))
         if !isVerificationMode && link.isBlockedForApproval {
-            WatchHaptics.failure()
             showToast(link.approvalBlockedReason ?? "Needs iPhone to approve")
             return
         }
@@ -1387,13 +1380,11 @@ public final class WatchAppStore {
     /// live end-to-end path is up, AND Watch is unlocked on wrist.
     public func acceptAllChanges(for cascadeId: String) {
         if let changes = session(for: cascadeId)?.changes, !changes.canAcceptAllOnWatch {
-            WatchHaptics.failure()
             openOnPhone(cascadeId: cascadeId, target: .changes)
             return
         }
         let link = linkState(for: session(for: cascadeId))
         if !isVerificationMode && link.isBlockedForApproval {
-            WatchHaptics.failure()
             showToast(link.approvalBlockedReason ?? "Needs iPhone to approve")
             return
         }
@@ -2136,6 +2127,13 @@ public final class WatchAppStore {
 
         for cid in refreshViewedCascadeIds {
             requestSessionDetailIfNeeded(for: cid, force: true)
+        }
+
+        let asksNow = mergedSnapshot.sessions.contains {
+            $0.status == .waitingApproval && previousById[$0.cascadeId].map { $0.status != .waitingApproval } == true
+        }
+        if isSceneActive && hadPriorSync && asksNow {
+            WatchHaptics.notification()
         }
 
         // Concise spoken feedback ONLY when Watch is actively foregrounded so background

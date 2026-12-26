@@ -61,6 +61,7 @@ import dev.antigravity.android.core.ui.components.StatusDot
 import dev.antigravity.android.core.ui.components.controlOutline
 import dev.antigravity.android.core.ui.components.fieldOutline
 import dev.antigravity.android.core.ui.components.tonalFillOnCard
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
@@ -198,10 +199,14 @@ internal fun AutomationFilterStrip(
 @Composable
 private fun AutomationFilterChip(label: String, isSelected: Boolean, testTag: String, onClick: () -> Unit) {
     val style = LocalPocketIonStyle.current
+    val haptics = rememberAntigravityHaptics()
     val colors = style.colors
     val spacing = style.spacing
     Surface(
-        onClick = onClick,
+        onClick = {
+            if (!isSelected) haptics.changed()
+            onClick()
+        },
         shape = RoundedCornerShape(style.radii.sm8),
         color = if (isSelected) colors.tonalButtonBackground else colors.canvasObsidian,
         border = if (isSelected) null else BorderStroke(style.metrics.dividerThickness, colors.controlOutline),

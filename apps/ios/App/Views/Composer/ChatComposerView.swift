@@ -951,7 +951,7 @@ public struct ChatComposerView: View {
                             if voiceManager.isVoiceSessionUIActive,
                                value.translation.width < -52,
                                abs(value.translation.height) < 48 {
-                                triggerVoiceHaptic(.soft)
+                                AntigravityHaptics.sent()
                                 voiceManager.cancelRecordingAndRestoreDraft()
                             }
                         },
@@ -1339,7 +1339,6 @@ public struct ChatComposerView: View {
                 .contentShape(.contextMenuPreview, Capsule())
                 .contextMenu {
                     Button {
-                        AntigravityHaptics.selection()
                         openComposerSheet(.queuedMessages)
                     } label: {
                         Label(
@@ -1352,7 +1351,7 @@ public struct ChatComposerView: View {
                     .accessibilityIdentifier("btn-queued-menu-show-all")
 
                     Button {
-                        AntigravityHaptics.lightImpact()
+                        AntigravityHaptics.sent()
                         withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
                             store.steerOrSendQueuedMessage(id: head.id)
                         }
@@ -1371,7 +1370,6 @@ public struct ChatComposerView: View {
                     .accessibilityIdentifier("btn-queued-menu-send-now")
 
                     Button {
-                        AntigravityHaptics.selection()
                         let targetId = isMultiple ? (activeQueuedMessages.last?.id ?? head.id) : head.id
                         store.restoreQueuedMessageToComposer(id: targetId)
                         isInputFocused = true
@@ -1388,7 +1386,6 @@ public struct ChatComposerView: View {
                     Divider()
 
                     Button(role: .destructive) {
-                        AntigravityHaptics.lightImpact()
                         let idsToRemove = isMultiple ? activeQueuedMessages.map(\.id) : [head.id]
                         withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
                             for id in idsToRemove {
@@ -1442,24 +1439,6 @@ public struct ChatComposerView: View {
                 _ = window.endEditing(true)
             }
         }
-        #endif
-    }
-
-    private enum VoiceHapticKind {
-        case light
-        case soft
-        case medium
-    }
-
-    private func triggerVoiceHaptic(_ kind: VoiceHapticKind) {
-        #if canImport(UIKit) && os(iOS)
-        let style: UIImpactFeedbackGenerator.FeedbackStyle = switch kind {
-        case .light: .light
-        case .soft: .soft
-        case .medium: .medium
-        }
-        let generator = UIImpactFeedbackGenerator(style: style)
-        generator.impactOccurred()
         #endif
     }
 
@@ -1543,7 +1522,6 @@ public struct ChatComposerView: View {
         let subtitle = cardSize.subtitle(isChinese: lang == .zhHans)
         return ZStack(alignment: .topTrailing) {
             Button {
-                AntigravityHaptics.selection()
                 dismissComposerKeyboard()
                 viewingPastedTextChip = chip
             } label: {
@@ -1675,7 +1653,6 @@ public struct ChatComposerView: View {
         let items = imageChips.map(ImagePreviewItem.fromComposerChip)
         guard !items.isEmpty else { return }
         let startIndex = imageChips.firstIndex(where: { $0.id == tappedChip.id || $0.label == tappedChip.label }) ?? 0
-        AntigravityHaptics.selection()
         dismissComposerKeyboard()
         imagePreviewPresentation = ImagePreviewPresentation(items: items, initialIndex: startIndex)
     }
@@ -1780,7 +1757,7 @@ public struct ChatComposerView: View {
             } else if isMidTurn && !effectiveIsSendBlocked {
                 // v3 Simple (`v2-ios-typing`): tap Send queues; long-press offers single "Send now" action.
                 Button {
-                    AntigravityHaptics.lightImpact()
+                    AntigravityHaptics.sent()
                     submitMessage(deliveryStrategyOverride: .nextInvocation, isSendNowAction: true)
                 } label: {
                     Label(
@@ -1857,7 +1834,7 @@ public struct ChatComposerView: View {
                 accessibilityLabel: lang.t("Cancel dictation", "取消语音输入"),
                 accessibilityIdentifier: PocketIonAccessibilityID.Composer.voiceCancel
             ) {
-                triggerVoiceHaptic(.soft)
+                AntigravityHaptics.sent()
                 voiceManager.cancelRecordingAndRestoreDraft()
             }
 
@@ -1890,7 +1867,6 @@ public struct ChatComposerView: View {
                 accessibilityLabel: lang.t("Stop dictation and edit", "停止收音并编辑"),
                 accessibilityIdentifier: PocketIonAccessibilityID.Composer.voiceStop
             ) {
-                triggerVoiceHaptic(.light)
                 voiceManager.stopRecordingAndKeepDraft()
                 triggerVoiceEditHandoffHighlight()
             }
@@ -2056,7 +2032,6 @@ public struct ChatComposerView: View {
     private func handleTrailingAction() {
         switch trailingActionMode {
         case .mic:
-            triggerVoiceHaptic(.light)
             voiceManager.toggleRecording(
                 existingDraft: currentDraftText,
                 appLanguage: lang,
@@ -2070,7 +2045,6 @@ public struct ChatComposerView: View {
         case .send:
             submitMessage()
         case .voiceStop:
-            triggerVoiceHaptic(.light)
             voiceManager.stopRecordingAndKeepDraft()
             triggerVoiceEditHandoffHighlight()
         case .confirmEdit:
@@ -2257,7 +2231,6 @@ private struct ComposerModelChipView: View {
         let animationKey = "\(parts.modelName)|\(parts.effortLabel ?? "")"
 
         Button {
-            AntigravityHaptics.selection()
             onTap()
         } label: {
             HStack(spacing: 5) {

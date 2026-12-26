@@ -55,6 +55,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.motion.antigravityTactilePress
@@ -461,6 +462,7 @@ fun PocketIonFilterPill(
     count: Int? = null,
 ) {
     val style = LocalPocketIonStyle.current
+    val haptics = rememberAntigravityHaptics()
     val colors = style.colors
     val metrics = style.metrics
     val interactionSource = remember { MutableInteractionSource() }
@@ -478,7 +480,10 @@ fun PocketIonFilterPill(
     val displayText = if (count != null) "$label $count" else label
 
     Surface(
-        onClick = onClick,
+        onClick = {
+            if (!selected) haptics.changed()
+            onClick()
+        },
         interactionSource = interactionSource,
         modifier = modifier
             .defaultMinSize(minHeight = metrics.filterPillHeight)

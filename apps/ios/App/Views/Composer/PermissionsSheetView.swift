@@ -198,7 +198,7 @@ public struct PermissionsPresetListCard: View {
 
     private func selectPreset(_ preset: AgentPermissionPreset) {
         if selectedPreset != preset {
-            AntigravityHaptics.selection()
+            AntigravityHaptics.changed()
         }
         Task {
             if isGlobalSettings {
@@ -540,7 +540,7 @@ public struct PermissionsPresetPopoverView: View {
                             : (preset == globalPreset)
                         let slot = PermissionsPresetListCard.semanticSlot(for: preset)
                         Button {
-                            AntigravityHaptics.selection()
+                            if !isSelected { AntigravityHaptics.changed() }
                             Task {
                                 if isGlobalScope {
                                     _ = await store.updateGlobalPermissionPreset(
@@ -626,7 +626,6 @@ public struct PermissionsPresetPopoverView: View {
                         .padding(.top, PocketIonSpacing.s4)
 
                     Button {
-                        AntigravityHaptics.selection()
                         if let onOpenSettings {
                             onOpenSettings()
                         } else {
@@ -798,7 +797,6 @@ public struct SlashCommandMenuOverlayView: View {
             ForEach(Array(actionItems.enumerated()), id: \.element.cmd) { idx, item in
                 let isHighlighted = (idx == 0)
                 Button {
-                    AntigravityHaptics.selection()
                     if let onSelectCommand {
                         onSelectCommand(item.cmd)
                     } else if store.activeRoute == .tabRoot {
@@ -846,7 +844,6 @@ public struct SlashCommandMenuOverlayView: View {
 
                 ForEach(skillItems, id: \.cmd) { item in
                     Button {
-                        AntigravityHaptics.selection()
                         if let onSelectCommand {
                             onSelectCommand(item.cmd)
                         } else if store.activeRoute == .tabRoot {

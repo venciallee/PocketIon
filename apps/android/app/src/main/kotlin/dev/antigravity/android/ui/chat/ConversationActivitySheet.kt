@@ -62,10 +62,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
@@ -96,6 +94,7 @@ import dev.antigravity.android.core.ui.components.PocketIonStateCard
 import dev.antigravity.android.core.ui.components.PocketIonStatusPill
 import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
 import dev.antigravity.android.core.ui.components.pocketIonSegmentedShape
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
@@ -528,7 +527,6 @@ private fun ActivityRootContent(
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val spacing = style.spacing
-    val haptics = LocalHapticFeedback.current
     val seconds = rememberPageSeconds()
 
     val title = when {
@@ -585,7 +583,6 @@ private fun ActivityRootContent(
                     if (tab == ConversationActivityTab.TASKS) tasksLabel else "Swarm ${snapshot.swarmMemberCount}"
                 },
                 onSelect = { tab ->
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onSelectTab(tab)
                 },
                 optionTestTag = { tab ->
@@ -1310,6 +1307,7 @@ private fun ActivityTaskDetailContent(
     onStop: (ConversationActivityTask) -> Unit,
 ) {
     val style = LocalPocketIonStyle.current
+    val haptics = rememberAntigravityHaptics()
     val colors = style.colors
     val spacing = style.spacing
     val seconds = rememberPageSeconds()
@@ -1466,7 +1464,10 @@ private fun ActivityTaskDetailContent(
                     item(key = "task-stop-cta") {
                         PocketIonDestructiveButton(
                             text = tr("Stop Task", "停止任务"),
-                            onClick = { onStop(task) },
+                            onClick = {
+                                haptics.sent()
+                                onStop(task)
+                            },
                             leadingIcon = Icons.Rounded.Stop,
                             size = PocketIonButtonSize.REGULAR_48,
                             modifier = Modifier

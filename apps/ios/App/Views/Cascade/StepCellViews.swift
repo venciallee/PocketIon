@@ -304,7 +304,6 @@ public struct UserPromptContextBubbleView: View {
                         ForEach(nonImageMedia) { media in
                             Button {
                                 if let uri = media.uri, !uri.isEmpty {
-                                    AntigravityHaptics.selection()
                                     openArtifactURI(uri)
                                 }
                             } label: {
@@ -531,7 +530,6 @@ public struct UserPromptContextBubbleView: View {
                     .font(.system(size: 12))
                     .foregroundStyle(PocketIonAccentSlot.coral.textColor)
                 Button {
-                    AntigravityHaptics.selection()
                     onRetryFailedSend()
                 } label: {
                     Text(lang.t("Retry", "重试"))
@@ -547,7 +545,6 @@ public struct UserPromptContextBubbleView: View {
                     .font(.system(size: 12))
                     .foregroundStyle(AntigravityTheme.inkMuted)
                 Button {
-                    AntigravityHaptics.selection()
                     onDismissFailedSend()
                 } label: {
                     Text(lang.t("Delete", "删除"))
@@ -583,12 +580,6 @@ private struct AssistantMessageFooterRow: View {
     @State private var didCopy: Bool = false
     @State private var showFeedbackToast: Bool = false
     @State private var feedbackToastTask: Task<Void, Never>? = nil
-
-    private func triggerHaptic() {
-        #if canImport(UIKit)
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        #endif
-    }
 
     private func forkTargetTitle(_ target: ForkConversationTarget) -> String {
         switch target {
@@ -690,7 +681,6 @@ private struct AssistantMessageFooterRow: View {
                         Menu {
                             ForEach(forkTargets, id: \.self) { target in
                                 Button {
-                                    triggerHaptic()
                                     onFork(target)
                                 } label: {
                                     Text(forkTargetTitle(target))
@@ -708,7 +698,6 @@ private struct AssistantMessageFooterRow: View {
                 }
 
                 Button {
-                    triggerHaptic()
                     onSelectFeedback(.positive)
                 } label: {
                     let isSelected = selectedFeedback == .positive
@@ -725,7 +714,6 @@ private struct AssistantMessageFooterRow: View {
                 .accessibilityIdentifier("btn-assistant-thumbs-up-\(stepIndex)")
 
                 Button {
-                    triggerHaptic()
                     onSelectFeedback(.negative)
                 } label: {
                     let isSelected = selectedFeedback == .negative
@@ -835,7 +823,6 @@ public struct CollapsibleThoughtRowView: View {
     public var body: some View {
         PocketIonGroupedCard {
             Button {
-                AntigravityHaptics.selection()
                 let nextExpanded = !isExpanded
                 let anim = nextExpanded
                     ? AntigravityMotion.expandHeight(reduceMotion: reduceMotion)
@@ -932,7 +919,6 @@ public struct EmbeddedImplementationPlanCardView: View {
 
     public var body: some View {
         Button {
-            AntigravityHaptics.selection()
             onTap()
         } label: {
             PocketIonGroupedCard {
@@ -1862,7 +1848,6 @@ public struct ChatBackgroundTasksLineView: View, Equatable {
     public var body: some View {
         let type = MarkdownTextStyle.cell.metrics(at: textSize)
         Button {
-            AntigravityHaptics.selection()
             onOpen()
         } label: {
             HStack(alignment: .center, spacing: StepsRailMetrics.lineRingGap) {
@@ -1928,7 +1913,6 @@ public struct StepsRailWorkRowView: View, Equatable {
         let isZh = (lang == .zhHans)
         let failedSuffix = summary.formatFailedSuffix(isChinese: isZh)
         Button {
-            AntigravityHaptics.selection()
             onToggle()
         } label: {
             StepsRailRowContainer(
@@ -2034,7 +2018,6 @@ public struct StepsRailToolGroupRowView: View, Equatable {
     public var body: some View {
         let title = summary.formatTitle(isChinese: lang == .zhHans)
         Button {
-            AntigravityHaptics.selection()
             onToggle()
         } label: {
             StepsRailRowContainer(
@@ -2294,7 +2277,6 @@ private struct ExecutedCommandExpandableView: View {
 
                 HStack(spacing: 14) {
                     Button {
-                        AntigravityHaptics.selection()
                         MarkdownClipboardHelper.copyText(command.commandLine)
                         didCopyCommand = true
                         Task { @MainActor in
@@ -2318,7 +2300,6 @@ private struct ExecutedCommandExpandableView: View {
 
                     if let onOpenFullScreen {
                         Button {
-                            AntigravityHaptics.selection()
                             onOpenFullScreen()
                         } label: {
                             HStack(spacing: 4) {
@@ -2357,7 +2338,6 @@ private struct ExecutedCommandExpandableView: View {
             shouldAnimateLive: shouldAnimateLive
         ) {
             Button {
-                AntigravityHaptics.selection()
                 withAnimation(expandAnimation) {
                     onToggleExpanded()
                 }
@@ -2533,7 +2513,6 @@ public struct CommandOutputFullScreenSheetView: View {
 
             // Single full-width bottom tonal button: `Copy` (`复制`), 50pt height
             Button {
-                AntigravityHaptics.selection()
                 let textToCopy = output.isEmpty ? commandLine : "\(commandLine)\n\n\(output)"
                 MarkdownClipboardHelper.copyText(textToCopy)
                 didCopy = true
@@ -2758,7 +2737,6 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
 
         if canOpen {
             Button {
-                AntigravityHaptics.selection()
                 triggerToggleExpanded()
             } label: {
                 content
@@ -2850,7 +2828,6 @@ private struct StepPlanListView: View {
 
         if let onOpenPlanReview {
             Button {
-                AntigravityHaptics.selection()
                 onOpenPlanReview()
             } label: {
                 rows
@@ -2952,7 +2929,6 @@ public struct CascadeEvidenceShowMoreRowView: View, Equatable {
 
     public var body: some View {
         Button {
-            AntigravityHaptics.selection()
             guard !revealing else { return }
             revealing = true
         } label: {
@@ -3176,7 +3152,6 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
             )
             StepsRailRowContainer(mark: railMark, position: position, shouldAnimateLive: shouldAnimateLive) {
                 Button {
-                    AntigravityHaptics.selection()
                     onWillToggleInlineDetail()
                     withAnimation(inlineExpandAnimation) {
                         isInlineDetailExpanded.toggle()
@@ -3240,7 +3215,6 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
                   !thinking.isEmpty {
             StepsRailRowContainer(mark: railMark, position: position, shouldAnimateLive: shouldAnimateLive) {
                 Button {
-                    AntigravityHaptics.selection()
                     onWillToggleInlineDetail()
                     withAnimation(inlineExpandAnimation) {
                         isInlineDetailExpanded.toggle()
@@ -3598,7 +3572,6 @@ public struct CascadeStepCellView: View {
                         return parts.isEmpty ? nil : parts.joined(separator: "/") + "/"
                     }()
                     Button {
-                        AntigravityHaptics.selection()
                         let embedKind = MarkdownEmbedKind.detect(from: ca.targetFileUri)
                         if ca.isArtifactFile || embedKind.isBinaryRichPreview {
                             openArtifactPreview(ca.targetFileUri)
@@ -4092,7 +4065,6 @@ private struct ErrorMessageStepCardView: View {
 
                 if canRetryThisError {
                     Button {
-                        AntigravityHaptics.selection()
                         store.retryErrorTurn(forErrorStepIndex: step.stepIndex)
                     } label: {
                         Text(lang.t("Retry", "重试"))

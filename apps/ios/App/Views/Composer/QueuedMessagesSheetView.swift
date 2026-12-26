@@ -47,7 +47,6 @@ public struct EditingQueuedBannerView: View, Equatable {
             Spacer(minLength: PocketIonSpacing.s8)
 
             Button {
-                AntigravityHaptics.selection()
                 onCancel()
             } label: {
                 Image(systemName: "xmark")

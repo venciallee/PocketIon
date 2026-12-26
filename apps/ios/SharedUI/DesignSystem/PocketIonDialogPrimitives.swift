@@ -294,11 +294,6 @@ public struct PocketIonActionMenuItem: View {
             : AntigravityTheme.inkReading
 
         Button {
-            if isDestructive {
-                AntigravityHaptics.softImpact()
-            } else {
-                AntigravityHaptics.selection()
-            }
             action()
         } label: {
             HStack(spacing: PocketIonSpacing.s12) {

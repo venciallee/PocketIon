@@ -229,7 +229,6 @@ public struct AboutPocketIonView: View {
             PocketIonWordmarkView(fontSize: 22, weight: .bold)
 
             Button {
-                AntigravityHaptics.selection()
                 let fullVersion = "PocketIon v\(appShortVersion) (\(appBuildNumber))"
                 #if canImport(UIKit)
                 UIPasteboard.general.string = fullVersion
@@ -252,7 +251,6 @@ public struct AboutPocketIonView: View {
     private var primaryAboutGroupCard: some View {
         PocketIonGroupedCard {
             Button {
-                AntigravityHaptics.selection()
                 if let onOpenLicenses {
                     onOpenLicenses()
                 } else {
@@ -272,7 +270,6 @@ public struct AboutPocketIonView: View {
             PocketIonInsetDivider()
 
             Button {
-                AntigravityHaptics.selection()
                 if let url = URL(string: PocketIonAppMetadata.privacyPolicyURLString) {
                     openURL(url)
                 }
@@ -290,7 +287,6 @@ public struct AboutPocketIonView: View {
             PocketIonInsetDivider()
 
             Button {
-                AntigravityHaptics.selection()
                 if let url = URL(string: PocketIonAppMetadata.githubRepoURLString) {
                     openURL(url)
                 }
@@ -308,7 +304,6 @@ public struct AboutPocketIonView: View {
             PocketIonInsetDivider()
 
             Button {
-                AntigravityHaptics.selection()
                 if let url = URL(string: PocketIonAppMetadata.supportURLString) {
                     openURL(url)
                 }
@@ -328,7 +323,6 @@ public struct AboutPocketIonView: View {
     private var releaseAndReviewGroupCard: some View {
         PocketIonGroupedCard {
             Button {
-                AntigravityHaptics.selection()
                 if let onOpenFeatures {
                     onOpenFeatures()
                 } else {
@@ -348,7 +342,6 @@ public struct AboutPocketIonView: View {
             PocketIonInsetDivider()
 
             Button {
-                AntigravityHaptics.selection()
                 handleUpdateCheckTap()
             } label: {
                 PocketIonListRow(
@@ -437,6 +430,7 @@ public struct AboutPocketIonView: View {
                 iosAppStoreId: PocketIonAppMetadata.configuredAppStoreId(),
                 forceRefresh: true
             )
+            if result.status == .failed { AntigravityHaptics.failed() } else { AntigravityHaptics.worked() }
             switch result.status {
             case .updateAvailable:
                 activeModalSheet = .updateAvailable(result)
@@ -716,7 +710,6 @@ public struct OpenSourceLicensesView: View {
                         PocketIonGroupedCard {
                             ForEach(Array(section.notices.enumerated()), id: \.element.id) { index, notice in
                                 Button {
-                                    AntigravityHaptics.selection()
                                     selectedNotice = notice
                                 } label: {
                                     PocketIonListRow(

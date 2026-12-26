@@ -340,7 +340,6 @@ public struct TurnDiffReviewViewController: View {
     }
 
     private func goToFile(_ file: DiffFileItem) {
-        AntigravityHaptics.selection()
         presentedSheet = nil
         expandedFileIds.insert(file.id)
         scrollTargetFileId = file.id
@@ -359,7 +358,6 @@ public struct TurnDiffReviewViewController: View {
     }
 
     private func toggleFileExpanded(_ fileId: String) {
-        AntigravityHaptics.selection()
         let isCurrentlyExpanded = expandedFileIds.contains(fileId)
         let anim = isCurrentlyExpanded
             ? AntigravityMotion.collapseHeight(reduceMotion: reduceMotion)
@@ -386,7 +384,6 @@ public struct TurnDiffReviewViewController: View {
                     accessibilityLabel: lang.t("Back", "返回"),
                     accessibilityIdentifier: "btn-back-from-diff"
                 ) {
-                    AntigravityHaptics.selection()
                     store.currentRoute = .chatAndComposer
                 }
 
@@ -404,7 +401,6 @@ public struct TurnDiffReviewViewController: View {
                         height: 40,
                         accessibilityIdentifier: "diff-summary-pill"
                     ) {
-                        AntigravityHaptics.selection()
                         presentedSheet = .goToFile
                     }
                 } else {
@@ -1041,14 +1037,12 @@ public struct TurnDiffReviewViewController: View {
             Menu {
                 Section {
                     Button {
-                        AntigravityHaptics.selection()
                         presentedSheet = .file(file)
                     } label: {
                         Label(lang.t("Open file", "打开文件"), systemImage: "arrow.up.right")
                     }
 
                     Button {
-                        AntigravityHaptics.selection()
                         #if canImport(UIKit)
                         UIPasteboard.general.string = file.displayPath
                         #endif

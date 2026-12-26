@@ -909,7 +909,6 @@ internal struct StepMediaThumbnailView: View {
     var body: some View {
         let currentTaskId = taskIdentity
         Button {
-            AntigravityHaptics.selection()
             onTap()
         } label: {
             thumbnailBody
@@ -1462,7 +1461,6 @@ public struct FullScreenImagePreviewSheet: View {
                                 if let img = activeImage {
                                     Button {
                                         UIPasteboard.general.image = img
-                                        AntigravityHaptics.selection()
                                         showToast(lang.t("Image copied", "已复制图片"))
                                     } label: {
                                         Label(lang.t("Copy Image", "复制图片"), systemImage: "doc.on.doc")
@@ -1473,7 +1471,6 @@ public struct FullScreenImagePreviewSheet: View {
                                    !path.isEmpty {
                                     Button {
                                         MarkdownClipboardHelper.copyText(path)
-                                        AntigravityHaptics.selection()
                                         showToast(lang.t("Path copied", "已复制路径"))
                                     } label: {
                                         Label(lang.t("Copy Path", "复制路径"), systemImage: "link")
@@ -1481,7 +1478,6 @@ public struct FullScreenImagePreviewSheet: View {
                                 } else if let title = activeItem?.title, !title.isEmpty {
                                     Button {
                                         MarkdownClipboardHelper.copyText(title)
-                                        AntigravityHaptics.selection()
                                         showToast(lang.t("Filename copied", "已复制文件名"))
                                     } label: {
                                         Label(lang.t("Copy Filename", "复制文件名"), systemImage: "text.cursor")
@@ -1976,7 +1972,6 @@ private struct ZoomableImagePageView: View {
                             .font(.system(size: 12.5, weight: .medium))
                             .foregroundStyle(Color.white.opacity(0.9))
                         Button {
-                            AntigravityHaptics.selection()
                             triggerLoadIfNeeded(force: true)
                         } label: {
                             HStack(spacing: 4) {
@@ -2061,7 +2056,6 @@ private struct ZoomableImagePageView: View {
 
             if hasFetchableSource {
                 Button {
-                    AntigravityHaptics.selection()
                     triggerLoadIfNeeded(force: true)
                 } label: {
                     HStack(spacing: 6) {
@@ -2178,7 +2172,6 @@ private struct ZoomableUIKitImageView: UIViewRepresentable {
             guard let container = containerView else { return }
             let scrollView = container.scrollView
             let animated = !parent.reduceMotion
-            AntigravityHaptics.selection()
             if scrollView.zoomScale > 1.05 {
                 scrollView.setZoomScale(1.0, animated: animated)
                 scrollView.panGestureRecognizer.isEnabled = false

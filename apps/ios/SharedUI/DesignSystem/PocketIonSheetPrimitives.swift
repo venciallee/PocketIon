@@ -517,7 +517,6 @@ public struct PocketIonSheetActionTile: View {
     public var body: some View {
         let shape = RoundedRectangle(cornerRadius: PocketIonRadii.groupInSheet, style: .continuous)
         Button {
-            AntigravityHaptics.selection()
             action()
         } label: {
             HStack(spacing: PocketIonSpacing.s12) {

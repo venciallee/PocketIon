@@ -251,8 +251,10 @@ struct AutomationEditorSheetView: View {
             instanceUuidOverride: runsInCloud ? DirectOnePlatformCodec.cloudTriggerOriginUuid : nil
         )
         if success {
+            AntigravityHaptics.worked()
             onDismiss()
         } else {
+            AntigravityHaptics.failed()
             submitError = store.automationsErrorText ?? lang.t("Failed to save automation.", "保存自动化任务失败。")
         }
     }

@@ -1192,7 +1192,6 @@ public struct AntigravityRootContainerView: View {
         sidebarGestureHandler.isDrawerOpen = shouldOpen
         #endif
         if shouldOpen {
-            AntigravityHaptics.softImpact()
             animateDrawerOpen(
                 fromCurrentProgress: true,
                 initialVelocity: springVelocity,
@@ -2453,6 +2452,14 @@ private struct ShellActionFeedbackOverlay: View {
             }
             #endif
         }
+        #if canImport(UIKit)
+        .onReceive(
+            NotificationCenter.default.publisher(for: UIAccessibility.voiceOverStatusDidChangeNotification)
+        ) { _ in
+            store.setScreenReaderOn(UIAccessibility.isVoiceOverRunning)
+        }
+        .onAppear { store.setScreenReaderOn(UIAccessibility.isVoiceOverRunning) }
+        #endif
     }
 }
 
