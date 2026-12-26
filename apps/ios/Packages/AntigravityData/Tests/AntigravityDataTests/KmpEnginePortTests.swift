@@ -247,6 +247,10 @@ private actor RecordingKmpEngineDouble: AntigravityKmpEnginePort {
 }
 
 final class KmpEnginePortTests: XCTestCase {
+    /// How often a wait looks again, 10 to 25 ms apart: 10 s and more. A busy machine needs that,
+    /// and a wait ends as soon as what it waits for is there.
+    private static let waitSteps = 1_000
+
 
     @MainActor
     func testResolveEmbedResourceDelegatesToInjectedKmpEngineAndCachesResult() async throws {
@@ -314,7 +318,7 @@ final class KmpEnginePortTests: XCTestCase {
         // 3. Step sync delegates directly through store.syncStepsForCascade to KMP engine
         store.activeCascadeId = "kmp-live-session-1"
         store.syncStepsForCascade("kmp-live-session-1", pollUntilIdle: false)
-        for _ in 0..<20 where (store.stepsByCascadeId["kmp-live-session-1"]?.count ?? 0) < 2 {
+        for _ in 0..<Self.waitSteps where (store.stepsByCascadeId["kmp-live-session-1"]?.count ?? 0) < 2 {
             try? await Task.sleep(nanoseconds: 25_000_000)
         }
         let stepSyncCalls = await engine.syncStepsCalls
@@ -327,7 +331,7 @@ final class KmpEnginePortTests: XCTestCase {
         store.resolveWaitingStep(stepIndex: 1, decision: .allowWithFaceID)
         store.stopActiveCascadeStreaming()
 
-        for _ in 0..<20 {
+        for _ in 0..<Self.waitSteps {
             let sent = await engine.sentMessages
             let interactions = await engine.resolvedInteractions
             let cancels = await engine.cancelledCascadeIds
@@ -368,7 +372,7 @@ final class KmpEnginePortTests: XCTestCase {
         XCTAssertTrue(connected)
         XCTAssertTrue(store.isLiveBackendConnected)
 
-        for _ in 0..<25 where (await engine.refreshCalls) == 0 {
+        for _ in 0..<Self.waitSteps where (await engine.refreshCalls) == 0 {
             try? await Task.sleep(nanoseconds: 25_000_000)
         }
         let refreshes = await engine.refreshCalls
@@ -433,7 +437,7 @@ final class KmpEnginePortTests: XCTestCase {
                 isUnread: true
             )
         ])
-        for _ in 0..<25 {
+        for _ in 0..<Self.waitSteps {
             let count = await engine.syncStepsCalls.count
             if count > initialSyncCount { break }
             try? await Task.sleep(nanoseconds: 25_000_000)
@@ -484,7 +488,7 @@ final class KmpEnginePortTests: XCTestCase {
 
         // Switch device to Mac mini -> must route scoped refresh through kmpEngine and update selectedProjectId
         store.selectHostScope(miniScope)
-        for _ in 0..<40 {
+        for _ in 0..<Self.waitSteps {
             let scoped = store.projects.filter { !$0.isNoProject && store.projectMatchesHostScope($0) }
             if scoped.contains(where: { $0.name == "vapor-backend" }) &&
                 scoped.contains(where: { $0.id == store.selectedProjectId }) {
@@ -507,7 +511,7 @@ final class KmpEnginePortTests: XCTestCase {
 
         // Switch to Antigravity Cloud -> must surface preserved Cloud project and update selectedProjectId
         store.selectHostScope(.antigravityCloud)
-        for _ in 0..<40 {
+        for _ in 0..<Self.waitSteps {
             let cloudScoped = store.projects.filter { !$0.isNoProject && store.projectMatchesHostScope($0) }
             if cloudScoped.contains(where: { $0.name == "venciallee/PocketAntigravity" }) &&
                 cloudScoped.contains(where: { $0.id == store.selectedProjectId }) {
@@ -642,7 +646,7 @@ final class KmpEnginePortTests: XCTestCase {
         XCTAssertTrue(connected)
 
         // Wait for background preloader to hydrate title and persist debounced projection shard
-        for _ in 0..<40 {
+        for _ in 0..<Self.waitSteps {
             let summary = store.summaries.first(where: { $0.cascadeId == unhydratedId })
             if summary?.hasResolvedTitle == true && !(store.stepsByCascadeId[unhydratedId] ?? []).isEmpty {
                 break
@@ -658,9 +662,12 @@ final class KmpEnginePortTests: XCTestCase {
         let preloadCalls = await engine.preloadCalls
         XCTAssertTrue(preloadCalls.contains(unhydratedId))
 
-        // Wait briefly for debounced shard persistence to flush to disk
-        try? await Task.sleep(nanoseconds: 450_000_000)
-        let diskCachedSteps = await projectionStore.loadProjectedSteps(cascadeId: unhydratedId)
+        // Wait for debounced shard persistence to flush to disk
+        var diskCachedSteps = await projectionStore.loadProjectedSteps(cascadeId: unhydratedId)
+        for _ in 0..<Self.waitSteps where diskCachedSteps.count < 2 {
+            try? await Task.sleep(nanoseconds: 25_000_000)
+            diskCachedSteps = await projectionStore.loadProjectedSteps(cascadeId: unhydratedId)
+        }
         XCTAssertEqual(diskCachedSteps.count, 2)
 
         // 3. Reconnecting with raw unhydrated server payload must NEVER revert hydrated title back to "New Conversation"
@@ -801,7 +808,7 @@ final class KmpEnginePortTests: XCTestCase {
         XCTAssertEqual(immediateSteps.first?.type, .userInput)
         XCTAssertTrue(immediateSteps.first?.attachedMentions.contains("photo-1.jpg") == true)
 
-        for _ in 0..<40 {
+        for _ in 0..<Self.waitSteps {
             if store.summaries.first(where: { $0.cascadeId == newId })?.status == .pending {
                 break
             }
@@ -837,7 +844,7 @@ final class KmpEnginePortTests: XCTestCase {
         XCTAssertTrue(store.hasActiveStepSync(for: "kmp-coalesce-1"))
         store.syncStepsForCascade("kmp-coalesce-1", pollUntilIdle: true)
 
-        for _ in 0..<40 where (store.stepsByCascadeId["kmp-coalesce-1"]?.count ?? 0) < 2 {
+        for _ in 0..<Self.waitSteps where (store.stepsByCascadeId["kmp-coalesce-1"]?.count ?? 0) < 2 {
             try? await Task.sleep(nanoseconds: 25_000_000)
         }
         let callsAfterFirstOpen = await engine.syncStepsCalls.count
@@ -858,7 +865,7 @@ final class KmpEnginePortTests: XCTestCase {
 
         // 4. Explicit forceRefresh bypasses 0-RTT cache and routes through forceSyncSteps
         store.syncStepsForCascade("kmp-coalesce-1", pollUntilIdle: false, forceRefresh: true)
-        for _ in 0..<40 where (await engine.forceSyncStepsCalls.count) < 1 {
+        for _ in 0..<Self.waitSteps where (await engine.forceSyncStepsCalls.count) < 1 {
             try? await Task.sleep(nanoseconds: 25_000_000)
         }
         let forcedCalls = await engine.forceSyncStepsCalls.count
@@ -976,7 +983,7 @@ final class KmpEnginePortTests: XCTestCase {
         store.sendCurrentDraft()
 
         // The error appears only after several outbox reads and writes on disk, so allow for a busy machine.
-        for _ in 0..<400 {
+        for _ in 0..<Self.waitSteps {
             if store.stepLoadErrorText != nil { break }
             try? await Task.sleep(nanoseconds: 25_000_000)
         }
@@ -1000,7 +1007,7 @@ final class KmpEnginePortTests: XCTestCase {
         // Preserves user's unrelated composer draft immediately
         XCTAssertEqual(store.composerDraftText, "Keep my draft!")
 
-        for _ in 0..<400 {
+        for _ in 0..<Self.waitSteps {
             if store.activeCascadeId == recoveredId { break }
             try? await Task.sleep(nanoseconds: 25_000_000)
         }
@@ -1050,7 +1057,7 @@ final class KmpEnginePortTests: XCTestCase {
         )
         store.selectCascade(fgCid)
 
-        for _ in 0..<60 where (store.stepsByCascadeId[fgCid]?.count ?? 0) < 2 || store.isLoadingSteps {
+        for _ in 0..<Self.waitSteps where (store.stepsByCascadeId[fgCid]?.count ?? 0) < 2 || store.isLoadingSteps {
             try? await Task.sleep(nanoseconds: 25_000_000)
         }
 
@@ -1143,7 +1150,6 @@ final class KmpEnginePortTests: XCTestCase {
                 currentStepIndex: 5,
                 totalSteps: 5,
                 updatedAt: Date(),
-                relativeTimeLabel: "5m",
                 statusSubtitle: "Done · 5 steps",
                 isCloud: true,
                 originHostName: "Antigravity",
@@ -1170,7 +1176,7 @@ final class KmpEnginePortTests: XCTestCase {
         store.isConnectingToBackend = false
         store.connectionLifecyclePhase = .offlineBackoff(attempt: 1, nextRetrySeconds: 5)
         store.syncStepsForCascade(cloudId, pollUntilIdle: true, forceRefresh: true)
-        for _ in 0..<40 where (store.stepsByCascadeId[cloudId] ?? []).isEmpty {
+        for _ in 0..<Self.waitSteps where (store.stepsByCascadeId[cloudId] ?? []).isEmpty {
             try? await Task.sleep(nanoseconds: 25_000_000)
         }
         XCTAssertEqual(store.stepsByCascadeId[cloudId]?.count, 2, "Cloud conversation must hydrate via KMP Direct OnePlatform even when all Desktop Macs are offline")
@@ -1194,7 +1200,7 @@ final class KmpEnginePortTests: XCTestCase {
             )
         )
         store.selectCascade(localOfflineId)
-        for _ in 0..<40 where store.stepLoadErrorText == nil {
+        for _ in 0..<Self.waitSteps where store.stepLoadErrorText == nil {
             try? await Task.sleep(nanoseconds: 25_000_000)
         }
         XCTAssertFalse(store.isLoadingSteps)
@@ -1278,7 +1284,7 @@ final class KmpEnginePortTests: XCTestCase {
 
         // 1. Syncing with cached 3 steps must use fetchBinaryStepDelta(startIndex: 2) and skip full syncSteps!
         store.syncStepsForCascade(cid, pollUntilIdle: false)
-        for _ in 0..<40 {
+        for _ in 0..<Self.waitSteps {
             if (store.stepsByCascadeId[cid]?.count ?? 0) == 4 { break }
             try? await Task.sleep(nanoseconds: 25_000_000)
         }
@@ -1377,7 +1383,7 @@ final class KmpEnginePortTests: XCTestCase {
         )
 
         // Wait for failed send migration (`cas-*` -> `realCloudCid`) & error banner
-        for _ in 0..<40 {
+        for _ in 0..<Self.waitSteps {
             if store.activeCascadeId == realCloudCid && store.stepLoadErrorText != nil { break }
             try? await Task.sleep(nanoseconds: 25_000_000)
         }
@@ -1461,7 +1467,7 @@ final class KmpEnginePortTests: XCTestCase {
 
         // Trigger summary stream emission (`AntigravitySessionStore.swift:795` -> `startKmpSummarySubscriptionIfNeeded`)
         store.syncStepsForCascade("kmp-echo-1", pollUntilIdle: false)
-        for _ in 0..<40 {
+        for _ in 0..<Self.waitSteps {
             let matching = store.summaries.filter { $0.cascadeId == "kmp-echo-1" }
             if matching.count == 1 && matching[0].stepCount == 2 { break }
             try? await Task.sleep(nanoseconds: 25_000_000)
@@ -1697,7 +1703,7 @@ final class KmpEnginePortTests: XCTestCase {
         store.activeRoute = .cascadeChat(cid)
 
         store.syncStepsForCascade(cid, pollUntilIdle: true, forceRefresh: true)
-        for _ in 0..<40 {
+        for _ in 0..<Self.waitSteps {
             if await engine.startedLiveChatStreamIds.contains(cid) && (store.stepsByCascadeId[cid]?.count ?? 0) == 3 {
                 break
             }
@@ -1803,7 +1809,7 @@ final class KmpEnginePortTests: XCTestCase {
             )
         )
 
-        for _ in 0..<60 {
+        for _ in 0..<Self.waitSteps {
             let sent = await engine.sentMessages
             let forceCount = await engine.forceSyncCalls
             if store.isLiveBackendConnected && forceCount >= 1 && sent.contains("预期") {
@@ -1935,7 +1941,7 @@ final class KmpEnginePortTests: XCTestCase {
         //    with the stale launch-time Swift rpcClient snapshot!
         store.selectCascade(cascadeId)
         store.syncStepsForCascade(cascadeId, pollUntilIdle: false, forceRefresh: true)
-        for _ in 0..<40 {
+        for _ in 0..<Self.waitSteps {
             if !(store.stepsByCascadeId[cascadeId] ?? []).isEmpty { break }
             try await Task.sleep(nanoseconds: 25_000_000)
         }
@@ -1972,7 +1978,7 @@ final class KmpEnginePortTests: XCTestCase {
                 lastPingLatencyMs: 28
             )
         )
-        for _ in 0..<30 {
+        for _ in 0..<Self.waitSteps {
             if !store.isLiveBackendConnected { break }
             try await Task.sleep(nanoseconds: 20_000_000)
         }
@@ -2129,7 +2135,7 @@ final class KmpEnginePortTests: XCTestCase {
         store.isNetworkExpensiveOrConstrained = false
         store.isNetworkConstrained = false
         store.scheduleConversationPreload()
-        for _ in 0..<400 {
+        for _ in 0..<Self.waitSteps {
             let calls = await double.preloadCalls
             if calls.contains(localCid) && !(store.stepsByCascadeId[localCid] ?? []).isEmpty {
                 break
@@ -2148,7 +2154,7 @@ final class KmpEnginePortTests: XCTestCase {
         XCTAssertFalse(store.isLocalHostOnline(instanceId: darkRayUuid, hostname: "mbp01a2b3c-dark-ray"))
         store.stepsByCascadeId.removeValue(forKey: localCid)
         store.selectCascade(localCid)
-        for _ in 0..<400 where (store.stepsByCascadeId[localCid] ?? []).isEmpty {
+        for _ in 0..<Self.waitSteps where (store.stepsByCascadeId[localCid] ?? []).isEmpty {
             try await Task.sleep(nanoseconds: 25_000_000)
         }
         XCTAssertEqual(store.stepsByCascadeId[localCid]?.count, 2)
@@ -2202,7 +2208,7 @@ final class KmpEnginePortTests: XCTestCase {
 
         // Peer Mac comes back online during ListInstances probe -> active chat auto-syncs & clears offline error!
         await store.refreshAvailableRelayHosts(verifyEndToEnd: false)
-        for _ in 0..<60 where (store.stepsByCascadeId[darkRayCid] ?? []).isEmpty {
+        for _ in 0..<Self.waitSteps where (store.stepsByCascadeId[darkRayCid] ?? []).isEmpty {
             try await Task.sleep(nanoseconds: 25_000_000)
         }
         XCTAssertTrue(store.isLocalHostOnline(instanceId: darkRayUuid, hostname: "mbp01a2b3c-dark-ray"))
@@ -2252,7 +2258,7 @@ final class KmpEnginePortTests: XCTestCase {
             )
         )
 
-        for _ in 0..<40 {
+        for _ in 0..<Self.waitSteps {
             if !store.isLiveBackendConnected && store.isCloudOnlyConnected { break }
             try await Task.sleep(nanoseconds: 20_000_000)
         }
@@ -2999,7 +3005,7 @@ final class KmpEnginePortTests: XCTestCase {
         XCTAssertEqual(materialized.originHostName, "online-mac")
         XCTAssertFalse(materialized.isCloud)
 
-        for _ in 0..<40 {
+        for _ in 0..<Self.waitSteps {
             let overrides = await engine.sentInstanceOverrides
             if !overrides.isEmpty { break }
             try? await Task.sleep(nanoseconds: 25_000_000)
@@ -3109,8 +3115,14 @@ final class KmpEnginePortTests: XCTestCase {
         // Perform migration
         store.migrateCascadeSession(from: oldDraftId, to: serverId, fallbackSteps: [userStep])
 
-        // Allow async disk write & orphan cleanup task to finish
-        try await Task.sleep(nanoseconds: 150_000_000)
+        // Wait for the async disk write and the orphan cleanup, looking with fresh stores as a cold start would
+        for _ in 0..<Self.waitSteps {
+            let disk = LocalProjectionStore(storageDirectory: tempDir)
+            let written = await disk.loadProjectedSteps(cascadeId: serverId)
+            let orphan = await disk.loadProjectedSteps(cascadeId: oldDraftId)
+            if !written.isEmpty && orphan.isEmpty && projectionStore.peekCachedSteps(cascadeId: oldDraftId) == nil { break }
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
 
         // 1. No duplicate summaries for `serverId`, and server title is preserved with preview carried over
         let matchingSummaries = store.summaries.filter { $0.cascadeId == serverId }
@@ -3384,7 +3396,7 @@ final class KmpEnginePortTests: XCTestCase {
         XCTAssertEqual(store.activeSummary?.originInstanceUuid, "owner")
         XCTAssertEqual(store.activeSummary?.stepCount, 0)
         XCTAssertEqual(store.currentPagingScopeKey(for: "worker").hostId, "owner")
-        for _ in 0..<80 {
+        for _ in 0..<Self.waitSteps {
             if !(await engine.syncStepsInstanceOverrides).isEmpty { break }
             try await Task.sleep(nanoseconds: 25_000_000)
         }
@@ -3452,7 +3464,7 @@ final class KmpEnginePortTests: XCTestCase {
         store.activeRoute = .cascadeChat(peerCid)
 
         store.syncStepsForCascade(peerCid, pollUntilIdle: false, forceRefresh: false)
-        for _ in 0..<50 {
+        for _ in 0..<Self.waitSteps {
             if !(store.stepsByCascadeId[peerCid] ?? []).isEmpty { break }
             try? await Task.sleep(nanoseconds: 25_000_000)
         }
@@ -3566,7 +3578,7 @@ final class KmpEnginePortTests: XCTestCase {
 
         // 4. Release the held remote reply and wait for it to land.
         await engine.releaseSyncSteps()
-        for _ in 0..<150 where store.isLoadingSteps || (store.stepsByCascadeId[cid]?.count ?? 0) < 2 {
+        for _ in 0..<Self.waitSteps where store.isLoadingSteps || (store.stepsByCascadeId[cid]?.count ?? 0) < 2 {
             try? await Task.sleep(nanoseconds: 20_000_000)
         }
         let calls = await engine.syncStepsCalls.filter { $0 == cid }.count
@@ -3748,7 +3760,6 @@ final class KmpEnginePortTests: XCTestCase {
                 currentStepIndex: 12,
                 totalSteps: 12,
                 updatedAt: Date(),
-                relativeTimeLabel: "1m",
                 statusSubtitle: "Done",
                 isPinned: false,
                 isArchived: false,
@@ -3825,7 +3836,7 @@ final class KmpEnginePortTests: XCTestCase {
         store.composerDraftText = "Check send latency"
         store.sendCurrentDraft()
 
-        for _ in 0..<40 {
+        for _ in 0..<Self.waitSteps {
             let syncCount = await engine.syncStepsCalls.count
             if syncCount >= 1 { break }
             try await Task.sleep(nanoseconds: 25_000_000)
@@ -3856,7 +3867,7 @@ final class KmpEnginePortTests: XCTestCase {
         store.composerDraftText = "First message in new session"
         store.sendCurrentDraft()
 
-        for _ in 0..<40 {
+        for _ in 0..<Self.waitSteps {
             if store.activeCascadeId == resolvedServerUuid {
                 let freshDisk = LocalProjectionStore(storageDirectory: tempDir)
                 let savedSteps = await freshDisk.loadProjectedSteps(cascadeId: resolvedServerUuid)
@@ -3888,12 +3899,12 @@ final class KmpEnginePortTests: XCTestCase {
                 isSnapshotComplete: true
             )
         )
-        for _ in 0..<25 {
+        for _ in 0..<Self.waitSteps {
             if store.stepsByCascadeId[streamCid]?.count == 2 { break }
             try await Task.sleep(nanoseconds: 20_000_000)
         }
         XCTAssertEqual(store.stepsByCascadeId[streamCid]?.count, 2)
-        for _ in 0..<40 {
+        for _ in 0..<Self.waitSteps {
             let checkpoint = await LocalProjectionStore(storageDirectory: tempDir)
                 .loadProjectedSteps(cascadeId: streamCid)
             if checkpoint.last?.plannerResponse?.response == "Token chunk 1" { break }
@@ -3910,7 +3921,7 @@ final class KmpEnginePortTests: XCTestCase {
                 isSnapshotComplete: true
             )
         )
-        for _ in 0..<25 {
+        for _ in 0..<Self.waitSteps {
             if store.stepsByCascadeId[streamCid]?.last?.plannerResponse?.response == "Token chunk 1 2" { break }
             try await Task.sleep(nanoseconds: 20_000_000)
         }
@@ -3936,7 +3947,7 @@ final class KmpEnginePortTests: XCTestCase {
                 isSnapshotComplete: true
             )
         )
-        for _ in 0..<40 {
+        for _ in 0..<Self.waitSteps {
             let flushed = await LocalProjectionStore(storageDirectory: tempDir)
                 .loadProjectedSteps(cascadeId: streamCid)
             if flushed.last?.plannerResponse?.response == "Final answer" { break }
@@ -4155,7 +4166,7 @@ final class KmpEnginePortTests: XCTestCase {
                 ]
             )
         )
-        for _ in 0..<40 where !store.isRetryingSend(for: failedCid) {
+        for _ in 0..<Self.waitSteps where !store.isRetryingSend(for: failedCid) {
             try? await Task.sleep(nanoseconds: 20_000_000)
         }
         XCTAssertTrue(store.isRetryingSend(for: failedCid))
@@ -4177,7 +4188,7 @@ final class KmpEnginePortTests: XCTestCase {
                 ]
             )
         )
-        for _ in 0..<40 where !store.hasFailedSend(for: failedCid) {
+        for _ in 0..<Self.waitSteps where !store.hasFailedSend(for: failedCid) {
             try? await Task.sleep(nanoseconds: 20_000_000)
         }
         XCTAssertTrue(store.hasFailedSend(for: failedCid))
@@ -4193,7 +4204,7 @@ final class KmpEnginePortTests: XCTestCase {
 
         // 3. Dismissing/deleting failed send clears red dot, orphan draft, and calls KMP engine
         store.dismissFailedSend(for: failedCid)
-        for _ in 0..<40 {
+        for _ in 0..<Self.waitSteps {
             let dismissed = await engine.dismissedCascadeIds
             if dismissed.contains(failedCid) { break }
             try? await Task.sleep(nanoseconds: 20_000_000)
@@ -4228,7 +4239,7 @@ final class KmpEnginePortTests: XCTestCase {
                 migratedCascadeIds: [draftCid: serverCid]
             )
         )
-        for _ in 0..<40 where store.activeCascadeId != serverCid {
+        for _ in 0..<Self.waitSteps where store.activeCascadeId != serverCid {
             try? await Task.sleep(nanoseconds: 20_000_000)
         }
         XCTAssertEqual(store.activeCascadeId, serverCid)
@@ -4296,6 +4307,7 @@ final class KmpEnginePortTests: XCTestCase {
                 cascadeId: draftCid,
                 kind: .userMessage,
                 messageText: "Verify offline retry exhaustion",
+                createdAt: Date().addingTimeInterval(-AntigravitySessionStore.staleOutboxTTLSeconds - 1),
                 workspaceUri: "file:///Users/dev/sample-svc",
                 isOptimisticDraft: true,
                 stepIndex: 0
@@ -4304,17 +4316,17 @@ final class KmpEnginePortTests: XCTestCase {
         store1.pendingOutboxCount = 1
         store1.schedulePendingOutboxAutoReplay()
 
-        for _ in 0..<80 where store1.lastFailedSendByCascadeId[draftCid] == nil {
+        for _ in 0..<Self.waitSteps where store1.lastFailedSendByCascadeId[draftCid] == nil {
             try? await Task.sleep(nanoseconds: 25_000_000)
         }
         let failed = try XCTUnwrap(store1.lastFailedSendByCascadeId[draftCid])
-        XCTAssertEqual(failed.attemptCount, 4)
+        XCTAssertEqual(failed.attemptCount, 0, "The host was never reachable, so nothing was attempted")
         XCTAssertEqual(failed.message, "Verify offline retry exhaustion")
         XCTAssertEqual(store1.pendingOutboxCount, 0)
         XCTAssertTrue(store1.hasFailedSend(for: draftCid))
 
         let persistedFailed = await projection1.loadFailedSends()
-        XCTAssertEqual(persistedFailed.first(where: { $0.cascadeId == draftCid })?.attemptCount, 4)
+        XCTAssertEqual(persistedFailed.first(where: { $0.cascadeId == draftCid })?.attemptCount, 0)
 
         // Cold restart with fresh store & same projection directory
         let projection2 = LocalProjectionStore(storageDirectory: tempDir)
@@ -4414,7 +4426,7 @@ final class KmpEnginePortTests: XCTestCase {
             )
         )
         XCTAssertFalse(store.hasFailedSend(for: cid))
-        for _ in 0..<40 {
+        for _ in 0..<Self.waitSteps {
             let remaining = await projection.loadFailedSends()
             if remaining.isEmpty { break }
             try? await Task.sleep(nanoseconds: 20_000_000)
@@ -4449,7 +4461,7 @@ final class KmpEnginePortTests: XCTestCase {
         store.lastFailedSendByCascadeId[deleteCid] = failedToDelete
         store.deleteCascade(deleteCid)
         XCTAssertFalse(store.hasFailedSend(for: deleteCid))
-        for _ in 0..<40 {
+        for _ in 0..<Self.waitSteps {
             let remaining = await projection.loadFailedSends()
             if !remaining.contains(where: { $0.cascadeId == deleteCid }) { break }
             try? await Task.sleep(nanoseconds: 20_000_000)
@@ -4504,7 +4516,7 @@ final class KmpEnginePortTests: XCTestCase {
         wait2.pendingInteractionTitle = "gh pr merge 42"
 
         engine.yieldSummary([wait1, wait2])
-        for _ in 0..<20 where delivered.count < 2 {
+        for _ in 0..<Self.waitSteps where delivered.count < 2 {
             try await Task.sleep(nanoseconds: 25_000_000)
         }
 
@@ -4586,7 +4598,7 @@ final class KmpEnginePortTests: XCTestCase {
         )
         XCTAssertFalse(store.isLoadingSteps)
 
-        for _ in 0..<40 where await engine.forceSyncCalls == 0 {
+        for _ in 0..<Self.waitSteps where await engine.forceSyncCalls == 0 {
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
         let callsAfterTap = await engine.forceSyncCalls
@@ -4594,7 +4606,7 @@ final class KmpEnginePortTests: XCTestCase {
         XCTAssertTrue(store.isSyncingLatestSteps, "Indicator must remain active until fresh steps arrive")
 
         await engine.releaseGate()
-        for _ in 0..<80 where store.isSyncingLatestSteps {
+        for _ in 0..<Self.waitSteps where store.isSyncingLatestSteps {
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
         XCTAssertFalse(store.isSyncingLatestSteps, "Indicator must clear promptly once fresh steps land")
@@ -4616,7 +4628,7 @@ final class KmpEnginePortTests: XCTestCase {
         let resumeTask = Task { @MainActor in
             await store.resumeNetworkingFromForeground()
         }
-        for _ in 0..<80 where await engine.forceSyncCalls < 2 {
+        for _ in 0..<Self.waitSteps where await engine.forceSyncCalls < 2 {
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
         let eventOrder = await engine.recordedEvents
@@ -4627,7 +4639,7 @@ final class KmpEnginePortTests: XCTestCase {
 
         await engine.releaseGate()
         await resumeTask.value
-        for _ in 0..<80 where store.isSyncingLatestSteps {
+        for _ in 0..<Self.waitSteps where store.isSyncingLatestSteps {
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
         XCTAssertFalse(store.isSyncingLatestSteps)
@@ -4685,7 +4697,7 @@ final class KmpEnginePortTests: XCTestCase {
         XCTAssertTrue(store.sendCurrentDraft())
 
         // Wait until KMP `sendMessage` has actually entered its in-flight network suspension
-        for _ in 0..<60 {
+        for _ in 0..<Self.waitSteps {
             if await slowEngine.inFlightCount == 1 { break }
             try await Task.sleep(nanoseconds: 10_000_000)
         }
@@ -4703,7 +4715,7 @@ final class KmpEnginePortTests: XCTestCase {
 
         // 3. Complete the original in-flight KMP send and verify exactly 1 dispatch ever occurred
         await slowEngine.releasePendingSends()
-        for _ in 0..<60 {
+        for _ in 0..<Self.waitSteps {
             if await slowEngine.inFlightCount == 0 { break }
             try await Task.sleep(nanoseconds: 10_000_000)
         }
@@ -4714,50 +4726,6 @@ final class KmpEnginePortTests: XCTestCase {
             "Concurrent replayPendingOutbox during in-flight KMP send must never double-dispatch"
         )
     }
-}
-
-private actor SlowInFlightSendKmpEngineDouble: AntigravityKmpEnginePort {
-    nonisolated var engineName: String { "SlowInFlightSendKmpEngineDouble" }
-    nonisolated var lastHandshakeDiagnostic: String { "engine=SlowInFlightSendKmpEngineDouble" }
-    var recordedMessages: [String] = []
-    var inFlightCount: Int = 0
-    private var continuations: [CheckedContinuation<Void, Never>] = []
-
-    func releasePendingSends() {
-        let pending = continuations
-        continuations.removeAll()
-        for cont in pending {
-            cont.resume()
-        }
-    }
-
-    func connectDirectLan(endpointURLString: String, csrfToken: String, certSHA256: String?, hostName: String, isRestoringSavedSession: Bool) async throws -> BackendHandshakeResult { throw AntigravityRPCError.invalidEndpoint }
-    func connectCloudRelay(relayURLString: String, sessionCookie: String, authUser: String?, resolvedInstanceUuid: String?, relayApiKey: String?, hostName: String, isRestoringSavedSession: Bool, strictTargetMatch: Bool) async throws -> BackendHandshakeResult { throw AntigravityRPCError.invalidEndpoint }
-    func probeHostReachability(allowCrossHostFallback: Bool) async throws -> HostReachabilityProbeResult { HostReachabilityProbeResult(latencyMs: 10) }
-    func refreshWorkspacesAndSummaries(hostScope: AgentsHostFilterScope, skipRelayListRefresh: Bool) async throws -> KmpFederatedSyncResult { KmpFederatedSyncResult(workspaces: [], summaries: []) }
-    func syncSteps(cascadeId: String, knownStepCount: Int, isCloud: Bool, instanceUuidOverride: String?) async throws -> [CascadeStep] { [] }
-    func startConversation(workspaceUri: String, initialPrompt: String, modelId: String, cloudProjectId: String?, isCloud: Bool, instanceUuidOverride: String?) async throws -> String { "" }
-    func sendMessage(cascadeId: String, message: String, workspaceUri: String, attachments: [ComposerAttachmentChip], modelId: String, effort: ThinkingEffortLevel, mode: CascadeExecutionMode, agentPersona: String, isCloud: Bool, cloudProjectId: String?, permissionPreset: AgentPermissionPreset?, instanceUuidOverride: String?, isOptimisticDraft: Bool) async throws -> KmpSendMessageResult {
-        recordedMessages.append(message)
-        inFlightCount += 1
-        defer { inFlightCount -= 1 }
-        await withCheckedContinuation { cont in
-            continuations.append(cont)
-        }
-        return KmpSendMessageResult(resolvedCascadeId: cascadeId, dispatchedLive: true, queuedInOutbox: false)
-    }
-    func resolveWaitingInteraction(step: CascadeStep, decision: InteractionDecision, workspaceUri: String?, instanceUuidOverride: String?) async throws -> CascadeUserInteractionPayload { throw AntigravityRPCError.interactionRejected }
-    func cancelActiveTurn(cascadeId: String, instanceUuidOverride: String?) async throws {}
-    func replayPendingOutbox(modelId: String, effort: ThinkingEffortLevel, mode: CascadeExecutionMode) async -> Int { 0 }
-    func switchToRelayInstance(_ instance: RelayInstanceInfo) async {}
-    nonisolated func summaryUpdatesStream() -> AsyncStream<[CascadeSummary]> { AsyncStream { $0.finish() } }
-    nonisolated func onBackground() {}
-    func onForeground() async {}
-    func disconnectAndClearCredentials() async {}
-    func fetchUserDisplayName() async -> String? { nil }
-    func fetchModelCatalog(forceRefresh: Bool) async -> AntigravityRPCClient.LiveModelCatalogResult? { nil }
-    func resolveGitHubPullRequests(_ pullRequests: [GitHubPullRequestInfo], forceRefresh: Bool) async -> [GitHubPullRequestInfo] { [] }
-    nonisolated func markPullRequestOpenedExternally(_ pullRequest: GitHubPullRequestInfo) {}
 
     @MainActor
     func testOptimisticDraftAsyncSendNotHijackedBySwitchingActiveCascadeWhileMigratedDraftUpgrades() async throws {
@@ -5036,6 +5004,50 @@ private actor SlowInFlightSendKmpEngineDouble: AntigravityKmpEnginePort {
     }
 }
 
+private actor SlowInFlightSendKmpEngineDouble: AntigravityKmpEnginePort {
+    nonisolated var engineName: String { "SlowInFlightSendKmpEngineDouble" }
+    nonisolated var lastHandshakeDiagnostic: String { "engine=SlowInFlightSendKmpEngineDouble" }
+    var recordedMessages: [String] = []
+    var inFlightCount: Int = 0
+    private var continuations: [CheckedContinuation<Void, Never>] = []
+
+    func releasePendingSends() {
+        let pending = continuations
+        continuations.removeAll()
+        for cont in pending {
+            cont.resume()
+        }
+    }
+
+    func connectDirectLan(endpointURLString: String, csrfToken: String, certSHA256: String?, hostName: String, isRestoringSavedSession: Bool) async throws -> BackendHandshakeResult { throw AntigravityRPCError.invalidEndpoint }
+    func connectCloudRelay(relayURLString: String, sessionCookie: String, authUser: String?, resolvedInstanceUuid: String?, relayApiKey: String?, hostName: String, isRestoringSavedSession: Bool, strictTargetMatch: Bool) async throws -> BackendHandshakeResult { throw AntigravityRPCError.invalidEndpoint }
+    func probeHostReachability(allowCrossHostFallback: Bool) async throws -> HostReachabilityProbeResult { HostReachabilityProbeResult(latencyMs: 10) }
+    func refreshWorkspacesAndSummaries(hostScope: AgentsHostFilterScope, skipRelayListRefresh: Bool) async throws -> KmpFederatedSyncResult { KmpFederatedSyncResult(workspaces: [], summaries: []) }
+    func syncSteps(cascadeId: String, knownStepCount: Int, isCloud: Bool, instanceUuidOverride: String?) async throws -> [CascadeStep] { [] }
+    func startConversation(workspaceUri: String, initialPrompt: String, modelId: String, cloudProjectId: String?, isCloud: Bool, instanceUuidOverride: String?) async throws -> String { "" }
+    func sendMessage(cascadeId: String, message: String, workspaceUri: String, attachments: [ComposerAttachmentChip], modelId: String, effort: ThinkingEffortLevel, mode: CascadeExecutionMode, agentPersona: String, isCloud: Bool, cloudProjectId: String?, permissionPreset: AgentPermissionPreset?, instanceUuidOverride: String?, isOptimisticDraft: Bool) async throws -> KmpSendMessageResult {
+        recordedMessages.append(message)
+        inFlightCount += 1
+        defer { inFlightCount -= 1 }
+        await withCheckedContinuation { cont in
+            continuations.append(cont)
+        }
+        return KmpSendMessageResult(resolvedCascadeId: cascadeId, dispatchedLive: true, queuedInOutbox: false)
+    }
+    func resolveWaitingInteraction(step: CascadeStep, decision: InteractionDecision, workspaceUri: String?, instanceUuidOverride: String?) async throws -> CascadeUserInteractionPayload { throw AntigravityRPCError.interactionRejected }
+    func cancelActiveTurn(cascadeId: String, instanceUuidOverride: String?) async throws {}
+    func replayPendingOutbox(modelId: String, effort: ThinkingEffortLevel, mode: CascadeExecutionMode) async -> Int { 0 }
+    func switchToRelayInstance(_ instance: RelayInstanceInfo) async {}
+    nonisolated func summaryUpdatesStream() -> AsyncStream<[CascadeSummary]> { AsyncStream { $0.finish() } }
+    nonisolated func onBackground() {}
+    func onForeground() async {}
+    func disconnectAndClearCredentials() async {}
+    func fetchUserDisplayName() async -> String? { nil }
+    func fetchModelCatalog(forceRefresh: Bool) async -> AntigravityRPCClient.LiveModelCatalogResult? { nil }
+    func resolveGitHubPullRequests(_ pullRequests: [GitHubPullRequestInfo], forceRefresh: Bool) async -> [GitHubPullRequestInfo] { [] }
+    nonisolated func markPullRequestOpenedExternally(_ pullRequest: GitHubPullRequestInfo) {}
+}
+
 private actor DraftSendCaptureKmpEngineDouble: AntigravityKmpEnginePort {
     struct RecordedSend: Sendable {
         let cascadeId: String
@@ -5221,7 +5233,7 @@ private actor AutomationAndOutboxMigrationKmpEngineDouble: AntigravityKmpEngineP
                 scheduleSummary: "sample-svc · Weekdays 09:00 · Flash",
                 section: .scheduled,
                 nextRunText: "Tomorrow, 09:00",
-                lastRunText: "Succeeded · 1h ago",
+                lastRunText: "Succeeded",
                 originInstanceUuid: "inst-online-2"
             )
         ]

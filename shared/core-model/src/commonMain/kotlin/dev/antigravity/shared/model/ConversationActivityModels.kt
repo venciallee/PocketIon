@@ -47,6 +47,7 @@ public data class ConversationActivityTask(
     public val outputText: String? = null,
     public val cwd: String? = null,
     public val exitCode: Int? = null,
+    /** The computer's own text, `4/7` or `2m`. What we measured is [durationMs]. */
     public val durationLabel: String? = null,
     public val stepIndex: Int? = null,
     public val modelLabel: String? = null,
@@ -54,9 +55,10 @@ public data class ConversationActivityTask(
     public val subagentId: String? = null,
     public val backgroundTaskId: String? = null,
     public val canStop: Boolean = false,
-    /** 0: not known. */
+    public val durationMs: Int? = null,
+    /** Where the clock of a running task counts from. `0` when that isn't known. */
     public val startedAtEpochMs: Long = 0L,
-    /** 0: not known, or still running. */
+    /** `0` when it isn't known, or while it runs. */
     public val finishedAtEpochMs: Long = 0L,
 ) {
     public val isWaiting: Boolean
@@ -82,19 +84,28 @@ public data class ConversationActivityTask(
         ActivityTaskKind.BACKGROUND -> language.t("Task", "任务详情")
     }
 
+    /**
+     * `42s` when it is over, otherwise the computer's own text. A length measured while it still runs would stand still, so
+     * there the clock counts from [startedAtEpochMs].
+     */
+    public fun durationText(language: AppLanguage): String? {
+        val computersText = durationLabel?.trim()?.takeIf { it.isNotEmpty() }
+        return if (isRunning) computersText else UeTime.tookOrNull(durationMs?.toLong(), language) ?: computersText
+    }
+
     public fun subtitleLine(language: AppLanguage): String {
         val parts = mutableListOf(kindDisplayTitle(language))
         if (isWaiting) {
             parts.add(language.t("Needs approval", "等待审批"))
         } else if (isRunning) {
-            val dur = durationLabel?.trim().orEmpty()
+            val dur = durationText(language).orEmpty()
             if (dur.isNotEmpty() && !dur.equals("running", ignoreCase = true)) {
                 parts.add(language.t("Running $dur", "运行中 $dur"))
             } else {
                 parts.add(language.t("Running", "运行中"))
             }
         } else {
-            durationLabel?.trim()?.takeIf { it.isNotEmpty() }?.let { parts.add(it) }
+            durationText(language)?.let { parts.add(it) }
             if (exitCode != null) {
                 parts.add(language.t("exit $exitCode", "退出码 $exitCode"))
             } else if (status == CortexStepStatus.ERROR) {
@@ -234,7 +245,9 @@ public data class ConversationActivitySnapshot(
                                 outputText = cmd.outputPreview?.trim()?.takeIf { it.isNotEmpty() },
                                 cwd = cmd.cwd.trim().takeIf { it.isNotEmpty() },
                                 exitCode = cmd.exitCode,
-                                durationLabel = formatDurationMs(cmd.durationMs),
+                                durationMs = cmd.durationMs,
+                                // A command that had to be allowed first began later, and nobody says when.
+                                startedAtEpochMs = if (step.requestedInteraction == null) step.createdAtEpochMs else 0L,
                                 stepIndex = step.stepIndex,
                                 waitingApprovalTitle = if (effectiveStatus == CortexStepStatus.WAITING || effectiveStatus == CortexStepStatus.BLOCKED) {
                                     step.requestedInteraction?.rawSummary
@@ -242,7 +255,6 @@ public data class ConversationActivitySnapshot(
                                     null
                                 },
                                 canStop = false,
-                                startedAtEpochMs = step.createdAtEpochMs,
                                 finishedAtEpochMs = finishedAt(step, cmd.durationMs),
                             ),
                         )
@@ -381,10 +393,11 @@ public data class ConversationActivitySnapshot(
             )
         }
 
-        /** The computer says when a step ended, or how long its command took. */
+        /** The computer says when a step ended, or how long its command took. That helps only when we know when it began. */
         private fun finishedAt(step: CascadeStep, durationMs: Int? = null): Long = when {
             step.completedAtEpochMs > 0L -> step.completedAtEpochMs
-            step.createdAtEpochMs > 0L && durationMs != null && durationMs > 0 -> step.createdAtEpochMs + durationMs
+            step.requestedInteraction == null && step.createdAtEpochMs > 0L && durationMs != null && durationMs > 0 ->
+                step.createdAtEpochMs + durationMs
             else -> 0L
         }
 
@@ -395,16 +408,6 @@ public data class ConversationActivitySnapshot(
                 exitCode == 0 -> CortexStepStatus.DONE
                 else -> CortexStepStatus.ERROR
             }
-        }
-
-        public fun formatDurationMs(durationMs: Int?): String? {
-            if (durationMs == null || durationMs < 0) return null
-            if (durationMs < 1_000) return "<1s"
-            val totalSec = durationMs / 1_000
-            if (totalSec < 60) return "${totalSec}s"
-            val minutes = totalSec / 60
-            val seconds = totalSec % 60
-            return if (seconds > 0) "${minutes}m ${seconds}s" else "${minutes}m"
         }
 
         public fun formatCommandTitle(fallbackSummary: String?, commandLine: String): String {

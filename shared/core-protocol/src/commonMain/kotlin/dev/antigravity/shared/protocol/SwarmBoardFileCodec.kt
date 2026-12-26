@@ -11,7 +11,6 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.longOrNull
-import kotlin.math.max
 
 /**
  * Codec and path resolver for Antigravity native `/swarm` files stored under
@@ -111,7 +110,6 @@ public object SwarmBoardFileCodec {
      */
     public fun parseBoardJsonl(
         text: String,
-        nowEpochMs: Long = currentTimeMillis(),
     ): List<SwarmBoardPost> {
         if (text.isBlank()) return emptyList()
         val posts = mutableListOf<SwarmBoardPost>()
@@ -151,7 +149,7 @@ public object SwarmBoardFileCodec {
                     author = author,
                     channel = channel,
                     body = body,
-                    timestampLabel = formatTimestampLabel(epochMs, rawTime, nowEpochMs),
+                    timestampLabel = if (epochMs <= 0L && rawTime.length <= 16) rawTime else "",
                     seq = seq,
                     mentions = mentions,
                     kind = kind,
@@ -435,18 +433,5 @@ public object SwarmBoardFileCodec {
         val doy = (153 * (m + if (m > 2) -3 else 9) + 2) / 5 + day - 1
         val doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
         return era * 146097 + doe - 719468
-    }
-
-    internal fun formatTimestampLabel(epochMs: Long, rawFallback: String, nowEpochMs: Long): String {
-        if (epochMs <= 0L) {
-            return rawFallback.takeIf { it.isNotEmpty() && it.length <= 16 } ?: "just now"
-        }
-        val diffSec = max(0L, (nowEpochMs - epochMs) / 1000L)
-        return when {
-            diffSec < 60L -> "just now"
-            diffSec < 3600L -> "${diffSec / 60L}m ago"
-            diffSec < 86_400L -> "${diffSec / 3600L}h ago"
-            else -> "${diffSec / 86_400L}d ago"
-        }
     }
 }

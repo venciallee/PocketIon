@@ -27,7 +27,6 @@ import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.ConversationSyncState
-import dev.antigravity.shared.domain.DiffLoadFailure
 import dev.antigravity.shared.domain.ReviewAndVcsState
 import dev.antigravity.shared.domain.from
 import dev.antigravity.shared.model.AntigravityCloudDetector
@@ -41,6 +40,7 @@ import dev.antigravity.shared.model.FilePatchDiff
 import dev.antigravity.shared.model.GitHubPullRequestInfo
 import dev.antigravity.shared.model.SheetListFailure
 import dev.antigravity.shared.model.SheetListState
+import dev.antigravity.shared.model.UeWords
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -356,6 +356,7 @@ private fun rememberArtifactsLoad(
     val latestIsOffline by rememberUpdatedState(isOffline)
     val latestHasRows by rememberUpdatedState(hasRows)
     val latestCanAsk by rememberUpdatedState(canAsk)
+    val latestChannel by rememberUpdatedState(connection.activeHost?.channel)
 
     LaunchedEffect(cascadeId, attempt) {
         if (!latestCanAsk) {
@@ -373,7 +374,7 @@ private fun rememberArtifactsLoad(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Throwable) {
-            thrown = SheetListFailure.from(error)
+            thrown = SheetListFailure.from(error, latestChannel)
         }
         // Not when it was cancelled: then the next one is on its way.
         isLoading = false
@@ -391,21 +392,30 @@ private fun rememberArtifactsLoad(
         wasOffline = isOffline
     }
 
-    // Without rows a rejected session is the answer, whichever of the two requests it hit.
-    val signIn = SheetListFailure(SheetListFailure.Kind.SIGN_IN)
-        .takeIf { !hasRows && review.turnDiffLoadFailure?.kind == DiffLoadFailure.Kind.AUTH }
-    val computer = (summary?.originHostName ?: connection.activeHost?.hostname).orEmpty()
-        .removePrefix("Offline · ")
-        .removePrefix("Connecting · ")
+    val failure = when {
+        coordinator.isVerificationMode -> null
+        // Over the relay no computer can be asked before the next sign-in, so there is nothing to wait for either.
+        connection.needsGoogleSignIn -> connection.failureWithoutClient
+        // The changed files come with another request. Without a row its failure counts too: "No artifacts yet" would be a guess.
+        else -> review.artifactsLoadFailure ?: review.turnDiffLoadFailure?.listFailure.takeIf { !hasRows } ?: thrown
+    }
+    val computer = if (coordinator.isSummaryCloudRuntime(cascadeId, summary)) {
+        UeWords.cloud(lang)
+    } else {
+        (summary?.originHostName ?: connection.activeHost?.hostname).orEmpty()
+            .removePrefix("Offline · ")
+            .removePrefix("Connecting · ")
+    }
     return ArtifactsLoad(
         state = SheetListState.of(
             hasRows = hasRows,
             isLoading = isLoading,
             isOffline = isOffline,
-            failure = review.artifactsLoadFailure ?: signIn ?: thrown,
+            failure = failure,
             what = lang.t("load artifacts", "加载产物"),
             computer = computer,
             language = lang,
+            isPhoneOffline = !coordinator.isVerificationMode && !connection.isDeviceNetworkReachable,
         ),
         retry = ::load,
     )

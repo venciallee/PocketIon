@@ -73,6 +73,8 @@ internal expect fun logProtocolDiagnostic(message: String)
 internal class ManagedPlatformHttpClient(
     public val client: HttpClient,
     private val onEvictIdleConnections: (() -> Unit)? = null,
+    /** True when the engine itself fails a connection that stops answering. */
+    public val detectsSilentConnections: Boolean = false,
 ) {
     public val canEvictInPlace: Boolean
         get() = onEvictIdleConnections != null

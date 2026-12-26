@@ -89,14 +89,12 @@ public struct ConversationActivitySheetView: View {
     // MARK: - State
 
     private var isOffline: Bool {
-        if showcase == .offline { return true }
-        // To the store a computer that rejects the session is offline too. Here the sheet knows better.
-        if failure?.kind == .signIn && store.isDeviceNetworkReachable { return false }
-        return store.isOpenConversationOffline
+        showcase == .offline || store.isOpenConversationOffline
     }
 
     private var failure: SheetListFailure? {
-        showcase == .failed ? SheetListFailure(kind: .noAnswer) : taskFailure
+        if showcase == .failed { return SheetListFailure(kind: .noAnswer) }
+        return store.needsGoogleSignIn ? SheetListFailure(kind: .signIn, isHostRefusal: false) : taskFailure
     }
 
     /// The tasks come from the conversation, which is on the phone already, so there is nothing to wait for. Only Retry
@@ -108,11 +106,9 @@ public struct ConversationActivitySheetView: View {
             isOffline: isOffline,
             failure: failure,
             what: lang.t("load background tasks", "加载后台任务"),
-            computer: store.resolvedHostName(
-                forInstanceUuid: store.activeSummary?.originInstanceUuid,
-                fallback: store.activeSummary?.originHostName
-            ),
-            language: lang
+            computer: store.openConversationComputerName(lang),
+            language: lang,
+            isPhoneOffline: store.hasPairedBackend && !store.isDeviceNetworkReachable
         )
     }
 
@@ -136,7 +132,7 @@ public struct ConversationActivitySheetView: View {
             taskFailure = nil
         } catch {
             guard !Task.isCancelled, !SheetListFailure.isCancellation(error) else { return }
-            taskFailure = SheetListFailure.from(error)
+            taskFailure = SheetListFailure.from(error, channel: store.activeHost.channel)
         }
     }
 
@@ -164,6 +160,7 @@ public struct ConversationActivitySheetView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(rootAccessibilityId)
+        .pageNow()
         .task(id: "\(store.activeCascadeId)|\(initialTab == .swarm)|\(selectedTab == .swarm)") {
             guard !store.isVerificationMode else { return }
             guard initialTab == .swarm || selectedTab == .swarm || !snapshot.hasTasks else { return }
@@ -364,7 +361,7 @@ public struct ConversationActivitySheetView: View {
                             showsChevron: true
                         )
                     }
-                    .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.985, pressedOpacity: 0.90))
+                    .buttonStyle(.pocketIonRow)
                     .accessibilityIdentifier("btn-swarm-open-board")
                 }
                 if !branchName.isEmpty {
@@ -395,7 +392,7 @@ public struct ConversationActivitySheetView: View {
             )
         }()
 
-        return PocketIonSheetNestedCard(cornerRadius: 20) {
+        return PocketIonSheetNestedCard {
             HStack(spacing: PocketIonSpacing.s12) {
                 AntigravityIconBadge(systemName: "sparkles", slot: .ionBlue)
 
@@ -436,7 +433,7 @@ public struct ConversationActivitySheetView: View {
             AntigravityHaptics.selection()
             navPath.append(.workerDetail(member.name))
         } label: {
-            PocketIonSheetNestedCard(cornerRadius: 20) {
+            PocketIonSheetNestedCard {
                 VStack(alignment: .leading, spacing: PocketIonSpacing.s6) {
                     AntigravityBrandMonochromeMark(
                         tint: AntigravityTheme.inkReading,
@@ -714,10 +711,12 @@ public struct ConversationActivitySheetView: View {
                             .lineLimit(1)
                     }
                     Spacer()
-                    if let ts = post.timestampLabel, !ts.isEmpty {
+                    if PocketIonTime.isKnown(post.createdAt) {
+                        RowTime(id: post.id, at: post.createdAt, language: lang)
+                    } else if let ts = post.timestampLabel, !ts.isEmpty {
                         Text(ts)
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(AntigravityTheme.inkMuted)
+                            .pocketIonFont(.footnote)
+                            .foregroundStyle(AntigravityTheme.inkSecondary)
                     }
                 }
                 Text(post.bodyMarkdown)

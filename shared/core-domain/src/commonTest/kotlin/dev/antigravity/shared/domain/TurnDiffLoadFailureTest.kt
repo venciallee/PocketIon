@@ -6,13 +6,16 @@ import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
 import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.RemoteHostInstance
+import dev.antigravity.shared.model.SheetListFailure
 import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
 import dev.antigravity.shared.protocol.AntigravityRpcError
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpStatusCode
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlin.test.Test
@@ -44,6 +47,44 @@ class TurnDiffLoadFailureTest {
         val other = DiffLoadFailure.from(AntigravityRpcError.HttpError(504, "deadline exceeded"), unsupported)
         assertEquals(DiffLoadFailure.Kind.OTHER, other.kind)
         assertTrue(other.detail.contains("504"))
+    }
+
+    @Test
+    fun aSheetsListSaysTheSameAboutTheChangedFiles() {
+        fun listFailure(error: Throwable, channel: RemoteConnectionChannel? = null) =
+            DiffLoadFailure.from(error, "This host does not support Turn Diff", channel).listFailure
+        assertEquals(SheetListFailure.Kind.NO_ANSWER, listFailure(AntigravityRpcError.HttpError(504, "deadline exceeded"))?.kind)
+        assertEquals(SheetListFailure.Kind.OTHER, listFailure(AntigravityRpcError.HttpError(500, "internal"))?.kind)
+        val signIn = assertNotNull(listFailure(AntigravityRpcError.Unauthorized(), RemoteConnectionChannel.CLOUD_RELAY))
+        assertEquals(SheetListFailure.Kind.SIGN_IN, signIn.kind)
+        assertFalse(signIn.isHostRefusal)
+        assertNull(
+            listFailure(AntigravityRpcError.HttpError(404, """{"code":"unimplemented","message":"GetTurnDiff is not implemented"}""")),
+            "A computer without this request has none to show, and that is no failure",
+        )
+    }
+
+    @Test
+    fun aLateDiffOfAnotherConversationIsDropped() = runTest {
+        withContext(Dispatchers.Default) {
+            val store = ReviewAndVcsStore()
+            val asked = CompletableDeferred<Unit>()
+            val gate = CompletableDeferred<Unit>()
+            val slow = clientResponding(HttpStatusCode.GatewayTimeout) {
+                asked.complete(Unit)
+                gate.await()
+            }
+            val late = async { store.refreshTurnDiff(client = slow, cascadeId = "cas-1", fallbackSteps = listOf(editStep())) }
+            asked.await()
+            assertTrue(store.state.value.isLoadingTurnDiff)
+            store.resetForConversation()
+            assertFalse(store.state.value.isLoadingTurnDiff)
+
+            gate.complete(Unit)
+            late.await()
+            assertTrue(store.state.value.diffs.isEmpty())
+            assertNull(store.state.value.turnDiffLoadFailure)
+        }
     }
 
     @Test
@@ -83,8 +124,11 @@ class TurnDiffLoadFailureTest {
         }
     }
 
-    private fun clientResponding(status: HttpStatusCode): AntigravityKmpRpcClient {
-        val engine = MockEngine { respond("host error", status) }
+    private fun clientResponding(status: HttpStatusCode, beforeAnswer: suspend () -> Unit = {}): AntigravityKmpRpcClient {
+        val engine = MockEngine {
+            beforeAnswer()
+            respond("host error", status)
+        }
         return AntigravityKmpRpcClient(
             host = RemoteHostInstance(
                 instanceId = "lan-dev",

@@ -63,10 +63,11 @@ import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.core.ui.theme.wholeLines
 import dev.antigravity.shared.model.SheetRowLine
+import dev.antigravity.shared.model.UeSpec
 
 /**
  * Position of a row inside an Android 16 Material 3 Expressive segmented group (Boards 005, 027,
- * 051, 098, 099, 100, 133): outer corners `20dp`, inner corners `4dp`, separated by `2dp` gaps
+ * 051, 098, 099, 100, 133): outer corners `radii.card`, inner corners `4dp`, separated by `2dp` gaps
  * with zero divider lines.
  */
 enum class PocketIonSegmentedPosition {
@@ -129,7 +130,7 @@ fun PocketIonSegmentedGroup(
 }
 
 /**
- * Solid grouped card container (`20dp` Android / `18dp` compact corners, 1dp hairline border)
+ * Solid grouped card container (`radii.card` corners, 1dp hairline border)
  * for classic grouped lists with inset dividers (Board 001 + Board 002).
  */
 @Composable
@@ -266,13 +267,8 @@ enum class PocketIonRowRhythm {
 @Composable
 internal fun neutralIconBoxColor(): Color {
     val colors = LocalPocketIonStyle.current.colors
-    return if (LocalIsOnSheet.current) colors.inkReading.copy(alpha = ICON_BOX_WASH) else colors.androidIconBoxNeutral
+    return if (LocalIsOnSheet.current) colors.iconBoxOnSheet else colors.androidIconBoxNeutral
 }
-
-private const val ICON_BOX_WASH = 0.07f
-
-/** The dot of a state in a row's second line (`v2-ds-sheets`). */
-private val SubtitleDotSize = 7.dp
 
 /**
  * Unified PocketIon v2 list row enforcing Board 005 vertical text-edge alignment and exact M3 heights:
@@ -287,7 +283,7 @@ fun PocketIonListRow(
     modifier: Modifier = Modifier,
     subtitle: String? = null,
     subtitleMaxLines: Int = 2,
-    /** Two for names that differ only at their end, a branch for example. */
+    /** Two for names that differ only at their end, a branch for example, or where large text must not be cut off. */
     titleLines: Int = 1,
     /** The state's dot in front of [subtitle], which then begins with the state. */
     subtitleDot: Color? = null,
@@ -313,6 +309,9 @@ fun PocketIonListRow(
     subtitleContent: (@Composable () -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
     onLongClickLabel: String? = null,
+    /** For a title or a subtitle with a time in it, what TalkBack says: `5 minutes ago` for `5m ago`. See [TimedLine]. */
+    titleSpoken: String? = null,
+    subtitleSpoken: String? = null,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
@@ -423,19 +422,24 @@ fun PocketIonListRow(
             modifier = Modifier.weight(1f),
             verticalArrangement = if (isRoomy) Arrangement.Top else Arrangement.spacedBy(spacing.s2),
         ) {
-            Text(
-                text = title,
-                style = lineStyle(style.typography.rowTitle).copy(
-                    fontWeight = titleWeight ?: when {
-                        rhythm == PocketIonRowRhythm.COMPACT_CAPSULE -> FontWeight.SemiBold
-                        isOnSheet -> if (selected) FontWeight.SemiBold else FontWeight.Normal
-                        else -> FontWeight.Medium
-                    },
-                ),
-                color = titleColor,
-                maxLines = if (isOnSheet && isLargeText()) titleLines.coerceAtLeast(2) else titleLines,
-                overflow = TextOverflow.Ellipsis,
+            val titleStyle = lineStyle(style.typography.rowTitle).copy(
+                fontWeight = titleWeight ?: when {
+                    rhythm == PocketIonRowRhythm.COMPACT_CAPSULE -> FontWeight.SemiBold
+                    isOnSheet -> if (selected) FontWeight.SemiBold else FontWeight.Normal
+                    else -> FontWeight.Medium
+                },
             )
+            if (titleSpoken != null) {
+                TimedLine(text = title, spoken = titleSpoken, style = titleStyle, color = titleColor, maxLines = titleLines)
+            } else {
+                Text(
+                    text = title,
+                    style = titleStyle,
+                    color = titleColor,
+                    maxLines = if (isOnSheet && isLargeText()) titleLines.coerceAtLeast(2) else titleLines,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             if (subtitleContent != null) {
                 subtitleContent()
             } else if (line != null) {
@@ -453,15 +457,26 @@ fun PocketIonListRow(
                     horizontalArrangement = Arrangement.spacedBy(spacing.s6),
                 ) {
                     if (subtitleDot != null) {
-                        Box(Modifier.size(SubtitleDotSize).background(subtitleDot, CircleShape))
+                        Box(Modifier.size(UeSpec.Row.DOT.dp).background(subtitleDot, CircleShape))
                     }
-                    Text(
-                        text = subtitle.orEmpty(),
-                        style = lineStyle(style.typography.rowSubtitle),
-                        color = colors.inkSecondary,
-                        maxLines = subtitleMaxLines,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    val subtitleStyle = lineStyle(style.typography.rowSubtitle)
+                    if (subtitleSpoken != null) {
+                        TimedLine(
+                            text = subtitle.orEmpty(),
+                            spoken = subtitleSpoken,
+                            style = subtitleStyle,
+                            color = colors.inkSecondary,
+                            maxLines = subtitleMaxLines,
+                        )
+                    } else {
+                        Text(
+                            text = subtitle.orEmpty(),
+                            style = subtitleStyle,
+                            color = colors.inkSecondary,
+                            maxLines = subtitleMaxLines,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
         }
@@ -527,7 +542,7 @@ private fun SheetRowLine.annotated(): AnnotatedString {
 
 /**
  * Nested surface card (Board 002, Board 051, Board 054): outer tonal elevated card (`surfacePopover` /
- * `surfaceElevated`, `24dp`/`20dp` outer radius, 1dp hairline border, zero offscreen shadow) enclosing
+ * `surfaceElevated`, `24dp` or `radii.card` outer radius, 1dp hairline border, zero offscreen shadow) enclosing
  * a header slot, nested inner well/code surface (`surfaceCodeBlock` / `surfaceWell`, `12dp`/`14dp`),
  * and optional footer action slot.
  */
@@ -585,9 +600,9 @@ fun PocketIonNestedSurfaceCard(
 /**
  * Reusable collapsible disclosure container matching Board 157 (Expand & Collapse):
  * - Header stays anchored in place; chevron rotates `0° → 180°` in `200ms` (`Disclosure.chevronSpec`)
- * - Body height expands with spring `.32/.90` (`expandEnterTransition`) and collapses with snappy
- *   no-bounce spring `.24/1.0` (`collapseExitTransition`)
- * - Under `LocalReducedMotion`, height snaps cleanly and revealed content cross-fades in `120ms`.
+ * - Body height expands with Material's `defaultSpatial` (`expandEnterTransition`) and collapses with its
+ *   `fastSpatial` (`collapseExitTransition`)
+ * - Under `LocalReducedMotion`, height snaps cleanly and revealed content takes the one fade.
  */
 @Composable
 fun PocketIonCollapsibleDisclosureCard(
@@ -597,7 +612,7 @@ fun PocketIonCollapsibleDisclosureCard(
     modifier: Modifier = Modifier,
     containerColor: Color = LocalPocketIonStyle.current.colors.surfaceElevated,
     borderColor: Color = LocalPocketIonStyle.current.colors.cardBorder,
-    cornerRadius: Dp = LocalPocketIonStyle.current.radii.segmentedRow,
+    cornerRadius: Dp = LocalPocketIonStyle.current.radii.card,
     showDividerWhenExpanded: Boolean = true,
     toggleContentDescription: String = if (expanded) tr("Collapse", "收起") else tr("Expand", "展开"),
     expandedContent: @Composable ColumnScope.() -> Unit,

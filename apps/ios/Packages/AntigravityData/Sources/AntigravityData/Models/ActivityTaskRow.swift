@@ -114,11 +114,11 @@ public extension ConversationActivityTask {
         case .needsYou, .notLive:
             return nil
         case .running:
-            guard let startedAt, startedAt.isKnownPast(now) else { return computersOwnTime }
-            return PocketIonTime.clock(Int(now.timeIntervalSince(startedAt).rounded(.down)))
+            guard let startedAt, PocketIonTime.isKnown(startedAt, now: now) else { return computersOwnTime }
+            let seconds = Int(now.timeIntervalSince(startedAt).rounded(.down))
+            return style == .voice ? PocketIonTime.took(seconds, style: .voice, language) : PocketIonTime.clock(seconds)
         case .failed, .done:
-            guard let finishedAt, finishedAt.isKnownPast(now) else { return nil }
-            return PocketIonTime.ago(finishedAt, now: now, timeZone: timeZone, style: style, language)
+            return PocketIonTime.agoOrNil(finishedAt, now: now, timeZone: timeZone, style: style, language)
         }
     }
 

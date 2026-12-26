@@ -40,7 +40,7 @@ public data class ConversationPlace(
          * A time that is missing or in the future counts as not known.
          */
         public fun lastSeen(nowMs: Long, vararg candidates: Long?): Long? =
-            candidates.filterNotNull().filter { it > 0L && it <= nowMs + 60_000L }.maxOrNull()
+            candidates.filterNotNull().filter { UeTime.isKnown(it, nowMs) }.maxOrNull()
 
         /**
          * A path or a branch that may break after "/", "\" and "-", so that all of it can be shown. Only for the text on the

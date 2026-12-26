@@ -52,7 +52,7 @@ public struct ConversationPlace: Sendable, Equatable {
     /// The newest of what we know: when the relay last heard from the computer, and when it last answered this phone.
     /// A time that is missing or in the future counts as not known.
     public static func lastSeen(now: Date = Date(), _ candidates: [Date?]) -> Date? {
-        candidates.compactMap { $0 }.filter { $0.isKnownPast(now) }.max()
+        candidates.compactMap { $0 }.filter { PocketIonTime.isKnown($0, now: now) }.max()
     }
 
     /// A path or a branch that may break after "/", "\" and "-", so that all of it can be shown. Only for the text on the

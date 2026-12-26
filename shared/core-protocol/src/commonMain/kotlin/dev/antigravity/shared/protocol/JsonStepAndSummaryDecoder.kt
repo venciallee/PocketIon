@@ -174,7 +174,8 @@ public object JsonStepAndSummaryDecoder {
         trajMeta: JsonObject?,
         sourceMetadata: JsonObject?,
     ): Boolean {
-        val containers = listOfNotNull(obj, sourceMetadata, annotations, trajMeta)
+        val nestedSourceMetadata = trajMeta?.obj("sourceMetadata") ?: trajMeta?.obj("source_metadata")
+        val containers = listOfNotNull(obj, sourceMetadata, nestedSourceMetadata, annotations, trajMeta)
         val hasParentConversation = containers.any { container ->
             nonEmpty(container.str("parentConversationId")) != null ||
                 nonEmpty(container.str("parent_conversation_id")) != null ||
@@ -182,6 +183,12 @@ public object JsonStepAndSummaryDecoder {
                 nonEmpty(container.str("parent_cascade_id")) != null
         }
         if (hasParentConversation) return true
+
+        val hasSubagentSpec = trajMeta?.obj("subagentSpec") != null ||
+            trajMeta?.obj("subagent_spec") != null ||
+            obj.obj("subagentSpec") != null ||
+            obj.obj("subagent_spec") != null
+        if (hasSubagentSpec) return true
 
         val isBattleModeFork = containers.any { container ->
             container.bool("isBattleModeFork") == true ||
@@ -202,6 +209,12 @@ public object JsonStepAndSummaryDecoder {
         }
         if (isSoftDeleted) return true
 
+        val numericSource = obj.int("source") ?: trajMeta?.int("source")
+        if (numericSource == 16) return true // CORTEX_TRAJECTORY_SOURCE_SUBAGENT
+
+        val numericTrajectoryType = obj.int("trajectoryType") ?: obj.int("trajectory_type")
+        if (numericTrajectoryType == 22 || numericTrajectoryType == 23) return true // SIDE_QUESTION / COMMIT_MESSAGE_GENERATION
+
         val sourceTokens = containers.flatMap { container ->
             listOfNotNull(
                 container.str("source"),
@@ -215,7 +228,10 @@ public object JsonStepAndSummaryDecoder {
         }
         return sourceTokens.any { token ->
             val upper = token.trim().uppercase()
-            upper.contains("SIDE_QUESTION") || upper.contains("COMMIT_MESSAGE_GENERATION")
+            upper == "SUBAGENT" ||
+                upper == "CORTEX_TRAJECTORY_SOURCE_SUBAGENT" ||
+                upper.contains("SIDE_QUESTION") ||
+                upper.contains("COMMIT_MESSAGE_GENERATION")
         }
     }
 
@@ -508,10 +524,6 @@ public object JsonStepAndSummaryDecoder {
             trajMeta?.get("lastUserViewTime"),
         ).firstNotNullOfOrNull { parseProtoTimestampEpochMs(it) }
 
-        val finalUpdatedAt = updatedEpochMs ?: nowEpochMs
-        val relativeLabel = obj.str("relativeTimeLabel")
-            ?: formatRelativeTimeLabel(updatedEpochMs, nowEpochMs)
-
         val explicitUnread = listOf(
             obj.bool("markedAsUnread"),
             obj.bool("marked_as_unread"),
@@ -604,8 +616,8 @@ public object JsonStepAndSummaryDecoder {
             stepCount = stepCount,
             currentStepIndex = obj.int("stepIndex") ?: max(1, stepCount),
             totalSteps = obj.int("stepTotal") ?: max(1, stepCount),
-            updatedAtEpochMs = finalUpdatedAt,
-            relativeTimeLabel = relativeLabel,
+            // Not sent: 0, so the lists show no time. Now would be a time that is not true.
+            updatedAtEpochMs = updatedEpochMs ?: 0L,
             statusSubtitle = subtitle,
             isPinned = isPinned,
             isArchived = isArchived,
@@ -2601,19 +2613,6 @@ public object JsonStepAndSummaryDecoder {
         val doy = (153 * m + 2) / 5 + day - 1
         val doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
         return era * 146_097 + doe - 719_468
-    }
-
-    public fun formatRelativeTimeLabel(timestampEpochMs: Long?, nowEpochMs: Long = currentTimeMillis()): String {
-        if (timestampEpochMs == null || timestampEpochMs <= 0L) return "now"
-        val deltaSec = max(0L, (nowEpochMs - timestampEpochMs) / 1000L)
-        return when {
-            deltaSec < 60L -> "now"
-            deltaSec < 3_600L -> "${deltaSec / 60L}m"
-            deltaSec < 86_400L -> "${deltaSec / 3_600L}h"
-            deltaSec < 172_800L -> "Yesterday"
-            deltaSec < 604_800L -> "${deltaSec / 86_400L}d"
-            else -> "${deltaSec / 604_800L}w"
-        }
     }
 
     public fun buildLiveStatusSubtitle(

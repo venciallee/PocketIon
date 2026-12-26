@@ -298,6 +298,8 @@ internal enum CommandRiskAnalyzer {
 /// zero card fill, zero border, zero icon badge, and zero per-step clock.
 private struct ProcessPlainSentenceRow: View {
     let text: String
+    /// The time in `text`, which is never cut.
+    var time: String?
     var textColor: Color = AntigravityTheme.inkSecondary
     var showsChevron: Bool = true
     var isChevronExpanded: Bool = false
@@ -307,6 +309,7 @@ private struct ProcessPlainSentenceRow: View {
             Text(text)
                 .font(.system(size: 13, weight: .regular))
                 .foregroundStyle(textColor)
+                .keepsTime(time, in: text)
                 .lineLimit(2)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
@@ -615,7 +618,7 @@ public struct ProcessAskHistoryRowView: View {
         self.onTap = onTap
     }
 
-    private var sentenceText: String {
+    private var sentence: TimedText {
         let base: String
         switch kind {
         case let .allowed(subject):
@@ -633,15 +636,13 @@ public struct ProcessAskHistoryRowView: View {
                 base = lang.t("You denied \(trimmed)", "你已拒绝 \(trimmed)")
             }
         case .desktopOnly:
-            return lang.t(
+            let text = lang.t(
                 "This ask can only be answered on your computer",
                 "此请求只能在电脑上处理"
             )
+            return TimedText([text], nil, lang)
         }
-        if let relativeTime = ChatRelativeTimeFormatter.format(date: createdAt, language: lang) {
-            return "\(base) · \(relativeTime)"
-        }
-        return base
+        return TimedText([base], createdAt, lang)
     }
 
     private var textColor: Color {
@@ -654,11 +655,15 @@ public struct ProcessAskHistoryRowView: View {
     }
 
     public var body: some View {
-        let row = ProcessPlainSentenceRow(
-            text: sentenceText,
-            textColor: textColor,
-            showsChevron: false
-        )
+        let row = AtPageNow { page in
+            ProcessPlainSentenceRow(
+                text: sentence.string(at: page),
+                time: sentence.time(at: page),
+                textColor: textColor,
+                showsChevron: false
+            )
+            .accessibilityLabel(sentence.string(at: page, .voice))
+        }
         if let onTap {
             Button {
                 AntigravityHaptics.selection()
@@ -782,7 +787,7 @@ internal struct VoiceCallSummaryCardView: View {
                         .foregroundStyle(AntigravityTheme.inkSecondary)
                 }
                 .padding(.leading, PocketIonSpacing.rowDividerInset)
-                .padding(.trailing, PocketIonSpacing.s14)
+                .padding(.trailing, PocketIonSpacing.rowTrailingInset)
                 .padding(.vertical, PocketIonSpacing.s8)
             }
         }
@@ -794,7 +799,7 @@ internal struct VoiceCallSummaryCardView: View {
 public enum ApprovalCardPresentationStyle: Sendable, Equatable {
     /// Floating Liquid Glass dock above composer (`r=26`, `16pt` padding, `50pt` CTAs).
     case docked
-    /// Solid grouped card inside transcript stream or sheet (`r=18`, `16pt` padding, `36pt` CTAs).
+    /// Solid grouped card inside transcript stream or sheet (`PocketIonRadii.card`, `16pt` padding, `36pt` CTAs).
     case inlineCard
 }
 

@@ -63,17 +63,19 @@ public struct ConversationActivityTask: Codable, Sendable, Equatable, Hashable, 
     public var outputText: String?
     public var cwd: String?
     public var exitCode: Int?
+    /// The computer's own text, `4/7` or `2m`. What we measured is `durationMs`.
     public var durationLabel: String?
+    public var durationMs: Int?
+    /// Where the clock of a running task counts from. nil when that isn't known.
+    public var startedAt: Date?
+    /// nil when that isn't known, or while it runs.
+    public var finishedAt: Date?
     public var stepIndex: Int?
     public var modelLabel: String?
     public var waitingApprovalTitle: String?
     public var subagentId: String?
     public var backgroundTaskId: String?
     public var canStop: Bool
-    /// `nil`: not known.
-    public var startedAt: Date?
-    /// `nil`: not known, or still running.
-    public var finishedAt: Date?
 
     public init(
         id: String,
@@ -85,14 +87,15 @@ public struct ConversationActivityTask: Codable, Sendable, Equatable, Hashable, 
         cwd: String? = nil,
         exitCode: Int? = nil,
         durationLabel: String? = nil,
+        durationMs: Int? = nil,
+        startedAt: Date? = nil,
+        finishedAt: Date? = nil,
         stepIndex: Int? = nil,
         modelLabel: String? = nil,
         waitingApprovalTitle: String? = nil,
         subagentId: String? = nil,
         backgroundTaskId: String? = nil,
-        canStop: Bool = false,
-        startedAt: Date? = nil,
-        finishedAt: Date? = nil
+        canStop: Bool = false
     ) {
         self.id = id
         self.kind = kind
@@ -103,14 +106,15 @@ public struct ConversationActivityTask: Codable, Sendable, Equatable, Hashable, 
         self.cwd = cwd
         self.exitCode = exitCode
         self.durationLabel = durationLabel
+        self.durationMs = durationMs
+        self.startedAt = startedAt
+        self.finishedAt = finishedAt
         self.stepIndex = stepIndex
         self.modelLabel = modelLabel
         self.waitingApprovalTitle = waitingApprovalTitle
         self.subagentId = subagentId
         self.backgroundTaskId = backgroundTaskId
         self.canStop = canStop
-        self.startedAt = startedAt
-        self.finishedAt = finishedAt
     }
 
     public var isWaiting: Bool {
@@ -151,19 +155,27 @@ public struct ConversationActivityTask: Codable, Sendable, Equatable, Hashable, 
         }
     }
 
+    /// `42s` when it is over, otherwise the computer's own text. A length measured while it still runs would stand
+    /// still, so there the clock counts from `startedAt`.
+    public func durationText(for language: AppLanguage) -> String? {
+        if !isRunning, let took = PocketIonTime.tookOrNil(milliseconds: durationMs, language) { return took }
+        let label = durationLabel?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return label.isEmpty ? nil : label
+    }
+
     public func subtitleLine(for language: AppLanguage) -> String {
         var parts: [String] = [kindDisplayTitle(for: language)]
         if isWaiting {
             parts.append(language.t("Needs approval", "等待审批"))
         } else if isRunning {
-            let dur = durationLabel?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let dur = durationText(for: language) ?? ""
             if !dur.isEmpty && dur.lowercased() != "running" {
                 parts.append(language.t("Running \(dur)", "运行中 \(dur)"))
             } else {
                 parts.append(language.t("Running", "运行中"))
             }
         } else {
-            if let dur = durationLabel?.trimmingCharacters(in: .whitespacesAndNewlines), !dur.isEmpty {
+            if let dur = durationText(for: language) {
                 parts.append(dur)
             }
             if let code = exitCode {
@@ -318,14 +330,15 @@ public struct ConversationActivitySnapshot: Sendable, Equatable {
                             outputText: (trimmedOutput?.isEmpty == false) ? trimmedOutput : nil,
                             cwd: trimmedCwd.isEmpty ? nil : trimmedCwd,
                             exitCode: cmd.exitCode,
-                            durationLabel: formatDurationMs(cmd.durationMs),
+                            durationMs: cmd.durationMs,
+                            // A command that had to be allowed first began later, and nobody says when.
+                            startedAt: step.requestedInteraction == nil ? startedAt(step) : nil,
+                            finishedAt: finishedAt(step, durationMs: cmd.durationMs),
                             stepIndex: step.stepIndex,
                             waitingApprovalTitle: (effectiveStatus == .waiting || effectiveStatus == .blocked)
                                 ? step.requestedInteraction?.rawSummary
                                 : nil,
-                            canStop: false,
-                            startedAt: startedAt(step),
-                            finishedAt: finishedAt(step, durationMs: cmd.durationMs)
+                            canStop: false
                         )
                     )
                 }
@@ -356,13 +369,13 @@ public struct ConversationActivitySnapshot: Sendable, Equatable {
                             status: effectiveStatus,
                             commandText: cmdSpec,
                             outputText: summary.isEmpty ? nil : summary,
+                            startedAt: startedAt(step),
+                            finishedAt: finishedAt(step),
                             stepIndex: step.stepIndex,
                             modelLabel: model.isEmpty ? nil : model,
                             waitingApprovalTitle: (waitingTitle?.isEmpty == false) ? waitingTitle : nil,
                             subagentId: sub.subagentId,
-                            canStop: isActive && supportsStopSubagent,
-                            startedAt: startedAt(step),
-                            finishedAt: finishedAt(step)
+                            canStop: isActive && supportsStopSubagent
                         )
                     )
                 }
@@ -387,10 +400,10 @@ public struct ConversationActivitySnapshot: Sendable, Equatable {
                             commandText: script.isEmpty ? nil : script,
                             outputText: phasesText.isEmpty ? nil : phasesText,
                             durationLabel: "\(wf.completedAgents)/\(max(1, wf.totalAgents))",
-                            stepIndex: step.stepIndex,
-                            canStop: false,
                             startedAt: startedAt(step),
-                            finishedAt: finishedAt(step)
+                            finishedAt: finishedAt(step),
+                            stepIndex: step.stepIndex,
+                            canStop: false
                         )
                     )
                 }
@@ -463,13 +476,13 @@ public struct ConversationActivitySnapshot: Sendable, Equatable {
 
     /// A step without a time has 0 there.
     private static func startedAt(_ step: CascadeStep) -> Date? {
-        step.createdAt.timeIntervalSince1970 > 1 ? step.createdAt : nil
+        PocketIonTime.isKnown(step.createdAt) ? step.createdAt : nil
     }
 
-    /// The computer says when a step ended, or how long its command took.
+    /// The computer says when a step ended, or how long its command took. That helps only when we know when it began.
     private static func finishedAt(_ step: CascadeStep, durationMs: Int? = nil) -> Date? {
-        if let completedAt = step.completedAt, completedAt.timeIntervalSince1970 > 1 { return completedAt }
-        guard let startedAt = startedAt(step), let durationMs, durationMs > 0 else { return nil }
+        if let completedAt = step.completedAt, PocketIonTime.isKnown(completedAt) { return completedAt }
+        guard step.requestedInteraction == nil, let startedAt = startedAt(step), let durationMs, durationMs > 0 else { return nil }
         return startedAt.addingTimeInterval(Double(durationMs) / 1_000)
     }
 
@@ -477,16 +490,6 @@ public struct ConversationActivitySnapshot: Sendable, Equatable {
         if stepStatus != .unspecified { return stepStatus }
         guard let code = exitCode else { return .done }
         return code == 0 ? .done : .error
-    }
-
-    public static func formatDurationMs(_ durationMs: Int?) -> String? {
-        guard let ms = durationMs, ms >= 0 else { return nil }
-        if ms < 1_000 { return "<1s" }
-        let totalSec = ms / 1_000
-        if totalSec < 60 { return "\(totalSec)s" }
-        let minutes = totalSec / 60
-        let seconds = totalSec % 60
-        return seconds > 0 ? "\(minutes)m \(seconds)s" : "\(minutes)m"
     }
 
     public static func formatCommandTitle(fallbackSummary: String?, commandLine: String) -> String {

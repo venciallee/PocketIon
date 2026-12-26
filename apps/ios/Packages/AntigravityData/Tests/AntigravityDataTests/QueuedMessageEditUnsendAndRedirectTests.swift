@@ -39,7 +39,8 @@ final class QueuedMessageEditUnsendAndRedirectTests: XCTestCase {
 
     private func markTurnIdle(_ store: AntigravitySessionStore, cascadeId: String? = nil) async {
         let cid = cascadeId ?? store.activeCascadeId
-        for _ in 0..<20 where store.hasInFlightSend(for: cid) {
+        // Up to 10 s: on a busy machine the send needs more than a moment, and the queue stays as it is until it ended
+        for _ in 0..<1_000 where store.hasInFlightSend(for: cid) {
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
         if let idx = store.summaries.firstIndex(where: { $0.cascadeId == cid }) {

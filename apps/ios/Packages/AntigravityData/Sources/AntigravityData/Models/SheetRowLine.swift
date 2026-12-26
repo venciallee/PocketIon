@@ -51,11 +51,3 @@ extension String {
             .first { !$0.isEmpty }
     }
 }
-
-extension Date {
-    /// Two clocks are never quite the same: up to a minute ahead of the phone's is now. Further ahead, or 0, isn't a
-    /// time anybody told us.
-    func isKnownPast(_ now: Date) -> Bool {
-        timeIntervalSince1970 > 1 && timeIntervalSince(now) <= 60
-    }
-}

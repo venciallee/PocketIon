@@ -1,5 +1,8 @@
 package dev.antigravity.android.core.ui.components
 
+import android.annotation.SuppressLint
+import android.view.MotionEvent
+import android.view.View
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -89,6 +92,7 @@ internal fun PocketIonSheetFrame(
     handleTag: String = SheetTags().handle,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    CountsAsOpenSheet()
     val style = LocalPocketIonStyle.current
     val radius = style.profile.sheetCornerRadius
     // A new window starts with the system's own of these, not with the ones around the caller.
@@ -123,6 +127,19 @@ internal fun PocketIonSheetFrame(
             Column(content = content)
         }
     }
+}
+
+/**
+ * For a view in a sheet that scrolls by itself, such as a web page: a drag that starts on it is its own and doesn't move
+ * the sheet. Asked for at every touch, because Compose forgets it when the finger goes up.
+ */
+@SuppressLint("ClickableViewAccessibility") // It only listens. The view still gets the touch, and its click.
+fun View.keepsItsDrags(onTouch: () -> Unit = {}) = setOnTouchListener { view, event ->
+    if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+        view.parent?.requestDisallowInterceptTouchEvent(true)
+        onTouch()
+    }
+    false
 }
 
 /** The handle with the room above and under it. */

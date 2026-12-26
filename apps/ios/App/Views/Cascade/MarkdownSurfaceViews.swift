@@ -36,34 +36,38 @@ internal struct MarkdownExpandCapsule: View {
     let action: () -> Void
 
     @Environment(\.appLanguage) private var lang
+    @Environment(\.dynamicTypeSize) private var textSize
 
-    private static let height: CGFloat = 30
+    private static let leastHeight: CGFloat = 30
     private static let touchHeight: CGFloat = 44
 
     var body: some View {
+        let word = MarkdownTextStyle.footnote.metrics(at: textSize)
+        let height = max(Self.leastHeight, word.lineHeight + 12)
+        let touchHeight = max(Self.touchHeight, height)
         Button {
             AntigravityHaptics.selection()
             action()
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: "arrow.up.left.and.arrow.down.right")
-                    .font(.system(size: 11, weight: .semibold))
-                    .frame(width: 13, height: 13)
+                    .font(.system(size: 11 * word.scale, weight: .semibold))
+                    .frame(width: 13 * word.scale, height: 13 * word.scale)
                 Text(lang.t("Expand", "展开"))
-                    .font(.system(size: 13, weight: .semibold))
+                    .markdownText(.footnote, weight: .semibold)
                     .lineLimit(1)
                     .fixedSize()
             }
             .foregroundStyle(AntigravityTheme.inkReading)
             .padding(.horizontal, 12)
-            .frame(height: Self.height)
+            .frame(height: height)
             .background(AntigravityTheme.surfaceTonalCapsule, in: Capsule())
-            .frame(height: Self.touchHeight)
+            .frame(height: touchHeight)
             .contentShape(Rectangle())
         }
         .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.8))
         // The touch area is taller than the capsule; the layout only counts the capsule.
-        .padding(.vertical, (Self.height - Self.touchHeight) / 2)
+        .padding(.vertical, (height - touchHeight) / 2)
         .accessibilityLabel(accessibilityLabel)
         .accessibilityIdentifier(accessibilityIdentifier)
     }
@@ -72,26 +76,58 @@ internal struct MarkdownExpandCapsule: View {
 /// Under something that is cut off: what is in view at the left, Expand at the right.
 internal struct MarkdownFootLine: View {
     let text: String
+    /// Set for a text that changes and is never cut, a count: the longest it gets, so nothing moves when it changes.
+    var longestText: String?
     let accessibilityLabel: String
     let accessibilityIdentifier: String
     let onExpand: () -> Void
 
+    @Environment(\.dynamicTypeSize) private var textSize
+
     var body: some View {
-        HStack(spacing: 16) {
-            Text(verbatim: text)
-                .markdownText(.footnote)
-                .monospacedDigit()
-                .foregroundStyle(AntigravityTheme.inkMuted)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            MarkdownExpandCapsule(
-                accessibilityLabel: accessibilityLabel,
-                accessibilityIdentifier: accessibilityIdentifier,
-                action: onExpand
-            )
+        Group {
+            if longestText != nil || textSize.isAccessibilitySize {
+                // Without room for both, Expand goes under the text.
+                ViewThatFits(in: .horizontal) {
+                    oneLine
+                    VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
+                        words.lineLimit(longestText == nil ? 1 : nil)
+                        capsule.frame(maxWidth: .infinity, alignment: .trailing)
+                    }
+                }
+            } else {
+                oneLine
+            }
         }
-        .padding(.top, 8)
+        .padding(.top, PocketIonSpacing.s8)
+    }
+
+    private var oneLine: some View {
+        HStack(spacing: PocketIonSpacing.s16) {
+            words
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            capsule
+        }
+    }
+
+    private var words: some View {
+        ZStack(alignment: .topLeading) {
+            if let longestText { Text(verbatim: longestText).hidden() }
+            Text(verbatim: text)
+        }
+        .markdownText(.footnote)
+        .monospacedDigit()
+        .foregroundStyle(AntigravityTheme.inkMuted)
+        .truncationMode(.middle)
+    }
+
+    private var capsule: some View {
+        MarkdownExpandCapsule(
+            accessibilityLabel: accessibilityLabel,
+            accessibilityIdentifier: accessibilityIdentifier,
+            action: onExpand
+        )
     }
 }
 
@@ -305,78 +341,7 @@ internal enum MarkdownHostNotice {
     }
 }
 
-// MARK: - Full screen
-
-/// Close at the left, what it is in the middle, share at the right: a table, a page or a diagram on its own screen.
-internal struct MarkdownFullScreenFrame<Extra: View, Content: View>: View {
-    let title: String
-    let subtitle: String
-    let closeIdentifier: String
-    let shareIdentifier: String
-    let onShare: (() -> Void)?
-    /// A second button beside Share, if the content has one.
-    @ViewBuilder let extra: Extra
-    @ViewBuilder let content: Content
-
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.appLanguage) private var lang
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                AntigravityGlassIconButton(
-                    systemImage: "xmark",
-                    diameter: 44,
-                    iconSize: 17,
-                    accessibilityLabel: lang.t("Close", "关闭"),
-                    accessibilityIdentifier: closeIdentifier
-                ) {
-                    dismiss()
-                }
-                Spacer(minLength: 0)
-                AntigravityGlassEffectGroup(spacing: 8) {
-                    HStack(spacing: 8) {
-                        extra
-                        if let onShare {
-                            AntigravityGlassIconButton(
-                                systemImage: "square.and.arrow.up",
-                                diameter: 44,
-                                iconSize: 17,
-                                accessibilityLabel: lang.t("Share", "分享"),
-                                accessibilityIdentifier: shareIdentifier,
-                                action: onShare
-                            )
-                        }
-                    }
-                }
-            }
-            .overlay {
-                VStack(spacing: 0) {
-                    Text(verbatim: title)
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                    if !subtitle.isEmpty {
-                        Text(verbatim: subtitle)
-                            .font(.system(size: 13))
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                    }
-                }
-                .lineLimit(1)
-                .truncationMode(.middle)
-                // Two buttons at the right at most; the title stays in the middle.
-                .padding(.horizontal, 104)
-                .accessibilityElement(children: .combine)
-                .accessibilityAddTraits(.isHeader)
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 8)
-            .padding(.bottom, 16)
-            content
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        }
-        .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
-    }
-}
+// MARK: - Share sheet
 
 /// The system share sheet.
 internal struct MarkdownShareSheet: UIViewControllerRepresentable {

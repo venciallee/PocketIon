@@ -6,55 +6,6 @@ import UIKit
 
 // MARK: - UE07 Native Chat Stream Cards (`StepCellViews.swift`)
 
-/// Concise relative-timestamp formatter matching Antigravity Remote Control (`just now`, `2m ago`, `1h ago`).
-public enum ChatRelativeTimeFormatter: Sendable {
-    public static func format(date: Date?, now: Date = Date(), language: AppLanguage) -> String? {
-        guard let date, date.timeIntervalSince1970 > 1_000_000_000 else { return nil }
-        let elapsedSeconds = max(0, Int(now.timeIntervalSince(date)))
-        if elapsedSeconds < 60 {
-            return language.t("just now", "刚刚")
-        }
-        let minutes = elapsedSeconds / 60
-        if minutes < 60 {
-            return language.t("\(minutes)m ago", "\(minutes)分钟前")
-        }
-        let hours = minutes / 60
-        if hours < 24 {
-            return language.t("\(hours)h ago", "\(hours)小时前")
-        }
-        let days = hours / 24
-        if days < 30 {
-            return language.t("\(days)d ago", "\(days)天前")
-        }
-        return date.formatted(.dateTime.month(.abbreviated).day())
-    }
-}
-
-/// Renders relative timestamps without creating a per-row `TimelineView` timer for historical
-/// messages (>= 1 hour old) so scrolling long conversations never mounts dozens of live timers.
-private struct RelativeTimeLabelView: View {
-    let date: Date
-    let isAnimated: Bool
-    let lang: AppLanguage
-
-    var body: some View {
-        let shouldTick = isAnimated && Date().timeIntervalSince(date) < 3600
-        if shouldTick {
-            TimelineView(.periodic(from: .now, by: 60.0)) { context in
-                if let label = ChatRelativeTimeFormatter.format(date: date, now: context.date, language: lang) {
-                    Text(label)
-                        .font(.caption)
-                        .foregroundStyle(AntigravityTheme.inkMuted)
-                }
-            }
-        } else if let label = ChatRelativeTimeFormatter.format(date: date, language: lang) {
-            Text(label)
-                .font(.caption)
-                .foregroundStyle(AntigravityTheme.inkMuted)
-        }
-    }
-}
-
 /// Previous user prompt bubble with context chips `[@transfers.go]` `[Skill · go-testing]`
 /// and Antigravity Remote Control–aligned metadata/action footer (`just now  ⧉  ↩`).
 public struct UserPromptContextBubbleView: View {
@@ -625,9 +576,10 @@ private struct AssistantMessageFooterRow: View {
     var isHistoricalFork: Bool = false
     var isForking: Bool = false
     var createdAt: Date? = nil
-    var isAnimatedRelativeTime: Bool = true
     var onFork: (ForkConversationTarget) -> Void = { _ in }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.appLanguage) private var lang
+    @Environment(\.dynamicTypeSize) private var textSize
     @State private var didCopy: Bool = false
     @State private var showFeedbackToast: Bool = false
     @State private var feedbackToastTask: Task<Void, Never>? = nil
@@ -789,15 +741,15 @@ private struct AssistantMessageFooterRow: View {
                 .accessibilityAddTraits(selectedFeedback == .negative ? .isSelected : [])
                 .accessibilityIdentifier("btn-assistant-thumbs-down-\(stepIndex)")
 
-                if let createdAt, createdAt.timeIntervalSince1970 > 1_000_000_000 {
-                    RelativeTimeLabelView(
-                        date: createdAt,
-                        isAnimated: isAnimatedRelativeTime,
-                        lang: lang
-                    )
-                    .frame(height: Self.buttonSize)
+                TimedText(createdAt, lang) { $0 ?? "" }
+                    .font(.caption)
+                    .foregroundStyle(AntigravityTheme.inkMuted)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .frame(minHeight: Self.buttonSize)
                     .padding(.leading, 6)
-                }
+                    // The time isn't inside a button, so it grows with the text of the reply.
+                    .dynamicTypeSize(textSize)
 
                 Spacer(minLength: 0)
             }
@@ -827,18 +779,18 @@ private struct AssistantMessageFooterRow: View {
             feedbackToastTask?.cancel()
             feedbackToastTask = nil
             if newValue != nil {
-                withAnimation(.easeOut(duration: 0.16)) {
+                withAnimation(AntigravityMotion.fade(0.16, reduceMotion: reduceMotion)) {
                     showFeedbackToast = true
                 }
                 feedbackToastTask = Task { @MainActor in
                     try? await Task.sleep(nanoseconds: 2_000_000_000)
                     guard !Task.isCancelled else { return }
-                    withAnimation(.easeIn(duration: 0.16)) {
+                    withAnimation(AntigravityMotion.fade(0.16, reduceMotion: reduceMotion)) {
                         showFeedbackToast = false
                     }
                 }
             } else {
-                withAnimation(.easeIn(duration: 0.12)) {
+                withAnimation(AntigravityMotion.fade(0.12, reduceMotion: reduceMotion)) {
                     showFeedbackToast = false
                 }
             }
@@ -875,6 +827,11 @@ public struct CollapsibleThoughtRowView: View {
         self.store = store
     }
 
+    private var thoughtLabel: String {
+        let took = PocketIonTime.took(durationSeconds, lang)
+        return lang.t("Thought for \(took)", "思考了 \(took)")
+    }
+
     public var body: some View {
         PocketIonGroupedCard {
             Button {
@@ -908,7 +865,7 @@ public struct CollapsibleThoughtRowView: View {
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(AntigravityTheme.inkReading)
                     } else {
-                        Text(lang.t("Thought for \(durationSeconds)s", "思考了 \(durationSeconds) 秒"))
+                        Text(thoughtLabel)
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(AntigravityTheme.inkReading)
                     }
@@ -922,7 +879,7 @@ public struct CollapsibleThoughtRowView: View {
                         .animation(AntigravityMotion.chevronRotate(reduceMotion: reduceMotion), value: isExpanded)
                 }
                 .padding(.leading, PocketIonSpacing.rowLeadingInset)
-                .padding(.trailing, PocketIonSpacing.s14)
+                .padding(.trailing, PocketIonSpacing.rowTrailingInset)
                 .padding(.vertical, PocketIonSpacing.s10)
                 .frame(minHeight: PocketIonSpacing.streamCardMinHeight)
                 .contentShape(Rectangle())
@@ -1153,7 +1110,7 @@ public struct SevenSegmentTaskProgressCardView: View {
         .padding(.top, PocketIonSpacing.s12)
         .padding(.bottom, PocketIonSpacing.s12)
         .padding(.leading, PocketIonSpacing.s16)
-        .padding(.trailing, PocketIonSpacing.s14)
+        .padding(.trailing, PocketIonSpacing.rowTrailingInset)
         .background(AntigravityTheme.surfaceCard)
         .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
         .overlay(
@@ -1420,7 +1377,7 @@ public enum StepsRailMetrics {
     public static let planMarkGap: CGFloat = 8
     public static let planLeadingInset: CGFloat = 3
     public static let planBottomSpacing: CGFloat = 6
-    public static let expandSpring: Animation = .spring(response: 0.32, dampingFraction: 0.90)
+    public static let expandSpring: Animation = AntigravityMotion.expandHeight()
 }
 
 public enum StepsRailMarkKind: Equatable, Sendable {
@@ -1736,7 +1693,8 @@ private struct StepsRailSentenceLineView: View {
                     startedAt: liveClockStartedAt,
                     fallbackDurationSeconds: liveClockFallbackSeconds,
                     shouldAnimateLive: shouldAnimateLive,
-                    fontSize: type.pointSize
+                    fontSize: type.pointSize,
+                    lang: lang
                 )
                 .fixedSize(horizontal: true, vertical: false)
             }
@@ -1757,31 +1715,30 @@ private struct LiveTurnClockLabelOnlyView: View {
     let fallbackDurationSeconds: Int?
     let shouldAnimateLive: Bool
     let fontSize: CGFloat
+    let lang: AppLanguage
 
-    @ViewBuilder
-    private func clockText(_ label: String?) -> some View {
-        if let label, !label.isEmpty {
-            Text("  \(label)")
-                .font(.system(size: fontSize, weight: .regular))
-                .monospacedDigit()
-                .foregroundStyle(AntigravityTheme.inkMuted)
-                .lineLimit(1)
-        }
+    private func clockText(_ seconds: Int) -> some View {
+        Text("  \(PocketIonTime.clock(seconds))")
+            .font(.system(size: fontSize, weight: .regular))
+            .monospacedDigit()
+            .foregroundStyle(AntigravityTheme.inkMuted)
+            .lineLimit(1)
+            .accessibilityLabel(PocketIonTime.took(seconds, style: .voice, lang))
     }
 
     var body: some View {
         if let startedAt, startedAt.timeIntervalSince1970 > 1_000_000_000 {
             if shouldAnimateLive {
                 TimelineView(.periodic(from: .now, by: 1.0)) { context in
-                    let elapsed = max(1, Int(context.date.timeIntervalSince(startedAt)))
-                    clockText(CascadeEvidenceGroupMetadata.formatClockElapsedSeconds(elapsed))
+                    let elapsed = max(1, Int((PageNow.standsAt ?? context.date).timeIntervalSince(startedAt)))
+                    clockText(elapsed)
                 }
             } else {
-                let elapsed = fallbackDurationSeconds ?? max(1, Int(Date().timeIntervalSince(startedAt)))
-                clockText(CascadeEvidenceGroupMetadata.formatClockElapsedSeconds(elapsed))
+                let elapsed = fallbackDurationSeconds ?? max(1, Int((PageNow.standsAt ?? Date()).timeIntervalSince(startedAt)))
+                clockText(elapsed)
             }
         } else if let fallbackDurationSeconds, fallbackDurationSeconds > 0 {
-            clockText(CascadeEvidenceGroupMetadata.formatClockElapsedSeconds(fallbackDurationSeconds))
+            clockText(fallbackDurationSeconds)
         }
     }
 }
@@ -2388,7 +2345,7 @@ private struct ExecutedCommandExpandableView: View {
             )
             .padding(.leading, StepsRailMetrics.textLeadingFromGutter)
             .padding(.bottom, 8)
-            .transition(.opacity.animation(.easeOut(duration: 0.15)))
+            .transition(.opacity.animation(AntigravityMotion.fade(0.15, reduceMotion: reduceMotion)))
         }
     }
 
@@ -2481,14 +2438,9 @@ public struct CommandOutputFullScreenSheetView: View {
     }
 
     private var resolvedSubtitle: String? {
-        let durationLabel = RunCommandPayload.formatDuration(ms: durationMs)
-        if isRunning {
-            if let durationLabel {
-                return lang.t("Running · \(durationLabel)", "运行中 · \(durationLabel)")
-            }
-            return lang.t("Running…", "运行中…")
-        }
-        if let durationLabel {
+        // The sheet shows the command as it was when it opened, so a clock here would stand still.
+        if isRunning { return lang.t("Running…", "运行中…") }
+        if let durationLabel = PocketIonTime.tookOrNil(milliseconds: durationMs, lang) {
             if let code = exitCode, code != 0 {
                 return lang.t("Finished in \(durationLabel) · exit \(code)", "用时 \(durationLabel) · 退出码 \(code)")
             }
@@ -3254,7 +3206,7 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.leading, StepsRailMetrics.textLeadingFromGutter)
                         .padding(.bottom, 8)
-                        .transition(.opacity.animation(.easeOut(duration: 0.15)))
+                        .transition(.opacity.animation(AntigravityMotion.fade(0.15, reduceMotion: reduceMotion)))
                 }
             }
         } else if step.type == .readUrlContent || step.type == .browserSubagent {
@@ -3318,7 +3270,7 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.leading, StepsRailMetrics.textLeadingFromGutter)
                         .padding(.bottom, 8)
-                        .transition(.opacity.animation(.easeOut(duration: 0.15)))
+                        .transition(.opacity.animation(AntigravityMotion.fade(0.15, reduceMotion: reduceMotion)))
                 }
             }
         } else {
@@ -3545,7 +3497,6 @@ public struct CascadeStepCellView: View {
                                     isHistoricalFork: isHistoricalFork,
                                     isForking: store.isForkingConversation,
                                     createdAt: step.createdAt,
-                                    isAnimatedRelativeTime: shouldAnimateLive,
                                     onFork: { target in
                                         store.forkConversation(fromStep: step, target: target)
                                     }
@@ -3698,7 +3649,7 @@ public struct CascadeStepCellView: View {
                                     .foregroundStyle(AntigravityTheme.inkMuted)
                             }
                             .padding(.leading, PocketIonSpacing.rowLeadingInset)
-                            .padding(.trailing, PocketIonSpacing.s14)
+                            .padding(.trailing, PocketIonSpacing.rowTrailingInset)
                             .padding(.vertical, PocketIonSpacing.s10)
                             .frame(minHeight: PocketIonSpacing.streamCardMinHeight)
                             .contentShape(Rectangle())
@@ -3949,6 +3900,7 @@ public struct CascadeStepCellView: View {
 private struct ErrorMessageStepCardView: View {
     let step: CascadeStep
     let store: AntigravitySessionStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.appLanguage) private var lang
     @State private var isCompactExpanded: Bool = false
     @State private var isDetailExpanded: Bool = false
@@ -4038,7 +3990,7 @@ private struct ErrorMessageStepCardView: View {
     private var compactRecoveredErrorBody: some View {
         VStack(alignment: .leading, spacing: 6) {
             Button {
-                withAnimation(.easeInOut(duration: 0.18)) {
+                withAnimation(AntigravityMotion.contentCrossfade(reduceMotion: reduceMotion)) {
                     isCompactExpanded.toggle()
                 }
             } label: {
@@ -4121,7 +4073,7 @@ private struct ErrorMessageStepCardView: View {
             HStack(alignment: .firstTextBaseline, spacing: PocketIonSpacing.s8) {
                 Button {
                     guard canExpand else { return }
-                    withAnimation(.easeInOut(duration: 0.18)) {
+                    withAnimation(AntigravityMotion.contentCrossfade(reduceMotion: reduceMotion)) {
                         isDetailExpanded.toggle()
                     }
                 } label: {
@@ -4208,7 +4160,7 @@ private struct ErrorMessageStepCardView: View {
     private var detailDisclosureBlock: some View {
         if let detail = detailText {
             Button {
-                withAnimation(.easeInOut(duration: 0.16)) {
+                withAnimation(AntigravityMotion.fade(0.16, reduceMotion: reduceMotion)) {
                     isDetailExpanded.toggle()
                 }
             } label: {

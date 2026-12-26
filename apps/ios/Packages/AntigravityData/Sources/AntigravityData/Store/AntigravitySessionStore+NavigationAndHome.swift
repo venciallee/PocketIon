@@ -646,7 +646,7 @@ extension AntigravitySessionStore {
         waitingApprovalSummaries(for: scope).count
     }
 
-    /// Unified Home `Unread` summaries matching `SidebarTaskStatusHelper.classifyConversation == .unreadDone`
+    /// Unified Home `Unread` summaries matching `SidebarTaskStatusHelper.isUnreadConversation`
     /// (`isUnread`, not archived, not waiting for approval, and not running/pending/background-working).
     /// Includes both completed (`DONE`/`UNSPECIFIED`) and failed (`ERROR`/`CANCELLED`) unread turns,
     /// sorted most recently finished first. Pure in-memory O(S) projection with zero network calls.
@@ -664,15 +664,11 @@ extension AntigravitySessionStore {
                     && !summary.wasRunningWhenHostWasLost
                     && !isUnsentLocalNewConversation(summary.cascadeId)
                     && (!applyHostScope || summaryMatchesHostScope(summary, scope: scope))
-                    && SidebarTaskStatusHelper.classifyConversation(
-                        status: summary.status,
-                        pendingInteractionTitle: summary.pendingInteractionTitle,
-                        isUnread: summary.isUnread,
+                    && SidebarTaskStatusHelper.isUnreadConversation(
+                        summary,
                         hasFailedSend: failedSendIds.contains(summary.cascadeId),
-                        isRetryingSend: retryingSendIds.contains(summary.cascadeId),
-                        isBackgroundWorking: summary.isBackgroundWorking,
-                        hasRunningSubagents: summary.hasRunningSubagents
-                    ) == .unreadDone
+                        isRetryingSend: retryingSendIds.contains(summary.cascadeId)
+                    )
             }
             .sorted { $0.updatedAt > $1.updatedAt }
     }
@@ -2964,6 +2960,7 @@ extension AntigravitySessionStore {
                     : nil)
             if let existing = matchedExisting {
                 matchedExistingIds.insert(existing.cascadeId)
+                copy.keepTime(of: existing)
                 if remote.isCloud {
                     let canonicalId = AntigravityCloudDetector.preferCanonicalCascadeId(
                         existingId: existing.cascadeId,
@@ -2982,7 +2979,7 @@ extension AntigravitySessionStore {
                     }
                 }
                 let hasNewActivity = remote.stepCount > existing.stepCount
-                    || remote.updatedAt.timeIntervalSince(existing.updatedAt) > 0.5
+                    || remote.isLater(than: existing)
                 if existing.hasResolvedTitle && !copy.hasResolvedTitle {
                     copy.title = existing.title
                     copy.hasResolvedTitle = true
@@ -3028,7 +3025,7 @@ extension AntigravitySessionStore {
                     merged: &copy,
                     incoming: remote,
                     stepCountAdvanced: remote.stepCount > existing.stepCount,
-                    timestampAdvanced: remote.updatedAt.timeIntervalSince(existing.updatedAt) > 0.5,
+                    timestampAdvanced: remote.isLater(than: existing),
                     fromAuthoritativeKmp: kmpEngine != nil
                 )
                 applyActivityStatePreservingMerge(
@@ -3101,7 +3098,7 @@ extension AntigravitySessionStore {
 
         let remoteIds = Set(mergedList.map(\.cascadeId))
         let oldestReturnedCloudDate = (result.refreshedCloud && result.hasMoreCloudPages)
-            ? mergedList.filter(\.isCloud).map(\.updatedAt).min()
+            ? Self.oldestCloudDate(in: mergedList)
             : nil
 
         // Preserve optimistic iOS sessions (`cas-*`), recently created/migrated/active chats,
@@ -3526,11 +3523,6 @@ extension AntigravitySessionStore {
                     activeSwitchId: switchId,
                     selectionGenerationSnapshot: currentSelectionGen
                 )
-            }
-            if cachedSlashCommandsByHostId[id] == nil {
-                Task { [weak self] in
-                    await self?.refreshSlashCommands(instanceUuidOverride: id, force: false)
-                }
             }
 
         case .antigravityCloud, .allHosts:
@@ -4951,9 +4943,9 @@ extension AntigravitySessionStore {
         return try await output
     }
 
-    /// Loads what `@`, Files, Folders, and `/` show first, when the composer gets focus, so the popups open with
-    /// content. Best effort: does nothing for cloud chats, offline hosts, or a weak network, and errors surface
-    /// when the user opens the list.
+    /// Prepares what `@`, Files, Folders, and `/` show first, when the composer gets focus, so the popups open with
+    /// content. `/` only shows what is saved on the phone. Best effort: does nothing for cloud chats, offline hosts,
+    /// or a weak network, and errors surface when the user opens the list.
     public func prewarmComposerContext(
         workspaceUri: String,
         isCloudSession: Bool,
@@ -4966,7 +4958,8 @@ extension AntigravitySessionStore {
         guard currentNetworkBudget(forTarget: targetUuid).allowBackgroundPreload else { return }
 
         async let rootListing: Void = prewarmWorkspaceRoot(workspaceUri: workspaceUri, instanceUuidOverride: targetUuid)
-        await prefetchSlashCommandsIfNeverLoaded(workspaceUri: workspaceUri, instanceUuidOverride: targetUuid)
+        let hasWorkspace = !workspaceUri.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        await refreshSlashCommands(workspaceUris: hasWorkspace ? [workspaceUri] : [], instanceUuidOverride: targetUuid)
         await rootListing
     }
 

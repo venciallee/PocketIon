@@ -175,7 +175,7 @@ public struct AntigravityWelcomeView: View {
                 Spacer(minLength: PocketIonSpacing.s48)
 
                 VStack(spacing: PocketIonSpacing.s20) {
-                    AntigravityBrandAppIconView(size: 88, cornerRadius: 20)
+                    AntigravityBrandVectorBadge(size: PocketIonSpec.Tile.welcome, cornerRadius: 20)
 
                     VStack(spacing: PocketIonSpacing.s10) {
                         Text("PocketIon")
@@ -319,6 +319,7 @@ public struct AntigravityWelcomeView: View {
             switch sheet {
             case .qrScanner:
                 RemoteControlQRScannerSheet(
+                    store: store,
                     onScannedQR: { scannedValue in
                         pendingScannedQRCode = scannedValue
                         activeModalSheet = nil
@@ -328,7 +329,6 @@ public struct AntigravityWelcomeView: View {
                         activeModalSheet = nil
                     }
                 )
-                .pocketIonModalSheetPresentation(preset: .largeOnly)
             case .googleSignIn:
                 let targetRelayURL = pendingRelayURL.isEmpty ? SAPISIDHashGenerator.defaultOrigin : pendingRelayURL
                 CloudRelaySignInSheet(
@@ -574,22 +574,19 @@ public struct AntigravityWelcomeView: View {
                     .multilineTextAlignment(.center)
                     .padding(.top, PocketIonSpacing.s4)
 
-                Text(
-                    showGoogleSignInFirst
-                        ? lang.t(
-                            "Sign in with Google again, or scan a new QR code.",
-                            "请重新登录 Google，或扫描新的配对二维码。"
-                        )
-                        : lang.t(
-                            "Open Antigravity → Remote Control on your computer and scan its QR code.",
-                            "在电脑上打开 Antigravity → 远程控制，扫描配对二维码。"
-                        )
-                )
-                .pocketIonFont(.subhead, maxPointSize: 17)
-                .foregroundStyle(AntigravityTheme.inkSecondary)
-                .multilineTextAlignment(.center)
-                .lineSpacing(PocketIonSpacing.s4)
-                .padding(.horizontal, PocketIonSpacing.s8)
+                let whatToDo = showGoogleSignInFirst
+                    ? lang.t(
+                        "Sign in with Google again, or scan a new QR code.",
+                        "请重新登录 Google，或扫描新的配对二维码。"
+                    )
+                    : RemoteControlPairingGuide.welcome(lang)
+                Text(whatToDo)
+                    .accessibilityLabel(RemoteControlPairingGuide.spoken(whatToDo))
+                    .pocketIonFont(.subhead, maxPointSize: 17)
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                    .multilineTextAlignment(.center)
+                    .lineSpacing(PocketIonSpacing.s4)
+                    .padding(.horizontal, PocketIonSpacing.s8)
             }
 
             // Board 008: Inline collapsible Coral error card inside the Connect sheet

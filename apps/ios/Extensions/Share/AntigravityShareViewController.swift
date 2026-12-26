@@ -68,20 +68,22 @@ public struct PocketIonShareTargetOption: Sendable, Equatable, Identifiable {
 // MARK: - v2 Share Sheet View (`v2-ios-share.dc.html` / `ios/v2-ios-share.png`)
 
 /// Credential-free Share Extension sheet (`PocketIonShare`) aligned 1:1 with `v2-ios-share.png`.
-/// Writes shared URLs, text, images, or files into `SharedAppGroupBridge` and wakes the main
-/// app via `pocketion://share/<id>` without touching any main-app UIApplication APIs.
+/// Leaves shared links, text, pictures and files in `SharedAppGroupBridge` for the app, which puts them
+/// into the draft of a new conversation the next time it is opened.
 public struct AntigravityShareSheetView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     public var sharedText: String
     public var sharedURLString: String?
-    public var sharedFileName: String?
+    public var sharedFileNames: [String]
     public var targetHostName: String
     public var targetWorkspaceName: String
     public var availableTargets: [PocketIonShareTargetOption]
     public var preferredLanguageCode: String?
     public var statusNotice: String?
+    public var failureNotice: String?
+    public var canSend: Bool
     public var onSelectTarget: (PocketIonShareTargetOption) -> Void
     public var onSend: () -> Void
     public var onCancel: () -> Void
@@ -91,24 +93,28 @@ public struct AntigravityShareSheetView: View {
     public init(
         sharedText: String,
         sharedURLString: String? = nil,
-        sharedFileName: String? = nil,
+        sharedFileNames: [String] = [],
         targetHostName: String = "",
         targetWorkspaceName: String = "",
         availableTargets: [PocketIonShareTargetOption] = [],
         preferredLanguageCode: String? = nil,
         statusNotice: String? = nil,
+        failureNotice: String? = nil,
+        canSend: Bool = true,
         onSelectTarget: @escaping (PocketIonShareTargetOption) -> Void = { _ in },
         onSend: @escaping () -> Void = {},
         onCancel: @escaping () -> Void = {}
     ) {
         self.sharedText = sharedText
         self.sharedURLString = sharedURLString
-        self.sharedFileName = sharedFileName
+        self.sharedFileNames = sharedFileNames
         self.targetHostName = targetHostName
         self.targetWorkspaceName = targetWorkspaceName
         self.availableTargets = availableTargets
         self.preferredLanguageCode = preferredLanguageCode
         self.statusNotice = statusNotice
+        self.failureNotice = failureNotice
+        self.canSend = canSend
         self.onSelectTarget = onSelectTarget
         self.onSend = onSend
         self.onCancel = onCancel
@@ -148,10 +154,7 @@ public struct AntigravityShareSheetView: View {
                 ZStack {
                     RoundedRectangle(cornerRadius: PocketIonSpacing.s8, style: .continuous)
                         .fill(colorScheme == .dark ? PocketIonPalette.inkLight.swiftUIColor : PocketIonPalette.cardLight.swiftUIColor)
-                    AntigravityBrandMonochromeMark(
-                        tint: colorScheme == .dark ? PocketIonPalette.inkDark.swiftUIColor : PocketIonPalette.inkLight.swiftUIColor,
-                        size: 18
-                    )
+                    AntigravityBrandMark(size: 18)
                 }
                 .frame(width: 28, height: 28)
                 .overlay(
@@ -166,7 +169,7 @@ public struct AntigravityShareSheetView: View {
                 Spacer(minLength: 0)
             }
 
-            // Glass-nested target workspace/host selector (`54pt r=22` — Board 005 aligned)
+            // Glass-nested target workspace/host selector (one-line row in a sheet box — Board 005 aligned)
             destinationSelectorRow
 
             if isTargetPickerExpanded && availableTargets.count > 1 {
@@ -227,34 +230,42 @@ public struct AntigravityShareSheetView: View {
                 }
             }
 
-            // Shared file/image chip (`30pt` glass-on-glass chip w/ MIT Material file icon)
-            if let fname = sharedFileName, !fname.isEmpty {
-                PocketIonAttachmentChip(
-                    label: fname,
-                    filePath: fname,
-                    isMonospaced: true
+            // Shared pictures and files (`30pt` glass-on-glass chips w/ MIT Material file icon)
+            if !sharedFileNames.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: PocketIonSpacing.s8) {
+                        ForEach(Array(sharedFileNames.enumerated()), id: \.offset) { _, name in
+                            PocketIonAttachmentChip(label: name, filePath: name, isMonospaced: true)
+                        }
+                    }
+                }
+            }
+
+            // Glass-nested bounded scrollable preview box (`PocketIonRadii.card`, `15pt` Body ink)
+            if !sharedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                ScrollView(.vertical, showsIndicators: true) {
+                    Text(sharedText)
+                        .pocketIonFont(.subhead)
+                        .lineSpacing(3)
+                        .foregroundStyle(AntigravityTheme.inkLabel)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(minHeight: 68, maxHeight: 140)
+                .padding(.horizontal, PocketIonSpacing.s14)
+                .padding(.vertical, PocketIonSpacing.s12)
+                .pocketIonGlassNestedSurface(
+                    .sheetNestedGroup,
+                    in: RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
                 )
             }
 
-            // Glass-nested bounded scrollable preview box (`r=18pt`, `15pt` Body ink)
-            ScrollView(.vertical, showsIndicators: true) {
-                Text(
-                    sharedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                        ? t("Shared attachment ready for PocketIon composer.", "共享内容已就绪，将在 PocketIon 输入框中打开。")
-                        : sharedText
-                )
-                .pocketIonFont(.subhead)
-                .lineSpacing(3)
-                .foregroundStyle(AntigravityTheme.inkLabel)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            if let failureNotice, !failureNotice.isEmpty {
+                Text(failureNotice)
+                    .pocketIonFont(.footnote)
+                    .foregroundStyle(AntigravityTheme.statusErrorText)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("share-failure-notice")
             }
-            .frame(minHeight: 68, maxHeight: 140)
-            .padding(.horizontal, PocketIonSpacing.s14)
-            .padding(.vertical, PocketIonSpacing.s12)
-            .pocketIonGlassNestedSurface(
-                .sheetNestedGroup,
-                in: RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
-            )
 
             if let statusNotice, !statusNotice.isEmpty {
                 Text(statusNotice)
@@ -313,6 +324,8 @@ public struct AntigravityShareSheetView: View {
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
+                .disabled(!canSend)
+                .opacity(canSend ? 1 : 0.4)
             }
             .padding(.top, PocketIonSpacing.s2)
         }
@@ -330,7 +343,7 @@ public struct AntigravityShareSheetView: View {
         let displayWorkspace = targetWorkspaceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? t("No project", "无项目")
             : targetWorkspaceName
-        let subtitle = "\(displayHost) · \(t("new conversation", "新会话"))"
+        let subtitle = "\(displayHost) · \(t("new conversation", "新对话"))"
         return Button {
             guard canPickTarget else { return }
             AntigravityHaptics.selection()
@@ -419,9 +432,12 @@ private struct ShareFloatingGlassModifier: ViewModifier {
 
 #if canImport(UIKit)
 public final class AntigravityShareExtensionViewController: UIViewController {
-    private var extractedText: String = ""
-    private var extractedURL: String? = nil
-    private var extractedFileName: String? = nil
+    private var shared = SharedItems()
+    private var isLoading = true
+    private var isSaved = false
+    private var saveFailure: (en: String, zh: String)?
+    private var loadTask: Task<Void, Never>?
+    private var targetProjectId: String?
     private var targetHostName: String = ""
     private var targetWorkspaceName: String = ""
     private var availableTargets: [PocketIonShareTargetOption] = []
@@ -434,7 +450,13 @@ public final class AntigravityShareExtensionViewController: UIViewController {
         view.backgroundColor = UIColor.black.withAlphaComponent(0.54)
         hydrateAppGroupTargets()
         mountSheetView()
-        extractSharedItemsFromContext()
+        loadTask = Task { [weak self] in await self?.loadSharedItems() }
+    }
+
+    /// Closed without sending: the copies must not stay on the phone.
+    public override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        discardCopiesUnlessSaved()
     }
 
     private func hydrateAppGroupTargets() {
@@ -453,6 +475,7 @@ public final class AntigravityShareExtensionViewController: UIViewController {
         }
         availableTargets = mapped
         if let first = mapped.first {
+            targetProjectId = first.id
             targetWorkspaceName = first.workspaceName
             targetHostName = first.hostName
         } else if !mirror.activeHostName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -462,16 +485,19 @@ public final class AntigravityShareExtensionViewController: UIViewController {
 
     private func mountSheetView() {
         let root = AntigravityShareSheetView(
-            sharedText: extractedText,
-            sharedURLString: extractedURL,
-            sharedFileName: extractedFileName,
+            sharedText: shared.text,
+            sharedURLString: shared.urlString,
+            sharedFileNames: shared.files.map(\.fileName),
             targetHostName: targetHostName,
             targetWorkspaceName: targetWorkspaceName,
             availableTargets: availableTargets,
             preferredLanguageCode: preferredLanguageCode,
             statusNotice: statusNotice,
+            failureNotice: failureNotice,
+            canSend: !isLoading && !isSaved && !shared.isEmpty,
             onSelectTarget: { [weak self] selected in
                 guard let self else { return }
+                self.targetProjectId = selected.id
                 self.targetWorkspaceName = selected.workspaceName
                 self.targetHostName = selected.hostName
                 self.mountSheetView()
@@ -480,6 +506,7 @@ public final class AntigravityShareExtensionViewController: UIViewController {
                 self?.persistAndWakeMainApp()
             },
             onCancel: { [weak self] in
+                self?.discardCopiesUnlessSaved()
                 self?.extensionContext?.completeRequest(returningItems: nil)
             }
         )
@@ -497,81 +524,69 @@ public final class AntigravityShareExtensionViewController: UIViewController {
         }
     }
 
-    private func extractSharedItemsFromContext() {
-        guard let items = extensionContext?.inputItems as? [NSExtensionItem] else { return }
-        for item in items {
-            if let attr = item.attributedContentText?.string, !attr.isEmpty, extractedText.isEmpty {
-                extractedText = attr
-            }
-            for provider in item.attachments ?? [] {
-                #if canImport(UniformTypeIdentifiers)
-                if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
-                    provider.loadItem(forTypeIdentifier: UTType.url.identifier, options: nil) { [weak self] data, _ in
-                        let urlStr = (data as? URL)?.absoluteString ?? (data as? String)
-                        Task { @MainActor [weak self] in
-                            guard let self, let urlStr else { return }
-                            self.extractedURL = urlStr
-                            self.mountSheetView()
-                        }
-                    }
-                } else if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
-                    provider.loadItem(forTypeIdentifier: UTType.plainText.identifier, options: nil) { [weak self] data, _ in
-                        let text = data as? String
-                        Task { @MainActor [weak self] in
-                            guard let self, let text else { return }
-                            self.extractedText = text
-                            self.mountSheetView()
-                        }
-                    }
-                } else if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
-                    // Preserve < 30 MB extension memory budget: read filename/suggestedName without decoding full-res bitmaps.
-                    let suggested = provider.suggestedName
-                    provider.loadItem(forTypeIdentifier: UTType.image.identifier, options: nil) { [weak self] data, _ in
-                        let urlName = (data as? URL)?.lastPathComponent
-                        let resolvedName = urlName ?? suggested.map { "\($0).png" } ?? "shared-image.png"
-                        Task { @MainActor [weak self] in
-                            guard let self else { return }
-                            self.extractedFileName = resolvedName
-                            self.mountSheetView()
-                        }
-                    }
-                } else if provider.hasItemConformingToTypeIdentifier(UTType.item.identifier) {
-                    let suggested = provider.suggestedName
-                    provider.loadItem(forTypeIdentifier: UTType.item.identifier, options: nil) { [weak self] data, _ in
-                        let fname = (data as? URL)?.lastPathComponent ?? suggested
-                        Task { @MainActor [weak self] in
-                            guard let self, let fname else { return }
-                            self.extractedFileName = fname
-                            self.mountSheetView()
-                        }
-                    }
-                }
-                #endif
-            }
+    private var isChinese: Bool {
+        SharedAppGroupLanguageStore.resolveIsChinese(explicitLanguageTag: preferredLanguageCode)
+    }
+
+    private var failureNotice: String? {
+        if let saveFailure { return isChinese ? saveFailure.zh : saveFailure.en }
+        guard !shared.failedNames.isEmpty else { return nil }
+        return ActionFeedback.failedAttachments(names: shared.failedNames).localizedText(isChinese: isChinese)
+    }
+
+    private func loadSharedItems() async {
+        let bridge = SharedAppGroupBridge.shared
+        bridge.fileInbox.removeExpired()
+        let items = extensionContext?.inputItems as? [NSExtensionItem] ?? []
+        let loaded = await SharedItemLoader.load(from: items, into: bridge.fileInbox)
+        guard !Task.isCancelled else {
+            bridge.fileInbox.remove(loaded.files)
+            return
         }
+        shared = loaded
+        isLoading = false
         mountSheetView()
     }
 
+    private func discardCopiesUnlessSaved() {
+        guard !isSaved else { return }
+        loadTask?.cancel()
+        SharedAppGroupBridge.shared.fileInbox.remove(shared.files)
+    }
+
     private func persistAndWakeMainApp() {
+        guard !isLoading, !isSaved, !shared.isEmpty else { return }
+        isSaved = true
+        saveFailure = nil
+        mountSheetView()
         let payload = PendingSharePayload(
-            text: extractedText,
-            urlString: extractedURL,
-            fileName: extractedFileName
+            text: shared.text,
+            urlString: shared.urlString,
+            files: shared.files,
+            targetProjectId: targetProjectId
         )
         Task { @MainActor [weak self] in
-            await SharedAppGroupBridge.shared.saveSharePayload(payload)
+            let bridge = SharedAppGroupBridge.shared
+            let isStored = await bridge.saveSharePayload(payload)
             guard let self else { return }
+            guard isStored, bridge.isSharedWithApp else {
+                self.isSaved = false
+                self.saveFailure = bridge.isSharedWithApp
+                    ? ("Couldn't save \u{00B7} Free up space on this phone and try again", "无法保存 \u{00B7} 请清理手机空间后重试")
+                    : ("Couldn't reach PocketIon \u{00B7} Reinstall the app and try again", "无法传给 PocketIon \u{00B7} 请重新安装后重试")
+                self.mountSheetView()
+                return
+            }
             var opened = false
             if let url = URL(string: "pocketion://share/\(payload.id)") {
                 opened = (await self.extensionContext?.open(url)) ?? false
             }
             if !opened {
-                let isZh = SharedAppGroupLanguageStore.resolveIsChinese(explicitLanguageTag: self.preferredLanguageCode)
-                self.statusNotice = isZh
+                self.statusNotice = self.isChinese
                     ? "已保存 — 打开 PocketIon 即可发送"
                     : "Saved — open PocketIon to send"
                 self.mountSheetView()
-                try? await Task.sleep(for: .milliseconds(700))
+                try? await Task.sleep(for: .milliseconds(ActionFeedback.autoDismissNoActionMilliseconds))
             }
             self.extensionContext?.completeRequest(returningItems: nil)
         }

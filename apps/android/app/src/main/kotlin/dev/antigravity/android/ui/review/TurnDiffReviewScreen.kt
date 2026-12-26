@@ -75,6 +75,7 @@ import dev.antigravity.android.core.ui.components.AntigravityFileIcon
 import dev.antigravity.android.core.ui.components.AntigravityFileIconContainer
 import dev.antigravity.android.core.ui.components.LocalEmbedResourceResolver
 import dev.antigravity.android.core.ui.components.MarkdownContentView
+import dev.antigravity.android.core.ui.components.PocketIonMarkdownDocumentLazyList
 import dev.antigravity.android.core.ui.components.PocketIonBannerTone
 import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
@@ -88,6 +89,7 @@ import dev.antigravity.android.core.ui.components.PocketIonRowRhythm
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
 import dev.antigravity.android.core.ui.components.PocketIonStatusBanner
 import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
+import dev.antigravity.android.core.ui.components.PocketIonDocumentViewerFrame
 import dev.antigravity.android.core.ui.components.PocketIonTopAppBar
 import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
 import dev.antigravity.android.core.ui.icons.LineGlyphs
@@ -546,8 +548,8 @@ fun TurnDiffReviewScreen(
                                             .height(spacing.s6)
                                             .clip(
                                                 RoundedCornerShape(
-                                                    bottomStart = style.radii.lg16,
-                                                    bottomEnd = style.radii.lg16,
+                                                    bottomStart = style.radii.card,
+                                                    bottomEnd = style.radii.card,
                                                 ),
                                             )
                                             .background(colors.surfaceCodeBlock),
@@ -876,9 +878,9 @@ private fun DiffCollapsibleFileHeader(
     )
 
     val cardShape = if (isExpanded) {
-        RoundedCornerShape(topStart = style.radii.lg16, topEnd = style.radii.lg16)
+        RoundedCornerShape(topStart = style.radii.card, topEnd = style.radii.card)
     } else {
-        RoundedCornerShape(style.radii.lg16)
+        RoundedCornerShape(style.radii.card)
     }
 
     Column(
@@ -1116,96 +1118,6 @@ private fun GoToFileSheet(
 }
 
 /**
- * Shared full-screen document reading frame used by both [RichArtifactViewerSheet] and the
- * long-text message viewer (`LongTextViewerOverlay`).
- *
- * Provides the Material 3 top bar (`×` Close, title + subtitle, optional trailing [topBarActions])
- * and the docked `surfaceElevated` bottom bar with Copy and Share actions.
- */
-@Composable
-fun PocketIonDocumentViewerFrame(
-    title: String,
-    subtitle: String?,
-    onDismiss: () -> Unit,
-    didCopy: Boolean,
-    onCopy: () -> Unit,
-    onShare: () -> Unit,
-    modifier: Modifier = Modifier,
-    containerTestTag: String? = null,
-    closeTestTag: String? = null,
-    copyTestTag: String? = null,
-    shareTestTag: String? = null,
-    onEdit: (() -> Unit)? = null,
-    editTestTag: String? = null,
-    topBarActions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {},
-    content: @Composable (PaddingValues) -> Unit,
-) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val spacing = style.spacing
-
-    Scaffold(
-        modifier = modifier
-            .fillMaxSize()
-            .background(colors.canvasObsidian)
-            .let { base -> if (containerTestTag != null) base.testTag(containerTestTag) else base },
-        containerColor = colors.canvasObsidian,
-        topBar = {
-            PocketIonTopAppBar(
-                title = title,
-                modifier = Modifier.statusBarsPadding(),
-                navigationIcon = {
-                    PocketIonTopBarIconButton(
-                        icon = Icons.Rounded.Close,
-                        contentDescription = tr("Close", "关闭"),
-                        onClick = onDismiss,
-                        iconSize = style.iconSizes.androidBar,
-                        modifier = if (closeTestTag != null) Modifier.testTag(closeTestTag) else Modifier,
-                    )
-                },
-                subtitle = subtitle,
-                actions = topBarActions,
-            )
-        },
-        bottomBar = {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(colors.surfaceElevated)
-                    .navigationBarsPadding()
-                    .heightIn(min = spacing.s48 + spacing.s16)
-                    .padding(horizontal = spacing.s8, vertical = spacing.s6),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceEvenly,
-            ) {
-                if (onEdit != null) {
-                    PocketIonTopBarIconButton(
-                        icon = LineGlyphs.Edit,
-                        contentDescription = tr("Edit", "编辑"),
-                        onClick = onEdit,
-                        modifier = if (editTestTag != null) Modifier.testTag(editTestTag) else Modifier,
-                    )
-                }
-                PocketIonTopBarIconButton(
-                    icon = if (didCopy) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                    contentDescription = if (didCopy) tr("Copied", "已复制") else tr("Copy", "复制"),
-                    onClick = onCopy,
-                    tint = if (didCopy) colors.slotEmeraldText else colors.inkReading,
-                    modifier = if (copyTestTag != null) Modifier.testTag(copyTestTag) else Modifier,
-                )
-                PocketIonTopBarIconButton(
-                    icon = Icons.Rounded.Share,
-                    contentDescription = tr("Share", "分享"),
-                    onClick = onShare,
-                    modifier = if (shareTestTag != null) Modifier.testTag(shareTestTag) else Modifier,
-                )
-            }
-        },
-        content = content,
-    )
-}
-
-/**
  * Board 112 (`v2-and-artifact-viewer.png`) Multi-Format Artifact Viewer:
  * - Material 3 Top App Bar (`×` Close, title + conversation subtitle, More `⋮` — no duplicate Share icon)
  * - Clean full-bleed Markdown / PDF / Jupyter `.ipynb` / Image / Video / HTML / Unknown rendering
@@ -1221,7 +1133,6 @@ fun RichArtifactViewerSheet(
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val spacing = style.spacing
-    val lang = LocalAppLanguage.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val embedResolver = LocalEmbedResourceResolver.current
@@ -1259,13 +1170,6 @@ fun RichArtifactViewerSheet(
         artifact.content.ifBlank {
             resolvedResource?.textContent.orEmpty()
         }.ifBlank { artifact.summary.ifBlank { cleanPath } }
-    }
-    val metaCaption = remember(artifact.version, artifact.updatedAtEpochMs, lang) {
-        val rel = formatRelativeArtifactTime(artifact.updatedAtEpochMs, lang.isChinese)
-        buildList {
-            add("v${artifact.version}")
-            if (rel.isNotBlank()) add(rel)
-        }.joinToString(" · ")
     }
 
     fun copyPayload(text: String) {
@@ -1342,6 +1246,35 @@ fun RichArtifactViewerSheet(
             }
         },
     ) { innerPadding ->
+        val isMarkdownArtifact = artifact.kind == ArtifactKind.IMPLEMENTATION_PLAN ||
+            artifact.kind == ArtifactKind.WALKTHROUGH ||
+            artifact.kind == ArtifactKind.TASK_LIST
+        val effectiveMarkdown = if (isMarkdownArtifact) {
+            artifact.content.ifBlank { resolvedResource?.textContent.orEmpty() }
+        } else {
+            ""
+        }
+
+        if (isMarkdownArtifact && effectiveMarkdown.isNotBlank()) {
+            PocketIonMarkdownDocumentLazyList(
+                markdown = effectiveMarkdown,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+                contentPadding = PaddingValues(horizontal = spacing.s20, vertical = spacing.s12),
+                header = {
+                    item(key = "artifact-meta", contentType = "chrome") {
+                        ArtifactVersionCaption(
+                            version = artifact.version,
+                            updatedAtMs = artifact.updatedAtEpochMs,
+                            textStyle = style.typography.secondary,
+                        )
+                    }
+                },
+            )
+            return@PocketIonDocumentViewerFrame
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -1350,10 +1283,10 @@ fun RichArtifactViewerSheet(
                 .padding(horizontal = spacing.s20, vertical = spacing.s12),
             verticalArrangement = Arrangement.spacedBy(spacing.s12),
         ) {
-            Text(
-                text = metaCaption,
-                style = style.typography.secondary,
-                color = colors.inkSecondary,
+            ArtifactVersionCaption(
+                version = artifact.version,
+                updatedAtMs = artifact.updatedAtEpochMs,
+                textStyle = style.typography.secondary,
             )
 
             when (artifact.kind) {

@@ -95,10 +95,14 @@ public fun ConversationActivityTask.timeText(
 ): String? = when (mark(isOffline)) {
     ActivityTaskMark.NEEDS_YOU, ActivityTaskMark.NOT_LIVE -> null
     ActivityTaskMark.RUNNING ->
-        if (startedAtEpochMs.isPast(nowMs)) UeTime.clock((nowMs - startedAtEpochMs) / 1_000L)
-        else computersOwnTime
+        if (UeTime.isKnown(startedAtEpochMs, nowMs)) {
+            val seconds = (nowMs - startedAtEpochMs) / 1_000L
+            if (style == UeTime.Style.VOICE) UeTime.took(seconds, language, style) else UeTime.clock(seconds)
+        } else {
+            computersOwnTime
+        }
     ActivityTaskMark.FAILED, ActivityTaskMark.DONE ->
-        if (finishedAtEpochMs.isPast(nowMs)) UeTime.ago(finishedAtEpochMs, nowMs, utcOffsetSeconds, language, style) else null
+        UeTime.agoOrNull(finishedAtEpochMs, nowMs, utcOffsetSeconds, language, style)
 }
 
 /** The list of the computer's own tasks has no start, only a text such as `2m 41s`, or `running` when it doesn't know. */
@@ -134,6 +138,3 @@ public fun ConversationActivityTask.rowVoice(
 }
 
 private fun String?.firstLine(): String? = this?.lineSequence()?.map { it.trim() }?.firstOrNull { it.isNotEmpty() }
-
-/** Two clocks are never quite the same: up to a minute ahead of the phone's is now. */
-private fun Long.isPast(nowMs: Long): Boolean = this > 0L && this <= nowMs + 60_000L

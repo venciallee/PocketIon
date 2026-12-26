@@ -1,3 +1,4 @@
+import AntigravityData
 import SwiftUI
 
 // MARK: - 1. Standardized Sheet Detents & Presentation Modifier (Board 153 & v2-ds-standard)
@@ -84,10 +85,7 @@ public struct PocketIonSheetNestedIconButton: View {
     }
 
     public var body: some View {
-        Button {
-            AntigravityHaptics.selection()
-            action()
-        } label: {
+        Button(action: action) {
             Group {
                 if isLoading {
                     AntigravityRunningArcIndicatorView(
@@ -157,10 +155,7 @@ public struct PocketIonSheetNestedPillButton: View {
     }
 
     public var body: some View {
-        Button {
-            AntigravityHaptics.selection()
-            action()
-        } label: {
+        Button(action: action) {
             HStack(spacing: PocketIonSpacing.s6) {
                 if let leadingSystemImage {
                     Image(systemName: leadingSystemImage)
@@ -372,8 +367,6 @@ public struct PocketIonFittedSheetPresentation: ViewModifier {
     public var expandedDetents: Set<PresentationDetent>?
     public var fullHeight: CGFloat?
 
-    private static let nearlyFull: CGFloat = 0.9
-
     /// The system adds the home indicator's strip to a sheet's height.
     @State private var homeIndicatorInset: CGFloat = 0
 
@@ -397,8 +390,7 @@ public struct PocketIonFittedSheetPresentation: ViewModifier {
 
     /// The height for content as tall as this, down to the screen's edge.
     static func detent(contentHeight: CGFloat, homeIndicatorInset: CGFloat, fullHeight: CGFloat?) -> PresentationDetent {
-        if let fullHeight, fullHeight > 0, contentHeight > fullHeight * nearlyFull { return .large }
-        return .height(max(1, contentHeight - homeIndicatorInset).rounded(.up))
+        PocketIonSheetRest.short(content: contentHeight, homeIndicatorInset: homeIndicatorInset, room: fullHeight).detent
     }
 
     public func body(content: Content) -> some View {

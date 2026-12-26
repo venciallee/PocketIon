@@ -32,6 +32,8 @@ object PocketIonPopupSpec {
     val pinnedFade: Dp = UeSpec.Sheet.PINNED_FADE.dp
     /** Grey rows while a list loads. */
     const val skeletonRows: Int = UeSpec.Limit.SKELETON_ROWS
+    /** How long the grey title over them is. */
+    val greyTitle: Dp = UeSpec.Sheet.GREY_TITLE.dp
     /** Grey rows become content, in milliseconds. */
     const val contentFade: Int = UeSpec.Motion.Base.FADE
     /** A toast and suggestions come up by this. */

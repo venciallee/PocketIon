@@ -34,7 +34,7 @@ public struct WatchDevicesView: View {
                         .padding(.horizontal, WatchMetrics.shapeEdge)
                 } else {
                     if link == .phoneUnreachable {
-                        Text("Last synced \(store.cachedAgeLabel())")
+                        WatchCachedText(words: "Last synced", snapshot: store.snapshot, separator: " ")
                             .watchFont(.glance)
                             .foregroundStyle(WatchTheme.soft)
                             .padding(.horizontal, WatchMetrics.wordEdge)
@@ -76,7 +76,7 @@ public struct WatchDevicesView: View {
         let totalCount = concreteDevices.count
         let subtitle: String = {
             if link == .phoneUnreachable {
-                return "Cached \(store.cachedAgeLabel())"
+                return "Cached"
             }
             if link == .phoneNoNetwork {
                 return "Can’t reach"
@@ -101,9 +101,14 @@ public struct WatchDevicesView: View {
                 )
             },
             subtitle: {
-                Text(subtitle)
-                    .watchFont(.glance)
-                    .foregroundStyle(subtitleColor)
+                WatchCachedText(
+                    words: subtitle,
+                    snapshot: store.snapshot,
+                    separator: " ",
+                    showsAge: link == .phoneUnreachable
+                )
+                .watchFont(.glance)
+                .foregroundStyle(subtitleColor)
             },
             trailing: {
                 if store.snapshot.isShowingAllHosts {
@@ -133,9 +138,14 @@ public struct WatchDevicesView: View {
                 )
             },
             subtitle: {
-                Text(deviceSubtitle(for: device, link: link))
-                    .watchFont(.glance)
-                    .foregroundStyle(deviceSubtitleColor(for: device, link: link))
+                WatchCachedText(
+                    words: deviceSubtitle(for: device, link: link),
+                    snapshot: store.snapshot,
+                    separator: " ",
+                    showsAge: link == .phoneUnreachable && device.kind != .cloud && device.isOnline
+                )
+                .watchFont(.glance)
+                .foregroundStyle(deviceSubtitleColor(for: device, link: link))
             },
             trailing: {
                 if isIndividuallySelected {
@@ -173,7 +183,7 @@ public struct WatchDevicesView: View {
             if device.kind == .cloud {
                 return "Always on"
             }
-            return device.isOnline ? "Online \(store.cachedAgeLabel())" : device.subtitleText
+            return device.isOnline ? "Online" : device.subtitleText
         }
         if link == .phoneNoNetwork {
             return "Can’t reach"

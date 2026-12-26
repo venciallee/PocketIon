@@ -66,6 +66,79 @@ final class ArtifactsLoadFailureTests: XCTestCase {
         XCTAssertNil(store.artifactsLoadFailure, "The next good answer clears it")
     }
 
+    func testWithoutArtifactsTheMissingChangedFilesAreTheReason() async {
+        let store = makeStore()
+        ArtifactsHost.answer.set(200, #"{"artifactSnapshots":[]}"#)
+        ArtifactsHost.changedFiles.set(504, "host error")
+        defer { ArtifactsHost.changedFiles.set(200, "{}") }
+        await store.refreshConversationOverview()
+        XCTAssertNil(store.artifactsLoadFailure)
+        XCTAssertEqual(store.artifactsSheetFailure(hasRows: false)?.kind, .noAnswer, "No artifacts yet would be a guess")
+        XCTAssertNil(store.artifactsSheetFailure(hasRows: true), "The rows that came are right")
+
+        ArtifactsHost.changedFiles.set(200, "{}")
+        await store.refreshConversationOverview()
+        XCTAssertNil(store.artifactsSheetFailure(hasRows: false))
+    }
+
+    func testAComputerThatHasNoChangedFilesListIsNotAFailure() async {
+        let store = makeStore()
+        ArtifactsHost.answer.set(200, #"{"artifactSnapshots":[]}"#)
+        ArtifactsHost.changedFiles.set(404, #"{"code":"unimplemented","message":"GetTrajectoryFileDiffs is not implemented"}"#)
+        defer { ArtifactsHost.changedFiles.set(200, "{}") }
+        await store.refreshConversationOverview()
+        XCTAssertNil(store.artifactsSheetFailure(hasRows: false))
+    }
+
+    func testWhoseSignInItIs() async {
+        let direct = makeStore()
+        ArtifactsHost.answer.set(401, "host error")
+        await direct.refreshConversationOverview()
+        XCTAssertEqual(direct.artifactsSheetFailure(hasRows: false)?.kind, .signIn)
+        XCTAssertEqual(direct.artifactsSheetFailure(hasRows: false)?.isHostRefusal, true)
+
+        ArtifactsHost.others.set(401, "host error")
+        defer { ArtifactsHost.others.set(200, "{}") }
+        let relayed = makeStore(channel: .cloudRelay)
+        await relayed.refreshConversationOverview()
+        XCTAssertEqual(relayed.artifactsSheetFailure(hasRows: false)?.kind, .signIn)
+        XCTAssertEqual(relayed.artifactsSheetFailure(hasRows: false)?.isHostRefusal, false, "Google's, through the relay")
+        ArtifactsHost.answer.set(200, "{}")
+    }
+
+    func testAnExpiredGoogleSignInIsSaidBeforeAnythingIsAsked() {
+        let relayed = makeStore(channel: .cloudRelay)
+        relayed.isCloudReauthRequired = true
+        XCTAssertNil(relayed.artifactsSheetFailure(hasRows: true), "Nothing is paired")
+        relayed.hasPairedBackend = true
+        XCTAssertEqual(relayed.artifactsSheetFailure(hasRows: true), SheetListFailure(kind: .signIn, isHostRefusal: false))
+
+        let direct = makeStore()
+        direct.hasPairedBackend = true
+        direct.isCloudReauthRequired = true
+        XCTAssertNil(direct.artifactsSheetFailure(hasRows: true), "A direct computer doesn't need Google")
+    }
+
+    func testWhatTheComputerSaidIsInTheDiagnostics() async {
+        let store = makeStore()
+        ArtifactsHost.answer.set(500, "made-up trouble")
+        await store.refreshConversationOverview()
+        ArtifactsHost.answer.set(200, "{}")
+        XCTAssertEqual(store.artifactsLoadFailure?.kind, .other)
+        XCTAssertTrue(store.connectionDiagnosticsReport().contains("Artifacts.failed"))
+        XCTAssertTrue(store.connectionDiagnosticsReport().contains("500"))
+    }
+
+    func testAConversationInTheCloudRunsOnNoComputer() {
+        let store = makeStore()
+        XCTAssertEqual(store.openConversationComputerName(.english), "dev-mac")
+        store.activeCascadeId = ""
+        store.pendingDraftConversation = PendingDraftConversation(projectSlug: "demo", isCloud: true)
+        XCTAssertTrue(store.isOpenConversationInCloud)
+        XCTAssertEqual(store.openConversationComputerName(.english), "Cloud")
+        XCTAssertEqual(store.openConversationComputerName(.zhHans), "云端")
+    }
+
     func testWithoutAConnectionNothingStoredIsNotAnEmptyList() async {
         let store = makeStore()
         store.hasPairedBackend = true
@@ -101,14 +174,14 @@ final class ArtifactsLoadFailureTests: XCTestCase {
         XCTAssertNil(store.artifactsLoadFailure)
     }
 
-    private func makeStore() -> AntigravitySessionStore {
+    private func makeStore(channel: RemoteConnectionChannel = .directHost) -> AntigravitySessionStore {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [ArtifactsHost.self]
         let host = RemoteHostInstance(
             instanceId: "lan-dev",
             hostname: "dev-mac",
             version: "v2.38.0",
-            channel: .directHost,
+            channel: channel,
             endpointURL: URL(string: "http://127.0.0.1:9")!,
             certificateFingerprintSHA256: ""
         )
@@ -123,7 +196,7 @@ final class ArtifactsLoadFailureTests: XCTestCase {
     }
 }
 
-/// Answers `GetArtifactSnapshots` as told, and says that nothing changed to everything else.
+/// Answers as told. A computer behind the relay is asked with another request, which counts to the others.
 private final class ArtifactsHost: URLProtocol {
     final class Answer: @unchecked Sendable {
         private let lock = NSLock()
@@ -139,13 +212,18 @@ private final class ArtifactsHost: URLProtocol {
     }
 
     static let answer = Answer()
+    static let changedFiles = Answer()
+    static let others = Answer()
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
-        let isArtifacts = request.url?.lastPathComponent == "GetArtifactSnapshots"
-        let answer = isArtifacts ? Self.answer.get() : (status: 200, body: "{}")
+        let answer = switch request.url?.lastPathComponent {
+        case "GetArtifactSnapshots": Self.answer.get()
+        case "GetTrajectoryFileDiffs", "GetTurnDiff": Self.changedFiles.get()
+        default: Self.others.get()
+        }
         guard let url = request.url,
               let response = HTTPURLResponse(
                   url: url,

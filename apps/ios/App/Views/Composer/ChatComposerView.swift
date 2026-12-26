@@ -43,13 +43,6 @@ public struct ChatComposerView: View {
         }
     }
 
-    private struct PreparedMediaPayload: Sendable {
-        let base64: String
-        let mimeType: String
-        let byteSize: Int
-        let fileExtension: String
-    }
-
     @Bindable public var store: AntigravitySessionStore
     public var placeholderOverride: String?
     public var isHomeComposer: Bool
@@ -90,6 +83,7 @@ public struct ChatComposerView: View {
     @State private var mediaErrorMessage: String? = nil
     @State private var imagePreviewPresentation: ImagePreviewPresentation? = nil
     @State private var viewingPastedTextChip: ComposerAttachmentChip? = nil
+    @Namespace private var pastedTextZoomNamespace
     @State private var lastPastedCard: (text: String, at: Date)? = nil
     @State private var voiceManager = VoiceInputManager()
     @State private var voiceRecordingStartedAt: Date? = nil
@@ -223,7 +217,7 @@ public struct ChatComposerView: View {
         let chip = ComposerAttachmentChip.pastedText(text: text)
         withAnimation(
             reduceMotion
-                ? .easeInOut(duration: 0.2)
+                ? AntigravityMotion.reduceMotionCrossfade()
                 : .spring(response: 0.35, dampingFraction: 0.86)
         ) {
             store.composerAttachments.append(chip)
@@ -450,6 +444,13 @@ public struct ChatComposerView: View {
         )
     }
 
+    /// Something is above the text inside the box: a queued edit, attachments, a workflow or an error.
+    private func composerHasHeaderStrip(isVoiceActive: Bool) -> Bool {
+        if voiceManager.errorMessage != nil || mediaErrorMessage != nil { return true }
+        guard !isVoiceActive else { return false }
+        return isEditingQueuedMessage || hasAttachmentsOrWorkflow
+    }
+
     private func trailingActionAccessibilityId(for mode: PocketIonComposerActionMode) -> String {
         switch mode {
         case .mic:
@@ -528,11 +529,11 @@ public struct ChatComposerView: View {
     public var body: some View {
         let isVoiceActive = voiceManager.isVoiceSessionUIActive
         let expanded = isComposerExpanded
-        let expandedTextInput = expanded && !isVoiceActive
+        let hasHeaderStrip = composerHasHeaderStrip(isVoiceActive: isVoiceActive)
         let isBorderElevated = isInputFocused || isVoiceActive
         let shellCornerRadius: CGFloat = isVoiceActive
             ? PocketIonRadii.floatingTabBar
-            : (expanded ? PocketIonMetrics.Composer.expandedConcentricCornerRadius : PocketIonMetrics.Composer.pillCornerRadius)
+            : PocketIonSpec.Composer.corner
         let shellShape = RoundedRectangle(cornerRadius: shellCornerRadius, style: .continuous)
 
         VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
@@ -634,7 +635,7 @@ public struct ChatComposerView: View {
 
             // 3-Part Floating Liquid Glass Composer (`+ │ text │ one action`, Board 002 & Board 158)
             AntigravityGlassEffectGroup(spacing: PocketIonSpacing.s6) {
-                VStack(alignment: .leading, spacing: expanded ? PocketIonSpacing.s8 : 0) {
+                VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
                     // In-Place Queued Message Edit Header Strip (`v2-ios-queued-edit`)
                     if isEditingQueuedMessage && !isVoiceActive {
                         PocketIonComposerQueuedEditBar(
@@ -643,6 +644,7 @@ public struct ChatComposerView: View {
                         ) {
                             cancelQueuedMessageEdit()
                         }
+                        .padding(.horizontal, ComposerRowsLayout.openTextInset)
                         .transition(
                             reduceMotion
                                 ? .opacity
@@ -685,7 +687,7 @@ public struct ChatComposerView: View {
                                     .pocketIonGlassNestedSurface(.composerNestedChip, in: Capsule())
                                 }
                             }
-                            .padding(.horizontal, PocketIonSpacing.s2)
+                            .padding(.horizontal, ComposerRowsLayout.textStart)
                         }
                         .contentShape(Rectangle())
                         .onTapGesture {
@@ -693,7 +695,7 @@ public struct ChatComposerView: View {
                         }
                         .animation(
                             reduceMotion
-                                ? .easeInOut(duration: 0.2)
+                                ? AntigravityMotion.reduceMotionCrossfade()
                                 : .spring(response: 0.35, dampingFraction: 0.86),
                             value: store.composerAttachments.map(\.id)
                         )
@@ -746,13 +748,14 @@ public struct ChatComposerView: View {
 
                             Spacer(minLength: 0)
                         }
+                        .padding(.horizontal, ComposerRowsLayout.textStart)
                     }
 
                     if let voiceErr = voiceManager.errorMessage {
                         Text(voiceErr)
                             .pocketIonFont(.caption1, maxPointSize: 14)
                             .foregroundStyle(PocketIonAccentSlot.amber.textColor)
-                            .padding(.horizontal, PocketIonSpacing.s4)
+                            .padding(.horizontal, ComposerRowsLayout.textStart)
                             .accessibilityIdentifier("composer-voice-error")
                             .onTapGesture {
                                 voiceManager.clearError()
@@ -763,16 +766,54 @@ public struct ChatComposerView: View {
                         Text(mediaErr)
                             .pocketIonFont(.caption1, maxPointSize: 14)
                             .foregroundStyle(PocketIonAccentSlot.amber.textColor)
-                            .padding(.horizontal, PocketIonSpacing.s4)
+                            .padding(.horizontal, ComposerRowsLayout.textStart)
                     }
 
-                    // Single Persistent Input Row (NEVER unmounts TextField across collapsed/expanded/voice!)
-                    HStack(alignment: .center, spacing: expanded ? 0 : PocketIonSpacing.s2) {
-                        if !expanded {
-                            composerPlusButton(isExpanded: false)
+                    // The row with + and the one button stays at the bottom in both states; opening puts the text a
+                    // line up and fades the model in. NEVER unmounts the TextField across the states or voice!
+                    ComposerRowsLayout(
+                        isExpanded: expanded,
+                        topInset: isVoiceActive ? 0 : (hasHeaderStrip ? PocketIonSpacing.s2 : PocketIonSpacing.s6)
+                    ) {
+                        ZStack {
+                            if isVoiceActive {
+                                // Voice bar (`× | waveform | 0:07 | ■`)
+                                inlineVoiceControlRow
+                                    .transition(.opacity)
+                            } else {
+                                HStack(spacing: PocketIonSpacing.s8) {
+                                    composerPlusButton
+                                        .layoutPriority(2)
+                                    if expanded {
+                                        ComposerModelChipView(
+                                            store: store,
+                                            conversationCascadeId: isHomeComposer ? nil : store.activeCascadeId,
+                                            lang: lang,
+                                            reduceMotion: reduceMotion
+                                        ) {
+                                            openComposerSheet(.modelAndMode)
+                                        }
+                                        .layoutPriority(1)
+                                        .transition(modelChipTransition)
+                                    }
+                                    Color.clear
+                                        .frame(minWidth: 0, maxWidth: .infinity)
+                                        .frame(height: PocketIonSpec.Composer.button)
+                                        .contentShape(Rectangle())
+                                        .onTapGesture {
+                                            focusComposerInput()
+                                        }
+                                        .accessibilityHidden(true)
+                                    composerTrailingActionSlot
+                                        .layoutPriority(2)
+                                }
+                                .transition(.opacity)
+                                .accessibilityElement(children: .contain)
+                                .accessibilityIdentifier("composer-idle-toolbar")
+                            }
                         }
 
-                        ZStack(alignment: expanded ? .topLeading : .leading) {
+                        ZStack(alignment: isVoiceActive ? .topLeading : .leading) {
                             TextField(
                                 resolvedPlaceholder,
                                 text: Binding(
@@ -836,8 +877,8 @@ public struct ChatComposerView: View {
                                     submitMessage()
                                 }
                             }
-                            .padding(.horizontal, expanded ? PocketIonSpacing.s6 : PocketIonSpacing.s4)
-                            .padding(.vertical, expandedTextInput ? 3 : (expanded ? 2 : PocketIonSpacing.s8))
+                            .padding(.horizontal, ComposerRowsLayout.textFieldInset)
+                            .padding(.vertical, PocketIonSpacing.s4)
                             .background(
                                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                                     .fill(AntigravityTheme.inkReading.opacity(voiceEditHandoffHighlight ? 0.10 : 0.0))
@@ -849,7 +890,7 @@ public struct ChatComposerView: View {
 
                             if isVoiceActive {
                                 voiceLiveTranscriptRow
-                                    .padding(.horizontal, PocketIonSpacing.s10)
+                                    .padding(.horizontal, ComposerRowsLayout.textFieldInset)
                                     .padding(.top, PocketIonSpacing.s2)
                                     .padding(.bottom, PocketIonSpacing.s2)
                                     .transition(.opacity)
@@ -857,8 +898,8 @@ public struct ChatComposerView: View {
                         }
                         .frame(
                             maxWidth: .infinity,
-                            minHeight: expandedTextInput ? 28 : (expanded ? 28 : 40),
-                            alignment: expanded ? .topLeading : .leading
+                            minHeight: ComposerRowsLayout.textLineHeight,
+                            alignment: isVoiceActive ? .topLeading : .leading
                         )
                         .background {
                             if !isVoiceActive {
@@ -870,59 +911,19 @@ public struct ChatComposerView: View {
                                     .accessibilityHidden(true)
                             }
                         }
-
-                        if !expanded {
-                            composerTrailingActionSlot(isExpanded: false)
-                        }
-                    }
-                    .frame(minHeight: expandedTextInput ? 28 : (expanded ? 28 : 42))
-
-                    // Expanded Bottom Row: Voice Bar (`× | waveform | 0:07 | ■`) OR Expanded Toolbar (`+ · ModelChip · Spacer · action`)
-                    if isVoiceActive {
-                        inlineVoiceControlRow
-                            .transition(.opacity)
-                    } else if expanded {
-                        HStack(spacing: PocketIonSpacing.s6) {
-                            composerPlusButton(isExpanded: true)
-                                .layoutPriority(2)
-                            ComposerModelChipView(
-                                store: store,
-                                conversationCascadeId: isHomeComposer ? nil : store.activeCascadeId,
-                                lang: lang,
-                                reduceMotion: reduceMotion
-                            ) {
-                                openComposerSheet(.modelAndMode)
-                            }
-                            .layoutPriority(1)
-                            Color.clear
-                                .frame(minWidth: 0, maxWidth: .infinity)
-                                .frame(height: PocketIonMetrics.Composer.actionSlotSize)
-                                .contentShape(Rectangle())
-                                .onTapGesture {
-                                    focusComposerInput()
-                                }
-                                .accessibilityHidden(true)
-                            composerTrailingActionSlot(isExpanded: true)
-                                .layoutPriority(2)
-                        }
-                        .transition(.opacity)
-                        .accessibilityElement(children: .contain)
-                        .accessibilityIdentifier("composer-idle-toolbar")
                     }
                 }
                 .padding(
                     isVoiceActive
                         ? EdgeInsets(top: PocketIonSpacing.s10, leading: PocketIonSpacing.s10, bottom: PocketIonSpacing.s10, trailing: PocketIonSpacing.s10)
-                        : (expanded
-                            ? EdgeInsets(
-                                top: PocketIonSpacing.s10,
-                                leading: PocketIonMetrics.Composer.expandedInnerPadding,
-                                bottom: PocketIonSpacing.s8,
-                                trailing: PocketIonMetrics.Composer.expandedInnerPadding
-                            )
-                            : EdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 5))
+                        : EdgeInsets(
+                            top: hasHeaderStrip ? PocketIonSpacing.s10 : PocketIonSpec.Composer.inset,
+                            leading: PocketIonSpec.Composer.inset,
+                            bottom: PocketIonSpec.Composer.inset,
+                            trailing: PocketIonSpec.Composer.inset
+                        )
                 )
-                .frame(minHeight: PocketIonMetrics.Composer.pillHeight)
+                .frame(minHeight: PocketIonSpec.Composer.height)
                 .background {
                     if !isVoiceActive {
                         Color.clear
@@ -956,10 +957,10 @@ public struct ChatComposerView: View {
                         },
                     including: isVoiceActive ? .all : .subviews
                 )
+                // Opens and closes in one step, and the keyboard carries the box: a spring of its own at the same time
+                // gives the text view another size on every frame while the keyboard comes up, and the text lags behind.
                 .animation(
-                    isVoiceActive
-                        ? AntigravityMotion.voiceStartMorph(reduceMotion: reduceMotion)
-                        : AntigravityMotion.composerHeight(reduceMotion: reduceMotion),
+                    isVoiceActive ? AntigravityMotion.voiceStartMorph(reduceMotion: reduceMotion) : nil,
                     value: expanded
                 )
                 .animation(
@@ -1030,6 +1031,11 @@ public struct ChatComposerView: View {
             if !isHomeComposer && draftMessageText != newValue {
                 draftMessageText = newValue
             }
+        }
+        .onChange(of: store.sharedFilesFailure, initial: true) { _, failure in
+            guard isHomeComposer, let failure else { return }
+            mediaErrorMessage = lang.t(failure.textEn, failure.textZh)
+            store.sharedFilesFailure = nil
         }
         .onChange(of: store.composerAttachments.map(\.id)) { _, _ in
             if !store.composerAttachments.isEmpty || !store.isVerificationMode || isHomeComposer {
@@ -1118,6 +1124,7 @@ public struct ChatComposerView: View {
                         onClose: { viewingPastedTextChip = nil },
                         onEdit: { editPastedTextChipInComposer(chip) }
                     )
+                    .pocketIonZoomTransitionDestination(sourceID: chip.id, in: pastedTextZoomNamespace)
                 }
             #else
             Color.clear
@@ -1146,6 +1153,7 @@ public struct ChatComposerView: View {
                         onClose: { viewingPastedTextChip = nil },
                         onEdit: { editPastedTextChipInComposer(chip) }
                     )
+                    .pocketIonZoomTransitionDestination(sourceID: chip.id, in: pastedTextZoomNamespace)
                 }
             #endif
         }
@@ -1460,13 +1468,13 @@ public struct ChatComposerView: View {
         voiceEditHandoffTask?.cancel()
         guard !currentDraftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         isInputFocused = true
-        withAnimation(.easeOut(duration: 0.16)) {
+        withAnimation(AntigravityMotion.fade(0.16, reduceMotion: reduceMotion)) {
             voiceEditHandoffHighlight = true
         }
         voiceEditHandoffTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(260))
             guard !Task.isCancelled else { return }
-            withAnimation(.easeOut(duration: 0.34)) {
+            withAnimation(AntigravityMotion.fade(0.34, reduceMotion: reduceMotion)) {
                 voiceEditHandoffHighlight = false
             }
         }
@@ -1575,6 +1583,7 @@ public struct ChatComposerView: View {
             .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.92))
             .accessibilityLabel(lang.t("\(chip.label). \(subtitle).", "\(chip.label)。\(subtitle)。"))
             .accessibilityIdentifier("composer-pasted-text-card-\(chip.id)")
+            .pocketIonZoomTransitionSource(id: chip.id, in: pastedTextZoomNamespace)
 
             Button {
                 withAnimation(AntigravityMotion.composerChipInsert(reduceMotion: reduceMotion)) {
@@ -1710,9 +1719,9 @@ public struct ChatComposerView: View {
 
     // MARK: - 3-Part Floating Liquid Glass Composer Controls (Board 002, 041, 044, 158, 159)
 
-    private func composerPlusButton(isExpanded: Bool) -> some View {
+    private var composerPlusButton: some View {
         PocketIonComposerPlusButton(
-            isExpanded: isExpanded,
+            slotSize: PocketIonSpec.Composer.button,
             accessibilityLabel: lang.t("Add context and permissions", "添加上下文与权限"),
             accessibilityIdentifier: PocketIonAccessibilityID.Composer.addContext
         ) {
@@ -1724,13 +1733,12 @@ public struct ChatComposerView: View {
                 isHomeComposer: isHomeComposer,
                 isRemoteSession: resolvedIsRemoteSession
             )
-            .padding(.top, isExpanded ? 5 : 7)
-            .padding(.trailing, isExpanded ? 5 : 7)
+            .padding(PocketIonSpacing.s4)
         }
     }
 
     @ViewBuilder
-    private func composerTrailingActionSlot(isExpanded: Bool) -> some View {
+    private var composerTrailingActionSlot: some View {
         let mode = trailingActionMode
         let hasWorkflow = !(store.composerWorkflowCommand?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
         let isFeedbackDraft = !hasWorkflow && SlashCommandItem.isFeedbackCommand(currentDraftText)
@@ -1739,7 +1747,7 @@ public struct ChatComposerView: View {
 
         PocketIonComposerActionButton(
             mode: mode,
-            isExpanded: isExpanded,
+            slotSize: PocketIonSpec.Composer.button,
             isDisabled: isActionDisabled,
             accessibilityLabel: trailingActionAccessibilityLabel(for: mode, isMidTurn: isMidTurn),
             accessibilityIdentifier: trailingActionAccessibilityId(for: mode)
@@ -1783,6 +1791,14 @@ public struct ChatComposerView: View {
                 .accessibilityIdentifier("btn-send-menu-send-now")
             }
         }
+    }
+
+    /// The model fades in where the text was, and is gone at once when the text comes back down to that place.
+    private var modelChipTransition: AnyTransition {
+        AnyTransition.asymmetric(
+            insertion: AnyTransition.opacity.animation(AntigravityMotion.composerToolbarFade(reduceMotion: reduceMotion)),
+            removal: AnyTransition.identity
+        )
     }
 
     /// Live dictation transcript row (Board 044 & 159):
@@ -1937,10 +1953,7 @@ public struct ChatComposerView: View {
         mediaErrorMessage = nil
         defer { isImportingMedia = false }
 
-        let existingImageCount = store.composerAttachments.filter {
-            $0.kind == .imageScreenshot && !($0.inlineBase64Data ?? "").isEmpty
-        }.count
-        let expectedTotalImages = existingImageCount + items.count
+        let expectedTotalImages = store.composerAttachments.filter(\.isInlineImage).count + items.count
 
         var failedCount = 0
         for item in items {
@@ -1950,7 +1963,7 @@ public struct ChatComposerView: View {
                 continue
             }
             let prepared = await Task.detached(priority: .userInitiated) {
-                Self.prepareImagePayload(
+                AttachmentImporter.prepareImage(
                     from: rawData,
                     preferredMimeType: preferredMime,
                     expectedTotalImages: expectedTotalImages
@@ -1960,7 +1973,11 @@ public struct ChatComposerView: View {
                 failedCount += 1
                 continue
             }
-            let label = uniqueAttachmentLabel(base: "photo", ext: prepared.fileExtension)
+            let label = AttachmentImporter.uniqueLabel(
+                base: "photo",
+                fileExtension: prepared.fileExtension,
+                taken: Set(attachedChipLabels).union(store.composerAttachments.map(\.label))
+            )
             let chipId = UUID().uuidString
             let chip = ComposerAttachmentChip(
                 id: chipId,
@@ -1976,7 +1993,7 @@ public struct ChatComposerView: View {
                 attachedChipLabels.append(label)
             }
         }
-        await rebalanceAttachedImagesIfNeeded()
+        await store.rebalanceAttachedImages()
         if failedCount > 0 {
             mediaErrorMessage = failedCount == 1
                 ? lang.t("Could not load 1 selected photo.", "无法加载 1 张所选照片。")
@@ -1989,245 +2006,17 @@ public struct ChatComposerView: View {
         mediaErrorMessage = nil
         defer { isImportingMedia = false }
 
-        let incomingImageCount = urls.filter {
-            ["png", "jpg", "jpeg", "webp", "heic", "heif", "gif"].contains($0.pathExtension.lowercased())
-        }.count
-        let existingImageCount = store.composerAttachments.filter {
-            $0.kind == .imageScreenshot && !($0.inlineBase64Data ?? "").isEmpty
-        }.count
-        let expectedTotalImages = max(1, existingImageCount + incomingImageCount)
-
-        var failedCount = 0
-        for url in urls {
-            let ext = url.pathExtension.lowercased()
-            let originalName = url.lastPathComponent.isEmpty ? "file" : url.lastPathComponent
-            let kind: ComposerAttachmentChip.Kind = {
-                if ext == "pdf" { return .pdfDocument }
-                if ext == "zip" { return .archiveZip }
-                if ["png", "jpg", "jpeg", "webp", "heic", "heif", "gif"].contains(ext) { return .imageScreenshot }
-                if ["m4a", "mp3", "wav", "aac", "flac"].contains(ext) { return .audioRecording }
-                if ["mp4", "mov", "m4v"].contains(ext) { return .videoClip }
-                return .genericFile
-            }()
-            let inferredMime = UTType(filenameExtension: ext)?.preferredMIMEType ?? "application/octet-stream"
-
-            let prepared: PreparedMediaPayload? = await Task.detached(priority: .userInitiated) {
-                let accessed = url.startAccessingSecurityScopedResource()
-                defer {
-                    if accessed { url.stopAccessingSecurityScopedResource() }
-                }
-                guard let rawData = try? Data(contentsOf: url), !rawData.isEmpty else {
-                    return nil
-                }
-                if kind == .imageScreenshot {
-                    return Self.prepareImagePayload(
-                        from: rawData,
-                        preferredMimeType: inferredMime,
-                        expectedTotalImages: expectedTotalImages
-                    )
-                }
-                let maxFileBytes = 8 * 1024 * 1024
-                guard rawData.count <= maxFileBytes else { return nil }
-                return PreparedMediaPayload(
-                    base64: rawData.base64EncodedString(),
-                    mimeType: inferredMime,
-                    byteSize: rawData.count,
-                    fileExtension: ext.isEmpty ? "bin" : ext
-                )
-            }.value
-
-            guard let prepared else {
-                failedCount += 1
-                continue
-            }
-
-            let chipLabel: String = {
-                if kind == .imageScreenshot && (ext == "heic" || ext == "heif") {
-                    let stem = (originalName as NSString).deletingPathExtension
-                    return "\(stem).\(prepared.fileExtension)"
-                }
-                return originalName
-            }()
-            let uniqueLabel = attachedChipLabels.contains(chipLabel)
-                ? uniqueAttachmentLabel(base: (chipLabel as NSString).deletingPathExtension, ext: prepared.fileExtension)
-                : chipLabel
-            let chipId = UUID().uuidString
-            let chip = ComposerAttachmentChip(
-                id: chipId,
-                kind: kind,
-                label: uniqueLabel,
-                targetUri: "attachment://file/\(chipId)/\(uniqueLabel)",
-                mimeType: prepared.mimeType,
-                byteSize: prepared.byteSize,
-                inlineBase64Data: prepared.base64
-            )
-            store.composerAttachments.append(chip)
-            if !attachedChipLabels.contains(uniqueLabel) {
-                attachedChipLabels.append(uniqueLabel)
-            }
-        }
-        await rebalanceAttachedImagesIfNeeded()
-        if failedCount > 0 {
-            mediaErrorMessage = lang.t("Some files could not be attached (exceeds 8 MB or unreadable).", "部分文件无法附加（超过 8 MB 或不可读）。")
-        }
-    }
-
-    private func rebalanceAttachedImagesIfNeeded() async {
-        let snapshot = store.composerAttachments
-        guard InlineMediaBudget.totalInlineImageRawBytes(in: snapshot) > InlineMediaBudget.maxTotalTurnImageBytes else {
-            return
-        }
-        let imageCount = snapshot.filter {
-            $0.kind == .imageScreenshot && !($0.inlineBase64Data ?? "").isEmpty
-        }.count
-        guard imageCount > 0 else { return }
-        let perChipBudget = InlineMediaBudget.perImageByteBudget(totalImageCount: imageCount)
-        let rebalanced = await Task.detached(priority: .userInitiated) {
-            snapshot.map { chip -> ComposerAttachmentChip in
-                guard chip.kind == .imageScreenshot,
-                      let b64 = chip.inlineBase64Data,
-                      !b64.isEmpty else {
-                    return chip
-                }
-                let currentBytes = chip.byteSize ?? InlineMediaBudget.estimatedRawBytesFromBase64(b64.count)
-                guard currentBytes > perChipBudget,
-                      let raw = Data(base64Encoded: b64),
-                      let recompressed = Self.prepareImagePayload(
-                          from: raw,
-                          preferredMimeType: chip.mimeType,
-                          expectedTotalImages: imageCount
-                      ) else {
-                    return chip
-                }
-                var updated = chip
-                updated.mimeType = recompressed.mimeType
-                updated.byteSize = recompressed.byteSize
-                updated.inlineBase64Data = recompressed.base64
-                return updated
-            }
-        }.value
-        store.composerAttachments = rebalanced
-    }
-
-    private func uniqueAttachmentLabel(base: String, ext: String) -> String {
-        let cleanBase = base.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "photo" : base
-        let cleanExt = ext.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "jpg" : ext
-        var counter = 1
-        while true {
-            let candidate = "\(cleanBase)-\(counter).\(cleanExt)"
-            if !attachedChipLabels.contains(candidate)
-                && !store.composerAttachments.contains(where: { $0.label == candidate }) {
-                return candidate
-            }
-            counter += 1
-        }
-    }
-
-    private nonisolated static func prepareImagePayload(
-        from rawData: Data,
-        preferredMimeType: String?,
-        expectedTotalImages: Int = 1
-    ) -> PreparedMediaPayload? {
-        #if canImport(UIKit)
-        guard let image = UIImage(data: rawData) else { return nil }
-        // Enforce both per-image and total-turn raw byte budgets (`<= 1,536 KB` total raw across all
-        // attached photos) so double Base64 encoding over Desktop Cloud Relay stays well under gRPC's 4 MB ceiling.
-        let maxEncodedBytes = InlineMediaBudget.perImageByteBudget(totalImageCount: expectedTotalImages)
-        let maxPassthroughBytes = maxEncodedBytes
-        let maxPassthroughDimension = CGFloat(InlineMediaBudget.maxPassthroughDimensionPx)
-        let maxDimension = CGFloat(InlineMediaBudget.maxDimensionPx(forByteBudget: maxEncodedBytes))
-        let pixelWidth = image.size.width * image.scale
-        let pixelHeight = image.size.height * image.scale
-        let largest = max(pixelWidth, pixelHeight)
-
-        let lowerMime = (preferredMimeType ?? "").lowercased()
-        let isStandardWebImage = lowerMime == "image/png" || lowerMime == "image/jpeg" || lowerMime == "image/jpg"
-        let hasUpOrientation = image.imageOrientation == .up
-        if isStandardWebImage && hasUpOrientation && largest <= maxPassthroughDimension && rawData.count <= maxPassthroughBytes {
-            let normalizedMime = lowerMime == "image/png" ? "image/png" : "image/jpeg"
-            let ext = normalizedMime == "image/png" ? "png" : "jpg"
-            return PreparedMediaPayload(
-                base64: rawData.base64EncodedString(),
-                mimeType: normalizedMime,
-                byteSize: rawData.count,
-                fileExtension: ext
-            )
-        }
-
-        let baseScale: CGFloat = largest > maxDimension && largest > 0 ? (maxDimension / largest) : 1.0
-        let encodingPlan: [(scale: CGFloat, qualities: [CGFloat])] = [
-            (1.0, [0.88, 0.82, 0.74, 0.66]),
-            (0.82, [0.82, 0.74, 0.64]),
-            (0.66, [0.76, 0.66, 0.56]),
-            (0.50, [0.68, 0.56, 0.44])
-        ]
-        var encoded: Data? = nil
-        var encodedMime = "image/jpeg"
-        var encodedExt = "jpg"
-        var lastRenderedImage: UIImage? = nil
-
-        for step in encodingPlan {
-            let effectiveScale = baseScale * step.scale
-            let targetSize = CGSize(
-                width: max(1, (pixelWidth * effectiveScale).rounded()),
-                height: max(1, (pixelHeight * effectiveScale).rounded())
-            )
-            let format = UIGraphicsImageRendererFormat()
-            format.scale = 1.0
-            format.opaque = (lowerMime != "image/png") || step.scale < 1.0
-            let renderer = UIGraphicsImageRenderer(size: targetSize, format: format)
-            let normalizedImage = renderer.image { _ in
-                image.draw(in: CGRect(origin: .zero, size: targetSize))
-            }
-            lastRenderedImage = normalizedImage
-
-            if lowerMime == "image/png" && step.scale == 1.0
-                && Int(targetSize.width * targetSize.height) <= InlineMediaBudget.maxPngPreservePixels,
-               let png = normalizedImage.pngData(),
-               png.count <= maxEncodedBytes {
-                encoded = png
-                encodedMime = "image/png"
-                encodedExt = "png"
-                break
-            }
-
-            var fitWithinBudget = false
-            for quality in step.qualities {
-                if let jpeg = normalizedImage.jpegData(compressionQuality: quality) {
-                    encoded = jpeg
-                    encodedMime = "image/jpeg"
-                    encodedExt = "jpg"
-                    if jpeg.count <= maxEncodedBytes {
-                        fitWithinBudget = true
-                        break
-                    }
-                }
-            }
-            if fitWithinBudget {
-                break
-            }
-        }
-        guard let finalData = encoded ?? lastRenderedImage?.pngData(), !finalData.isEmpty else {
-            return nil
-        }
-        let mime = encoded != nil ? encodedMime : "image/png"
-        let ext = encoded != nil ? encodedExt : "png"
-        return PreparedMediaPayload(
-            base64: finalData.base64EncodedString(),
-            mimeType: mime,
-            byteSize: finalData.count,
-            fileExtension: ext
+        let failedNames = await store.attachFiles(
+            urls.map { AttachmentSource(url: $0) },
+            reservedLabels: Set(attachedChipLabels)
         )
-        #else
-        let mime = preferredMimeType ?? "image/jpeg"
-        let ext = mime.contains("png") ? "png" : "jpg"
-        return PreparedMediaPayload(
-            base64: rawData.base64EncodedString(),
-            mimeType: mime,
-            byteSize: rawData.count,
-            fileExtension: ext
-        )
-        #endif
+        for chip in store.composerAttachments where !attachedChipLabels.contains(chip.label) {
+            attachedChipLabels.append(chip.label)
+        }
+        if !failedNames.isEmpty {
+            let failure = ActionFeedback.failedAttachments(names: failedNames)
+            mediaErrorMessage = lang.t(failure.textEn, failure.textZh)
+        }
     }
 
     // MARK: - Actions
@@ -2432,9 +2221,7 @@ private struct VoiceElapsedTimerLabel: View {
                 guard let startedAt else { return 0 }
                 return max(0, Int(context.date.timeIntervalSince(startedAt)))
             }()
-            let minutes = elapsedSeconds / 60
-            let seconds = elapsedSeconds % 60
-            Text(String(format: "%d:%02d", minutes, seconds))
+            Text(PocketIonTime.clock(elapsedSeconds))
                 .pocketIonFont(.monoSmall, maxPointSize: 14)
                 .foregroundStyle(AntigravityTheme.inkSecondary)
                 .monospacedDigit()
@@ -2508,6 +2295,63 @@ private struct ComposerModelChipView: View {
         .animation(AntigravityMotion.composerModelChipWidth(reduceMotion: reduceMotion), value: animationKey)
         .accessibilityLabel(accessibilityText)
         .accessibilityIdentifier(PocketIonAccessibilityID.Composer.model)
+    }
+}
+
+/// The composer's two rows (`v2-ds-composer-model`): first subview the row with + and the one button, second the text.
+///
+/// The row is at the bottom in both states and never moves. The text is beside the + while the composer is closed, and a
+/// line above it when it is open.
+private struct ComposerRowsLayout: Layout {
+    let isExpanded: Bool
+    /// Room above the text.
+    let topInset: CGFloat
+
+    static let textLineHeight: CGFloat = 28
+    private static let rowSpacing: CGFloat = PocketIonSpacing.s8
+    /// What the text field has of its own on each side, for the highlight behind it.
+    static let textFieldInset: CGFloat = PocketIonSpacing.s6
+    static let openTextInset: CGFloat = 3
+    /// Where the text and everything above it starts: 16 from the edge of the box.
+    static let textStart: CGFloat = openTextInset + textFieldInset
+    /// In one row the text starts as far from the + as the model does when the box is open.
+    private static let oneRowTextInset: CGFloat = PocketIonSpec.Composer.button + rowSpacing - textFieldInset
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard subviews.count == 2 else { return .zero }
+        let row = subviews[0].sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+        let width = max(proposal.width ?? row.width, row.width)
+        let text = subviews[1].sizeThatFits(textProposal(width: width, height: proposal.height, rowHeight: row.height))
+        let height = isExpanded ? topInset + text.height + Self.rowSpacing + row.height : max(row.height, text.height)
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 2 else { return }
+        let rowProposal = ProposedViewSize(width: bounds.width, height: nil)
+        let rowHeight = subviews[0].sizeThatFits(rowProposal).height
+        subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.maxY), anchor: .bottomLeading, proposal: rowProposal)
+        if isExpanded {
+            subviews[1].place(
+                at: CGPoint(x: bounds.minX + Self.openTextInset, y: bounds.maxY - rowHeight - Self.rowSpacing),
+                anchor: .bottomLeading,
+                proposal: textProposal(width: bounds.width, height: bounds.height, rowHeight: rowHeight)
+            )
+        } else {
+            subviews[1].place(
+                at: CGPoint(x: bounds.minX + Self.oneRowTextInset, y: bounds.midY),
+                anchor: .leading,
+                proposal: textProposal(width: bounds.width, height: nil, rowHeight: rowHeight)
+            )
+        }
+    }
+
+    private func textProposal(width: CGFloat, height: CGFloat?, rowHeight: CGFloat) -> ProposedViewSize {
+        let inset = isExpanded ? Self.openTextInset : Self.oneRowTextInset
+        return ProposedViewSize(
+            width: max(0, width - inset * 2),
+            height: height.map { max(Self.textLineHeight, $0 - topInset - Self.rowSpacing - rowHeight) }
+        )
     }
 }
 

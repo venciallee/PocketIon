@@ -37,8 +37,12 @@ struct ActivityTaskPage: View {
 
     private var heading: some View {
         PocketIonSheetPageHeading(title: task.title) {
-            TimelineView(.periodic(from: task.startedAt ?? .now, by: 1)) { context in
-                PocketIonRowLineText(line: standing(now: max(context.date, .now)))
+            if task.mark(isOffline: isOffline) == .running {
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    PocketIonRowLineText(line: standing(now: PageNow.standsAt ?? context.date))
+                }
+            } else {
+                AtPageNow { page in PocketIonRowLineText(line: standing(now: page.now)) }
             }
         }
     }
@@ -68,7 +72,7 @@ struct ActivityTaskPage: View {
 
     /// How long it took, or how many of its agents are through. While it runs, the heading counts.
     private var duration: String? {
-        guard let text = task.durationLabel, !text.isEmpty, text.lowercased() != "running" else { return nil }
+        guard let text = task.durationText(for: lang), text.lowercased() != "running" else { return nil }
         return task.kind == .workflow || task.isFinished ? text : nil
     }
 

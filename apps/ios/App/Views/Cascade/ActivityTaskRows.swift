@@ -47,17 +47,16 @@ struct ActivityTaskRow: View {
     let open: () -> Void
 
     var body: some View {
-        // Once a minute, for "2m ago" and for VoiceOver. The seconds of a running task are drawn by its time alone.
-        TimelineView(.everyMinute) { context in
-            let now = max(context.date, Date())
+        // Each minute, for VoiceOver. The time at the right counts on by itself.
+        AtPageNow { page in
             Button {
                 AntigravityHaptics.selection()
                 open()
             } label: {
-                row(now: now)
+                row
             }
-            .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.985, pressedOpacity: 0.90))
-            .accessibilityLabel(task.rowVoice(isOffline: isOffline, now: now, lang))
+            .buttonStyle(.pocketIonRow)
+            .accessibilityLabel(task.rowVoice(isOffline: isOffline, now: page.now, timeZone: page.timeZone, lang))
             .accessibilityIdentifier("activity-task-row-\(task.id)")
             .modifier(ReviewAction(title: task.isWaiting ? review : nil, run: open))
         }
@@ -65,7 +64,7 @@ struct ActivityTaskRow: View {
 
     private var review: String { lang.t("Review", "审批") }
 
-    private func row(now: Date) -> some View {
+    private var row: some View {
         let badge = task.leadBadge(isOffline: isOffline)
         return PocketIonListRow(
             leading: .badge(systemName: badge.systemName, slot: PocketIonAccentSlot(badge.slot)),
@@ -82,7 +81,7 @@ struct ActivityTaskRow: View {
                 )
                 .fixedSize()
             } else {
-                ActivityTaskTime(task: task, isOffline: isOffline, now: now)
+                ActivityTaskTime(task: task, isOffline: isOffline)
             }
         }
     }
@@ -108,26 +107,25 @@ private struct ActivityTaskTime: View {
 
     let task: ConversationActivityTask
     let isOffline: Bool
-    let now: Date
 
     var body: some View {
-        if task.timeText(isOffline: isOffline, now: now, lang) != nil {
-            if let startedAt = task.startedAt, task.mark(isOffline: isOffline) == .running {
-                TimelineView(.periodic(from: startedAt, by: 1)) { context in text(now: max(context.date, now)) }
-            } else {
-                text(now: now)
+        switch task.mark(isOffline: isOffline) {
+        case .needsYou, .notLive:
+            EmptyView()
+        case .running:
+            if PocketIonTime.isKnown(task.startedAt) {
+                RowTime(id: task.id, runningSince: task.startedAt, language: lang)
+            } else if let text = task.timeText(isOffline: isOffline, lang) {
+                // The computer's own text.
+                Text(text)
+                    .pocketIonFont(.footnote)
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                    .lineLimit(1)
+                    .fixedSize()
             }
+        case .failed, .done:
+            RowTime(id: task.id, at: task.finishedAt, language: lang)
         }
-    }
-
-    private func text(now: Date) -> some View {
-        Text(task.timeText(isOffline: isOffline, now: now, lang) ?? "")
-            .pocketIonFont(.footnote)
-            .monospacedDigit()
-            .foregroundStyle(AntigravityTheme.inkSecondary)
-            .lineLimit(1)
-            .fixedSize()
-            .accessibilityIdentifier("activity-task-time-\(task.id)")
     }
 }
 

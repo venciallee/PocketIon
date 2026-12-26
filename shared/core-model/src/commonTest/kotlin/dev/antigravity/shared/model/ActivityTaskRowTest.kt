@@ -142,7 +142,7 @@ class ActivityTaskRowTest {
     @Test
     fun readAloudItHasTheKindAndTheStateInWords() {
         val running = task(CortexStepStatus.IN_PROGRESS).copy(startedAtEpochMs = now - 161_000L)
-        assertEquals("Run the race tests, Shell, Running, go test ./... -race -count=20, 2:41", running.rowVoice(false, now, 0, en))
+        assertEquals("Run the race tests, Shell, Running, go test ./... -race -count=20, 2 minutes", running.rowVoice(false, now, 0, en))
         assertEquals("Run the race tests, Shell, Not live", running.rowVoice(true, now, 0, en))
         val failed = task(CortexStepStatus.DONE, exitCode = 1)
         assertEquals("Run the race tests, Shell, Failed · exit 1, 4 minutes ago", failed.rowVoice(false, now, 0, en))

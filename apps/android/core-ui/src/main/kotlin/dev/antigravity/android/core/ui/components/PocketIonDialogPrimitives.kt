@@ -51,7 +51,7 @@ import kotlinx.coroutines.launch
  *   hairline rim (`shadowElevation = 0.dp` by default for crisp low-overdraw rendering)
  * - Optional centered `24dp` semantic icon tinted by [iconSlot]
  * - Centered `headlineSmall` (`24/32`) title, body / custom content slot, and right-aligned action row
- * - Popover scale (`0.92 → 1f`) + scrim fade motion honoring `LocalReducedMotion` (`150ms` cross-fade)
+ * - Popover scale (`0.92 → 1f`) + scrim fade motion honoring `LocalReducedMotion` (the one fade)
  * - Built-in [BackHandler] and in-composition scrim so UI tests & Roborazzi observe unified bounds. Composed inside a
  *   sheet it gets a window of its own over it.
  */

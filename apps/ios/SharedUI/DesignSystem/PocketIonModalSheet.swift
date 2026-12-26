@@ -42,7 +42,6 @@ public struct PocketIonModalSheet<Content: View, Pinned: View>: View {
 
     @State private var ownHeight: PocketIonSheetHeight
     @State private var measured = PocketIonSheetMeasures()
-    @State private var page = UUID()
     /// When the grey rows came up. Set for as long as they have to stay.
     @State private var greySince: Date?
     @State private var retries = 0
@@ -78,7 +77,10 @@ public struct PocketIonModalSheet<Content: View, Pinned: View>: View {
 
     public var body: some View {
         if case .alone = place {
-            tracked.modifier(PocketIonSheetPresentation(height: ownHeight, kind: kind))
+            tracked
+                .modifier(PocketIonSheetPresentation(height: ownHeight))
+                // One element for the whole sheet, so that a name given to it from outside is there once.
+                .accessibilityElement(children: .contain)
         } else {
             tracked
         }
@@ -100,9 +102,8 @@ public struct PocketIonModalSheet<Content: View, Pinned: View>: View {
                 if place.isFirstPage { height.fit(to: fitting) }
             }
             .onChange(of: isDirty, initial: true) { _, isDirty in
-                height.setDirty(isDirty, page: page)
+                height.setDirty(isDirty, page: place.page)
             }
-            .onDisappear { height.setDirty(false, page: page) }
             .onChange(of: header.query) { _, query in
                 if !query.isEmpty { height.openFully() }
             }
@@ -117,15 +118,13 @@ public struct PocketIonModalSheet<Content: View, Pinned: View>: View {
     }
 
     /// A list whose rows aren't there opens half. Empty and failed keep the height the sheet has.
-    private var fittingHeight: PocketIonSheetFit {
-        if isGrey && kind != .short { return .half }
+    private var fittingHeight: PocketIonSheetRest.Fit {
+        if isGrey && kind != .short { return .loading }
         let rows = isGrey ? measured.skeleton : measured.rows
         guard isGrey || state.message == nil, rows > 0 else { return .keep }
-        // A short sheet reaches down to the screen's edge. What is pinned stays above the home indicator.
-        let strip = kind == .short && hasPinned ? height.homeIndicatorInset : 0
-        return .content(
-            measured.header + PocketIonPopupSpec.underHeader + rows + bottomMargin + measured.pinned + strip
-        )
+        // Not `height.underPinned`: that grows when the sheet goes full, and this is about the height before.
+        let pinned = hasPinned ? measured.pinned + PocketIonPopupSpec.pinnedBottom : 0
+        return .content(measured.header + PocketIonPopupSpec.underHeader + rows + bottomMargin + pinned)
     }
 
     /// Under the last row: the sheet's own margin, or room to scroll clear of what is pinned.
@@ -170,6 +169,7 @@ public struct PocketIonModalSheet<Content: View, Pinned: View>: View {
         PocketIonSheetFrame(
             isPage: kind == .form,
             isNativeSheet: place.isNativeSheet ?? isPresented,
+            underPinned: hasPinned ? height.underPinned : nil,
             measured: $measured
         ) {
             headerRow

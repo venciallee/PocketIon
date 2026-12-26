@@ -1504,7 +1504,8 @@ extension AntigravityRPCClient {
         trajMeta: [String: JSONValue]?,
         sourceMetadata: [String: JSONValue]?
     ) -> Bool {
-        let containers: [[String: JSONValue]] = [obj, sourceMetadata, annotations, trajMeta].compactMap { $0 }
+        let nestedSourceMetadata = trajMeta?["sourceMetadata"]?.objectValue ?? trajMeta?["source_metadata"]?.objectValue
+        let containers: [[String: JSONValue]] = [obj, sourceMetadata, nestedSourceMetadata, annotations, trajMeta].compactMap { $0 }
         let hasParentConversation = containers.contains { container in
             nonEmptyString(container["parentConversationId"]?.stringValue) != nil
                 || nonEmptyString(container["parent_conversation_id"]?.stringValue) != nil
@@ -1512,6 +1513,12 @@ extension AntigravityRPCClient {
                 || nonEmptyString(container["parent_cascade_id"]?.stringValue) != nil
         }
         if hasParentConversation { return true }
+
+        let hasSubagentSpec = trajMeta?["subagentSpec"]?.objectValue != nil
+            || trajMeta?["subagent_spec"]?.objectValue != nil
+            || obj["subagentSpec"]?.objectValue != nil
+            || obj["subagent_spec"]?.objectValue != nil
+        if hasSubagentSpec { return true }
 
         let isBattleModeFork = containers.contains { container in
             container["isBattleModeFork"]?.boolValue == true
@@ -1532,6 +1539,12 @@ extension AntigravityRPCClient {
         }
         if isSoftDeleted { return true }
 
+        let numericSource = obj["source"]?.intValue ?? trajMeta?["source"]?.intValue
+        if numericSource == 16 { return true } // CORTEX_TRAJECTORY_SOURCE_SUBAGENT
+
+        let numericTrajectoryType = obj["trajectoryType"]?.intValue ?? obj["trajectory_type"]?.intValue
+        if numericTrajectoryType == 22 || numericTrajectoryType == 23 { return true } // SIDE_QUESTION / COMMIT_MESSAGE_GENERATION
+
         let sourceTokens: [String] = containers.flatMap { container in
             [
                 container["source"]?.stringValue,
@@ -1545,7 +1558,10 @@ extension AntigravityRPCClient {
         }
         return sourceTokens.contains { token in
             let upper = token.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-            return upper.contains("SIDE_QUESTION") || upper.contains("COMMIT_MESSAGE_GENERATION")
+            return upper == "SUBAGENT"
+                || upper == "CORTEX_TRAJECTORY_SOURCE_SUBAGENT"
+                || upper.contains("SIDE_QUESTION")
+                || upper.contains("COMMIT_MESSAGE_GENERATION")
         }
     }
 
@@ -1554,7 +1570,6 @@ extension AntigravityRPCClient {
     public static func decodeTrajectorySummaryEntry(
         cascadeId: String,
         value: JSONValue,
-        now: Date = Date(),
         forceCloud: Bool = false,
         authoritativeAnnotations: Bool = false,
         authoritativeActivityState: Bool = false
@@ -1868,8 +1883,8 @@ extension AntigravityRPCClient {
             trajMeta?["lastUserViewTime"]
         ]
         let lastViewedDate = lastViewedCandidates.compactMap { Self.parseProtoTimestamp($0) }.first
-        let updatedAt = updatedDate ?? now
-        let relativeLabel = Self.formatRelativeTimeLabel(from: updatedDate, now: now)
+        // Not sent: 1970, so the lists show no time. Now would be a time that is not true.
+        let updatedAt = updatedDate ?? Date(timeIntervalSince1970: 0)
 
         let unreadCandidates: [Bool?] = [
             obj["markedAsUnread"]?.boolValue,
@@ -2013,7 +2028,6 @@ extension AntigravityRPCClient {
             currentStepIndex: max(1, stepCount),
             totalSteps: max(1, stepCount),
             updatedAt: updatedAt,
-            relativeTimeLabel: relativeLabel,
             statusSubtitle: subtitle,
             isPinned: isPinned,
             isArchived: isArchived,
@@ -2126,25 +2140,6 @@ extension AntigravityRPCClient {
         let plainFormatter = ISO8601DateFormatter()
         plainFormatter.formatOptions = [.withInternetDateTime]
         return plainFormatter.date(from: rawString)
-    }
-
-    /// Formats a compact mobile relative timestamp (`now`, `8m`, `2h`, `Yesterday`, `4d`, `2w`).
-    public static func formatRelativeTimeLabel(from date: Date?, now: Date = Date()) -> String {
-        guard let date else { return "now" }
-        let delta = max(0, now.timeIntervalSince(date))
-        if delta < 60 {
-            return "now"
-        } else if delta < 3_600 {
-            return "\(Int(delta / 60))m"
-        } else if delta < 86_400 {
-            return "\(Int(delta / 3_600))h"
-        } else if delta < 172_800 {
-            return "Yesterday"
-        } else if delta < 604_800 {
-            return "\(Int(delta / 86_400))d"
-        } else {
-            return "\(Int(delta / 604_800))w"
-        }
     }
 
     public static func buildLiveStatusSubtitle(

@@ -91,8 +91,11 @@ internal fun AutomationFormSheet(
     submitTestTag: String,
     canSubmit: Boolean,
     isSubmitting: Boolean,
+    isDirty: Boolean,
     onSubmit: () -> Unit,
     onDismiss: () -> Unit,
+    /** A question about the automation. Over the form, so composed in it. */
+    dialog: @Composable () -> Unit = {},
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val style = LocalPocketIonStyle.current
@@ -100,6 +103,7 @@ internal fun AutomationFormSheet(
     val spacing = style.spacing
     AntigravityMaterialSheetContainer(
         onDismiss = onDismiss,
+        isDirty = isDirty,
         containerColor = colors.surfaceSubtleBox,
         sheetModifier = Modifier
             .fillMaxHeight()
@@ -112,6 +116,7 @@ internal fun AutomationFormSheet(
             )
         },
     ) {
+        dialog()
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -144,7 +149,7 @@ internal fun AutomationFormSheet(
                 .weight(1f)
                 .verticalScroll(rememberScrollState())
                 .padding(start = spacing.s16, end = spacing.s16, top = spacing.s12, bottom = spacing.s24),
-            verticalArrangement = Arrangement.spacedBy(spacing.s20),
+            verticalArrangement = Arrangement.spacedBy(spacing.sectionGap),
             content = content,
         )
     }
@@ -493,7 +498,7 @@ internal fun AutomationNameRow(name: String, onNameChange: (String) -> Unit, tes
 internal fun automationRunNote(host: String?): String {
     val approvals = tr(
         "Anything that needs approval is denied and marked Needs review.",
-        "需要确认的操作会被拒绝，并标记为“待检查”。",
+        "需要确认的操作会被拒绝，并标记为“待审核”。",
     )
     return if (host == null) {
         tr("Runs in the cloud, each time in a new conversation. ", "在云端运行，每次都会开启新对话。") + approvals
@@ -522,7 +527,7 @@ internal fun AutomationSaveErrorBanner(message: String, onSignIn: (() -> Unit)?)
         modifier = Modifier
             .fillMaxWidth()
             .testTag("banner-automation-save-error"),
-        shape = RoundedCornerShape(style.radii.lg16),
+        shape = RoundedCornerShape(style.radii.card),
         color = colors.destructiveSurface,
     ) {
         Row(

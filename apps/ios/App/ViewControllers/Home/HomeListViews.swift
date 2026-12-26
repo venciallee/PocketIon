@@ -80,6 +80,8 @@ private struct HomeAnswerRing: View {
 
 /// `Needs you 2` and the list's one button. VoiceOver reads title and count as one heading.
 struct HomeListHead<Action: View>: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     let title: String
     let count: Int
     let countColor: Color
@@ -97,7 +99,7 @@ struct HomeListHead<Action: View>: View {
                     .monospacedDigit()
                     .foregroundStyle(countColor)
                     .contentTransition(.opacity)
-                    .animation(HomeListMotion.change, value: count)
+                    .animation(HomeListMotion.change(reduceMotion: reduceMotion), value: count)
             }
             .pocketIonFont(.headline, maxPointSize: 22)
             .lineLimit(1)
@@ -119,6 +121,8 @@ struct HomeListHead<Action: View>: View {
 
 /// Capsule of a list button: solid ink for Approve, tonal for Mark all read.
 private struct HomeListCapsule<Icon: View>: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     let text: String
     let isSolid: Bool
     let isWide: Bool
@@ -143,7 +147,7 @@ private struct HomeListCapsule<Icon: View>: View {
         // 32 high to the eye, 44 to the finger.
         .padding(.vertical, isWide ? 0 : PocketIonSpacing.s6)
         .contentShape(Rectangle())
-        .animation(HomeListMotion.change, value: text)
+        .animation(HomeListMotion.change(reduceMotion: reduceMotion), value: text)
     }
 }
 
@@ -255,6 +259,8 @@ struct HomeDotMark: View {
 
 /// What waits (command, page, question) → ring while the ask is on its way → check when it went through.
 struct HomeApprovalMark: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     let symbolName: String
     let color: Color
     let approval: HomeApprovalRow?
@@ -280,12 +286,14 @@ struct HomeApprovalMark: View {
                     .transition(.opacity)
             }
         }
-        .animation(HomeListMotion.change, value: mark)
+        .animation(HomeListMotion.change(reduceMotion: reduceMotion), value: mark)
     }
 }
 
 /// Dot of `N more waiting`: a ring while asks behind it are on their way, a check when all of them went through.
 struct HomeHiddenApprovalsMark: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     let approvals: [HomeApprovalRow]
     let isAnimated: Bool
 
@@ -306,8 +314,8 @@ struct HomeHiddenApprovalsMark: View {
                     .transition(.opacity)
             }
         }
-        .animation(HomeListMotion.change, value: isBusy)
-        .animation(HomeListMotion.change, value: isThrough)
+        .animation(HomeListMotion.change(reduceMotion: reduceMotion), value: isBusy)
+        .animation(HomeListMotion.change(reduceMotion: reduceMotion), value: isThrough)
         .accessibilityHidden(true)
     }
 }
@@ -316,17 +324,25 @@ struct HomeHiddenApprovalsMark: View {
 
 /// The text of a waiting row: what it asks for, then `Approved`.
 private struct HomeApprovalSubtitle: View {
-    let text: String
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let text: TimedText
     let color: Color
     let approval: HomeApprovalRow?
     let language: AppLanguage
 
     var body: some View {
-        let isThrough = approval?.mark == .through
-        Text(isThrough ? HomeListActionLabel.through(language: language) : text)
-            .foregroundStyle(isThrough ? PocketIonAccentSlot.emerald.textColor : color)
-            .contentTransition(.opacity)
-            .animation(HomeListMotion.change, value: isThrough)
+        AtPageNow { page in
+            let isThrough = approval?.mark == .through
+            let through = HomeListActionLabel.through(language: language)
+            let shown = isThrough ? through : text.string(at: page)
+            Text(shown)
+                .foregroundStyle(isThrough ? PocketIonAccentSlot.emerald.textColor : color)
+                .contentTransition(.opacity)
+                .animation(HomeListMotion.change(reduceMotion: reduceMotion), value: isThrough)
+                .keepsTime(text.time(at: page), in: shown)
+                .accessibilityLabel(isThrough ? through : text.string(at: page, .voice))
+        }
     }
 }
 
@@ -368,10 +384,14 @@ struct HomeListRowText<Mark: View, Subtitle: View>: View {
 
 /// A row of Unread, Running and the `N more …` rows.
 struct HomeListRow<Mark: View>: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     let title: String
-    var subtitle: String?
+    var subtitle: TimedText?
     var subtitleColor: Color = AntigravityTheme.inkSecondary
-    var time: String?
+    var time: RowTime?
+    /// Words instead of a time.
+    var note: String?
     var minHeight: CGFloat = HomeListMetrics.rowHeight
     var isChevronVisible = true
     @ViewBuilder let mark: Mark
@@ -381,14 +401,12 @@ struct HomeListRow<Mark: View>: View {
             HomeListRowText(title: title) {
                 mark
             } subtitle: {
-                if let subtitle, !subtitle.isEmpty {
-                    Text(subtitle)
-                        .foregroundStyle(subtitleColor)
-                }
+                subtitle?.foregroundStyle(subtitleColor)
             }
-            if let time, !time.isEmpty {
-                Text(time)
-                    .monospacedDigit()
+            if let time {
+                time
+            } else if let note {
+                Text(note)
                     .pocketIonFont(.caption1, maxPointSize: 16)
                     .foregroundStyle(AntigravityTheme.inkMuted)
                     .lineLimit(1)
@@ -397,7 +415,7 @@ struct HomeListRow<Mark: View>: View {
             }
             HomeChevron()
                 .opacity(isChevronVisible ? 1 : 0)
-                .animation(HomeListMotion.change, value: isChevronVisible)
+                .animation(HomeListMotion.change(reduceMotion: reduceMotion), value: isChevronVisible)
                 .padding(.leading, HomeListMetrics.chevronGap)
         }
         .padding(.trailing, HomeListMetrics.edge)
@@ -409,6 +427,8 @@ struct HomeListRow<Mark: View>: View {
 
 /// A row of Needs you. Opens the conversation; `Check status` and `Retry` stand in for the chevron.
 struct HomeNeedsYouRow: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     enum Trailing: Equatable {
         case chevron
         case checkStatus
@@ -417,7 +437,7 @@ struct HomeNeedsYouRow: View {
     }
 
     let title: String
-    let subtitle: String
+    let subtitle: TimedText
     let symbolName: String
     let color: Color
     let subtitleColor: Color
@@ -463,7 +483,7 @@ struct HomeNeedsYouRow: View {
             case .chevron:
                 HomeChevron()
                     .opacity(approval == nil ? 1 : 0)
-                    .animation(.easeOut(duration: 0.12), value: approval == nil)
+                    .animation(AntigravityMotion.fade(0.12, reduceMotion: reduceMotion), value: approval == nil)
                     .padding(.leading, HomeListMetrics.chevronGap)
             case .checkStatus:
                 Button {

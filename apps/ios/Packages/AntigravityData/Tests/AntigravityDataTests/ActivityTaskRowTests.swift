@@ -159,7 +159,7 @@ final class ActivityTaskRowTests: XCTestCase {
 
     func testReadAloudItHasTheKindAndTheStateInWords() {
         let running = task(.inProgress)
-        XCTAssertEqual(voice(running), "Run the race tests, Shell, Running, go test ./... -race -count=20, 2:41")
+        XCTAssertEqual(voice(running), "Run the race tests, Shell, Running, go test ./... -race -count=20, 2 minutes")
         XCTAssertEqual(voice(running, offline: true), "Run the race tests, Shell, Not live")
         let failed = task(.done, exitCode: 1)
         XCTAssertEqual(voice(failed), "Run the race tests, Shell, Failed · exit 1, 4 minutes ago")

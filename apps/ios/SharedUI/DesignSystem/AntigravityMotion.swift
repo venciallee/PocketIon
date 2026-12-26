@@ -7,10 +7,11 @@ import UIKit
 /// Centralized numeric timing, spring, stagger, and gesture-threshold SSOT for all 8 PocketIon v2 Motion Boards
 /// (`153_动效_弹层` through `160_动效_模型切换`).
 ///
-/// Change any response, damping, duration, or threshold here once and every surface updates consistently.
+/// What `specs/ue/ue-spec.json` has comes from there. Change any other response, damping, duration, or threshold here once and
+/// every surface updates consistently.
 public enum PocketIonMotionSpec {
-    // MARK: Canonical Reduce Motion Cross-Fade (`v2-ds-standard`)
-    public static let reduceMotionCrossfadeDuration: Double = 0.20
+    // MARK: Reduce Motion: one fade for everything (`v2-ds-standard`)
+    public static let reduceMotionCrossfadeDuration: Double = PocketIonSpec.Motion.Base.fade
 
     // MARK: Motion 01 — Sheets & Popovers (`v2-ds-standard` SSOT + Board 153)
     public static let sheetSpringResponse: Double = 0.35
@@ -23,16 +24,16 @@ public enum PocketIonMotionSpec {
     public static let popoverSpringResponse: Double = 0.30
     public static let popoverSpringDamping: Double = 0.82
     public static let popoverInitialScale: CGFloat = 0.92
-    public static let pressSpringResponse: Double = 0.20
-    public static let pressSpringDamping: Double = 1.00
+    public static let pressSpringResponse: Double = PocketIonSpec.Motion.Spring.pressResponse
+    public static let pressSpringDamping: Double = PocketIonSpec.Motion.Spring.pressDamping
     public static let sheetDismissVelocityThresholdPtPerSec: CGFloat = 600.0
     public static let sheetDismissProgressThreshold: CGFloat = 0.40
-    public static let sheetReduceMotionFadeDuration: Double = 0.20
+    public static let sheetReduceMotionFadeDuration: Double = reduceMotionCrossfadeDuration
 
     // MARK: Motion 02 — Loading & Progress (Board 154)
-    public static let loadingShowDelaySeconds: Double = 0.30
+    public static let loadingShowDelaySeconds: Double = PocketIonSpec.Wait.show
     public static let loadingFadeInDuration: Double = 0.15
-    public static let loadingMinVisibleSeconds: Double = 0.50
+    public static let loadingMinVisibleSeconds: Double = PocketIonSpec.Wait.hold
     public static let ringRotateDuration: Double = 1.00
     public static let ringArcBreatheDuration: Double = 1.40
     public static let ringArcMinFraction: Double = 5.0 / 60.0
@@ -40,6 +41,9 @@ public enum PocketIonMotionSpec {
     public static let skeletonShimmerDuration: Double = 1.20
     public static let skeletonShimmerHighlightOpacity: Double = 0.06
     public static let skeletonReduceMotionTintOpacity: Double = 0.04
+    /// On a sheet's glass the bars are a wash of the ink: a solid grey is lighter than the glass in light mode.
+    public static let skeletonOnSheetLightOpacity: Double = 0.08
+    public static let skeletonOnSheetDarkOpacity: Double = 0.10
     public static let stepSegmentFillDuration: Double = 0.45
     public static let stepSegmentPulseDuration: Double = 1.60
     public static let stepSegmentPulseMinOpacity: Double = 0.60
@@ -53,7 +57,7 @@ public enum PocketIonMotionSpec {
     public static let pagePushDimOpacity: Double = 0.40
     public static let drawerSpringResponse: Double = 0.32
     public static let drawerSpringDamping: Double = 0.90
-    public static let pageReduceMotionFadeDuration: Double = 0.20
+    public static let pageReduceMotionFadeDuration: Double = reduceMotionCrossfadeDuration
 
     // MARK: Motion 04 — Dynamic Island & Live Updates (`v2-ds-standard` SSOT + Board 156)
     public static let islandNumericRollDuration: Double = 0.25
@@ -70,20 +74,20 @@ public enum PocketIonMotionSpec {
 
     // MARK: Motion 05 — Expand & Collapse (Board 157)
     public static let chevronRotateDuration: Double = 0.20
-    public static let expandHeightSpringResponse: Double = 0.32
-    public static let expandHeightSpringDamping: Double = 0.90
+    public static let expandHeightSpringResponse: Double = PocketIonSpec.Motion.Spring.openResponse
+    public static let expandHeightSpringDamping: Double = PocketIonSpec.Motion.Spring.openDamping
     public static let disclosureSpringResponse: Double = 0.30
     public static let disclosureSpringDamping: Double = 0.90
     public static let fadeMaskOutDuration: Double = 0.12
     public static let revealedContentFadeDuration: Double = 0.18
     public static let revealedContentFadeDelay: Double = 0.06
-    public static let collapseHeightSpringResponse: Double = 0.24
-    public static let collapseHeightSpringDamping: Double = 1.00
-    public static let expandReduceMotionFadeDuration: Double = 0.12
+    public static let collapseHeightSpringResponse: Double = PocketIonSpec.Motion.Spring.closeResponse
+    public static let collapseHeightSpringDamping: Double = PocketIonSpec.Motion.Spring.closeDamping
+    public static let expandReduceMotionFadeDuration: Double = reduceMotionCrossfadeDuration
 
     // MARK: Motion 06 — Composer (Board 158)
-    public static let composerHeightSpringResponse: Double = 0.25
-    public static let composerHeightSpringDamping: Double = 1.00
+    public static let composerHeightSpringResponse: Double = PocketIonSpec.Motion.Spring.composerResponse
+    public static let composerHeightSpringDamping: Double = PocketIonSpec.Motion.Spring.composerDamping
     public static let composerToolbarFadeDelay: Double = 0.12
     public static let composerToolbarFadeDuration: Double = 0.15
     public static let composerModelChipWidthSpringResponse: Double = 0.30
@@ -131,7 +135,7 @@ public enum AntigravityMotion {
 
     // MARK: - Motion 01: Sheets & Popovers (Board 153)
 
-    /// Floating sheet entry (`spring response 0.38, damping 0.86`; `150ms` cross-fade when Reduce Motion is on).
+    /// Floating sheet entry (`spring response 0.35, damping 0.86`; the one fade when Reduce Motion is on).
     public static func sheetPresent(reduceMotion: Bool = false) -> Animation {
         reduceMotion
             ? .easeOut(duration: PocketIonMotionSpec.sheetReduceMotionFadeDuration)
@@ -141,7 +145,7 @@ public enum AntigravityMotion {
             )
     }
 
-    /// Modal sheet backdrop scrim (`250ms ease-out`; `150ms` when Reduce Motion is on).
+    /// Modal sheet backdrop scrim (`250ms ease-out`; the one fade when Reduce Motion is on).
     public static func sheetScrimFade(reduceMotion: Bool = false) -> Animation {
         .easeOut(
             duration: reduceMotion
@@ -211,37 +215,37 @@ public enum AntigravityMotion {
     /// Skeleton list shimmer sweep (`1200ms linear ∞`). Callers should render static 4% tint when `reduceMotion == true`.
     public static func skeletonShimmer(reduceMotion: Bool = false) -> Animation {
         reduceMotion
-            ? .easeOut(duration: PocketIonMotionSpec.loadingFadeInDuration)
+            ? .easeOut(duration: PocketIonMotionSpec.reduceMotionCrossfadeDuration)
             : .linear(duration: PocketIonMotionSpec.skeletonShimmerDuration)
                 .repeatForever(autoreverses: false)
     }
 
-    /// Loading indicator delayed fade-in (`150ms ease-out`, shown only after `300ms` delay).
+    /// Loading indicator delayed fade-in (`150ms ease-out`, shown only after `loadingShowDelaySeconds`).
     public static func loadingFadeIn(reduceMotion: Bool = false) -> Animation {
-        .easeOut(duration: PocketIonMotionSpec.loadingFadeInDuration)
+        .easeOut(duration: reduceMotion ? PocketIonMotionSpec.reduceMotionCrossfadeDuration : PocketIonMotionSpec.loadingFadeInDuration)
     }
 
     /// Step progress bar segment fill (`450ms ease-out`).
     public static func stepSegmentFill(reduceMotion: Bool = false) -> Animation {
-        .easeOut(duration: reduceMotion ? 0.15 : PocketIonMotionSpec.stepSegmentFillDuration)
+        .easeOut(duration: reduceMotion ? PocketIonMotionSpec.reduceMotionCrossfadeDuration : PocketIonMotionSpec.stepSegmentFillDuration)
     }
 
     /// Active step segment pulse (`1600ms ease-in-out ∞`, `60% ↔ 100%` opacity).
     public static func stepSegmentPulse(reduceMotion: Bool = false) -> Animation {
         reduceMotion
-            ? .easeOut(duration: 0.15)
+            ? .easeOut(duration: PocketIonMotionSpec.reduceMotionCrossfadeDuration)
             : .easeInOut(duration: PocketIonMotionSpec.stepSegmentPulseDuration)
                 .repeatForever(autoreverses: true)
     }
 
     /// Completion checkmark stroke draw (`220ms ease-out`).
     public static func doneCheckDraw(reduceMotion: Bool = false) -> Animation {
-        .easeOut(duration: reduceMotion ? 0.12 : PocketIonMotionSpec.doneCheckDrawDuration)
+        .easeOut(duration: reduceMotion ? PocketIonMotionSpec.reduceMotionCrossfadeDuration : PocketIonMotionSpec.doneCheckDrawDuration)
     }
 
     // MARK: - Motion 03: Page Transitions & Sidebar Drawer (Board 155)
 
-    /// iOS navigation push / pop (`spring response 0.35, damping 1.0`; `200ms` cross-fade on Reduce Motion).
+    /// iOS navigation push / pop (`spring response 0.35, damping 1.0`; the one fade on Reduce Motion).
     public static func pagePush(reduceMotion: Bool = false) -> Animation {
         reduceMotion
             ? .easeOut(duration: PocketIonMotionSpec.pageReduceMotionFadeDuration)
@@ -254,7 +258,7 @@ public enum AntigravityMotion {
     /// Opening transition for the left sidebar drawer (`spring response 0.32, damping 0.90` per Board 155).
     public static func drawerOpen(reduceMotion: Bool = false) -> Animation {
         reduceMotion
-            ? .easeOut(duration: 0.18)
+            ? .easeOut(duration: PocketIonMotionSpec.reduceMotionCrossfadeDuration)
             : .spring(
                 response: PocketIonMotionSpec.drawerSpringResponse,
                 dampingFraction: PocketIonMotionSpec.drawerSpringDamping
@@ -264,7 +268,7 @@ public enum AntigravityMotion {
     /// Closing transition when dismissing the drawer by tap or button (`spring response 0.32, damping 0.90`).
     public static func drawerClose(reduceMotion: Bool = false) -> Animation {
         reduceMotion
-            ? .easeOut(duration: 0.16)
+            ? .easeOut(duration: PocketIonMotionSpec.reduceMotionCrossfadeDuration)
             : .spring(
                 response: PocketIonMotionSpec.drawerSpringResponse,
                 dampingFraction: PocketIonMotionSpec.drawerSpringDamping
@@ -278,7 +282,7 @@ public enum AntigravityMotion {
         reduceMotion: Bool = false
     ) -> Animation {
         if reduceMotion {
-            return .easeOut(duration: isClosing ? 0.16 : 0.18)
+            return .easeOut(duration: PocketIonMotionSpec.reduceMotionCrossfadeDuration)
         }
         let clampedVelocity = Double(min(max(initialVelocity, -14.0), 14.0))
         return .interpolatingSpring(
@@ -325,18 +329,18 @@ public enum AntigravityMotion {
 
     /// Trailing step count numeric roll (`250ms ease-out`).
     public static func islandNumericRoll(reduceMotion: Bool = false) -> Animation {
-        .easeOut(duration: reduceMotion ? 0.15 : PocketIonMotionSpec.islandNumericRollDuration)
+        .easeOut(duration: reduceMotion ? PocketIonMotionSpec.reduceMotionCrossfadeDuration : PocketIonMotionSpec.islandNumericRollDuration)
     }
 
     /// Amber / coral status dot appearing in the brand ring gap (`150ms ease-out`).
     public static func islandStatusDot(reduceMotion: Bool = false) -> Animation {
-        .easeOut(duration: PocketIonMotionSpec.islandStatusDotDuration)
+        .easeOut(duration: reduceMotion ? PocketIonMotionSpec.reduceMotionCrossfadeDuration : PocketIonMotionSpec.islandStatusDotDuration)
     }
 
-    /// Dynamic Island single expansion on "Needs you" (`spring 0.42 / 0.78`; `150ms` cross-fade on Reduce Motion).
+    /// Dynamic Island single expansion on "Needs you" (`spring 0.45 / 0.78`; the one fade on Reduce Motion).
     public static func islandExpand(reduceMotion: Bool = false) -> Animation {
         reduceMotion
-            ? .easeOut(duration: PocketIonMotionSpec.islandStatusDotDuration)
+            ? .easeOut(duration: PocketIonMotionSpec.reduceMotionCrossfadeDuration)
             : .spring(
                 response: PocketIonMotionSpec.islandExpandSpringResponse,
                 dampingFraction: PocketIonMotionSpec.islandExpandSpringDamping
@@ -346,7 +350,7 @@ public enum AntigravityMotion {
     /// Expanded Island approval content fade-in (`180ms ease-out`, delayed `150ms`).
     public static func islandContentFade(reduceMotion: Bool = false) -> Animation {
         reduceMotion
-            ? .easeOut(duration: PocketIonMotionSpec.islandStatusDotDuration)
+            ? .easeOut(duration: PocketIonMotionSpec.reduceMotionCrossfadeDuration)
             : .easeOut(duration: PocketIonMotionSpec.islandContentFadeDuration)
                 .delay(PocketIonMotionSpec.islandContentFadeDelay)
     }
@@ -354,7 +358,7 @@ public enum AntigravityMotion {
     /// Dynamic Island collapse after approval (`spring 0.35 / 0.88`).
     public static func islandCollapse(reduceMotion: Bool = false) -> Animation {
         reduceMotion
-            ? .easeOut(duration: PocketIonMotionSpec.islandStatusDotDuration)
+            ? .easeOut(duration: PocketIonMotionSpec.reduceMotionCrossfadeDuration)
             : .spring(
                 response: PocketIonMotionSpec.islandCollapseSpringResponse,
                 dampingFraction: PocketIonMotionSpec.islandCollapseSpringDamping
@@ -368,7 +372,7 @@ public enum AntigravityMotion {
         .easeInOut(duration: reduceMotion ? PocketIonMotionSpec.expandReduceMotionFadeDuration : PocketIonMotionSpec.chevronRotateDuration)
     }
 
-    /// Command dock & diff file height expansion (`spring 0.32 / 0.90`; `120ms` cross-fade on Reduce Motion).
+    /// Command dock & diff file height expansion (the `open` spring; the one fade on Reduce Motion).
     public static func expandHeight(reduceMotion: Bool = false) -> Animation {
         reduceMotion
             ? .easeOut(duration: PocketIonMotionSpec.expandReduceMotionFadeDuration)
@@ -388,7 +392,14 @@ public enum AntigravityMotion {
             )
     }
 
-    /// Collapse height return (`spring 0.24 / 1.0`, crisp zero-overshoot close).
+    /// Something opens in its place, or closes again. Under Reduce Motion the caller only fades.
+    public static func inPlace(opens: Bool) -> Animation {
+        opens
+            ? .spring(response: PocketIonSpec.Motion.Spring.openResponse, dampingFraction: PocketIonSpec.Motion.Spring.openDamping)
+            : .spring(response: PocketIonSpec.Motion.Spring.closeResponse, dampingFraction: PocketIonSpec.Motion.Spring.closeDamping)
+    }
+
+    /// Collapse height return (the `close` spring, crisp zero-overshoot close).
     public static func collapseHeight(reduceMotion: Bool = false) -> Animation {
         reduceMotion
             ? .easeOut(duration: PocketIonMotionSpec.expandReduceMotionFadeDuration)
@@ -400,7 +411,7 @@ public enum AntigravityMotion {
 
     /// Bottom gradient mask fading out as long code expands (`120ms linear`).
     public static func fadeMaskOut(reduceMotion: Bool = false) -> Animation {
-        .linear(duration: PocketIonMotionSpec.fadeMaskOutDuration)
+        .linear(duration: reduceMotion ? PocketIonMotionSpec.reduceMotionCrossfadeDuration : PocketIonMotionSpec.fadeMaskOutDuration)
     }
 
     /// Newly revealed lines fading in a beat after height springs (`180ms ease-out`, `+60ms` delay).
@@ -413,10 +424,10 @@ public enum AntigravityMotion {
 
     // MARK: - Motion 06: Composer (Board 158)
 
-    /// Composer height growth per line (`spring 0.25 / 1.0`).
+    /// Composer height growth per line (the `composer` spring).
     public static func composerHeight(reduceMotion: Bool = false) -> Animation {
         reduceMotion
-            ? .linear(duration: 0.12)
+            ? .linear(duration: PocketIonMotionSpec.reduceMotionCrossfadeDuration)
             : .spring(
                 response: PocketIonMotionSpec.composerHeightSpringResponse,
                 dampingFraction: PocketIonMotionSpec.composerHeightSpringDamping
@@ -426,7 +437,7 @@ public enum AntigravityMotion {
     /// Expanded composer bottom toolbar fade-in (`150ms ease-out`, delayed `120ms` after height grows).
     public static func composerToolbarFade(reduceMotion: Bool = false) -> Animation {
         reduceMotion
-            ? .easeOut(duration: 0.12)
+            ? .easeOut(duration: PocketIonMotionSpec.reduceMotionCrossfadeDuration)
             : .easeOut(duration: PocketIonMotionSpec.composerToolbarFadeDuration)
                 .delay(PocketIonMotionSpec.composerToolbarFadeDelay)
     }
@@ -434,7 +445,7 @@ public enum AntigravityMotion {
     /// Composer model chip width spring on model/effort switch (`spring 0.30 / 0.82`).
     public static func composerModelChipWidth(reduceMotion: Bool = false) -> Animation {
         reduceMotion
-            ? .easeOut(duration: 0.12)
+            ? .easeOut(duration: PocketIonMotionSpec.reduceMotionCrossfadeDuration)
             : .spring(
                 response: PocketIonMotionSpec.composerModelChipWidthSpringResponse,
                 dampingFraction: PocketIonMotionSpec.composerModelChipWidthSpringDamping
@@ -443,18 +454,18 @@ public enum AntigravityMotion {
 
     /// Trailing action slot morph (`mic → send`: `160ms ease-out`, scale `0.7 → 1`).
     public static func composerActionMorph(reduceMotion: Bool = false) -> Animation {
-        .easeOut(duration: reduceMotion ? 0.12 : PocketIonMotionSpec.composerActionMorphDuration)
+        .easeOut(duration: reduceMotion ? PocketIonMotionSpec.reduceMotionCrossfadeDuration : PocketIonMotionSpec.composerActionMorphDuration)
     }
 
     /// Trailing action shape morph (`send → stop`: `180ms ease-in-out`).
     public static func composerStopMorph(reduceMotion: Bool = false) -> Animation {
-        .easeInOut(duration: reduceMotion ? 0.12 : PocketIonMotionSpec.composerStopMorphDuration)
+        .easeInOut(duration: reduceMotion ? PocketIonMotionSpec.reduceMotionCrossfadeDuration : PocketIonMotionSpec.composerStopMorphDuration)
     }
 
     /// Attachment chip scaling out of `+` into the chip row (`spring 0.30 / 0.80`).
     public static func composerChipInsert(reduceMotion: Bool = false) -> Animation {
         reduceMotion
-            ? .easeOut(duration: 0.14)
+            ? .easeOut(duration: PocketIonMotionSpec.reduceMotionCrossfadeDuration)
             : .spring(
                 response: PocketIonMotionSpec.composerChipSpringResponse,
                 dampingFraction: PocketIonMotionSpec.composerChipSpringDamping
@@ -464,7 +475,7 @@ public enum AntigravityMotion {
     /// Sent message lifting into the user bubble (`spring 0.35 / 0.85`).
     public static func composerMessageSend(reduceMotion: Bool = false) -> Animation {
         reduceMotion
-            ? .easeOut(duration: 0.15)
+            ? .easeOut(duration: PocketIonMotionSpec.reduceMotionCrossfadeDuration)
             : .spring(
                 response: PocketIonMotionSpec.composerSendSpringResponse,
                 dampingFraction: PocketIonMotionSpec.composerSendSpringDamping
@@ -474,7 +485,7 @@ public enum AntigravityMotion {
     /// Queued message collapsing into the "Queued · N" pill while agent runs (`spring 0.30 / 0.90`).
     public static func composerQueuePill(reduceMotion: Bool = false) -> Animation {
         reduceMotion
-            ? .easeOut(duration: 0.14)
+            ? .easeOut(duration: PocketIonMotionSpec.reduceMotionCrossfadeDuration)
             : .spring(
                 response: PocketIonMotionSpec.composerQueueSpringResponse,
                 dampingFraction: PocketIonMotionSpec.composerQueueSpringDamping
@@ -486,7 +497,7 @@ public enum AntigravityMotion {
     /// Voice dictation bar morph (`mic → 38pt stop`, grows to 2 rows: `spring 0.30 / 0.85`).
     public static func voiceStartMorph(reduceMotion: Bool = false) -> Animation {
         reduceMotion
-            ? .easeOut(duration: 0.15)
+            ? .easeOut(duration: PocketIonMotionSpec.reduceMotionCrossfadeDuration)
             : .spring(
                 response: PocketIonMotionSpec.voiceStartSpringResponse,
                 dampingFraction: PocketIonMotionSpec.voiceStartSpringDamping
@@ -495,13 +506,13 @@ public enum AntigravityMotion {
 
     /// Streaming transcript word fade-in (`120ms ease-out`).
     public static func voiceWordFade(reduceMotion: Bool = false) -> Animation {
-        .easeOut(duration: PocketIonMotionSpec.voiceWordFadeDuration)
+        .easeOut(duration: reduceMotion ? PocketIonMotionSpec.reduceMotionCrossfadeDuration : PocketIonMotionSpec.voiceWordFadeDuration)
     }
 
     /// Voice stop returning to editable typing state (`spring 0.25 / 1.0`).
     public static func voiceStopMorph(reduceMotion: Bool = false) -> Animation {
         reduceMotion
-            ? .easeOut(duration: 0.15)
+            ? .easeOut(duration: PocketIonMotionSpec.reduceMotionCrossfadeDuration)
             : .spring(
                 response: PocketIonMotionSpec.voiceStopSpringResponse,
                 dampingFraction: PocketIonMotionSpec.voiceStopSpringDamping
@@ -510,7 +521,7 @@ public enum AntigravityMotion {
 
     /// Voice cancel (`×` or swipe left) fading out (`150ms ease-in`).
     public static func voiceCancelFade(reduceMotion: Bool = false) -> Animation {
-        .easeIn(duration: PocketIonMotionSpec.voiceCancelFadeDuration)
+        .easeIn(duration: reduceMotion ? PocketIonMotionSpec.reduceMotionCrossfadeDuration : PocketIonMotionSpec.voiceCancelFadeDuration)
     }
 
     // MARK: - Motion 08: Model Switch (Board 160)
@@ -522,13 +533,13 @@ public enum AntigravityMotion {
 
     /// Previous checkmark exit (`90ms ease-in`).
     public static func modelOldCheckFade(reduceMotion: Bool = false) -> Animation {
-        .easeIn(duration: PocketIonMotionSpec.modelOldCheckFadeDuration)
+        .easeIn(duration: reduceMotion ? PocketIonMotionSpec.reduceMotionCrossfadeDuration : PocketIonMotionSpec.modelOldCheckFadeDuration)
     }
 
     /// Selected model card frame move (`matchedGeometryEffect`) & sibling row reflow (`spring 0.35 / 0.86`).
     public static func modelCardMove(reduceMotion: Bool = false) -> Animation {
         reduceMotion
-            ? .easeOut(duration: PocketIonMotionSpec.modelRowValueSwapDuration)
+            ? .easeOut(duration: PocketIonMotionSpec.reduceMotionCrossfadeDuration)
             : .spring(
                 response: PocketIonMotionSpec.modelCardMoveSpringResponse,
                 dampingFraction: PocketIonMotionSpec.modelCardMoveSpringDamping
@@ -538,7 +549,7 @@ public enum AntigravityMotion {
     /// Thinking effort segmented control expanding inside newly selected model card (`spring 0.30 / 0.90`).
     public static func modelEffortGrow(reduceMotion: Bool = false) -> Animation {
         reduceMotion
-            ? .easeOut(duration: PocketIonMotionSpec.modelRowValueSwapDuration)
+            ? .easeOut(duration: PocketIonMotionSpec.reduceMotionCrossfadeDuration)
             : .spring(
                 response: PocketIonMotionSpec.modelEffortGrowSpringResponse,
                 dampingFraction: PocketIonMotionSpec.modelEffortGrowSpringDamping
@@ -547,17 +558,17 @@ public enum AntigravityMotion {
 
     /// New checkmark stroke trim `0 → 1` (`170ms ease-out`).
     public static func modelCheckDraw(reduceMotion: Bool = false) -> Animation {
-        .easeOut(duration: reduceMotion ? 0.12 : PocketIonMotionSpec.modelCheckDrawDuration)
+        .easeOut(duration: reduceMotion ? PocketIonMotionSpec.reduceMotionCrossfadeDuration : PocketIonMotionSpec.modelCheckDrawDuration)
     }
 
     /// `+` sheet model summary row swap (`150ms ease-out`).
     public static func modelRowValueSwap(reduceMotion: Bool = false) -> Animation {
-        .easeOut(duration: PocketIonMotionSpec.modelRowValueSwapDuration)
+        .easeOut(duration: reduceMotion ? PocketIonMotionSpec.reduceMotionCrossfadeDuration : PocketIonMotionSpec.modelRowValueSwapDuration)
     }
 
     /// Quota progress bar smooth fill (`300ms ease-out`).
     public static func quotaBarFill(reduceMotion: Bool = false) -> Animation {
-        .easeOut(duration: reduceMotion ? 0.15 : PocketIonMotionSpec.quotaBarFillDuration)
+        .easeOut(duration: reduceMotion ? PocketIonMotionSpec.reduceMotionCrossfadeDuration : PocketIonMotionSpec.quotaBarFillDuration)
     }
 
     // MARK: - Shared Controls & Backward-Compatible Presets
@@ -565,18 +576,18 @@ public enum AntigravityMotion {
     /// In-sheet sub-page push/pop (e.g. Model ↔ Usage).
     public static func sheetSubpage(reduceMotion: Bool = false) -> Animation {
         reduceMotion
-            ? .easeInOut(duration: 0.16)
+            ? .easeInOut(duration: PocketIonMotionSpec.reduceMotionCrossfadeDuration)
             : .spring(response: 0.34, dampingFraction: 0.86)
     }
 
     /// Sliding pill / segmented control indicator & selection toggles.
     public static func selectionPill(reduceMotion: Bool = false) -> Animation {
         reduceMotion
-            ? .easeInOut(duration: 0.14)
+            ? .easeInOut(duration: PocketIonMotionSpec.reduceMotionCrossfadeDuration)
             : .spring(response: 0.28, dampingFraction: 0.80)
     }
 
-    /// Tactile micro-spring for button press scale / release rebound (`spring 0.20 / 1.0` per `v2-ds-standard`).
+    /// Tactile micro-spring for button press scale / release rebound (the `press` spring).
     public static func pressFeedback(reduceMotion: Bool = false) -> Animation {
         reduceMotion
             ? .easeOut(duration: PocketIonMotionSpec.reduceMotionCrossfadeDuration)
@@ -586,9 +597,14 @@ public enum AntigravityMotion {
             )
     }
 
-    /// Standard Reduce Motion cross-fade (`200ms ease-out`, no scale or slide per `v2-ds-standard`).
+    /// Standard Reduce Motion cross-fade (no scale or slide per `v2-ds-standard`).
     public static func reduceMotionCrossfade() -> Animation {
         .easeOut(duration: PocketIonMotionSpec.reduceMotionCrossfadeDuration)
+    }
+
+    /// A fade with a length of its own; the one fade when Reduce Motion is on.
+    public static func fade(_ duration: Double, reduceMotion: Bool) -> Animation {
+        .easeOut(duration: reduceMotion ? PocketIonMotionSpec.reduceMotionCrossfadeDuration : duration)
     }
 
     /// Dimmed scrim opacity transitions.
@@ -598,12 +614,12 @@ public enum AntigravityMotion {
 
     /// Subtle tint / border / copy-state confirmation transitions.
     public static func stateTint(reduceMotion: Bool = false) -> Animation {
-        .easeInOut(duration: reduceMotion ? 0.12 : 0.18)
+        .easeInOut(duration: reduceMotion ? PocketIonMotionSpec.reduceMotionCrossfadeDuration : 0.18)
     }
 
     /// Lightweight crossfade for filtered lists and live status indicators.
     public static func contentCrossfade(reduceMotion: Bool = false) -> Animation {
-        .easeOut(duration: reduceMotion ? 0.12 : 0.18)
+        .easeOut(duration: reduceMotion ? PocketIonMotionSpec.reduceMotionCrossfadeDuration : 0.18)
     }
 }
 
