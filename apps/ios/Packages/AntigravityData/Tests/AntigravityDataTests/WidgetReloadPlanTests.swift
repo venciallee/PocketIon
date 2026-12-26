@@ -71,7 +71,10 @@ struct WidgetReloadPlanTests {
         let waiting = content(row("a", .waitingApproval), row("b", .running, step: 2))
         #expect(isDue(content(row("a", .waitingApproval), row("b", .running, step: 3)), after: waiting, at: soon))
         let running = content(row("a", .running))
-        #expect(isDue(content(row("a", .running), isHostOnline: false), after: running, at: soon))
+        let offline = content(row("a", .running), isHostOnline: false)
+        #expect(isDue(offline, after: running, at: soon))
+        #expect(isDue(running, after: offline, at: soon), "The mark has its colours again")
+        #expect(isDue(content(row("a", .running, step: 3), isHostOnline: false), after: offline, at: soon))
     }
 
     @Test("The first one is always drawn, the same one again only once a minute")

@@ -48,19 +48,49 @@ struct ConversationStateTests {
         isUnread: Bool,
         phase: AntigravityActivityAttributes.Phase
     ) {
-        let summary = CascadeSummary(
-            cascadeId: "cas-1",
-            title: "Fix flaky test",
-            projectSlug: "ledger-svc",
-            workspaceUri: "file:///Users/dev/code/ledger-svc",
-            status: status,
-            stepCount: 3,
-            currentStepIndex: 3,
-            totalSteps: 5,
-            updatedAt: Date(timeIntervalSince1970: 1_760_000_000),
-            isUnread: isUnread
+        #expect(AntigravityActivityAttributes.Phase(of: summary(status, isUnread: isUnread)) == phase)
+    }
+
+    private func summary(_ status: CortexStepStatus, isUnread: Bool, change: (inout CascadeSummary) -> Void = { _ in }) -> CascadeSummary {
+        var summary = CascadeSummary(
+            cascadeId: "cas-1", title: "Fix flaky test", workspaceUri: "file:///w", status: status, stepCount: 3, isUnread: isUnread
         )
-        #expect(AntigravityActivityAttributes.Phase(of: summary) == phase)
+        change(&summary)
+        return summary
+    }
+
+    @Test("A helper that still asks or works counts after a failure", arguments: [CortexStepStatus.error, .cancelled])
+    func helpersCount(status: CortexStepStatus) {
+        typealias Phase = AntigravityActivityAttributes.Phase
+        #expect(Phase(of: summary(status, isUnread: true) { $0.pendingInteractionTitle = "Run the tests" }) == .waitingApproval)
+        #expect(Phase(of: summary(status, isUnread: false) { $0.hasRunningSubagents = true }) == .running)
+        #expect(Phase(of: summary(.error, isUnread: true) { $0.pendingInteractionTitle = " " }) == .failed)
+    }
+
+    @Test("The lists and the widgets say the same")
+    func listsAndWidgetsAgree() {
+        let filters: [AntigravityActivityAttributes.Phase: SidebarQuickStatusFilter] = [
+            .waitingApproval: .waiting, .running: .running, .failed: .failed, .unread: .unreadDone
+        ]
+        let flags = [true, false]
+        for status in CortexStepStatus.allCases {
+            for isUnread in flags { for hasHelpers in flags { for asks in flags { for background in flags {
+                let summary = summary(status, isUnread: isUnread) {
+                    $0.hasRunningSubagents = hasHelpers
+                    $0.pendingInteractionTitle = asks ? "Run the tests" : nil
+                    $0.backgroundTaskCount = background ? 1 : 0
+                }
+                let inTheLists = SidebarTaskStatusHelper.classifyConversation(
+                    status: summary.status,
+                    pendingInteractionTitle: summary.pendingInteractionTitle,
+                    isUnread: summary.isUnread,
+                    isBackgroundWorking: summary.isBackgroundWorking,
+                    hasRunningSubagents: summary.hasRunningSubagents
+                )
+                let phase = AntigravityActivityAttributes.Phase(of: summary)
+                #expect(filters[phase] == inTheLists, "\(status), unread \(isUnread), helpers \(hasHelpers), asks \(asks), background \(background)")
+            } } } }
+        }
     }
 
     @Test("The mark is grey only without a connection and without a dot")

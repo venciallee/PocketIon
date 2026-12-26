@@ -384,32 +384,26 @@ public struct WatchSessionsListView: View {
     }
 
     private func markVariant(for session: WatchSessionSnapshot) -> WatchMarkVariant {
-        if session.status == .done {
-            return .done(isUnread: session.hasUnread)
-        }
         let hasQueued = !store.localQueuedMessages(for: session.cascadeId).isEmpty || session.latestQueuedBubble != nil
-        if hasQueued {
+        // While a message still waits to be sent, what went on here may be out of date.
+        let isConnected = store.linkState(for: session).isOk && (session.status == .done || !hasQueued)
+        let state = session.conversationState(isConnected: isConnected)
+        if state.hasGreyMark(isConnected: isConnected) {
             return .cached
         }
-        // A failure nobody has opened is still true without a connection. That it needs you may not be.
-        if session.status == .error, session.hasUnread {
-            return .error
-        }
-        guard store.linkState(for: session).isOk else {
-            return .cached
-        }
-        switch session.status {
-        case .waitingApproval:
+        switch state {
+        case .needsYou:
             return .waitingApproval
         case .running:
             return .running(isAnimated: !store.isVerificationMode)
-        case .done:
-            return .done(isUnread: session.hasUnread)
-        case .error:
-            // Opened, so the dot is out, as in the lists. The word still says that it failed.
-            return .done()
-        case .idle:
-            return .idle
+        case .failed:
+            return .error
+        case .unread:
+            return .done(isUnread: true)
+        case .read:
+            return session.status == .idle ? .idle : .done()
+        case .notConnected:
+            return .cached
         }
     }
 
@@ -426,6 +420,8 @@ public struct WatchSessionsListView: View {
         let localQueued = store.localQueuedMessages(for: session.cascadeId).last
         let snapshotQueued = session.latestQueuedBubble
         let sessionLink = store.linkState(for: session)
+        // Still true without a connection, like a new reply.
+        let isUnopenedFailure = session.status == .error && session.hasUnread
         let showsAllHosts = store.snapshot.isShowingAllHosts
         let hostPrefix = session.hostName.trimmingCharacters(in: .whitespacesAndNewlines)
 
@@ -469,7 +465,7 @@ public struct WatchSessionsListView: View {
                 )
                 .watchFont(.glance)
             }
-        } else if !sessionLink.isOk && session.status != .done {
+        } else if !sessionLink.isOk && session.status != .done && !isUnopenedFailure {
             if session.status == .waitingApproval {
                 HStack(spacing: WatchMetrics.pair) {
                     Image(systemName: "lock.fill")
@@ -529,11 +525,11 @@ public struct WatchSessionsListView: View {
                         .foregroundStyle(WatchTheme.soft)
                 }
             case .error:
-                let base = cleanSubtitle.isEmpty ? "Needs attention" : cleanSubtitle
+                let base = cleanSubtitle.isEmpty ? "Failed" : cleanSubtitle
                 let text = (showsAllHosts && !hostPrefix.isEmpty) ? "\(hostPrefix) · \(base)" : base
                 Text(text)
                     .watchFont(.glance)
-                    .foregroundStyle(WatchTheme.coral)
+                    .foregroundStyle(isUnopenedFailure ? WatchTheme.coral : WatchTheme.soft)
             case .idle:
                 let base = cleanSubtitle.isEmpty ? "Ready" : cleanSubtitle
                 let text = (showsAllHosts && !hostPrefix.isEmpty) ? "\(hostPrefix) · \(base)" : base

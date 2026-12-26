@@ -1410,34 +1410,11 @@ public struct AntigravityLiveActivityView: View {
         let markPhase: AntigravityActivityAttributes.Phase = (state.isJustAllowed == true || state.isJustRead == true)
             ? .completed
             : state.phase
+        let badge = state.smallCardBadge(isChinese: isZh, isStale: effectiveStale)
         let badgeColor: Color = {
             if effectiveStale { return LiveActivityStyle.inkSecondary }
-            // The word answers a tap here, like the green check elsewhere.
-            if markPhase == .completed { return LiveActivityStyle.emerald }
+            if badge.isAnswer { return LiveActivityStyle.emerald }
             return markPhase.stateColor ?? LiveActivityStyle.inkSecondary
-        }()
-        let badgeText: String = {
-            if effectiveStale {
-                return LiveActivityLocale.t("Offline", "离线", isChinese: isZh)
-            }
-            if state.isJustRead == true {
-                return LiveActivityLocale.t("Read", "已读", isChinese: isZh)
-            }
-            if state.processingAction != nil {
-                return LiveActivityLocale.t("Sending", "发送中", isChinese: isZh)
-            }
-            switch state.phase {
-            case .waitingApproval:
-                return LiveActivityLocale.t("Needs you", "等你处理", isChinese: isZh)
-            case .unread:
-                return LiveActivityLocale.t("New reply", "新回复", isChinese: isZh)
-            case .completed:
-                return LiveActivityLocale.t("Done", "已完成", isChinese: isZh)
-            case .failed:
-                return LiveActivityLocale.t("Failed", "失败", isChinese: isZh)
-            case .running:
-                return state.compactTrailingText(isChinese: isZh) ?? LiveActivityLocale.t("Running", "运行中", isChinese: isZh)
-            }
         }()
 
         return VStack(alignment: .leading, spacing: PocketIonSpacing.s4) {
@@ -1447,7 +1424,7 @@ public struct AntigravityLiveActivityView: View {
                     size: 18,
                     isOfflineOrStale: effectiveStale
                 )
-                Text(badgeText)
+                Text(badge.word)
                     .font(.system(size: 11, weight: .bold))
                     .foregroundStyle(badgeColor)
                     .lineLimit(1)
@@ -1708,6 +1685,15 @@ public struct AntigravityLiveActivitySpecShowcaseView: View {
 
     // MARK: 4b. Compact Unread (`di-compact-unread`)
 
+    private static let threeUnread = AntigravityActivityAttributes.ContentState(
+        statusRaw: AntigravityActivityAttributes.Phase.unread.rawValue,
+        currentStepIndex: 4,
+        totalSteps: 4,
+        activeToolAction: "",
+        unreadCount: 3,
+        frontPhase: .unread
+    )
+
     private var compactUnreadTile: some View {
         VStack(alignment: .leading, spacing: PocketIonSpacing.s6) {
             ZStack {
@@ -1718,9 +1704,7 @@ public struct AntigravityLiveActivitySpecShowcaseView: View {
                 HStack {
                     PocketIonLiveStatusMark(phase: .unread, size: 22)
                     Spacer()
-                    Text("3")
-                        .font(.system(size: 14, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(LiveActivityStyle.emerald)
+                    LiveActivityCompactTrailingView(state: Self.threeUnread, isStale: false, isZh: false)
                 }
                 .padding(.horizontal, PocketIonSpacing.s12)
                 .frame(width: 158, height: 36.67)
