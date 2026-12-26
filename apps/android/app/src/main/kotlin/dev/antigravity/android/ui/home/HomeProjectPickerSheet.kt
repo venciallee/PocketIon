@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -69,11 +68,11 @@ internal fun HomeProjectPickerSheet(
     modifier: Modifier = Modifier,
 ) {
     val lang = LocalAppLanguage.current
-    // Rows stay where they are while the sheet is open: a project that syncs in would move the one under a pressed finger.
-    var shown by remember { mutableStateOf(projects) }
-    LaunchedEffect(projects) { shown = ProjectSheet.adding(projects, shown) }
+    // Rows are fixed while the sheet is open: a project that syncs in would move the row under a pressed finger, also at the
+    // end of the list, because the sheet grows upwards. An empty sheet still fills in.
+    val fixedProjects = remember(projects.isEmpty()) { projects }
     var query by rememberSaveable { mutableStateOf("") }
-    val sheet = remember(shown, query) { ProjectSheet.of(shown, query) }
+    val sheet = remember(fixedProjects, query) { ProjectSheet.of(fixedProjects, query) }
     val form = rememberNewProjectForm(coordinator)
     var isCreating by rememberSaveable { mutableStateOf(false) }
 

@@ -121,7 +121,7 @@ class PickSheetMemoryTest {
         turnThePhone()
         composeRule.onNodeWithTag("model-usage-page").assertIsDisplayed()
 
-        composeRule.onNodeWithTag("btn-sheet-back").performClick()
+        composeRule.onNodeWithTag("btn-usage-back").performClick()
         composeRule.waitForIdle()
         composeRule.pullSheetToFull()
         composeRule.scrollSheetTo("btn-more-models").assertTextContains("Fewer models")

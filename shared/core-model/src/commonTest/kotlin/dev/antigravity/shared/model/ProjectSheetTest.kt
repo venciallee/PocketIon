@@ -39,14 +39,6 @@ class ProjectSheetTest {
     }
 
     @Test
-    fun whatSyncsInComesAfterTheRowsThatAreThere() {
-        val shown = listOf(projects[1], projects[0])
-        assertEquals(listOf("2", "1", "3", "4"), ProjectSheet.adding(projects.take(4), shown).map { it.id })
-        assertEquals(listOf("2", "1"), ProjectSheet.adding(emptyList(), shown).map { it.id }, "Nothing leaves")
-        assertEquals(projects, ProjectSheet.adding(projects, emptyList()))
-    }
-
-    @Test
     fun aQueryNarrowsWithoutMoving() {
         val sheet = ProjectSheet.of(projects, " Gate pay")
         assertFalse(sheet.showsNoProject)

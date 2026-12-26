@@ -427,9 +427,8 @@ class PickSheetsTest {
     }
 
     @Test
-    fun `a project that syncs in comes after the rows that are there`() {
+    fun `without projects nobody counts them, and the first ones still come in`() {
         val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
-        val local = PickSheetSamples.projects.filter { it.runtime.isLocalDevice }.take(3)
         var projects by mutableStateOf(emptyList<ProjectWorkspace>())
         show {
             HomeProjectPickerSheet(
@@ -445,13 +444,11 @@ class PickSheetsTest {
         }
         waitForContent()
         composeRule.onNodeWithText("Search projects", useUnmergedTree = true).assertExists()
-        composeRule.runOnIdle { projects = local.drop(1) }
+
+        composeRule.runOnIdle { projects = PickSheetSamples.projects.take(2) }
         waitForContent()
-        val before = bounds("home-project-option-${local[1].id}")
-        composeRule.runOnIdle { projects = local }
-        waitForContent()
-        assertEquals(before, bounds("home-project-option-${local[1].id}"))
-        assertTrue(bounds("home-project-option-${local[0].id}").top > bounds("home-project-option-${local[2].id}").top)
+        composeRule.onNodeWithTag("home-project-option-web-console").assertIsDisplayed()
+        composeRule.onNodeWithText("Search 2 projects", useUnmergedTree = true).assertExists()
     }
 
     @Test
