@@ -473,6 +473,8 @@ extension AntigravityInteractiveUITests {
 
         field.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: "/gone".count))
+        // The page has taken in what was typed once it stands above the button.
+        XCTAssertTrue(app.staticTexts["MacBook Pro · /Users/dev"].waitForExistence(timeout: 4))
         app.buttons["btn-folder-picker-go"].firstMatch.tap()
         XCTAssertTrue(app.buttons["folder-row-workspace"].firstMatch.waitForExistence(timeout: 4))
         XCTAssertFalse(failed.exists)
