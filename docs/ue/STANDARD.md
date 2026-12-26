@@ -643,6 +643,7 @@ That is iPhone. Android has the ripple.
 | Cloud | 云端 | The name of the computer in the cloud | Antigravity, Remote |
 | The computer | 电脑 | Starts a sentence about a computer without a name | The host |
 | Your Google sign-in has expired. Sign in again, then retry. | Google 登录已过期。请重新登录，然后重试。 | The computer is reached through Google, and the sign-in on this phone ran out | Sign in again on the computer |
+| Sign in to Google | 重新登录 Google | The one button under that sentence | Retry, Sign in with Google Again |
 | Not available | 不可用 | Only read aloud, for a row that can’t be picked. Its second line says why | Disabled |
 | Clear search | 清除搜索内容 | The way back to everything, after a search without results. Read aloud for the button that empties a search field | Reset, Show all |
 | Edit | 编辑 | Puts a message back into the box | Modify, Re-edit |
@@ -665,6 +666,13 @@ That is iPhone. Android has the ripple.
 | Your text is kept. Send it when you are back online. | 文字会保留，联网后再发送。 | Under No internet connection | Connect to the internet before sending |
 | Pick another project | 换一个项目 | Only read aloud, for what a tap on the project above the composer does | Select project |
 | Pick another computer | 换一台电脑 | Only read aloud, for what a tap on the computer above the composer does | Target Device, Switch host |
+| Retrying | 正在重试 | Only read aloud, for Retry while it works | Loading Retry |
+| Working | 正在处理 | Only read aloud, for any other button while it works | Loading and the button’s name |
+| The conversation starts on the current branch. | 对话会从当前分支开始。 | The line under No branches yet | The title alone |
+| No recent conversations | 暂无最近对话 | The list of recent conversations is empty | No recent chats |
+| New conversations show up here. | 新对话会显示在这里。 | The line under No recent conversations | The title alone |
+| You can use this folder itself. | 可以直接使用这个文件夹。 | The line under No subfolders here | The title alone |
+| Pick another folder above. | 可以在上方换一个文件夹。 | The line under This folder is empty | The title alone |
 | Couldn’t {what} | 无法{what} | Something failed. what: open the conversation · 打开对话 | Failed to, Unable to, Could not |
 | {what} refused access | {what} 拒绝了访问 | The computer answers with 401 or 403. what: its name | The host rejected access |
 | {what} is offline | {what} 已离线 | The computer can’t be reached. what: its name | Host offline |
@@ -673,6 +681,7 @@ That is iPhone. Android has the ripple.
 | Sign in again on {what}, then retry. | 请在 {what} 上重新登录，然后重试。 | The computer rejected this phone. what: its name | Unauthorized, HTTP 401 |
 | Loading {what} | 正在加载{what} | Only read aloud, for grey bars and for a ring that stands alone. what: artifacts · 产物 | Loading… |
 | No matches for “{what}” | 没有找到“{what}” | A search without results | No results |
+| No {what} yet | 还没有{what} | The title where a list will be. what: automations · 自动化 | Nothing here · 暂无 |
 | Couldn’t find {what} | 没有找到 {what} | The computer doesn’t know a skill any more, under the message that asked for it. what: its name | Unknown skill, Skill not found |
 | Remove {what} | 移除 {what} | The ✕ of a chip, only read aloud. what: /automation | Remove workflow, Tap to remove |
 | {what}, command | {what}，命令 | A chip, only read aloud. what: /automation | Workflow |
@@ -683,6 +692,7 @@ That is iPhone. Android has the ripple.
 | Connecting to {what} | 正在连接 {what} | Under grey bars or a ring, after 2 s. what: the computer’s name | Loading, Please wait |
 | Project, {what} | 项目，{what} | Only read aloud, for the project above the composer. what: its name, or No Project · 无项目 | The name alone |
 | Computer, {what} | 电脑，{what} | Only read aloud, for the computer above the composer. what: its name | The name alone |
+| Add them in Antigravity on {what}. | 请在 {what} 的 Antigravity 中添加。 | The line under No plugins yet, No skills yet, No rules yet, No custom agents yet. what: the computer’s name | The title alone |
 
 ## Time and numbers
 

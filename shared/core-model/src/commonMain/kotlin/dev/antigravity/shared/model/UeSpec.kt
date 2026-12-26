@@ -703,6 +703,8 @@ public object UeWords {
     public fun theComputer(language: AppLanguage): String = language.t("The computer", "电脑")
     /** The computer is reached through Google, and the sign-in on this phone ran out. Not: Sign in again on the computer */
     public fun googleSignInExpired(language: AppLanguage): String = language.t("Your Google sign-in has expired. Sign in again, then retry.", "Google 登录已过期。请重新登录，然后重试。")
+    /** The one button under that sentence. Not: Retry, Sign in with Google Again */
+    public fun signInToGoogle(language: AppLanguage): String = language.t("Sign in to Google", "重新登录 Google")
     /** Only read aloud, for a row that can’t be picked. Its second line says why. Not: Disabled */
     public fun notAvailable(language: AppLanguage): String = language.t("Not available", "不可用")
     /** The way back to everything, after a search without results. Read aloud for the button that empties a search field. Not: Reset, Show all */
@@ -747,6 +749,20 @@ public object UeWords {
     public fun pickAnotherProject(language: AppLanguage): String = language.t("Pick another project", "换一个项目")
     /** Only read aloud, for what a tap on the computer above the composer does. Not: Target Device, Switch host */
     public fun pickAnotherComputer(language: AppLanguage): String = language.t("Pick another computer", "换一台电脑")
+    /** Only read aloud, for Retry while it works. Not: Loading Retry */
+    public fun retrying(language: AppLanguage): String = language.t("Retrying", "正在重试")
+    /** Only read aloud, for any other button while it works. Not: Loading and the button’s name */
+    public fun working(language: AppLanguage): String = language.t("Working", "正在处理")
+    /** The line under No branches yet. Not: The title alone */
+    public fun startsOnCurrentBranch(language: AppLanguage): String = language.t("The conversation starts on the current branch.", "对话会从当前分支开始。")
+    /** The list of recent conversations is empty. Not: No recent chats */
+    public fun noRecentConversations(language: AppLanguage): String = language.t("No recent conversations", "暂无最近对话")
+    /** The line under No recent conversations. Not: The title alone */
+    public fun newConversationsShowHere(language: AppLanguage): String = language.t("New conversations show up here.", "新对话会显示在这里。")
+    /** The line under No subfolders here. Not: The title alone */
+    public fun folderItselfCanBeUsed(language: AppLanguage): String = language.t("You can use this folder itself.", "可以直接使用这个文件夹。")
+    /** The line under This folder is empty. Not: The title alone */
+    public fun pickAnotherFolderAbove(language: AppLanguage): String = language.t("Pick another folder above.", "可以在上方换一个文件夹。")
     public fun needYou(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count needs you" else "$count need you", "$count 项等你处理")
     public fun unread(count: Int, language: AppLanguage): String = language.t("$count unread", "$count 项未读")
     public fun running(count: Int, language: AppLanguage): String = language.t("$count running", "$count 项运行中")
@@ -756,6 +772,7 @@ public object UeWords {
     public fun conversationsFailed(count: Int, language: AppLanguage): String = language.t("$count failed", "$count 条失败")
     public fun conversationsRunning(count: Int, language: AppLanguage): String = language.t("$count running", "$count 条运行中")
     public fun conversationsUnread(count: Int, language: AppLanguage): String = language.t("$count unread", "$count 条未读")
+    public fun searchingBranches(count: Int, language: AppLanguage): String = language.t(if (count == 1) "Searching $count branch" else "Searching all $count branches", "正在搜索全部 $count 个分支")
     /** Something failed. what: open the conversation · 打开对话. Not: Failed to, Unable to, Could not */
     public fun couldnt(what: String, language: AppLanguage): String = language.t("Couldn’t ${what}", "无法${what}")
     /** The computer answers with 401 or 403. what: its name. Not: The host rejected access */
@@ -772,6 +789,8 @@ public object UeWords {
     public fun loading(what: String, language: AppLanguage): String = language.t("Loading ${what}", "正在加载${what}")
     /** A search without results. Not: No results */
     public fun noMatches(what: String, language: AppLanguage): String = language.t("No matches for “${what}”", "没有找到“${what}”")
+    /** The title where a list will be. what: automations · 自动化. Not: Nothing here · 暂无 */
+    public fun noneYet(what: String, language: AppLanguage): String = language.t("No ${what} yet", "还没有${what}")
     /** The computer doesn’t know a skill any more, under the message that asked for it. what: its name. Not: Unknown skill, Skill not found */
     public fun couldntFind(what: String, language: AppLanguage): String = language.t("Couldn’t find ${what}", "没有找到 ${what}")
     /** The ✕ of a chip, only read aloud. what: /automation. Not: Remove workflow, Tap to remove */
@@ -792,6 +811,8 @@ public object UeWords {
     public fun targetProject(what: String, language: AppLanguage): String = language.t("Project, ${what}", "项目，${what}")
     /** Only read aloud, for the computer above the composer. what: its name. Not: The name alone */
     public fun targetComputer(what: String, language: AppLanguage): String = language.t("Computer, ${what}", "电脑，${what}")
+    /** The line under No plugins yet, No skills yet, No rules yet, No custom agents yet. what: the computer’s name. Not: The title alone */
+    public fun addInAntigravity(what: String, language: AppLanguage): String = language.t("Add them in Antigravity on ${what}.", "请在 ${what} 的 Antigravity 中添加。")
     /** 7, 99+ */
     public fun short(count: Int): String = if (count > 99) "99+" else "$count"
 }
