@@ -24,7 +24,7 @@ public struct PocketIonSheetWayOut {
 public struct PocketIonSheetHeader {
     enum Place {
         case title(String, subtitle: String?, wayOut: PocketIonSheetWayOut)
-        case search(String, text: Binding<String>)
+        case search(String, text: Binding<String>, wayOut: PocketIonSheetWayOut)
     }
 
     let place: Place
@@ -37,42 +37,48 @@ public struct PocketIonSheetHeader {
         .init(place: .title(title, subtitle: subtitle, wayOut: wayOut))
     }
 
-    public static func search(_ placeholder: String, text: Binding<String>) -> PocketIonSheetHeader {
-        .init(place: .search(placeholder, text: text))
+    /// On a page deeper inside, Back stands at the left of the field.
+    public static func search(
+        _ placeholder: String,
+        text: Binding<String>,
+        wayOut: PocketIonSheetWayOut = .close
+    ) -> PocketIonSheetHeader {
+        .init(place: .search(placeholder, text: text, wayOut: wayOut))
     }
 
     var query: String {
-        if case .search(_, let text) = place { return text.wrappedValue }
+        if case .search(_, let text, _) = place { return text.wrappedValue }
         return ""
     }
 
     var wayOut: PocketIonSheetWayOut {
-        if case .title(_, _, let wayOut) = place { return wayOut }
-        return .close
+        switch place {
+        case .title(_, _, let wayOut), .search(_, _, let wayOut): wayOut
+        }
     }
 }
 
-/// The one thing at the right of the header, or the one button under an empty list.
+/// The one thing at the right of the header: a word, or a glyph everyone knows. Also the one button under an empty list.
 public struct PocketIonSheetAction {
     let title: String
-    /// A round glyph in place of the words, which are then only read aloud.
+    /// Takes the word's place in the header. The word is still what VoiceOver says.
     let systemImage: String?
     let isEnabled: Bool
-    /// The ring in place of the glyph.
-    let isLoading: Bool
+    /// The ring takes the place of the glyph. Asked by the button itself, so that the rest of the sheet isn't drawn again.
+    let isWorking: () -> Bool
     let run: () -> Void
 
     public init(
         _ title: String,
         systemImage: String? = nil,
         isEnabled: Bool = true,
-        isLoading: Bool = false,
+        isWorking: @escaping () -> Bool = { false },
         run: @escaping () -> Void
     ) {
         self.title = title
         self.systemImage = systemImage
         self.isEnabled = isEnabled
-        self.isLoading = isLoading
+        self.isWorking = isWorking
         self.run = run
     }
 }

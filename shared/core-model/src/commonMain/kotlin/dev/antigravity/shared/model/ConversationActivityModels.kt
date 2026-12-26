@@ -58,6 +58,8 @@ public data class ConversationActivityTask(
     public val durationMs: Int? = null,
     /** Where the clock of a running task counts from. `0` when that isn't known. */
     public val startedAtEpochMs: Long = 0L,
+    /** `0` when it isn't known, or while it runs. */
+    public val finishedAtEpochMs: Long = 0L,
 ) {
     public val isWaiting: Boolean
         get() = status == CortexStepStatus.WAITING || status == CortexStepStatus.BLOCKED
@@ -68,16 +70,9 @@ public data class ConversationActivityTask(
     public val isFinished: Boolean
         get() = !isWaiting && !isRunning
 
-    public fun kindDisplayTitle(language: AppLanguage): String = when (kind) {
-        ActivityTaskKind.SHELL -> "Shell"
-        ActivityTaskKind.SUBAGENT -> language.t("Subagent", "子代理")
-        ActivityTaskKind.WORKFLOW -> language.t("Workflow", "工作流")
-        ActivityTaskKind.BACKGROUND -> language.t("Background", "后台任务")
-    }
-
     public fun detailNavigationTitle(language: AppLanguage): String = when (kind) {
         ActivityTaskKind.SHELL -> "Bash"
-        ActivityTaskKind.SUBAGENT -> language.t("Subagent", "子代理")
+        ActivityTaskKind.SUBAGENT -> language.t("Subagent", "子 Agent")
         ActivityTaskKind.WORKFLOW -> language.t("Workflow", "工作流")
         ActivityTaskKind.BACKGROUND -> language.t("Task", "任务详情")
     }
@@ -89,30 +84,6 @@ public data class ConversationActivityTask(
     public fun durationText(language: AppLanguage): String? {
         val computersText = durationLabel?.trim()?.takeIf { it.isNotEmpty() }
         return if (isRunning) computersText else UeTime.tookOrNull(durationMs?.toLong(), language) ?: computersText
-    }
-
-    public fun subtitleLine(language: AppLanguage): String {
-        val parts = mutableListOf(kindDisplayTitle(language))
-        if (isWaiting) {
-            parts.add(language.t("Needs approval", "等待审批"))
-        } else if (isRunning) {
-            val dur = durationText(language).orEmpty()
-            if (dur.isNotEmpty() && !dur.equals("running", ignoreCase = true)) {
-                parts.add(language.t("Running $dur", "运行中 $dur"))
-            } else {
-                parts.add(language.t("Running", "运行中"))
-            }
-        } else {
-            durationText(language)?.let { parts.add(it) }
-            if (exitCode != null) {
-                parts.add(language.t("exit $exitCode", "退出码 $exitCode"))
-            } else if (status == CortexStepStatus.ERROR) {
-                parts.add(language.t("Failed", "失败"))
-            } else if (status == CortexStepStatus.CANCELLED) {
-                parts.add(language.t("Stopped", "已停止"))
-            }
-        }
-        return parts.joinToString(" · ")
     }
 }
 
@@ -253,6 +224,7 @@ public data class ConversationActivitySnapshot(
                                     null
                                 },
                                 canStop = false,
+                                finishedAtEpochMs = finishedAt(step, cmd.durationMs),
                             ),
                         )
                     }
@@ -289,6 +261,8 @@ public data class ConversationActivitySnapshot(
                                 waitingApprovalTitle = sub.waitingApprovalTitle?.trim()?.takeIf { it.isNotEmpty() },
                                 subagentId = sub.subagentId,
                                 canStop = isActive && supportsStopSubagent,
+                                startedAtEpochMs = step.createdAtEpochMs,
+                                finishedAtEpochMs = finishedAt(step),
                             ),
                         )
                     }
@@ -312,6 +286,8 @@ public data class ConversationActivitySnapshot(
                                 durationLabel = "${wf.completedAgents}/${wf.totalAgents.coerceAtLeast(1)}",
                                 stepIndex = step.stepIndex,
                                 canStop = false,
+                                startedAtEpochMs = step.createdAtEpochMs,
+                                finishedAtEpochMs = finishedAt(step),
                             ),
                         )
                     }
@@ -384,6 +360,14 @@ public data class ConversationActivitySnapshot(
                 tasks = ordered,
                 swarmBoard = finalBoard,
             )
+        }
+
+        /** The computer says when a step ended, or how long its command took. That helps only when we know when it began. */
+        private fun finishedAt(step: CascadeStep, durationMs: Int? = null): Long = when {
+            step.completedAtEpochMs > 0L -> step.completedAtEpochMs
+            step.requestedInteraction == null && step.createdAtEpochMs > 0L && durationMs != null && durationMs > 0 ->
+                step.createdAtEpochMs + durationMs
+            else -> 0L
         }
 
         private fun resolveCommandStatus(stepStatus: CortexStepStatus, exitCode: Int?): CortexStepStatus {

@@ -28,6 +28,8 @@ public object UeSpec {
         public const val ONE: Int = 56
         /** Row, two lines */
         public const val TWO: Int = 72
+        /** Height of the tinted badge in that room */
+        public const val BADGE: Int = 40
         /** A conversation in the sidebar */
         public const val CONVERSATION: Int = 48
         /** The dot in front of a row’s second line */
@@ -222,6 +224,8 @@ public object UeSpec {
         public const val PINNED_FADE: Int = 28
         /** A grey section title while a list comes, its length */
         public const val GREY_TITLE: Int = 92
+        /** Tabs over its list: one track, on Android filter chips */
+        public const val TABS: Int = 32
     }
 
     /** The only distances there are. */
@@ -667,6 +671,10 @@ public object UeWords {
     public fun local(language: AppLanguage): String = language.t("Local", "本地")
     /** Empties the search field: the button under “No matches for …”, and read aloud for the one in the field. Not: Reset, Clear */
     public fun clearSearch(language: AppLanguage): String = language.t("Clear search", "清除搜索")
+    /** The button under a computer that can’t be reached. Not: Connect again, Retry */
+    public fun reconnect(language: AppLanguage): String = language.t("Reconnect", "重新连接")
+    /** An artifact that waits for you to read it, in amber. Not: Draft ready, Review needed */
+    public fun needsReview(language: AppLanguage): String = language.t("Needs review", "待审查")
     /** The phone itself has no network. In place of the name. Not: No internet, Offline */
     public fun noNetwork(language: AppLanguage): String = language.t("No Network", "无网络")
     /** The computer is there, but the sign-in for it has ended. Not: Session expired, Unauthorized */
@@ -749,6 +757,10 @@ public object UeWords {
     public fun noMatches(what: String, language: AppLanguage): String = language.t("No matches for “${what}”", "没有找到“${what}”")
     /** After why the branches didn’t load. what: the default branch. Not: Use {what} for now */
     public fun startOn(what: String, language: AppLanguage): String = language.t("You can start on ${what}.", "可以先从 ${what} 开始。")
+    /** After Offline, when we know it. what: a time in a line with other words, 2h ago · 2 小时前. Not: Last online, Last active */
+    public fun lastSeen(what: String, language: AppLanguage): String = language.t("Last seen ${what}", "${what}在线")
+    /** The toast after a tap that copies. what: Path · 路径. Not: Copied to clipboard */
+    public fun copied(what: String, language: AppLanguage): String = language.t("${what} copied", "已复制${what}")
     /** Under grey bars or a ring, after 2 s. what: the computer’s name. Not: Loading, Please wait */
     public fun connectingTo(what: String, language: AppLanguage): String = language.t("Connecting to ${what}", "正在连接 ${what}")
     /** The computer doesn’t know a skill any more, under the message that asked for it. what: its name. Not: Unknown skill, Skill not found */

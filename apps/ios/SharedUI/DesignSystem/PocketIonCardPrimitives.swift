@@ -181,6 +181,8 @@ public struct PocketIonListRow<Trailing: View>: View {
     public var subtitleDot: PocketIonAccentSlot?
     /// The words of that state, in its colour. `subtitle` is what comes after them.
     public var subtitleState: String?
+    /// A second line in pieces, each with its own colour. Takes the place of `subtitle`.
+    public var line: SheetRowLine?
     public var trailingValue: String?
     /// How the value is read aloud: "5 hours ago" for "5h".
     public var trailingValueSpoken: String?
@@ -194,6 +196,8 @@ public struct PocketIonListRow<Trailing: View>: View {
     public var trailingInset: CGFloat
     private var timedTitle: TimedText?
     private var timedSubtitle: TimedText?
+    private var stateColor: Color?
+    private var isTrailingWide = false
     private let trailing: Trailing
 
     @Environment(\.pocketIonLargestText) private var largestText
@@ -211,6 +215,7 @@ public struct PocketIonListRow<Trailing: View>: View {
         subtitleLineLimit: Int = 1,
         subtitleDot: PocketIonAccentSlot? = nil,
         subtitleState: String? = nil,
+        line: SheetRowLine? = nil,
         trailingValue: String? = nil,
         trailingValueSpoken: String? = nil,
         trailingValueStyle: PocketIonTypography.Style = .subhead,
@@ -233,6 +238,7 @@ public struct PocketIonListRow<Trailing: View>: View {
         self.subtitleLineLimit = subtitleLineLimit
         self.subtitleDot = subtitleDot
         self.subtitleState = subtitleState
+        self.line = line
         self.trailingValue = trailingValue
         self.trailingValueSpoken = trailingValueSpoken
         self.trailingValueStyle = trailingValueStyle
@@ -253,6 +259,7 @@ public struct PocketIonListRow<Trailing: View>: View {
     }
 
     private var hasSubtitle: Bool {
+        if line != nil { return true }
         if let timedSubtitle { return !timedSubtitle.isEmpty }
         return !(subtitle ?? "").isEmpty || !(subtitleState ?? "").isEmpty
     }
@@ -300,10 +307,10 @@ public struct PocketIonListRow<Trailing: View>: View {
                     texts
                     trailingValueText
                     // A row that opens something has only a label here. A switch stays at the right.
-                    if showsChevron { trailing }
+                    if showsChevron || isTrailingWide { trailing }
                 }
                 HStack(spacing: PocketIonSpacing.s6) {
-                    if !showsChevron { trailing }
+                    if !showsChevron && !isTrailingWide { trailing }
                     accessories
                 }
                 .padding(.leading, PocketIonSpacing.rowTextToTrailingGap)
@@ -358,7 +365,11 @@ public struct PocketIonListRow<Trailing: View>: View {
             .multilineTextAlignment(.leading)
             .truncationMode(.tail)
 
-            if hasSubtitle {
+            if let line {
+                PocketIonRowLineText(line: line)
+                    .lineLimit(isStacked ? nil : subtitleLineLimit)
+                    .multilineTextAlignment(.leading)
+            } else if hasSubtitle {
                 HStack(alignment: .firstTextBaseline, spacing: PocketIonSpacing.s6) {
                     if let subtitleDot {
                         PocketIonStatusDot(slot: subtitleDot, diameter: PocketIonSpec.Row.dot)
@@ -386,7 +397,7 @@ public struct PocketIonListRow<Trailing: View>: View {
     /// One text, so that it is cut off at its end or wraps as a whole.
     private var secondLine: Text {
         guard let subtitleState, !subtitleState.isEmpty else { return Text(subtitle ?? "") }
-        let state = Text(subtitleState).foregroundStyle(subtitleDot?.textColor ?? subtitleColor)
+        let state = Text(subtitleState).foregroundStyle(stateColor ?? subtitleDot?.textColor ?? subtitleColor)
         guard let subtitle, !subtitle.isEmpty else { return state }
         return Text("\(state) · \(subtitle)")
     }
@@ -476,6 +487,21 @@ public extension PocketIonListRow {
         row.timedSubtitle = text
         return row
     }
+
+    /// For a button at the right with words of its own: at large text sizes it goes below, so that it doesn't break the title.
+    func trailingBelowLargeText(_ isWide: Bool) -> Self {
+        var row = self
+        row.isTrailingWide = isWide
+        return row
+    }
+
+    /// The state the second line starts with, in its colour and without a dot. `nil` when it isn't known.
+    func state(_ text: String?, color: Color) -> Self {
+        var row = self
+        row.subtitleState = text
+        row.stateColor = color
+        return row
+    }
 }
 
 public extension ButtonStyle where Self == AntigravityTactileButtonStyle {
@@ -483,6 +509,57 @@ public extension ButtonStyle where Self == AntigravityTactileButtonStyle {
     /// the line that says why stays readable.
     static var pocketIonRow: AntigravityTactileButtonStyle {
         .init(pressedScale: PocketIonSpec.Press.rowScale, pressedOpacity: PocketIonSpec.Press.rowOpacity)
+    }
+}
+
+/// A second line in pieces with " · " between them. It is one text, so it is cut off at its end or wraps as a whole.
+public struct PocketIonRowLineText: View {
+    private static let quiet = PocketIonTypography.Style.footnote
+    private static let command = PocketIonTypography.Style.monoSmall
+
+    private let line: SheetRowLine
+
+    @ScaledMetric private var quietSize: CGFloat
+    @ScaledMetric private var commandSize: CGFloat
+
+    public init(line: SheetRowLine) {
+        self.line = line
+        self._quietSize = ScaledMetric(
+            wrappedValue: Self.quiet.basePointSize,
+            relativeTo: Self.quiet.relativeTextStyle
+        )
+        self._commandSize = ScaledMetric(
+            wrappedValue: Self.command.basePointSize,
+            relativeTo: Self.command.relativeTextStyle
+        )
+    }
+
+    public var body: some View {
+        Text(pieces)
+            .lineSpacing(PocketIonSpacing.s2)
+            .truncationMode(.tail)
+    }
+
+    private var pieces: AttributedString {
+        var all = AttributedString()
+        for (index, part) in line.parts.enumerated() {
+            if index > 0 { all += piece(SheetRowLine.separator, .quiet) }
+            all += piece(part.text, part.tone)
+        }
+        return all
+    }
+
+    private func piece(_ text: String, _ tone: SheetRowLine.Tone) -> AttributedString {
+        var piece = AttributedString(text)
+        piece.font = tone == .command
+            ? Self.command.font(scaledSize: commandSize)
+            : Self.quiet.font(scaledSize: quietSize)
+        piece.foregroundColor = switch tone {
+        case .quiet, .command: AntigravityTheme.inkSecondary
+        case .needsYou: PocketIonAccentSlot.amber.textColor
+        case .failed: PocketIonAccentSlot.coral.textColor
+        }
+        return piece
     }
 }
 
@@ -523,6 +600,7 @@ public extension PocketIonListRow where Trailing == EmptyView {
         subtitleLineLimit: Int = 1,
         subtitleDot: PocketIonAccentSlot? = nil,
         subtitleState: String? = nil,
+        line: SheetRowLine? = nil,
         trailingValue: String? = nil,
         trailingValueSpoken: String? = nil,
         trailingValueStyle: PocketIonTypography.Style = .subhead,
@@ -545,6 +623,7 @@ public extension PocketIonListRow where Trailing == EmptyView {
             subtitleLineLimit: subtitleLineLimit,
             subtitleDot: subtitleDot,
             subtitleState: subtitleState,
+            line: line,
             trailingValue: trailingValue,
             trailingValueSpoken: trailingValueSpoken,
             trailingValueStyle: trailingValueStyle,

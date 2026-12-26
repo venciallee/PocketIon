@@ -72,7 +72,7 @@ struct PocketIonSheetTitleHeader: View {
 }
 
 /// Words in a capsule, or a glyph in a circle.
-struct PocketIonSheetActionButton: View {
+private struct PocketIonSheetActionButton: View {
     let action: PocketIonSheetAction
     let identifier: String
 
@@ -81,6 +81,7 @@ struct PocketIonSheetActionButton: View {
     }
 
     var body: some View {
+        let isWorking = action.isWorking()
         Group {
             if let systemImage = action.systemImage {
                 PocketIonSheetNestedIconButton(
@@ -89,7 +90,7 @@ struct PocketIonSheetActionButton: View {
                     iconSize: HeaderGlyph.action,
                     iconWeight: HeaderGlyph.weight,
                     iconTint: ink,
-                    isLoading: action.isLoading,
+                    isLoading: isWorking,
                     accessibilityLabel: action.title,
                     accessibilityIdentifier: identifier,
                     action: action.run
@@ -106,7 +107,7 @@ struct PocketIonSheetActionButton: View {
                 )
             }
         }
-        .disabled(!action.isEnabled || action.isLoading)
+        .disabled(!action.isEnabled || isWorking)
         .accessibilityShowsLargeContentViewer()
     }
 }
@@ -189,28 +190,35 @@ private struct PocketIonSheetHeaderColumns: Layout {
 
 // MARK: - Search
 
-/// The field takes the whole row. Once the sheet is full there is nothing left to tap beside it, so Close joins it.
+/// The field takes the whole row. Once the sheet is full there is nothing left to tap beside it, so Close joins it. On a
+/// page deeper inside, Back is there from the start.
 struct PocketIonSheetSearchHeader: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.appLanguage) private var lang
 
     let placeholder: String
     let text: Binding<String>
+    let wayOut: PocketIonSheetWayOut
     let isFull: Bool
     let identifiers: PocketIonSheetIdentifiers
     let onFocus: () -> Void
-    let close: () -> Void
+    let leave: () -> Void
 
     @FocusState private var isFocused: Bool
 
-    private var showsClose: Bool { isFull || isFocused }
+    private var isDeeper: Bool { wayOut.kind == .back }
+    private var showsClose: Bool { !isDeeper && (isFull || isFocused) }
 
     var body: some View {
         HStack(spacing: PocketIonSpec.Distance.inline) {
+            if isDeeper {
+                PocketIonSheetWayOutButton(kind: .back, identifier: identifiers.back, action: leave)
+            }
+
             field
 
             if showsClose {
-                PocketIonSheetWayOutButton(kind: .close, identifier: identifiers.close, action: close)
+                PocketIonSheetWayOutButton(kind: .close, identifier: identifiers.close, action: leave)
                     .transition(reduceMotion ? .opacity : .move(edge: .trailing).combined(with: .opacity))
             }
         }

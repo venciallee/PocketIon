@@ -295,6 +295,23 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
     case pickProject = "UE21_PROJECT"
     case pickModel = "UE21_MODEL"
     case pickModelLocked = "UE21_MODEL_LOCKED"
+    case activity = "UE22_ACTIVITY"
+    case activityOffline = "UE22_ACTIVITY_OFFLINE"
+    case location = "UE22_LOCATION"
+    case locationOffline = "UE22_LOCATION_OFFLINE"
+    case locationLong = "UE22_LOCATION_LONG"
+    case addContext = "UE22_CONTEXT"
+    case permissions = "UE22_PERMISSIONS"
+    case displayOptions = "UE22_DISPLAY_OPTIONS"
+    case compat = "UE22_COMPAT"
+    case sideQuestion = "UE22_SIDE_QUESTION"
+    case agentQuestion = "UE22_AGENT_QUESTION"
+    case newQuestion = "UE22_NEW_QUESTION"
+    case feedback = "UE22_FEEDBACK"
+    case commandOutput = "UE22_COMMAND_OUTPUT"
+    case fileChanges = "UE22_FILE_CHANGES"
+    case licences = "UE22_LICENCES"
+    case appUpdate = "UE22_APP_UPDATE"
     case modelUsage = "UE09B_MODEL_USAGE"
     case liveActivityLive = "UE13B_LIVE_ACTIVITY_LIVE"
     case widgets = "UE13D_WIDGETS"
@@ -420,6 +437,24 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
             return .pickModel
         case "ue21-model-locked":
             return .pickModelLocked
+        case "ue22-activity":
+            return .activity
+        case "ue22-activity-offline":
+            return .activityOffline
+        case "ue22-location":
+            return .location
+        case "ue22-location-offline":
+            return .locationOffline
+        case "ue22-location-long":
+            return .locationLong
+        case "ue22-context":
+            return .addContext
+        case "ue22-permissions":
+            return .permissions
+        case "ue22-display-options":
+            return .displayOptions
+        case "ue22-compat":
+            return .compat
         case "ue09b", "model-usage", "usage":
             return .modelUsage
         case "ue13b", "live-activity-live", "dynamic-island":

@@ -265,7 +265,6 @@ public struct AutomationsViewController: View {
                 initialPromptSeed: quickPromptText,
                 onDismiss: { isShowingEditorSheet = false }
             )
-            .pocketIonModalSheetPresentation(preset: .largeOnly)
         }
         .automationSignInSheet(isPresented: $isShowingGoogleSignIn, store: store)
         .alert(

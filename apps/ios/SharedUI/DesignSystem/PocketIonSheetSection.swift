@@ -7,10 +7,16 @@ import SwiftUI
 ///
 /// Without a title it is only the box. Every row in it is a `PocketIonListRow`; anything else takes
 /// `.pocketIonSheetRow()`, so that it gets its height and its line.
+///
+/// With `isOpen` the whole line of the title opens and closes the box:
+///
+///     PocketIonSheetSection("Finished · 5", isOpen: $showsFinished, toggleIdentifier: "…") { rows }
 public struct PocketIonSheetSection<Rows: View, Trailing: View>: View {
     private let title: String?
     private let rows: Rows
     private let trailing: Trailing
+    private var isOpen: Binding<Bool>?
+    private var toggleIdentifier: String?
 
     public init(
         _ title: String? = nil,
@@ -23,7 +29,7 @@ public struct PocketIonSheetSection<Rows: View, Trailing: View>: View {
     }
 
     public var body: some View {
-        PocketIonSheetBoxes(title) {
+        PocketIonSheetBoxes(title, isOpen: isOpen, toggleIdentifier: toggleIdentifier) {
             PocketIonGroupedCard(cornerRadius: PocketIonRadii.groupInSheet) {
                 LazyVStack(alignment: .leading, spacing: 0) { rows }
                     .environment(\.pocketIonIsSheetRow, true)
@@ -36,9 +42,23 @@ public struct PocketIonSheetSection<Rows: View, Trailing: View>: View {
     }
 }
 
+public extension PocketIonSheetSection where Trailing == EmptyView {
+    init(_ title: String? = nil, @ViewBuilder rows: () -> Rows) {
+        self.init(title, rows: rows, trailing: { EmptyView() })
+    }
+
+    init(_ title: String, isOpen: Binding<Bool>, toggleIdentifier: String, @ViewBuilder rows: () -> Rows) {
+        self.init(title, rows: rows, trailing: { EmptyView() })
+        self.isOpen = isOpen
+        self.toggleIdentifier = toggleIdentifier
+    }
+}
+
 /// Several boxes under one title. `PocketIonSheetSection` is the usual case with one box.
 public struct PocketIonSheetBoxes<Boxes: View, Trailing: View>: View {
     private let title: String?
+    private let isOpen: Binding<Bool>?
+    private let toggleIdentifier: String?
     private let boxes: Boxes
     private let trailing: Trailing
 
@@ -47,7 +67,20 @@ public struct PocketIonSheetBoxes<Boxes: View, Trailing: View>: View {
         @ViewBuilder boxes: () -> Boxes,
         @ViewBuilder trailing: () -> Trailing
     ) {
+        self.init(title, isOpen: nil, toggleIdentifier: nil, boxes: boxes, trailing: trailing)
+    }
+
+    /// With `isOpen` the title opens and closes what is under it, and its arrow stands where `trailing` would.
+    fileprivate init(
+        _ title: String?,
+        isOpen: Binding<Bool>?,
+        toggleIdentifier: String?,
+        @ViewBuilder boxes: () -> Boxes,
+        @ViewBuilder trailing: () -> Trailing
+    ) {
         self.title = title
+        self.isOpen = isOpen
+        self.toggleIdentifier = toggleIdentifier
         self.boxes = boxes()
         self.trailing = trailing()
     }
@@ -58,11 +91,19 @@ public struct PocketIonSheetBoxes<Boxes: View, Trailing: View>: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: PocketIonPopupSpec.underTitle) {
             if let title, !title.isEmpty {
-                PocketIonSectionEyebrow(title) { trailing }
-                    .frame(minHeight: Self.titleMinHeight)
-                    .accessibilityAddTraits(.isHeader)
+                if let isOpen {
+                    PocketIonSheetSectionToggle(title: title, isOpen: isOpen, identifier: toggleIdentifier, minHeight: Self.titleMinHeight)
+                } else {
+                    PocketIonSectionEyebrow(title) { trailing }
+                        .frame(minHeight: Self.titleMinHeight)
+                        .accessibilityAddTraits(.isHeader)
+                }
             }
-            VStack(alignment: .leading, spacing: PocketIonSpacing.s12) { boxes }
+
+            if isOpen?.wrappedValue ?? true {
+                VStack(alignment: .leading, spacing: PocketIonSpacing.s12) { boxes }
+                    .transition(.opacity)
+            }
         }
     }
 }
@@ -73,9 +114,51 @@ public extension PocketIonSheetBoxes where Trailing == EmptyView {
     }
 }
 
-public extension PocketIonSheetSection where Trailing == EmptyView {
-    init(_ title: String? = nil, @ViewBuilder rows: () -> Rows) {
-        self.init(title, rows: rows, trailing: { EmptyView() })
+/// The title of a section that opens and closes. The whole line can be tapped.
+private struct PocketIonSheetSectionToggle: View {
+    @Environment(\.appLanguage) private var lang
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let title: String
+    @Binding var isOpen: Bool
+    let identifier: String?
+    let minHeight: CGFloat
+
+    private static let chevron: CGFloat = 14
+
+    /// The line is lower than a finger needs. This much more above and below takes the tap, and nothing moves for it.
+    private var touchMargin: CGFloat {
+        max(0, (PocketIonMetrics.minTouchTargetPt - minHeight) / 2)
+    }
+
+    var body: some View {
+        Button {
+            AntigravityHaptics.selection()
+            withAnimation(
+                reduceMotion ? .easeOut(duration: PocketIonPopupSpec.contentFade) : AntigravityMotion.disclosure()
+            ) {
+                isOpen.toggle()
+            }
+        } label: {
+            PocketIonSectionEyebrow(title) {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: Self.chevron, weight: .semibold))
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                    .rotationEffect(.degrees(isOpen ? 0 : -90))
+                    .transaction { if reduceMotion { $0.animation = nil } }
+            }
+            .frame(minHeight: minHeight)
+            .padding(.vertical, touchMargin)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.vertical, -touchMargin)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityValue(isOpen ? lang.t("Expanded", "已展开") : lang.t("Collapsed", "已收起"))
+        .accessibilityAddTraits([.isButton, .isHeader])
+        .accessibilityAction { isOpen.toggle() }
+        .modifier(OptionalAccessibilityIdentifierModifier(identifier: identifier))
     }
 }
 
@@ -313,20 +396,25 @@ struct PocketIonSheetPinned<Content: View>: View {
 }
 
 /// The one button at the bottom of a sheet. For a switch, pin a `PocketIonSheetSection` with one row instead.
+///
+/// `isFilled` where the sheet is about this button: "Add 3 to message", "Use this folder".
 public struct PocketIonSheetPinnedButton: View {
     private let title: String
     private let systemImage: String?
+    private let isFilled: Bool
     private let accessibilityIdentifier: String?
     private let action: () -> Void
 
     public init(
         _ title: String,
         systemImage: String? = nil,
+        isFilled: Bool = false,
         accessibilityIdentifier: String? = nil,
         action: @escaping () -> Void
     ) {
         self.title = title
         self.systemImage = systemImage
+        self.isFilled = isFilled
         self.accessibilityIdentifier = accessibilityIdentifier
         self.action = action
     }
@@ -336,6 +424,7 @@ public struct PocketIonSheetPinnedButton: View {
             title: title,
             systemImage: systemImage,
             size: .full,
+            isFilled: isFilled,
             identifier: accessibilityIdentifier,
             action: action
         )
@@ -359,7 +448,7 @@ public struct PocketIonSheetRowButton: View {
     }
 }
 
-/// A quiet capsule in a wash of the text colour: what is pinned, and Retry.
+/// A quiet capsule in a wash of the text colour: what is pinned, and Retry. Filled where it is what the sheet is for.
 struct PocketIonSheetInkButton: View {
     enum Size {
         /// Pinned, as wide as the sheet.
@@ -394,10 +483,14 @@ struct PocketIonSheetInkButton: View {
     }
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.isEnabled) private var isEnabled
 
     let title: String
     var systemImage: String?
     let size: Size
+    var isFilled = false
+    /// As wide as the box above it. A `full` one always is.
+    var isWide = false
     /// It works on it: the ring takes the place of the words, and the button keeps its size.
     var isLoading = false
     var identifier: String?
@@ -416,11 +509,11 @@ struct PocketIonSheetInkButton: View {
                     .fontWeight(size == .row ? .medium : nil)
                     .multilineTextAlignment(.center)
             }
-            .foregroundStyle(AntigravityTheme.inkReading)
+            .foregroundStyle(ink)
             .pocketIonRingInPlace(isLoading: isLoading)
             .padding(.horizontal, size.sides)
-            .frame(maxWidth: size == .full ? .infinity : nil, minHeight: size.height)
-            .background(AntigravityTheme.inkReading.opacity(colorScheme == .dark ? 0.12 : 0.08), in: shape)
+            .frame(maxWidth: size == .full || isWide ? .infinity : nil, minHeight: size.height)
+            .background(fill, in: shape)
             .frame(minHeight: PocketIonMetrics.minTouchTargetPt)
             .contentShape(Rectangle())
         }
@@ -428,6 +521,16 @@ struct PocketIonSheetInkButton: View {
         .disabled(isLoading)
         .accessibilityLabel(title)
         .modifier(OptionalAccessibilityIdentifierModifier(identifier: identifier))
+    }
+
+    private var ink: Color {
+        guard isEnabled else { return AntigravityTheme.inkMuted }
+        return isFilled ? AntigravityTheme.monochromeCTAForeground : AntigravityTheme.inkReading
+    }
+
+    private var fill: Color {
+        if isFilled && isEnabled { return AntigravityTheme.monochromeCTABackground }
+        return AntigravityTheme.inkReading.opacity(colorScheme == .dark ? 0.12 : 0.08)
     }
 
     private var shape: some Shape {

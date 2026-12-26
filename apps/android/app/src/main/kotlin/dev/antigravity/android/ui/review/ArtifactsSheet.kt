@@ -13,18 +13,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.core.ui.components.PocketIonModalSheet
 import dev.antigravity.android.core.ui.components.SheetHeader
 import dev.antigravity.android.core.ui.components.SheetKind
+import dev.antigravity.android.core.ui.components.SheetListScope
 import dev.antigravity.android.core.ui.components.SheetSkeleton
+import dev.antigravity.android.core.ui.components.SheetTab
 import dev.antigravity.android.core.ui.components.SheetTags
+import dev.antigravity.android.core.ui.components.tabs
 import dev.antigravity.android.core.ui.components.toContentState
 import dev.antigravity.android.core.ui.components.toLastRow
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.android.ui.links.rememberLinkOpener
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.ConversationSyncState
 import dev.antigravity.shared.domain.ReviewAndVcsState
@@ -34,6 +37,7 @@ import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.ArtifactKind
 import dev.antigravity.shared.model.ArtifactSnapshot
+import dev.antigravity.shared.model.ArtifactTab
 import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.ConversationOverviewSnapshot
@@ -41,18 +45,20 @@ import dev.antigravity.shared.model.FilePatchDiff
 import dev.antigravity.shared.model.GitHubPullRequestInfo
 import dev.antigravity.shared.model.SheetListFailure
 import dev.antigravity.shared.model.SheetListState
+import dev.antigravity.shared.model.codeChangesTitle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
-private enum class ArtifactsSheetFilterTab(val tag: String) {
-    ALL("all"),
-    DOCS("artifacts"),
-    CODE("changes"),
-    MEDIA("media"),
-    PULL_REQUESTS("pullRequests"),
-}
+private val ArtifactTab.tag: String
+    get() = when (this) {
+        ArtifactTab.ALL -> "artifacts-filter-all"
+        ArtifactTab.DOCUMENTS -> "artifacts-filter-artifacts"
+        ArtifactTab.CODE -> "artifacts-filter-changes"
+        ArtifactTab.MEDIA -> "artifacts-filter-media"
+        ArtifactTab.PULL_REQUESTS -> "artifacts-filter-pullRequests"
+    }
 
 private sealed interface ArtifactsSheetDrilldown {
     data class Artifact(val artifact: ArtifactSnapshot) : ArtifactsSheetDrilldown
@@ -71,13 +77,23 @@ private data class ArtifactsSheetItems(
 ) {
     val count: Int = documents.size + changedFiles.size + media.size + pullRequests.size
 
-    /** A filter needs two kinds to choose from. */
-    val tabs: List<ArtifactsSheetFilterTab> = buildList {
-        if (documents.isNotEmpty()) add(ArtifactsSheetFilterTab.DOCS)
-        if (changedFiles.isNotEmpty()) add(ArtifactsSheetFilterTab.CODE)
-        if (media.isNotEmpty()) add(ArtifactsSheetFilterTab.MEDIA)
-        if (pullRequests.isNotEmpty()) add(ArtifactsSheetFilterTab.PULL_REQUESTS)
-    }.let { if (it.size >= 2) listOf(ArtifactsSheetFilterTab.ALL) + it else emptyList() }
+    /** The kinds that have something, or none when there is nothing to choose between. */
+    val tabs: List<ArtifactTab> = ArtifactTab.entries.filter { it == ArtifactTab.ALL || countOf(it) > 0 }
+        .takeIf { it.size > 2 }.orEmpty()
+
+    fun countOf(tab: ArtifactTab): Int = when (tab) {
+        ArtifactTab.ALL -> count
+        ArtifactTab.DOCUMENTS -> documents.size
+        ArtifactTab.CODE -> changedFiles.size
+        ArtifactTab.MEDIA -> media.size
+        ArtifactTab.PULL_REQUESTS -> pullRequests.size
+    }
+
+    /** The store keeps the comments of one plan. With more than one there is no telling whose they are. */
+    fun commentsOn(artifact: ArtifactSnapshot, planComments: Int): Int {
+        val isOnlyPlan = artifact.kind == ArtifactKind.IMPLEMENTATION_PLAN && documents.count { it.kind == artifact.kind } == 1
+        return if (isOnlyPlan) planComments else 0
+    }
 
     companion object {
         fun of(review: ReviewAndVcsState, overview: ConversationOverviewSnapshot, steps: List<CascadeStep>, isVerify: Boolean): ArtifactsSheetItems {
@@ -118,7 +134,7 @@ fun ArtifactsSheet(
 ) {
     val lang = LocalAppLanguage.current
     val haptics = LocalHapticFeedback.current
-    val uriHandler = LocalUriHandler.current
+    val links = rememberLinkOpener()
 
     val orchState by coordinator.orchestrationStore.state.collectAsStateWithLifecycle()
     val reviewState by coordinator.reviewStore.state.collectAsStateWithLifecycle()
@@ -140,9 +156,9 @@ fun ArtifactsSheet(
     val conversationTitle = if (isVerify) "Add rate limiter" else summary?.title?.trim().orEmpty()
     val load = rememberArtifactsLoad(coordinator, activeCascadeId, summary, reviewState, hasRows = made.count > 0)
 
-    var selectedTab by remember(activeCascadeId) { mutableStateOf(ArtifactsSheetFilterTab.ALL) }
+    var selectedTab by remember(activeCascadeId) { mutableStateOf(ArtifactTab.ALL) }
     var drilldownTarget by remember(activeCascadeId) { mutableStateOf<ArtifactsSheetDrilldown?>(null) }
-    val tab = selectedTab.takeIf { it in made.tabs } ?: ArtifactsSheetFilterTab.ALL
+    val tab = selectedTab.takeIf { it in made.tabs } ?: ArtifactTab.ALL
 
     fun open(target: ArtifactsSheetDrilldown) {
         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -166,7 +182,7 @@ fun ArtifactsSheet(
             onRetry = load.retry,
         ),
         skeleton = SheetSkeleton(tabs = true, sectionTitle = true, what = tr("artifacts", "产物")),
-        lastRow = load.state.toLastRow(load.retry),
+        lastRow = links.lastRow(lang) ?: load.state.toLastRow(load.retry),
         tags = SheetTags(refresh = "artifacts-pull-refresh", empty = "overview-empty-state", failed = "artifacts-failed"),
         onRefresh = load.pull,
         page = drilldownTarget?.let { target ->
@@ -185,55 +201,39 @@ fun ArtifactsSheet(
         },
     ) {
         if (made.tabs.isNotEmpty()) {
-            strip(key = "filter", modifier = Modifier.testTag("artifacts-filter-strip")) {
-                made.tabs.forEach { candidate ->
-                    ArtifactsM3FilterChip(
-                        label = candidate.label(made),
-                        selected = tab == candidate,
-                        onClick = {
-                            if (selectedTab != candidate) {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                selectedTab = candidate
-                            }
-                        },
-                        modifier = Modifier.testTag("artifacts-filter-${candidate.tag}"),
-                    )
-                }
-            }
+            tabs(
+                tabs = made.tabs.map { kind -> SheetTab(kind, kind.tag) { showsCount -> kind.label(made.countOf(kind), showsCount, lang) } },
+                selected = tab,
+                onSelect = {
+                    if (selectedTab != it) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    selectedTab = it
+                },
+                tag = "artifacts-filter-strip",
+            )
         }
-        if (tab.shows(ArtifactsSheetFilterTab.DOCS)) {
+        if (tab.shows(ArtifactTab.DOCUMENTS)) {
             section(title = lang.t("Documents", "文档"), key = "documents") {
                 items(made.documents, key = { it.artifactPath }) { artifact ->
                     ArtifactDocumentRow(
                         artifact = artifact,
-                        commentCount = if (artifact.kind == ArtifactKind.IMPLEMENTATION_PLAN) reviewState.planComments.size else 0,
+                        commentCount = made.commentsOn(artifact, reviewState.planComments.size),
                         onClick = { open(ArtifactsSheetDrilldown.Artifact(artifact)) },
                     )
                 }
             }
         }
-        if (tab.shows(ArtifactsSheetFilterTab.CODE)) {
-            section(
-                title = codeSectionTitle(made.changedFiles.size, lang),
-                trailing = if (made.additions > 0 || made.deletions > 0) {
-                    { ArtifactsChangeTotals(made.additions, made.deletions) }
-                } else {
-                    null
+        if (tab.shows(ArtifactTab.CODE)) {
+            changedFiles(
+                made = made,
+                lang = lang,
+                onOpenFile = { open(ArtifactsSheetDrilldown.FileDiff(it)) },
+                onReviewAll = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    openReview()
                 },
-                key = "code",
-            ) {
-                items(made.changedFiles, key = { it }) { filePath ->
-                    val diff = made.diffs.firstOrNull { it.filePath == filePath }
-                    ArtifactCodeChangeRow(
-                        filePath = filePath,
-                        additions = diff?.additions ?: 0,
-                        deletions = diff?.deletions ?: 0,
-                        onClick = { open(ArtifactsSheetDrilldown.FileDiff(filePath)) },
-                    )
-                }
-            }
+            )
         }
-        if (tab.shows(ArtifactsSheetFilterTab.MEDIA)) {
+        if (tab.shows(ArtifactTab.MEDIA)) {
             section(title = lang.t("Media", "媒体"), key = "media") {
                 items(made.media, key = { it.artifactPath }) { artifact ->
                     ArtifactDocumentRow(
@@ -244,7 +244,7 @@ fun ArtifactsSheet(
                 }
             }
         }
-        if (tab.shows(ArtifactsSheetFilterTab.PULL_REQUESTS)) {
+        if (tab.shows(ArtifactTab.PULL_REQUESTS)) {
             section(title = lang.t("Pull requests", "拉取请求"), key = "pull-requests") {
                 items(made.pullRequests, key = { it.canonicalKey }) { raw ->
                     val pr = orchState.resolvedPullRequest(raw)
@@ -252,43 +252,42 @@ fun ArtifactsSheet(
                         pr = pr,
                         onClick = {
                             coordinator.markPullRequestOpenedExternally(pr)
-                            runCatching { uriHandler.openUri(pr.url) }
+                            links.open(pr.url, name = lang.t("pull request #${pr.number}", "拉取请求 #${pr.number}"))
                         },
                     )
                 }
             }
         }
-        if (made.changedFiles.isNotEmpty() && tab.shows(ArtifactsSheetFilterTab.CODE)) {
-            item(key = "review-all-changes") {
-                ReviewAllChangesButton(
-                    onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        openReview()
-                    },
-                )
-            }
+    }
+}
+
+private fun ArtifactTab.shows(kind: ArtifactTab): Boolean = this == ArtifactTab.ALL || this == kind
+
+/** The changed files with their lines, and under them the button that reviews them all. */
+private fun SheetListScope.changedFiles(
+    made: ArtifactsSheetItems,
+    lang: AppLanguage,
+    onOpenFile: (String) -> Unit,
+    onReviewAll: () -> Unit,
+) {
+    if (made.changedFiles.isEmpty()) return
+    section(
+        title = codeChangesTitle(made.changedFiles.size, lang),
+        trailing = { ChangedLinesText(made.additions, made.deletions, Modifier.testTag("artifacts-code-totals")) },
+        key = "code",
+    ) {
+        items(made.changedFiles, key = { it }) { filePath ->
+            val diff = made.diffs.firstOrNull { it.filePath == filePath }
+            ArtifactCodeChangeRow(
+                filePath = filePath,
+                additions = diff?.additions ?: 0,
+                deletions = diff?.deletions ?: 0,
+                onClick = { onOpenFile(filePath) },
+            )
         }
     }
+    item(key = "review-all-changes", belongsAbove = true) { ReviewAllChangesButton(onReviewAll) }
 }
-
-private fun ArtifactsSheetFilterTab.shows(kind: ArtifactsSheetFilterTab): Boolean =
-    this == ArtifactsSheetFilterTab.ALL || this == kind
-
-@Composable
-private fun ArtifactsSheetFilterTab.label(items: ArtifactsSheetItems): String = when (this) {
-    ArtifactsSheetFilterTab.ALL -> tr("All ${items.count}", "全部 ${items.count}")
-    ArtifactsSheetFilterTab.DOCS -> tr("Docs ${items.documents.size}", "文档 ${items.documents.size}")
-    ArtifactsSheetFilterTab.CODE -> tr("Code ${items.changedFiles.size}", "代码 ${items.changedFiles.size}")
-    ArtifactsSheetFilterTab.MEDIA -> tr("Media ${items.media.size}", "媒体 ${items.media.size}")
-    ArtifactsSheetFilterTab.PULL_REQUESTS -> tr("PRs ${items.pullRequests.size}", "PR ${items.pullRequests.size}")
-}
-
-private fun codeSectionTitle(files: Int, lang: AppLanguage): String =
-    if (files == 1) {
-        lang.t("Code changes · 1 file", "代码变更 · 1 个文件")
-    } else {
-        lang.t("Code changes · $files files", "代码变更 · $files 个文件")
-    }
 
 /** What was opened from the list, in the same sheet. */
 @Composable
@@ -299,19 +298,20 @@ private fun ArtifactsSheetPage(
     onBack: () -> Unit,
     onOpenReview: () -> Unit,
 ) {
-    // Here, inside the sheet's own window; outside it Back would never arrive.
-    BackHandler(onBack = onBack)
     when (target) {
-        is ArtifactsSheetDrilldown.Artifact -> RichArtifactViewerSheet(
-            artifact = target.artifact,
-            conversationTitle = conversationTitle.takeIf { it.isNotBlank() },
-            onDismiss = onBack,
-        )
-        is ArtifactsSheetDrilldown.FileDiff -> SingleFileDiffContent(
+        is ArtifactsSheetDrilldown.Artifact -> {
+            // Here, inside the sheet's own window; outside it Back would never arrive.
+            BackHandler(onBack = onBack)
+            RichArtifactViewerSheet(
+                artifact = target.artifact,
+                conversationTitle = conversationTitle.takeIf { it.isNotBlank() },
+                onDismiss = onBack,
+            )
+        }
+        is ArtifactsSheetDrilldown.FileDiff -> SingleFileDiffPage(
             coordinator = coordinator,
             filePath = target.filePath,
-            stepIndex = null,
-            onDismiss = onBack,
+            onBack = onBack,
             onOpenFullReview = onOpenReview,
         )
     }

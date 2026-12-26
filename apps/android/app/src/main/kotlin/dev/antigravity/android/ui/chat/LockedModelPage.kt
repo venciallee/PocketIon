@@ -5,11 +5,8 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -19,6 +16,7 @@ import dev.antigravity.android.core.ui.components.PocketIonButtonSize
 import dev.antigravity.android.core.ui.components.PocketIonInkButton
 import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSheetPage
+import dev.antigravity.android.core.ui.components.SheetHeader
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
@@ -33,44 +31,39 @@ internal fun LockedModelPage(model: CascadeModelConfig, onRefresh: () -> Unit, o
     val lang = LocalAppLanguage.current
     val context = LocalContext.current
     PocketIonSheetPage(
-        title = model.canonicalDisplayName,
-        onBack = onBack,
+        header = SheetHeader.Title(model.canonicalDisplayName, onBack = onBack),
         modifier = Modifier.testTag("third-party-subscription-sheet"),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(start = spacing.s16, end = spacing.s16, bottom = spacing.s24),
-            verticalArrangement = Arrangement.spacedBy(spacing.s12),
-        ) {
-            Text(
-                text = model.resolvedDisabledBadge(lang),
-                style = style.typography.eyebrow,
-                color = style.colors.inkSecondary,
-            )
-            Text(
-                text = OfficialGoogleSubscriptionLinks.thirdPartyPurchaseNotice(lang),
-                style = style.typography.bodyLarge,
-                color = style.colors.inkBody,
-            )
-            PocketIonPrimaryButton(
-                text = tr("Get Google App on Google Play", "前往下载 Google"),
-                onClick = {
-                    openPlayStoreApp(
-                        context = context,
-                        packageName = OfficialGoogleSubscriptionLinks.ANDROID_GOOGLE_APP_PACKAGE,
-                        fallbackUrl = OfficialGoogleSubscriptionLinks.ANDROID_GOOGLE_APP_PLAY_STORE_URL,
-                    )
-                },
-                size = PocketIonButtonSize.REGULAR_48,
-                modifier = Modifier.fillMaxWidth().padding(top = spacing.s8).testTag("btn-sheet-google-app"),
-            )
-            PocketIonInkButton(
-                text = tr("Refresh models", "刷新模型"),
-                onClick = onRefresh,
-                modifier = Modifier.fillMaxWidth().testTag("btn-sheet-refresh-models"),
-            )
+        item(key = "about") {
+            Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(spacing.s12)) {
+                Text(
+                    text = model.resolvedDisabledBadge(lang),
+                    style = style.typography.eyebrow,
+                    color = style.colors.inkSecondary,
+                )
+                Text(
+                    text = OfficialGoogleSubscriptionLinks.thirdPartyPurchaseNotice(lang),
+                    style = style.typography.bodyLarge,
+                    color = style.colors.inkBody,
+                )
+                PocketIonPrimaryButton(
+                    text = tr("Get Google App on Google Play", "前往下载 Google"),
+                    onClick = {
+                        openPlayStoreApp(
+                            context = context,
+                            packageName = OfficialGoogleSubscriptionLinks.ANDROID_GOOGLE_APP_PACKAGE,
+                            fallbackUrl = OfficialGoogleSubscriptionLinks.ANDROID_GOOGLE_APP_PLAY_STORE_URL,
+                        )
+                    },
+                    size = PocketIonButtonSize.REGULAR_48,
+                    modifier = Modifier.fillMaxWidth().padding(top = spacing.s8).testTag("btn-sheet-google-app"),
+                )
+                PocketIonInkButton(
+                    text = tr("Refresh models", "刷新模型"),
+                    onClick = onRefresh,
+                    modifier = Modifier.fillMaxWidth().testTag("btn-sheet-refresh-models"),
+                )
+            }
         }
     }
 }

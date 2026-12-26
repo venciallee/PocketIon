@@ -38,7 +38,7 @@ public enum ActivityTaskBadgeSlot: String, Sendable, Equatable, Hashable, CaseIt
     case amber
     case ionBlue
     case coral
-    case emerald
+    case neutral
 }
 
 /// Resolved SF Symbol and semantic accent slot for a Background Tasks list row's leading capsule badge.
@@ -68,6 +68,8 @@ public struct ConversationActivityTask: Codable, Sendable, Equatable, Hashable, 
     public var durationMs: Int?
     /// Where the clock of a running task counts from. nil when that isn't known.
     public var startedAt: Date?
+    /// nil when that isn't known, or while it runs.
+    public var finishedAt: Date?
     public var stepIndex: Int?
     public var modelLabel: String?
     public var waitingApprovalTitle: String?
@@ -87,6 +89,7 @@ public struct ConversationActivityTask: Codable, Sendable, Equatable, Hashable, 
         durationLabel: String? = nil,
         durationMs: Int? = nil,
         startedAt: Date? = nil,
+        finishedAt: Date? = nil,
         stepIndex: Int? = nil,
         modelLabel: String? = nil,
         waitingApprovalTitle: String? = nil,
@@ -105,6 +108,7 @@ public struct ConversationActivityTask: Codable, Sendable, Equatable, Hashable, 
         self.durationLabel = durationLabel
         self.durationMs = durationMs
         self.startedAt = startedAt
+        self.finishedAt = finishedAt
         self.stepIndex = stepIndex
         self.modelLabel = modelLabel
         self.waitingApprovalTitle = waitingApprovalTitle
@@ -125,39 +129,12 @@ public struct ConversationActivityTask: Codable, Sendable, Equatable, Hashable, 
         !isWaiting && !isRunning
     }
 
-    /// Semantic capsule icon badge for this task row across waiting, running, error, and completed states.
-    public var leadBadge: ActivityTaskLeadBadge {
-        if isWaiting {
-            return ActivityTaskLeadBadge(systemName: kind.symbolName, slot: .amber)
-        }
-        if isRunning {
-            return ActivityTaskLeadBadge(systemName: kind.symbolName, slot: .ionBlue)
-        }
-        if status == .error {
-            return ActivityTaskLeadBadge(systemName: "xmark", slot: .coral)
-        }
-        return ActivityTaskLeadBadge(systemName: "checkmark", slot: .emerald)
-    }
-
-    public func kindDisplayTitle(for language: AppLanguage) -> String {
-        switch kind {
-        case .shell:
-            return "Shell"
-        case .subagent:
-            return language.t("Subagent", "子代理")
-        case .workflow:
-            return language.t("Workflow", "工作流")
-        case .background:
-            return language.t("Background", "后台任务")
-        }
-    }
-
     public func detailNavigationTitle(for language: AppLanguage) -> String {
         switch kind {
         case .shell:
             return "Bash"
         case .subagent:
-            return language.t("Subagent", "子代理")
+            return language.t("Subagent", "子 Agent")
         case .workflow:
             return language.t("Workflow", "工作流")
         case .background:
@@ -171,32 +148,6 @@ public struct ConversationActivityTask: Codable, Sendable, Equatable, Hashable, 
         if !isRunning, let took = PocketIonTime.tookOrNil(milliseconds: durationMs, language) { return took }
         let label = durationLabel?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return label.isEmpty ? nil : label
-    }
-
-    public func subtitleLine(for language: AppLanguage) -> String {
-        var parts: [String] = [kindDisplayTitle(for: language)]
-        if isWaiting {
-            parts.append(language.t("Needs approval", "等待审批"))
-        } else if isRunning {
-            let dur = durationText(for: language) ?? ""
-            if !dur.isEmpty && dur.lowercased() != "running" {
-                parts.append(language.t("Running \(dur)", "运行中 \(dur)"))
-            } else {
-                parts.append(language.t("Running", "运行中"))
-            }
-        } else {
-            if let dur = durationText(for: language) {
-                parts.append(dur)
-            }
-            if let code = exitCode {
-                parts.append(language.t("exit \(code)", "退出码 \(code)"))
-            } else if status == .error {
-                parts.append(language.t("Failed", "失败"))
-            } else if status == .cancelled {
-                parts.append(language.t("Stopped", "已停止"))
-            }
-        }
-        return parts.joined(separator: " · ")
     }
 }
 
@@ -342,8 +293,8 @@ public struct ConversationActivitySnapshot: Sendable, Equatable {
                             exitCode: cmd.exitCode,
                             durationMs: cmd.durationMs,
                             // A command that had to be allowed first began later, and nobody says when.
-                            startedAt: step.requestedInteraction == nil && PocketIonTime.isKnown(step.createdAt)
-                                ? step.createdAt : nil,
+                            startedAt: step.requestedInteraction == nil ? startedAt(step) : nil,
+                            finishedAt: finishedAt(step, durationMs: cmd.durationMs),
                             stepIndex: step.stepIndex,
                             waitingApprovalTitle: (effectiveStatus == .waiting || effectiveStatus == .blocked)
                                 ? step.requestedInteraction?.rawSummary
@@ -379,6 +330,8 @@ public struct ConversationActivitySnapshot: Sendable, Equatable {
                             status: effectiveStatus,
                             commandText: cmdSpec,
                             outputText: summary.isEmpty ? nil : summary,
+                            startedAt: startedAt(step),
+                            finishedAt: finishedAt(step),
                             stepIndex: step.stepIndex,
                             modelLabel: model.isEmpty ? nil : model,
                             waitingApprovalTitle: (waitingTitle?.isEmpty == false) ? waitingTitle : nil,
@@ -408,6 +361,8 @@ public struct ConversationActivitySnapshot: Sendable, Equatable {
                             commandText: script.isEmpty ? nil : script,
                             outputText: phasesText.isEmpty ? nil : phasesText,
                             durationLabel: "\(wf.completedAgents)/\(max(1, wf.totalAgents))",
+                            startedAt: startedAt(step),
+                            finishedAt: finishedAt(step),
                             stepIndex: step.stepIndex,
                             canStop: false
                         )
@@ -478,6 +433,18 @@ public struct ConversationActivitySnapshot: Sendable, Equatable {
             tasks: ordered,
             swarmBoard: finalBoard
         )
+    }
+
+    /// A step without a time has 0 there.
+    private static func startedAt(_ step: CascadeStep) -> Date? {
+        PocketIonTime.isKnown(step.createdAt) ? step.createdAt : nil
+    }
+
+    /// The computer says when a step ended, or how long its command took. That helps only when we know when it began.
+    private static func finishedAt(_ step: CascadeStep, durationMs: Int? = nil) -> Date? {
+        if let completedAt = step.completedAt, PocketIonTime.isKnown(completedAt) { return completedAt }
+        guard step.requestedInteraction == nil, let startedAt = startedAt(step), let durationMs, durationMs > 0 else { return nil }
+        return startedAt.addingTimeInterval(Double(durationMs) / 1_000)
     }
 
     private static func resolveCommandStatus(stepStatus: CortexStepStatus, exitCode: Int?) -> CortexStepStatus {

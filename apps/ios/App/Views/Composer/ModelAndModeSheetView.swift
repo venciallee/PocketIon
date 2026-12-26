@@ -133,7 +133,7 @@ public struct ModelAndModeSheetView: View {
         PocketIonSheetAction(
             lang.t("Refresh models", "刷新模型"),
             systemImage: "arrow.counterclockwise",
-            isLoading: store.isRefreshingModels
+            isWorking: { store.isRefreshingModels }
         ) {
             Task {
                 await store.refreshModelCatalog(forceRefresh: true)

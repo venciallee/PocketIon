@@ -4,12 +4,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Text
@@ -29,6 +26,7 @@ import dev.antigravity.android.core.ui.components.PocketIonGroupedCard
 import dev.antigravity.android.core.ui.components.PocketIonInsetDivider
 import dev.antigravity.android.core.ui.components.PocketIonSheetPage
 import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
+import dev.antigravity.android.core.ui.components.SheetHeader
 import dev.antigravity.android.core.ui.components.SheetTags
 import dev.antigravity.android.core.ui.components.isLargeText
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
@@ -46,24 +44,15 @@ internal fun ModelUsagePage(
     onRefresh: (() -> Unit)?,
     onBack: () -> Unit,
 ) {
-    val style = LocalPocketIonStyle.current
-    val spacing = style.spacing
     val lang = LocalAppLanguage.current
     val quota = settings.quota
     PocketIonSheetPage(
-        title = tr("Usage", "用量"),
-        onBack = onBack,
+        header = SheetHeader.Title(tr("Usage", "用量"), onBack = onBack),
         modifier = Modifier.testTag("model-usage-page"),
         tags = SheetTags(back = "btn-usage-back"),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(start = spacing.s16, end = spacing.s16, bottom = spacing.s24),
-            verticalArrangement = Arrangement.spacedBy(spacing.s20),
-        ) {
-            if (note != null) ModelListNoteRow(note)
+        if (note != null) item(key = "note") { ModelListNoteRow(note) }
+        item(key = "gemini") {
             UsagePoolCard(
                 title = tr("Gemini Models", "Gemini 模型"),
                 weeklyPercent = quota.geminiWeeklyPercent,
@@ -74,6 +63,8 @@ internal fun ModelUsagePage(
                 fiveHourResetText = quota.resolvedGeminiFiveHourResetText(lang),
                 tagPrefix = "usage-gemini",
             )
+        }
+        item(key = "partner") {
             UsagePoolCard(
                 title = tr("Claude and GPT models", "Claude 与 GPT 模型"),
                 weeklyPercent = quota.partnerWeeklyPercent,
@@ -84,6 +75,8 @@ internal fun ModelUsagePage(
                 fiveHourResetText = quota.resolvedPartnerFiveHourResetText(lang),
                 tagPrefix = "usage-partner",
             )
+        }
+        item(key = "plan") {
             PlanRow(
                 plan = settings.accountPlanDisplayName?.takeIf { it.isNotBlank() } ?: quota.planTierLabel,
                 isRefreshing = settings.isRefreshingModels,

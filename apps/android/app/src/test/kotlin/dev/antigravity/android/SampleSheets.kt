@@ -3,6 +3,7 @@ package dev.antigravity.android
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -28,6 +29,7 @@ import dev.antigravity.android.ui.PickSheetShowcase
 import dev.antigravity.android.ui.home.GlobalSearchSheet
 import dev.antigravity.android.ui.setUpPickSheet
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
+import dev.antigravity.shared.model.SheetRowLine
 
 /** Search as it opens over Home, with the made-up conversations and the projects of the pictures. */
 @Composable
@@ -139,6 +141,48 @@ internal fun SamplePermissionsSheet(onDismiss: () -> Unit, isDirty: Boolean = fa
         }
     }
 }
+
+/** A section that opens and closes, and second lines in pieces. */
+@Composable
+internal fun SampleRunsSheet(onDismiss: () -> Unit) {
+    var isOpen by remember { mutableStateOf(true) }
+    PocketIonModalSheet(kind = SheetKind.List, header = SheetHeader.Title(tr("Runs", "运行记录")), onDismiss = onDismiss) {
+        section("Running · 1", key = "running") {
+            item {
+                PocketIonListRow(
+                    title = "Run ledger tests",
+                    line = SheetRowLine(SAMPLE_COMMAND, SheetRowLine.Tone.COMMAND),
+                    lineTag = "sample-line",
+                    onClick = {},
+                )
+            }
+        }
+        section(
+            "Finished · 2",
+            key = "finished",
+            isOpen = isOpen,
+            onToggle = { isOpen = !isOpen },
+            tag = "sample-toggle",
+        ) {
+            item {
+                PocketIonListRow(
+                    title = "Export the ledger",
+                    line = SheetRowLine(
+                        listOf(
+                            SheetRowLine.Part("exit 1", SheetRowLine.Tone.FAILED),
+                            SheetRowLine.Part("make export", SheetRowLine.Tone.COMMAND),
+                        ),
+                    ),
+                    onClick = {},
+                )
+            }
+            item { PocketIonListRow(title = "Rebuild the index", onClick = {}) }
+        }
+        item(key = "note") { Text("Runs of the last day") }
+    }
+}
+
+internal const val SAMPLE_COMMAND = "./gradlew :ledger-svc:test --tests '*TransferRetryPolicyTest*' --rerun-tasks"
 
 internal const val SAMPLE_PROMPT = "Check the ledger every morning"
 

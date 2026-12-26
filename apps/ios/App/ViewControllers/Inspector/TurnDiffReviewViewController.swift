@@ -274,10 +274,11 @@ public struct TurnDiffReviewViewController: View {
         .sheet(item: $presentedSheet) { sheet in
             switch sheet {
             case .goToFile:
-                goToFileSheet(files)
+                GoToFileSheet(files: files, onPick: goToFile) { presentedSheet = nil } trailing: { file in
+                    additionsDeletions(file, fontSize: 13)
+                }
             case .file(let file):
                 SingleFileDiffSheetView(store: store, filePath: file.sourcePath, showsReviewAllFiles: false)
-                    .antigravityLiquidGlassSheet(detents: [.fraction(0.86), .large], dragIndicator: .visible)
             }
         }
         .onAppear {
@@ -420,77 +421,6 @@ public struct TurnDiffReviewViewController: View {
             .padding(.bottom, PocketIonSpacing.s4)
         }
         .antigravityTopChromeBackdrop(fadeHeight: 10)
-    }
-
-    // MARK: - 2. Go-to-File Sheet (Board 107 & 153)
-
-    private func goToFileSheet(_ files: [DiffFileItem]) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            PocketIonSheetHeaderBar(
-                title: lang.t("Go to file", "跳转到文件"),
-                closeAccessibilityLabel: lang.t("Close", "关闭"),
-                closeAccessibilityIdentifier: "btn-close-go-to-file",
-                onClose: { presentedSheet = nil }
-            )
-            .padding(.top, PocketIonSpacing.s12)
-            .padding(.bottom, PocketIonSpacing.s8)
-
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(files.enumerated()), id: \.element.id) { index, file in
-                        Button {
-                            goToFile(file)
-                        } label: {
-                            HStack(spacing: PocketIonSpacing.rowLeadToTextGap) {
-                                PocketIonFileIconCapsule(path: file.displayPath)
-
-                                VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
-                                    Text(file.fileName)
-                                        .font(.system(size: 15, weight: .semibold, design: .monospaced))
-                                        .foregroundStyle(AntigravityTheme.inkReading)
-                                        .lineLimit(1)
-                                        .truncationMode(.middle)
-                                    if !file.directory.isEmpty {
-                                        Text(file.directory)
-                                            .font(.system(size: 12, design: .monospaced))
-                                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                                            .lineLimit(1)
-                                            .truncationMode(.head)
-                                    }
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-
-                                additionsDeletions(file, fontSize: 13)
-                            }
-                            .padding(.leading, PocketIonSpacing.rowLeadingInset)
-                            .padding(.trailing, PocketIonSpacing.rowTrailingInset)
-                            .frame(minHeight: PocketIonSpacing.listRowHeightSingle)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("diff-file-row-\(index)")
-
-                        if index < files.count - 1 {
-                            PocketIonInsetDivider()
-                        }
-                    }
-                }
-                .background(AntigravityTheme.surfaceCard)
-                .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
-                        .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
-                )
-                .padding(.horizontal, PocketIonSpacing.s14)
-                .padding(.bottom, PocketIonSpacing.s24)
-            }
-            .antigravitySoftVerticalScrollEdges()
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .antigravityLiquidGlassSheetSurface(isNativeSheet: true)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("diff-file-switcher")
-        .antigravityLiquidGlassSheet(detents: [.medium, .large], dragIndicator: .visible)
     }
 
     // MARK: - 3. Summary Header, Diff Bar & Collapsible File Cards (Board 107)
@@ -2068,3 +1998,60 @@ extension TurnDiffReviewViewController {
     }
 }
 #endif
+
+extension TurnDiffReviewViewController {
+    /// All changed files, to jump to one (Board 107 & 153). Typing looks in the whole path.
+    private struct GoToFileSheet<Trailing: View>: View {
+        @Environment(\.appLanguage) private var lang
+
+        let files: [DiffFileItem]
+        let onPick: (DiffFileItem) -> Void
+        let onClose: () -> Void
+        @ViewBuilder let trailing: (DiffFileItem) -> Trailing
+
+        @State private var query = ""
+
+        /// With the number each file has in the whole list, which its name for the UI tests is made of.
+        private var found: [(index: Int, file: DiffFileItem)] {
+            let typed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            let all = files.enumerated().map { (index: $0.offset, file: $0.element) }
+            return typed.isEmpty ? all : all.filter { $0.file.displayPath.localizedCaseInsensitiveContains(typed) }
+        }
+
+        var body: some View {
+            let found = found
+            PocketIonModalSheet(
+                .list,
+                header: .search(lang.t("Go to file", "跳转到文件"), text: $query),
+                state: found.isEmpty
+                    ? .empty(
+                        title: PocketIonWords.noMatches(query.trimmingCharacters(in: .whitespacesAndNewlines), lang),
+                        message: lang.t("Try another word.", "换个词试试。")
+                    )
+                    : .content,
+                identifiers: .init(close: "btn-close-go-to-file"),
+                onClose: onClose
+            ) {
+                PocketIonSheetSection {
+                    ForEach(found, id: \.file.id) { index, file in
+                        Button {
+                            onPick(file)
+                        } label: {
+                            PocketIonListRow(
+                                leading: .fileIcon(path: file.displayPath),
+                                title: file.fileName,
+                                subtitle: file.directory.isEmpty ? nil : file.directory,
+                                subtitleIsMonospaced: true
+                            ) {
+                                trailing(file)
+                            }
+                        }
+                        .buttonStyle(.pocketIonRow)
+                        .accessibilityIdentifier("diff-file-row-\(index)")
+                    }
+                }
+            }
+            .accessibilityIdentifier("diff-file-switcher")
+        }
+    }
+}

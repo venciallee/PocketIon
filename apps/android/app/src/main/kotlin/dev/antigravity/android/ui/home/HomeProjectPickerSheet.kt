@@ -30,6 +30,7 @@ import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.core.ui.theme.wholeLines
 import dev.antigravity.android.ui.projects.NewProjectPages
+import dev.antigravity.android.ui.projects.create
 import dev.antigravity.android.ui.projects.rememberNewProjectForm
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.ProjectSheet
@@ -101,10 +102,7 @@ internal fun HomeProjectPickerSheet(
                     coordinator = coordinator,
                     form = form,
                     onBack = { isCreating = false },
-                    onCreate = {
-                        form.create(createScope)
-                        onDismiss()
-                    },
+                    onCreate = { if (form.create(coordinator, createScope)) onDismiss() },
                 )
             }
         } else {

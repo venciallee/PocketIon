@@ -187,6 +187,7 @@ iPhone `AntigravityBrandMark, on its tile AntigravityBrandVectorBadge` · Androi
 | Room for a row’s icon | 34 | 40 | `Row.slot` |
 | Row, one line | 52 | 56 | `Row.one` |
 | Row, two lines | 60 | 72 | `Row.two` |
+| Height of the tinted badge in that room | 28 | 40 | `Row.badge` |
 | A conversation in the sidebar | 44 | 48 | `Row.conversation` |
 | The dot in front of a row’s second line | 7 | 7 | `Row.dot` |
 
@@ -308,6 +309,7 @@ iPhone `AntigravityBrandMark, on its tile AntigravityBrandVectorBadge` · Androi
 | The list fades out above it over | 28 | 28 | `Sheet.pinnedFade` |
 | A grey section title while a list comes, its length | 92 | 92 | `Sheet.greyTitle` |
 | A list opens as high as its rows up to here, else half. Android: half, from Material | 440 | the system’s | `Sheet.fittedMax` |
+| Tabs over its list: one track, on Android filter chips | 36 | 32 | `Sheet.tabs` |
 
 Allowed distances: 2, 4, 6, 8, 12, 16, 20, 24, 32.
 
@@ -618,6 +620,8 @@ That is iPhone. Android has the ripple.
 | New worktree | 新建 Worktree | The next conversation gets its own checkout | Create worktree |
 | Local | 本地 | What runs on your computers, over their projects | Desktop |
 | Clear search | 清除搜索 | Empties the search field: the button under “No matches for …”, and read aloud for the one in the field | Reset, Clear |
+| Reconnect | 重新连接 | The button under a computer that can’t be reached | Connect again, Retry |
+| Needs review | 待审查 | An artifact that waits for you to read it, in amber | Draft ready, Review needed |
 | No Network | 无网络 | The phone itself has no network. In place of the name | No internet, Offline |
 | Sign in needed | 需要重新登录 | The computer is there, but the sign-in for it has ended | Session expired, Unauthorized |
 | Show them all | 全部显示 | What a tap on “9 more” does, read aloud | Expand, Load more |
@@ -653,6 +657,8 @@ That is iPhone. Android has the ripple.
 | Loading {what} | 正在加载{what} | Only read aloud, while grey bars show. what: artifacts · 产物 | Loading… |
 | No matches for “{what}” | 没有找到“{what}” | A search without results | No results |
 | You can start on {what}. | 可以先从 {what} 开始。 | After why the branches didn’t load. what: the default branch | Use {what} for now |
+| Last seen {what} | {what}在线 | After Offline, when we know it. what: a time in a line with other words, 2h ago · 2 小时前 | Last online, Last active |
+| {what} copied | 已复制{what} | The toast after a tap that copies. what: Path · 路径 | Copied to clipboard |
 | Connecting to {what} | 正在连接 {what} | Under grey bars or a ring, after 2 s. what: the computer’s name | Loading, Please wait |
 | Couldn’t find {what} | 没有找到 {what} | The computer doesn’t know a skill any more, under the message that asked for it. what: its name | Unknown skill, Skill not found |
 | Remove {what} | 移除 {what} | The ✕ of a chip, only read aloud. what: /automation | Remove workflow, Tap to remove |

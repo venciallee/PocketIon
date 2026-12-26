@@ -135,6 +135,13 @@ ALL_XCUITESTS: list[str] = [
     "testSmallControlsInArtifactsAreBigEnoughToTouch",
     "testArtifactsSayWhyTheyDidNotLoad",
     # PickSheetUITests.swift, an extension of the same class
+    "testSheetsWithRowsNeverShowGreyBars",
+    "testFinishedTasksCloseAndOpen",
+    "testBackgroundTasksOfAComputerThatIsOffline",
+    "testLongBranchIsThereInFullAndCopiesExactly",
+    "testWhereItRunsWithoutTheComputer",
+    "testArtifactTabsHaveNoNumbersWithTheLargestText",
+    "testAddContextGoesDeeperInTheSameSheet",
     "testPickSheetsStopAndStartOnTheSameLines",
     "testOnlyBranchShowsGreyRowsAndOnlyWithNothingStored",
     "testBranchNameOfSixtyLettersIsWholeInTwoLines",

@@ -140,4 +140,20 @@ final class SheetListStateTests: XCTestCase {
             failed("Couldn’t load artifacts", "Sign in again on the computer, then retry.")
         )
     }
+
+    /// A folder that couldn't be read comes back as words only. A rejected sign-in must not end as an empty folder.
+    func testAFailureThatIsOnlyWords() {
+        XCTAssertNil(SheetListFailure.from(message: nil))
+        XCTAssertNil(SheetListFailure.from(message: "  \n"))
+        for words in ["Unauthorized", "HTTP 401", "http error 403: forbidden"] {
+            XCTAssertEqual(SheetListFailure.from(message: words)?.kind, .signIn, words)
+        }
+        for words in ["The request timed out.", "Host is offline", "The network connection was lost.", "HTTP 503"] {
+            XCTAssertEqual(SheetListFailure.from(message: words)?.kind, .noAnswer, words)
+        }
+        XCTAssertEqual(SheetListFailure.from(message: "HTTP 500: internal")?.kind, .other)
+        let google = SheetListFailure.from(message: "Session expired", needsGoogleSignIn: true)
+        XCTAssertEqual(google?.kind, .signIn)
+        XCTAssertEqual(google?.message(computer: "MacBook Pro", language: .english), googleSignIn.message(computer: "MacBook Pro", language: .english))
+    }
 }

@@ -29,6 +29,8 @@ public enum PocketIonSpec {
         public static let one: CGFloat = 52
         /// Row, two lines
         public static let two: CGFloat = 60
+        /// Height of the tinted badge in that room
+        public static let badge: CGFloat = 28
         /// A conversation in the sidebar
         public static let conversation: CGFloat = 44
         /// The dot in front of a row’s second line
@@ -229,6 +231,8 @@ public enum PocketIonSpec {
         public static let greyTitle: CGFloat = 92
         /// A list opens as high as its rows up to here, else half. Android: half, from Material
         public static let fittedMax: CGFloat = 440
+        /// Tabs over its list: one track, on Android filter chips
+        public static let tabs: CGFloat = 36
     }
 
     /// The only distances there are.
@@ -694,6 +698,10 @@ public enum PocketIonWords {
     public static func local(_ language: AppLanguage) -> String { language.t("Local", "本地") }
     /// Empties the search field: the button under “No matches for …”, and read aloud for the one in the field. Not: Reset, Clear
     public static func clearSearch(_ language: AppLanguage) -> String { language.t("Clear search", "清除搜索") }
+    /// The button under a computer that can’t be reached. Not: Connect again, Retry
+    public static func reconnect(_ language: AppLanguage) -> String { language.t("Reconnect", "重新连接") }
+    /// An artifact that waits for you to read it, in amber. Not: Draft ready, Review needed
+    public static func needsReview(_ language: AppLanguage) -> String { language.t("Needs review", "待审查") }
     /// The phone itself has no network. In place of the name. Not: No internet, Offline
     public static func noNetwork(_ language: AppLanguage) -> String { language.t("No Network", "无网络") }
     /// The computer is there, but the sign-in for it has ended. Not: Session expired, Unauthorized
@@ -776,6 +784,10 @@ public enum PocketIonWords {
     public static func noMatches(_ what: String, _ language: AppLanguage) -> String { language.t("No matches for “\(what)”", "没有找到“\(what)”") }
     /// After why the branches didn’t load. what: the default branch. Not: Use {what} for now
     public static func startOn(_ what: String, _ language: AppLanguage) -> String { language.t("You can start on \(what).", "可以先从 \(what) 开始。") }
+    /// After Offline, when we know it. what: a time in a line with other words, 2h ago · 2 小时前. Not: Last online, Last active
+    public static func lastSeen(_ what: String, _ language: AppLanguage) -> String { language.t("Last seen \(what)", "\(what)在线") }
+    /// The toast after a tap that copies. what: Path · 路径. Not: Copied to clipboard
+    public static func copied(_ what: String, _ language: AppLanguage) -> String { language.t("\(what) copied", "已复制\(what)") }
     /// Under grey bars or a ring, after 2 s. what: the computer’s name. Not: Loading, Please wait
     public static func connectingTo(_ what: String, _ language: AppLanguage) -> String { language.t("Connecting to \(what)", "正在连接 \(what)") }
     /// The computer doesn’t know a skill any more, under the message that asked for it. what: its name. Not: Unknown skill, Skill not found

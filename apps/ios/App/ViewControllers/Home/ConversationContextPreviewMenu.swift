@@ -4,7 +4,7 @@ import AntigravityData
 import UIKit
 #endif
 
-/// State `UE03_CONTEXT_MENU_PIN` (Board 023): Long-Press Rich Context Preview & Glass Action Menu.
+/// State `UE03_CONTEXT_MENU_PIN` (Board 023): what a long press on a conversation shows, and what can be done with it.
 public struct ConversationContextPreviewMenu: View {
     @Bindable public var store: AntigravitySessionStore
     public var targetCascadeId: String
@@ -75,33 +75,38 @@ public struct ConversationContextPreviewMenu: View {
     }
 
     public var body: some View {
-        ZStack(alignment: .topLeading) {
-            Rectangle()
-                .fill(.ultraThinMaterial)
-                .overlay(AntigravityTheme.sheetScrimOverlay)
-                .ignoresSafeArea()
-                .contentShape(Rectangle())
-                .onTapGesture { onDismiss?() }
+        PocketIonModalSheet(
+            .short,
+            header: .title(lang.t("Conversation", "对话")),
+            identifiers: .init(close: "btn-close-context-preview"),
+            onClose: onDismiss
+        ) {
+            if let targetSummary {
+                ConversationContextPreviewCardView(
+                    summary: targetSummary,
+                    title: targetTitle,
+                    placeLabel: placeLabel,
+                    isAnimated: !store.isVerificationMode,
+                    lang: lang
+                )
+            }
 
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
-                    if let targetSummary {
-                        ConversationContextPreviewCardView(
-                            summary: targetSummary,
-                            title: targetTitle,
-                            placeLabel: placeLabel,
-                            isAnimated: !store.isVerificationMode,
-                            lang: lang
-                        )
+            ForEach(menuGroups) { group in
+                PocketIonSheetSection {
+                    ForEach(group.items) { item in
+                        menuRowButton(
+                            title: item.localizedLabel(isChinese: lang == .zhHans),
+                            symbol: item.iconKey.sfSymbolName,
+                            isDestructive: item.isDestructive,
+                            accessibilityId: contextMenuAccessibilityId(for: item.id)
+                        ) {
+                            handleContextMenuAction(item.id)
+                        }
                     }
-
-                    contextActionMenuCard
                 }
-                .padding(.horizontal, PocketIonSpacing.s16)
-                .padding(.top, PocketIonSpacing.s24)
-                .padding(.bottom, PocketIonSpacing.s24)
             }
         }
+        .accessibilityIdentifier("sheet-context-preview")
         .alert(lang.t("Rename conversation", "重命名会话"), isPresented: $isRenameAlertPresented) {
             TextField(lang.t("Conversation name", "会话名称"), text: $renameDraftTitle)
             Button(lang.t("Cancel", "取消"), role: .cancel) {}
@@ -131,48 +136,16 @@ public struct ConversationContextPreviewMenu: View {
         )
     }
 
-    // MARK: - Floating Glass Context Menu (250pt, r=22pt, leading icons, hairline group dividers)
+    // MARK: - What can be done
 
-    private var contextActionMenuCard: some View {
-        let menuGroups = ConversationMenuModel.build(
+    private var menuGroups: [ConversationMenuGroup] {
+        ConversationMenuModel.build(
             surface: .list,
             conversation: targetSummary,
             host: store.activeHost,
             isRunningOverride: isActive,
             isPersistedOverride: !targetCascadeId.isEmpty
         )
-        return VStack(spacing: 0) {
-            ForEach(Array(menuGroups.enumerated()), id: \.element.id) { groupIdx, group in
-                if groupIdx > 0 {
-                    hairline
-                }
-                ForEach(group.items) { item in
-                    menuRowButton(
-                        title: item.localizedLabel(isChinese: lang == .zhHans),
-                        symbol: item.iconKey.sfSymbolName,
-                        isDestructive: item.isDestructive,
-                        accessibilityId: contextMenuAccessibilityId(for: item.id)
-                    ) {
-                        handleContextMenuAction(item.id)
-                    }
-                }
-            }
-        }
-        .frame(width: 250)
-        .antigravityLiquidGlassPopover(cornerRadius: PocketIonRadii.popover)
-        .contextMenu {
-            ConversationMenuView(
-                groups: menuGroups,
-                isChinese: lang == .zhHans,
-                onStop: { handleContextMenuAction(.stop) },
-                onPinToggle: { handleContextMenuAction(.pinToggle) },
-                onUnreadToggle: { handleContextMenuAction(.unreadToggle) },
-                onRename: { handleContextMenuAction(.rename) },
-                onCopyID: { handleContextMenuAction(.copyID) },
-                onArchiveToggle: { handleContextMenuAction(.archiveToggle) },
-                onDelete: { handleContextMenuAction(.delete) }
-            )
-        }
     }
 
     private func contextMenuAccessibilityId(for id: ConversationMenuItemID) -> String {
@@ -218,13 +191,6 @@ public struct ConversationContextPreviewMenu: View {
         }
     }
 
-    private var hairline: some View {
-        Rectangle()
-            .fill(AntigravityTheme.subtleDivider)
-            .frame(height: 0.5)
-            .accessibilityHidden(true)
-    }
-
     private func menuRowButton(
         title: String,
         symbol: String,
@@ -232,8 +198,7 @@ public struct ConversationContextPreviewMenu: View {
         accessibilityId: String,
         action: @escaping () -> Void
     ) -> some View {
-        let fg = isDestructive ? PocketIonAccentSlot.coral.textColor : AntigravityTheme.inkReading
-        return Button {
+        Button {
             if isDestructive {
                 AntigravityHaptics.softImpact()
             } else {
@@ -241,25 +206,17 @@ public struct ConversationContextPreviewMenu: View {
             }
             action()
         } label: {
-            HStack(spacing: PocketIonSpacing.s12) {
-                Image(systemName: symbol)
-                    .font(.system(size: PocketIonMetrics.IconSize.row - 2, weight: .medium))
-                    .foregroundStyle(fg)
-                    .frame(width: 20, alignment: .center)
-                    .accessibilityHidden(true)
-                Text(title)
-                    .pocketIonFont(.callout, maxPointSize: 19)
-                    .foregroundStyle(fg)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .multilineTextAlignment(.leading)
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, PocketIonSpacing.s16)
-            .padding(.vertical, PocketIonSpacing.s10)
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
+            PocketIonListRow(
+                leading: .bareSymbol(
+                    systemName: symbol,
+                    color: isDestructive ? PocketIonAccentSlot.coral.textColor : AntigravityTheme.inkSecondary
+                ),
+                title: title,
+                titleColor: isDestructive ? PocketIonAccentSlot.coral.textColor : AntigravityTheme.inkReading,
+                titleWeight: .regular
+            )
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.78))
+        .buttonStyle(.pocketIonRow)
         .accessibilityIdentifier(accessibilityId)
     }
 }

@@ -1721,6 +1721,13 @@ final class AntigravityInteractiveUITests: XCTestCase {
             localHostInfoButton.label.contains("sample_app_ai") || localHostInfoButton.label.contains("MacBook-Pro-Live"),
             "Local conversation header subtitle must advertise project/host context (got '\(localHostInfoButton.label)')"
         )
+        localHostInfoButton.tap()
+        let whereItRuns = app.descendants(matching: .any)["chat-host-info-popover"].firstMatch
+        XCTAssertTrue(whereItRuns.waitForExistence(timeout: 5), "A tap must open Where it runs")
+        XCTAssertTrue(app.staticTexts["Where it runs"].exists)
+        XCTAssertTrue(app.descendants(matching: .any)["chat-host-popover-hostname"].firstMatch.exists)
+        app.buttons["btn-sheet-close"].firstMatch.tap()
+        XCTAssertTrue(waitForNonExistence(whereItRuns, timeout: 4), "Close must close Where it runs")
         XCTAssertTrue(
             app.buttons["btn-back-sessions"].waitForExistence(timeout: 5),
             "CascadeChatViewController must render top-left back button (btn-back-sessions)"
@@ -2184,8 +2191,8 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "Tapping top-left Back button on Conversation page must return to Home"
         )
         XCTAssertFalse(
-            app.descendants(matching: .any)["composer-queued-messages-strip"].exists,
-            "Home composer must never display queued follow-up messages strip from conversation"
+            app.descendants(matching: .any)[PocketIonAccessibilityID.Queued.inlineCaption].exists,
+            "Home must never display the queued messages of a conversation"
         )
 
         sidebarButton.tap()
@@ -2198,8 +2205,8 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "Swiping left-to-right from the left edge on Conversation page must pop back to Home"
         )
         XCTAssertFalse(
-            app.descendants(matching: .any)["composer-queued-messages-strip"].exists,
-            "Home composer must never display queued follow-up messages strip after swipe back"
+            app.descendants(matching: .any)[PocketIonAccessibilityID.Queued.inlineCaption].exists,
+            "Home must never display the queued messages of a conversation after swipe back"
         )
 
         sidebarButton.tap()
@@ -2664,13 +2671,23 @@ final class AntigravityInteractiveUITests: XCTestCase {
         attachScreenshot(named: "Settings_Offline_Newer_Host")
 
         compatibleRow.tap()
-        let done = app.buttons["btn-compat-sheet-done"]
-        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        let close = app.buttons["btn-compat-sheet-done"]
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        XCTAssertEqual(close.label, "Close")
         attachScreenshot(named: "Version_Sheet")
         let screen = app.windows.firstMatch.frame
-        XCTAssertLessThan(screen.maxY - done.frame.maxY, 60, "The sheet must end below its button, without empty room")
-        done.tap()
-        XCTAssertTrue(waitForNonExistence(done, timeout: 5))
+        let advice = app.descendants(matching: .any)["compat-sheet-advice"].firstMatch
+        XCTAssertTrue(advice.exists, "Nothing to update: the last thing in the sheet is what that means")
+        XCTAssertLessThan(screen.maxY - advice.frame.maxY, 60, "The sheet must end below its last line, without empty room")
+        close.tap()
+        XCTAssertTrue(waitForNonExistence(close, timeout: 5))
+
+        compatibleRow.tap()
+        let checkAgain = app.buttons["btn-sheet-action"].firstMatch
+        XCTAssertTrue(checkAgain.waitForExistence(timeout: 5))
+        XCTAssertEqual(checkAgain.label, "Check again")
+        checkAgain.tap()
+        XCTAssertTrue(waitForNonExistence(close, timeout: 5), "Check again checks and closes")
     }
 
     func testOfflineHostRecoveryAndSettingsAttribution() throws {
@@ -3164,16 +3181,19 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
         homePermRow.tap()
         XCTAssertTrue(
-            app.buttons["permission-row-turbo"].waitForExistence(timeout: 5),
+            app.buttons["preset-option-turbo"].waitForExistence(timeout: 5),
             "Initial cloud project must display Remote Permissions presets"
         )
         XCTAssertFalse(
-            app.buttons["permission-row-auto"].exists,
+            app.buttons["preset-option-auto"].exists,
             "Cloud project Remote Permissions must not expose local-only Auto mode"
         )
-        let homePermDone = app.buttons["btn-permissions-done"]
-        XCTAssertTrue(homePermDone.waitForExistence(timeout: 5))
-        homePermDone.tap()
+        let backToAddContext = app.buttons["btn-add-context-back"].firstMatch
+        XCTAssertTrue(backToAddContext.waitForExistence(timeout: 5), "Permission opens inside Add Context")
+        backToAddContext.tap()
+        XCTAssertTrue(closeAddContextButton.waitForExistence(timeout: 5))
+        closeAddContextButton.tap()
+        XCTAssertTrue(waitForNonExistence(closeAddContextButton, timeout: 4))
 
         // Switching to "No project" must hide branch selector, then switching to local project `sample_app_ai` restores it & exposes Auto permission mode
         let projectSelector = app.descendants(matching: .any)["home-project-selector"].firstMatch
@@ -3200,24 +3220,26 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "Switching to a local project must update AddContext Permission row to the local default preset (got '\(homePermRow.label)')"
         )
         homePermRow.tap()
-        let homeAutoRow = app.buttons["permission-row-auto"]
+        let homeAutoRow = app.buttons["preset-option-auto"]
         XCTAssertTrue(
             homeAutoRow.waitForExistence(timeout: 5),
-            "Selecting a local project on Home must expose permission-row-auto in PermissionsSheetView"
+            "Selecting a local project on Home must expose preset-option-auto in PermissionsSheetView"
         )
         homeAutoRow.tap()
-        XCTAssertTrue(
-            waitForAppearanceOptionSelected(homeAutoRow, timeout: 4),
-            "Tapping permission-row-auto on a local project must select Auto mode"
-        )
-        XCTAssertTrue(homePermDone.waitForExistence(timeout: 5))
-        homePermDone.tap()
+        XCTAssertTrue(waitForNonExistence(homeAutoRow, timeout: 5), "A choice applies at once and closes the sheet")
         addContextButton.tap()
         XCTAssertTrue(homePermRow.waitForExistence(timeout: 5))
         XCTAssertTrue(
             homePermRow.label.localizedCaseInsensitiveContains("Auto"),
             "Selecting Auto in PermissionsSheetView must immediately update AddContext Permission row (got '\(homePermRow.label)')"
         )
+        homePermRow.tap()
+        XCTAssertTrue(
+            waitForAppearanceOptionSelected(homeAutoRow, timeout: 5),
+            "Tapping preset-option-auto on a local project must select Auto mode"
+        )
+        XCTAssertTrue(backToAddContext.waitForExistence(timeout: 5))
+        backToAddContext.tap()
 
         // 2b. Verify v2 native Model bottom sheet & in-sheet Usage sub-page drill-down.
         // Since #517 the sheet opens from the expanded composer's inline model chip, not from `+`.
@@ -3550,31 +3572,33 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
         chatPermRow.tap()
 
-        let chatAutoRow = app.buttons["permission-row-auto"]
+        let chatAutoRow = app.buttons["preset-option-auto"]
         XCTAssertTrue(
             chatAutoRow.waitForExistence(timeout: 5),
-            "PermissionsSheetView must render permission-row-auto"
+            "PermissionsSheetView must render preset-option-auto"
         )
         XCTAssertTrue(
             waitForAppearanceOptionSelected(chatAutoRow, timeout: 4),
             "Selecting Auto in Settings must sync directly to Chat PermissionsSheetView"
         )
-        let chatTurboRow = app.buttons["permission-row-turbo"]
+        let chatTurboRow = app.buttons["preset-option-turbo"]
         XCTAssertTrue(chatTurboRow.waitForExistence(timeout: 5))
         chatTurboRow.tap()
-        XCTAssertTrue(
-            waitForAppearanceOptionSelected(chatTurboRow, timeout: 4),
-            "Tapping permission-row-turbo in Chat must select Turbo mode"
-        )
-        let permissionsDoneButton = app.buttons["btn-permissions-done"]
-        XCTAssertTrue(permissionsDoneButton.waitForExistence(timeout: 5))
-        permissionsDoneButton.tap()
+        XCTAssertTrue(waitForNonExistence(chatTurboRow, timeout: 5), "A choice applies at once and closes the sheet")
         chatAddContextBtn.tap()
         XCTAssertTrue(chatPermRow.waitForExistence(timeout: 5))
         XCTAssertTrue(
             chatPermRow.label.localizedCaseInsensitiveContains("Turbo"),
             "Changing permissions to Turbo in Chat must immediately update AddContext Permission row (got '\(chatPermRow.label)')"
         )
+        chatPermRow.tap()
+        XCTAssertTrue(
+            waitForAppearanceOptionSelected(chatTurboRow, timeout: 5),
+            "Tapping preset-option-turbo in Chat must select Turbo mode"
+        )
+        let chatBackToAddContext = app.buttons["btn-add-context-back"].firstMatch
+        XCTAssertTrue(chatBackToAddContext.waitForExistence(timeout: 5))
+        chatBackToAddContext.tap()
         let chatCloseAddContextBtn = app.buttons[PocketIonAccessibilityID.AddContext.close].firstMatch
         if chatCloseAddContextBtn.waitForExistence(timeout: 3) {
             chatCloseAddContextBtn.tap()
@@ -3695,7 +3719,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "Tapping Mark All as Read must drop live unread count to 0 unread"
         )
 
-        // 6. Reset restores default 'Last Updated', and Done dismisses the sheet
+        // 6. Reset restores default 'Last Updated', and Close (still sheet-done-btn) dismisses the sheet
         let resetButton = app.buttons["sheet-reset-btn"]
         XCTAssertTrue(resetButton.waitForExistence(timeout: 4))
         resetButton.tap()
@@ -3710,7 +3734,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         doneButton.tap()
         XCTAssertTrue(
             waitUntilElementDisappears(sortRow, timeout: 5),
-            "Tapping Done must dismiss Display Options sheet back to Sidebar"
+            "Close must dismiss the Display options sheet back to Sidebar"
         )
     }
 
@@ -3987,7 +4011,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
                     ? hostPopover.staticTexts.allElementsBoundByIndex.map(\.label)
                     : []
                 print("[UITEST-DIAG] @read miss host popover: \(popoverTexts)")
-                if hostPopover.exists { failHeader.tap() }
+                if hostPopover.exists { app.buttons["btn-sheet-close"].firstMatch.tap() }
             }
             XCTFail(
                 "Expected mention-row-file:README.md after typing '@read' in Active Chat "
@@ -4067,7 +4091,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         attachScreenshot(named: "07d_Live_Cloud_Mention_Guard")
 
         // Cloud live compose with `@rule` + `@conv` chips while `cid-arch-research` is streaming ->
-        // Send queues follow-up into `composer-queued-messages-strip`, then Steer dispatches NEXT_INVOCATION + both chips
+        // Send queues the follow-up as a bubble at the end of the chat, then Send now dispatches NEXT_INVOCATION + both chips
         let cloudRuleRow = app.buttons["mention-row-rule:AGENTS.md"].firstMatch
         XCTAssertTrue(cloudRuleRow.waitForExistence(timeout: 4), "Cloud mention popup must expose @rule:AGENTS.md")
         cloudRuleRow.tap()
@@ -4085,12 +4109,13 @@ final class AntigravityInteractiveUITests: XCTestCase {
         sendButton.tap()
 
         // UE v3 Simple: queued message appears inline at end of chat as a dimmed bubble with "Sends after this turn · Send now" caption
-        let queuedStrip = app.descendants(matching: .any)["composer-queued-messages-strip"].firstMatch
-        let queuedBubble = app.buttons["btn-queued-bubble"].firstMatch
-        let hasQueuedUI = queuedStrip.waitForExistence(timeout: 4)
-            || queuedBubble.waitForExistence(timeout: 2)
-            || waitForTextContaining("cloud steer", in: app, timeout: 4)
-        XCTAssertTrue(hasQueuedUI, "Mid-turn Send with default WHEN_IDLE must enqueue follow-up into inline dimmed queued bubble")
+        let queuedBubble = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "queued-inline-bubble-", "cloud steer")
+        ).firstMatch
+        XCTAssertTrue(
+            queuedBubble.waitForExistence(timeout: 6),
+            "Mid-turn Send with default WHEN_IDLE must enqueue follow-up into inline dimmed queued bubble"
+        )
         XCTAssertEqual(
             server.sentMessageBodiesSnapshot().count,
             countBeforeCloudQueue,
@@ -4102,27 +4127,8 @@ final class AntigravityInteractiveUITests: XCTestCase {
             RunLoop.current.run(until: Date().addingTimeInterval(0.35))
         }
         let captionSendNowBtn = app.buttons[PocketIonAccessibilityID.Queued.inlineSendNow].firstMatch
-        let sendNowFallbackBtn = app.buttons["Send now"].firstMatch
-        if captionSendNowBtn.waitForExistence(timeout: 3) {
-            captionSendNowBtn.tap()
-        } else if sendNowFallbackBtn.waitForExistence(timeout: 2) {
-            if sendNowFallbackBtn.isHittable {
-                sendNowFallbackBtn.tap()
-            } else {
-                sendNowFallbackBtn.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-            }
-        } else if queuedBubble.exists {
-            queuedBubble.tap()
-            let sendNowMenuBtn = app.buttons["btn-queued-menu-send-now"].firstMatch
-            if sendNowMenuBtn.waitForExistence(timeout: 3) {
-                sendNowMenuBtn.tap()
-            } else {
-                XCTAssertTrue(sendNowFallbackBtn.waitForExistence(timeout: 3), "Queued caption or menu must expose Send now action")
-                sendNowFallbackBtn.tap()
-            }
-        } else {
-            XCTFail("Expected Send now action in queued caption")
-        }
+        XCTAssertTrue(captionSendNowBtn.waitForExistence(timeout: 5), "The caption under the bubble must offer Send now")
+        captionSendNowBtn.tap()
 
         let cloudSteeredVerified = waitUntilCondition(timeout: 8.0) {
             let bodies = server.sentMessageBodiesSnapshot()
@@ -4893,23 +4899,37 @@ final class AntigravityInteractiveUITests: XCTestCase {
         app.buttons["btn-add-to-message"].tap()
         XCTAssertTrue(waitForNonExistence(app.descendants(matching: .any)["add-context-workspace-picker"].firstMatch, timeout: 4))
 
-        // 4. Tap Mentions -> closes sheet & opens floating composer-mention-popup with Google Drive row -> select Conversation
+        // 4. Tap Mentions -> the list opens in the same sheet, without a Google Drive row -> pick a conversation and add it
         XCTAssertTrue(openAddContextMenu(addContextButton, in: app))
         XCTAssertTrue(app.buttons[PocketIonAccessibilityID.AddContext.mentions].waitForExistence(timeout: 5))
         app.buttons[PocketIonAccessibilityID.AddContext.mentions].tap()
-        let mentionPopup = app.descendants(matching: .any)["composer-mention-popup"].firstMatch
-        XCTAssertTrue(mentionPopup.waitForExistence(timeout: 6), "Tapping Mentions must open live floating @ mention popup")
+        let mentions = app.descendants(matching: .any)["add-context-mentions"].firstMatch
+        XCTAssertTrue(mentions.waitForExistence(timeout: 6), "Mentions must open inside Add Context")
         XCTAssertFalse(
             app.buttons["mention-row-google-drive"].exists,
-            "Desktop @ mention popup must hide unconfigured Google Drive row when plugin is not enabled"
+            "Mentions must hide an unconfigured Google Drive when the plugin is not enabled"
         )
+        let addMentions = app.buttons["btn-add-to-message"].firstMatch
+        XCTAssertTrue(addMentions.waitForExistence(timeout: 4))
+        XCTAssertFalse(addMentions.isEnabled, "Nothing is picked yet")
         let convRow = app.buttons["mention-row-conv:cid-arch-research"].firstMatch
-        XCTAssertTrue(convRow.waitForExistence(timeout: 5), "Live @ mention popup must list real conversation candidates")
+        XCTAssertTrue(convRow.waitForExistence(timeout: 5), "Mentions must list real conversation candidates")
         convRow.tap()
-        XCTAssertTrue(waitForNonExistence(mentionPopup, timeout: 4))
+        XCTAssertEqual(addMentions.label, "Add 1 to message")
+        addMentions.tap()
+        XCTAssertTrue(waitForNonExistence(mentions, timeout: 4))
+
+        // 4a. Tap Actions -> the commands open in the same sheet; Back leads to Add Context
+        XCTAssertTrue(openAddContextMenu(addContextButton, in: app))
+        app.buttons[PocketIonAccessibilityID.AddContext.actions].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["slash-menu-card"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["slash-item-plan"].firstMatch.waitForExistence(timeout: 4))
+        app.buttons["btn-add-context-back"].firstMatch.tap()
+        XCTAssertTrue(closeAddContext.waitForExistence(timeout: 4))
+        closeAddContext.tap()
+        XCTAssertTrue(waitForNonExistence(closeAddContext, timeout: 4))
 
         // 4b. Type `/` in the (still empty) composer -> floating composer-slash-popup -> select /plan.
-        // This is what the old `+` -> Actions row did for an empty draft before #482 removed that row on iOS.
         let liveComposerInput = app.descendants(matching: .any)[PocketIonAccessibilityID.Composer.textInput].firstMatch
         XCTAssertTrue(liveComposerInput.waitForExistence(timeout: 5))
         focusComposerInput(liveComposerInput, in: app)
@@ -5009,9 +5029,13 @@ final class AntigravityInteractiveUITests: XCTestCase {
             RunLoop.current.run(until: Date().addingTimeInterval(0.35))
         }
 
+        let bubbles = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH %@", "queued-inline-bubble-")
+        )
+        XCTAssertTrue(waitUntilCondition(timeout: 5) { bubbles.count >= 2 }, "Each queued message is a bubble of its own")
         XCTAssertFalse(
-            app.descendants(matching: .any)["queued-messages-sheet"].firstMatch.exists,
-            "UE v3 Simple must not present legacy queued-messages-sheet"
+            app.descendants(matching: .any)["sheet-list"].firstMatch.exists,
+            "Queued messages stand in the chat, no sheet opens for them"
         )
         XCTAssertTrue(
             waitForTextContaining("First queued task", in: app, timeout: 5),
@@ -5847,6 +5871,11 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(
             unreadSheet.waitForExistence(timeout: 5),
             "Tapping home-unread-overflow must open home-unread-sheet"
+        )
+        assertHomeListFrame(unreadSheet, in: app)
+        XCTAssertTrue(
+            unreadSheet.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Unread · ")).firstMatch.exists,
+            "The title says how many"
         )
         let sheetTime = unreadSheet.descendants(matching: .any)["row-time-cid-extra-unread-4"].firstMatch
         XCTAssertTrue(sheetTime.waitForExistence(timeout: 5), "A row in the sheet must show its time, as on Home")

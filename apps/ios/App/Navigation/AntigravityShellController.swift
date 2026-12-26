@@ -638,14 +638,12 @@ public struct AntigravityRootContainerView: View {
                         SideQuestionSheetView(store: store)
                     case .swarmBoard(let stepIndex):
                         SwarmBoardSheetView(store: store, stepIndex: stepIndex)
-                            .antigravityLiquidGlassSheet(detents: [.medium, .large], dragIndicator: .visible)
                     case .activityCenter(let initialTab, let initialTaskId):
                         ConversationActivitySheetView(
                             store: store,
                             initialTab: initialTab,
                             initialTaskId: initialTaskId
                         )
-                        .antigravityLiquidGlassSheet(detents: [.medium, .large], dragIndicator: .visible)
                     case .richArtifactViewer(let artifactPath):
                         RichArtifactViewerSheet(store: store, artifactPath: artifactPath)
                     case .fileDiffPreview(let filePath, let stepIndex):
@@ -668,7 +666,6 @@ public struct AntigravityRootContainerView: View {
                             lang: store.appearancePreferences.language,
                             onDismiss: { store.presentedSheet = nil }
                         )
-                        .pocketIonModalSheetPresentation(preset: .largeOnly)
                     case .customizationsSettings:
                         CustomizationsSettingsView(store: store, scope: .global)
                     case .feedbackIssue(let initialTitle):
@@ -697,14 +694,12 @@ public struct AntigravityRootContainerView: View {
                             },
                             onClose: { store.presentedSheet = nil }
                         )
-                        .pocketIonModalSheetPresentation(preset: .largeOnly)
                     case .automationEdit(let automationId):
                         AutomationEditSheetView(
                             store: store,
                             automationId: automationId,
                             onDismiss: { store.presentedSheet = nil }
                         )
-                        .pocketIonModalSheetPresentation(preset: .largeOnly)
                     case .permissionsPreset:
                         PermissionsSheetView(
                             store: store,
@@ -715,14 +710,15 @@ public struct AntigravityRootContainerView: View {
                             conversationCascadeId: store.activeRoute == .tabRoot ? "" : store.activeCascadeId,
                             onDismiss: { store.presentedSheet = nil }
                         )
-                        .antigravityLiquidGlassSheet(detents: [.medium, .large], dragIndicator: .visible)
                     case .slashMenu:
-                        SlashCommandMenuOverlayView(
+                        SlashCommandsSheet(
                             store: store,
-                            showHomeBackdrop: false,
+                            isCloudSession: store.activeSummary?.isCloud ?? (store.selectedHostScope == .antigravityCloud),
+                            isNewConversation: store.activeRoute == .tabRoot,
+                            workspaceUri: store.activeSummary?.workspaceUri ?? store.selectedWorkspaceUri,
+                            instanceUuidOverride: store.activeSummary?.originInstanceUuid,
                             onDismiss: { store.presentedSheet = nil }
                         )
-                        .antigravityLiquidGlassSheet(detents: [.medium, .large], dragIndicator: .visible)
                     case .modelAndMode, .modelConfigPicker:
                         ModelAndModeSheetView(
                             store: store,
@@ -732,9 +728,6 @@ public struct AntigravityRootContainerView: View {
                     case .addContext, .fileMentionPicker:
                         AddContextSheetView(
                             store: store,
-                            startExpanded: true,
-                            showHomeBackdrop: false,
-                            isPresentedAsNativeSheet: true,
                             isCloudSession: store.activeSummary?.isCloud ?? (store.selectedHostScope == .antigravityCloud),
                             isNewConversationContext: store.activeRoute == .tabRoot,
                             workspaceUri: store.activeSummary?.workspaceUri ?? store.selectedWorkspaceUri,
@@ -742,12 +735,7 @@ public struct AntigravityRootContainerView: View {
                             onDismiss: { store.presentedSheet = nil }
                         )
                     case .displayOptions:
-                        DisplayOptionsSheetView(
-                            store: store,
-                            isPresentedAsNativeSheet: true,
-                            onDismiss: { store.presentedSheet = nil }
-                        )
-                        .pocketIonModalSheetPresentation(preset: .custom([.fraction(0.72), .large]))
+                        DisplayOptionsSheetView(store: store, onDismiss: { store.presentedSheet = nil })
                     case .createProject:
                         CreateProjectSheetView(store: store, onDismiss: { store.presentedSheet = nil })
                     case .contextMenuPreview(let cid):
@@ -756,22 +744,17 @@ public struct AntigravityRootContainerView: View {
                             targetCascadeId: cid.isEmpty ? "cas-flaky-settlement" : cid,
                             onDismiss: { store.presentedSheet = nil }
                         )
-                        .pocketIonModalSheetPresentation(preset: .mediumLarge)
                     case .permissionGate(let stepIndex):
-                        InteractionGateSheetController(store: store, mode: .permissionGate, stepIndex: stepIndex)
-                    case .askQuestion(let stepIndex):
-                        StructuredQuestionCardView(
+                        InteractionGateSheetController(
                             store: store,
+                            mode: .permissionGate,
                             stepIndex: stepIndex,
-                            isPresentedAsNativeSheet: true
+                            isDockedInline: false
                         )
-                        .antigravityLiquidGlassSheet(detents: [.medium, .large], dragIndicator: .visible)
+                    case .askQuestion(let stepIndex):
+                        StructuredQuestionCardView(store: store, stepIndex: stepIndex, sheetKind: .list)
                     case .newCascadeSheet:
-                        StructuredQuestionCardView(
-                            store: store,
-                            isPresentedAsNativeSheet: true
-                        )
-                        .antigravityLiquidGlassSheet(detents: [.medium, .large], dragIndicator: .visible)
+                        StructuredQuestionCardView(store: store, sheetKind: .form)
                     }
                 }
         }
@@ -812,12 +795,7 @@ public struct AntigravityRootContainerView: View {
         .sheet(item: $activeModalSheet) { sheet in
             switch sheet {
             case .displayOptions:
-                DisplayOptionsSheetView(
-                    store: store,
-                    isPresentedAsNativeSheet: true,
-                    onDismiss: { activeModalSheet = nil }
-                )
-                .pocketIonModalSheetPresentation(preset: .custom([.fraction(0.72), .large]))
+                DisplayOptionsSheetView(store: store, onDismiss: { activeModalSheet = nil })
             case .createProject:
                 CreateProjectSheetView(store: store, onDismiss: { activeModalSheet = nil })
             case .contextMenuPreview:
@@ -825,7 +803,6 @@ public struct AntigravityRootContainerView: View {
                     store: store,
                     onDismiss: { activeModalSheet = nil }
                 )
-                .pocketIonModalSheetPresentation(preset: .mediumLarge)
             }
         }
     }
@@ -1538,25 +1515,31 @@ public struct AntigravityRootContainerView: View {
         case .sidebarDrawer:
             AgentsSidebarDrawerView(store: store, showWelcomeBackdrop: true)
         case .displayOptions:
-            DisplayOptionsSheetView(store: store)
+            SheetShowcaseScene(store: store, isOverHome: true) { DisplayOptionsSheetView(store: store) }
         case .contextMenuPin:
-            ConversationContextPreviewMenu(store: store)
+            SheetShowcaseScene(store: store, isOverHome: true) { ConversationContextPreviewMenu(store: store) }
         case .createProject:
-            CreateProjectSheetView(store: store)
+            SheetShowcaseScene(store: store, isOverHome: true) { CreateProjectSheetView(store: store) }
         case .automations:
             AutomationsViewController(store: store)
         case .automationDetail:
             AutomationDetailView(store: store)
         case .automationEdit:
-            AutomationEditSheetView(store: store)
+            SheetShowcaseScene(store: store, isOverHome: true) { AutomationEditSheetView(store: store) }
         case .chatAndComposer:
             CascadeChatViewController(store: store)
         case .permissionsPreset:
-            PermissionsPresetPopoverView(store: store, showHomeBackdrop: true)
+            SheetShowcaseScene(store: store, isOverHome: true) {
+                PermissionsSheetView(store: store, isGlobalSettings: true)
+            }
         case .addContext:
-            AddContextSheetView(store: store, startExpanded: false, showHomeBackdrop: true)
+            SheetShowcaseScene(store: store, isOverHome: true) {
+                AddContextSheetView(store: store, isNewConversationContext: true, onPickPhotos: {}, onPickDeviceFile: {})
+            }
         case .slashMenu:
-            SlashCommandMenuOverlayView(store: store, showHomeBackdrop: true)
+            SheetShowcaseScene(store: store, isOverHome: true) {
+                SlashCommandsSheet(store: store, isCloudSession: false, isNewConversation: true)
+            }
         case .modelAndMode:
             ModelAndModeSheetView(store: store)
         case .structuredQuestion:
@@ -1629,6 +1612,14 @@ public struct AntigravityRootContainerView: View {
         case .pickHome, .pickSearchNoMatches, .pickSearchNothing, .pickBranch, .pickBranchLoading, .pickBranchFailed,
              .pickBranchOffline, .pickProject, .pickModel, .pickModelLocked:
             PickSheetShowcaseScene(store: store, showcaseCase: showcaseCase)
+        case .activity, .activityOffline, .location, .locationOffline, .locationLong, .addContext, .permissions,
+             .displayOptions, .compat, .sideQuestion, .agentQuestion, .newQuestion, .feedback, .commandOutput,
+             .fileChanges:
+            ConversationSheetShowcase(store: store, showcaseCase: showcaseCase)
+        case .licences:
+            OpenSourceLicensesView(store: store)
+        case .appUpdate:
+            AboutPocketIonView(store: store)
         case .modelUsage:
             ModelAndModeSheetView(store: store, initialShowUsagePage: true)
         case .liveActivityLive:

@@ -155,8 +155,7 @@
   "apps/android/core-ui/src/main/kotlin/dev/antigravity/android/core/ui/components/RichMediaPreviewComponents.kt": 5,
   "shared/core-domain/src/commonMain/kotlin/dev/antigravity/shared/domain/SettingsAndCustomizationStore.kt": 2,
   "shared/core-markdown/src/commonMain/kotlin/dev/antigravity/shared/markdown/MarkdownAst.kt": 4,
-  "shared/core-model/src/commonMain/kotlin/dev/antigravity/shared/model/AppLocalization.kt": 4,
-  "shared/core-model/src/commonMain/kotlin/dev/antigravity/shared/model/ConversationActivityModels.kt": 3
+  "shared/core-model/src/commonMain/kotlin/dev/antigravity/shared/model/AppLocalization.kt": 4
  },
  "ios-color": {
   "apps/ios/App/ViewControllers/Cascade/StructuredQuestionCardView.swift": 6,
@@ -169,7 +168,6 @@
  "ios-icon-size": {
   "apps/ios/App/Navigation/AntigravityShellController.swift": 1,
   "apps/ios/App/ViewControllers/Cascade/CascadeChatViewController.swift": 7,
-  "apps/ios/App/ViewControllers/Cascade/ConversationActivitySheetView.swift": 5,
   "apps/ios/App/ViewControllers/Cascade/SideQuestionSheetView.swift": 1,
   "apps/ios/App/ViewControllers/Cascade/StructuredQuestionCardView.swift": 1,
   "apps/ios/App/ViewControllers/Home/AgentsHomeViewController.swift": 4,
@@ -180,7 +178,6 @@
   "apps/ios/App/ViewControllers/Pairing/RemotePairingViewController.swift": 2,
   "apps/ios/App/ViewControllers/Projects/RemoteFolderPickerSheetView.swift": 5,
   "apps/ios/App/Views/Cascade/AntigravityMarkdownView.swift": 1,
-  "apps/ios/App/Views/Cascade/ChatLocationPopover.swift": 1,
   "apps/ios/App/Views/Cascade/DesktopVersionCompatibilityViews.swift": 3,
   "apps/ios/App/Views/Cascade/FullScreenImagePreviewSheet.swift": 4,
   "apps/ios/App/Views/Cascade/InChatAutomationCardView.swift": 2,
@@ -206,7 +203,7 @@
   "apps/ios/App/ViewControllers/Automations/AutomationDetailAndEditViews.swift": 1,
   "apps/ios/App/ViewControllers/Automations/AutomationsViewController.swift": 2,
   "apps/ios/App/ViewControllers/Cascade/CascadeChatViewController.swift": 6,
-  "apps/ios/App/ViewControllers/Cascade/ConversationActivitySheetView.swift": 9,
+  "apps/ios/App/ViewControllers/Cascade/ConversationActivitySheetView.swift": 4,
   "apps/ios/App/ViewControllers/Cascade/SideQuestionSheetView.swift": 1,
   "apps/ios/App/ViewControllers/Cascade/StructuredQuestionCardView.swift": 2,
   "apps/ios/App/ViewControllers/Home/AgentsHomeViewController.swift": 10,
@@ -228,7 +225,6 @@
   "apps/ios/App/ViewControllers/Projects/RemoteFolderPickerSheetView.swift": 2,
   "apps/ios/App/Views/Cascade/AntigravityMarkdownView.swift": 1,
   "apps/ios/App/Views/Cascade/ApprovalCheckButton.swift": 1,
-  "apps/ios/App/Views/Cascade/ChatLocationPopover.swift": 2,
   "apps/ios/App/Views/Cascade/FullScreenImagePreviewSheet.swift": 6,
   "apps/ios/App/Views/Cascade/InChatAutomationCardView.swift": 1,
   "apps/ios/App/Views/Cascade/LongTextViews.swift": 1,
@@ -244,14 +240,12 @@
   "apps/ios/App/Views/Feedback/FeedbackIssueSheetView.swift": 3
  },
  "ios-popup": {
-  "apps/ios/App/ViewControllers/Cascade/CascadeChatViewController.swift": 1,
   "apps/ios/App/ViewControllers/Home/ConversationContextPreviewMenu.swift": 1,
   "apps/ios/App/ViewControllers/Inspector/TurnDiffReviewViewController.swift": 1,
   "apps/ios/App/ViewControllers/Pairing/CustomizationsSettingsView.swift": 1
  },
  "ios-radius": {
   "apps/ios/App/ViewControllers/Cascade/CascadeChatViewController.swift": 12,
-  "apps/ios/App/ViewControllers/Cascade/ConversationActivitySheetView.swift": 1,
   "apps/ios/App/ViewControllers/Cascade/StructuredQuestionCardView.swift": 2,
   "apps/ios/App/ViewControllers/Home/AgentsHomeViewController.swift": 4,
   "apps/ios/App/ViewControllers/Home/HomeGreetingView.swift": 1,
@@ -284,7 +278,7 @@
  "ios-space": {
   "apps/ios/App/Navigation/AntigravityShellController.swift": 9,
   "apps/ios/App/ViewControllers/Cascade/CascadeChatViewController.swift": 72,
-  "apps/ios/App/ViewControllers/Cascade/ConversationActivitySheetView.swift": 7,
+  "apps/ios/App/ViewControllers/Cascade/ConversationActivitySheetView.swift": 2,
   "apps/ios/App/ViewControllers/Cascade/SideQuestionSheetView.swift": 5,
   "apps/ios/App/ViewControllers/Home/AgentsHomeViewController.swift": 27,
   "apps/ios/App/ViewControllers/Home/DisplayOptionsSheetView.swift": 1,
@@ -330,7 +324,7 @@
  "ios-text-size": {
   "apps/ios/App/Navigation/AntigravityShellController.swift": 1,
   "apps/ios/App/ViewControllers/Cascade/CascadeChatViewController.swift": 42,
-  "apps/ios/App/ViewControllers/Cascade/ConversationActivitySheetView.swift": 20,
+  "apps/ios/App/ViewControllers/Cascade/ConversationActivitySheetView.swift": 9,
   "apps/ios/App/ViewControllers/Cascade/SideQuestionSheetView.swift": 3,
   "apps/ios/App/ViewControllers/Home/AgentsHomeViewController.swift": 12,
   "apps/ios/App/ViewControllers/Home/HomeGreetingView.swift": 1,
@@ -365,8 +359,8 @@
   "apps/ios/App/ViewControllers/Automations/AutomationDetailAndEditViews.swift": 10,
   "apps/ios/App/ViewControllers/Automations/AutomationEditorSheetView.swift": 1,
   "apps/ios/App/ViewControllers/Automations/AutomationsViewController.swift": 15,
-  "apps/ios/App/ViewControllers/Cascade/CascadeChatViewController.swift": 51,
-  "apps/ios/App/ViewControllers/Cascade/ConversationActivitySheetView.swift": 9,
+  "apps/ios/App/ViewControllers/Cascade/CascadeChatViewController.swift": 50,
+  "apps/ios/App/ViewControllers/Cascade/ConversationActivitySheetView.swift": 4,
   "apps/ios/App/ViewControllers/Cascade/SideQuestionSheetView.swift": 2,
   "apps/ios/App/ViewControllers/Home/AgentsHomeViewController.swift": 20,
   "apps/ios/App/ViewControllers/Home/ConversationContextPreviewMenu.swift": 3,

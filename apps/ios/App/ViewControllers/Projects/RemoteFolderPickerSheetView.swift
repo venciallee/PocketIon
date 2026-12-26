@@ -22,14 +22,18 @@ struct RemoteFolderPickerPage: View {
 
     private var targetHostId: String? { request.hostId }
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     private var lang: AppLanguage { store.appearancePreferences.language }
 
     @State private var currentPath: String = ""
     @State private var entries: [RemoteDirectoryEntry] = []
+    /// A folder was read. Its rows stay while the next one is on its way, and when that one can't be read.
+    @State private var hasRead: Bool = false
     @State private var isLoading: Bool = true
-    @State private var errorMessage: String? = nil
+    /// Grey rows only when the answer takes a moment.
+    @State private var showsGrey: Bool = false
+    @State private var failure: SheetListFailure? = nil
+    /// The folder on its way, or the one that couldn't be read.
+    @State private var wantedPath: String = ""
     @State private var isReadDirUnsupported: Bool = false
     @State private var showHiddenFolders: Bool = false
 
@@ -63,18 +67,68 @@ struct RemoteFolderPickerPage: View {
     }
 
     private var resolvedHostName: String {
-        request.hostName.isEmpty ? lang.t("Computer", "电脑") : request.hostName
+        request.hostName.isEmpty ? PocketIonWords.theComputer(lang) : request.hostName
+    }
+
+    private var listState: SheetListState {
+        .of(
+            hasRows: hasRead && !showsGrey && (parentPath != nil || !visibleEntries.isEmpty || hiddenCount > 0),
+            isLoading: isLoading,
+            isOffline: false,
+            failure: failure,
+            what: lang.t("load folders", "加载文件夹"),
+            computer: resolvedHostName,
+            language: lang,
+            isPhoneOffline: !store.isDeviceNetworkReachable && !store.isVerificationMode
+        )
+    }
+
+    private var state: PocketIonSheetState {
+        // Without a list the path can still be typed.
+        if isReadDirUnsupported || (listState.body == .loading && !showsGrey) { return .content }
+        return PocketIonSheetState(
+            listState.body,
+            empty: (lang.t("No folders here", "这里没有文件夹"), lang.t("You can still use this folder.", "你仍可以使用此文件夹。")),
+            retry: retry
+        )
+    }
+
+    private var lastRow: PocketIonSheetLastRow? {
+        if isReadDirUnsupported {
+            return .note(lang.t(
+                "This computer can’t show its folders yet. Enter a folder path above.",
+                "这台电脑暂不支持浏览文件夹，请在上方输入路径。"
+            ))
+        }
+        if let row = PocketIonSheetLastRow(listState.lastRow, retry: retry) { return row }
+        return hasRead && !isLoading && visibleEntries.isEmpty
+            ? .note(lang.t("No folders here", "这里没有文件夹"))
+            : nil
+    }
+
+    private func retry() {
+        AntigravityHaptics.selection()
+        Task {
+            if wantedPath.isEmpty { await loadInitialDirectory() } else { await loadDirectory(path: wantedPath) }
+        }
     }
 
     var body: some View {
         PocketIonModalSheet(
             .form,
-            header: .title(lang.t("Choose folder", "选择目录"), wayOut: .back),
+            header: .title(lang.t("Choose folder", "选择文件夹"), wayOut: .back),
+            state: state,
             isDirty: request.keepsTypedText,
-            identifiers: .init(back: "btn-back-folder-picker")
+            skeleton: .init(lang.t("folders", "文件夹"), showsSecondLine: false),
+            lastRow: lastRow,
+            identifiers: .init(
+                back: "btn-back-folder-picker",
+                empty: "folder-picker-empty-state",
+                failed: "folder-picker-error-state"
+            )
         ) {
             pathAndToolbarSection
-            directoryContentArea
+            if hasRead && !isReadDirUnsupported { directoryContentArea }
         } pinned: {
             confirmBar
         }
@@ -141,7 +195,7 @@ struct RemoteFolderPickerPage: View {
         }
     }
 
-    // MARK: - Breadcrumbs & Manual Path Bar (Board 025: 30pt mono capsules, inverted active pill)
+    // MARK: - Where we are, or a path to type
 
     private var pathAndToolbarSection: some View {
         VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
@@ -194,56 +248,13 @@ struct RemoteFolderPickerPage: View {
                 .pocketIonGlassNestedSurface(.sheetNestedControl, in: Capsule())
             } else {
                 HStack(spacing: PocketIonSpacing.s8) {
-                    ScrollViewReader { proxy in
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: PocketIonSpacing.s4) {
-                                ForEach(Array(breadcrumbs.enumerated()), id: \.element.id) { idx, crumb in
-                                    if idx > 0 {
-                                        Image(systemName: "chevron.right")
-                                            .font(.system(size: 10, weight: .semibold))
-                                            .foregroundStyle(AntigravityTheme.inkMuted)
-                                            .accessibilityHidden(true)
-                                    }
-                                    let isLast = (idx == breadcrumbs.count - 1)
-                                    Button {
-                                        guard !isLast else { return }
-                                        AntigravityHaptics.selection()
-                                        Task { await loadDirectory(path: crumb.path) }
-                                    } label: {
-                                        Text(crumb.label)
-                                            .pocketIonFont(.monoSmall, maxPointSize: 15)
-                                            .fontWeight(isLast ? .semibold : .regular)
-                                            .foregroundStyle(
-                                                isLast
-                                                    ? AntigravityTheme.monochromeCTAForeground
-                                                    : AntigravityTheme.inkSecondary
-                                            )
-                                            .padding(.horizontal, PocketIonSpacing.s10)
-                                            .frame(height: 30)
-                                            .background(
-                                                Capsule()
-                                                    .fill(
-                                                        isLast
-                                                            ? AntigravityTheme.monochromeCTABackground
-                                                            : AntigravityTheme.surfaceWell
-                                                    )
-                                            )
-                                            .contentShape(Capsule())
-                                    }
-                                    .buttonStyle(.plain)
-                                    .id(crumb.id)
-                                    .accessibilityIdentifier("breadcrumb-\(idx)")
-                                }
-                            }
-                            .padding(.vertical, PocketIonSpacing.s2)
-                        }
-                        .onChange(of: currentPath) { _, newValue in
-                            if let lastId = RemoteFolderPathUtils.breadcrumbs(for: newValue).last?.id {
-                                withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
-                                    proxy.scrollTo(lastId, anchor: .trailing)
-                                }
-                            }
-                        }
+                    FolderCrumbs(
+                        crumbs: breadcrumbs.map { .init(id: $0.id, label: $0.label) },
+                        identifier: "folder-picker-breadcrumbs",
+                        itemPrefix: "breadcrumb-"
+                    ) { index in
+                        let path = breadcrumbs[index].path
+                        Task { await loadDirectory(path: path) }
                     }
 
                     HStack(spacing: PocketIonSpacing.s6) {
@@ -298,133 +309,82 @@ struct RemoteFolderPickerPage: View {
         }
     }
 
-    // MARK: - Directory List Area (Board 025: r=22 nested card + dedicated Show hidden folders card)
+    // MARK: - Folders
 
     @ViewBuilder
     private var directoryContentArea: some View {
-        if isLoading {
-            PocketIonSheetNestedCard {
-                ForEach(0..<5, id: \.self) { index in
-                    PocketIonSkeletonRow(
-                        showsSubtitle: false,
-                        titleWidth: index % 2 == 0 ? 156 : 124
+        if parentPath != nil || !visibleEntries.isEmpty {
+            PocketIonSheetSection {
+                if let parent = parentPath {
+                    folderRow(
+                        "..",
+                        subtitle: lang.t("Folder above", "上一级文件夹"),
+                        icon: "arrow.up.left",
+                        id: "row-parent-folder",
+                        path: parent
                     )
-                    if index < 4 {
-                        PocketIonInsetDivider()
-                    }
+                }
+                ForEach(visibleEntries) { entry in
+                    folderRow(
+                        entry.name,
+                        color: entry.isHidden ? AntigravityTheme.inkSecondary : AntigravityTheme.inkReading,
+                        id: "folder-row-\(entry.name)",
+                        path: entry.path
+                    )
                 }
             }
-        } else if let errorMessage {
-            PocketIonStateCard(
-                systemImage: isReadDirUnsupported ? "folder.badge.questionmark" : "exclamationmark.triangle.fill",
-                slot: isReadDirUnsupported ? .neutral : .coral,
-                title: isReadDirUnsupported
-                    ? lang.t("Directory browsing unavailable", "暂不支持目录浏览")
-                    : lang.t("Couldn’t load folder", "无法读取目录"),
-                message: errorMessage,
-                actionTitle: isReadDirUnsupported
-                    ? lang.t("Enter path manually", "手动输入路径")
-                    : lang.t("Retry", "重试"),
-                actionRole: .secondary
+        }
+
+        PocketIonSheetSection {
+            PocketIonListRow(
+                leading: .badge(systemName: showHiddenFolders ? "eye.fill" : "eye.slash.fill", slot: .neutral),
+                title: lang.t("Show hidden folders", "显示隐藏文件夹"),
+                subtitle: hiddenCount > 0
+                    ? lang.t("\(hiddenCount) hidden in this folder", "此文件夹含 \(hiddenCount) 个隐藏项")
+                    : nil
             ) {
-                if isReadDirUnsupported {
-                    manualPathInput = currentPath
-                    isEditingPathManually = true
-                } else {
-                    Task { await loadDirectory(path: currentPath.isEmpty ? "/" : currentPath) }
-                }
-            }
-            .accessibilityIdentifier("folder-picker-error-state")
-        } else {
-            VStack(spacing: PocketIonSpacing.s12) {
-                PocketIonSheetNestedCard {
-                    LazyVStack(spacing: 0) {
-                        if let parent = parentPath {
-                            Button {
-                                AntigravityHaptics.selection()
-                                Task { await loadDirectory(path: parent) }
-                            } label: {
-                                PocketIonListRow(
-                                    leading: .badge(systemName: "arrow.up.left", slot: .neutral),
-                                    title: "..",
-                                    subtitle: lang.t("Parent folder", "上一级目录")
-                                )
-                            }
-                            .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.82))
-                            .accessibilityIdentifier("row-parent-folder")
-
-                            if !visibleEntries.isEmpty {
-                                PocketIonInsetDivider()
-                            }
-                        }
-
-                        if visibleEntries.isEmpty {
-                            VStack(spacing: PocketIonSpacing.s8) {
-                                Image(systemName: "folder")
-                                    .font(.system(size: 24, weight: .regular))
-                                    .foregroundStyle(AntigravityTheme.inkMuted)
-                                Text(lang.t("No subfolders in this directory", "此目录下没有子文件夹"))
-                                    .pocketIonFont(.footnote, maxPointSize: 16)
-                                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                            }
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, PocketIonSpacing.s32)
-                            .accessibilityIdentifier("folder-picker-empty-state")
-                        } else {
-                            ForEach(Array(visibleEntries.enumerated()), id: \.element.id) { index, entry in
-                                Button {
-                                    AntigravityHaptics.selection()
-                                    Task { await loadDirectory(path: entry.path) }
-                                } label: {
-                                    PocketIonListRow(
-                                        leading: .badge(systemName: "folder.fill", slot: .neutral),
-                                        title: entry.name,
-                                        titleColor: entry.isHidden
-                                            ? AntigravityTheme.inkSecondary
-                                            : AntigravityTheme.inkReading,
-                                        showsChevron: true
-                                    )
-                                }
-                                .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.82))
-                                .accessibilityIdentifier("folder-row-\(entry.name)")
-
-                                if index < visibleEntries.count - 1 {
-                                    PocketIonInsetDivider()
-                                }
-                            }
-                        }
+                Toggle(lang.t("Show hidden folders", "显示隐藏文件夹"), isOn: Binding(
+                    get: { showHiddenFolders },
+                    set: { next in
+                        AntigravityHaptics.selection()
+                        showHiddenFolders = next
                     }
-                }
-
-                // Board 025: Dedicated "Show hidden folders" toggle card with Emerald switch
-                PocketIonSheetNestedCard {
-                    PocketIonListRow(
-                        leading: .badge(systemName: showHiddenFolders ? "eye.fill" : "eye.slash.fill", slot: .neutral),
-                        title: lang.t("Show hidden folders", "显示隐藏文件夹"),
-                        subtitle: hiddenCount > 0
-                            ? lang.t("\(hiddenCount) hidden in this folder", "当前目录含 \(hiddenCount) 个隐藏项")
-                            : nil
-                    ) {
-                        Toggle("", isOn: Binding(
-                            get: { showHiddenFolders },
-                            set: { next in
-                                AntigravityHaptics.selection()
-                                showHiddenFolders = next
-                            }
-                        ))
-                        .labelsHidden()
-                        .tint(AntigravityTheme.switchOn)
-                        .accessibilityIdentifier("btn-toggle-hidden-folders")
-                    }
-                }
+                ))
+                .labelsHidden()
+                .tint(AntigravityTheme.switchOn)
+                .accessibilityIdentifier("btn-toggle-hidden-folders")
             }
         }
     }
 
-    // MARK: - Sticky Bottom Confirm Bar (Board 025: host · path + monochrome "Use this folder")
+    private func folderRow(
+        _ name: String,
+        subtitle: String? = nil,
+        icon: String = "folder.fill",
+        color: Color = AntigravityTheme.inkReading,
+        id: String,
+        path: String
+    ) -> some View {
+        Button {
+            AntigravityHaptics.selection()
+            Task { await loadDirectory(path: path) }
+        } label: {
+            PocketIonListRow(
+                leading: .badge(systemName: icon, slot: .neutral),
+                title: name,
+                titleColor: color,
+                subtitle: subtitle,
+                showsChevron: subtitle == nil
+            )
+        }
+        .buttonStyle(.pocketIonRow)
+        .accessibilityIdentifier(id)
+    }
+
+    // MARK: - Use this folder
 
     private var confirmBar: some View {
-        let canConfirmCurrent = !currentPath.isEmpty && !isLoading && errorMessage == nil
+        let canConfirmCurrent = hasRead && !currentPath.isEmpty && !isLoading
         let manualTrimmed = manualPathInput.trimmingCharacters(in: .whitespacesAndNewlines)
         let canConfirmManual = isEditingPathManually && !manualTrimmed.isEmpty && !isResolvingManualPath
         let enabled = canConfirmCurrent || canConfirmManual
@@ -440,11 +400,9 @@ struct RemoteFolderPickerPage: View {
                 .truncationMode(.middle)
                 .frame(maxWidth: .infinity, alignment: .center)
 
-            PocketIonCapsuleButton(
+            PocketIonSheetPinnedButton(
                 lang.t("Use this folder", "使用此文件夹"),
-                role: .prominent,
-                size: .large,
-                isFullWidth: true,
+                isFilled: true,
                 accessibilityIdentifier: "btn-confirm-select-folder"
             ) {
                 if isEditingPathManually && !manualTrimmed.isEmpty && manualTrimmed != currentPath {
@@ -462,7 +420,7 @@ struct RemoteFolderPickerPage: View {
     @MainActor
     private func loadInitialDirectory() async {
         isLoading = true
-        errorMessage = nil
+        failure = nil
         isReadDirUnsupported = false
         createFolderError = nil
 
@@ -483,29 +441,44 @@ struct RemoteFolderPickerPage: View {
     @MainActor
     private func loadDirectory(path: String) async {
         let normalized = RemoteFolderPathUtils.normalizeDisplayPath(path)
-        currentPath = normalized
-        manualPathInput = normalized
+        wantedPath = normalized
         isLoading = true
-        errorMessage = nil
+        failure = nil
         createFolderError = nil
+        let grey = Task {
+            do {
+                try await Task.sleep(for: .seconds(PocketIonSpec.Wait.show))
+                showsGrey = true
+            } catch {
+                return // The answer was quicker.
+            }
+        }
+        defer {
+            grey.cancel()
+            // A later tap has its own answer coming.
+            if wantedPath == normalized {
+                isLoading = false
+                showsGrey = false
+            }
+        }
 
         do {
             let loaded = try await store.readRemoteDirectory(path: normalized, targetHostId: targetHostId)
+            guard wantedPath == normalized else { return }
             entries = loaded
+            currentPath = normalized
+            manualPathInput = normalized
+            hasRead = true
             isReadDirUnsupported = false
-            isLoading = false
         } catch {
-            entries = []
-            isLoading = false
+            guard wantedPath == normalized, !SheetListFailure.isCancellation(error) else { return }
             if isUnsupportedCapabilityError(error) {
                 isReadDirUnsupported = true
                 isEditingPathManually = true
-                errorMessage = lang.t(
-                    "This computer can’t show its folders yet. Enter a folder path above.",
-                    "这台电脑暂不支持浏览文件夹，请在上方输入路径。"
-                )
+                if manualPathInput.isEmpty { manualPathInput = normalized }
             } else {
-                errorMessage = ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
+                failure = SheetListFailure.from(error, channel: store.activeHost.channel)
+                    ?? SheetListFailure(kind: .other, detail: error.localizedDescription)
             }
         }
     }

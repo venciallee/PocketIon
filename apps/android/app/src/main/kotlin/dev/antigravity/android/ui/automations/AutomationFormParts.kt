@@ -10,17 +10,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Edit
@@ -40,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -50,17 +47,20 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import dev.antigravity.android.core.ui.components.AntigravityMaterialSheetContainer
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
 import dev.antigravity.android.core.ui.components.PocketIonChoiceMenuItem
 import dev.antigravity.android.core.ui.components.PocketIonDrawnSizeLayout
 import dev.antigravity.android.core.ui.components.PocketIonDropdownMenu
 import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
 import dev.antigravity.android.core.ui.components.PocketIonListRow
+import dev.antigravity.android.core.ui.components.PocketIonModalSheet
 import dev.antigravity.android.core.ui.components.PocketIonPageSection
-import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
+import dev.antigravity.android.core.ui.components.SheetAction
+import dev.antigravity.android.core.ui.components.SheetHeader
+import dev.antigravity.android.core.ui.components.SheetKind
+import dev.antigravity.android.core.ui.components.SheetTags
 import dev.antigravity.android.core.ui.components.controlOutline
 import dev.antigravity.android.core.ui.components.fieldOutline
 import dev.antigravity.android.core.ui.components.pocketIonSegmentedShape
@@ -77,13 +77,9 @@ import dev.antigravity.android.core.ui.theme.tr
 
 private const val INSTRUCTIONS_MIN_LINES = 3
 private const val INSTRUCTIONS_MAX_LINES = 8
-private val FormHeaderHeight = 56.dp
 private val PickerButtonHeight = 40.dp
 
-/**
- * The nearly full-height sheet: a title, the one button that finishes the form, and the scrolling form. It sits on the
- * page colour with the ordinary cards, as on iPhone.
- */
+/** The form in its sheet, with the one button that finishes it beside the title. */
 @Composable
 internal fun AutomationFormSheet(
     title: String,
@@ -98,60 +94,23 @@ internal fun AutomationFormSheet(
     dialog: @Composable () -> Unit = {},
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val spacing = style.spacing
-    AntigravityMaterialSheetContainer(
+    PocketIonModalSheet(
+        kind = SheetKind.Form,
+        header = SheetHeader.Title(title),
         onDismiss = onDismiss,
+        modifier = Modifier.testTag("automation-form-sheet"),
+        action = SheetAction(text = submitLabel, enabled = canSubmit, isLoading = isSubmitting, onClick = onSubmit),
         isDirty = isDirty,
-        containerColor = colors.surfaceSubtleBox,
-        sheetModifier = Modifier
-            .fillMaxHeight()
-            .testTag("automation-form-sheet"),
-        backdrop = {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(colors.canvasObsidian),
-            )
-        },
+        tags = SheetTags(action = submitTestTag),
     ) {
-        dialog()
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(FormHeaderHeight)
-                .padding(horizontal = spacing.s16),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(spacing.s12),
-        ) {
-            Text(
-                text = title,
-                style = style.typography.titleLarge,
-                color = colors.inkReading,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            PocketIonPrimaryButton(
-                text = submitLabel,
-                onClick = onSubmit,
-                enabled = canSubmit,
-                isLoading = isSubmitting,
-                size = PocketIonButtonSize.SMALL_40,
-                horizontalPadding = spacing.s20,
-                modifier = Modifier.testTag(submitTestTag),
+        item(key = "form") {
+            dialog()
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(LocalPocketIonStyle.current.spacing.sectionGap),
+                content = content,
             )
         }
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .verticalScroll(rememberScrollState())
-                .padding(start = spacing.s16, end = spacing.s16, top = spacing.s12, bottom = spacing.s24),
-            verticalArrangement = Arrangement.spacedBy(spacing.sectionGap),
-            content = content,
-        )
     }
 }
 
@@ -185,8 +144,8 @@ internal fun AutomationInstructionsSection(
             colors = OutlinedTextFieldDefaults.colors(
                 focusedBorderColor = colors.slotIonBlue,
                 unfocusedBorderColor = colors.fieldOutline,
-                focusedContainerColor = colors.surfaceSubtleBox,
-                unfocusedContainerColor = colors.surfaceSubtleBox,
+                focusedContainerColor = Color.Transparent,
+                unfocusedContainerColor = Color.Transparent,
                 cursorColor = colors.slotIonBlue,
             ),
             modifier = Modifier
@@ -298,7 +257,7 @@ private fun <T> SchedulePicker(
         Surface(
             onClick = { expanded = true },
             shape = RoundedCornerShape(style.radii.sm8),
-            color = colors.surfaceSubtleBox,
+            color = Color.Transparent,
             border = BorderStroke(style.metrics.dividerThickness, colors.controlOutline),
             modifier = Modifier.testTag(testTag),
         ) {
@@ -362,7 +321,7 @@ private fun WeekdayRow(selected: Int, onSelect: (Int) -> Unit) {
             Surface(
                 onClick = { onSelect(day) },
                 shape = RoundedCornerShape(style.radii.sm8),
-                color = if (isActive) colors.tonalButtonBackground else colors.surfaceSubtleBox,
+                color = if (isActive) colors.tonalButtonBackground else Color.Transparent,
                 border = BorderStroke(
                     style.metrics.dividerThickness,
                     if (isActive) colors.tonalButtonBackground else colors.controlOutline,
@@ -437,12 +396,7 @@ internal fun AutomationOptionRow(
 
 @Composable
 private fun AutomationOptionIcon(icon: ImageVector) {
-    val colors = LocalPocketIonStyle.current.colors
-    PocketIonLeadingIconBox(
-        icon = icon,
-        slot = PocketIonAccentSlot.NEUTRAL,
-        containerColor = colors.tonalButtonBackground,
-    )
+    PocketIonLeadingIconBox(icon = icon, slot = PocketIonAccentSlot.NEUTRAL)
 }
 
 /** Name is optional: left empty, the first line of the instructions names the automation. */

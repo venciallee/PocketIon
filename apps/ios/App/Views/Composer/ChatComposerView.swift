@@ -17,16 +17,13 @@ public struct ChatComposerView: View {
         case photos
         case files
         case focusInput
-        case openModel
-        case openPermissions
-        case openDriveSetup
+        case runCommand(SlashCommandItem)
     }
 
     private enum ComposerModalSheet: Equatable, Identifiable {
         case addContext
         case modelAndMode
         case permissions
-        case queuedMessages
         case feedbackIssue(initialTitle: String?)
 
         var id: String {
@@ -34,7 +31,6 @@ public struct ChatComposerView: View {
             case .addContext: return "addContext"
             case .modelAndMode: return "modelAndMode"
             case .permissions: return "permissions"
-            case .queuedMessages: return "queuedMessages"
             case .feedbackIssue(let initialTitle): return "feedbackIssue-\(initialTitle ?? "")"
             }
         }
@@ -50,12 +46,10 @@ public struct ChatComposerView: View {
     public var presentsInlineMentionPopup: Bool
     public var isSendBlocked: Bool
     public var onRequestOpenMentions: ((String) -> Void)?
-    public var onRequestOpenActions: (() -> Void)?
     public var onSubmitDraft: ((String) -> Void)?
     public var isWaitingForApproval: Bool?
     public var isWaitingForQuestion: Bool?
     public var hasExistingMessages: Bool?
-    public var showsQueuedMessagesPill: Bool
     public var isEditingQueuedMessage: Bool
     public var onSendNow: ((String) -> Void)?
     public var onConfirmQueuedEdit: (() -> Void)?
@@ -104,12 +98,10 @@ public struct ChatComposerView: View {
         presentsInlineMentionPopup: Bool = true,
         isSendBlocked: Bool = false,
         onRequestOpenMentions: ((String) -> Void)? = nil,
-        onRequestOpenActions: (() -> Void)? = nil,
         onSubmitDraft: ((String) -> Void)? = nil,
         isWaitingForApproval: Bool? = nil,
         isWaitingForQuestion: Bool? = nil,
         hasExistingMessages: Bool? = nil,
-        showsQueuedMessagesPill: Bool = true,
         isEditingQueuedMessage: Bool = false,
         onSendNow: ((String) -> Void)? = nil,
         onConfirmQueuedEdit: (() -> Void)? = nil,
@@ -129,12 +121,10 @@ public struct ChatComposerView: View {
         self.presentsInlineMentionPopup = presentsInlineMentionPopup
         self.isSendBlocked = isSendBlocked
         self.onRequestOpenMentions = onRequestOpenMentions
-        self.onRequestOpenActions = onRequestOpenActions
         self.onSubmitDraft = onSubmitDraft
         self.isWaitingForApproval = isWaitingForApproval
         self.isWaitingForQuestion = isWaitingForQuestion
         self.hasExistingMessages = hasExistingMessages
-        self.showsQueuedMessagesPill = showsQueuedMessagesPill
         self.isEditingQueuedMessage = isEditingQueuedMessage
         self.onSendNow = onSendNow
         self.onConfirmQueuedEdit = onConfirmQueuedEdit
@@ -326,16 +316,6 @@ public struct ChatComposerView: View {
             hasMatches: false,
             isRemoteAgent: resolvedIsRemoteSession
         )
-    }
-
-    private var activeQueuedMessages: [QueuedMessageItem] {
-        guard showsQueuedMessagesPill, !isHomeComposer, !store.activeCascadeId.isEmpty else { return [] }
-        let cid = store.activeCascadeId
-        let queued = store.queuedMessages.filter { $0.cascadeId == cid }
-        // Reading the steps composes the input box again with every step, so only do it when something is queued.
-        guard !queued.isEmpty else { return [] }
-        let activeClientIds = Set(store.activeSteps.compactMap(\.clientMessageId))
-        return queued.filter { !activeClientIds.contains("msg-queued-\($0.id)") }
     }
 
     private var resolvedIsWaitingForQuestion: Bool {
@@ -601,18 +581,6 @@ public struct ChatComposerView: View {
                 .layoutPriority(2)
             }
 
-            // Floating Liquid Glass "Queued · N" Pill (legacy fallback; disabled once v3 inline queued bubbles are wired)
-            if showsQueuedMessagesPill && !isHomeComposer && !activeQueuedMessages.isEmpty && !isVoiceActive && !isEditingQueuedMessage {
-                queuedMessagesTray
-                    .transition(
-                        reduceMotion
-                            ? .opacity
-                            : .move(edge: .bottom).combined(with: .opacity)
-                    )
-                    .accessibilityElement(children: .contain)
-                    .accessibilityIdentifier("composer-queued-messages-strip")
-            }
-
             // Voice Dictation Privacy / Edit Hint Caption (Board 044 & Board 159)
             if isVoiceActive {
                 Text(lang.t("On-device dictation · tap ■ to edit before sending", "端侧语音听写 · 点 ■ 停止并编辑后再发送"))
@@ -625,11 +593,6 @@ public struct ChatComposerView: View {
 
             composerBox(expanded: expanded, isVoiceActive: isVoiceActive)
         }
-        // Only where the pill is shown. Elsewhere this spring would hold the box back while the keyboard goes after sending.
-        .animation(
-            AntigravityMotion.composerQueuePill(reduceMotion: reduceMotion),
-            value: showsQueuedMessagesPill ? activeQueuedMessages.count : 0
-        )
         .onAppear {
             let isLiveSurface = !store.isVerificationMode || store.hasPairedBackend || store.isLiveBackendConnected
             if isHomeComposer {
@@ -664,14 +627,6 @@ public struct ChatComposerView: View {
         .onChange(of: store.activeCascadeId) { _, _ in
             if !isHomeComposer {
                 voiceManager.stopRecording()
-            }
-            if activeModalSheet == .queuedMessages {
-                activeModalSheet = nil
-            }
-        }
-        .onChange(of: activeQueuedMessages.count) { _, newCount in
-            if newCount == 0 && activeModalSheet == .queuedMessages {
-                activeModalSheet = nil
             }
         }
         .onChange(of: store.homeDraftText) { _, newValue in
@@ -818,18 +773,10 @@ public struct ChatComposerView: View {
             case .addContext:
                 AddContextSheetView(
                     store: store,
-                    startExpanded: true,
-                    showHomeBackdrop: false,
-                    isPresentedAsNativeSheet: true,
                     isCloudSession: resolvedIsRemoteSession,
                     isNewConversationContext: isHomeComposer,
                     workspaceUri: activeMentionWorkspaceUri,
                     instanceUuidOverride: activeMentionInstanceUuidOverride,
-                    onAddLabels: { added in
-                        for item in added where !attachedChipLabels.contains(item) {
-                            attachedChipLabels.append(item)
-                        }
-                    },
                     onAttachChips: { chips in
                         for chip in chips {
                             if !store.composerAttachments.contains(where: { $0.id == chip.id || $0.label == chip.label }) {
@@ -848,31 +795,18 @@ public struct ChatComposerView: View {
                         pendingPostSheetAction = .files
                         activeModalSheet = nil
                     },
-                    // The `@` and `/` popups are plain overlays: open them at once, while the sheet slides away.
+                    onPickCommand: { command in
+                        pickCommandFromSheet(command)
+                        activeModalSheet = nil
+                    },
+                    // The `@` popup is a plain overlay: open it at once, while the sheet slides away.
                     onTriggerMentions: { token in
                         openMentionPopup(token: token)
                         pendingPostSheetAction = .focusInput
                         activeModalSheet = nil
                     },
-                    onTriggerActions: {
-                        openActionsPopup()
-                        pendingPostSheetAction = .focusInput
-                        activeModalSheet = nil
-                    },
                     onActivateBrowserWorkflow: {
                         store.composerWorkflowCommand = "/browser"
-                        activeModalSheet = nil
-                    },
-                    onOpenDriveSetup: {
-                        pendingPostSheetAction = .openDriveSetup
-                        activeModalSheet = nil
-                    },
-                    onOpenModel: {
-                        pendingPostSheetAction = .openModel
-                        activeModalSheet = nil
-                    },
-                    onOpenPermissions: {
-                        pendingPostSheetAction = .openPermissions
                         activeModalSheet = nil
                     },
                     onDismiss: {
@@ -895,26 +829,6 @@ public struct ChatComposerView: View {
                     isRemoteOverride: resolvedIsRemoteSession,
                     isGlobalSettings: isHomeComposer,
                     conversationCascadeId: isHomeComposer ? "" : store.activeCascadeId,
-                    onDismiss: {
-                        activeModalSheet = nil
-                    }
-                )
-                .pocketIonModalSheetPresentation(
-                    preset: .custom([.height(resolvedIsRemoteSession ? 364 : 436), .large])
-                )
-
-            case .queuedMessages:
-                QueuedMessagesSheetView(
-                    store: store,
-                    cascadeId: store.activeCascadeId,
-                    onEditItem: { id in
-                        store.restoreQueuedMessageToComposer(id: id)
-                        activeModalSheet = nil
-                        Task { @MainActor in
-                            try? await Task.sleep(for: .milliseconds(220))
-                            isInputFocused = true
-                        }
-                    },
                     onDismiss: {
                         activeModalSheet = nil
                     }
@@ -949,7 +863,6 @@ public struct ChatComposerView: View {
                         activeModalSheet = nil
                     }
                 )
-                .pocketIonModalSheetPresentation(preset: .largeOnly)
             }
         }
     }
@@ -1319,124 +1232,6 @@ public struct ChatComposerView: View {
             }
         }
         .animation(AntigravityMotion.composerActionMorph(reduceMotion: reduceMotion), value: isVoiceActive)
-    }
-
-    // MARK: - Floating Liquid Glass "Queued · N" Pill (Board 045 & Board 158)
-
-    private func queuedPreviewText(for queued: QueuedMessageItem) -> String {
-        let trimmed = queued.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmed.isEmpty {
-            return trimmed.replacingOccurrences(of: "\n", with: " ")
-        }
-        let labels = queued.attachments.map(\.label).filter { !$0.isEmpty }
-        if !labels.isEmpty {
-            return labels.joined(separator: ", ")
-        }
-        let count = queued.attachments.count
-        return count == 1
-            ? lang.t("1 attachment", "1 个附件")
-            : lang.t("\(count) attachments", "\(count) 个附件")
-    }
-
-    @ViewBuilder
-    private var queuedMessagesTray: some View {
-        if let head = activeQueuedMessages.first {
-            let count = activeQueuedMessages.count
-            let isMultiple = count >= 2
-            let preview = queuedPreviewText(for: head)
-
-            HStack {
-                Spacer(minLength: PocketIonSpacing.s16)
-
-                PocketIonQueuedBannerPill(
-                    count: count,
-                    label: lang.t("Queued · \(count)", "排队中 · \(count)"),
-                    accessibilityIdentifier: "btn-queued-bubble"
-                ) {
-                    openComposerSheet(.queuedMessages)
-                }
-                .contentShape(.contextMenuPreview, Capsule())
-                .contextMenu {
-                    Button {
-                        AntigravityHaptics.selection()
-                        openComposerSheet(.queuedMessages)
-                    } label: {
-                        Label(
-                            isMultiple
-                                ? lang.t("View all \(count) queued", "查看全部 \(count) 条")
-                                : lang.t("Show full message", "查看全文"),
-                            systemImage: "arrow.up.left.and.arrow.down.right"
-                        )
-                    }
-                    .accessibilityIdentifier("btn-queued-menu-show-all")
-
-                    Button {
-                        AntigravityHaptics.lightImpact()
-                        withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
-                            store.steerOrSendQueuedMessage(id: head.id)
-                        }
-                    } label: {
-                        Label(
-                            isMultiple
-                                ? (store.isCascadeStreamingForDisplay
-                                    ? lang.t("Steer next now", "立即引导下一条")
-                                    : lang.t("Send next now", "立即发送下一条"))
-                                : (store.isCascadeStreamingForDisplay
-                                    ? lang.t("Steer now", "立即引导")
-                                    : lang.t("Send now", "立即发送")),
-                            systemImage: store.isCascadeStreamingForDisplay ? "bolt.fill" : "arrow.up"
-                        )
-                    }
-                    .accessibilityIdentifier("btn-queued-menu-send-now")
-
-                    Button {
-                        AntigravityHaptics.selection()
-                        let targetId = isMultiple ? (activeQueuedMessages.last?.id ?? head.id) : head.id
-                        store.restoreQueuedMessageToComposer(id: targetId)
-                        isInputFocused = true
-                    } label: {
-                        Label(
-                            isMultiple
-                                ? lang.t("Undo last queued", "撤回最近一条")
-                                : lang.t("Edit in composer", "回填编辑"),
-                            systemImage: "arrow.uturn.backward"
-                        )
-                    }
-                    .accessibilityIdentifier("btn-queued-menu-undo")
-
-                    Divider()
-
-                    Button(role: .destructive) {
-                        AntigravityHaptics.lightImpact()
-                        let idsToRemove = isMultiple ? activeQueuedMessages.map(\.id) : [head.id]
-                        withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
-                            for id in idsToRemove {
-                                store.removeQueuedMessage(id: id)
-                            }
-                        }
-                    } label: {
-                        Label(
-                            isMultiple
-                                ? lang.t("Clear all (\(count))", "清空全部 (\(count))")
-                                : lang.t("Remove", "删除"),
-                            systemImage: "trash"
-                        )
-                    }
-                    .accessibilityIdentifier("btn-queued-menu-delete")
-                }
-                .accessibilityLabel(
-                    isMultiple
-                        ? lang.t(
-                            "\(count) queued messages. \(preview). Tap to manage.",
-                            "\(count) 条排队消息：\(preview)，点击管理"
-                        )
-                        : lang.t(
-                            "Queued message: \(preview). Tap to manage.",
-                            "排队消息：\(preview)，点击管理"
-                        )
-                )
-            }
-        }
     }
 
     private func focusComposerInput() {
@@ -1876,12 +1671,8 @@ public struct ChatComposerView: View {
             case .focusInput:
                 // UIKit can drop first responder requests made while the sheet is still leaving.
                 if !isInputFocused { isInputFocused = true }
-            case .openModel:
-                activeModalSheet = .modelAndMode
-            case .openPermissions:
-                activeModalSheet = .permissions
-            case .openDriveSetup:
-                store.openGlobalCustomizations()
+            case .runCommand(let command):
+                handleSlashCommandSelection(command)
             }
         }
     }
@@ -1895,15 +1686,16 @@ public struct ChatComposerView: View {
         }
     }
 
-    private func openActionsPopup() {
-        store.isSlashPopupDismissedManually = false
-        if let onRequestOpenActions {
-            onRequestOpenActions()
-        } else if let prepared = MentionAutocompleteEngine.prepareSlashTriggerDraft(forDraft: currentDraftText) {
-            setCurrentDraftText(prepared)
-        } else {
-            isStandaloneSlashPopupForced = true
+    /// One that writes into the draft does it while the sheet slides away. One that does something at once may open a
+    /// sheet of its own, which has to wait until this one is gone.
+    private func pickCommandFromSheet(_ command: SlashCommandItem) {
+        guard command.insertsDraftOnSelection else {
+            pendingPostSheetAction = .runCommand(command)
+            return
         }
+        let draft = MentionAutocompleteEngine.prepareSlashTriggerDraft(forDraft: currentDraftText) ?? currentDraftText
+        setCurrentDraftText(store.pickCommand(command, forDraft: draft, onHome: isHomeComposer))
+        pendingPostSheetAction = .focusInput
     }
 
     private func importSelectedPhotoItems(_ items: [PhotosPickerItem]) async {
