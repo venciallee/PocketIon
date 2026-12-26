@@ -85,7 +85,7 @@ public fun AgentPermissionPreset.localizedTitle(language: AppLanguage): String =
 public fun AgentPermissionPreset.localizedSummaryDescription(language: AppLanguage): String = when (this) {
     AgentPermissionPreset.REQUEST_REVIEW,
     AgentPermissionPreset.DEFAULT_POLICY,
-    -> language.t("Runs in sandbox; asks before sensitive operations.", "沙盒内自动运行，敏感操作前征求确认。")
+    -> language.t("Runs in sandbox; asks before sensitive operations.", "沙箱内自动运行，敏感操作前征求确认。")
     AgentPermissionPreset.AUTO -> language.t("Automatically decide if commands run.", "自动判断是否直接执行命令。")
     AgentPermissionPreset.TURBO -> language.t("Run all commands without restrictions.", "无限制自动执行所有命令。")
     AgentPermissionPreset.INHERIT_GLOBAL -> language.t(
@@ -103,7 +103,7 @@ public fun AgentPermissionPreset.localizedDescription(language: AppLanguage): St
     )
     AgentPermissionPreset.AUTO -> language.t(
         "Sandboxed by default; safe outside-sandbox commands auto-evaluated",
-        "默认沙盒运行，沙盒外安全命令自动评估放行",
+        "默认沙箱运行，沙箱外安全命令自动评估放行",
     )
     AgentPermissionPreset.TURBO -> language.t(
         "Maximum autonomy — execute commands and edits without stopping",
