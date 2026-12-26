@@ -72,6 +72,20 @@ class RepoBranchFailureTest {
     }
 
     @Test
+    fun aPullRightAfterTheLastAnswerReachesTheComputer() = runTest {
+        withContext(Dispatchers.Default) {
+            var asked = 0
+            val computer = client { asked += 1 }.apply { setReadMicroCacheEnabledForTesting(true) }
+            val store = WorkspaceAndAutomationStore()
+            store.fetchRepoBranches(computer, repo)
+            store.fetchRepoBranches(computer, repo)
+            assertEquals(1, asked, "The store itself has a fresh answer")
+            store.fetchRepoBranches(computer, repo, forceRefresh = true)
+            assertEquals(2, asked)
+        }
+    }
+
+    @Test
     fun aSignInThatRanOutLaterReplacesTheOldReason() = runTest {
         val signIn = SheetListFailure(SheetListFailure.Kind.SIGN_IN)
         val noAnswer = SheetListFailure(SheetListFailure.Kind.NO_ANSWER)
