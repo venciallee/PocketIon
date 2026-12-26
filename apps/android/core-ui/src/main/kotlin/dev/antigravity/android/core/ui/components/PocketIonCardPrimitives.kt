@@ -51,6 +51,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.motion.antigravityTactilePress
@@ -751,6 +752,7 @@ fun <T> PocketIonSegmentedControl(
     val colors = style.colors
     val metrics = style.metrics
     val spacing = style.spacing
+    val haptics = rememberAntigravityHaptics()
     val colorSpec = AntigravityMotion.Springs.fastEffects<Color>(reducedMotion = style.reducedMotion)
     val shape = RoundedCornerShape(style.radii.buttonSmall)
     // Four words and a check only just fit a phone.
@@ -792,7 +794,10 @@ fun <T> PocketIonSegmentedControl(
                     .weight(1f)
                     .fillMaxHeight()
                     .background(segmentBg)
-                    .clickable(role = Role.RadioButton, onClick = { onSelect(option) })
+                    .clickable(role = Role.RadioButton) {
+                        if (!isSelected) haptics.changed()
+                        onSelect(option)
+                    }
                     .semantics { selected = isSelected }
                     .then(optionTestTag?.let { Modifier.testTag(it(option)) } ?: Modifier)
                     .padding(horizontal = if (isTight) 0.dp else spacing.s2),

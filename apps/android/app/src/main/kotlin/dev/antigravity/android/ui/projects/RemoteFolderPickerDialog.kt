@@ -59,6 +59,7 @@ import dev.antigravity.android.core.ui.components.PocketIonStateCard
 import dev.antigravity.android.core.ui.components.PocketIonSwitch
 import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
 import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
@@ -87,6 +88,7 @@ fun RemoteFolderPickerDialog(
     onDismiss: () -> Unit,
 ) {
     val style = LocalPocketIonStyle.current
+    val haptics = rememberAntigravityHaptics()
     val colors = style.colors
     val spacing = style.spacing
     val radii = style.radii
@@ -659,7 +661,10 @@ fun RemoteFolderPickerDialog(
             rhythm = PocketIonRowRhythm.ANDROID_M3,
             segmentPosition = PocketIonSegmentedPosition.SINGLE,
             containerColor = colors.surfacePopover,
-            onClick = { showHiddenFolders = !showHiddenFolders },
+            onClick = {
+                showHiddenFolders = !showHiddenFolders
+                haptics.changed(showHiddenFolders)
+            },
             trailingContent = {
                 PocketIonSwitch(
                     checked = showHiddenFolders,

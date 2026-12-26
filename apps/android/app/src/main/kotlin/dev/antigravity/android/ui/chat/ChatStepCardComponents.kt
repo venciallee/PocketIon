@@ -893,7 +893,6 @@ internal fun UserInputStepView(
                                         borderOverride = bubbleBorder,
                                         onLongClick = {
                                             if (!isQueued && (!copyableText.isNullOrBlank() || canRevert)) {
-                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                                 userMenuAnchorOffset = Offset.Zero
                                                 userMenuExpanded = true
                                             }
@@ -4038,7 +4037,6 @@ private fun PlannerResponseStepView(
             // 32dp round action buttons (Copy · Fork · Good · Bad · time) — latest assistant reply only (UE v3 Simple)
             if (showFooterActions && isLatestAssistantReply && !isStepActivelyStreaming) {
                 fun handleThumbTap(kind: MessageFeedbackKind) {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     val isTurningOn = selectedFeedback != kind
                     onSelectFeedback(kind)
                     feedbackToastJob?.cancel()
@@ -5274,7 +5272,6 @@ private fun ChatApprovalActionRow(
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
-    val haptics = LocalHapticFeedback.current
     val pillShape = RoundedCornerShape(24.dp)
     val denyBorderColor = if (colors.isDark) Color.White.copy(alpha = 0.16f) else colors.cardBorder
     val allowContainerColor = if (enabled) colors.monochromeCtaBackground else colors.surfaceWell
@@ -5349,7 +5346,6 @@ private fun ChatApprovalActionRow(
                             onClick = onAllow,
                             onLongClick = if (hasScopedAllowMenu) {
                                 {
-                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                     allowMenuExpanded = true
                                 }
                             } else {

@@ -45,6 +45,7 @@ import dev.antigravity.android.core.ui.components.AntigravityFileIconContainer
 import dev.antigravity.android.core.ui.components.AntigravityFileIconHelpers
 import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
 import dev.antigravity.android.core.ui.components.PocketIonListRow
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.motion.antigravityTactilePress
@@ -66,6 +67,7 @@ internal fun ArtifactsM3FilterChip(
     modifier: Modifier = Modifier,
 ) {
     val style = LocalPocketIonStyle.current
+    val haptics = rememberAntigravityHaptics()
     val colors = style.colors
     val spacing = style.spacing
     val interactionSource = remember { MutableInteractionSource() }
@@ -82,7 +84,10 @@ internal fun ArtifactsM3FilterChip(
     )
 
     Surface(
-        onClick = onClick,
+        onClick = {
+            if (!selected) haptics.changed()
+            onClick()
+        },
         interactionSource = interactionSource,
         shape = RoundedCornerShape(style.radii.chip),
         color = bgColor,

@@ -60,6 +60,7 @@ import dev.antigravity.android.core.ui.components.AntigravityMaterialSearchBarPi
 import dev.antigravity.android.core.ui.components.AntigravityMaterialSheetContainer
 import dev.antigravity.android.core.ui.components.AntigravityRunningArcIndicator
 import dev.antigravity.android.core.ui.components.PocketIonSwitch
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
@@ -125,6 +126,7 @@ fun HomeBranchPickerSheet(
     val branchLoadError = if (isCloudProject) null else workspaceState.repoBranchErrorByKey[cacheKey]
 
     var searchQuery by rememberSaveable(project.id) { mutableStateOf("") }
+    val haptics = rememberAntigravityHaptics()
     var createNewWorktree by rememberSaveable(project.id) { mutableStateOf(initialCreateNewWorktree) }
     var visibleLimit by remember(project.id) { mutableIntStateOf(RepoBranchesSnapshot.CLIENT_PAGE_SIZE) }
     var isExpanded by remember(project.id) { mutableStateOf(false) }
@@ -406,6 +408,7 @@ fun HomeBranchPickerSheet(
                     .navigationBarsPadding()
                     .clickable(role = Role.Switch) {
                         createNewWorktree = !createNewWorktree
+                        haptics.changed(createNewWorktree)
                     }
                     .padding(horizontal = spacing.s16, vertical = spacing.s12)
                     .testTag("home-branch-new-worktree-row"),

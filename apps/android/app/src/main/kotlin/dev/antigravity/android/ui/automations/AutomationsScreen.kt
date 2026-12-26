@@ -87,6 +87,7 @@ import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
 import dev.antigravity.android.core.ui.components.PocketIonTopAppBar
 import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
 import dev.antigravity.android.core.ui.components.StatusDot
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
@@ -1109,6 +1110,7 @@ fun AutomationDetailScreen(
         else -> tr("Scheduled", "已计划")
     }
 
+    val haptics = rememberAntigravityHaptics()
     val togglePaused: () -> Unit = {
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             val rpc = if (coordinator.isVerificationMode) null else coordinator.connectionStore.activeClient()
@@ -1223,7 +1225,10 @@ fun AutomationDetailScreen(
                         modifier = Modifier
                             .height(style.metrics.buttonSmallHeight)
                             .clip(RoundedCornerShape(radii.capsule))
-                            .clickable(role = Role.Switch, onClick = togglePaused)
+                            .clickable(role = Role.Switch) {
+                                haptics.changed(isPaused)
+                                togglePaused()
+                            }
                             .padding(end = spacing.s10)
                             .testTag("btn-automation-pause-resume"),
                         verticalAlignment = Alignment.CenterVertically,

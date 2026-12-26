@@ -1,6 +1,5 @@
 package dev.antigravity.android.ui.chat
 
-import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -67,7 +66,6 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
@@ -91,6 +89,7 @@ import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
 import dev.antigravity.android.core.ui.components.PocketIonFloatingMenuRow
 import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
 import dev.antigravity.android.core.ui.components.TimedLine
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.icons.toMaterialIcon
@@ -1257,7 +1256,7 @@ fun V3ComposerSendButton(
 
     val style = LocalPocketIonStyle.current
     val colors = style.colors
-    val view = LocalView.current
+    val haptics = rememberAntigravityHaptics()
 
     val queuesOnTap = !isEditingQueuedMessage && canSendNow && isRunning && !isWaitingForInput && !isHostOffline
     val canOfferSendNow = queuesOnTap
@@ -1332,7 +1331,8 @@ fun V3ComposerSendButton(
                     onClickLabel = actionContentDescription,
                     onLongClickLabel = if (canOfferSendNow) sendNowLabel else null,
                     onClick = {
-                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                        // Saving a queued message again sends nothing.
+                        if (!isEditingQueuedMessage) haptics.sent()
                         when {
                             isEditingQueuedMessage -> onConfirmQueuedEdit()
                             showStopAction -> onStop()
@@ -1342,7 +1342,6 @@ fun V3ComposerSendButton(
                     },
                     onLongClick = if (canOfferSendNow) {
                         {
-                            view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                             sendNowMenuExpanded = true
                         }
                     } else {
@@ -1355,6 +1354,7 @@ fun V3ComposerSendButton(
                         customActions = listOf(
                             CustomAccessibilityAction(label = sendNowLabel) {
                                 sendNowMenuExpanded = false
+                                haptics.sent()
                                 onSendNow()
                                 true
                             },
@@ -1411,7 +1411,7 @@ fun V3ComposerSendButton(
                 leadingIcon = Icons.Rounded.Bolt,
                 onClick = {
                     sendNowMenuExpanded = false
-                    view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                    haptics.sent()
                     onSendNow()
                 },
                 modifier = Modifier.testTag("composer-send-now-action"),

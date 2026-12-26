@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -53,6 +54,8 @@ import dev.antigravity.android.core.ui.components.PocketIonStatusBanner
 import dev.antigravity.android.core.ui.components.PocketIonTopAppBar
 import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
 import dev.antigravity.android.core.ui.components.spokenAs
+import dev.antigravity.android.core.ui.haptics.ended
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
@@ -146,6 +149,7 @@ fun ImplementationPlanReviewScreen(
     // The approval outlives this screen, so coming back must not offer to send it a second time.
     val isApproving = isApprovingHere || chatState.hasInFlightSend(activeCascadeId) ||
         (waitingStep != null && chatState.isSubmittingApproval(activeCascadeId, waitingStep))
+    val haptics = rememberAntigravityHaptics()
     var approvalError by remember(activeCascadeId) { mutableStateOf<String?>(null) }
     var copiedNotice by remember(activeCascadeId) { mutableStateOf<String?>(null) }
     var showOverflowMenu by remember { mutableStateOf(false) }
@@ -341,6 +345,7 @@ fun ImplementationPlanReviewScreen(
                                 return@PocketIonPrimaryButton
                             }
                             isApprovingHere = true
+                            val askedAtMs = SystemClock.elapsedRealtime()
                             (sendScope ?: scope).launch(start = CoroutineStart.UNDISPATCHED) {
                                 try {
                                     coordinator.notifyUserTaskDispatched()
@@ -372,10 +377,14 @@ fun ImplementationPlanReviewScreen(
                                     }
                                     coordinator.reviewStore.proceedPlan()
                                     // The user may have left already; do not navigate away from where they are now.
-                                    if (scope.isActive) onProceed()
+                                    if (scope.isActive) {
+                                        haptics.ended(hasWorked = true, waitedMs = SystemClock.elapsedRealtime() - askedAtMs)
+                                        onProceed()
+                                    }
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (t: Throwable) {
+                                    if (scope.isActive) haptics.failed()
                                     approvalError = t.message?.takeIf { it.isNotBlank() }
                                         ?: lang.t("Failed to approve plan. Please try again.", "批准计划失败，请重试。")
                                 } finally {

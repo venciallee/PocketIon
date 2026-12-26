@@ -55,6 +55,7 @@ import dev.antigravity.android.core.ui.components.PocketIonModalSheet
 import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSwitch
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
@@ -111,6 +112,7 @@ private fun FeedbackIssueSheetContent(
     onDismiss: () -> Unit,
 ) {
     val style = LocalPocketIonStyle.current
+    val haptics = rememberAntigravityHaptics()
     val colors = style.colors
     val lang = LocalAppLanguage.current
     val context = LocalContext.current
@@ -160,12 +162,14 @@ private fun FeedbackIssueSheetContent(
             result.onSuccess { posted ->
                 activeError = null
                 countdownJob?.cancel()
+                haptics.worked()
                 onCompleted(FeedbackSubmissionOutcome.Posted(posted))
                 onDismiss()
             }.onFailure { throwable ->
                 val mapped = (throwable as? FeedbackErrorException)?.error
                     ?: FeedbackGitHubError.Unknown(throwable.message.orEmpty())
                 activeError = mapped
+                haptics.failed()
             }
         }
     }
@@ -287,7 +291,10 @@ private fun FeedbackIssueSheetContent(
                                 modifier = Modifier
                                     .weight(1f)
                                     .clip(RoundedCornerShape(999.dp))
-                                    .clickable { draft = draft.copy(kind = kind) }
+                                    .clickable {
+                                        if (!selected) haptics.changed()
+                                        draft = draft.copy(kind = kind)
+                                    }
                                     .testTag("btn-feedback-kind-${kind.rawValue}"),
                             ) {
                                 Text(

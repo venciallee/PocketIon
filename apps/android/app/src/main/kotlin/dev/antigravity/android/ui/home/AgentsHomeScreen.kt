@@ -1,7 +1,7 @@
 package dev.antigravity.android.ui.home
 
 import android.os.Build
-import android.view.HapticFeedbackConstants
+import android.os.SystemClock
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ContentTransform
@@ -142,7 +142,6 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -209,6 +208,8 @@ import dev.antigravity.shared.model.ComposerAttachmentChip
 import dev.antigravity.shared.model.PromptCapsuleKind
 import dev.antigravity.shared.model.RemoteConnectionChannel
 import androidx.compose.material.icons.rounded.Public
+import dev.antigravity.android.core.ui.haptics.ended
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.ui.chat.AddContextSheetScreen
 import dev.antigravity.android.ui.chat.ComposerModelAssistChip
 import dev.antigravity.android.ui.chat.MentionAutocompletePopup
@@ -669,7 +670,7 @@ fun AgentsHomeScreen(
     val voiceController = rememberVoiceDictationController()
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
-    val view = LocalView.current
+    val haptics = rememberAntigravityHaptics()
     val modelPillParts = formatComposerModelPillParts(
         model = settingsState.selectedModel,
         selectedEffort = settingsState.selectedEffort,
@@ -976,23 +977,6 @@ fun AgentsHomeScreen(
         }
     }
 
-    fun performBatchHaptic(isSuccess: Boolean) {
-        val constant = if (isSuccess) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                HapticFeedbackConstants.CONFIRM
-            } else {
-                HapticFeedbackConstants.KEYBOARD_TAP
-            }
-        } else {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                HapticFeedbackConstants.REJECT
-            } else {
-                HapticFeedbackConstants.LONG_PRESS
-            }
-        }
-        view.performHapticFeedback(constant)
-    }
-
     fun launchBatchApprovals(
         targetSummaries: List<CascadeSummary>,
         isSingleRetry: Boolean,
@@ -1010,6 +994,7 @@ fun AgentsHomeScreen(
         targetIds.forEach { failedApprovalReasons.remove(it) }
         val isZh = lang == AppLanguage.ZH_HANS
 
+        val askedAtMs = SystemClock.elapsedRealtime()
         effectiveSendScope.launch {
             val approvedIds = HashSet<String>()
             val unanswered = targetIds.toHashSet()
@@ -1044,10 +1029,8 @@ fun AgentsHomeScreen(
             unanswered.forEach { approvals.answer(it, isApproved = false, isBatch = isBatch) }
             if (isBatch) approvals.finishBatch(isAllApproved = approvedIds.size == targetIds.size)
 
-            if (failedCount > 0) {
-                performBatchHaptic(isSuccess = false)
-            } else if (approvedIds.isNotEmpty()) {
-                performBatchHaptic(isSuccess = true)
+            if (failedCount > 0 || approvedIds.isNotEmpty()) {
+                haptics.ended(hasWorked = failedCount == 0, waitedMs = SystemClock.elapsedRealtime() - askedAtMs)
             }
 
             // "Approved" for half a second, then the approved rows leave together.
@@ -1117,7 +1100,6 @@ fun AgentsHomeScreen(
             } else null,
             onRetryClick = if (failureReason != null && isCurrentHostOnline) {
                 {
-                    view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                     launchBatchApprovals(
                         targetSummaries = listOf(summary),
                         isSingleRetry = true,
@@ -1128,7 +1110,6 @@ fun AgentsHomeScreen(
             },
             cascadeIdForTags = summary.cascadeId,
             onClick = {
-                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                 openHomeRow(summary.cascadeId, inSheet)
             },
             modifier = if (inSheet) {
@@ -1216,7 +1197,6 @@ fun AgentsHomeScreen(
             segmentPosition = pos,
             dotModifier = dotModifier,
             onClick = {
-                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                 openHomeRow(summary.cascadeId, inSheet)
             },
             modifier = Modifier.testTag(
@@ -1232,7 +1212,6 @@ fun AgentsHomeScreen(
             total = waitingApprovalSummaries.size,
             motion = homeMotion,
             onClick = {
-                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                 launchBatchApprovals(targetSummaries = waitingApprovalSummaries, isSingleRetry = false)
             },
             modifier = buttonModifier,
@@ -1261,7 +1240,6 @@ fun AgentsHomeScreen(
                 segmentPosition = pos,
                 trailingContent = { if (mark == null) HomeRowChevron(contentDescription = null) },
                 onClick = {
-                    view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                     // After Mark all read there is nothing left to list.
                     if (section.wave == null) openList = section.list
                 },
@@ -1343,7 +1321,6 @@ fun AgentsHomeScreen(
                             isRead = section.wave != null,
                             motion = homeMotion,
                             onClick = {
-                                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                                 // The store writes at once; only the picture takes its time.
                                 if (homeMotion != HomeMotion.NONE) readWave.start(unreadSummaries)
                                 coordinator.markHomeUnreadReadWithUndo(unreadSummaries)
@@ -2524,11 +2501,11 @@ fun AgentsHomeScreen(
                                 isRecording = voiceController.isRecording,
                                 isFinishingForSend = voiceController.isFinishingForSend,
                                 onCancel = {
-                                    view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                    haptics.sent()
                                     voiceController.cancelRecordingAndRestoreDraft()
                                 },
                                 onStopToEdit = {
-                                    view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                    haptics.sent()
                                     voiceController.stopRecordingAndKeepDraft()
                                     if (draftText.isNotBlank() || voiceController.confirmedTranscript.isNotBlank()) {
                                         runCatching { homeInputFocusRequester.requestFocus() }
@@ -2573,7 +2550,7 @@ fun AgentsHomeScreen(
                                 }
                             }
                             val triggerHomeVoice: () -> Unit = {
-                                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                haptics.sent()
                                 voiceController.toggleRecording(
                                     existingDraft = draftText,
                                     appLanguage = lang,
@@ -3015,7 +2992,7 @@ fun AgentsHomeScreen(
                                                 role = Role.Button,
                                                 onClickLabel = homeSendCd,
                                                 onClick = {
-                                                    view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                                    haptics.sent()
                                                     submitHomePrompt()
                                                     keyboardController?.hide()
                                                     focusManager.clearFocus()
@@ -5665,10 +5642,8 @@ private fun DrawerPinnedSectionHeader(
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.antigravityColors
-    val view = LocalView.current
     val pinnedLabel = tr("Pinned", "已置顶")
     val togglePinned = {
-        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
         val collapsing = !isCollapsed
         coordinator.workspaceStore.togglePinnedSectionCollapsed(
             persist = !coordinator.isVerificationMode,

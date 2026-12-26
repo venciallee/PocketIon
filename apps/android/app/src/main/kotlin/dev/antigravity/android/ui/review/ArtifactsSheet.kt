@@ -11,8 +11,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -117,7 +115,6 @@ fun ArtifactsSheet(
     modifier: Modifier = Modifier,
 ) {
     val lang = LocalAppLanguage.current
-    val haptics = LocalHapticFeedback.current
     val uriHandler = LocalUriHandler.current
 
     val orchState by coordinator.orchestrationStore.state.collectAsStateWithLifecycle()
@@ -145,7 +142,6 @@ fun ArtifactsSheet(
     val tab = selectedTab.takeIf { it in made.tabs } ?: ArtifactsSheetFilterTab.ALL
 
     fun open(target: ArtifactsSheetDrilldown) {
-        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         if (target is ArtifactsSheetDrilldown.Artifact) coordinator.reviewStore.selectArtifact(target.artifact.artifactPath)
         drilldownTarget = target
     }
@@ -191,7 +187,6 @@ fun ArtifactsSheet(
                         selected = tab == candidate,
                         onClick = {
                             if (selectedTab != candidate) {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 selectedTab = candidate
                             }
                         },
@@ -261,7 +256,6 @@ fun ArtifactsSheet(
             item(key = "review-all-changes") {
                 ReviewAllChangesButton(
                     onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         openReview()
                     },
                 )

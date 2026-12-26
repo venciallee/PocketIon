@@ -108,6 +108,7 @@ import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
 import dev.antigravity.android.core.ui.components.PocketIonStatusBanner
 import dev.antigravity.android.core.ui.components.PocketIonTopAppBar
 import dev.antigravity.android.core.ui.components.StatusDot
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.icons.toAccentSlot
 import dev.antigravity.android.core.ui.icons.toMaterialIcon
@@ -1718,6 +1719,7 @@ private fun SettingsAppearanceSubpage(
     modifier: Modifier = Modifier,
 ) {
     val style = LocalPocketIonStyle.current
+    val haptics = rememberAntigravityHaptics()
     val colors = style.colors
     val spacing = style.spacing
     val lang = LocalAppLanguage.current
@@ -1776,6 +1778,7 @@ private fun SettingsAppearanceSubpage(
                     ),
                     segmentPosition = PocketIonSegmentedPosition.SINGLE,
                     onClick = {
+                        haptics.changed(!appearance.useDynamicColor)
                         coordinator.settingsStore.updateAppearance {
                             it.copy(useDynamicColor = !it.useDynamicColor)
                         }
@@ -1806,6 +1809,7 @@ private fun AppearancePreviewCard(
     modifier: Modifier = Modifier,
 ) {
     val style = LocalPocketIonStyle.current
+    val haptics = rememberAntigravityHaptics()
     val colors = style.colors
     val spacing = style.spacing
     val lightPalette = remember { AntigravityDesignTokens.extendedColors(darkTheme = false) }
@@ -1825,7 +1829,10 @@ private fun AppearancePreviewCard(
                 interactionSource = interactionSource,
                 indication = null,
                 role = Role.RadioButton,
-                onClick = onClick,
+                onClick = {
+                    if (!selected) haptics.changed()
+                    onClick()
+                },
             )
             .semantics { this.selected = selected },
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -2159,6 +2166,7 @@ private fun PermissionScopeSegmentedControl(
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val metrics = style.metrics
+    val haptics = rememberAntigravityHaptics()
     val shape = RoundedCornerShape(style.radii.buttonSmall)
     val options = listOf(
         Triple(false, tr("This Mac/PC", "本机电脑"), "settings-permissions-scope-local"),
@@ -2206,7 +2214,10 @@ private fun PermissionScopeSegmentedControl(
                     .background(segBg)
                     .clickable(
                         role = Role.RadioButton,
-                        onClick = { onSelectScope(remoteFlag) },
+                        onClick = {
+                            if (!isSelected) haptics.changed()
+                            onSelectScope(remoteFlag)
+                        },
                     )
                     .semantics { selected = isSelected }
                     .testTag(tag),
@@ -2251,6 +2262,7 @@ private fun SettingsNotificationsSubpage(
     modifier: Modifier = Modifier,
 ) {
     val style = LocalPocketIonStyle.current
+    val haptics = rememberAntigravityHaptics()
     val colors = style.colors
 
     SettingsSubpageScaffold(
@@ -2273,6 +2285,7 @@ private fun SettingsNotificationsSubpage(
                 },
                 onClick = {
                     val next = !appearance.notificationsEnabled
+                    haptics.changed(next)
                     coordinator.settingsStore.updateAppearance { it.copy(notificationsEnabled = next) }
                     if (next) onRequestNotificationPermission()
                 },
@@ -2298,6 +2311,7 @@ private fun SettingsNotificationsSubpage(
                     )
                 },
                 onClick = {
+                    haptics.changed(!appearance.suppressManualStopNotification)
                     coordinator.settingsStore.updateAppearance {
                         it.copy(suppressManualStopNotification = !it.suppressManualStopNotification)
                     }
@@ -2333,6 +2347,7 @@ private fun SettingsNotificationsSubpage(
                     },
                     onClick = {
                         val next = !appearance.liveUpdatesEnabled
+                        haptics.changed(next)
                         coordinator.settingsStore.updateAppearance { it.copy(liveUpdatesEnabled = next) }
                         if (next) onRequestNotificationPermission()
                     },

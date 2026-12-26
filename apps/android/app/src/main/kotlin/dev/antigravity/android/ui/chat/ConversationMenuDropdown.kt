@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.ui.components.PocketIonDropdownMenu
 import dev.antigravity.android.core.ui.components.PocketIonMenuDivider
 import dev.antigravity.android.core.ui.components.PocketIonMenuItem
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.shared.model.ConversationMenuGroup
@@ -56,6 +57,7 @@ fun ConversationMenuDropdown(
     onArchiveToggle: () -> Unit = {},
     onDelete: () -> Unit = {},
 ) {
+    val haptics = rememberAntigravityHaptics()
     var isForkSubmenuExpanded by remember(expanded) { mutableStateOf(false) }
     val openGroups = remember(expanded) { groups }
     val isChatMenu = openGroups.any { group -> group.id == ConversationMenuGroupId.LOOK }
@@ -95,7 +97,10 @@ fun ConversationMenuDropdown(
                         onClick = {
                             dismiss()
                             when (item.id) {
-                                ConversationMenuItemId.STOP -> if (groups.stillOffer(item)) onStop()
+                                ConversationMenuItemId.STOP -> if (groups.stillOffer(item)) {
+                                    haptics.sent()
+                                    onStop()
+                                }
                                 ConversationMenuItemId.OVERVIEW -> onOverview()
                                 ConversationMenuItemId.PIN_TOGGLE -> if (groups.stillOffer(item)) onPinToggle()
                                 ConversationMenuItemId.UNREAD_TOGGLE -> if (groups.stillOffer(item)) onUnreadToggle()

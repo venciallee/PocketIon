@@ -56,9 +56,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -89,6 +87,7 @@ import dev.antigravity.android.core.ui.components.PocketIonSwitch
 import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
 import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
 import dev.antigravity.android.core.ui.components.pocketIonSegmentedShape
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
@@ -135,7 +134,6 @@ fun ModelAndModeSheetScreen(
     val reducedMotion = style.reducedMotion
     val lang = LocalAppLanguage.current
     val context = LocalContext.current
-    val haptics = LocalHapticFeedback.current
     val coroutineScope = rememberCoroutineScope()
 
     val settingsState by coordinator.settingsStore.state.collectAsStateWithLifecycle()
@@ -489,7 +487,6 @@ fun ModelAndModeSheetScreen(
                                         selectedModelId = selectedModelId,
                                         checked = orchestratorSelected,
                                         onToggle = { enable ->
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             if (enable) {
                                                 coordinator.settingsStore.selectModelForConversation(
                                                     cascadeId = scopedCascadeId,
@@ -507,7 +504,6 @@ fun ModelAndModeSheetScreen(
                                             }
                                         },
                                         onSelectPreset = { presetId ->
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             coordinator.settingsStore.selectModelForConversation(
                                                 cascadeId = scopedCascadeId,
                                                 modelId = presetId,
@@ -523,7 +519,6 @@ fun ModelAndModeSheetScreen(
                                         model = floatingSelectedModel,
                                         selectedEffort = selectedEffort,
                                         onSelectEffort = { level ->
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             coordinator.settingsStore.selectThinkingEffortForConversation(
                                                 cascadeId = scopedCascadeId,
                                                 effort = level,
@@ -536,7 +531,6 @@ fun ModelAndModeSheetScreen(
                                 val hasMoreModels = extraModels.isNotEmpty()
                                 if (unselectedPrimaryModels.isNotEmpty() || hasMoreModels) {
                                     val selectModel: (CascadeModelConfig) -> Unit = { model ->
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         coordinator.settingsStore.selectModelForConversation(
                                             cascadeId = scopedCascadeId,
                                             modelId = model.modelId,
@@ -794,6 +788,7 @@ private fun OrchestratorSwitchCard(
     onSelectPreset: (String) -> Unit,
 ) {
     val style = LocalPocketIonStyle.current
+    val haptics = rememberAntigravityHaptics()
     val colors = style.colors
     val spacing = style.spacing
     val reducedMotion = style.reducedMotion
@@ -811,7 +806,10 @@ private fun OrchestratorSwitchCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(role = Role.Switch) { onToggle(!checked) }
+                .clickable(role = Role.Switch) {
+                    haptics.changed(!checked)
+                    onToggle(!checked)
+                }
                 .padding(horizontal = spacing.s16, vertical = spacing.s12),
             verticalArrangement = Arrangement.spacedBy(spacing.s12),
         ) {

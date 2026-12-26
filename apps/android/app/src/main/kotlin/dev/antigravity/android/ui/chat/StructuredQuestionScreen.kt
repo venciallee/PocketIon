@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.core.ui.components.AntigravityBackButton
 import dev.antigravity.android.core.ui.components.PocketIonTopAppBar
+import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
@@ -106,6 +107,7 @@ fun StructuredQuestionScreen(
     var answerError by remember { mutableStateOf<String?>(null) }
     var isSubmitting by remember { mutableStateOf(false) }
     val voiceController = rememberVoiceDictationController()
+    val haptics = rememberAntigravityHaptics()
 
     /** Says that the answer was sent only once it was. Returns false when there was nothing to answer. */
     fun sendAnswer(
@@ -117,18 +119,21 @@ fun StructuredQuestionScreen(
         answerError = null
         submittedBanner = null
         if (coordinator.isVerificationMode) {
+            haptics.sent()
             submittedBanner = sentText
             onSent()
             return true
         }
         val waiting = chatState.activePendingWaitingStep
         if (waiting == null) {
+            haptics.failed()
             answerError = lang.t(
                 "This question is no longer waiting for an answer.",
                 "这个问题已不再等待回答。",
             )
             return false
         }
+        haptics.sent()
         isSubmitting = true
         scope.launch {
             try {
@@ -143,6 +148,7 @@ fun StructuredQuestionScreen(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
+                haptics.failed()
                 answerError = e.message?.takeIf { it.isNotBlank() }
                     ?: lang.t("Couldn't send your answer. Try again.", "回答发送失败，请重试。")
             } finally {
@@ -367,6 +373,7 @@ fun StructuredQuestionScreen(
                                             .filter { it.isNotEmpty() }
                                             .joinToString(" ")
                                             .ifBlank { null }
+                                        haptics.sent()
                                         voiceController.toggleRecording(
                                             existingDraft = freeformReply,
                                             appLanguage = lang,
