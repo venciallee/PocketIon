@@ -95,10 +95,46 @@ public enum PocketIonSpec {
         public static let height: CGFloat = 50
         /// Its corner, with one line and with more
         public static let corner: CGFloat = 25
-        /// Room for + and for send, stop and speak. The circle is as big
+        /// Room for + and for send, stop and speak
         public static let button: CGFloat = 36
+        /// The circle of send and stop in that room
+        public static let circle: CGFloat = 36
         /// From that button to the sides and the bottom
         public static let inset: CGFloat = 7
+    }
+
+    public enum Chip {
+        /// Before the glyph of what you add to a message. The chip is as high as Button.chip
+        public static let before: CGFloat = 10
+        /// Between glyph, name and ✕, and after the ✕
+        public static let between: CGFloat = 6
+        /// Its glyph, the only thing with a colour
+        public static let glyph: CGFloat = 16
+        /// Its ✕. The touch is 44, 48 on Android
+        public static let remove: CGFloat = 13
+        /// The room the ✕ stands in the middle of
+        public static let removeRoom: CGFloat = 20
+        /// The glyph in a sent message, in the line of the text. It grows with it
+        public static let inMessage: CGFloat = 15
+        /// From that glyph to the name
+        public static let inMessageGap: CGFloat = 3
+    }
+
+    public enum Top {
+        /// Room on top of a conversation, the same in every state
+        public static let place: CGFloat = 44
+        /// What it says there about earlier messages
+        public static let capsule: CGFloat = 30
+        /// The ring there, alone or before the words
+        public static let ring: CGFloat = 14
+        /// The ring of a list that is pulled, with what is around it
+        public static let refresh: CGFloat = 40
+        /// That ring without what is around it, its line included. Android: Material’s
+        public static let arc: CGFloat = 22
+        /// Its line, while it is pulled and while it turns
+        public static let line: CGFloat = 2.2
+        /// The page rests this much lower while it refreshes
+        public static let room: CGFloat = 60
     }
 
     public enum SignIn {
@@ -124,6 +160,25 @@ public enum PocketIonSpec {
         public static let lock: CGFloat = 11
         /// How far the page has loaded, under the bar
         public static let line: CGFloat = 2
+    }
+
+    public enum NewPage {
+        /// The tile in the middle of a page nobody has written in yet. It doesn’t grow with the text
+        public static let tile: CGFloat = 56
+        /// Its corner
+        public static let corner: CGFloat = 16
+        /// What stands on it
+        public static let glyph: CGFloat = 28
+        /// From the tile to the title
+        public static let underTile: CGFloat = 16
+        /// From the title to the line under it
+        public static let underTitle: CGFloat = 8
+        /// The words are at most this wide
+        public static let text: CGFloat = 310
+        /// From the line to Retry
+        public static let aboveButton: CGFloat = 16
+        /// Between the two pills, and from them to the composer
+        public static let pills: CGFloat = 8
     }
 
     public enum Computer {
@@ -183,10 +238,14 @@ public enum PocketIonSpec {
     public enum Limit {
         /// Pinned conversations in the sidebar, then “9 more”. One more than this shows all
         public static let pinned: Int = 5
-        /// Text size in per cent from which a name in the sidebar has two lines, and its time or its number a line of its own. On iPhone the accessibility sizes
+        /// Text size in per cent from which a name in the sidebar has two lines, its time or its number a line of its own, and the model a line of its own in the composer. On iPhone the accessibility sizes
         public static let largeText: Int = 150
         /// Grey rows while a list comes
         public static let skeletonRows: Int = 5
+        /// A long name on a chip is shortened in the middle and keeps at least this many characters
+        public static let chipName: Int = 12
+        /// Lines of chips above the text, and half of the next one, which shows that there are more. The rest scrolls
+        public static let chipLines: Int = 3
     }
 
     /// 0xRRGGBB
@@ -268,6 +327,28 @@ public enum PocketIonSpec {
         /// A row, a box
         public static let rowScale: CGFloat = 1
         public static let rowOpacity: Double = 0.88
+    }
+
+    /// The brand mark: a ring with a gap at the top right, >_ in it, and in the gap a dot for what needs a look
+    public enum Mark {
+        /// The square all of these are measured in
+        public static let grid: CGFloat = 24
+        /// The ring and the prompt
+        public static let line: CGFloat = 2.2
+        /// The same on the Watch, where it is small and on black
+        public static let watchLine: CGFloat = 2.3
+        /// The ring, around the middle of the square
+        public static let radius: CGFloat = 8.2
+        /// Where the ring starts, in degrees from the right, clockwise
+        public static let start: CGFloat = -25
+        /// How far it goes; what is left is the gap for the dot
+        public static let sweep: CGFloat = 305
+        /// The dot, across. No edge around it
+        public static let dot: CGFloat = 3.8
+        /// Its middle, from the left
+        public static let dotX: CGFloat = 17.05
+        /// Its middle, from the top
+        public static let dotY: CGFloat = 5.54
     }
 
     /// What moves, and how. Seconds, points, shares of 1 and degrees.
@@ -387,6 +468,8 @@ public enum PocketIonSpec {
             public static let latest: Double = 0.8
             /// One more round while it waits
             public static let round: Double = 0.9
+            /// iPhone: the ring starts to move, while the system’s own picture fades out over it
+            public static let ringAfter: Double = 0.08
             /// The first round ends this much after go
             public static let turnAfter: Double = 0.06
             /// The mark is pressed
@@ -401,6 +484,8 @@ public enum PocketIonSpec {
             public static let beyond: CGFloat = 24
             /// Its line ends at
             public static let line: CGFloat = 1.5
+            /// and gets thinner with the radius, to the power of
+            public static let lineThins: Double = 0.8
             /// Inside, Home is clear up to this part of the ring
             public static let holeClear: CGFloat = 0.84
             /// The same when phone and app differ in light and dark
@@ -411,6 +496,12 @@ public enum PocketIonSpec {
             public static let colourTo: Double = 0.32
             /// The prompt gets small and fades, from go
             public static let promptOut: Double = 0.12
+            /// to
+            public static let promptScale: CGFloat = 0.4
+            /// Android: the disc behind the mark gets small and fades, from go
+            public static let discOut: Double = 0.17
+            /// to
+            public static let discScale: CGFloat = 0.55
             /// The words fade, from go
             public static let wordsOut: Double = 0.14
             /// Home starts to grow, from go
@@ -431,14 +522,29 @@ public enum PocketIonSpec {
             public static let ionTo: Double = 0.18
             /// The others grow, from go
             public static let ionIn: Double = 0.11
+            /// The dot of the first row starts this far round the ring from its gap
+            public static let ionFirst: Double = 120
+            /// of the second row
+            public static let ionSecond: Double = 60
+            /// of the third row
+            public static let ionThird: Double = 180
+            /// A dot gets slower on its way: what is left of the time, to the power of
+            public static let ionSlows: Double = 1.6
             /// A dot that has landed swells once, to
             public static let swell: CGFloat = 1.5
             /// in
             public static let swellTime: Double = 0.26
             /// An icon that lands springs up from
             public static let iconScale: CGFloat = 0.35
+            /// Home and all its marks stand still, from go
+            public static let done: Double = 1
             /// Opened on another page, or Reduce Motion: the launch screen fades
             public static let fade: Double = 0.2
+        }
+
+        public enum Composer {
+            /// Send stays where it is while nothing can be sent, this strong
+            public static let blocked: CGFloat = 0.42
         }
 
         public enum SignIn {
@@ -459,6 +565,10 @@ public enum PocketIonSpec {
             public static let leave: Double = 0.12
             /// Pieces of the new ring
             public static let pieces: Int = 24
+            /// Each reaches into the next by
+            public static let overlap: Double = 0.6
+            /// Each is thinner than the ring by this many pixels
+            public static let thinner: CGFloat = 1.2
             /// From one piece to the next
             public static let step: Double = 0.03
             /// One piece fades in
@@ -596,8 +706,48 @@ public enum PocketIonWords {
     public static func close(_ language: AppLanguage) -> String { language.t("Close", "关闭") }
     /// Only read aloud, for a row that can’t be picked. Its second line says why. Not: Disabled
     public static func notAvailable(_ language: AppLanguage) -> String { language.t("Not available", "不可用") }
+    /// Puts a message back into the box. Not: Modify, Re-edit
+    public static func edit(_ language: AppLanguage) -> String { language.t("Edit", "编辑") }
     /// Only read aloud, for the button that empties a search field. Not: Reset
     public static func clearSearch(_ language: AppLanguage) -> String { language.t("Clear search", "清除搜索内容") }
+    /// On top of a conversation, the button that gets more. Not: Load earlier messages
+    public static func earlierMessages(_ language: AppLanguage) -> String { language.t("Earlier messages", "更早消息") }
+    /// On top of a conversation, while they come, for more than 2 s. Not: Loading earlier messages
+    public static func gettingEarlier(_ language: AppLanguage) -> String { language.t("Getting earlier messages", "正在获取更早消息") }
+    /// On top of a conversation, while they come, for more than 10 s. Not: Slow network
+    public static func slowConnection(_ language: AppLanguage) -> String { language.t("Slow connection", "网络较慢") }
+    /// On top of a conversation, when they didn’t come. With Retry. Not: Retry loading earlier messages
+    public static func couldntLoadEarlier(_ language: AppLanguage) -> String { language.t("Couldn’t load earlier messages", "无法加载更早消息") }
+    /// On top of a conversation, between two lines, when nothing is older. Not: Reached earliest message
+    public static func beginning(_ language: AppLanguage) -> String { language.t("Beginning", "最早的消息") }
+    /// Only read aloud, for the ring of a list that was pulled. Not: Loading
+    public static func refreshing(_ language: AppLanguage) -> String { language.t("Refreshing", "正在刷新") }
+    /// Only read aloud, for the ring of a list while the finger pulls it. Not: Release to refresh
+    public static func pullToRefresh(_ language: AppLanguage) -> String { language.t("Pull to refresh", "下拉刷新") }
+    /// A list that was pulled got nothing. With Retry. Not: Refresh failed
+    public static func couldntRefresh(_ language: AppLanguage) -> String { language.t("Couldn’t refresh", "无法刷新") }
+    /// The bar over an automation that wasn’t sent yet. Not: New Automation, Create automation
+    public static func newAutomation(_ language: AppLanguage) -> String { language.t("New automation", "新建自动化") }
+    /// The bar over a conversation that wasn’t sent yet. Not: New chat, New session
+    public static func newConversation(_ language: AppLanguage) -> String { language.t("New conversation", "新建对话") }
+    /// The middle of a new automation. Not: Create Automation with Prompt
+    public static func whatToRun(_ language: AppLanguage) -> String { language.t("Say what should run, and when", "说说要做什么、什么时候做") }
+    /// The line under it. Not: Review or edit the prompt below, then tap Send
+    public static func agentSetsItUp(_ language: AppLanguage) -> String { language.t("The agent sets up the schedule with you.", "Agent 会和你一起定好计划。") }
+    /// The middle of a new conversation, without a line under it. Not: Conversation Ready
+    public static func whatToBuild(_ language: AppLanguage) -> String { language.t("What should we build?", "要做点什么？") }
+    /// The title when the phone itself has no internet. Not: Offline, You are offline
+    public static func noInternet(_ language: AppLanguage) -> String { language.t("No internet connection", "无网络连接") }
+    /// The computer can’t be reached and there is no other one. Not: Cannot send
+    public static func sendWhenItIsBack(_ language: AppLanguage) -> String { language.t("Your text is kept. Send it when the computer is back.", "文字会保留。等电脑恢复后发送。") }
+    /// The same with another computer to pick. Not: Switch to an online device below to continue
+    public static func sendWhenItIsBackOrPick(_ language: AppLanguage) -> String { language.t("Your text is kept. Send it when the computer is back, or pick another one below.", "文字会保留。等电脑恢复后发送，或在下方换一台。") }
+    /// Under No internet connection. Not: Connect to the internet before sending
+    public static func sendWhenOnline(_ language: AppLanguage) -> String { language.t("Your text is kept. Send it when you are back online.", "文字会保留，联网后再发送。") }
+    /// Only read aloud, for what a tap on the project above the composer does. Not: Select project
+    public static func pickAnotherProject(_ language: AppLanguage) -> String { language.t("Pick another project", "换一个项目") }
+    /// Only read aloud, for what a tap on the computer above the composer does. Not: Target Device, Switch host
+    public static func pickAnotherComputer(_ language: AppLanguage) -> String { language.t("Pick another computer", "换一台电脑") }
     public static func needYou(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) needs you" : "\(count) need you", "\(count) 项等你处理") }
     public static func unread(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) unread", "\(count) 项未读") }
     public static func running(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) running", "\(count) 项运行中") }
@@ -625,6 +775,24 @@ public enum PocketIonWords {
     public static func loading(_ what: String, _ language: AppLanguage) -> String { language.t("Loading \(what)", "正在加载\(what)") }
     /// Under grey bars or a ring, after 2 s. what: the computer’s name. Not: Loading, Please wait
     public static func connectingTo(_ what: String, _ language: AppLanguage) -> String { language.t("Connecting to \(what)", "正在连接 \(what)") }
+    /// The computer doesn’t know a skill any more, under the message that asked for it. what: its name. Not: Unknown skill, Skill not found
+    public static func couldntFind(_ what: String, _ language: AppLanguage) -> String { language.t("Couldn’t find \(what)", "没有找到 \(what)") }
+    /// The ✕ of a chip, only read aloud. what: /automation. Not: Remove workflow, Tap to remove
+    public static func removeWhat(_ what: String, _ language: AppLanguage) -> String { language.t("Remove \(what)", "移除 \(what)") }
+    /// A chip, only read aloud. what: /automation. Not: Workflow
+    public static func command(_ what: String, _ language: AppLanguage) -> String { language.t("\(what), command", "\(what)，命令") }
+    /// A chip, only read aloud. what: its name. Not: Workflow
+    public static func skill(_ what: String, _ language: AppLanguage) -> String { language.t("\(what), skill", "\(what)，技能") }
+    /// A chip, only read aloud. what: its name. Not: Extension
+    public static func plugin(_ what: String, _ language: AppLanguage) -> String { language.t("\(what), plugin", "\(what)，插件") }
+    /// A chip, only read aloud. what: its name. Not: Document
+    public static func file(_ what: String, _ language: AppLanguage) -> String { language.t("\(what), file", "\(what)，文件") }
+    /// A chip, only read aloud. what: its name. Not: Directory
+    public static func folder(_ what: String, _ language: AppLanguage) -> String { language.t("\(what), folder", "\(what)，文件夹") }
+    /// Only read aloud, for the project above the composer. what: its name, or No Project · 无项目. Not: The name alone
+    public static func targetProject(_ what: String, _ language: AppLanguage) -> String { language.t("Project, \(what)", "项目，\(what)") }
+    /// Only read aloud, for the computer above the composer. what: its name. Not: The name alone
+    public static func targetComputer(_ what: String, _ language: AppLanguage) -> String { language.t("Computer, \(what)", "电脑，\(what)") }
     /// 7, 99+
     public static func short(_ count: Int) -> String { count > 99 ? "99+" : "\(count)" }
 }

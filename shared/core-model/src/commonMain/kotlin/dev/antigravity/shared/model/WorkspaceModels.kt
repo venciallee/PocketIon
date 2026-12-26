@@ -1109,18 +1109,13 @@ public object SidebarTaskStatusHelper {
         // A send that failed or is tried again is the phone's own news: it is true without the computer.
         if (hasFailedSend) return SidebarQuickStatusFilter.FAILED
         if (isRetryingSend) return null
-        val state = UeConversationState.of(
-            needsYou = !pendingInteractionTitle.isNullOrBlank() ||
-                status == CortexStepStatus.WAITING ||
-                status == CortexStepStatus.BLOCKED,
-            running = status == CortexStepStatus.IN_PROGRESS ||
-                status == CortexStepStatus.PENDING ||
-                isBackgroundWorking ||
-                hasRunningSubagents,
-            // Opening it or marking it as read puts the dot out, as it does for every other end.
-            failed = status == CortexStepStatus.ERROR && isUnread,
-            unread = isUnread,
-            connected = isConnected,
+        val state = conversationStateOf(
+            status = status,
+            pendingInteractionTitle = pendingInteractionTitle,
+            isUnread = isUnread,
+            isBackgroundWorking = isBackgroundWorking,
+            hasRunningSubagents = hasRunningSubagents,
+            isConnected = isConnected,
         )
         return when (state) {
             UeConversationState.NEEDS_YOU -> SidebarQuickStatusFilter.WAITING

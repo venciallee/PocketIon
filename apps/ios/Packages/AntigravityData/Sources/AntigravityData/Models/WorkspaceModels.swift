@@ -257,12 +257,12 @@ public enum SidebarTaskStatusHelper {
         if hasFailedSend { return .failed }
         if isRetryingSend { return nil }
         let state = PocketIonConversationState.of(
-            needsYou: hasPendingInteraction || status == .waiting || status == .blocked,
-            running: status == .inProgress || status == .pending || isBackgroundWorking || hasRunningSubagents,
-            // Opening it or marking it as read puts the dot out, as it does for every other end.
-            failed: status == .error && isUnread,
-            unread: isUnread,
-            connected: isConnected
+            status: status,
+            hasPendingInteraction: hasPendingInteraction,
+            isUnread: isUnread,
+            isBackgroundWorking: isBackgroundWorking,
+            hasRunningSubagents: hasRunningSubagents,
+            isConnected: isConnected
         )
         switch state {
         case .needsYou: return .waiting

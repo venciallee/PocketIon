@@ -94,6 +94,16 @@ import Testing
         #expect(decide(stopped, after: running(at: now), sentAgo: 1).shouldUpdateApplicationContext)
     }
 
+    @Test("A dot that goes on or out is sent at once", arguments: [WatchSessionStatus.done, .error])
+    func sendsReadAtOnce(status: WatchSessionStatus) {
+        var read = running(status: status, at: now)
+        read.sessions[0].hasUnread = false
+        var unread = read
+        unread.sessions[0].hasUnread = true
+        #expect(decide(read, after: unread, sentAgo: 1).shouldUpdateApplicationContext)
+        #expect(decide(unread, after: read, sentAgo: 1).shouldUpdateApplicationContext)
+    }
+
     @Test("A long step is confirmed before the watch face calls it out of date")
     func confirmsLongStepToClosedApp() {
         let first = running(at: now)
@@ -147,6 +157,19 @@ import Testing
         let soon = now.addingTimeInterval(3)
         #expect(plan.step(for: running(status: .done, at: soon), now: soon) == .now)
         #expect(plan.step(for: running(status: .error, at: soon), now: soon) == .now)
+    }
+
+    @Test("The green dot goes out on the watch face as soon as the conversation is read")
+    func redrawsWhenRead() {
+        func finished(isUnread: Bool) -> WatchCompanionSnapshot {
+            changed {
+                for idx in $0.sessions.indices where $0.sessions[idx].status == .done { $0.sessions[idx].hasUnread = isUnread }
+            }
+        }
+        let plan = WatchComplicationReloadPlan().showing(finished(isUnread: true), at: now)
+        let soon = now.addingTimeInterval(3)
+        #expect(plan.step(for: finished(isUnread: false), now: soon) == .now)
+        #expect(plan.step(for: finished(isUnread: true), now: soon) == .none)
     }
 
     @Test("Progress waits for its turn instead of being dropped")

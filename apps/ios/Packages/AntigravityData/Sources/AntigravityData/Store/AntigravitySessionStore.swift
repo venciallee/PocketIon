@@ -385,6 +385,7 @@ public final class AntigravitySessionStore {
                 preEditQueuedComposerDraft = nil
                 preEditQueuedComposerAttachments = nil
                 preEditQueuedComposerWorkflowCommand = nil
+                preEditQueuedPickedCommands = []
             }
             flushPendingComposerDraftPersistence()
             guard pendingDraftConversation == nil else { return }
@@ -547,6 +548,10 @@ public final class AntigravitySessionStore {
     @ObservationIgnored internal var composerDraftPersistDebounceTask: Task<Void, Never>? = nil
     @ObservationIgnored internal var hasPendingComposerDraftPersist: Bool = false
     public var composerAttachments: [ComposerAttachmentChip] = []
+    /// See `pickedCommands(onHome:)`.
+    internal var pickedCommandsByDraft: [String: Set<String>] = [:]
+    /// `knownCommands`, with what it was made of.
+    @ObservationIgnored internal var knownCommandsMade: (skills: [SkillSummary], live: [SlashCommandItem]?, names: KnownCommands)?
     public var stepFeedbackByStepId: [String: MessageFeedbackKind] = [:]
     public var isForkingConversation: Bool = false
     public var forkProgressTarget: ForkConversationTarget? = nil
@@ -927,6 +932,7 @@ public final class AntigravitySessionStore {
     internal var preEditQueuedComposerDraft: String? = nil
     internal var preEditQueuedComposerAttachments: [ComposerAttachmentChip]? = nil
     internal var preEditQueuedComposerWorkflowCommand: String? = nil
+    internal var preEditQueuedPickedCommands: [String] = []
     public var customizations: CustomizationsCatalog = CustomizationsCatalog.empty
     public var customizationsLoadPhase: CustomizationsLoadPhase = .idle
     @ObservationIgnored internal var startedPluginsPageReads = 0
@@ -1047,6 +1053,9 @@ public final class AntigravitySessionStore {
     public var isVerificationMode: Bool = false
     public var isInteractiveDemoMode: Bool = false
     public var isInitialSessionCheckComplete: Bool = false
+    /// What the phone has stored is on Home, or there is nothing stored. The launch picture waits for it, never for the
+    /// network. It doesn't go back to false.
+    public var isLaunchDataReady: Bool = false
     public var hasPairedBackend: Bool = false
     @ObservationIgnored private var _isLiveBackendConnected: Bool = false
     public var isLiveBackendConnected: Bool {
@@ -1875,6 +1884,13 @@ public final class AntigravitySessionStore {
     @ObservationIgnored internal var refreshJournal = DrawerRefreshJournal.shared
     @ObservationIgnored internal var hostRefreshStartedByKey: [String: TimeInterval] = [:]
     @ObservationIgnored internal var inFlightHostRefreshTasks: [String: Task<Bool, Never>] = [:]
+    /// Scopes whose last refresh got an answer from the cloud only, although a computer is online.
+    @ObservationIgnored internal var scopesWithSilentComputers: Set<String> = []
+    /// The search for an offline computer that a pull has started.
+    @ObservationIgnored internal var pulledReconnect: Task<Void, Never>?
+    @ObservationIgnored internal var automationsAfterReconnect: Task<Void, Never>?
+    /// Conversations that were pulled while their computer was offline, until it has been looked for.
+    @ObservationIgnored internal var conversationsWaitingForComputer: Set<String> = []
     @ObservationIgnored internal var inFlightHostRefreshForceFullByKey: [String: Bool] = [:]
     @ObservationIgnored internal var inFlightHostRefreshTokenByKey: [String: UInt64] = [:]
     @ObservationIgnored internal var nextHostRefreshToken: UInt64 = 0
@@ -3263,9 +3279,10 @@ public final class AntigravitySessionStore {
                 )
             }
             if let sumIdx = summaries.firstIndex(where: { $0.cascadeId == cid }) {
-                if summaries[sumIdx].status != .error || summaries[sumIdx].statusSubtitle != "Send failed · Tap to retry" {
+                let subtitle = Self.failedSendSubtitle(for: failed.errorMessage)
+                if summaries[sumIdx].status != .error || summaries[sumIdx].statusSubtitle != subtitle {
                     summaries[sumIdx].status = .error
-                    summaries[sumIdx].statusSubtitle = "Send failed · Tap to retry"
+                    summaries[sumIdx].statusSubtitle = subtitle
                     summaries[sumIdx].updatedAt = max(summaries[sumIdx].updatedAt, failed.failedAt)
                     scheduleDebouncedHostProjectionPersist(for: summaries[sumIdx])
                 }
@@ -3717,7 +3734,7 @@ public final class AntigravitySessionStore {
         }
         if let sumIdx = summaries.firstIndex(where: { $0.cascadeId == cid }),
            summaries[sumIdx].status == .error,
-           summaries[sumIdx].statusSubtitle == "Send failed · Tap to retry" {
+           summaries[sumIdx].statusSubtitle == Self.failedSendSubtitle(for: removed?.errorMessage) {
             summaries[sumIdx].status = .done
             summaries[sumIdx].statusSubtitle = AntigravityRPCClient.buildLiveStatusSubtitle(
                 status: .unspecified,
@@ -5061,7 +5078,11 @@ public final class AntigravitySessionStore {
 
     internal func persistActiveConversationDraftIfNeeded(_ text: String) {
         guard pendingDraftConversation == nil else { return }
-        let key = Self.canonicalDraftCascadeKey(activeCascadeId)
+        saveDraft(text, forCascadeId: activeCascadeId)
+    }
+
+    internal func saveDraft(_ text: String, forCascadeId cascadeId: String) {
+        let key = Self.canonicalDraftCascadeKey(cascadeId)
         guard !key.isEmpty else { return }
         let normalized = Self.normalizePersistedDraft(text)
         let didChange: Bool

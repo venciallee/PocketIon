@@ -1857,6 +1857,16 @@ extension AntigravitySessionStore {
     /// ONLY when KMP does not support native automations), querying Cloud Direct `ListTriggers` plus
     /// local `GetSidecars` + `GetSidecarEvents` across online hosts.
     public func refreshAutomations(silent: Bool = false, isScreenVisible: Bool? = nil) async {
+        await readAutomations(silent: silent, isScreenVisible: isScreenVisible)
+    }
+
+    /// - Parameter onFailureBesideList: for a list that was pulled. It got nothing new, and the rows it has stay without a
+    ///   banner. The page itself still says that the sign-in has expired, and why it is empty.
+    private func readAutomations(
+        silent: Bool,
+        isScreenVisible: Bool?,
+        onFailureBesideList: (() -> Void)? = nil
+    ) async {
         if isVerificationMode && !isLiveBackendConnected {
             return
         }
@@ -1864,6 +1874,7 @@ extension AntigravitySessionStore {
             return
         }
         guard (kmpEngine != nil || rpcClient != nil), (hasPairedBackend || isLiveBackendConnected) else {
+            onFailureBesideList?()
             return
         }
         let includeAllOnlineHosts: Bool = {
@@ -1962,7 +1973,11 @@ extension AntigravitySessionStore {
                 return nil
             }()
 
-            guard let result = try await automationsTask, readGeneration == automationsReadGeneration else {
+            guard let result = try await automationsTask else {
+                onFailureBesideList?()
+                return
+            }
+            guard readGeneration == automationsReadGeneration else {
                 return
             }
             // Commit automations and clear the loading spinner immediately once the list arrives,
@@ -2001,29 +2016,48 @@ extension AntigravitySessionStore {
             if Task.isCancelled || readGeneration != automationsReadGeneration {
                 return
             }
-            recordAutomationError(error, silent: silent)
-            if automationsErrorText != nil { didLastAutomationsReadFail = true }
+            let isSaidBesideList = onFailureBesideList != nil && !automations.isEmpty
+            recordAutomationError(error, silent: silent || isSaidBesideList)
+            if automationsErrorText != nil {
+                didLastAutomationsReadFail = true
+            } else if isSaidBesideList {
+                didLastAutomationsReadFail = true
+                onFailureBesideList?()
+            }
         }
     }
 
     /// Handles pull-to-refresh on the Automations tab inside an unstructured `Task` so SwiftUI
     /// `.refreshable` gesture cancellation never aborts an in-flight fetch or surfaces `CancellationError`.
-    /// Only triggers `reconnectNow` when disconnected or the active host is offline (matching Android).
+    /// A list on the page stays, and a toast says that it isn't new. An empty page, or one that needs a new sign-in, says
+    /// itself what is wrong. Kotlin twin: `refreshAutomationsFromPull`.
     public func refreshAutomationsFromPull() async {
         if isVerificationMode && !isLiveBackendConnected {
             return
         }
-        let task = Task { @MainActor [weak self] in
-            guard let self else { return }
-            let needsReconnect = self.hasPairedBackend
-                && self.isDeviceNetworkReachable
-                && (!self.isLiveBackendConnected || !self.activeHost.isOnline)
-            if needsReconnect {
-                await self.reconnectNow(userInitiated: true, includeAutomations: false)
+        guard hasPairedBackend || isLiveBackendConnected else { return }
+        let scope = selectedHostScope
+        guard !isPulledWhileOffline(displaySyncState(for: scope)) else {
+            let reconnect = reconnectForPull()
+            guard automationsAfterReconnect == nil else { return }
+            automationsAfterReconnect = Task { @MainActor [weak self] in
+                await reconnect.value
+                guard let self else { return }
+                if displaySyncState(for: selectedHostScope) != .unavailable {
+                    await refreshAutomations(silent: true, isScreenVisible: true)
+                }
+                automationsAfterReconnect = nil
             }
-            await self.refreshAutomations(silent: false, isScreenVisible: true)
+            return
         }
-        await task.value
+        await Task { @MainActor [weak self] in
+            var isToldByToast = false
+            await self?.readAutomations(silent: false, isScreenVisible: true) { isToldByToast = true }
+            guard let self, isToldByToast, selectedHostScope == scope, displaySyncState(for: scope) != .unavailable else {
+                return
+            }
+            postFailedRefresh { await $0.refreshAutomationsFromPull() }
+        }.value
     }
 
     private static func fetchKmpCloudTriggerAuthStateBestEffort(
@@ -3209,13 +3243,15 @@ extension AntigravitySessionStore {
         }
     }
 
-    /// Updates the target project for an unsent draft conversation (matching PC's `No Project ⌄` picker).
+    /// Updates the target project of the page nobody has written in yet (matching PC's `No Project ⌄` picker).
     public func updatePendingDraftProject(_ projectSlug: String) {
-        guard var draft = pendingDraftConversation else { return }
+        guard var draft = openUnsentConversation else { return }
         let trimmed = projectSlug.trimmingCharacters(in: .whitespacesAndNewlines)
         let nextSlug = trimmed.isEmpty ? AntigravityCloudDetector.noProjectDisplayName : trimmed
-        let defaultOriginUuid = draft.originInstanceUuid ?? activeLocalOriginInstanceUuid
-        let defaultOriginHostName = draft.originHostName ?? activeHost.hostname
+        // What ran in the cloud has no computer to stay on.
+        let defaultOriginUuid = (draft.isCloud ? nil : draft.originInstanceUuid) ?? activeLocalOriginInstanceUuid
+        let defaultOriginHostName = (draft.isCloud ? nil : draft.originHostName) ?? activeHost.hostname
+        var project: ProjectWorkspace?
 
         if AntigravityCloudDetector.isNoProjectSlug(nextSlug) {
             let isCloudNoProj = nextSlug.lowercased().hasPrefix("cloud:")
@@ -3233,6 +3269,7 @@ extension AntigravitySessionStore {
             preferredHostName: defaultOriginHostName,
             allowUnassignedMatch: false
         ), !proj.isNoProject {
+            project = proj
             draft.projectSlug = proj.id
             draft.isCloud = (proj.runtime == .cloud)
             draft.originInstanceUuid = draft.isCloud
@@ -3250,14 +3287,44 @@ extension AntigravitySessionStore {
             draft.originHostName = isCloudSlug ? "Antigravity" : defaultOriginHostName
             selectedWorkspaceUri = ""
         }
-        pendingDraftConversation = draft
+        retargetOpenPage(to: draft, project: project)
         selectedProjectId = draft.projectSlug
     }
 
-    /// Synchronously switches the target desktop host on an unsent draft conversation (zero network wait)
-    /// and reconciles the draft's selected project against the newly selected host.
+    /// The draft keeps where it goes for itself, a new conversation in the row it already has.
+    private func retargetOpenPage(to target: PendingDraftConversation, project: ProjectWorkspace?) {
+        guard !activeCascadeId.isEmpty else {
+            pendingDraftConversation = target
+            return
+        }
+        guard let index = summaries.firstIndex(where: { $0.cascadeId == activeCascadeId }) else { return }
+        var summary = summaries[index]
+        summary.originInstanceUuid = target.originInstanceUuid
+        summary.originHostName = target.originHostName
+        if summary.projectSlug != target.projectSlug || summary.isCloud != target.isCloud {
+            let checkedOut = target.isCloud ? nil : project.flatMap {
+                cachedRepoBranches(forRepoUri: $0.workspaceUri, instanceUuid: target.originInstanceUuid)?.currentBranchName
+            }
+            summary.projectSlug = target.projectSlug
+            summary.isCloud = target.isCloud
+            summary.workspaceUri = project?.workspaceUri ?? ""
+            summary.branchName = (checkedOut ?? project?.activeBranch ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            summary.cloudProjectId = project?.cloudProjectId
+            summary.localProjectId = target.isCloud ? nil : project?.localProjectId
+            pendingWorktreeBaseBranchByCascadeId[activeCascadeId] = nil
+        }
+        if target.isCloud {
+            knownCloudCascadeIds.insert(activeCascadeId)
+        } else {
+            knownCloudCascadeIds.remove(activeCascadeId)
+        }
+        summaries[index] = summary
+    }
+
+    /// Synchronously switches the target desktop host of the page nobody has written in yet (zero network wait)
+    /// and reconciles its selected project against the newly selected host.
     public func updatePendingDraftHost(instanceId: String, hostname: String) {
-        guard var draft = pendingDraftConversation else { return }
+        guard var draft = openUnsentConversation else { return }
         let trimmedId = instanceId.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedName = hostname.trimmingCharacters(in: .whitespacesAndNewlines)
         draft.originInstanceUuid = trimmedId.isEmpty ? nil : trimmedId
@@ -3268,8 +3335,10 @@ extension AntigravitySessionStore {
             id: draft.originInstanceUuid ?? activeHost.instanceId,
             name: draft.originHostName ?? activeHost.hostname
         )
-        if !AntigravityCloudDetector.isNoProjectSlug(draft.projectSlug),
-           let existingProj = projects.first(where: { $0.id == draft.projectSlug || $0.name == draft.projectSlug }) {
+        if AntigravityCloudDetector.isNoProjectSlug(draft.projectSlug) {
+            // Without the mark of the cloud, which it may have had.
+            draft.projectSlug = AntigravityCloudDetector.noProjectDisplayName
+        } else if let existingProj = projects.first(where: { $0.id == draft.projectSlug || $0.name == draft.projectSlug }) {
             let stillMatches = existingProj.runtime != .cloud
                 && (pairedLocalHosts.count <= 1 || projectMatchesHostScope(existingProj, scope: newScope))
             if !stillMatches {
@@ -3278,7 +3347,7 @@ extension AntigravitySessionStore {
                 selectedWorkspaceUri = ""
             }
         }
-        pendingDraftConversation = draft
+        retargetOpenPage(to: draft, project: nil)
     }
 
     /// Whether the target host of the current unsent pending draft is online and ready to send.

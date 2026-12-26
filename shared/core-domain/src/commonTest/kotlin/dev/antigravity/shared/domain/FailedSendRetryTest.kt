@@ -1,6 +1,7 @@
 package dev.antigravity.shared.domain
 
 import dev.antigravity.shared.model.CascadeStep
+import dev.antigravity.shared.model.ComposerAttachmentChip
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
 import dev.antigravity.shared.model.RemoteConnectionChannel
@@ -17,10 +18,12 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -31,6 +34,12 @@ import kotlin.test.assertTrue
 /** What happens to a failed message, and to the messages around it, once the user acts. */
 class FailedSendRetryTest {
     private val cascadeId = "demo-retry-chat"
+    private val file = ComposerAttachmentChip(
+        id = "file-1",
+        kind = ComposerAttachmentChip.Kind.FILE_MENTION,
+        label = "First.md",
+        targetUri = "file:///Users/dev/demo/First.md",
+    )
     private val storage = InMemoryProjectionStorage()
     private val store = CascadeChatDomainStore(storage, preferencesStore = InMemoryPreferencesStore())
 
@@ -84,7 +93,7 @@ class FailedSendRetryTest {
     }
 
     private class Host(
-        private val sendStatus: (String) -> HttpStatusCode = { HttpStatusCode.OK },
+        private val sendStatus: suspend (String) -> HttpStatusCode = { HttpStatusCode.OK },
         private val body: String = "{}",
         private val readStatus: HttpStatusCode = HttpStatusCode.OK,
     ) {
@@ -125,6 +134,36 @@ class FailedSendRetryTest {
             host.client.close()
         }
     }
+
+    /** The conversation is open in an app whose host answers every message with [answer]. */
+    private suspend fun withApp(
+        answer: suspend (AntigravityCoreCoordinator) -> HttpStatusCode,
+        block: suspend (AntigravityCoreCoordinator) -> Unit,
+    ) {
+        var app: AntigravityCoreCoordinator? = null
+        withHost(Host(sendStatus = { answer(checkNotNull(app)) }, body = "invalid request")) { host ->
+            val coordinator = AntigravityCoreCoordinator(
+                preferencesStore = InMemoryPreferencesStore(),
+                projectionStorage = storage,
+                autoPreloadConversations = false,
+                clientFactory = { _, _, _, _, _, _, _ -> host.client },
+            )
+            app = coordinator
+            try {
+                coordinator.connectDirectLan("http://127.0.0.1:42111", "csrf-retry", hostName = "Demo-Mac", startSummaryStream = false)
+                coordinator.chatStore.setActiveCascade(cascadeId)
+                block(coordinator)
+            } finally {
+                coordinator.close()
+            }
+        }
+    }
+
+    private fun AntigravityCoreCoordinator.typed() = chatState.value.draftInputText
+
+    private fun AntigravityCoreCoordinator.files() = workspaceStore.state.value.attachedComposerChips
+
+    private fun AntigravityCoreCoordinator.refused() = chatState.value.lastFailedSendByCascadeId[cascadeId]?.message
 
     private suspend fun queuedTexts() = storage.loadPendingOutbox().map { it.messageText }
 
@@ -287,6 +326,131 @@ class FailedSendRetryTest {
             assertEquals(emptyList(), host.received(), "it might run the same instruction twice")
             assertTrue(outcome.deliveryOutcomeUnknown)
             assertEquals("First", failedText())
+        }
+    }
+
+    @Test
+    fun `a refused message is back in the composer and sending it unchanged is its retry`() = runTest {
+        var status = HttpStatusCode.BadRequest
+        withApp({ status }) { app ->
+            app.sendMessage(cascadeId, "First", attachments = listOf(file))
+
+            assertEquals("First", app.typed())
+            assertEquals(listOf(file), app.files())
+            assertEquals("First", app.refused(), "it still says so in the list")
+
+            status = HttpStatusCode.OK
+            app.sendMessage(cascadeId, app.typed(), attachments = app.files())
+
+            assertNull(app.refused())
+            assertEquals("", app.typed())
+            assertEquals(1, app.chatState.value.stepsByCascadeId.getValue(cascadeId).count { it.userInput == "First" })
+        }
+    }
+
+    @Test
+    fun `retry takes the message out of the composer until it is refused again`() = runTest {
+        var status = HttpStatusCode.BadRequest
+        val typedWhileSending = mutableListOf<String>()
+        withApp({ app -> status.also { typedWhileSending += app.typed() } }) { app ->
+            app.sendMessage(cascadeId, "First", attachments = listOf(file))
+
+            app.retryLastFailedMessage(cascadeId)
+            assertEquals("First", app.typed())
+            assertEquals(listOf(file), app.files())
+
+            status = HttpStatusCode.OK
+            app.retryLastFailedMessage(cascadeId)
+            assertEquals("", app.typed())
+            assertEquals(emptyList(), app.files())
+            assertTrue(typedWhileSending.all { it.isEmpty() }, "one message, in one place: $typedWhileSending")
+        }
+    }
+
+    @Test
+    fun `queued from the composer it no longer stands as failed`() = runTest {
+        var status = HttpStatusCode.BadRequest
+        withApp({ status }) { app ->
+            app.sendMessage(cascadeId, "First")
+            status = HttpStatusCode.OK
+
+            app.enqueueFollowUpMessage(cascadeId, "Second")
+            assertEquals("First", app.refused(), "another message")
+
+            app.enqueueFollowUpMessage(cascadeId, app.typed())
+            withContext(Dispatchers.Default) {
+                withTimeout(5_000) { app.chatState.first { cascadeId !in it.lastFailedSendByCascadeId } }
+            }
+        }
+    }
+
+    @Test
+    fun `retry leaves what was typed since`() = runTest {
+        var status = HttpStatusCode.BadRequest
+        withApp({ status }) { app ->
+            app.sendMessage(cascadeId, "First")
+            app.chatStore.setDraftInputText("Third")
+
+            app.retryLastFailedMessage(cascadeId)
+            assertEquals("Third", app.typed())
+
+            status = HttpStatusCode.OK
+            app.retryLastFailedMessage(cascadeId)
+            assertEquals("Third", app.typed())
+            assertNull(app.refused())
+        }
+    }
+
+    @Test
+    fun `a refused message does not replace what was typed in the meantime`() = runTest {
+        withApp({ app -> HttpStatusCode.BadRequest.also { app.chatStore.setDraftInputText("Third") } }) { app ->
+            app.sendMessage(cascadeId, "First")
+
+            assertEquals("Third", app.typed())
+            assertEquals("First", app.refused())
+        }
+    }
+
+    @Test
+    fun `a message refused after its conversation was left waits there`() = runTest {
+        withApp({ app -> HttpStatusCode.BadRequest.also { app.chatStore.setActiveCascade("demo-other-chat") } }) { app ->
+            app.sendMessage(cascadeId, "First")
+
+            assertEquals("", app.typed())
+            app.chatStore.setActiveCascade(cascadeId)
+            assertEquals("First", app.typed())
+        }
+    }
+
+    @Test
+    fun `words do not come back without their files`() = runTest {
+        withApp({ app -> HttpStatusCode.BadRequest.also { app.chatStore.setActiveCascade("demo-other-chat") } }) { app ->
+            app.sendMessage(cascadeId, "First", attachments = listOf(file))
+
+            assertEquals(emptyList(), app.files(), "another conversation is open")
+            app.chatStore.setActiveCascade(cascadeId)
+            assertEquals("", app.typed())
+            assertEquals("First", app.refused())
+        }
+    }
+
+    @Test
+    fun `files sent without a word come back without the sentence for the agent`() = runTest {
+        withApp({ HttpStatusCode.BadRequest }) { app ->
+            app.sendMessage(cascadeId, "", attachments = listOf(file))
+
+            assertEquals("", app.typed())
+            assertEquals(listOf(file), app.files())
+        }
+    }
+
+    @Test
+    fun `a message that may have arrived does not come back`() = runTest {
+        withApp({ HttpStatusCode.InternalServerError }) { app ->
+            app.sendMessage(cascadeId, "First")
+
+            assertEquals("First", app.refused())
+            assertEquals("", app.typed(), "sending it again could run it twice")
         }
     }
 }
