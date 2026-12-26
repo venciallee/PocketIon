@@ -4,6 +4,8 @@ import dev.antigravity.shared.model.ActionFeedbackTone
 import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.AutomationItem
 import dev.antigravity.shared.model.AutomationSectionKind
+import dev.antigravity.shared.model.CascadeSummary
+import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.RemoteHostInstance
 import dev.antigravity.shared.model.WorkspaceInfo
@@ -82,6 +84,9 @@ class PullToRefreshResultTest {
         }
 
         fun asked(method: String): Int = requests.value.count { it.contains("/$method") }
+
+        /** The first one when the phone knows how long the conversation is, else the second. */
+        val stepReads: Int get() = asked("GetCascadeTrajectorySteps") + asked("StreamAgentStateUpdates")
 
         /** The start of a session, and a reconnect, go on in the background. Until then a count says nothing. */
         suspend fun untilNobodyAsks() = withTimeout(5_000L) {
@@ -316,23 +321,34 @@ class PullToRefreshResultTest {
         withContext(Dispatchers.Default) {
             val computer = Computer()
             val coordinator = coordinatorFor(computer)
+            coordinator.conversationSyncStore.upsertSummary(
+                CascadeSummary(
+                    cascadeId = CONVERSATION,
+                    title = "Session cache",
+                    status = CortexStepStatus.DONE,
+                    workspaceUri = "file:///Users/dev/demo",
+                    stepCount = 1,
+                    originInstanceUuid = "uuid-online",
+                    originHostName = "demo-mac",
+                ),
+            )
             coordinator.chatStore.setActiveCascade(CONVERSATION)
             coordinator.connectionStore.activeClient()?.setReadMicroCacheEnabledForTesting(false)
-            val readsBefore = computer.asked(STEPS)
-            coordinator.refreshConversationFromPull(CONVERSATION)
-            assertTrue(computer.asked(STEPS) > readsBefore)
+            // The computer answers without a step, which is no answer for a conversation that has one.
+            runCatching { coordinator.refreshConversationFromPull(CONVERSATION) }
+            assertTrue(computer.stepReads > 0)
             computer.untilNobodyAsks()
 
             coordinator.connectionStore.markInstanceOffline()
             val silence = CompletableDeferred<Unit>()
             computer.silence = silence
-            val readsWhileOnline = computer.asked(STEPS)
+            val readsWhileOnline = computer.stepReads
             withTimeout(2_000L) { coordinator.refreshConversationFromPull(CONVERSATION) }
             delay(300L)
-            assertEquals(readsWhileOnline, computer.asked(STEPS))
+            assertEquals(readsWhileOnline, computer.stepReads)
 
             silence.complete(Unit)
-            waitUntil { computer.asked(STEPS) > readsWhileOnline }
+            waitUntil { computer.stepReads > readsWhileOnline }
         }
     }
 
@@ -395,7 +411,6 @@ class PullToRefreshResultTest {
 
     private companion object {
         const val CONVERSATION = "cas-pulled"
-        const val STEPS = "GetCascadeTrajectorySteps"
         val SCOPES = listOf(AgentsHostFilterScope.AllHosts, AgentsHostFilterScope.LocalHost("uuid-online", "demo-mac"))
     }
 }
