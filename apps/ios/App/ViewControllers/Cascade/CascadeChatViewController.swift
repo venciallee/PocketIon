@@ -4051,57 +4051,20 @@ public struct CascadeChatViewController: View {
             } else if (store.hasPairedBackend || store.isLiveBackendConnected) && (store.stepLoadErrorText != nil || isRetryingLoad) {
                 loadFailedCard
             } else if (store.hasPairedBackend || store.isLiveBackendConnected) && !isBrandNewEmpty {
-                let rawStepCount = store.activeSteps.count
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(spacing: 8) {
-                        Image(systemName: "arrow.clockwise.circle")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                        Text(
-                            rawStepCount > 0
-                                ? lang.t("No visible messages in this conversation", "该对话暂无可显示的消息")
-                                : lang.t("No conversation history loaded", "未加载到对话记录")
-                        )
-                            .font(.system(size: 14.5, weight: .semibold))
-                            .foregroundStyle(AntigravityTheme.inkReading)
-                    }
-                    Text(
-                        rawStepCount > 0
-                            ? lang.t(
-                                "\(rawStepCount) internal steps were synced from \(effectiveHeaderHostLabel). Tap Reload to refresh.",
-                                "已从 \(effectiveHeaderHostLabel) 同步 \(rawStepCount) 条内部步骤，可点击重新加载刷新。"
-                            )
-                            : lang.t(
-                                "\(effectiveHeaderHostLabel) returned no trajectory steps for this conversation yet. Tap Reload to try again.",
-                                "\(effectiveHeaderHostLabel) 暂未返回此对话的执行轨迹，可点击重新加载重试。"
-                            )
-                    )
-                        .font(.system(size: 13))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                    Button {
-                        triggerRetryOrReconnect()
-                    } label: {
-                        Text(lang.t("Reload", "重新加载"))
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                            .padding(.horizontal, 14)
-                            .frame(minHeight: 36)
-                            .background(AntigravityTheme.surfaceElevated)
-                            .clipShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("btn-chat-reload-empty")
-                }
-                .padding(14)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(AntigravityTheme.surfaceCard)
-                .overlay(
-                    RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
-                        .stroke(AntigravityTheme.cardBorder, lineWidth: 1)
+                PocketIonStateCard(
+                    systemImage: "bubble.left.fill",
+                    title: store.activeSteps.isEmpty
+                        ? lang.t("No conversation history loaded", "未加载到对话记录")
+                        : lang.t("No visible messages in this conversation", "该对话暂无可显示的消息"),
+                    message: lang.t(
+                        "\(effectiveHeaderHostLabel) has sent nothing to show yet.",
+                        "\(effectiveHeaderHostLabel) 还没有发来可显示的内容。"
+                    ),
+                    actionTitle: PocketIonWords.retry(lang),
+                    actionIdentifier: "btn-chat-reload-empty",
+                    onAction: triggerRetryOrReconnect
                 )
-                .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
-                .padding(.top, 12)
-                .accessibilityElement(children: .contain)
+                .padding(.top, PocketIonSpacing.s12)
                 .accessibilityIdentifier("chat-empty-history-card")
             } else {
                 NewConversationPage(middle: .conversation, lang: lang)
