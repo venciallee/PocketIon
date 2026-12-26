@@ -630,6 +630,10 @@ public enum PocketIonWords {
     public static func sendWhenItIsBackOrPick(_ language: AppLanguage) -> String { language.t("Your text is kept. Send it when the computer is back, or pick another one below.", "文字会保留。等电脑恢复后发送，或在下方换一台。") }
     /// Under No internet connection. Not: Connect to the internet before sending
     public static func sendWhenOnline(_ language: AppLanguage) -> String { language.t("Your text is kept. Send it when you are back online.", "文字会保留，联网后再发送。") }
+    /// Only read aloud, for what a tap on the project above the composer does. Not: Select project
+    public static func pickAnotherProject(_ language: AppLanguage) -> String { language.t("Pick another project", "换一个项目") }
+    /// Only read aloud, for what a tap on the computer above the composer does. Not: Target Device, Switch host
+    public static func pickAnotherComputer(_ language: AppLanguage) -> String { language.t("Pick another computer", "换一台电脑") }
     public static func needYou(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) needs you" : "\(count) need you", "\(count) 项等你处理") }
     public static func unread(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) unread", "\(count) 项未读") }
     public static func running(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) running", "\(count) 项运行中") }
@@ -655,6 +659,10 @@ public enum PocketIonWords {
     public static func noMatches(_ what: String, _ language: AppLanguage) -> String { language.t("No matches for “\(what)”", "没有找到“\(what)”") }
     /// Under grey bars or a ring, after 2 s. what: the computer’s name. Not: Loading, Please wait
     public static func connectingTo(_ what: String, _ language: AppLanguage) -> String { language.t("Connecting to \(what)", "正在连接 \(what)") }
+    /// Only read aloud, for the project above the composer. what: its name, or No Project · 无项目. Not: The name alone
+    public static func targetProject(_ what: String, _ language: AppLanguage) -> String { language.t("Project, \(what)", "项目，\(what)") }
+    /// Only read aloud, for the computer above the composer. what: its name. Not: The name alone
+    public static func targetComputer(_ what: String, _ language: AppLanguage) -> String { language.t("Computer, \(what)", "电脑，\(what)") }
     /// 7, 99+
     public static func short(_ count: Int) -> String { count > 99 ? "99+" : "\(count)" }
 }

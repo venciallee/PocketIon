@@ -6682,16 +6682,17 @@ extension AntigravitySessionStore {
 
     /// Returns the user-facing display title for `summary`, replacing placeholder `"New Conversation"`
     /// on unloaded server conversations immediately with `"Untitled conversation"` (matching
-    /// Antigravity Web) while preserving `"New Conversation"` for unsent local drafts.
+    /// Antigravity Web), and naming what this phone created in the language of the app.
     public func displayTitle(for summary: CascadeSummary) -> String {
+        let language = appearancePreferences.language
         if locallyCreatedEmptyCascadeIds.contains(summary.cascadeId)
             || (summary.cascadeId.hasPrefix("cas-") && !Self.esddFixtureCascadeIds.contains(summary.cascadeId)) {
-            return summary.title.isEmpty ? CascadeSummaryTitleResolver.placeholderTitle : summary.title
+            return StoredTitle.shown(summary.title.isEmpty ? CascadeSummaryTitleResolver.placeholderTitle : summary.title, language)
         }
         if summary.needsTitleHydration {
             return CascadeSummaryTitleResolver.untitledFallback
         }
-        return summary.title
+        return StoredTitle.shown(summary.title, language)
     }
 
     internal static func latestWaitingStepInLatestTurn(

@@ -3241,13 +3241,15 @@ extension AntigravitySessionStore {
         }
     }
 
-    /// Updates the target project for an unsent draft conversation (matching PC's `No Project ⌄` picker).
+    /// Updates the target project of the page nobody has written in yet (matching PC's `No Project ⌄` picker).
     public func updatePendingDraftProject(_ projectSlug: String) {
-        guard var draft = pendingDraftConversation else { return }
+        guard var draft = openUnsentConversation else { return }
         let trimmed = projectSlug.trimmingCharacters(in: .whitespacesAndNewlines)
         let nextSlug = trimmed.isEmpty ? AntigravityCloudDetector.noProjectDisplayName : trimmed
-        let defaultOriginUuid = draft.originInstanceUuid ?? activeLocalOriginInstanceUuid
-        let defaultOriginHostName = draft.originHostName ?? activeHost.hostname
+        // What ran in the cloud has no computer to stay on.
+        let defaultOriginUuid = (draft.isCloud ? nil : draft.originInstanceUuid) ?? activeLocalOriginInstanceUuid
+        let defaultOriginHostName = (draft.isCloud ? nil : draft.originHostName) ?? activeHost.hostname
+        var project: ProjectWorkspace?
 
         if AntigravityCloudDetector.isNoProjectSlug(nextSlug) {
             let isCloudNoProj = nextSlug.lowercased().hasPrefix("cloud:")
@@ -3265,6 +3267,7 @@ extension AntigravitySessionStore {
             preferredHostName: defaultOriginHostName,
             allowUnassignedMatch: false
         ), !proj.isNoProject {
+            project = proj
             draft.projectSlug = proj.id
             draft.isCloud = (proj.runtime == .cloud)
             draft.originInstanceUuid = draft.isCloud
@@ -3282,14 +3285,44 @@ extension AntigravitySessionStore {
             draft.originHostName = isCloudSlug ? "Antigravity" : defaultOriginHostName
             selectedWorkspaceUri = ""
         }
-        pendingDraftConversation = draft
+        retargetOpenPage(to: draft, project: project)
         selectedProjectId = draft.projectSlug
     }
 
-    /// Synchronously switches the target desktop host on an unsent draft conversation (zero network wait)
-    /// and reconciles the draft's selected project against the newly selected host.
+    /// The draft keeps where it goes for itself, a new conversation in the row it already has.
+    private func retargetOpenPage(to target: PendingDraftConversation, project: ProjectWorkspace?) {
+        guard !activeCascadeId.isEmpty else {
+            pendingDraftConversation = target
+            return
+        }
+        guard let index = summaries.firstIndex(where: { $0.cascadeId == activeCascadeId }) else { return }
+        var summary = summaries[index]
+        summary.originInstanceUuid = target.originInstanceUuid
+        summary.originHostName = target.originHostName
+        if summary.projectSlug != target.projectSlug || summary.isCloud != target.isCloud {
+            let checkedOut = target.isCloud ? nil : project.flatMap {
+                cachedRepoBranches(forRepoUri: $0.workspaceUri, instanceUuid: target.originInstanceUuid)?.currentBranchName
+            }
+            summary.projectSlug = target.projectSlug
+            summary.isCloud = target.isCloud
+            summary.workspaceUri = project?.workspaceUri ?? ""
+            summary.branchName = (checkedOut ?? project?.activeBranch ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            summary.cloudProjectId = project?.cloudProjectId
+            summary.localProjectId = target.isCloud ? nil : project?.localProjectId
+            pendingWorktreeBaseBranchByCascadeId[activeCascadeId] = nil
+        }
+        if target.isCloud {
+            knownCloudCascadeIds.insert(activeCascadeId)
+        } else {
+            knownCloudCascadeIds.remove(activeCascadeId)
+        }
+        summaries[index] = summary
+    }
+
+    /// Synchronously switches the target desktop host of the page nobody has written in yet (zero network wait)
+    /// and reconciles its selected project against the newly selected host.
     public func updatePendingDraftHost(instanceId: String, hostname: String) {
-        guard var draft = pendingDraftConversation else { return }
+        guard var draft = openUnsentConversation else { return }
         let trimmedId = instanceId.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedName = hostname.trimmingCharacters(in: .whitespacesAndNewlines)
         draft.originInstanceUuid = trimmedId.isEmpty ? nil : trimmedId
@@ -3300,8 +3333,10 @@ extension AntigravitySessionStore {
             id: draft.originInstanceUuid ?? activeHost.instanceId,
             name: draft.originHostName ?? activeHost.hostname
         )
-        if !AntigravityCloudDetector.isNoProjectSlug(draft.projectSlug),
-           let existingProj = projects.first(where: { $0.id == draft.projectSlug || $0.name == draft.projectSlug }) {
+        if AntigravityCloudDetector.isNoProjectSlug(draft.projectSlug) {
+            // Without the mark of the cloud, which it may have had.
+            draft.projectSlug = AntigravityCloudDetector.noProjectDisplayName
+        } else if let existingProj = projects.first(where: { $0.id == draft.projectSlug || $0.name == draft.projectSlug }) {
             let stillMatches = existingProj.runtime != .cloud
                 && (pairedLocalHosts.count <= 1 || projectMatchesHostScope(existingProj, scope: newScope))
             if !stillMatches {
@@ -3310,7 +3345,7 @@ extension AntigravitySessionStore {
                 selectedWorkspaceUri = ""
             }
         }
-        pendingDraftConversation = draft
+        retargetOpenPage(to: draft, project: nil)
     }
 
     /// Whether the target host of the current unsent pending draft is online and ready to send.

@@ -77,7 +77,8 @@ internal fun ComposerProjectMark(hasProject: Boolean, isCloud: Boolean = false) 
             else -> LineGlyphs.Folder
         },
         contentDescription = when {
-            !hasProject -> tr("No Project", "无项目")
+            // The title says it.
+            !hasProject -> null
             isCloud -> tr("Cloud project", "云端项目")
             else -> tr("Local project", "本地项目")
         },

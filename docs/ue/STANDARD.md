@@ -569,6 +569,8 @@ That is iPhone. Android has the ripple.
 | Your text is kept. Send it when the computer is back. | 文字会保留。等电脑恢复后发送。 | The computer can’t be reached and there is no other one | Cannot send |
 | Your text is kept. Send it when the computer is back, or pick another one below. | 文字会保留。等电脑恢复后发送，或在下方换一台。 | The same with another computer to pick | Switch to an online device below to continue |
 | Your text is kept. Send it when you are back online. | 文字会保留，联网后再发送。 | Under No internet connection | Connect to the internet before sending |
+| Pick another project | 换一个项目 | Only read aloud, for what a tap on the project above the composer does | Select project |
+| Pick another computer | 换一台电脑 | Only read aloud, for what a tap on the computer above the composer does | Target Device, Switch host |
 | Couldn’t {what} | 无法{what} | Something failed. what: open the conversation · 打开对话 | Failed to, Unable to, Could not |
 | {what} is offline | {what} 已离线 | The computer can’t be reached. what: its name | Host offline |
 | {what} didn’t answer. | {what} 没有回应。 | The second line when it is there but nothing came back. what: its name | Host didn’t answer, Request timed out |
@@ -577,6 +579,8 @@ That is iPhone. Android has the ripple.
 | Loading {what} | 正在加载{what} | Only read aloud, while grey bars show. what: artifacts · 产物 | Loading… |
 | No matches for “{what}” | 没有找到“{what}” | A search without results | No results |
 | Connecting to {what} | 正在连接 {what} | Under grey bars or a ring, after 2 s. what: the computer’s name | Loading, Please wait |
+| Project, {what} | 项目，{what} | Only read aloud, for the project above the composer. what: its name, or No Project · 无项目 | The name alone |
+| Computer, {what} | 电脑，{what} | Only read aloud, for the computer above the composer. what: its name | The name alone |
 
 ## Time and numbers
 

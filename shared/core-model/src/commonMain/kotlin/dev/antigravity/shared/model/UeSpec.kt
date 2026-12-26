@@ -607,6 +607,10 @@ public object UeWords {
     public fun sendWhenItIsBackOrPick(language: AppLanguage): String = language.t("Your text is kept. Send it when the computer is back, or pick another one below.", "文字会保留。等电脑恢复后发送，或在下方换一台。")
     /** Under No internet connection. Not: Connect to the internet before sending */
     public fun sendWhenOnline(language: AppLanguage): String = language.t("Your text is kept. Send it when you are back online.", "文字会保留，联网后再发送。")
+    /** Only read aloud, for what a tap on the project above the composer does. Not: Select project */
+    public fun pickAnotherProject(language: AppLanguage): String = language.t("Pick another project", "换一个项目")
+    /** Only read aloud, for what a tap on the computer above the composer does. Not: Target Device, Switch host */
+    public fun pickAnotherComputer(language: AppLanguage): String = language.t("Pick another computer", "换一台电脑")
     public fun needYou(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count needs you" else "$count need you", "$count 项等你处理")
     public fun unread(count: Int, language: AppLanguage): String = language.t("$count unread", "$count 项未读")
     public fun running(count: Int, language: AppLanguage): String = language.t("$count running", "$count 项运行中")
@@ -632,6 +636,10 @@ public object UeWords {
     public fun noMatches(what: String, language: AppLanguage): String = language.t("No matches for “${what}”", "没有找到“${what}”")
     /** Under grey bars or a ring, after 2 s. what: the computer’s name. Not: Loading, Please wait */
     public fun connectingTo(what: String, language: AppLanguage): String = language.t("Connecting to ${what}", "正在连接 ${what}")
+    /** Only read aloud, for the project above the composer. what: its name, or No Project · 无项目. Not: The name alone */
+    public fun targetProject(what: String, language: AppLanguage): String = language.t("Project, ${what}", "项目，${what}")
+    /** Only read aloud, for the computer above the composer. what: its name. Not: The name alone */
+    public fun targetComputer(what: String, language: AppLanguage): String = language.t("Computer, ${what}", "电脑，${what}")
     /** 7, 99+ */
     public fun short(count: Int): String = if (count > 99) "99+" else "$count"
 }

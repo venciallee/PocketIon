@@ -5,11 +5,15 @@ public extension PendingDraftConversation {
         workflowCommand?.lowercased() == "/automation"
     }
 
-    /// What the bar over a draft says. The stored title is a mark for the code that sends it, not a word for people.
-    func barTitle(_ language: AppLanguage) -> String {
+    func barTitle(_ language: AppLanguage) -> String { StoredTitle.shown(title, language) }
+}
+
+/// What is stored until a conversation has a name is a mark for the code that sends it, not a word for people.
+public enum StoredTitle {
+    public static func shown(_ title: String, _ language: AppLanguage) -> String {
         switch title {
         case "New Automation": return PocketIonWords.newAutomation(language)
-        case "New Conversation": return PocketIonWords.newConversation(language)
+        case CascadeSummaryTitleResolver.placeholderTitle: return PocketIonWords.newConversation(language)
         default: return title
         }
     }
@@ -25,12 +29,12 @@ public enum NewPageMiddle: Equatable, Sendable {
     /// `computers` is how many can be picked below, the one that is picked included.
     public static func of(
         _ draft: PendingDraftConversation,
-        isSendBlocked: Bool,
+        isComputerOffline: Bool,
         hasInternet: Bool,
         computerName: String,
         computers: Int
     ) -> Self {
-        if isSendBlocked {
+        if isComputerOffline {
             return hasInternet ? .computerOffline(name: computerName, canPickAnother: computers > 1) : .noInternet
         }
         return draft.isAutomation ? .automation : .conversation

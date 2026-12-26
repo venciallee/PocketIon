@@ -24,7 +24,15 @@ struct ComposerTargetPill<Mark: View>: View {
         .padding(.horizontal, PocketIonSpacing.s10)
         .frame(height: PocketIonMetrics.FilterPill.height)
         .antigravityFlatLiquidGlass(in: Capsule(), isInteractive: true)
-        .contentShape(Capsule())
+        .composerTargetTouch()
+    }
+}
+
+private extension View {
+    /// Something to touch as high as the platform asks for, without a higher frame that would move the row.
+    func composerTargetTouch() -> some View {
+        let more = (PocketIonMetrics.minTouchTargetPt - PocketIonMetrics.FilterPill.height) / 2
+        return padding(.vertical, more).contentShape(Rectangle()).padding(.vertical, -more)
     }
 }
 

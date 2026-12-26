@@ -182,11 +182,14 @@ import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.FailedSendRequest
 import dev.antigravity.shared.domain.HistoryPaginationPhase
 import dev.antigravity.shared.domain.HistoryPaginationTopState
+import dev.antigravity.shared.domain.HostShown
+import dev.antigravity.shared.domain.HostStatusReason
 import dev.antigravity.shared.domain.OutboxRetryStatus
 import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.android.ui.ApprovalCheckButton
 import dev.antigravity.android.ui.connectionLostText
+import dev.antigravity.android.ui.rememberIsHostLossTooShortToShow
 import dev.antigravity.android.ui.rememberShownHostStatus
 import dev.antigravity.android.ui.time.LocalPageNow
 import dev.antigravity.shared.model.CascadeTimelineRow
@@ -222,6 +225,7 @@ import dev.antigravity.shared.model.StepInterval
 import dev.antigravity.shared.model.SlashCommandItem
 import dev.antigravity.shared.model.StepDisplayPathFormatter
 import dev.antigravity.shared.model.UeTime
+import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.model.availableForkTargets
 import dev.antigravity.shared.model.canForkAssistantStep
 import dev.antigravity.shared.protocol.ConnectionPowerPolicy
@@ -574,6 +578,7 @@ fun CascadeChatScreen(
     forceSlashPopupNonce: Int = 0,
     onBiometricPrompt: (title: String, onSuccess: () -> Unit) -> Unit,
     onRetryLoadSteps: () -> Unit = {},
+    onLookForComputer: suspend () -> Unit = coordinator::lookForUnsentPageComputer,
     sendScope: CoroutineScope? = null,
     readingPlaceKeeper: ChatReadingPlaceKeeper? = null,
     modifier: Modifier = Modifier,
@@ -703,7 +708,9 @@ fun CascadeChatScreen(
         activePendingDraft?.isCloud ?: coordinator.isSummaryCloudRuntime(activeCascadeId, activeSummary)
     }
 
-    val rawTitle = activePendingDraft?.barTitle(LocalAppLanguage.current)
+    // The page as long as nothing was sent from it: the draft, or a new conversation that only this phone knows.
+    val unsentPage = activePendingDraft ?: coordinator.openUnsentConversation(activeCascadeId)
+    val rawTitle = unsentPage?.barTitle(LocalAppLanguage.current)
         ?: activeSummary?.let { coordinator.displayTitleForSummary(it) }
         ?: if (coordinator.isVerificationMode) "Add rate limiter" else tr("Conversation", "对话")
     val headerTitle = if (rawTitle == "Add rate limiter to /transfers") "Add rate limiter" else rawTitle
@@ -722,22 +729,47 @@ fun CascadeChatScreen(
             else -> coordinator.isHostOnlineForSummary(activeSummary)
         }
     }
-    val isPendingDraftSendBlocked = activePendingDraft != null &&
+    val isUnsentPageSendBlocked = unsentPage != null &&
         !coordinator.isVerificationMode &&
         (connectionState.hasPairedBackend || connectionState.isConnected) &&
         (!connectionState.isDeviceNetworkReachable || !isActiveSessionHostOnline)
+    val unsentPageHostName = if (resolvedIsCloud) UeWords.cloud(LocalAppLanguage.current) else cleanHostLabel
+    val shownHostStatus = rememberShownHostStatus(coordinator)
+    val isHostLossTooShortToShow = rememberIsHostLossTooShortToShow(coordinator)
+    val unsentPageHostStatus = {
+        val id = unsentPage?.originInstanceUuid ?: connectionState.activeHost?.instanceId.orEmpty()
+        val computer = if (resolvedIsCloud) AgentsHostFilterScope.AntigravityCloud else AgentsHostFilterScope.LocalHost(id, unsentPageHostName)
+        shownHostStatus(computer).forUnsentPage(
+            isSendBlocked = isUnsentPageSendBlocked,
+            isTooShortToShow = isHostLossTooShortToShow(computer),
+            hasInternet = connectionState.isDeviceNetworkReachable,
+        )
+    }
+    var isLookingForComputer by remember(activeCascadeId) { mutableStateOf(false) }
+    val lookForComputer: () -> Unit = {
+        if (!isLookingForComputer) {
+            isLookingForComputer = true
+            scope.launch {
+                try {
+                    onLookForComputer()
+                } finally {
+                    isLookingForComputer = false
+                }
+            }
+        }
+    }
     val pairedLocalHosts = remember(connectionState.knownHosts, connectionState.activeHost) {
         coordinator.pairedLocalHosts()
     }
     val draftSelectableProjects = remember(
-        activePendingDraft,
+        unsentPage,
         workspaceState.projects,
         syncProjects,
         pairedLocalHosts,
         connectionState.knownHosts,
         connectionState.activeHost,
     ) {
-        val draft = activePendingDraft ?: return@remember emptyList<ProjectWorkspace>()
+        val draft = unsentPage ?: return@remember emptyList<ProjectWorkspace>()
         val targetScope = AgentsHostFilterScope.LocalHost(
             id = draft.originInstanceUuid ?: connectionState.activeHost?.instanceId.orEmpty(),
             name = draft.originHostName ?: cleanHostLabel,
@@ -745,9 +777,10 @@ fun CascadeChatScreen(
         (workspaceState.projects + syncProjects)
             .distinctBy { it.id }
             .filter { proj ->
-                proj.runtime != ProjectRuntimeTarget.CLOUD &&
-                    !proj.isNoProject &&
-                    (pairedLocalHosts.size <= 1 || coordinator.projectMatchesHostScope(proj, targetScope))
+                !proj.isNoProject && when {
+                    proj.runtime == ProjectRuntimeTarget.CLOUD -> draft.isCloud
+                    else -> pairedLocalHosts.size <= 1 || coordinator.projectMatchesHostScope(proj, targetScope)
+                }
             }
     }
     val canReplayQueuedNow = remember(activeCascadeId, activeSummary, resolvedIsCloud, connectionState) {
@@ -847,11 +880,11 @@ fun CascadeChatScreen(
         voiceController.stopRecording()
     }
     LaunchedEffect(
-        activePendingDraft != null,
+        unsentPage != null,
         connectionState.hasPairedBackend,
         connectionState.isDeviceNetworkReachable,
     ) {
-        if (activePendingDraft != null &&
+        if (unsentPage != null &&
             !coordinator.isVerificationMode &&
             connectionState.hasPairedBackend &&
             connectionState.isDeviceNetworkReachable &&
@@ -1263,7 +1296,7 @@ fun CascadeChatScreen(
             }
         }
 
-        if (isPendingDraftSendBlocked) return
+        if (isUnsentPageSendBlocked) return
         if (text.isEmpty() && attachments.isEmpty() && !hasWorkflow) return
 
         if (!hasWorkflow) {
@@ -1511,7 +1544,7 @@ fun CascadeChatScreen(
         (!connectionState.isDeviceNetworkReachable || !isActiveSessionHostOnline)
     val isNoInternetTopLevel = connectionState.hasPairedBackend && !connectionState.isDeviceNetworkReachable
     val isOfflinePairedTopLevel = !resolvedIsCloud && connectionState.hasPairedBackend && !isActiveSessionHostOnline
-    val isOfflineReconnectingTopLevel = activePendingDraft == null &&
+    val isOfflineReconnectingTopLevel = unsentPage == null &&
         isHeaderHostOffline &&
         (isNoInternetTopLevel || isOfflinePairedTopLevel)
 
@@ -1671,7 +1704,7 @@ fun CascadeChatScreen(
                         val subtitleStyle = style.typography.bodyMedium.copy(lineHeightStyle = ChatWholeLines)
 
                         // Nothing stands under the name until it was sent.
-                        if (activePendingDraft == null) {
+                        if (unsentPage == null) {
                         // Its highlight reaches 8dp out on both sides; the words stand under the title.
                         Box(modifier = Modifier.offset(x = (-8).dp)) {
                             Row(
@@ -2276,15 +2309,14 @@ fun CascadeChatScreen(
                 }
 
                 // Draft Project & Target Device Selector Bar (step aside while @ or / list is open)
-                if (activePendingDraft != null && !isChatAutocompleteVisible) {
-                    val shownHostStatus = rememberShownHostStatus(coordinator)
+                if (unsentPage != null && !isChatAutocompleteVisible) {
                     DraftTargetSelectorBar(
-                        draft = activePendingDraft,
+                        draft = unsentPage,
                         selectableProjects = draftSelectableProjects,
                         pairedLocalHosts = pairedLocalHosts,
-                        activeHostDisplayName = cleanHostLabel,
-                        hostStatus = { id, name -> shownHostStatus(AgentsHostFilterScope.LocalHost(id, name)) },
-                        fallbackId = connectionState.activeHost?.instanceId.orEmpty(),
+                        hostName = unsentPageHostName,
+                        pickedHostStatus = unsentPageHostStatus(),
+                        hostStatus = { host -> shownHostStatus(AgentsHostFilterScope.LocalHost(host.instanceId, host.hostname)) },
                         onSelectProject = { slug -> coordinator.updatePendingDraftProject(slug) },
                         onSelectHost = { host -> coordinator.updatePendingDraftHost(host.instanceId, host.hostname) },
                         // The pills are 32dp in a 48dp touch target: their 8dp above and below are in it.
@@ -2371,7 +2403,7 @@ fun CascadeChatScreen(
                     onOpenPastedText = { activeComposerPastedTextChip = it },
                     workflowCommand = chatState.composerWorkflowCommand,
                     onRemoveWorkflowCommand = { coordinator.chatStore.setComposerWorkflowCommand(null) },
-                    isSendBlocked = isPendingDraftSendBlocked && !isFeedbackDraft,
+                    isSendBlocked = isUnsentPageSendBlocked && !isFeedbackDraft,
                     isHostOffline = isHeaderHostOffline && (isNoInternetTopLevel || isOfflinePairedTopLevel),
                     permissionPreset = activePermissionPreset,
                     modelPillParts = modelPillParts,
@@ -3499,24 +3531,27 @@ fun CascadeChatScreen(
                     .fillMaxSize()
                     .antigravityDismissKeyboardOnTap(enabled = !isChatAutocompleteOpen),
             ) {
-            val isUnwrittenConversation = activePendingDraft == null &&
+            // Steps that show nothing don't make it a written one.
+            val isUnwrittenConversation = unsentPage == null &&
                 !coordinator.isVerificationMode &&
                 !isShowingHistoryLoadPill &&
                 !isOfflineReconnecting &&
                 activeFailedSend == null &&
                 chatState.stepLoadErrorText.isNullOrBlank() &&
-                chatState.activeSteps.isEmpty() &&
                 (activeSummary?.stepCount ?: 0) == 0 &&
                 (isBrandNewEmpty || !(connectionState.hasPairedBackend || connectionState.isConnected))
             val newPageMiddle = when {
                 displayItems.isNotEmpty() -> null
-                activePendingDraft != null -> NewPageMiddle.of(
-                    draft = activePendingDraft,
-                    isSendBlocked = isPendingDraftSendBlocked,
-                    hasInternet = !isNoInternet,
-                    computerName = cleanHostLabel,
-                    computers = pairedLocalHosts.size,
-                )
+                unsentPage != null -> {
+                    val status = unsentPageHostStatus()
+                    NewPageMiddle.of(
+                        draft = unsentPage,
+                        isComputerOffline = status.state == HostShown.OFFLINE,
+                        hasInternet = status.reason != HostStatusReason.NO_NETWORK,
+                        computerName = unsentPageHostName,
+                        computers = pairedLocalHosts.size,
+                    )
+                }
                 isUnwrittenConversation -> NewPageMiddle.Conversation
                 else -> null
             }
@@ -6143,8 +6178,8 @@ fun CascadeChatScreen(
             NewConversationLayer(
                 middle = newPageMiddle,
                 tag = if (activePendingDraft != null) "chat-pending-draft-card" else "chat-empty-ready-card",
-                isChecking = connectionState.isRefreshingRelayHosts || connectionState.isConnecting,
-                onRetry = onRetryLoadSteps,
+                isChecking = isLookingForComputer || connectionState.isRefreshingRelayHosts,
+                onRetry = lookForComputer,
             )
             }
 
