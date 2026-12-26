@@ -1406,7 +1406,7 @@ public struct AddContextSheetView: View {
                 }
                 .padding(.bottom, 10)
                 .frame(width: 274)
-                .antigravityLiquidGlassPopover(cornerRadius: 24)
+                .antigravityLiquidGlassPopover()
                 .padding(.leading, 14)
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("add-context-popover")

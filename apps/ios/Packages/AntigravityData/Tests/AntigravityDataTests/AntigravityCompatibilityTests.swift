@@ -966,7 +966,7 @@ final class AntigravityCompatibilityTests: XCTestCase {
         var rolledBack = false
         let offlineRes = await offlineStore.performLiveCapabilityWrite(
             capability: .gitVcs,
-            actionLabel: "Test write",
+            what: ("write", "写入"),
             optimistic: { value = "optimistic" },
             offlineResult: { "offline-ok" },
             remote: { _ in "remote-ok" },
@@ -1000,7 +1000,7 @@ final class AntigravityCompatibilityTests: XCTestCase {
         var stateFlag = false
         let liveRes: Bool? = await liveStore.performLiveCapabilityWrite(
             capability: .gitVcs,
-            actionLabel: "Git push",
+            what: ("push the branch", "推送分支"),
             optimistic: { stateFlag = true },
             offlineResult: { true },
             remote: { client in
@@ -6976,36 +6976,65 @@ final class AntigravityCompatibilityTests: XCTestCase {
     }
 
     @MainActor
-    func testCompatibilityNoticeRevisionIncrementsOnRepeatedErrorsAndGuardsStaleAutoDismiss() {
+    func testTheSameNoticeTwiceIsANewToast() {
         let store = AntigravitySessionStore.makeESDDVerificationStore()
-        XCTAssertNil(store.compatibilityNoticeText)
-        let initialRevision = store.compatibilityNoticeRevision
-
-        // 1. Posting a notice populates text and bumps revision
-        store.presentCompatibilityNotice("Reverting conversation failed: HTTP 500: Unknown Error.")
-        XCTAssertEqual(store.compatibilityNoticeText, "Reverting conversation failed: HTTP 500: Unknown Error.")
-        let rev1 = store.compatibilityNoticeRevision
-        XCTAssertGreaterThan(rev1, initialRevision)
-
-        // 2. Posting the exact same error text again bumps revision so the auto-dismiss timer resets
-        store.presentCompatibilityNotice("Reverting conversation failed: HTTP 500: Unknown Error.")
-        let rev2 = store.compatibilityNoticeRevision
-        XCTAssertGreaterThan(rev2, rev1)
-
-        // 3. Stale auto-dismiss completion for rev1 must NOT dismiss rev2
-        store.dismissCompatibilityNotice(matchingRevision: rev1)
-        XCTAssertEqual(store.compatibilityNoticeText, "Reverting conversation failed: HTTP 500: Unknown Error.")
-
-        // 4. Matching revision auto-dismiss clears the banner
-        store.dismissCompatibilityNotice(matchingRevision: rev2)
-        XCTAssertNil(store.compatibilityNoticeText)
-
-        // 5. Direct assignment also increments revision and unconditional dismiss clears immediately
-        store.compatibilityNoticeText = "Direct notice"
-        let rev3 = store.compatibilityNoticeRevision
-        XCTAssertGreaterThan(rev3, rev2)
+        store.presentCompatibilityNotice("Something went wrong.")
+        let first = store.compatibilityNoticeRevision
+        store.presentCompatibilityNotice("Something went wrong.")
+        XCTAssertGreaterThan(store.compatibilityNoticeRevision, first, "Its time has to start again")
+        XCTAssertEqual(store.compatibilityNoticeText, "Something went wrong.")
         store.dismissCompatibilityNotice()
         XCTAssertNil(store.compatibilityNoticeText)
+    }
+
+    @MainActor
+    func testTheRevertQuestionTakesTheAnswerOfTheComputerButDoesNotWaitForIt() async {
+        let isSlow = LockedFlag()
+        let session = makeMockSession { req in
+            if isSlow.get() { Thread.sleep(forTimeInterval: 1.5) }
+            let payload = """
+            {"codeEditPreviews":[{"fileUri":"file:///Users/dev/app/Service.swift","actionType":"CODE_REVERT_ACTION_TYPE_MODIFY"}]}
+            """
+            let isPreview = req.url?.path.hasSuffix("/GetRevertPreview") == true
+            let resp = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!
+            return (resp, Data((isPreview ? payload : "{}").utf8))
+        }
+        let host = RemoteHostInstance(
+            instanceId: "revert-question",
+            hostname: "MacBook",
+            version: "v2.31.0",
+            channel: .directHost,
+            endpointURL: URL(string: "http://127.0.0.1:18795")!,
+            isOnline: true
+        )
+        let store = AntigravitySessionStore.makeESDDVerificationStore()
+        store.isVerificationMode = false
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = true
+        store.activeHost = host
+        store.activeCascadeId = "revert-question"
+        store.rpcClient = AntigravityRPCClient(host: host, csrfToken: "test-csrf", urlSession: session)
+
+        let answered = await store.quickRevertPreview(forUserStepIndex: 2, waitAtMost: 5)
+        XCTAssertEqual(answered.changedFileNames, ["Service.swift"])
+
+        isSlow.set(true)
+        let started = Date()
+        let guessed = await store.quickRevertPreview(forUserStepIndex: 2, waitAtMost: 0.05)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 1)
+        XCTAssertTrue(guessed.isDerivedLocally)
+        XCTAssertEqual(guessed.changedFileNames, [], "Which files change isn't known, so the question says that some may")
+    }
+
+    func testARevertPreviewSaysWhichFilesChangeAndWhetherTheyCanStay() {
+        let file = RevertFilePreview(fileUri: "file:///Users/dev/app/Cart.swift", displayPath: "app/Cart.swift")
+        XCTAssertEqual(RevertPreviewResult(files: [file]).changedFileNames, ["Cart.swift"])
+        XCTAssertTrue(RevertPreviewResult(files: [file]).canKeepFiles)
+        XCTAssertFalse(RevertPreviewResult(files: [file], supportsConversationOnly: false).canKeepFiles)
+        XCTAssertNil(RevertPreviewResult(files: []).changedFileNames, "The computer says that no file changes")
+        XCTAssertFalse(RevertPreviewResult(files: []).canKeepFiles)
+        XCTAssertEqual(RevertPreviewResult(files: [], isDerivedLocally: true).changedFileNames, [])
+        XCTAssertTrue(RevertPreviewResult(files: [], isDerivedLocally: true).canKeepFiles)
     }
 
     @MainActor

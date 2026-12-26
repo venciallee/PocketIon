@@ -247,6 +247,7 @@ extension AntigravityInteractiveUITests {
         let onDiagram = CGPoint(x: start.minX - 120, y: start.minY - 120)
         // The page in the card is taller than the card, and must stay where it is: what it scrolls, the conversation loses.
         let firstStep = app.staticTexts["Order received"].firstMatch
+        try require(firstStep.waitForExistence(timeout: 20), "The words of the diagram must be in the card")
         let place = start.minY - firstStep.frame.minY
         func assertDiagramStays(_ moment: String) {
             let moved = expand.frame.minY - firstStep.frame.minY - place

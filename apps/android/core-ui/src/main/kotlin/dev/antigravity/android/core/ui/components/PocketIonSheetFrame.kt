@@ -89,7 +89,7 @@ internal fun PocketIonSheetFrame(
     handleTag: String = SheetTags().handle,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    CountsAsOpenSheet()
+    PocketIonToastCover()
     val style = LocalPocketIonStyle.current
     val radius = style.profile.sheetCornerRadius
     // A new window starts with the system's own of these, not with the ones around the caller.

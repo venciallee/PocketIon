@@ -4789,6 +4789,7 @@ extension AntigravitySessionStore {
                     incoming: remote
                 )
                 copy.isArchived = resolveMergedArchiveState(
+                    cascadeId: copy.cascadeId,
                     existingArchived: existing.isArchived,
                     incoming: remote
                 )

@@ -3937,6 +3937,12 @@ public struct SlashCommandItem: Codable, Sendable, Equatable, Identifiable {
         )
     }
 
+    /// The letters after the `/` that is being typed, just as they were typed. `nil` if no command is being typed.
+    /// The list of commands stays open as long as this is something, also when nothing matches.
+    public static func typedQuery(in draft: String) -> String? {
+        activeSlashContext(in: draft).map { String(draft[$0.tokenStartIndex...].dropFirst()) }
+    }
+
     public static func filterForDraft(
         _ draft: String,
         isRemoteAgent: Bool,

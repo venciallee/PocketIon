@@ -27,6 +27,7 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyChild
 import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.hasTestTag
@@ -79,6 +80,7 @@ import dev.antigravity.shared.model.RepoBranchInfo
 import dev.antigravity.shared.model.RepoBranchesSnapshot
 import dev.antigravity.shared.model.RequestedInteraction
 import dev.antigravity.shared.model.ThinkingEffortLevel
+import dev.antigravity.shared.model.UeSpec
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -1924,7 +1926,6 @@ class AndroidInteractiveE2eTest {
 
         // UE v3 Simple: offline banner and Retry button are removed; live line reads "Reconnecting to <host>…"
         assertEquals(0, composeRule.onAllNodesWithTag("chat-offline-status-banner").fetchSemanticsNodes().size)
-        assertEquals(0, composeRule.onAllNodesWithTag("btn-offline-banner-retry").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("chat-empty-history-card").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("chat-offline-status-pill").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("chat-step-load-error-card").fetchSemanticsNodes().size)
@@ -2585,7 +2586,6 @@ class AndroidInteractiveE2eTest {
         }
         composeRule.onNodeWithText("Your text is kept. Send it when the computer is back.", useUnmergedTree = true).assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithTag("chat-offline-status-banner").fetchSemanticsNodes().size)
-        assertEquals(0, composeRule.onAllNodesWithTag("btn-offline-banner-retry").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("chat-offline-status-pill").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("chat-empty-history-card").fetchSemanticsNodes().size)
         composeRule.onNodeWithText("Reconnecting", substring = true, useUnmergedTree = true).assertDoesNotExist()
@@ -3751,7 +3751,6 @@ class AndroidInteractiveE2eTest {
         )
         composeRule.waitForIdle()
         assertEquals(0, composeRule.onAllNodesWithTag("chat-offline-status-banner").fetchSemanticsNodes().size)
-        assertEquals(0, composeRule.onAllNodesWithTag("btn-offline-banner-retry").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("chat-empty-history-card").fetchSemanticsNodes().size)
         assertTrue(
             "Offline state must display Reconnecting or No internet live line",
@@ -7598,7 +7597,7 @@ class AndroidInteractiveE2eTest {
     }
 
     @Test
-    fun atc67_topNoticeBannerSitsBelowChatTopBarAndAutoDismissesCleanly() {
+    fun atc67_aNoticeIsAToastThatLeavesTheTopBarFreeAndGoesByItself() {
         val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
         val macHost = dev.antigravity.shared.domain.EsddVerificationFixtures.macHost
         coordinator.connectionStore.seedVerificationConnection(
@@ -7607,57 +7606,51 @@ class AndroidInteractiveE2eTest {
             statusText = "Connected · MacBook Pro · 42ms",
         )
         coordinator.chatStore.setActiveCascade("cas-rate-limiter", markLoadingIfEmpty = false)
-        // Use live (non-verification) mode so the floating notice toast renders just like production
+        // Only outside verification mode is a notice also a toast, as in the real app
         coordinator.isVerificationMode = false
 
         composeRule.setContent {
-            AntigravityAppRoot(
-                coordinator = coordinator,
-                noticeAutoDismissMs = 2_000L,
-            )
+            AntigravityAppRoot(coordinator = coordinator)
         }
         composeRule.waitForIdle()
 
-        // Navigate into Chat screen via Home -> Sidebar -> Conversation so the chat top bar is visible
         composeRule.onNodeWithTag("btn-sidebar").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("conversation-row-cas-rate-limiter").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("btn-chat-back").assertIsDisplayed()
 
-        // 1. Trigger an action failure notice (e.g., revert HTTP 500)
+        // 1. Something failed that is not on the screen
         val errorMessage = "Reverting conversation failed: HTTP 500: Unknown Error."
         composeRule.runOnIdle {
             coordinator.presentCapabilityNotice(errorMessage)
         }
         composeRule.waitForIdle()
 
-        // 2. Banner is displayed cleanly BELOW the chat top navigation bar (never covering title/back button)
-        composeRule.onNodeWithTag("banner-compatibility-notice").assertIsDisplayed()
+        // 2. It is the one toast, at the bottom, and the way back stays free
+        composeRule.onNodeWithTag("action-feedback-snackbar").assertIsDisplayed()
         composeRule.onNodeWithText(errorMessage).assertIsDisplayed()
         val backBounds = composeRule.onNodeWithTag("btn-chat-back").fetchSemanticsNode().boundsInRoot
-        val bannerBounds = composeRule.onNodeWithTag("banner-compatibility-notice").fetchSemanticsNode().boundsInRoot
+        val toastBounds = composeRule.onNodeWithTag("action-feedback-snackbar").fetchSemanticsNode().boundsInRoot
         assertTrue(
-            "Notice banner (top=${bannerBounds.top}) must sit below the top navigation bar (back bottom=${backBounds.bottom})",
-            bannerBounds.top >= backBounds.bottom,
+            "The toast (top=${toastBounds.top}) must not cover the way back (bottom=${backBounds.bottom})",
+            toastBounds.top >= backBounds.bottom,
         )
 
-        // 3. Auto-dismisses cleanly after the configured duration without requiring a manual tap
-        composeRule.mainClock.advanceTimeBy(2_500L)
+        // 3. It goes by itself, and the notice with it
+        composeRule.waitUntil(timeoutMillis = UeSpec.Toast.NOTICE + 5_000L) { coordinator.currentActionFeedback.value == null }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("banner-compatibility-notice").assertDoesNotExist()
-        assertNull(coordinator.capabilityNotice.value)
+        composeRule.onNodeWithTag("action-feedback-snackbar").assertDoesNotExist()
 
-        // 4. Manual tap on X dismisses immediately before the timer finishes
+        // 4. A swipe to the side closes it before that
         composeRule.runOnIdle {
             coordinator.presentCapabilityNotice("Manual dismiss check")
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("banner-compatibility-notice").assertIsDisplayed()
-        composeRule.onNodeWithTag("btn-dismiss-compat-notice").performClick()
+        composeRule.onNodeWithTag("action-feedback-snackbar").assertIsDisplayed().performTouchInput { swipeRight() }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("banner-compatibility-notice").assertDoesNotExist()
-        assertNull(coordinator.capabilityNotice.value)
+        composeRule.onNodeWithTag("action-feedback-snackbar").assertDoesNotExist()
+        assertNull(coordinator.currentActionFeedback.value)
 
         kotlinx.coroutines.runBlocking { coordinator.close() }
     }
@@ -8095,9 +8088,9 @@ class AndroidInteractiveE2eTest {
             composeRule.onNodeWithTag("composer-slash-item-hidden-skill").assertDoesNotExist()
             // Typing `/` starts the list request; until it ends, a query without a match shows one loading line.
             composeRule.waitUntil(timeoutMillis = 8_000L) {
-                composeRule.onAllNodesWithTag("composer-slash-popup").fetchSemanticsNodes().isEmpty()
+                composeRule.onAllNodesWithTag("composer-slash-empty").fetchSemanticsNodes().isNotEmpty()
             }
-            composeRule.onNodeWithTag("composer-slash-item-hidden-skill").assertDoesNotExist()
+            composeRule.onNodeWithTag("composer-slash-empty").assertTextContains("No matches for “hidden”")
 
             // 2. Email address must NOT trigger `@` popup
             composeRule.onNodeWithTag("home-composer-input").performTextReplacement("contact dev@example.com")
@@ -10543,9 +10536,11 @@ class AndroidInteractiveE2eTest {
 
             composeRule.setContent {
                 dev.antigravity.android.core.ui.theme.AntigravityTheme {
-                    dev.antigravity.android.ui.automations.AutomationsScreen(
-                        coordinator = coordinator,
-                    )
+                    AppToastTestHost(coordinator) {
+                        dev.antigravity.android.ui.automations.AutomationsScreen(
+                            coordinator = coordinator,
+                        )
+                    }
                 }
             }
 
@@ -10578,7 +10573,9 @@ class AndroidInteractiveE2eTest {
             composeRule.waitForIdle()
 
             assertEquals(0, composeRule.onAllNodesWithTag("banner-cloud-trigger-oauth-consent").fetchSemanticsNodes().size)
-            composeRule.onNodeWithTag("banner-cloud-trigger-auth-notice").assertIsDisplayed()
+            // What worked is a toast; the page has nothing left to say
+            composeRule.onNodeWithTag("banner-cloud-trigger-auth-notice").assertDoesNotExist()
+            composeRule.onNodeWithTag("action-feedback-snackbar").assertIsDisplayed()
             composeRule.onNodeWithText("Refreshed credentials for all automations.", substring = true).assertIsDisplayed()
         } finally {
             kotlinx.coroutines.runBlocking { coordinator.close() }
@@ -12936,6 +12933,9 @@ class AndroidInteractiveE2eTest {
             // Full screen opens read-only Command Detail sheet (wrapped command, output, Copy, Close; no Wrap toggle)
             composeRule.onNodeWithText("Full screen", useUnmergedTree = true).performClick()
             composeRule.waitForIdle()
+            composeRule.onNode(
+                hasText("Ran go test", substring = true) and hasAnyAncestor(hasTestTag("approval-command-detail-sheet")),
+            ).assertIsDisplayed()
             composeRule.onNodeWithTag("command-detail-code-well").assertIsDisplayed()
             composeRule.onNodeWithTag("btn-command-detail-copy").assertIsDisplayed()
             composeRule.onNodeWithTag("btn-command-detail-close").performClick()

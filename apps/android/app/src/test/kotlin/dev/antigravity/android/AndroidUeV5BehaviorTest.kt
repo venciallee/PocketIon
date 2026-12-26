@@ -33,6 +33,7 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpRect
@@ -432,6 +433,9 @@ class AndroidUeV5BehaviorTest {
         composeRule.waitForIdle()
         assertEquals(false, summary("cas-1")?.isUnread)
         composeRule.onNodeWithTag("home-unread-item-cas-1").assertDoesNotExist()
+        // It stands above the composer, over the row that is held next.
+        composeRule.onNodeWithTag("action-feedback-snackbar").performTouchInput { swipeLeft() }
+        composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("home-unread-item-cas-2").performTouchInput { longClick() }
         composeRule.onNodeWithTag("chat-menu-delete").performClick()
@@ -534,11 +538,11 @@ class AndroidUeV5BehaviorTest {
 
         composeRule.runOnIdle { coordinator.presentCapabilityNotice("The branch could not be reverted.") }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("banner-compatibility-notice").assertDoesNotExist()
+        composeRule.onNodeWithTag("action-feedback-snackbar").assertDoesNotExist()
 
         composeRule.onNodeWithTag("btn-close-unread-sheet").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("banner-compatibility-notice").assertIsDisplayed()
+        composeRule.onNodeWithTag("action-feedback-snackbar").assertIsDisplayed()
     }
 
     // endregion

@@ -29,16 +29,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
-import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -74,32 +70,36 @@ import dev.antigravity.android.core.ui.components.AntigravityBackButton
 import dev.antigravity.android.core.ui.components.AntigravityFileIcon
 import dev.antigravity.android.core.ui.components.AntigravityFileIconContainer
 import dev.antigravity.android.core.ui.components.LocalEmbedResourceResolver
+import dev.antigravity.android.core.ui.components.LocalPocketIonToast
 import dev.antigravity.android.core.ui.components.MarkdownContentView
 import dev.antigravity.android.core.ui.components.PocketIonMarkdownDocumentLazyList
 import dev.antigravity.android.core.ui.components.PocketIonBannerTone
 import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
-import dev.antigravity.android.core.ui.components.PocketIonButtonSize
-import dev.antigravity.android.core.ui.components.PocketIonDestructiveButton
+import dev.antigravity.android.core.ui.components.PocketIonConfirmDialog
+import dev.antigravity.android.core.ui.components.PocketIonDropdownMenu
 import dev.antigravity.android.core.ui.components.PocketIonFilterPill
+import dev.antigravity.android.core.ui.components.PocketIonFrameButton
+import dev.antigravity.android.core.ui.components.PocketIonFrameCopyButton
+import dev.antigravity.android.core.ui.components.PocketIonFullScreenFrame
 import dev.antigravity.android.core.ui.components.PocketIonGroupedCard
 import dev.antigravity.android.core.ui.components.PocketIonListRow
-import dev.antigravity.android.core.ui.components.PocketIonModalDialog
+import dev.antigravity.android.core.ui.components.PocketIonMenuItem
 import dev.antigravity.android.core.ui.components.PocketIonModalSheet
 import dev.antigravity.android.core.ui.components.PocketIonRowRhythm
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
 import dev.antigravity.android.core.ui.components.PocketIonStatusBanner
 import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
-import dev.antigravity.android.core.ui.components.PocketIonDocumentViewerFrame
 import dev.antigravity.android.core.ui.components.PocketIonTopAppBar
 import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
-import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.core.ui.theme.wholeLines
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
+import dev.antigravity.shared.model.ActionFeedbackKind
+import dev.antigravity.shared.model.AlertWords
 import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.ArtifactKind
 import dev.antigravity.shared.model.ArtifactSnapshot
@@ -110,8 +110,6 @@ import dev.antigravity.shared.model.JupyterNotebookDocument
 import dev.antigravity.shared.protocol.CapabilitySupportState
 import dev.antigravity.shared.protocol.HostCapability
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -260,7 +258,7 @@ fun TurnDiffReviewScreen(
     }
     val listState = rememberLazyListState()
 
-    var feedbackBanner by remember { mutableStateOf<String?>(null) }
+    val toast = LocalPocketIonToast.current
     var revertTarget by remember { mutableStateOf<FilePatchDiff?>(null) }
     var showGoToFile by remember { mutableStateOf(false) }
     var showTopOverflow by remember { mutableStateOf(false) }
@@ -294,7 +292,7 @@ fun TurnDiffReviewScreen(
         val clean = FilePatchDiff.cleanDisplayFilePath(path)
         val mgr = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         mgr?.setPrimaryClip(ClipData.newPlainText(clean, clean))
-        feedbackBanner = lang.t("Copied $clean", "已复制 $clean")
+        toast.showDone(textEn = "Copied $clean", textZh = "已复制 $clean", kind = ActionFeedbackKind.COPY_ID)
     }
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -564,16 +562,6 @@ fun TurnDiffReviewScreen(
                                 }
                             }
                         }
-
-                        feedbackBanner?.let { banner ->
-                            item(key = "feedback-banner", contentType = "banner") {
-                                PocketIonStatusBanner(
-                                    title = banner,
-                                    tone = PocketIonBannerTone.INFO,
-                                    modifier = Modifier.padding(horizontal = spacing.s12, vertical = spacing.s8),
-                                )
-                            }
-                        }
                     }
                 } else if (isLoadingDiffs) {
                     DiffLoadingSkeleton(
@@ -612,68 +600,17 @@ fun TurnDiffReviewScreen(
             )
         }
 
-        // Board 117 Revert File Confirmation Dialog (PocketIonModalDialog with honest GitDiscard copy)
         revertTarget?.let { target ->
             val cleanPath = FilePatchDiff.cleanDisplayFilePath(target.filePath)
-            val fileName = cleanPath.substringAfterLast('/').ifBlank { cleanPath }
-            PocketIonModalDialog(
-                title = tr("Revert file changes?", "还原文件更改？"),
+            PocketIonConfirmDialog(
+                words = AlertWords.revertFile(cleanPath, lang),
                 onDismiss = { revertTarget = null },
                 dialogTestTag = "dialog-revert-file",
-                icon = Icons.Rounded.Refresh,
-                iconSlot = PocketIonAccentSlot.CORAL,
-                actions = {
-                    PocketIonTextActionButton(
-                        text = tr("Cancel", "取消"),
-                        onClick = { revertTarget = null },
-                        tint = colors.inkReading,
-                        modifier = Modifier.testTag("btn-revert-cancel"),
-                    )
-                    PocketIonDestructiveButton(
-                        text = tr("Revert", "还原"),
-                        onClick = {
-                            revertTarget = null
-                            scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                try {
-                                    val client = coordinator.connectionStore.activeClient()
-                                    coordinator.reviewStore.discardFile(
-                                        client = client,
-                                        cascadeId = activeCascadeId,
-                                        filePath = target.filePath,
-                                    )
-                                    feedbackBanner = lang.t("Reverted $cleanPath", "已还原 $cleanPath")
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (t: Throwable) {
-                                    feedbackBanner = t.message ?: lang.t("Failed to revert file", "还原文件失败")
-                                }
-                            }
-                        },
-                        size = PocketIonButtonSize.SMALL_40,
-                        textOnly = true,
-                        modifier = Modifier.testTag("btn-revert-confirm"),
-                    )
-                },
-                body = {
-                    Text(
-                        text = buildAnnotatedString {
-                            if (lang.isChinese) {
-                                append("此操作将丢弃远程主机上 ")
-                                withStyle(SpanStyle(fontFamily = FontFamily.Monospace, color = colors.inkReading)) {
-                                    append(fileName)
-                                }
-                                append(" 的未提交更改。")
-                            } else {
-                                append("Discards uncommitted edits in ")
-                                withStyle(SpanStyle(fontFamily = FontFamily.Monospace, color = colors.inkReading)) {
-                                    append(fileName)
-                                }
-                                append(" on the connected host.")
-                            }
-                        },
-                        style = style.typography.bodyMedium,
-                        color = colors.inkBody,
-                    )
+                cancelTestTag = "btn-revert-cancel",
+                confirmTestTag = "btn-revert-confirm",
+                onConfirm = {
+                    revertTarget = null
+                    coordinator.revertFileChanges(cascadeId = activeCascadeId, filePath = target.filePath)
                 },
             )
         }
@@ -1118,10 +1055,8 @@ private fun GoToFileSheet(
 }
 
 /**
- * Board 112 (`v2-and-artifact-viewer.png`) Multi-Format Artifact Viewer:
- * - Material 3 Top App Bar (`×` Close, title + conversation subtitle, More `⋮` — no duplicate Share icon)
- * - Clean full-bleed Markdown / PDF / Jupyter `.ipynb` / Image / Video / HTML / Unknown rendering
- * - Docked `surfaceElevated` bottom action bar with Copy & Share (omitting unbacked `Versions` button).
+ * An artifact full screen (board `v2-and-artifact-viewer`): Markdown, PDF, notebook, picture, video, HTML or plain text,
+ * with Copy below it.
  */
 @Composable
 fun RichArtifactViewerSheet(
@@ -1134,12 +1069,11 @@ fun RichArtifactViewerSheet(
     val colors = style.colors
     val spacing = style.spacing
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val toast = LocalPocketIonToast.current
     val embedResolver = LocalEmbedResourceResolver.current
 
     var showRawNotebook by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
-    var didCopy by remember(artifact.artifactPath) { mutableStateOf(false) }
     var resolvedResource by remember(artifact.artifactPath) {
         mutableStateOf<dev.antigravity.shared.model.ResolvedEmbedResource?>(null)
     }
@@ -1175,75 +1109,55 @@ fun RichArtifactViewerSheet(
     fun copyPayload(text: String) {
         val mgr = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         mgr?.setPrimaryClip(ClipData.newPlainText(artifact.title, text))
-        didCopy = true
-        scope.launch {
-            delay(1500L)
-            didCopy = false
-        }
     }
 
     val subtitle = conversationTitle?.takeIf { it.isNotBlank() } ?: cleanPath
-    PocketIonDocumentViewerFrame(
+    PocketIonFullScreenFrame(
         title = artifact.title,
         subtitle = subtitle,
-        onDismiss = onDismiss,
-        didCopy = didCopy,
-        onCopy = { copyPayload(effectiveTextPayload) },
+        onClose = onDismiss,
+        closeTag = "btn-artifact-viewer-close",
+        containerTag = "sheet-rich-artifact-viewer",
         onShare = {
-            shareArtifactPlainText(
-                context = context,
-                subject = artifact.title,
-                body = effectiveTextPayload,
-            )
+            toast.shareArtifactPlainText(context = context, subject = artifact.title, body = effectiveTextPayload)
         },
+        shareTag = "btn-artifact-viewer-share",
         modifier = modifier,
-        containerTestTag = "sheet-rich-artifact-viewer",
-        closeTestTag = "btn-artifact-viewer-close",
-        copyTestTag = "btn-artifact-viewer-copy",
-        shareTestTag = "btn-artifact-viewer-share",
-        topBarActions = {
+        menu = {
             Box {
-                PocketIonTopBarIconButton(
+                PocketIonFrameButton(
                     icon = Icons.Rounded.MoreVert,
-                    contentDescription = tr("More", "更多"),
+                    label = tr("More", "更多"),
                     onClick = { showOverflowMenu = true },
                     modifier = Modifier.testTag("btn-artifact-viewer-more"),
                 )
-                DropdownMenu(
-                    expanded = showOverflowMenu,
-                    onDismissRequest = { showOverflowMenu = false },
-                    containerColor = colors.surfaceMenu,
-                ) {
+                PocketIonDropdownMenu(expanded = showOverflowMenu, onDismissRequest = { showOverflowMenu = false }) {
                     if (cleanPath.isNotBlank()) {
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = tr("Copy path", "复制路径"),
-                                    style = style.typography.bodyMedium,
-                                    color = colors.inkReading,
-                                )
-                            },
+                        PocketIonMenuItem(
+                            label = tr("Copy path", "复制路径"),
                             onClick = {
                                 showOverflowMenu = false
                                 copyPayload(cleanPath)
+                                toast.showCopied()
                             },
                         )
                     }
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = tr("Copy content", "复制内容"),
-                                style = style.typography.bodyMedium,
-                                color = colors.inkReading,
-                            )
-                        },
+                    PocketIonMenuItem(
+                        label = tr("Copy content", "复制内容"),
                         onClick = {
                             showOverflowMenu = false
                             copyPayload(effectiveTextPayload)
+                            toast.showCopied()
                         },
                     )
                 }
             }
+        },
+        bottomBar = {
+            PocketIonFrameCopyButton(
+                onCopy = { copyPayload(effectiveTextPayload) },
+                modifier = Modifier.testTag("btn-artifact-viewer-copy"),
+            )
         },
     ) { innerPadding ->
         val isMarkdownArtifact = artifact.kind == ArtifactKind.IMPLEMENTATION_PLAN ||
@@ -1272,7 +1186,7 @@ fun RichArtifactViewerSheet(
                     }
                 },
             )
-            return@PocketIonDocumentViewerFrame
+            return@PocketIonFullScreenFrame
         }
 
         Column(

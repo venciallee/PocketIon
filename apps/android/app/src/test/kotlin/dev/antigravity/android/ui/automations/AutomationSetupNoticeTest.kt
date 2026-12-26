@@ -87,7 +87,7 @@ class AutomationSetupNoticeTest {
             composeRule.waitForIdle()
             assertTrue("A list without the automation says nothing about it", isShown(NOTICE))
 
-            composeRule.onNode(hasContentDescription("Dismiss") and hasAnyAncestor(hasTestTag(NOTICE))).performClick()
+            composeRule.onNode(hasContentDescription("Close") and hasAnyAncestor(hasTestTag(NOTICE))).performClick()
             composeRule.waitUntil(WAIT_MS) { !isShown(NOTICE) }
             readListAgain(relay)
             composeRule.waitForIdle()

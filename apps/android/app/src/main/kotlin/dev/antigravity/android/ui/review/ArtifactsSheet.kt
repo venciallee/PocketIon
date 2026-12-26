@@ -105,7 +105,7 @@ private data class ArtifactsSheetItems(
 /** With what is there already the sheet comes up first and asks the computer once it stands. */
 private const val QUIET_REFRESH_DELAY_MS = 220L
 
-/** Everything a conversation made (`v2-and-artifacts`). A document or a file opens inside the sheet; Back returns to the list. */
+/** Everything a conversation made (`v2-and-artifacts`). A file opens inside the sheet, a document full screen over it; Back returns to the list. */
 @Suppress("UNUSED_PARAMETER")
 @Composable
 fun ArtifactsSheet(
@@ -169,12 +169,11 @@ fun ArtifactsSheet(
         lastRow = load.state.toLastRow(load.retry),
         tags = SheetTags(refresh = "artifacts-pull-refresh", empty = "overview-empty-state", failed = "artifacts-failed"),
         onRefresh = load.pull,
-        page = drilldownTarget?.let { target ->
+        page = (drilldownTarget as? ArtifactsSheetDrilldown.FileDiff)?.let { target ->
             {
-                ArtifactsSheetPage(
+                ArtifactsSheetDiffPage(
                     coordinator = coordinator,
-                    target = target,
-                    conversationTitle = conversationTitle,
+                    filePath = target.filePath,
                     onBack = { drilldownTarget = null },
                     onOpenReview = {
                         drilldownTarget = null
@@ -269,6 +268,15 @@ fun ArtifactsSheet(
             }
         }
     }
+
+    // A window of its own, over the sheet's.
+    (drilldownTarget as? ArtifactsSheetDrilldown.Artifact)?.let { target ->
+        RichArtifactViewerSheet(
+            artifact = target.artifact,
+            conversationTitle = conversationTitle.takeIf { it.isNotBlank() },
+            onDismiss = { drilldownTarget = null },
+        )
+    }
 }
 
 private fun ArtifactsSheetFilterTab.shows(kind: ArtifactsSheetFilterTab): Boolean =
@@ -290,31 +298,23 @@ private fun codeSectionTitle(files: Int, lang: AppLanguage): String =
         lang.t("Code changes · $files files", "代码变更 · $files 个文件")
     }
 
-/** What was opened from the list, in the same sheet. */
+/** A file that was opened from the list, in the same sheet. */
 @Composable
-private fun ArtifactsSheetPage(
+private fun ArtifactsSheetDiffPage(
     coordinator: AntigravityCoreCoordinator,
-    target: ArtifactsSheetDrilldown,
-    conversationTitle: String,
+    filePath: String,
     onBack: () -> Unit,
     onOpenReview: () -> Unit,
 ) {
     // Here, inside the sheet's own window; outside it Back would never arrive.
     BackHandler(onBack = onBack)
-    when (target) {
-        is ArtifactsSheetDrilldown.Artifact -> RichArtifactViewerSheet(
-            artifact = target.artifact,
-            conversationTitle = conversationTitle.takeIf { it.isNotBlank() },
-            onDismiss = onBack,
-        )
-        is ArtifactsSheetDrilldown.FileDiff -> SingleFileDiffContent(
-            coordinator = coordinator,
-            filePath = target.filePath,
-            stepIndex = null,
-            onDismiss = onBack,
-            onOpenFullReview = onOpenReview,
-        )
-    }
+    SingleFileDiffContent(
+        coordinator = coordinator,
+        filePath = filePath,
+        stepIndex = null,
+        onDismiss = onBack,
+        onOpenFullReview = onOpenReview,
+    )
 }
 
 @Composable

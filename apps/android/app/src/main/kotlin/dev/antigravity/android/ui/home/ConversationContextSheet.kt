@@ -11,7 +11,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Archive
-import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Tag
 import androidx.compose.material.icons.rounded.Title
 import androidx.compose.material.icons.rounded.Unarchive
@@ -30,24 +29,24 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import dev.antigravity.android.core.ui.components.PocketIonButtonSize
+import dev.antigravity.android.core.ui.components.PocketIonConfirmActions
 import dev.antigravity.android.core.ui.components.PocketIonConfirmDialog
 import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
 import dev.antigravity.android.core.ui.components.PocketIonListRow
 import dev.antigravity.android.core.ui.components.PocketIonModalDialog
 import dev.antigravity.android.core.ui.components.PocketIonModalSheet
-import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonRowRhythm
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedGroup
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
-import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
 import dev.antigravity.android.core.ui.components.StatusDot
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
+import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
+import dev.antigravity.shared.model.AlertWords
 import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.DisplayGroupBy
@@ -362,21 +361,17 @@ fun ConversationContextSheetScreen(
                     onDismiss = { showRenameDialog = false },
                     dialogTestTag = "rename-conversation-dialog",
                     actions = {
-                        PocketIonTextActionButton(
-                            text = tr("Cancel", "取消"),
-                            onClick = { showRenameDialog = false },
-                            modifier = Modifier.testTag("rename-dialog-cancel"),
-                        )
-                        PocketIonPrimaryButton(
-                            text = tr("Save", "保存"),
-                            enabled = trimmedDraft.isNotEmpty(),
-                            onClick = {
+                        PocketIonConfirmActions(
+                            confirmText = tr("Save", "保存"),
+                            isConfirmEnabled = trimmedDraft.isNotEmpty(),
+                            onConfirm = {
                                 coordinator.renameConversation(targetCascadeId, trimmedDraft)
                                 showRenameDialog = false
                                 onDismiss()
                             },
-                            size = PocketIonButtonSize.SMALL_40,
-                            modifier = Modifier.testTag("rename-dialog-save"),
+                            onDismiss = { showRenameDialog = false },
+                            cancelTestTag = "rename-dialog-cancel",
+                            confirmTestTag = "rename-dialog-save",
                         )
                     },
                     body = {
@@ -411,20 +406,13 @@ fun ConversationContextSheetScreen(
 
             if (showDeleteConfirmDialog) {
                 PocketIonConfirmDialog(
-                    title = tr("Delete conversation?", "删除此会话？"),
-                    message = tr(
-                        "\"$title\" will be permanently deleted.",
-                        "“$title”将被永久删除，无法恢复。",
-                    ),
-                    confirmText = tr("Delete", "删除"),
+                    words = AlertWords.deleteConversation(LocalAppLanguage.current),
                     onConfirm = {
                         showDeleteConfirmDialog = false
                         coordinator.deleteConversation(targetCascadeId)
                         onDismiss()
                     },
                     onDismiss = { showDeleteConfirmDialog = false },
-                    icon = Icons.Rounded.DeleteOutline,
-                    isDestructive = true,
                     dialogTestTag = "delete-conversation-dialog",
                     cancelTestTag = "delete-dialog-cancel",
                     confirmTestTag = "delete-dialog-confirm",

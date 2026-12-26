@@ -251,13 +251,11 @@ public struct AutomationsViewController: View {
             store.handleForegroundReturnForCloudTriggerOAuth()
         }
         .task(id: store.cloudTriggerAuthNotice) {
-            guard let notice = store.cloudTriggerAuthNotice,
-                  !notice.isEmpty,
-                  !store.cloudTriggerAuthNoticeIsError else { return }
-            try? await Task.sleep(nanoseconds: 6_000_000_000)
-            if !Task.isCancelled && store.cloudTriggerAuthNotice == notice {
-                store.clearCloudTriggerAuthNotice()
-            }
+            // An error stays until it is closed.
+            guard store.cloudTriggerAuthNotice != nil, !store.cloudTriggerAuthNoticeIsError else { return }
+            try? await Task.sleep(for: .milliseconds(PocketIonSpec.Toast.notice))
+            guard !Task.isCancelled else { return }
+            store.clearCloudTriggerAuthNotice()
         }
         .sheet(isPresented: $isShowingEditorSheet) {
             AutomationEditorSheetView(
@@ -268,29 +266,12 @@ public struct AutomationsViewController: View {
             .pocketIonModalSheetPresentation(preset: .largeOnly)
         }
         .automationSignInSheet(isPresented: $isShowingGoogleSignIn, store: store)
-        .alert(
-            lang.t("Delete Task", "删除任务"),
-            isPresented: Binding(
-                get: { deletingAutomation != nil },
-                set: { if !$0 { deletingAutomation = nil } }
-            ),
-            presenting: deletingAutomation
-        ) { target in
-            Button(lang.t("Delete", "删除"), role: .destructive) {
-                store.deleteAutomation(target.id)
-                deletingAutomation = nil
-            }
-            Button(lang.t("Cancel", "取消"), role: .cancel) {
-                deletingAutomation = nil
-            }
-        } message: { target in
-            Text(
-                lang.t(
-                    "Are you sure you want to delete \"\(target.title)\"? Existing conversation history will remain intact.",
-                    "确定要删除“\(target.title)”吗？已有对话记录将保留。"
-                )
-            )
-        }
+        .pocketIonAlert(
+            $deletingAutomation,
+            language: lang,
+            words: { .deleteAutomation(name: $0.title, language: lang) },
+            onConfirm: { store.deleteAutomation($0.id) }
+        )
     }
 
     // MARK: - 1. Page Bar (UE v2-ds-pages: sidebar, title, plus)
@@ -541,17 +522,23 @@ public struct AutomationsViewController: View {
         }
 
         if let issue = store.automationSetupIssue {
-            dismissibleNotice(
-                issue.message(in: store.appearancePreferences.language),
-                systemImage: "exclamationmark.triangle.fill",
-                slot: .coral,
+            PocketIonStatusBanner(
+                title: issue.message(in: lang),
+                tone: .warning,
+                language: lang,
                 accessibilityIdentifier: "banner-automation-setup-issue",
                 onDismiss: store.dismissAutomationSetupIssue
             )
         }
 
         if let notice = store.cloudTriggerAuthNotice, !notice.isEmpty {
-            cloudTriggerAuthNoticeBanner(notice, isError: store.cloudTriggerAuthNoticeIsError)
+            PocketIonStatusBanner(
+                title: localizedCloudTriggerNotice(notice),
+                tone: store.cloudTriggerAuthNoticeIsError ? .error : .warning,
+                language: lang,
+                accessibilityIdentifier: "banner-cloud-trigger-auth-notice",
+                onDismiss: store.clearCloudTriggerAuthNotice
+            )
         }
 
         if store.cloudTriggerAuthState.needsOAuthConsent(for: store.automations) {
@@ -900,69 +887,31 @@ public struct AutomationsViewController: View {
         .accessibilityIdentifier("automation-card-\(item.id)")
     }
 
-    // MARK: - 5. Live Cloud Trigger & Error Banners (Preserved in v2 DS Styling)
+    // MARK: - 5. Banners
 
     private func automationErrorBanner(_ message: String, needsSignIn: Bool = false) -> some View {
         let authExpired = (isAuthExpired || needsSignIn) && store.activeHost.channel == .cloudRelay
-        let slot: PocketIonAccentSlot = .coral
-        return HStack(alignment: .top, spacing: PocketIonSpacing.s10) {
-            Image(systemName: authExpired ? "person.crop.circle.badge.exclamationmark" : "exclamationmark.triangle.fill")
-                .font(.system(size: PocketIonMetrics.IconSize.badge, weight: .semibold))
-                .foregroundStyle(slot.glyphColor)
-                .padding(.top, PocketIonSpacing.s2)
-
-            VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
-                Text(message)
-                    .pocketIonFont(.footnote, maxPointSize: 16)
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                    .fixedSize(horizontal: false, vertical: true)
-
+        return PocketIonStatusBanner(
+            title: message,
+            tone: .error,
+            language: lang,
+            accessibilityIdentifier: "automations-error-banner",
+            actionTitle: authExpired ? lang.t("Sign in", "重新登录") : PocketIonWords.retry(lang),
+            actionIdentifier: authExpired ? "btn-automations-sign-in" : "btn-retry-automations",
+            isActionWorking: !authExpired && store.isLoadingAutomations,
+            onAction: {
                 if authExpired {
-                    PocketIonCapsuleButton(
-                        lang.t("Sign in to Google", "重新登录 Google"),
-                        role: .prominent,
-                        size: .compact
-                    ) {
-                        isShowingGoogleSignIn = true
-                    }
+                    isShowingGoogleSignIn = true
                 } else {
-                    PocketIonCapsuleButton(
-                        lang.t("Retry", "重试"),
-                        role: .secondary,
-                        size: .compact
-                    ) {
-                        Task { await store.refreshAutomations() }
-                    }
+                    Task { await store.refreshAutomations() }
                 }
-            }
-
-            Spacer(minLength: PocketIonSpacing.s4)
-
-            Button {
-                store.dismissAutomationsError()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: PocketIonMetrics.IconSize.inline - 1, weight: .semibold))
-                    .foregroundStyle(AntigravityTheme.inkMuted)
-                    .frame(width: 28, height: 28)
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(PocketIonSpacing.s12)
-        .background(
-            RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
-                .fill(slot.softCarrierFill)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
-                .strokeBorder(slot.swatchColor.opacity(0.30), lineWidth: 1)
+            },
+            onDismiss: store.dismissAutomationsError
         )
     }
 
     private func localizedCloudTriggerNotice(_ raw: String) -> String {
         switch raw {
-        case "Refreshed credentials for all automations.":
-            return lang.t("Refreshed credentials for all automations.", "已刷新全部自动化任务的凭证。")
         case "Account connection was not completed.":
             return lang.t("Account connection was not completed.", "账号关联尚未完成。")
         case "Failed to refresh credentials":
@@ -993,145 +942,38 @@ public struct AutomationsViewController: View {
                 "关联账号，以便在你离线时运行云端自动化任务。"
             )
         }()
-        let isBusy = store.isAuthorizingCloudTriggers
-        return HStack(alignment: .center, spacing: PocketIonSpacing.s10) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: PocketIonMetrics.IconSize.badge, weight: .semibold))
-                .foregroundStyle(PocketIonAccentSlot.amber.glyphColor)
-
-            Text(message)
-                .pocketIonFont(.footnote, maxPointSize: 16)
-                .foregroundStyle(AntigravityTheme.inkReading)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-            PocketIonCapsuleButton(
-                isBusy ? lang.t("Refreshing…", "正在关联…") : lang.t("Connect", "关联"),
-                role: .secondary,
-                size: .compact,
-                isLoading: isBusy,
-                accessibilityIdentifier: "btn-cloud-trigger-oauth-connect"
-            ) {
+        return PocketIonStatusBanner(
+            title: message,
+            tone: .info,
+            language: lang,
+            accessibilityIdentifier: "banner-cloud-trigger-oauth-consent",
+            actionTitle: lang.t("Connect", "关联"),
+            actionIdentifier: "btn-cloud-trigger-oauth-connect",
+            isActionWorking: store.isAuthorizingCloudTriggers,
+            onAction: {
                 Task {
                     if let url = await store.beginCloudTriggerOAuthAuthorization() {
                         openURL(url)
                     }
                 }
             }
-            .disabled(isBusy)
-        }
-        .padding(.horizontal, PocketIonSpacing.s12)
-        .padding(.vertical, PocketIonSpacing.s10)
-        .background(
-            RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
-                .fill(PocketIonAccentSlot.amber.softCarrierFill)
         )
-        .overlay(
-            RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
-                .strokeBorder(PocketIonAccentSlot.amber.swatchColor.opacity(0.28), lineWidth: 1)
-        )
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("banner-cloud-trigger-oauth-consent")
     }
 
     private func cloudTriggerCredentialExpiryBanner(status: TriggerCredentialExpiryStatus) -> some View {
-        let isExpired = (status == .expired)
-        let slot: PocketIonAccentSlot = isExpired ? .coral : .amber
-        let message = isExpired
-            ? lang.t("Credentials for one or more automations have expired.", "一个或多个云端自动化任务的凭证已过期。")
-            : lang.t("Credentials for one or more automations expire in less than a week.", "一个或多个云端自动化任务的凭证将在一周内过期。")
-        let isBusy = store.isRenewingTriggerCredentials
-        return HStack(alignment: .center, spacing: PocketIonSpacing.s10) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: PocketIonMetrics.IconSize.badge, weight: .semibold))
-                .foregroundStyle(slot.glyphColor)
-
-            Text(message)
-                .pocketIonFont(.footnote, maxPointSize: 16)
-                .foregroundStyle(AntigravityTheme.inkReading)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-            PocketIonCapsuleButton(
-                isBusy ? lang.t("Refreshing…", "刷新中…") : lang.t("Refresh", "刷新凭证"),
-                role: .secondary,
-                size: .compact,
-                isLoading: isBusy,
-                accessibilityIdentifier: "btn-cloud-trigger-renew-credentials"
-            ) {
-                Task { await store.renewAllCloudTriggerCredentials() }
-            }
-            .disabled(isBusy)
-        }
-        .padding(.horizontal, PocketIonSpacing.s12)
-        .padding(.vertical, PocketIonSpacing.s10)
-        .background(
-            RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
-                .fill(slot.softCarrierFill)
+        let isExpired = status == .expired
+        return PocketIonStatusBanner(
+            title: isExpired
+                ? lang.t("Credentials for one or more automations have expired.", "一个或多个云端自动化任务的凭证已过期。")
+                : lang.t("Credentials for one or more automations expire in less than a week.", "一个或多个云端自动化任务的凭证将在一周内过期。"),
+            tone: isExpired ? .error : .warning,
+            language: lang,
+            accessibilityIdentifier: "banner-cloud-trigger-credential-expiry",
+            actionTitle: lang.t("Refresh", "刷新凭证"),
+            actionIdentifier: "btn-cloud-trigger-renew-credentials",
+            isActionWorking: store.isRenewingTriggerCredentials,
+            onAction: { Task { await store.renewAllCloudTriggerCredentials() } }
         )
-        .overlay(
-            RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
-                .strokeBorder(slot.swatchColor.opacity(0.28), lineWidth: 1)
-        )
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("banner-cloud-trigger-credential-expiry")
-    }
-
-    private func cloudTriggerAuthNoticeBanner(_ notice: String, isError: Bool) -> some View {
-        let isSuccess = notice == "Refreshed credentials for all automations."
-        let slot: PocketIonAccentSlot = isError ? .coral : (isSuccess ? .emerald : .amber)
-        let icon = isError ? "exclamationmark.triangle.fill" : (isSuccess ? "checkmark.circle.fill" : "info.circle.fill")
-        return dismissibleNotice(
-            localizedCloudTriggerNotice(notice),
-            systemImage: icon,
-            slot: slot,
-            accessibilityIdentifier: "banner-cloud-trigger-auth-notice",
-            onDismiss: store.clearCloudTriggerAuthNotice
-        )
-    }
-
-    /// A line in the list that the user can close.
-    private func dismissibleNotice(
-        _ text: String,
-        systemImage: String,
-        slot: PocketIonAccentSlot,
-        accessibilityIdentifier: String,
-        onDismiss: @escaping () -> Void
-    ) -> some View {
-        HStack(alignment: .center, spacing: PocketIonSpacing.s10) {
-            Image(systemName: systemImage)
-                .font(.system(size: PocketIonMetrics.IconSize.badge, weight: .semibold))
-                .foregroundStyle(slot.glyphColor)
-
-            Text(text)
-                .pocketIonFont(.footnote, maxPointSize: 16)
-                .foregroundStyle(AntigravityTheme.inkReading)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-            Button {
-                onDismiss()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: PocketIonMetrics.IconSize.inline - 1, weight: .semibold))
-                    .foregroundStyle(AntigravityTheme.inkMuted)
-                    .frame(width: 28, height: 28)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(lang.t("Dismiss", "关闭"))
-        }
-        .padding(.horizontal, PocketIonSpacing.s12)
-        .padding(.vertical, PocketIonSpacing.s10)
-        .background(
-            RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
-                .fill(slot.softCarrierFill)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
-                .strokeBorder(slot.swatchColor.opacity(0.28), lineWidth: 1)
-        )
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier(accessibilityIdentifier)
     }
 
     private func createInlineAutomation() {

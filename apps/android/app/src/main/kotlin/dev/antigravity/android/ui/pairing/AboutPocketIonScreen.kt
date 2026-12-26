@@ -52,11 +52,10 @@ import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material.icons.rounded.WrapText
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -86,6 +85,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.BuildConfig
 import dev.antigravity.android.core.ui.components.AntigravityBackButton
 import dev.antigravity.android.core.ui.components.AntigravityThinSpinner
+import dev.antigravity.android.core.ui.components.LocalPocketIonToast
 import dev.antigravity.android.core.ui.components.PocketIonBrandTile
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
 import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
@@ -97,6 +97,7 @@ import dev.antigravity.android.core.ui.components.PocketIonSegmentedGroup
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
 import dev.antigravity.android.core.ui.components.PocketIonStatusPill
 import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
+import dev.antigravity.android.core.ui.components.PocketIonToast
 import dev.antigravity.android.core.ui.components.PocketIonTopAppBar
 import dev.antigravity.android.core.ui.components.pocketIonSegmentedShape
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
@@ -105,6 +106,7 @@ import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
+import dev.antigravity.shared.model.ActionFeedbackKind
 import dev.antigravity.shared.model.AppDistributionChannel
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.AppUpdateCheckResult
@@ -115,6 +117,7 @@ import dev.antigravity.shared.model.PocketIonAppMetadata
 import dev.antigravity.shared.model.PocketIonFeatureCatalog
 import dev.antigravity.shared.model.PocketIonLicenseCatalog
 import dev.antigravity.shared.model.UeSpec
+import dev.antigravity.shared.model.UeWords
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -224,6 +227,12 @@ private enum class AboutActiveSheet {
     UPDATE_AVAILABLE,
 }
 
+private fun PocketIonToast.showUpdateCheckFailed(onRetry: () -> Unit): String = showError(
+    textEn = UeWords.couldnt("check for updates", AppLanguage.ENGLISH) + ". Check your connection.",
+    textZh = UeWords.couldnt("检查更新", AppLanguage.ZH_HANS) + "，请检查网络连接",
+    onRetry = onRetry,
+)
+
 /**
  * PocketIon v2 Android "About" screen (Board `140_Android_关于.html`):
  * - Standard 64dp TopAppBar (`About` / `关于`)
@@ -247,7 +256,7 @@ fun AboutPocketIonScreen(
     val uriHandler = LocalUriHandler.current
     val clipboardManager = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
-    val snackbarHostState = remember { SnackbarHostState() }
+    val toast = LocalPocketIonToast.current
 
     val latestUpdate by coordinator.latestAppUpdateResult.collectAsStateWithLifecycle()
     val distributionChannel = remember(context) { detectAndroidDistributionChannel(context) }
@@ -266,15 +275,48 @@ fun AboutPocketIonScreen(
         "Version ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · Android $androidRelease",
         "版本 ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · Android $androidRelease",
     )
-    val versionCopiedMessage = tr(
-        "Copied PocketIon v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
-        "已复制：PocketIon v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
-    )
-    val checkFailedMessage = tr(
-        "Unable to check for updates. Check your connection.",
-        "检查更新失败，请检查网络连接后重试",
-    )
+    val versionName = "PocketIon v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
     val lang = LocalAppLanguage.current
+
+    // Its Retry checks from this page, so it goes with the page.
+    var failedCheckToast by remember { mutableStateOf<String?>(null) }
+    DisposableEffect(toast) {
+        onDispose { failedCheckToast?.let(toast::dismiss) }
+    }
+
+    fun checkForUpdate() {
+        if (isCheckingUpdate) return
+        didPerformManualCheck = true
+        isCheckingUpdate = true
+        scope.launch {
+            try {
+                val result = coordinator.checkForAppUpdate(
+                    currentVersion = BuildConfig.VERSION_NAME,
+                    channel = distributionChannel,
+                    forceRefresh = true,
+                )
+                when (result.status) {
+                    AppUpdateStatus.UPDATE_AVAILABLE -> {
+                        sheetUpdateResult = result
+                        activeSheet = AboutActiveSheet.UPDATE_AVAILABLE
+                    }
+                    AppUpdateStatus.UP_TO_DATE -> toast.showDone(
+                        textEn = "PocketIon v${result.currentVersion} is up to date",
+                        textZh = "当前已是最新版本 v${result.currentVersion}",
+                    )
+                    AppUpdateStatus.FAILED -> {
+                        failedCheckToast = toast.showUpdateCheckFailed(onRetry = ::checkForUpdate)
+                    }
+                }
+            } catch (c: CancellationException) {
+                throw c
+            } catch (_: Throwable) {
+                failedCheckToast = toast.showUpdateCheckFailed(onRetry = ::checkForUpdate)
+            } finally {
+                isCheckingUpdate = false
+            }
+        }
+    }
 
     if (showFeaturesSubpage) {
         AboutFeaturesScreen(
@@ -307,7 +349,6 @@ fun AboutPocketIonScreen(
                 .testTag("screen-about-pocketion"),
             containerColor = colors.canvasObsidian,
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
-            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             topBar = {
                 PocketIonTopAppBar(
                     title = tr("About", "关于"),
@@ -369,13 +410,12 @@ fun AboutPocketIonScreen(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(radii.sm8))
                                         .clickable {
-                                            clipboardManager.setText(
-                                                AnnotatedString("PocketIon v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"),
+                                            clipboardManager.setText(AnnotatedString(versionName))
+                                            toast.showDone(
+                                                textEn = "Copied $versionName",
+                                                textZh = "已复制：$versionName",
+                                                kind = ActionFeedbackKind.COPY_ID,
                                             )
-                                            scope.launch {
-                                                snackbarHostState.currentSnackbarData?.dismiss()
-                                                snackbarHostState.showSnackbar(versionCopiedMessage)
-                                            }
                                         }
                                         .padding(horizontal = spacing.s10, vertical = spacing.s4)
                                         .testTag("btn-about-copy-version"),
@@ -466,44 +506,8 @@ fun AboutPocketIonScreen(
                                         if (cached?.isUpdateAvailable == true && !isCheckingUpdate) {
                                             sheetUpdateResult = cached
                                             activeSheet = AboutActiveSheet.UPDATE_AVAILABLE
-                                        } else if (!isCheckingUpdate) {
-                                            didPerformManualCheck = true
-                                            isCheckingUpdate = true
-                                            scope.launch {
-                                                try {
-                                                    val result = coordinator.checkForAppUpdate(
-                                                        currentVersion = BuildConfig.VERSION_NAME,
-                                                        channel = distributionChannel,
-                                                        forceRefresh = true,
-                                                    )
-                                                    when (result.status) {
-                                                        AppUpdateStatus.UPDATE_AVAILABLE -> {
-                                                            sheetUpdateResult = result
-                                                            activeSheet = AboutActiveSheet.UPDATE_AVAILABLE
-                                                        }
-                                                        AppUpdateStatus.UP_TO_DATE -> {
-                                                            val msg = if (lang == AppLanguage.ZH_HANS) {
-                                                                "当前已是最新版本 v${result.currentVersion}"
-                                                            } else {
-                                                                "PocketIon v${result.currentVersion} is up to date"
-                                                            }
-                                                            snackbarHostState.currentSnackbarData?.dismiss()
-                                                            snackbarHostState.showSnackbar(msg)
-                                                        }
-                                                        AppUpdateStatus.FAILED -> {
-                                                            snackbarHostState.currentSnackbarData?.dismiss()
-                                                            snackbarHostState.showSnackbar(checkFailedMessage)
-                                                        }
-                                                    }
-                                                } catch (c: CancellationException) {
-                                                    throw c
-                                                } catch (_: Throwable) {
-                                                    snackbarHostState.currentSnackbarData?.dismiss()
-                                                    snackbarHostState.showSnackbar(checkFailedMessage)
-                                                } finally {
-                                                    isCheckingUpdate = false
-                                                }
-                                            }
+                                        } else {
+                                            checkForUpdate()
                                         }
                                     },
                                     trailingContent = {

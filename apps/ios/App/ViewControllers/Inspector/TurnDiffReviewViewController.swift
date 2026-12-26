@@ -247,29 +247,11 @@ public struct TurnDiffReviewViewController: View {
 
             floatingTopBar(files)
         }
-        .pocketIonConfirmDialog(
-            isPresented: Binding(
-                get: { revertTarget != nil },
-                set: { if !$0 { revertTarget = nil } }
-            ),
-            title: lang.t("Revert file changes?", "还原此文件的更改？"),
-            message: lang.t(
-                "— discards uncommitted edits in this file on the connected host.",
-                "— 将丢弃已连接主机上此文件的未提交更改。"
-            ),
-            highlightedCodePrefix: revertTarget?.fileName,
-            confirmTitle: lang.t("Revert file", "还原文件"),
-            confirmRole: .destructive,
-            cancelTitle: lang.t("Cancel", "取消"),
-            onConfirm: {
-                if let target = revertTarget {
-                    revert(target)
-                }
-                revertTarget = nil
-            },
-            onCancel: {
-                revertTarget = nil
-            }
+        .pocketIonAlert(
+            $revertTarget,
+            language: lang,
+            words: { .revertFile(path: $0.sourcePath, language: lang) },
+            onConfirm: revert
         )
         .sheet(item: $presentedSheet) { sheet in
             switch sheet {

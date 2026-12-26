@@ -329,13 +329,23 @@ extension AntigravitySessionStore {
         )
     }
 
-    private func applyUnreadBatchLocally(targets: [CascadeSummary], isUnread: Bool) {
+    internal func applyUnreadBatchLocally(targets: [CascadeSummary], isUnread: Bool) {
         let targetIds = Set(targets.map(\.cascadeId))
         guard !targetIds.isEmpty else { return }
         let now = Date()
+        for cid in targetIds {
+            recordPendingUnreadOverride(cascadeId: cid, isUnread: isUnread)
+            // It would mark the conversation as read again with the next list.
+            if isUnread { clearPendingMarkRead(cascadeId: cid) }
+        }
+        // A refreshed list can name a cloud conversation by its full id where the tap still had the short one.
+        let bareTargetIds = Set(targetIds.filter { $0.contains("/") }.map(AntigravityCloudDetector.bareCascadeIdentifier))
         for idx in summaries.indices {
             let cid = summaries[idx].cascadeId
-            guard targetIds.contains(cid) else { continue }
+            let isTarget = targetIds.contains(cid) || (cid.contains("/")
+                ? targetIds.contains(AntigravityCloudDetector.bareCascadeIdentifier(cid))
+                : bareTargetIds.contains(cid))
+            guard isTarget else { continue }
             let viewedAt: Date
             if isUnread {
                 let base = summaries[idx].updatedAt.timeIntervalSince1970 > 946_745_000
@@ -360,7 +370,6 @@ extension AntigravitySessionStore {
                     hasRunningSubagents: summaries[idx].hasRunningSubagents
                 )
             }
-            recordPendingUnreadOverride(cascadeId: cid, isUnread: isUnread)
         }
         let snapshot = summaries
         let storeRef = projectionStore
@@ -459,34 +468,45 @@ extension AntigravitySessionStore {
         }
         activeRoute = .cascadeChat(cid)
 
-        let storeRef = projectionStore
-        let clientRef = rpcClient
-        let isLive = isLiveBackendActive
         let entry = OutboxEntry(
             cascadeId: cid,
             kind: .planComments,
             messageText: "Sent \(commentsSnapshot.count) plan review comments"
         )
+        sendReviewComments(entry) { client in
+            try await client.sendPlanReviewComments(cascadeId: cid, comments: commentsSnapshot)
+        }
+    }
+
+    /// They stay in the outbox until the computer has them, and Retry sends the same ones.
+    private func sendReviewComments(
+        _ entry: OutboxEntry,
+        send: @escaping @Sendable (AntigravityRPCClient) async throws -> Void
+    ) {
+        let clientRef = rpcClient
+        let storeRef = projectionStore
+        let isLive = isLiveBackendActive
         Task { [weak self] in
             await storeRef.enqueueOutbox(entry)
-            if let clientRef {
-                do {
-                    try await clientRef.sendPlanReviewComments(cascadeId: cid, comments: commentsSnapshot)
-                    await self?.refreshHostCapabilitiesFromClient()
-                    await storeRef.removeOutboxEntry(id: entry.id)
-                } catch {
-                    if !isLive {
-                        await storeRef.removeOutboxEntry(id: entry.id)
-                        return
-                    }
-                    await self?.handleLiveCapabilityWriteError(
-                        error,
-                        capability: .turnDiff,
-                        fallbackActionLabel: "Sending plan review comments"
-                    )
-                }
-            } else {
+            guard let clientRef else {
                 await storeRef.removeOutboxEntry(id: entry.id)
+                return
+            }
+            do {
+                try await send(clientRef)
+                await self?.refreshHostCapabilitiesFromClient()
+                await storeRef.removeOutboxEntry(id: entry.id)
+            } catch {
+                guard isLive else {
+                    await storeRef.removeOutboxEntry(id: entry.id)
+                    return
+                }
+                await self?.handleLiveCapabilityWriteError(
+                    error,
+                    capability: .turnDiff,
+                    what: ("send the comments", "发送评论"),
+                    retry: { [weak self] in self?.sendReviewComments(entry, send: send) }
+                )
             }
         }
     }
@@ -555,31 +575,8 @@ extension AntigravitySessionStore {
 
         if sendImmediately {
             let cid = activeCascadeId
-            let clientRef = rpcClient
-            let storeRef = projectionStore
-            let isLive = isLiveBackendActive
-            let entry = OutboxEntry(cascadeId: cid, kind: .diffComments, messageText: comment.body)
-            Task { [weak self] in
-                await storeRef.enqueueOutbox(entry)
-                if let clientRef {
-                    do {
-                        try await clientRef.sendDiffReviewComments(cascadeId: cid, comments: [comment])
-                        await self?.refreshHostCapabilitiesFromClient()
-                        await storeRef.removeOutboxEntry(id: entry.id)
-                    } catch {
-                        if !isLive {
-                            await storeRef.removeOutboxEntry(id: entry.id)
-                            return
-                        }
-                        await self?.handleLiveCapabilityWriteError(
-                            error,
-                            capability: .turnDiff,
-                            fallbackActionLabel: "Sending diff review comment"
-                        )
-                    }
-                } else {
-                    await storeRef.removeOutboxEntry(id: entry.id)
-                }
+            sendReviewComments(OutboxEntry(cascadeId: cid, kind: .diffComments, messageText: comment.body)) { client in
+                try await client.sendDiffReviewComments(cascadeId: cid, comments: [comment])
             }
         }
     }
@@ -626,10 +623,16 @@ extension AntigravitySessionStore {
                 await self.handleLiveCapabilityWriteError(
                     error,
                     capability: .turnDiff,
-                    fallbackActionLabel: "Reverting diff hunk"
+                    what: ("revert this change", "还原这处更改")
                 )
             }
         }
+    }
+
+    private func revertDiffFile(_ filePath: String) {
+        guard let idx = activeTurnDiffs.firstIndex(where: { $0.filePath == filePath }) else { return }
+        selectedDiffFileIndex = idx
+        revertCurrentDiffFile()
     }
 
     public func revertCurrentDiffFile() {
@@ -670,7 +673,8 @@ extension AntigravitySessionStore {
                 await self.handleLiveCapabilityWriteError(
                     error,
                     capability: .turnDiff,
-                    fallbackActionLabel: "Reverting diff file"
+                    what: ("revert \((removed.filePath as NSString).lastPathComponent)", "还原 \((removed.filePath as NSString).lastPathComponent)"),
+                    retry: { [weak self] in self?.revertDiffFile(removed.filePath) }
                 )
             }
         }
@@ -921,10 +925,8 @@ extension AntigravitySessionStore {
                     instanceUuidOverride: target.instanceUuid
                 )
                 if !res.succeeded {
-                    let msg = res.errorMessage ?? appearancePreferences.language.t(
-                        "Failed to sync permission settings with Mac/PC.",
-                        "同步权限设置到 Mac/PC 失败。"
-                    )
+                    let language = appearancePreferences.language
+                    let msg = res.errorMessage ?? PocketIonWords.couldnt(language.t("set the permissions", "设置权限"), language)
                     if isRemote {
                         remotePermissionPreset = previousRemote
                         isUpdatingRemotePermission = false
@@ -985,7 +987,10 @@ extension AntigravitySessionStore {
             await handleLiveCapabilityWriteError(
                 error,
                 capability: .permissionPreset,
-                fallbackActionLabel: "Syncing permission settings"
+                what: ("set the permissions", "设置权限"),
+                retry: { [weak self] in
+                    Task { await self?.updateGlobalPermissionPreset(preset, isRemote: isRemote, instanceUuidOverride: instanceUuidOverride) }
+                }
             )
             return false
         }
@@ -1073,10 +1078,8 @@ extension AntigravitySessionStore {
                     if let summaryIdx {
                         summaries[summaryIdx].permissionPreset = previousSummaryPreset
                     }
-                    let msg = res.errorMessage ?? appearancePreferences.language.t(
-                        "Failed to update conversation permission preset.",
-                        "更新当前对话权限失败。"
-                    )
+                    let language = appearancePreferences.language
+                    let msg = res.errorMessage ?? PocketIonWords.couldnt(language.t("set the permissions", "设置权限"), language)
                     permissionSyncError = msg
                     presentCompatibilityNotice(msg)
                     return false
@@ -1114,7 +1117,10 @@ extension AntigravitySessionStore {
             await handleLiveCapabilityWriteError(
                 error,
                 capability: .conversationAnnotations,
-                fallbackActionLabel: "Updating conversation permission preset"
+                what: ("set the permissions", "设置权限"),
+                retry: { [weak self] in
+                    Task { await self?.updateConversationPermissionPreset(preset, for: cid, isRemoteOverride: isRemote) }
+                }
             )
             return false
         }
@@ -1145,7 +1151,8 @@ extension AntigravitySessionStore {
                     await self.handleLiveCapabilityWriteError(
                         error,
                         capability: .permissionPreset,
-                        fallbackActionLabel: "Updating permission preset"
+                        what: ("set the permissions", "设置权限"),
+                        retry: { [weak self] in self?.setConversationPermissionPreset(preset, for: cid) }
                     )
                 }
             }
@@ -1528,6 +1535,16 @@ extension AntigravitySessionStore {
         }
     }
 
+    private func setDiffFileStaged(_ filePath: String, isStaged: Bool) {
+        guard let idx = activeTurnDiffs.firstIndex(where: { $0.filePath == filePath && $0.isStaged != isStaged }) else { return }
+        toggleStageDiffFile(at: idx)
+    }
+
+    private func discardDiffFile(_ filePath: String) {
+        guard let idx = activeTurnDiffs.firstIndex(where: { $0.filePath == filePath }) else { return }
+        discardDiffFile(at: idx)
+    }
+
     public func toggleStageDiffFile(at index: Int? = nil) {
         let idx = index ?? selectedDiffFileIndex
         guard activeTurnDiffs.indices.contains(idx) else { return }
@@ -1551,10 +1568,12 @@ extension AntigravitySessionStore {
                 if let revertIdx = self.activeTurnDiffs.firstIndex(where: { $0.filePath == filePath }) {
                     self.activeTurnDiffs[revertIdx].isStaged = previousStaged
                 }
+                let fileName = (filePath as NSString).lastPathComponent
                 await self.handleLiveCapabilityWriteError(
                     error,
                     capability: .gitVcs,
-                    fallbackActionLabel: nowStaged ? "Staging file" : "Unstaging file"
+                    what: (nowStaged ? "stage \(fileName)" : "unstage \(fileName)", nowStaged ? "暂存 \(fileName)" : "取消暂存 \(fileName)"),
+                    retry: { [weak self] in self?.setDiffFileStaged(filePath, isStaged: nowStaged) }
                 )
             }
         }
@@ -1583,7 +1602,8 @@ extension AntigravitySessionStore {
                 await self.handleLiveCapabilityWriteError(
                     error,
                     capability: .gitVcs,
-                    fallbackActionLabel: "Discarding file changes"
+                    what: ("revert \((removed.filePath as NSString).lastPathComponent)", "还原 \((removed.filePath as NSString).lastPathComponent)"),
+                    retry: { [weak self] in self?.discardDiffFile(removed.filePath) }
                 )
             }
         }
@@ -1597,7 +1617,7 @@ extension AntigravitySessionStore {
         let branch = activeSummary?.branchName ?? "main"
         return await performLiveCapabilityWrite(
             capability: .gitVcs,
-            actionLabel: "Git commit",
+            what: ("commit", "提交"),
             offlineResult: {
                 GitCommitResult(
                     commitSha: String(UUID().uuidString.prefix(7)).lowercased(),
@@ -1627,7 +1647,7 @@ extension AntigravitySessionStore {
         let branch = activeSummary?.branchName ?? "main"
         return await performLiveCapabilityWrite(
             capability: .gitVcs,
-            actionLabel: "Git push",
+            what: ("push", "推送"),
             offlineResult: { true },
             remote: { client in
                 try await client.gitPushBranch(cascadeId: cid, branchName: branch)
@@ -2143,17 +2163,6 @@ extension AntigravitySessionStore {
         return (liveSlashCommands?.isEmpty != false && lastSlashCommandsFailedDate != nil) || lastSlashCommandsIncomplete
     }
 
-    /// True when the `/` popup must stay open with a loading row, because a typed query has no match yet
-    /// and skills are still loading. See `SlashCommandCatalog.isAwaitingMatches`.
-    public func isAwaitingSlashMatches(draft: String, hasMatches: Bool, isRemoteAgent: Bool) -> Bool {
-        guard !isRemoteAgent, !isVerificationMode else { return false }
-        return SlashCommandCatalog.isAwaitingMatches(
-            draft: draft,
-            hasMatches: hasMatches,
-            isRefreshing: isRefreshingSlashCommands
-        )
-    }
-
     /// Refreshes live Desktop slash commands from upstream `GetSlashCommands`, `GetAllSkills`,
     /// `GetAllWorkflows`, and `ListMcpPrompts` (throttled per host/workspace unless `force == true`).
     ///
@@ -2410,7 +2419,8 @@ extension AntigravitySessionStore {
                 await self.handleLiveCapabilityWriteError(
                     error,
                     capability: .customizationsCatalog,
-                    fallbackActionLabel: "Restarting MCP server"
+                    what: ("restart \(serverName)", "重启 \(serverName)"),
+                    retry: { [weak self] in self?.restartMcpServer(serverName) }
                 )
             }
         }
@@ -2447,10 +2457,12 @@ extension AntigravitySessionStore {
                    let idx = self.customizations.plugins.firstIndex(where: { $0.id == pluginId }) {
                     self.customizations.plugins[idx] = prev
                 }
+                let name = previousPlugin?.name ?? pluginId
                 await self.handleLiveCapabilityWriteError(
                     error,
                     capability: .customizationsCatalog,
-                    fallbackActionLabel: "Updating plugin"
+                    what: (isEnabled ? "turn on \(name)" : "turn off \(name)", isEnabled ? "开启 \(name)" : "关闭 \(name)"),
+                    retry: { [weak self] in self?.togglePlugin(pluginId, isEnabled: isEnabled) }
                 )
             }
         }
@@ -2482,7 +2494,8 @@ extension AntigravitySessionStore {
                 await self.handleLiveCapabilityWriteError(
                     error,
                     capability: .customizationsCatalog,
-                    fallbackActionLabel: "Installing plugin"
+                    what: ("install \(previousPlugin?.name ?? pluginId)", "安装 \(previousPlugin?.name ?? pluginId)"),
+                    retry: { [weak self] in self?.installPlugin(pluginId) }
                 )
             }
         }

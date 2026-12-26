@@ -1081,6 +1081,7 @@ internal struct MermaidFullScreenModalView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.appLanguage) private var lang
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.pocketIonToastStore) private var toastStore
     @State private var showCode: Bool
     @State private var didCopy: Bool = false
     @State private var currentZoom: Double = 1.0
@@ -1089,8 +1090,10 @@ internal struct MermaidFullScreenModalView: View {
     @State private var runtimeUserScript: WKUserScript?
     @State private var renderError: String? = nil
     @State private var isPreparingShare = false
+    @State private var isOpen = true
+    /// Its Retry shares from this page, so it goes with the page.
+    @State private var failedShareToast: String?
     @State private var shared: SharedPicture?
-    @State private var didFailToShare = false
 
     private struct SharedPicture: Identifiable {
         let id = UUID()
@@ -1123,17 +1126,15 @@ internal struct MermaidFullScreenModalView: View {
     }
 
     var body: some View {
-        PocketIonDocumentViewerFrame(
+        PocketIonFullScreenFrame(
             title: lang.t("Diagram", "图表"),
             subtitle: metadata.compactBadge(isChinese: lang == .zhHans),
-            titleTruncationMode: .middle,
-            closeAccessibilityLabel: lang.t("Close", "关闭"),
-            closeAccessibilityIdentifier: "mermaid-fullscreen-done",
-            shareAction: drawnDiagram.map { diagram in .action { share(diagram) } } ?? .none,
-            shareAccessibilityLabel: lang.t("Share", "分享"),
-            shareAccessibilityIdentifier: "mermaid-fullscreen-share",
-            topBarPlacement: .dockedAboveContent,
-            trailingExtra: { buttons },
+            // One finger moves the diagram.
+            swipeToClose: drawnDiagram == nil ? .everywhere : .bar,
+            closeIdentifier: "mermaid-fullscreen-done",
+            shareIdentifier: "mermaid-fullscreen-share",
+            onShare: drawnDiagram.map { diagram in { share(diagram) } },
+            extra: { buttons },
             content: {
                 if showCode || renderError != nil {
                     sourceText
@@ -1147,8 +1148,9 @@ internal struct MermaidFullScreenModalView: View {
                 .ignoresSafeArea()
                 .onDisappear { try? FileManager.default.removeItem(at: shown.directory) }
         }
-        .alert(lang.t("Couldn't share the diagram", "无法分享这张图表"), isPresented: $didFailToShare) {
-            Button(lang.t("OK", "好"), role: .cancel) {}
+        .onDisappear {
+            isOpen = false
+            if let failedShareToast { toastStore?.dismissActionFeedback(id: failedShareToast) }
         }
         .antigravityDuoSheetBehavior(disableVerticalBar: true, placement: .centered)
     }
@@ -1169,11 +1171,22 @@ internal struct MermaidFullScreenModalView: View {
             defer { isPreparingShare = false }
             guard let png = await MermaidPicture.png(of: diagram, source: source, isDarkMode: isDarkMode),
                   let prepared = await Self.write(png, named: name) else {
-                didFailToShare = true
+                sayThatShareFailed(of: diagram)
                 return
             }
             shared = prepared
         }
+    }
+
+    private func sayThatShareFailed(of diagram: CachedMermaidDiagram) {
+        guard isOpen else { return }
+        let toast = ActionFeedback.failed(
+            en: "Couldn’t share the diagram",
+            zh: "无法分享这张图表",
+            retryActionId: "retry_share_diagram"
+        )
+        failedShareToast = toast.id
+        toastStore?.postActionFeedback(toast) { share(diagram) }
     }
 
     private nonisolated static func write(_ png: Data, named name: String) async -> SharedPicture? {
@@ -1198,8 +1211,8 @@ internal struct MermaidFullScreenModalView: View {
         if renderError == nil {
             AntigravityGlassIconButton(
                 systemImage: showCode ? "eye" : "chevron.left.forwardslash.chevron.right",
-                diameter: 44,
-                iconSize: 16,
+                diameter: PocketIonSpec.Button.bar,
+                iconSize: PocketIonSpec.Icon.bar,
                 accessibilityLabel: showCode ? lang.t("View diagram", "查看图表") : lang.t("View source", "查看源码"),
                 accessibilityIdentifier: "mermaid-fullscreen-code-toggle"
             ) {
@@ -1211,8 +1224,8 @@ internal struct MermaidFullScreenModalView: View {
         if showCode || renderError != nil {
             AntigravityGlassIconButton(
                 systemImage: didCopy ? "checkmark" : "doc.on.doc",
-                diameter: 44,
-                iconSize: 16,
+                diameter: PocketIonSpec.Button.bar,
+                iconSize: PocketIonSpec.Icon.bar,
                 accessibilityLabel: lang.t("Copy source", "拷贝源码"),
                 accessibilityIdentifier: "mermaid-fullscreen-copy"
             ) {
@@ -1237,8 +1250,9 @@ internal struct MermaidFullScreenModalView: View {
                 .foregroundStyle(AntigravityTheme.inkLabel)
                 .fixedSize()
                 .textSelection(.enabled)
-                .padding(.horizontal, 16)
-                .padding(.bottom, 24)
+                .padding(.horizontal, PocketIonSpacing.s16)
+                .padding(.top, PocketIonSpacing.s12)
+                .padding(.bottom, PocketIonSpacing.s24)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }

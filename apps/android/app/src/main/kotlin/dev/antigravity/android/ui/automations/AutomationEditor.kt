@@ -252,7 +252,6 @@ fun AutomationEditScreen(
                 if (showDeleteConfirm) {
                     DeleteAutomationConfirmDialog(
                         title = name.ifBlank { original?.title.orEmpty() },
-                        animated = !coordinator.isVerificationMode,
                         onDismiss = { showDeleteConfirm = false },
                         onConfirm = {
                             showDeleteConfirm = false
@@ -264,6 +263,7 @@ fun AutomationEditScreen(
                                 } catch (_: Throwable) {
                                     // Rollback & error surfaced via coordinator.workspaceStore
                                 }
+                                coordinator.presentAutomationActionError(automationId)
                             }
                             onDeleted()
                         },

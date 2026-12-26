@@ -115,6 +115,11 @@ public class ConversationSyncStore(
         val expiresAtEpochMs: Long,
     )
 
+    private data class PendingArchiveOverride(
+        val isArchived: Boolean,
+        val expiresAtEpochMs: Long,
+    )
+
     private data class PendingUnreadOverride(
         val isUnread: Boolean,
         val expiresAtEpochMs: Long,
@@ -199,6 +204,7 @@ public class ConversationSyncStore(
     private val refreshTracker = MutableStateFlow(RefreshConcurrencyTracker())
     private val protectedSummaryExpiryMs = MutableStateFlow<Map<String, Long>>(emptyMap())
     private val pendingPinOverrides = MutableStateFlow<Map<String, PendingPinOverride>>(emptyMap())
+    private val pendingArchiveOverrides = MutableStateFlow<Map<String, PendingArchiveOverride>>(emptyMap())
     private val pendingUnreadOverrides = MutableStateFlow<Map<String, PendingUnreadOverride>>(emptyMap())
     private val pendingMarkReadPrefKey: String = "antigravity.pending_mark_read.v1"
     private val pendingMarkReadJson = Json {
@@ -1957,6 +1963,31 @@ public class ConversationSyncStore(
         }
     }
 
+    public fun clearPendingArchiveOverride(cascadeId: String) {
+        if (cascadeId.isBlank()) return
+        pendingArchiveOverrides.update { prev ->
+            prev.filterKeys { key ->
+                key != cascadeId && !AntigravityCloudDetector.matchesCascadeIdentifier(key, cascadeId)
+            }
+        }
+    }
+
+    /** Right after Archive or Undo a list can still be on its way that the computer made before it knew. */
+    private fun resolveMergedArchivedState(existing: CascadeSummary, incoming: CascadeSummary, nowMs: Long): Boolean {
+        val merged = if (incoming.hasAuthoritativeAnnotations) {
+            incoming.isArchived
+        } else {
+            existing.isArchived || incoming.isArchived
+        }
+        val (key, override) = pendingArchiveOverrides.value.entries.firstOrNull { (key, _) ->
+            key == incoming.cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(key, incoming.cascadeId)
+        } ?: return merged
+        val isSettled = incoming.hasAuthoritativeAnnotations && incoming.isArchived == override.isArchived
+        if (override.expiresAtEpochMs > nowMs && !isSettled) return override.isArchived
+        pendingArchiveOverrides.update { it - key }
+        return merged
+    }
+
     public fun recordPendingUnreadOverride(
         cascadeId: String,
         isUnread: Boolean,
@@ -2296,11 +2327,7 @@ public class ConversationSyncStore(
             incoming = incoming,
             nowMs = nowMs,
         )
-        val resolvedArchived = if (incoming.hasAuthoritativeAnnotations) {
-            incoming.isArchived
-        } else {
-            existing.isArchived || incoming.isArchived
-        }
+        val resolvedArchived = resolveMergedArchivedState(existing = existing, incoming = incoming, nowMs = nowMs)
         val resolvedPermissionPreset = if (incoming.hasAuthoritativeAnnotations) {
             incoming.permissionPreset
         } else {
@@ -3128,6 +3155,7 @@ public class ConversationSyncStore(
         protectedSummaryExpiryMs.update { it - matchingIds }
         matchingIds.forEach {
             clearPendingPinOverride(it)
+            clearPendingArchiveOverride(it)
             clearPendingUnreadOverride(it)
         }
         _state.update { prev ->
@@ -3190,6 +3218,8 @@ public class ConversationSyncStore(
     ) {
         val cleanIds = cascadeIds.map { it.trim() }.filterTo(LinkedHashSet()) { it.isNotEmpty() }
         if (cleanIds.isEmpty()) return
+        // One that still waits to be sent would turn the rows read again.
+        if (isUnread) cleanIds.forEach(::clearPendingMarkRead)
         val now = currentTimeMillis()
         if (recordOverride) {
             for (cid in cleanIds) {
@@ -3291,6 +3321,8 @@ public class ConversationSyncStore(
         recordOverride: Boolean = true,
     ) {
         if (cascadeId.isBlank()) return
+        // One that still waits to be sent would turn the row read again.
+        if (isUnread) clearPendingMarkRead(cascadeId)
         val now = currentTimeMillis()
         if (recordOverride) {
             recordPendingUnreadOverride(cascadeId = cascadeId, isUnread = isUnread)
@@ -3347,9 +3379,13 @@ public class ConversationSyncStore(
         }
     }
 
-    public fun setArchived(cascadeId: String, isArchived: Boolean) {
+    public fun setArchived(cascadeId: String, isArchived: Boolean, recordOverride: Boolean = false) {
         if (isArchived) {
             clearPendingPinOverride(cascadeId)
+        }
+        if (recordOverride && cascadeId.isNotBlank()) {
+            val override = PendingArchiveOverride(isArchived = isArchived, expiresAtEpochMs = currentTimeMillis() + 15_000L)
+            pendingArchiveOverrides.update { it + (cascadeId to override) }
         }
         _state.update { prev ->
             prev.copy(
@@ -3366,6 +3402,17 @@ public class ConversationSyncStore(
                 },
             )
         }
+    }
+
+    /** Undo of Archive: back in the list as it was, also when a refreshed list has left the conversation out. */
+    internal fun restoreUnarchived(listed: CascadeSummary?, known: CascadeSummary) {
+        val restored = (listed ?: known).copy(
+            isArchived = false,
+            isPinned = known.isPinned,
+            hasAuthoritativeAnnotations = true,
+        )
+        protectSummaryTemporarily(restored.cascadeId)
+        upsertSummary(restored)
     }
 
     public fun archiveConversation(cascadeId: String) {
@@ -3550,6 +3597,7 @@ public class ConversationSyncStore(
         refreshTracker.value = RefreshConcurrencyTracker()
         protectedSummaryExpiryMs.value = emptyMap()
         pendingPinOverrides.value = emptyMap()
+        pendingArchiveOverrides.value = emptyMap()
         pendingUnreadOverrides.value = emptyMap()
         pendingMarkReadRecords.value = emptyMap()
         persistPendingMarkReads(emptyMap())
@@ -4437,6 +4485,7 @@ public class ConversationSyncStore(
             workerRoutes.update { it - purgedCascadeIds }
             protectedSummaryExpiryMs.update { it - purgedCascadeIds }
             pendingPinOverrides.update { it - purgedCascadeIds }
+            pendingArchiveOverrides.update { it - purgedCascadeIds }
             pendingUnreadOverrides.update { it - purgedCascadeIds }
             val remainingMarkReads = pendingMarkReadRecords.updateAndGet { it - purgedCascadeIds }
             persistPendingMarkReads(remainingMarkReads)

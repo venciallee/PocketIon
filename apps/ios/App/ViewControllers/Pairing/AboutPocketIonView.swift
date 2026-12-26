@@ -74,15 +74,15 @@ public struct AboutPocketIonView: View {
     public var onBack: (() -> Void)?
 
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openURL) private var openURL
     @Environment(\.antigravityDuoLayoutProfile) private var duoLayout
     @State private var isShowingFeaturesLocal: Bool = false
     @State private var isShowingLicensesLocal: Bool = false
     @State private var activeModalSheet: AboutModalSheet? = nil
-    @State private var feedbackToast: String? = nil
-    @State private var feedbackToastTask: Task<Void, Never>? = nil
     @State private var didPerformManualCheck: Bool = false
+    @State private var isOpen = true
+    /// Its Retry checks from this page, so it goes with the page.
+    @State private var failedCheckToast: String?
 
     public init(
         store: AntigravitySessionStore,
@@ -113,53 +113,35 @@ public struct AboutPocketIonView: View {
     }
 
     public var body: some View {
-        ZStack(alignment: .bottom) {
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(spacing: PocketIonSpacing.s14) {
-                    brandHeroSection
-                        .padding(.top, PocketIonSpacing.s8)
-                        .padding(.bottom, PocketIonSpacing.s6)
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(spacing: PocketIonSpacing.s14) {
+                brandHeroSection
+                    .padding(.top, PocketIonSpacing.s8)
+                    .padding(.bottom, PocketIonSpacing.s6)
 
-                    // Primary v2 About Card (Board 129 1:1)
-                    primaryAboutGroupCard
+                // Primary v2 About Card (Board 129 1:1)
+                primaryAboutGroupCard
 
-                    // App Store 5.2.2 Nominative Fair-Use Compliance Footer (`card-about-copyright`)
-                    complianceFooter
-                        .padding(.top, PocketIonSpacing.s2)
+                // App Store 5.2.2 Nominative Fair-Use Compliance Footer (`card-about-copyright`)
+                complianceFooter
+                    .padding(.top, PocketIonSpacing.s2)
 
-                    // Shipped Product Actions Card (Features, Check for Updates)
-                    releaseAndReviewGroupCard
-                        .padding(.top, PocketIonSpacing.s4)
-                }
-                .padding(.horizontal, PocketIonSpacing.s16)
-                .padding(.bottom, PocketIonSpacing.s28)
+                // Shipped Product Actions Card (Features, Check for Updates)
+                releaseAndReviewGroupCard
+                    .padding(.top, PocketIonSpacing.s4)
             }
-            .antigravitySoftTopScrollEdge()
-
-            if let toast = feedbackToast {
-                Text(toast)
-                    .pocketIonFont(.footnote, maxPointSize: 16)
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, PocketIonSpacing.s16)
-                    .padding(.vertical, PocketIonSpacing.s10)
-                    .background(
-                        Capsule()
-                            .fill(AntigravityTheme.surfaceElevated)
-                            .overlay(
-                                Capsule()
-                                    .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
-                            )
-                    )
-                    .padding(.horizontal, PocketIonSpacing.s24)
-                    .padding(.bottom, PocketIonSpacing.s20)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                    .accessibilityIdentifier("about-feedback-toast")
-            }
+            .padding(.horizontal, PocketIonSpacing.s16)
+            .padding(.bottom, PocketIonSpacing.s28)
         }
+        .antigravitySoftTopScrollEdge()
         .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
         .safeAreaInset(edge: .top, spacing: 0) {
             aboutCenteredTopBar
+        }
+        .onAppear { isOpen = true }
+        .onDisappear {
+            isOpen = false
+            if let failedCheckToast { store.dismissActionFeedback(id: failedCheckToast) }
         }
         .toolbar(.hidden, for: .navigationBar)
         .navigationBarBackButtonHidden(true)
@@ -181,9 +163,6 @@ public struct AboutPocketIonView: View {
                 updateAvailableSheet(for: result)
                     .pocketIonModalSheetPresentation(preset: .mediumLarge)
             }
-        }
-        .onDisappear {
-            feedbackToastTask?.cancel()
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("screen-about-pocketion")
@@ -234,7 +213,7 @@ public struct AboutPocketIonView: View {
                 #if canImport(UIKit)
                 UIPasteboard.general.string = fullVersion
                 #endif
-                showToast(lang.t("Copied \(fullVersion)", "已复制：\(fullVersion)"))
+                store.postActionFeedback(.copied(en: "Copied \(fullVersion)", zh: "已复制：\(fullVersion)"))
             } label: {
                 Text("Version \(appShortVersion) (\(appBuildNumber))")
                     .pocketIonFont(.subhead, maxPointSize: 18)
@@ -441,17 +420,29 @@ public struct AboutPocketIonView: View {
             case .updateAvailable:
                 activeModalSheet = .updateAvailable(result)
             case .upToDate:
-                showToast(lang.t(
-                    "PocketIon v\(result.currentVersion) is up to date",
-                    "当前已是最新版本 v\(result.currentVersion)"
-                ))
+                store.postActionFeedback(
+                    ActionFeedback(
+                        kind: .general,
+                        textEn: "PocketIon v\(result.currentVersion) is up to date",
+                        textZh: "当前已是最新版本 v\(result.currentVersion)",
+                        tone: .success
+                    )
+                )
             case .failed:
-                showToast(lang.t(
-                    "Unable to check for updates. Check your connection.",
-                    "检查更新失败，请检查网络连接后重试"
-                ))
+                sayThatUpdateCheckFailed()
             }
         }
+    }
+
+    private func sayThatUpdateCheckFailed() {
+        guard isOpen else { return }
+        let toast = ActionFeedback.failed(
+            en: PocketIonWords.couldnt("check for updates", .english) + ". Check your connection.",
+            zh: PocketIonWords.couldnt("检查更新", .zhHans) + "，请检查网络连接",
+            retryActionId: "retry_update_check"
+        )
+        failedCheckToast = toast.id
+        store.postActionFeedback(toast, onAction: handleUpdateCheckTap)
     }
 
     private func updateAvailableSheet(for result: AppUpdateCheckResult) -> some View {
@@ -526,22 +517,6 @@ public struct AboutPocketIonView: View {
                     accessibilityIdentifier: "btn-about-dismiss-update"
                 ) {
                     activeModalSheet = nil
-                }
-            }
-        }
-    }
-
-    private func showToast(_ message: String) {
-        feedbackToastTask?.cancel()
-        withAnimation(AntigravityMotion.contentCrossfade(reduceMotion: reduceMotion)) {
-            feedbackToast = message
-        }
-        feedbackToastTask = Task {
-            try? await Task.sleep(nanoseconds: 2_400_000_000)
-            guard !Task.isCancelled else { return }
-            await MainActor.run {
-                withAnimation(AntigravityMotion.contentCrossfade(reduceMotion: reduceMotion)) {
-                    feedbackToast = nil
                 }
             }
         }

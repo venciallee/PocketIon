@@ -234,11 +234,8 @@ internal data class ApprovalCommandDetailPreview(
     val isRunning: Boolean = false,
 ) {
     companion object {
-        fun fromCommandOutput(
-            preview: CommandOutputFullScreenPreview,
-            title: String? = null,
-        ): ApprovalCommandDetailPreview = ApprovalCommandDetailPreview(
-            title = title?.trim()?.takeIf { it.isNotEmpty() }
+        fun fromCommandOutput(preview: CommandOutputFullScreenPreview): ApprovalCommandDetailPreview = ApprovalCommandDetailPreview(
+            title = preview.sentence.trim().takeIf { it.isNotEmpty() }
                 ?: preview.commandLine.lineSequence().firstOrNull { it.isNotBlank() }?.trim()
                 ?: "Command",
             detail = preview.commandLine,

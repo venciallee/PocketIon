@@ -8,31 +8,55 @@ extension AntigravitySessionStore {
         _ feedback: ActionFeedback,
         onAction: (@MainActor () -> Void)? = nil
     ) {
-        actionFeedbackDismissTask?.cancel()
-        actionFeedbackDismissTask = nil
         currentActionFeedback = feedback
         actionFeedbackActionHandler = onAction
+        restartActionFeedbackTimer()
+    }
 
-        guard actionFeedbackAutoDismissEnabled,
-              let dismissMs = feedback.autoDismissMilliseconds else {
+    /// VoiceOver. While it is on, a toast with a button stays until it is closed.
+    public func setScreenReaderOn(_ isOn: Bool) {
+        guard isScreenReaderOn != isOn else { return }
+        isScreenReaderOn = isOn
+        restartActionFeedbackTimer()
+    }
+
+    /// A sheet covers the toast: it waits, and has its whole time once the sheet is closed.
+    public func setActionFeedbackHeld(_ isHeld: Bool) {
+        guard isActionFeedbackHeld != isHeld else { return }
+        isActionFeedbackHeld = isHeld
+        restartActionFeedbackTimer()
+    }
+
+    private func restartActionFeedbackTimer() {
+        actionFeedbackDismissTask?.cancel()
+        actionFeedbackDismissTask = nil
+        guard let feedback = currentActionFeedback,
+              actionFeedbackAutoDismissEnabled,
+              !isActionFeedbackHeld,
+              let dismissMs = feedback.dismissAfterMilliseconds(isScreenReaderOn: isScreenReaderOn) else {
             return
         }
-        let feedbackId = feedback.id
         actionFeedbackDismissTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: dismissMs * 1_000_000)
             guard !Task.isCancelled else { return }
-            self?.dismissActionFeedback(id: feedbackId)
+            self?.dismissActionFeedback(id: feedback.id)
         }
     }
 
+    internal func noticeFeedbackId(_ revision: UInt64) -> String { "notice-\(revision)" }
+
     public func dismissActionFeedback(id: String? = nil) {
-        if let id, currentActionFeedback?.id != id {
+        let closedId = currentActionFeedback?.id
+        if let id, closedId != id {
             return
         }
         actionFeedbackDismissTask?.cancel()
         actionFeedbackDismissTask = nil
         currentActionFeedback = nil
         actionFeedbackActionHandler = nil
+        if compatibilityNoticeText != nil, closedId == noticeFeedbackId(compatibilityNoticeRevision) {
+            compatibilityNoticeText = nil
+        }
     }
 
     public func invokeCurrentActionFeedbackAction() {
@@ -66,7 +90,16 @@ extension AntigravitySessionStore {
         pendingActionFeedbackTasks.removeValue(forKey: operationKey)?.cancel()
     }
 
-    internal func resolveActionFailureReason(_ error: Error?) -> (en: String, zh: String) {
+    /// - Parameter namesTheAnswer: says that the computer didn't answer, or answered with an error, instead of only
+    ///   "Try again".
+    internal func resolveActionFailureReason(
+        _ error: Error?,
+        namesTheAnswer: Bool = false
+    ) -> (en: String, zh: String) {
+        let hostName = activeHost.hostname.trimmingCharacters(in: .whitespacesAndNewlines)
+        let failure = error.flatMap { SheetListFailure.from($0, channel: activeHost.channel) }
+        // A rejected sign-in makes the computer look offline too, and signing in again is what helps.
+        if let failure, failure.kind == .signIn { return Self.reasons(of: failure, hostName: hostName) }
         let isOfflineError: Bool = {
             guard let error else { return !activeHost.isOnline }
             if ProtocolCompatibilityEngine.isInstanceNotRegisteredError(error) {
@@ -83,11 +116,21 @@ extension AntigravitySessionStore {
                 || lower.contains("timed out")
         }()
         let isUnimplemented = error.map { ProtocolCompatibilityEngine.isMethodUnimplementedError($0) } ?? false
-        let hostName = activeHost.hostname.trimmingCharacters(in: .whitespacesAndNewlines)
         return ActionFeedback.resolveFailureReason(
             hostName: hostName.isEmpty ? nil : hostName,
             isHostOffline: isOfflineError,
-            isMethodUnimplemented: isUnimplemented
+            isMethodUnimplemented: isUnimplemented,
+            otherwise: failure.flatMap { namesTheAnswer ? Self.reasons(of: $0, hostName: hostName) : nil }
+                ?? ActionFeedback.tryAgain
+        )
+    }
+
+    private static func reasons(of failure: SheetListFailure, hostName: String) -> (en: String, zh: String) {
+        // The whole sentence is too long for a toast.
+        if failure.kind == .signIn, !failure.isHostRefusal { return HostRemovalFailure.signInExpired.reason }
+        return (
+            failure.message(computer: hostName, language: .english),
+            failure.message(computer: hostName, language: .zhHans)
         )
     }
 

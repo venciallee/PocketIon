@@ -1,14 +1,25 @@
 package dev.antigravity.android
 
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.test.core.app.ApplicationProvider
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.ui.chat.DesktopCompatUpdateGuideSheet
+import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.protocol.DesktopCompatibilityAction
 import dev.antigravity.shared.protocol.DesktopCompatibilityAssessment
@@ -102,7 +113,8 @@ class DesktopCompatUpdateGuideSheetTest {
         composeRule.onNodeWithText("Steer").assertIsDisplayed()
         composeRule.onAllNodesWithText("Copy steps", substring = true).assertCountEquals(0)
 
-        composeRule.onNodeWithTag("btn-compat-sheet-done").performClick()
+        composeRule.onNodeWithTag("btn-compat-sheet-copy-diagnostics").assertDoesNotExist()
+        composeRule.onNodeWithTag("btn-compat-sheet-done").assertTextEquals("Done").performClick()
         assertEquals(1, retryCount)
         assertEquals(1, dismissCount)
     }
@@ -141,8 +153,11 @@ class DesktopCompatUpdateGuideSheetTest {
         composeRule.onAllNodesWithText("Copy steps", substring = true).assertCountEquals(0)
     }
 
-    @Test
-    fun protocolErrorOnLatestAppBuildShowsDiagnosticsWithoutFakeStoreUpdate() {
+    private var retries = 0
+
+    /** Nobody knows which side is too old. */
+    private fun showUnknown() {
+        val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
         val assessment = DesktopCompatibilityAssessment(
             action = DesktopCompatibilityAction.VerifyBothSides(
                 serverVersion = "2.45.0",
@@ -153,20 +168,54 @@ class DesktopCompatUpdateGuideSheetTest {
             dismissKey = "verify-both:2.45.0",
             activeProtocolError = "UNIMPLEMENTED",
         )
-
+        var isOpen by mutableStateOf(true)
         composeRule.setContent {
             AntigravityTheme(darkTheme = false) {
-                DesktopCompatUpdateGuideSheet(
-                    assessment = assessment,
-                    hostName = "demo-mac",
-                    appVersion = "0.1.0",
-                    lang = AppLanguage.ENGLISH,
-                    onRetryCheck = {},
-                    onDismiss = {},
-                )
+                AppToastTestHost(coordinator) {
+                    Box(Modifier.fillMaxSize())
+                    if (isOpen) {
+                        DesktopCompatUpdateGuideSheet(
+                            assessment = assessment,
+                            hostName = "demo-mac",
+                            appVersion = "0.1.0",
+                            lang = AppLanguage.ENGLISH,
+                            onRetryCheck = { retries += 1 },
+                            onDismiss = { isOpen = false },
+                        )
+                    }
+                }
             }
         }
+        composeRule.waitForIdle()
+    }
 
+    @Test
+    fun anUnknownVersionOffersRetry() {
+        showUnknown()
+        composeRule.onNodeWithTag("btn-compat-sheet-done").assertTextEquals("Retry").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, retries)
+        composeRule.onNodeWithTag("sheet-desktop-version-compat").assertDoesNotExist()
+    }
+
+    @Test
+    fun theDiagnosticsOfAnUnknownVersionAreCopiedAndTheToastSaysSo() {
+        showUnknown()
+        composeRule.onNodeWithTag("btn-compat-sheet-copy-diagnostics").assertTextEquals("Copy diagnostics").performClick()
+        composeRule.waitForIdle()
+        val clipboard = ApplicationProvider.getApplicationContext<Context>().getSystemService(ClipboardManager::class.java)
+        assertEquals(
+            "PocketIon Android 0.1.0 | Host demo-mac (2.45.0) | Error: UNIMPLEMENTED",
+            clipboard.primaryClip?.getItemAt(0)?.text?.toString(),
+        )
+        composeRule.onNodeWithTag("sheet-desktop-version-compat").assertDoesNotExist()
+        composeRule.onNodeWithTag("action-feedback-snackbar").assertIsDisplayed()
+        composeRule.onNodeWithText("Copied").assertIsDisplayed()
+    }
+
+    @Test
+    fun protocolErrorOnLatestAppBuildShowsDiagnosticsWithoutFakeStoreUpdate() {
+        showUnknown()
         composeRule.onNodeWithText("Version compatibility").assertIsDisplayed()
         composeRule.onNodeWithText("latest PocketIon build", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("2.34.0+").assertIsDisplayed()

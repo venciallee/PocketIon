@@ -70,6 +70,14 @@
       "circle": ["The circle of send and stop in that room", 36, 40],
       "inset": ["From that button to the sides and the bottom", 7, 4]
     },
+    "alert": {
+      "width": ["An alert. iPhone: the system’s", null, 312],
+      "corner": ["Its corner", null, 28],
+      "inset": ["Its edge to what is in it", null, 24]
+    },
+    "suggestion": {
+      "row": ["A row of the suggestions above the composer", 50, 56]
+    },
     "chip": {
       "before": ["Before the glyph of what you add to a message. The chip is as high as Button.chip", 10, 10],
       "between": ["Between glyph, name and ✕, and after the ✕", 6, 6],
@@ -144,6 +152,8 @@
     "pinned": ["Pinned conversations in the sidebar, then “9 more”. One more than this shows all", 5],
     "largeText": ["Text size in per cent from which a name in the sidebar has two lines, its time or its number a line of its own, and the model a line of its own in the composer. On iPhone the accessibility sizes", 150],
     "skeletonRows": ["Grey rows while a list comes", 5],
+    "toastLines": ["Lines of a toast", 2],
+    "toastLinesLargeText": ["Lines of a toast in the accessibility text sizes, on Android from 150 %", 3],
     "chipName": ["A long name on a chip is shortened in the middle and keeps at least this many characters", 12],
     "chipLines": ["Lines of chips above the text, and half of the next one, which shows that there are more. The rest scrolls", 3]
   },
@@ -190,7 +200,7 @@
     "wayOut": [10000, "ms", "Offer a way out", "Cancel, or Retry. Leaving the page never stops the work."],
     "hold": [500, "ms", "A ring that shows stays this long", "So it never flickers."]
   },
-  "toast": {"plain": 2000, "withAction": 3000},
+  "toast": {"plain": 2000, "withAction": 3000, "notice": 6000},
   "motion": {
     "rules": [
       ["The system first", "Pages, sheets, menus and alerts move the way the platform moves them. The springs here are for what we draw"],
@@ -574,8 +584,10 @@
       "stop": ["Stop", "停止", "Ends what runs", "Cancel, Abort"],
       "cancel": ["Cancel", "取消", "Closes, nothing has changed", "Dismiss, Never mind"],
       "done": ["Done", "完成", "Closes, what you changed is kept", "OK, Finish"],
+      "close": ["Close", "关闭", "Said by VoiceOver and TalkBack for ×, never shown", "Dismiss"],
       "delete": ["Delete", "删除", "Gone everywhere, for good", "Remove, Erase"],
       "remove": ["Remove", "移除", "Gone from this app, still there on the computer", "Delete"],
+      "revert": ["Revert", "还原", "A file goes back to what it was before. For a conversation: 回退", "Undo, Discard, Reset"],
       "undo": ["Undo", "撤销", "Takes back what you just did", "Restore"],
       "online": ["Online", "在线", "The computer can be reached", "Connected"],
       "offline": ["Offline", "离线", "It can’t", "Disconnected, Unavailable"],

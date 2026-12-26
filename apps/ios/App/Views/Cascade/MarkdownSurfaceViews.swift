@@ -353,3 +353,14 @@ internal struct MarkdownShareSheet: UIViewControllerRepresentable {
 
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }
+
+internal extension View {
+    /// Opens the system share sheet with a text.
+    func sharesText(_ text: Binding<String?>) -> some View {
+        sheet(isPresented: Binding(get: { text.wrappedValue != nil }, set: { if !$0 { text.wrappedValue = nil } })) {
+            if let shared = text.wrappedValue {
+                MarkdownShareSheet(items: [shared]).ignoresSafeArea()
+            }
+        }
+    }
+}

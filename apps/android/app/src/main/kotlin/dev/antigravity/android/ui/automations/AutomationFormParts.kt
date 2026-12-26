@@ -24,7 +24,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -51,6 +50,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.ui.components.AntigravityMaterialSheetContainer
+import dev.antigravity.android.core.ui.components.PocketIonBannerTone
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
 import dev.antigravity.android.core.ui.components.PocketIonChoiceMenuItem
 import dev.antigravity.android.core.ui.components.PocketIonDrawnSizeLayout
@@ -59,8 +59,8 @@ import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
 import dev.antigravity.android.core.ui.components.PocketIonListRow
 import dev.antigravity.android.core.ui.components.PocketIonPageSection
 import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
-import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
+import dev.antigravity.android.core.ui.components.PocketIonStatusBanner
 import dev.antigravity.android.core.ui.components.controlOutline
 import dev.antigravity.android.core.ui.components.fieldOutline
 import dev.antigravity.android.core.ui.components.pocketIonSegmentedShape
@@ -520,40 +520,12 @@ internal fun automationStartedByEventsNote(): String = tr(
 /** What went wrong when an automation could not be saved, with Sign In when that is what it needs. */
 @Composable
 internal fun AutomationSaveErrorBanner(message: String, onSignIn: (() -> Unit)?) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val spacing = style.spacing
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("banner-automation-save-error"),
-        shape = RoundedCornerShape(style.radii.card),
-        color = colors.destructiveSurface,
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = spacing.s16, vertical = spacing.s12),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(spacing.s12),
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.WarningAmber,
-                contentDescription = null,
-                tint = colors.destructiveForeground,
-                modifier = Modifier.size(style.iconSizes.row),
-            )
-            Text(
-                text = message,
-                style = style.typography.bodyMedium,
-                color = colors.inkReading,
-                modifier = Modifier.weight(1f),
-            )
-            if (onSignIn != null) {
-                PocketIonSecondaryButton(
-                    text = tr("Sign In", "重新登录"),
-                    onClick = onSignIn,
-                    size = PocketIonButtonSize.SMALL_40,
-                )
-            }
-        }
-    }
+    PocketIonStatusBanner(
+        title = message,
+        tone = PocketIonBannerTone.ERROR,
+        actionText = tr("Sign In", "重新登录"),
+        actionTestTag = "btn-automation-save-error-sign-in",
+        onActionClick = onSignIn,
+        modifier = Modifier.testTag("banner-automation-save-error"),
+    )
 }

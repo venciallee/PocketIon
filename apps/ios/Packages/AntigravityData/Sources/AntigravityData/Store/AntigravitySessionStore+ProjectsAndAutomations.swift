@@ -132,7 +132,11 @@ extension AntigravitySessionStore {
                 await self.handleLiveCapabilityWriteError(
                     error,
                     capability: .conversationAnnotations,
-                    fallbackActionLabel: "Creating project workspace"
+                    what: ("create the project", "创建项目"),
+                    retry: { [weak self] in
+                        self?.newProjectDraft = draft
+                        _ = self?.createNewProject()
+                    }
                 )
             }
         }
@@ -633,7 +637,8 @@ extension AntigravitySessionStore {
                 await self.handleLiveCapabilityWriteError(
                     error,
                     capability: .conversationAnnotations,
-                    fallbackActionLabel: "Opening workspace in Finder"
+                    what: ("open the project in Finder", "在访达中打开项目"),
+                    retry: { [weak self] in self?.revealProjectInFinder(projectSlug) }
                 )
             }
         }
@@ -1359,8 +1364,10 @@ extension AntigravitySessionStore {
                         now: now
                     )
                     copy.isArchived = resolveMergedArchiveState(
+                        cascadeId: copy.cascadeId,
                         existingArchived: existing.isArchived,
-                        incoming: remote
+                        incoming: remote,
+                        now: now
                     )
                     copy.permissionPreset = resolveMergedPermissionPreset(
                         existingPreset: existing.permissionPreset,
@@ -2182,8 +2189,7 @@ extension AntigravitySessionStore {
             if !stillRequired {
                 isAwaitingCloudTriggerOAuthReturn = false
                 pendingCloudTriggerOAuthOptionId = nil
-                cloudTriggerAuthNotice = "Refreshed credentials for all automations."
-                cloudTriggerAuthNoticeIsError = false
+                reportRenewedCredentials()
                 return nil
             }
             candidateUri = snapshot.resolveAuthorizeUri(optionId: refreshedTarget)
@@ -2263,19 +2269,17 @@ extension AntigravitySessionStore {
                                 _ = try await client.renewCloudTriggerCredentials(triggerIds: activeIds)
                             }
                         } catch {
-                            await handleLiveCapabilityWriteError(
-                                error,
-                                capability: .sidecarAutomations,
-                                fallbackActionLabel: "Refresh trigger credentials"
-                            )
+                            isAwaitingCloudTriggerOAuthReturn = false
+                            pendingCloudTriggerOAuthOptionId = nil
+                            await reportFailedCredentialRenewal(error)
+                            return false
                         }
                     }
                 }
                 await refreshAutomations(silent: true, isScreenVisible: true)
                 isAwaitingCloudTriggerOAuthReturn = false
                 pendingCloudTriggerOAuthOptionId = nil
-                cloudTriggerAuthNotice = "Refreshed credentials for all automations."
-                cloudTriggerAuthNoticeIsError = false
+                reportRenewedCredentials()
                 return true
             }
         }
@@ -2305,17 +2309,28 @@ extension AntigravitySessionStore {
                 return
             }
             await refreshAutomations(silent: true, isScreenVisible: true)
-            cloudTriggerAuthNotice = "Refreshed credentials for all automations."
-            cloudTriggerAuthNoticeIsError = false
+            reportRenewedCredentials()
         } catch {
-            await handleLiveCapabilityWriteError(
-                error,
-                capability: .sidecarAutomations,
-                fallbackActionLabel: "Refresh trigger credentials"
-            )
-            cloudTriggerAuthNotice = "Failed to refresh credentials"
-            cloudTriggerAuthNoticeIsError = true
+            await reportFailedCredentialRenewal(error)
         }
+    }
+
+    private func reportRenewedCredentials() {
+        postActionFeedback(
+            ActionFeedback(
+                kind: .general,
+                textEn: "Refreshed credentials for all automations.",
+                textZh: "已刷新全部自动化任务的凭证。",
+                tone: .success
+            )
+        )
+    }
+
+    /// The page of the automations says it, with its button to try again, so there is no toast.
+    private func reportFailedCredentialRenewal(_ error: Error) async {
+        await noteFailedWrite(error)
+        cloudTriggerAuthNotice = "Failed to refresh credentials"
+        cloudTriggerAuthNoticeIsError = true
     }
 
     public func clearCloudTriggerAuthNotice() {
@@ -3267,6 +3282,7 @@ extension AntigravitySessionStore {
             recentlyCreatedCascadeExpiryById.removeValue(forKey: cid)
             knownCloudCascadeIds.remove(cid)
             clearPendingPinOverride(cascadeId: cid)
+            clearPendingArchiveOverride(cascadeId: cid)
             conversationPermissionPresets.removeValue(forKey: cid)
             clearResolvedFailedSend(for: cid)
             if activeCascadeId == cid {

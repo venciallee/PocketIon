@@ -234,36 +234,31 @@ public struct CustomizationsSettingsView: View {
             searchDebounceTask?.cancel()
             searchDebounceTask = nil
         }
-        .pocketIonConfirmDialog(
-            isPresented: Binding(
-                get: { pendingEnablePlugin != nil },
-                set: { presented in
-                    if !presented {
-                        pendingEnablePlugin = nil
-                    }
-                }
-            ),
-            title: lang.t(
+        .alert(
+            lang.t(
                 "Enable \(pendingEnablePlugin?.name ?? "Plugin")?",
                 "启用 \(pendingEnablePlugin?.name ?? "插件")？"
             ),
-            message: lang.t(
-                "Enabling this plugin grants the agent new tools and capabilities on the connected host.",
-                "启用此插件将为已连接主机上的代理授予新工具与能力。"
+            isPresented: Binding(
+                get: { pendingEnablePlugin != nil },
+                set: { if !$0 { pendingEnablePlugin = nil } }
             ),
-            confirmTitle: lang.t("Enable Plugin", "启用插件"),
-            confirmRole: .prominent,
-            cancelTitle: lang.t("Cancel", "取消"),
-            onConfirm: {
-                if let plugin = pendingEnablePlugin {
-                    store.togglePlugin(plugin.id, isEnabled: true)
-                }
-                pendingEnablePlugin = nil
-            },
-            onCancel: {
-                pendingEnablePlugin = nil
+            presenting: pendingEnablePlugin
+        ) { plugin in
+            Button(lang.t("Enable Plugin", "启用插件")) {
+                store.togglePlugin(plugin.id, isEnabled: true)
             }
-        )
+            .accessibilityIdentifier("btn-dialog-confirm")
+            Button(PocketIonWords.cancel(lang), role: .cancel) {}
+                .accessibilityIdentifier("btn-dialog-cancel")
+        } message: { _ in
+            Text(
+                lang.t(
+                    "Enabling this plugin grants the agent new tools and capabilities on the connected host.",
+                    "启用此插件将为已连接主机上的代理授予新工具与能力。"
+                )
+            )
+        }
     }
 
     // MARK: - Page Bar (UE v2-ds-pages)

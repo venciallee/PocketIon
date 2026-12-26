@@ -2504,14 +2504,6 @@ public enum RevertCodeActionType: String, ResilientStringEnum, CaseIterable, Has
 
     public static var unknownFallback: RevertCodeActionType { .unspecified }
 
-    public func localizedBadge(language: AppLanguage) -> String {
-        switch self {
-        case .create: return language.t("Create", "还原新建")
-        case .delete: return language.t("Delete", "删除")
-        case .modify, .unspecified: return language.t("Modified", "还原修改")
-        }
-    }
-
     public static func fromRawOrWire(_ raw: String?) -> RevertCodeActionType {
         let cleaned = raw?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() ?? ""
         guard !cleaned.isEmpty else { return .unspecified }
@@ -2565,6 +2557,15 @@ public struct RevertPreviewResult: Codable, Sendable, Equatable {
         self.supportsConversationOnly = supportsConversationOnly
         self.isDerivedLocally = isDerivedLocally
     }
+
+    /// The names of the files that change back, for the question before it. Empty: not known which.
+    /// `nil`: the computer says there are none.
+    public var changedFileNames: [String]? {
+        files.isEmpty && !isDerivedLocally ? nil : files.map { ($0.displayPath as NSString).lastPathComponent }
+    }
+
+    /// Whether the files can stay as they are, and there are any.
+    public var canKeepFiles: Bool { supportsConversationOnly && changedFileNames != nil }
 
     /// Derives affected workspace files locally from cached steps after `targetStepIndex`,
     /// matching Antigravity Browser's client-side Cloud preview (`Mc2QKe`).

@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Warning
@@ -33,7 +32,6 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -41,16 +39,17 @@ import dev.antigravity.android.core.ui.components.PocketIonBannerTone
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
 import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
 import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
-import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSkeletonBox
 import dev.antigravity.android.core.ui.components.PocketIonSkeletonListCard
 import dev.antigravity.android.core.ui.components.PocketIonStateCard
 import dev.antigravity.android.core.ui.components.PocketIonStatusBanner
 import dev.antigravity.android.core.ui.icons.LineGlyphs
+import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.domain.DiffLoadFailure
+import dev.antigravity.shared.model.UeWords
 
 // Loading, syncing, stale/fallback, failure, empty, and hunk-gap states shared by
 // `TurnDiffReviewScreen` and `SingleFileDiffSheet` (Board 116 + Board 154).
@@ -240,86 +239,33 @@ internal fun DiffLoadFailureView(
     }
 }
 
-/**
- * Board 116 `STALE · REFRESH FAILED` (amber tint + tonal Retry capsule) and `FALLBACK` (neutral
- * elevated card + info icon) banner shown above already-visible diff content.
- */
+/** Over a diff that is there but may be old, or that is only what the conversation recorded. */
 @Composable
 internal fun DiffRefreshFailedBanner(
     failure: DiffLoadFailure,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val spacing = style.spacing
-    val isFallback = failure.kind == DiffLoadFailure.Kind.UNSUPPORTED
-    val text = when (failure.kind) {
-        DiffLoadFailure.Kind.AUTH ->
-            tr("Host rejected access · these may not be the latest changes", "主机拒绝了访问，当前显示的可能不是最新变更")
-        DiffLoadFailure.Kind.UNSUPPORTED ->
-            tr("Full diff unavailable · showing edits recorded in this conversation", "主机不支持完整对比，以下是对话中记录的编辑")
-        DiffLoadFailure.Kind.OTHER ->
-            tr("Couldn't refresh · these may not be the latest changes", "未能刷新，当前显示的可能不是最新变更")
-    }
-
-    val containerBg = if (isFallback) {
-        colors.surfaceElevated
-    } else {
-        colors.slotAmber.copy(alpha = if (colors.isDark) 0.10f else 0.10f)
-    }
-    val borderColor = if (isFallback) {
-        colors.cardBorder
-    } else {
-        colors.slotAmber.copy(alpha = 0.24f)
-    }
-    val textColor = if (isFallback) colors.inkBody else colors.slotAmberText
-
-    Surface(
+    val language = LocalAppLanguage.current
+    val spacing = LocalPocketIonStyle.current.spacing
+    val isRecordedOnly = failure.kind == DiffLoadFailure.Kind.UNSUPPORTED
+    PocketIonStatusBanner(
+        title = when (failure.kind) {
+            DiffLoadFailure.Kind.AUTH ->
+                tr("Host rejected access · these may not be the latest changes", "主机拒绝了访问，当前显示的可能不是最新变更")
+            DiffLoadFailure.Kind.UNSUPPORTED ->
+                tr("Full diff unavailable · showing edits recorded in this conversation", "主机不支持完整对比，以下是对话中记录的编辑")
+            DiffLoadFailure.Kind.OTHER ->
+                tr("Couldn’t refresh · these may not be the latest changes", "未能刷新，当前显示的可能不是最新变更")
+        },
+        tone = if (isRecordedOnly) PocketIonBannerTone.INFO else PocketIonBannerTone.WARNING,
+        actionText = UeWords.retry(language).takeUnless { isRecordedOnly },
+        actionTestTag = "btn-diff-banner-retry",
+        onActionClick = onRetry,
         modifier = modifier
-            .fillMaxWidth()
             .padding(start = spacing.s12, end = spacing.s12, bottom = spacing.s8)
             .testTag("diff-refresh-failed-banner"),
-        shape = RoundedCornerShape(style.radii.card),
-        color = containerBg,
-        border = BorderStroke(style.metrics.dividerThickness, borderColor),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(
-                    start = spacing.s14,
-                    end = if (isFallback) spacing.s14 else spacing.s10,
-                    top = spacing.s10,
-                    bottom = spacing.s10,
-                ),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(spacing.s10),
-        ) {
-            Icon(
-                imageVector = if (isFallback) Icons.Rounded.Info else Icons.Rounded.Warning,
-                contentDescription = null,
-                tint = if (isFallback) colors.inkSecondary else colors.slotAmber,
-                modifier = Modifier.size(style.iconSizes.badge),
-            )
-            Text(
-                text = text,
-                style = style.typography.secondary.copy(fontWeight = FontWeight.Medium),
-                color = textColor,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            if (!isFallback) {
-                PocketIonSecondaryButton(
-                    text = tr("Retry", "重试"),
-                    onClick = onRetry,
-                    size = PocketIonButtonSize.SMALL_40,
-                    modifier = Modifier.testTag("btn-diff-banner-retry"),
-                )
-            }
-        }
-    }
+    )
 }
 
 /** Board 116 `EMPTY` card (`40×40dp r12` neutral doc icon box + title + subtitle). */

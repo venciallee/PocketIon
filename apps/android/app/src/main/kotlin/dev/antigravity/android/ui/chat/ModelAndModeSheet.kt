@@ -72,6 +72,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.core.ui.components.AntigravityMaterialSheetContainer
 import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
+import dev.antigravity.android.core.ui.components.PocketIonDialogButton
 import dev.antigravity.android.core.ui.components.PocketIonDividerInset
 import dev.antigravity.android.core.ui.components.PocketIonDoneCheckMorph
 import dev.antigravity.android.core.ui.components.PocketIonGroupedCard
@@ -104,6 +105,7 @@ import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.CascadeModelConfig
 import dev.antigravity.shared.model.OfficialGoogleSubscriptionLinks
 import dev.antigravity.shared.model.ThinkingEffortLevel
+import dev.antigravity.shared.model.UeWords
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -714,12 +716,11 @@ fun ModelAndModeSheetScreen(
                     icon = Icons.Rounded.Lock,
                     iconSlot = PocketIonAccentSlot.NEUTRAL,
                     actions = {
-                        PocketIonTextActionButton(
-                            text = tr("Close", "关闭"),
+                        PocketIonDialogButton(
+                            text = UeWords.done(lang),
                             onClick = { selectedLockedModelForNotice = null },
-                            tint = colors.inkSecondary,
                         )
-                        PocketIonTextActionButton(
+                        PocketIonDialogButton(
                             text = tr("Refresh models", "刷新模型"),
                             onClick = {
                                 selectedLockedModelForNotice = null
@@ -745,7 +746,7 @@ fun ModelAndModeSheetScreen(
                     Text(
                         text = OfficialGoogleSubscriptionLinks.thirdPartyPurchaseNotice(lang),
                         style = style.typography.bodyMedium,
-                        color = colors.inkBody,
+                        color = colors.inkSecondary,
                     )
                     PocketIonPrimaryButton(
                         text = tr("Get Google App on Google Play", "前往下载 Google"),
