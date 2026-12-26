@@ -81,7 +81,7 @@ class PartsButtonsScreenshotTest {
     }
 }
 
-/** The same buttons in the same order as on the iPhone. All words are made up. */
+/** Each button idle and working beside each other. All words are made up. */
 @Composable
 internal fun PartsButtonsGallery() {
     val style = LocalPocketIonStyle.current
