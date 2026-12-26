@@ -73,6 +73,7 @@ import dev.antigravity.android.ui.awaitedComputer
 import dev.antigravity.android.ui.chat.ChatGlyphs
 import dev.antigravity.android.ui.computerName
 import dev.antigravity.android.ui.isFailure
+import dev.antigravity.android.ui.pageContentOf
 import dev.antigravity.android.ui.rememberPageRetry
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.isProjectHostReachable
@@ -83,6 +84,7 @@ import dev.antigravity.shared.model.ProjectRuntimeTarget
 import dev.antigravity.shared.model.ProjectWorkspace
 import dev.antigravity.shared.model.RepoBranchInfo
 import dev.antigravity.shared.model.RepoBranchesSnapshot
+import dev.antigravity.shared.model.SheetListFailure
 import dev.antigravity.shared.model.UeWords
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -131,7 +133,7 @@ fun HomeBranchPickerSheet(
         ?: workspaceState.repoBranchesByKey[RepoBranchesSnapshot.cacheKey(project.workspaceUri, null)]
     val isRefreshingInBackground = !isCloudProject &&
         cacheKey in workspaceState.refreshingRepoBranchKeys
-    val branchLoadError = if (isCloudProject) null else workspaceState.repoBranchErrorByKey[cacheKey]
+    val branchLoadFailure = if (isCloudProject) null else workspaceState.repoBranchFailureByKey[cacheKey]
     val computer = remember(connectionState, project, instanceUuid, lang) {
         connectionState.awaitedComputer(
             name = connectionState.computerName(instanceUuid, project.hostName, lang),
@@ -198,13 +200,12 @@ fun HomeBranchPickerSheet(
     val retry = rememberPageRetry(coordinator, cacheKey)
     val hasAnswer = cachedSnapshot != null || !asksComputer
     val pageContent = retry.shown(
-        now = PageContent.of(
+        now = pageContentOf(
             hasContent = filteredBranches.isNotEmpty(),
             answered = hasAnswer,
             isSearching = trimmedQuery.isNotEmpty() && totalCount > 0,
-            refused = !isCloudProject && cacheKey in workspaceState.repoBranchRefusedKeys,
+            failure = branchLoadFailure,
             offline = !hasAnswer && computer.isOffline,
-            failed = branchLoadError != null,
         ),
         computer = computer,
     )
@@ -364,6 +365,7 @@ fun HomeBranchPickerSheet(
                 item(key = "empty-state") {
                     BranchPickerNothing(
                         content = pageContent,
+                        failure = branchLoadFailure,
                         query = trimmedQuery,
                         computerName = computer.name,
                         defaultBranch = project.defaultBranchName.trim(),
@@ -399,11 +401,11 @@ fun HomeBranchPickerSheet(
                 } else if (isRefreshingInBackground && trimmedQuery.isNotEmpty()) {
                     item(key = "searching-all") {
                         BranchPickerInlineStatusRow(
-                            label = tr("Searching all $totalCount branches…", "正在搜索全部 $totalCount 个分支…"),
+                            label = UeWords.searchingBranches(totalCount, lang),
                             testTag = "branch-picker-searching-all",
                         )
                     }
-                } else if (branchLoadError != null || retry.isRunning) {
+                } else if (branchLoadFailure != null || retry.isRunning) {
                     item(key = "retry-error") {
                         BranchPickerListEnd(isTryingAgain = retry.isRunning, onRetry = loadAgain)
                     }
@@ -645,6 +647,7 @@ private fun BranchPickerInlineStatusRow(
 @Composable
 private fun BranchPickerNothing(
     content: PageContent,
+    failure: SheetListFailure?,
     query: String,
     computerName: String,
     defaultBranch: String,
@@ -656,7 +659,8 @@ private fun BranchPickerNothing(
     if (!content.isFailure) {
         val isSearching = content == PageContent.NO_MATCHES
         PocketIonStateCard(
-            title = if (isSearching) UeWords.noMatches(query, lang) else tr("No branches yet", "暂无分支"),
+            title = if (isSearching) UeWords.noMatches(query, lang) else UeWords.noneYet(tr("branches", "分支"), lang),
+            subtitle = UeWords.startsOnCurrentBranch(lang).takeUnless { isSearching },
             place = PocketIonStateCardPlace.SHEET,
             actionText = UeWords.clearSearch(lang).takeIf { isSearching },
             actionTestTag = "btn-state-clear-search",
@@ -674,8 +678,8 @@ private fun BranchPickerNothing(
         content = content,
         computerName = computerName,
         what = tr("load branches", "加载分支"),
-        failedLine = listOfNotNull(UeWords.didntAnswer(computerName, lang), canStart).joinToString(lang.t(" ", "")),
-        offlineLine = canStart,
+        failure = failure,
+        stillPossible = canStart,
         place = PocketIonStateCardPlace.SHEET,
         isTryingAgain = isTryingAgain,
         onRetry = onRetry,
@@ -693,7 +697,7 @@ private fun BranchPickerListEnd(
     val style = LocalPocketIonStyle.current
     val spacing = style.spacing
     val lang = LocalAppLanguage.current
-    val retrying = tr("Retrying", "正在重试")
+    val retrying = UeWords.retrying(lang)
     Row(
         modifier = Modifier
             .fillMaxWidth()

@@ -18,7 +18,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
-import dev.antigravity.android.core.ui.theme.tr
 
 /** Where a [PocketIonStateCard] stands. */
 enum class PocketIonStateCardPlace {
@@ -82,7 +81,6 @@ fun PocketIonStateCard(
                     onClick = onActionClick,
                     size = PocketIonButtonSize.REGULAR_48,
                     isLoading = isWorking,
-                    loadingDescription = tr("Retrying", "正在重试"),
                     modifier = Modifier
                         .padding(top = spacing.s16)
                         .testTag(actionTestTag),

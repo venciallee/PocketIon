@@ -41,6 +41,7 @@ import dev.antigravity.shared.model.FilePatchDiff
 import dev.antigravity.shared.model.GitHubPullRequestInfo
 import dev.antigravity.shared.model.SheetListFailure
 import dev.antigravity.shared.model.SheetListState
+import dev.antigravity.shared.model.UeWords
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -161,7 +162,7 @@ fun ArtifactsSheet(
         onDismiss = onDismiss,
         modifier = modifier.testTag("sheet-conversation-overview"),
         state = load.state.toContentState(
-            emptyTitle = tr("No artifacts yet", "暂无产物"),
+            emptyTitle = UeWords.noneYet(tr("artifacts", "产物"), lang),
             emptyMessage = tr("Plans, files and recordings show up here.", "计划、文件和录屏会出现在这里。"),
             onRetry = load.retry,
         ),
@@ -303,6 +304,7 @@ private fun ArtifactsSheetPage(
     BackHandler(onBack = onBack)
     when (target) {
         is ArtifactsSheetDrilldown.Artifact -> RichArtifactViewerSheet(
+            coordinator = coordinator,
             artifact = target.artifact,
             conversationTitle = conversationTitle.takeIf { it.isNotBlank() },
             onDismiss = onBack,
@@ -318,7 +320,7 @@ private fun ArtifactsSheetPage(
 }
 
 @Composable
-private fun rememberSummary(coordinator: AntigravityCoreCoordinator, cascadeId: String): State<CascadeSummary?> {
+internal fun rememberSummary(coordinator: AntigravityCoreCoordinator, cascadeId: String): State<CascadeSummary?> {
     fun find(sync: ConversationSyncState): CascadeSummary? = sync.summaries.firstOrNull {
         it.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, cascadeId)
     }

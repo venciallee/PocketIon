@@ -18,40 +18,50 @@ import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.ui.AwaitedComputer
 import dev.antigravity.android.ui.LoadFailedCard
 import dev.antigravity.android.ui.computerName
+import dev.antigravity.android.ui.pageContentOf
 import dev.antigravity.shared.domain.ConnectionState
 import dev.antigravity.shared.domain.WorkspaceAndAutomationState
 import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.PageContent
 import dev.antigravity.shared.model.RemoteHostInstance
+import dev.antigravity.shared.model.SheetListFailure
 import dev.antigravity.shared.model.UeWords
 
 // What Automations shows while nothing is listed. Swift twin: `pageContent` and `stateCard` in `AutomationsViewController`.
 
 /**
+ * Why automations are missing. null: every computer was read, or is offline, or nobody was asked.
+ *
+ * @param needsGoogleSignIn the way to the computer needs a new sign-in on this phone
+ */
+internal fun WorkspaceAndAutomationState.whyAutomationsAreMissing(needsGoogleSignIn: Boolean): SheetListFailure? = when {
+    // These are read through Google, never at the computer itself.
+    signInRequiredAutomationHostNames.isNotEmpty() || (needsGoogleSignIn && !hasCompleteAutomationList) ->
+        SheetListFailure(SheetListFailure.Kind.SIGN_IN, isHostRefusal = false)
+    automationsLoadFailure != null -> automationsLoadFailure
+    automationsLoadError != null || unavailableAutomationHostNames.isNotEmpty() ->
+        SheetListFailure(SheetListFailure.Kind.NO_ANSWER)
+    else -> null
+}
+
+/**
  * What stands where the automations belong. A computer that was not read never counts as one without automations.
  *
  * @param hasContent the page lists automations
- * @param needsGoogleSignIn the way to the computer needs a new sign-in on this phone
  */
 internal fun automationsPageContent(
     state: WorkspaceAndAutomationState,
     hasContent: Boolean,
     computer: AwaitedComputer,
-    needsGoogleSignIn: Boolean,
-): PageContent {
-    val isUnread = !state.hasLoadedAutomations
-    return PageContent.of(
-        hasContent = hasContent,
-        answered = state.hasCompleteAutomationList || computer.isMissing,
-        refused = state.wereAutomationsRefused || state.signInRequiredAutomationHostNames.isNotEmpty(),
-        // An expired sign-in makes the computer look offline too, and signing in again is what helps.
-        offline = !needsGoogleSignIn &&
-            (state.offlineAutomationHostNames.isNotEmpty() || (isUnread && computer.isOffline && !computer.isMissing)),
-        failed = (needsGoogleSignIn && isUnread) ||
-            state.automationsLoadError != null || state.unavailableAutomationHostNames.isNotEmpty(),
-    )
-}
+    failure: SheetListFailure?,
+): PageContent = pageContentOf(
+    hasContent = hasContent,
+    answered = state.hasCompleteAutomationList || computer.isMissing,
+    failure = failure,
+    offline = state.offlineAutomationHostNames.isNotEmpty() ||
+        (!state.hasLoadedAutomations && computer.isOffline && !computer.isMissing),
+)
 
 /** The computers this page reads: the picked one, or all of them. */
 internal fun ConnectionState.automationComputers(paired: List<RemoteHostInstance>, language: AppLanguage): List<String> {
@@ -64,7 +74,6 @@ internal fun ConnectionState.automationComputers(paired: List<RemoteHostInstance
 /** The computers [content] is about: the ones the last read named, else the ones that are [awaited]. */
 internal fun WorkspaceAndAutomationState.computersBehind(content: PageContent, awaited: List<String>): List<String> =
     when (content) {
-        PageContent.REFUSED -> signInRequiredAutomationHostNames
         PageContent.OFFLINE -> offlineAutomationHostNames
         PageContent.FAILED -> unavailableAutomationHostNames
         else -> emptyList()
@@ -73,8 +82,6 @@ internal fun WorkspaceAndAutomationState.computersBehind(content: PageContent, a
 /**
  * No automations to list: grey bars while they are on their way, then why there are none and the one thing to do. The
  * computer stays named beside the title, because another one may answer.
- *
- * @param signsInToGoogle it is this phone's Google sign-in that ran out, not the one on the computer
  */
 @Composable
 internal fun AutomationsNothing(
@@ -85,7 +92,7 @@ internal fun AutomationsNothing(
     onNewAutomation: () -> Unit,
     hostAccessory: @Composable () -> Unit,
     isTryingAgain: Boolean = false,
-    signsInToGoogle: Boolean = false,
+    failure: SheetListFailure? = null,
 ) {
     val language = LocalAppLanguage.current
     val names = computers.joinToString(language.t(", ", "、"))
@@ -112,7 +119,7 @@ internal fun AutomationsNothing(
                 onRetry = onRetry,
                 onNewAutomation = onNewAutomation,
                 isTryingAgain = isTryingAgain,
-                signsInToGoogle = signsInToGoogle,
+                failure = failure,
                 modifier = Modifier.graphicsLayer { alpha = loading.contentAlpha },
             )
         }
@@ -128,7 +135,7 @@ private fun AutomationsCard(
     onRetry: () -> Unit,
     onNewAutomation: () -> Unit,
     isTryingAgain: Boolean,
-    signsInToGoogle: Boolean,
+    failure: SheetListFailure?,
     modifier: Modifier,
 ) {
     val language = LocalAppLanguage.current
@@ -147,13 +154,12 @@ private fun AutomationsCard(
         PageContent.REFUSED, PageContent.OFFLINE, PageContent.FAILED -> {
             // "A, B is offline" is no sentence: with several of them the title says what is missing, the line why.
             val areSeveralOffline = content == PageContent.OFFLINE && computers.size > 1
-            val signInLine = UeWords.googleSignInExpired(language).takeIf { signsInToGoogle }
             LoadFailedCard(
                 content = if (areSeveralOffline) PageContent.FAILED else content,
                 computerName = names,
                 what = tr("load automations", "加载自动化"),
-                failedLine = if (areSeveralOffline) tr("$names are offline.", "$names 已离线。") else signInLine,
-                refusedLine = signInLine,
+                failure = failure,
+                failedLine = if (areSeveralOffline) tr("$names are offline.", "$names 已离线。") else null,
                 isTryingAgain = isTryingAgain,
                 onRetry = onRetry,
                 modifier = modifier.testTag(

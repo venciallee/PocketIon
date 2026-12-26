@@ -70,6 +70,7 @@ import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.GitHubRepoItem
 import dev.antigravity.shared.model.NewProjectDraft
+import dev.antigravity.shared.model.NewProjectOnlineHost
 import dev.antigravity.shared.model.ProjectRuntimeTarget
 import dev.antigravity.shared.model.ProjectSourceKind
 import dev.antigravity.shared.model.RemoteFolderPathUtils
@@ -138,7 +139,8 @@ fun CreateProjectScreen(
         mutableStateOf(if (coordinator.isVerificationMode) "ledger-svc" else "")
     }
     var localFolderPath by remember { mutableStateOf("") }
-    var showFolderPicker by remember { mutableStateOf(false) }
+    /** The computer whose folders are open. It stays the one when it goes offline, and then the picker says so. */
+    var folderPickerHost by remember { mutableStateOf<NewProjectOnlineHost?>(null) }
     var driveFolderUrl by remember { mutableStateOf("") }
     // A name the form filled in by itself comes back with what it was taken from.
     val isDirty = (projectName.isNotBlank() && projectName != lastAutoFilledName) || repoSearchQuery.isNotBlank() ||
@@ -462,7 +464,7 @@ fun CreateProjectScreen(
                                             rhythm = PocketIonRowRhythm.ANDROID_M3,
                                             segmentPosition = PocketIonSegmentedPosition.SINGLE,
                                             showChevron = true,
-                                            onClick = { showFolderPicker = true },
+                                            onClick = { folderPickerHost = selectedOnlineHost },
                                             modifier = Modifier.testTag("btn-browse-folder"),
                                             leadingContent = {
                                                 PocketIonLeadingIconBox(
@@ -739,13 +741,16 @@ fun CreateProjectScreen(
             }
         }
 
-        if (showFolderPicker && effectiveRunsOn == ProjectRuntimeTarget.MAC_BOOK_PRO) {
+        folderPickerHost?.let { host ->
             RemoteFolderPickerDialog(
                 coordinator = coordinator,
-                targetHostId = selectedOnlineHost?.instanceId,
-                targetHostName = selectedOnlineHost?.displayName ?: tr("Desktop", "桌面设备"),
+                targetHostId = host.instanceId,
+                targetHostName = host.displayName,
                 initialPath = localFolderPath,
                 onSelectFolder = { pickedPath ->
+                    // The path is one on that computer, whichever one was picked since.
+                    selectedHostId = host.instanceId
+                    runsOn = ProjectRuntimeTarget.MAC_BOOK_PRO
                     localFolderPath = pickedPath
                     val derived = RemoteFolderPathUtils.basename(pickedPath)
                     val currentTrimmed = projectName.trim()
@@ -753,9 +758,9 @@ fun CreateProjectScreen(
                         projectName = derived
                         lastAutoFilledName = derived
                     }
-                    showFolderPicker = false
+                    folderPickerHost = null
                 },
-                onDismiss = { showFolderPicker = false },
+                onDismiss = { folderPickerHost = null },
             )
         }
     }

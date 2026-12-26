@@ -52,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -108,7 +109,6 @@ import dev.antigravity.shared.model.AutomationRunStatus
 import dev.antigravity.shared.model.AutomationSectionKind
 import dev.antigravity.shared.model.CloudTriggerAuthState
 import dev.antigravity.shared.model.PageContent
-import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.TriggerCredentialExpiryStatus
 import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeTime
@@ -232,8 +232,9 @@ fun AutomationsScreen(
         isVerification = coordinator.isVerificationMode,
     )
     val retry = rememberPageRetry(coordinator, selectedHostScope)
+    val loadFailure = workspaceState.whyAutomationsAreMissing(connectionState.needsGoogleSignIn)
     val pageContent = retry.shown(
-        automationsPageContent(workspaceState, automations.isNotEmpty(), computer, connectionState.needsGoogleSignIn),
+        automationsPageContent(workspaceState, automations.isNotEmpty(), computer, loadFailure),
         computer,
     )
     val loading = rememberPocketIonLoadingState(
@@ -400,13 +401,17 @@ fun AutomationsScreen(
                     }
 
                     // An empty list has one way to start, its own card. A card that says what failed only offers Retry,
-                    // and an automation can also be written while the computer is offline (atc60).
+                    // and an automation can also be written while the computer is offline (atc60). Who has begun to
+                    // write keeps the field, whatever the list does.
                     val hasFailureCard = pageContent.isFailure && !loading.isWaiting
-                    if (coordinator.isVerificationMode || visibleSections.isNotEmpty() || hasFailureCard) {
+                    var isPromptFocused by remember { mutableStateOf(false) }
+                    val isWritingPrompt = isPromptFocused || promptInput.isNotEmpty()
+                    if (coordinator.isVerificationMode || visibleSections.isNotEmpty() || hasFailureCard || isWritingPrompt) {
                         AutomationPromptField(
                             text = promptInput,
                             onTextChange = { promptInput = it },
                             onSubmit = ::submitQuickCreate,
+                            modifier = Modifier.onFocusChanged { isPromptFocused = it.isFocused },
                         )
                     }
 
@@ -546,8 +551,7 @@ fun AutomationsScreen(
                                 onCreateWithPrompt(seed)
                             },
                             hostAccessory = hostAccessory,
-                            signsInToGoogle = connectionState.needsGoogleSignIn ||
-                                (pageContent == PageContent.REFUSED && activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY),
+                            failure = loadFailure,
                         )
                     }
 

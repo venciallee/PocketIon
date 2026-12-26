@@ -53,6 +53,7 @@ import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeWords
 
@@ -72,6 +73,10 @@ enum class PocketIonButtonSize {
     SMALL_40,
 }
 
+/** What TalkBack says after the name of a button that shows a ring in place of its words. */
+fun UeWords.whileItWorks(text: String, language: AppLanguage): String =
+    if (text == retry(language)) retrying(language) else working(language)
+
 /**
  * Primary monochrome capsule CTA (`monochromeCtaBackground` / `monochromeCtaForeground` — Porcelain White
  * on Dark, Obsidian Ink on Light, 18:1 contrast, Board 002 + `v2-ds-standard`).
@@ -88,7 +93,7 @@ fun PocketIonPrimaryButton(
     contentDescription: String? = null,
     /** The room beside the label when a board asks for more than [size] gives. */
     horizontalPadding: Dp? = null,
-    /** What TalkBack says after the name while [isLoading]. null: `UeWords.loading` with the name. */
+    /** What TalkBack says after the name while [isLoading]. null: [whileItWorks]. */
     loadingDescription: String? = null,
 ) {
     val style = LocalPocketIonStyle.current
@@ -126,7 +131,7 @@ fun PocketIonSecondaryButton(
     containerColor: Color = LocalPocketIonStyle.current.colors.tonalButtonBackground,
     /** The room beside the label when a board asks for more than [size] gives. */
     horizontalPadding: Dp? = null,
-    /** What TalkBack says after the name while [isLoading]. null: `UeWords.loading` with the name. */
+    /** What TalkBack says after the name while [isLoading]. null: [whileItWorks]. */
     loadingDescription: String? = null,
 ) {
     val style = LocalPocketIonStyle.current
@@ -288,7 +293,7 @@ private fun PocketIonCapsuleButtonCore(
     }
 
     val loadingState = if (isLoading) {
-        loadingDescription ?: UeWords.loading(contentDescription ?: text, LocalAppLanguage.current)
+        loadingDescription ?: UeWords.whileItWorks(text, LocalAppLanguage.current)
     } else {
         null
     }

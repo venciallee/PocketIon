@@ -304,6 +304,8 @@ fun PocketIonSkeletonBar(
  * @param label what is loading, in the app's language: `tr("artifacts", "产物")`
  * @param lines 1 or 2: how many lines a real row has
  * @param hasLead a real row has an icon or a picture at its left
+ * @param rowHeight for rows that aren't a [PocketIonListRow]: at least this high, and higher with large text
+ * @param textStart where the text of such a row begins, from the edge of this block
  */
 @Composable
 fun PocketIonSkeletonListCard(
@@ -313,6 +315,8 @@ fun PocketIonSkeletonListCard(
     modifier: Modifier = Modifier,
     inBox: Boolean = true,
     rowCount: Int = UeSpec.Limit.SKELETON_ROWS,
+    rowHeight: Dp? = null,
+    textStart: Dp? = null,
     animated: Boolean = true,
 ) {
     val style = LocalPocketIonStyle.current
@@ -338,6 +342,8 @@ fun PocketIonSkeletonListCard(
                 lines = lines,
                 hasLead = hasLead,
                 shimmer = shimmer,
+                rowHeight = rowHeight,
+                textStart = textStart,
                 modifier = inBoxModifier,
             )
         }
@@ -369,16 +375,16 @@ fun PocketIonSkeletonRow(
 
 /** As high as a real row: from the tokens, or from its text once that is larger than they allow for. */
 @Composable
-private fun skeletonRowHeight(lines: Int): Dp {
+private fun skeletonRowHeight(lines: Int, atLeast: Dp?): Dp {
     val style = LocalPocketIonStyle.current
     val spacing = style.spacing
     return with(LocalDensity.current) {
         val title = style.typography.rowTitle.lineHeight.toDp()
         if (lines > 1) {
             val subtitle = style.typography.rowSubtitle.lineHeight.toDp()
-            maxOf(spacing.androidRowTwoLineHeight, title + subtitle + spacing.s12 * 2)
+            maxOf(atLeast ?: spacing.androidRowTwoLineHeight, title + subtitle + spacing.s12 * 2)
         } else {
-            maxOf(spacing.androidRowSingleLineHeight, title + spacing.s8 * 2)
+            maxOf(atLeast ?: spacing.androidRowSingleLineHeight, title + spacing.s8 * 2)
         }
     }
 }
@@ -390,6 +396,8 @@ private fun SkeletonListRow(
     hasLead: Boolean,
     shimmer: State<Float>?,
     modifier: Modifier,
+    rowHeight: Dp? = null,
+    textStart: Dp? = null,
 ) {
     val style = LocalPocketIonStyle.current
     val spacing = style.spacing
@@ -397,8 +405,8 @@ private fun SkeletonListRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = skeletonRowHeight(lines))
-            .padding(start = spacing.androidRowLeadingInset, end = spacing.androidRowTrailingInset),
+            .heightIn(min = skeletonRowHeight(lines, atLeast = rowHeight))
+            .padding(start = textStart ?: spacing.androidRowLeadingInset, end = spacing.androidRowTrailingInset),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(spacing.androidRowLeadToTextGap),
     ) {

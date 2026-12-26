@@ -210,6 +210,11 @@ private sealed interface AppRoute {
     data class CloudRelaySignIn(val targetRelayUrl: String = SapisidHashGenerator.DEFAULT_ORIGIN) : AppRoute
 
     val isAutomationForm: Boolean get() = this == AutomationNew || this is AutomationEdit
+
+    /** It can say that the Google sign-in has expired, so it comes back after the next one. */
+    val waitsBehindSignIn: Boolean
+        get() = isAutomationForm || this is Automations || this is RulesAndSkills || this is CascadeChat ||
+            this == PlanReview || this == TurnDiffReview
 }
 
 private fun AppRoute.chatPlaceScreen(): ChatPlaceScreen = when (this) {
@@ -461,10 +466,10 @@ private fun AntigravityAppShell(
     var hasAutoOpenedCloudReauth by remember { mutableStateOf(false) }
     var stepSyncRetryNonce by remember { mutableStateOf(0) }
 
-    // An automation that is being written waits behind the sign-in page, and is forgotten once it is left for anything else.
-    var formBehindSignIn by remember { mutableStateOf<AppRoute?>(null) }
+    // The page that asked for the sign-in waits behind it. An automation that is being written is forgotten once it is left for anything else.
+    var pageBehindSignIn by remember { mutableStateOf<AppRoute?>(null) }
     val automationForms = rememberSaveableStateHolder()
-    val openAutomationForm = (if (currentRoute is AppRoute.CloudRelaySignIn) formBehindSignIn else currentRoute)
+    val openAutomationForm = (if (currentRoute is AppRoute.CloudRelaySignIn) pageBehindSignIn else currentRoute)
         ?.takeIf { it.isAutomationForm }
     DisposableEffect(openAutomationForm) {
         onDispose { openAutomationForm?.let { automationForms.removeState(it.toString()) } }
@@ -499,7 +504,7 @@ private fun AntigravityAppShell(
                 ?.takeIf { it.startsWith("https://") }
                 ?: SapisidHashGenerator.DEFAULT_ORIGIN
             previousRoute = currentRoute
-            formBehindSignIn = currentRoute.takeIf { it.isAutomationForm }
+            pageBehindSignIn = currentRoute.takeIf { it.waitsBehindSignIn }
             currentRoute = AppRoute.CloudRelaySignIn(relayUrl)
         }
     }
@@ -981,7 +986,7 @@ private fun AntigravityAppShell(
             userExplicitlyOpenedPairing = false
         }
         if (destination is AppRoute.CloudRelaySignIn && currentRoute !is AppRoute.CloudRelaySignIn) {
-            formBehindSignIn = currentRoute.takeIf { it.isAutomationForm }
+            pageBehindSignIn = currentRoute.takeIf { it.waitsBehindSignIn }
         }
         currentRoute = destination
     }
@@ -1117,7 +1122,7 @@ private fun AntigravityAppShell(
 
             is AppRoute.RulesAndSkills -> rulesAndSkillsOriginRoute
 
-            is AppRoute.CloudRelaySignIn -> formBehindSignIn ?: AppRoute.Pairing
+            is AppRoute.CloudRelaySignIn -> pageBehindSignIn ?: AppRoute.Pairing
 
             is AppRoute.CascadeChat,
             AppRoute.StructuredQuestion,
@@ -1204,6 +1209,7 @@ private fun AntigravityAppShell(
         darkTheme = resolvedDark,
         useDynamicColor = appearance.useDynamicColor,
         language = appearance.language,
+        openGoogleSignIn = openReSignIn,
     ) {
         val style = LocalPocketIonStyle.current
         val colors = LocalAntigravityColors.current
@@ -1674,6 +1680,7 @@ private fun AntigravityAppShell(
 
                             previewArtifactSnapshot?.let { artifact ->
                                 dev.antigravity.android.ui.review.RichArtifactViewerSheet(
+                                    coordinator = coordinator,
                                     artifact = artifact,
                                     onDismiss = { previewArtifactSnapshot = null },
                                 )
@@ -1915,7 +1922,7 @@ private fun AntigravityAppShell(
                                     instanceId = parsedTarget?.instanceId,
                                 )
                                 userExplicitlyOpenedPairing = false
-                                navigateTo(formBehindSignIn ?: AppRoute.NewConversationHome)
+                                navigateTo(pageBehindSignIn ?: AppRoute.NewConversationHome)
                                 scope.launch {
                                     val result = runCatching {
                                         coordinator.connectCloudRelay(
@@ -1947,7 +1954,7 @@ private fun AntigravityAppShell(
                             },
                             onCancel = {
                                 if (isPairedOrVerifyMode) {
-                                    navigateTo(formBehindSignIn ?: AppRoute.NewConversationHome)
+                                    navigateTo(pageBehindSignIn ?: AppRoute.NewConversationHome)
                                 } else {
                                     navigateTo(AppRoute.Pairing)
                                 }
@@ -2329,6 +2336,7 @@ private fun AntigravityThemeAndClock(
     darkTheme: Boolean,
     useDynamicColor: Boolean,
     language: AppLanguage,
+    openGoogleSignIn: () -> Unit,
     content: @Composable () -> Unit,
 ) {
     // Made-up data has a time of its own and stands still at it, so that `1h` is the same on every picture.
@@ -2336,7 +2344,9 @@ private fun AntigravityThemeAndClock(
         if (isVerificationMode) ({ EsddVerificationFixtures.BASE_NOW_EPOCH_MS }) else System::currentTimeMillis
     }
     ProvidePageNow(clock = clock) {
-        AntigravityTheme(darkTheme = darkTheme, useDynamicColor = useDynamicColor, language = language, content = content)
+        AntigravityTheme(darkTheme = darkTheme, useDynamicColor = useDynamicColor, language = language) {
+            CompositionLocalProvider(LocalGoogleSignIn provides openGoogleSignIn, content = content)
+        }
     }
 }
 

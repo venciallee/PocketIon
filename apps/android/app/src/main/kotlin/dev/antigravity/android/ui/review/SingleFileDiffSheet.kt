@@ -87,6 +87,7 @@ import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.ui.StateCardRoom
+import dev.antigravity.android.ui.conversationPageContent
 import dev.antigravity.android.ui.isFailure
 import dev.antigravity.android.ui.rememberConversationComputer
 import dev.antigravity.android.ui.rememberPageRetry
@@ -100,6 +101,7 @@ import dev.antigravity.shared.model.EmbedResourceSource
 import dev.antigravity.shared.model.FilePatchDiff
 import dev.antigravity.shared.model.PageContent
 import dev.antigravity.shared.model.ResolvedEmbedResource
+import dev.antigravity.shared.model.SheetListFailure
 import dev.antigravity.shared.model.UeWords
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -273,8 +275,8 @@ internal fun SingleFileDiffContent(
     }
     var displayMode by remember(filePath) { mutableStateOf(SingleFileDisplayMode.DIFF) }
     var remoteResource by remember(filePath) { mutableStateOf<ResolvedEmbedResource?>(null) }
-    var isLoadingRemote by remember(filePath) { mutableStateOf(false) }
-    var hasFinishedInitialLoad by remember(filePath) { mutableStateOf(false) }
+    /** The computer was asked and said what it has of this file. */
+    var hasAnswer by remember(filePath) { mutableStateOf(false) }
     var loadFailure by remember(filePath) { mutableStateOf<DiffLoadFailure?>(null) }
     var didCopy by remember(filePath) { mutableStateOf(false) }
 
@@ -327,12 +329,13 @@ internal fun SingleFileDiffContent(
     val latestIsBinaryMediaFile by rememberUpdatedState(isBinaryMediaFile)
     val loadIfNeeded: suspend (Boolean) -> Unit = { forceTurnDiffReload ->
         val cascadeId = activeCascadeId
+        // Without a computer to ask the read ends at once and says nothing: that is no answer.
+        val asksComputer = coordinator.connectionStore.activeClient() != null
         try {
             if (!coordinator.isVerificationMode && cascadeId.isNotBlank()) {
                 val needsStepRepair = !latestHasValidFilePath ||
                     (latestResolvedDiffLines.isEmpty() && latestResolvedTextContent == null && latestResolvedRichResource == null)
                 if (stepIndex != null && needsStepRepair) {
-                    isLoadingRemote = true
                     try {
                         coordinator.repairStepDetailIfNeeded(stepIndex = stepIndex, cascadeId = cascadeId)
                     } catch (e: CancellationException) {
@@ -342,24 +345,16 @@ internal fun SingleFileDiffContent(
                     }
                 }
                 if (latestIsBinaryMediaFile) {
+                    var failure: SheetListFailure? = null
                     if (latestHasValidFilePath && (forceTurnDiffReload || latestResolvedRichResource == null)) {
-                        isLoadingRemote = true
-                        val fetched = try {
-                            coordinator.resolveEmbedResource(uri = latestEffectiveFilePath, cascadeId = cascadeId)
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (_: Throwable) {
-                            null
-                        }
-                        if (fetched != null) {
-                            remoteResource = fetched
-                        }
+                        val file = coordinator.readConversationFile(latestEffectiveFilePath, cascadeId)
+                        file.resource?.let { remoteResource = it }
+                        failure = file.failure
                     }
-                    loadFailure = null
+                    loadFailure = failure?.asDiffFailure()
                 } else {
                     val hasNoDiffs = coordinator.reviewStore.state.value.diffs.isEmpty()
                     if (latestResolvedDiffLines.isEmpty() && (forceTurnDiffReload || hasNoDiffs)) {
-                        isLoadingRemote = true
                         val matchedSummary = coordinator.conversationSyncStore.state.value.summaries.firstOrNull {
                             it.cascadeId == cascadeId ||
                                 dev.antigravity.shared.model.AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, cascadeId)
@@ -372,40 +367,33 @@ internal fun SingleFileDiffContent(
                             isCloudHint = matchedSummary?.isCloud == true,
                         )
                     }
+                    var signInFailure: SheetListFailure? = null
                     if (latestResolvedDiffLines.isEmpty() &&
                         latestResolvedTextContent == null &&
                         latestResolvedRichResource == null &&
                         latestHasValidFilePath
                     ) {
-                        isLoadingRemote = true
-                        val fetched = try {
-                            coordinator.resolveEmbedResource(uri = latestEffectiveFilePath, cascadeId = cascadeId)
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (_: Throwable) {
-                            null
-                        }
-                        if (fetched != null) {
-                            remoteResource = fetched
-                        }
+                        val file = coordinator.readConversationFile(latestEffectiveFilePath, cascadeId)
+                        file.resource?.let { remoteResource = it }
+                        // A file that is gone is no failure: the computer has said what changed in it, or that nothing did.
+                        signInFailure = file.failure?.takeIf { it.kind == SheetListFailure.Kind.SIGN_IN }
                     }
                     val hasNothing = latestResolvedDiffLines.isEmpty() &&
                         latestResolvedTextContent == null &&
                         latestResolvedRichResource == null &&
                         remoteResource == null
                     // Until here the last failure stays: its card is what is tried again.
-                    loadFailure = coordinator.reviewStore.state.value.turnDiffLoadFailure.takeIf { hasNothing }
+                    loadFailure = (coordinator.reviewStore.state.value.turnDiffLoadFailure ?: signInFailure?.asDiffFailure())
+                        .takeIf { hasNothing }
                 }
+                hasAnswer = hasAnswer || (asksComputer && loadFailure == null)
             }
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Throwable) {
-            if (!latestIsBinaryMediaFile) {
-                loadFailure = coordinator.reviewStore.state.value.turnDiffLoadFailure
-            }
-        } finally {
-            isLoadingRemote = false
-            hasFinishedInitialLoad = true
+        } catch (e: Exception) {
+            coordinator.connectionStore.recordDiagnosticEvent("FileDiff.failed", e.message.orEmpty())
+            loadFailure = coordinator.reviewStore.state.value.turnDiffLoadFailure
+                ?: SheetListFailure(SheetListFailure.Kind.OTHER, e.message.orEmpty()).asDiffFailure()
         }
     }
 
@@ -428,22 +416,16 @@ internal fun SingleFileDiffContent(
     val loadAgain: () -> Unit = { retry.run(computer) { loadIfNeeded(true) } }
     val hasNothingToShow = resolvedDiffLines.isEmpty() && resolvedTextContent.isNullOrEmpty() &&
         (resolvedRichResource == null || !hasValidFilePath)
-    val isLoading = isLoadingRemote || reviewState.isLoadingTurnDiff ||
-        (!hasFinishedInitialLoad && !coordinator.isVerificationMode)
-    val loading = rememberPocketIonLoadingState(
-        isLoading = hasNothingToShow && isLoading && !retry.isRunning,
-        atOnce = true,
-    )
-    val whyNothing = retry.shown(
-        now = PageContent.of(
-            hasContent = false,
-            answered = !isLoading && !retry.isRunning,
-            refused = loadFailure?.kind == DiffLoadFailure.Kind.AUTH,
-            offline = computer.isOffline,
-            failed = loadFailure != null,
+    val pageContent = retry.shown(
+        now = conversationPageContent(
+            hasContent = !hasNothingToShow,
+            hasRead = hasAnswer || coordinator.isVerificationMode || activeCascadeId.isBlank(),
+            failure = loadFailure?.reason,
+            computer = computer,
         ),
         computer = computer,
     )
+    val loading = rememberPocketIonLoadingState(isLoading = pageContent == PageContent.BARS, atOnce = true)
 
     fun copyToClipboard(payload: String) {
         val mgr = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -702,9 +684,9 @@ internal fun SingleFileDiffContent(
                     }
                 }
 
-                whyNothing.isFailure -> {
+                pageContent.isFailure -> {
                     DiffNothingToReview(
-                        content = whyNothing,
+                        content = pageContent,
                         failure = loadFailure,
                         computerName = computer.name,
                         what = tr("load this file’s changes", "加载这个文件的变更"),

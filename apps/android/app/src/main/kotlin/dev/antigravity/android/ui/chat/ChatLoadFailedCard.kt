@@ -1,8 +1,10 @@
 package dev.antigravity.android.ui.chat
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -10,14 +12,24 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.unit.dp
+import dev.antigravity.android.core.ui.components.PocketIonSkeletonBar
 import dev.antigravity.android.core.ui.components.PocketIonStateCard
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
-import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
+import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.android.ui.LoadFailedCard
+import dev.antigravity.android.ui.isGoogleSignIn
+import dev.antigravity.android.ui.isRefusal
 import dev.antigravity.shared.domain.CascadeChatState
+import dev.antigravity.shared.model.PageContent
 import dev.antigravity.shared.model.SheetListFailure
 import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeWords
@@ -70,24 +82,90 @@ internal fun ChatLoadFailedCard(
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val language = LocalAppLanguage.current
-    val isRefusal = problem.failure?.kind == SheetListFailure.Kind.SIGN_IN && problem.failure?.isHostRefusal == true
-    PocketIonStateCard(
-        title = if (isRefusal) {
-            UeWords.refusedAccess(computerName, language)
-        } else {
-            UeWords.couldnt(tr("load the conversation", "加载对话"), language)
-        },
-        subtitle = problem.failure?.message(computerName, language) ?: problem.text,
-        icon = if (isRefusal) Icons.Rounded.Lock else Icons.Rounded.WarningAmber,
-        iconSlot = PocketIonAccentSlot.CORAL,
-        isWorking = isTryingAgain,
-        actionText = UeWords.retry(language),
-        actionTestTag = "btn-chat-load-retry",
-        onActionClick = onRetry,
+    LoadFailedCard(
+        content = if (problem.failure?.isRefusal == true) PageContent.REFUSED else PageContent.FAILED,
+        computerName = computerName,
+        what = tr("load the conversation", "加载对话"),
+        failure = problem.failure,
+        failedLine = problem.text.takeIf { problem.failure == null },
+        isTryingAgain = isTryingAgain,
+        onRetry = onRetry,
+        retryTestTag = "btn-chat-load-retry",
         modifier = modifier.testTag("chat-load-failed"),
     )
 }
+
+/**
+ * No message is stored, and the computer or this phone is offline. Where some are stored a quiet line says it.
+ *
+ * @param failure why nobody can be asked. A Google sign-in that ran out makes the computer look offline, too
+ */
+@Composable
+internal fun ChatOfflineCard(
+    computerName: String,
+    isNoInternet: Boolean,
+    failure: SheetListFailure?,
+    isTryingAgain: Boolean,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val language = LocalAppLanguage.current
+    val cardModifier = modifier.testTag("chat-offline-card")
+    if (isNoInternet) {
+        PocketIonStateCard(
+            title = UeWords.noInternet(language),
+            icon = Icons.Rounded.WifiOff,
+            isWorking = isTryingAgain,
+            actionText = UeWords.retry(language),
+            actionTestTag = "btn-chat-load-retry",
+            onActionClick = onRetry,
+            modifier = cardModifier,
+        )
+    } else {
+        LoadFailedCard(
+            content = if (failure?.isGoogleSignIn == true) PageContent.FAILED else PageContent.OFFLINE,
+            computerName = computerName,
+            what = tr("load the conversation", "加载对话"),
+            failure = failure,
+            isTryingAgain = isTryingAgain,
+            onRetry = onRetry,
+            retryTestTag = "btn-chat-load-retry",
+            modifier = cardModifier,
+        )
+    }
+}
+
+/** Grey bars where the messages will be: a question at the right, the lines of its answer under it. */
+@Composable
+internal fun ChatMessagesSkeleton(modifier: Modifier = Modifier) {
+    val style = LocalPocketIonStyle.current
+    val textScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+    val description = UeWords.loading(tr("messages", "消息"), LocalAppLanguage.current)
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("chat-loading-messages")
+            .clearAndSetSemantics { contentDescription = description },
+        verticalArrangement = Arrangement.spacedBy(style.spacing.s28),
+    ) {
+        repeat(WAITING_TURNS) { turn ->
+            Column(verticalArrangement = Arrangement.spacedBy(style.spacing.s20)) {
+                PocketIonSkeletonBar(
+                    share = UeSpec.Bars.titleWidths[turn],
+                    height = style.metrics.minTouchTarget * textScale,
+                    modifier = Modifier.align(Alignment.End),
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(style.spacing.s12)) {
+                    UeSpec.Bars.lineWidths.forEach { share ->
+                        PocketIonSkeletonBar(share = share, height = UeSpec.Bars.TITLE.dp * textScale)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private const val WAITING_TURNS = 2
 
 /** The computer answered, but with nothing that can be shown. */
 @Composable

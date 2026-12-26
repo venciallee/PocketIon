@@ -57,7 +57,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
-import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.core.ui.theme.wholeLines
 import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeWords
@@ -401,7 +400,6 @@ internal fun PlainStateMessage(
                 text = actionText,
                 onClick = onAction,
                 isLoading = isWorking,
-                loadingDescription = tr("Retrying", "正在重试"),
                 modifier = Modifier.padding(top = spacing.s16).then(actionModifier),
             )
         }

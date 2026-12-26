@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -108,7 +107,13 @@ import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.android.ui.LoadFailedCard
+import dev.antigravity.android.ui.LoadFailedLine
+import dev.antigravity.android.ui.StateCardRoom
+import dev.antigravity.android.ui.conversationPageContent
+import dev.antigravity.android.ui.isFailure
 import dev.antigravity.android.ui.rememberConversationComputer
+import dev.antigravity.android.ui.rememberPageRetry
 import dev.antigravity.android.ui.time.LocalPageNow
 import dev.antigravity.android.ui.time.PageSeconds
 import dev.antigravity.android.ui.time.RunningClock
@@ -116,6 +121,7 @@ import dev.antigravity.android.ui.time.TimeLabel
 import dev.antigravity.android.ui.time.TimeText
 import dev.antigravity.android.ui.time.rememberPageSeconds
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
+import dev.antigravity.shared.domain.from
 import dev.antigravity.shared.model.ActivityTaskKind
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.ArtifactKind
@@ -123,12 +129,15 @@ import dev.antigravity.shared.model.ConversationActivitySnapshot
 import dev.antigravity.shared.model.ConversationActivityTab
 import dev.antigravity.shared.model.ConversationActivityTask
 import dev.antigravity.shared.model.CortexStepStatus
+import dev.antigravity.shared.model.PageContent
+import dev.antigravity.shared.model.SheetListFailure
 import dev.antigravity.shared.model.SwarmBoardPayload
 import dev.antigravity.shared.model.SwarmBoardPost
 import dev.antigravity.shared.model.SwarmMemberItem
 import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.protocol.CapabilitySupportState
 import dev.antigravity.shared.protocol.HostCapability
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -311,20 +320,35 @@ fun ConversationActivitySheet(
     var runningTasks by remember(activeCascadeId, activeSummary?.originInstanceUuid) {
         mutableStateOf<List<dev.antigravity.shared.model.BackgroundTaskItem>?>(null)
     }
-    var tasksUnavailable by remember(activeCascadeId) { mutableStateOf(false) }
-    LaunchedEffect(activeCascadeId, activeSummary?.originInstanceUuid, activeSummary?.isCloud) {
-        tasksUnavailable = false
-        if (!coordinator.isVerificationMode && activeSummary?.isCloud == false && activeCascadeId.isNotBlank()) {
-            kotlinx.coroutines.delay(450)
+    /** The computer said which commands run. In the cloud there are none to ask for. */
+    var hasReadTasks by remember(activeCascadeId, activeSummary?.isCloud) {
+        mutableStateOf(coordinator.isVerificationMode || activeSummary?.isCloud != false || activeCascadeId.isBlank())
+    }
+    var tasksFailure by remember(activeCascadeId) { mutableStateOf<SheetListFailure?>(null) }
+    var isTaskListUnsupported by remember(activeCascadeId) { mutableStateOf(false) }
+    val loadTasks: suspend () -> Unit = {
+        val client = coordinator.connectionStore.activeClient()
+        if (client == null) {
+            tasksFailure = coordinator.connectionState.value.failureWithoutClient
+        } else {
             try {
-                val client = coordinator.connectionStore.activeClient()
-                if (client != null) runningTasks = client.listRunningTasks(activeCascadeId, activeSummary.originInstanceUuid)
-                else tasksUnavailable = true
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                runningTasks = client.listRunningTasks(activeCascadeId, activeSummary?.originInstanceUuid)
+                hasReadTasks = true
+                tasksFailure = null
+            } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
-                tasksUnavailable = true
+            } catch (e: Exception) {
+                tasksFailure = SheetListFailure.from(e, client.channel)
+                // A computer that can't list them has said all it can.
+                isTaskListUnsupported = tasksFailure == null
+                hasReadTasks = hasReadTasks || isTaskListUnsupported
             }
+        }
+    }
+    LaunchedEffect(activeCascadeId, activeSummary?.originInstanceUuid, activeSummary?.isCloud, conversationComputer.canAnswer) {
+        if (!coordinator.isVerificationMode && activeSummary?.isCloud == false && activeCascadeId.isNotBlank()) {
+            delay(SHEET_RISE_MS)
+            loadTasks()
         }
     }
     val scopedSwarmBoard = remember(orchState.swarmBoard, orchState.swarmBoardCascadeId, activeCascadeId) {
@@ -366,13 +390,44 @@ fun ConversationActivitySheet(
         selectedTab == ConversationActivityTab.SWARM ||
         !snapshot.hasTasks
 
-    LaunchedEffect(activeCascadeId, shouldLazyLoadSwarm, coordinator.isVerificationMode) {
-        if (!coordinator.isVerificationMode && shouldLazyLoadSwarm && activeCascadeId.isNotBlank()) {
-            // Defer sheet-open refresh past presentation spring settle (~450ms) for smooth sheet motion.
-            delay(450L)
-            runCatching { coordinator.refreshSwarmBoard(activeCascadeId, forceRefresh = false) }
+    // The store keeps why a board could not be read.
+    val loadSwarm: suspend (Boolean) -> Unit = { forceRefresh ->
+        try {
+            coordinator.refreshSwarmBoard(activeCascadeId, forceRefresh = forceRefresh)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            coordinator.connectionStore.recordDiagnosticEvent("Swarm.failed", e.message.orEmpty())
         }
     }
+    // Without a computer to ask the read ends at once and says nothing: it runs again when there is one.
+    LaunchedEffect(activeCascadeId, shouldLazyLoadSwarm, coordinator.isVerificationMode, conversationComputer.canAnswer) {
+        if (!coordinator.isVerificationMode && shouldLazyLoadSwarm && activeCascadeId.isNotBlank()) {
+            delay(SHEET_RISE_MS)
+            loadSwarm(false)
+        }
+    }
+
+    val isSwarmFocused = effectiveTab == ConversationActivityTab.SWARM || initialTab == ConversationActivityTab.SWARM
+    val isSwarmAsked = orchState.swarmBoardCascadeId == activeCascadeId
+    val hasReadSwarm = coordinator.isVerificationMode || activeCascadeId.isBlank() ||
+        (isSwarmAsked && orchState.swarmBoardUpdatedAtEpochMs != null)
+    val failure = if (isSwarmFocused) orchState.swarmBoardFailure.takeIf { isSwarmAsked } else tasksFailure
+    val retry = rememberPageRetry(coordinator, activeCascadeId to isSwarmFocused)
+    // "None yet" is an answer: before the computer gave one, it is a wait or a failure.
+    val content = retry.shown(
+        now = conversationPageContent(
+            hasContent = snapshot.hasAnyActivity,
+            hasRead = if (isSwarmFocused) hasReadSwarm else hasReadTasks,
+            failure = failure,
+            computer = conversationComputer,
+        ),
+        computer = conversationComputer,
+    )
+    val loadAgain: () -> Unit = {
+        retry.run(conversationComputer) { if (isSwarmFocused) loadSwarm(true) else loadTasks() }
+    }
+    val tasksRetry = rememberPageRetry(coordinator, activeCascadeId)
 
     val density = LocalDensity.current
     val slideOffsetPx = with(density) { AntigravityMotion.Navigation.SharedAxisOffset.roundToPx() }
@@ -384,7 +439,17 @@ fun ConversationActivitySheet(
     ) {
         // Inside the sheet, which is a window of its own: Back goes to the list first, then closes it.
         BackHandler(enabled = route != ActivitySheetRoute.Root) { route = ActivitySheetRoute.Root }
-        if (tasksUnavailable) Text(language.t("Background tasks unavailable", "暂时无法读取后台任务"))
+        if (snapshot.hasAnyActivity && (tasksFailure != null || tasksRetry.isRunning)) {
+            LoadFailedLine(
+                text = UeWords.couldnt(tr("load background tasks", "加载后台任务"), language),
+                retryTestTag = "btn-activity-tasks-retry",
+                onRetry = { tasksRetry.run(conversationComputer, loadTasks) },
+                isWorking = tasksRetry.isRunning,
+                modifier = Modifier.padding(start = spacing.s12, end = spacing.s12, bottom = spacing.s10),
+            )
+        } else if (isTaskListUnsupported) {
+            Text(language.t("Background tasks unavailable", "暂时无法读取后台任务"))
+        }
         AnimatedContent(
             targetState = route,
             transitionSpec = {
@@ -405,8 +470,11 @@ fun ConversationActivitySheet(
                     ActivityRootContent(
                         snapshot = snapshot,
                         effectiveTab = effectiveTab,
-                        isSwarmFocused = effectiveTab == ConversationActivityTab.SWARM || initialTab == ConversationActivityTab.SWARM,
+                        isSwarmFocused = isSwarmFocused,
                         isRefreshingSwarm = orchState.isLoadingSwarmBoard,
+                        content = content,
+                        failure = failure,
+                        isTryingAgain = retry.isRunning,
                         isFinishedExpanded = isFinishedExpanded,
                         runtimeBadgeLabel = runtimeBadgeLabel,
                         conversationTitle = conversationTitle,
@@ -416,15 +484,8 @@ fun ConversationActivitySheet(
                         computerName = conversationComputer.name,
                         language = language,
                         onDismiss = onDismiss,
-                        onRefreshSwarm = {
-                            if (activeCascadeId.isNotBlank()) {
-                                scope.launch {
-                                    runCatching {
-                                        coordinator.refreshSwarmBoard(activeCascadeId, forceRefresh = true)
-                                    }
-                                }
-                            }
-                        },
+                        onRefreshSwarm = { scope.launch { loadSwarm(true) } },
+                        onRetry = loadAgain,
                         onSelectTab = { selectedTab = it },
                         onToggleFinished = { isFinishedExpanded = !isFinishedExpanded },
                         onOpenTask = { route = ActivitySheetRoute.TaskDetail(it) },
@@ -512,50 +573,66 @@ fun ConversationActivitySheet(
     }
 }
 
-/** Nothing to show in the sheet: no commands or no Swarm yet. */
+/** The sheet's own way up. What is asked for before it stands makes it stutter. */
+private const val SHEET_RISE_MS = 450L
+
+/** Nothing to show in the sheet: no commands or no Swarm yet, or why nobody knows. */
 @Composable
 internal fun NothingInActivity(
     isSwarm: Boolean,
-    isRefreshing: Boolean,
+    content: PageContent,
+    failure: SheetListFailure?,
     computerName: String,
-    onRefresh: () -> Unit,
+    isTryingAgain: Boolean,
+    onRetry: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val language = LocalAppLanguage.current
-    // Refresh was tapped on the card: it stays, with a ring in its button.
-    var isAskedFromCard by remember { mutableStateOf(false) }
-    LaunchedEffect(isRefreshing) { if (!isRefreshing) isAskedFromCard = false }
     PocketIonLoadingContent(
-        isLoading = isSwarm && isRefreshing && !isAskedFromCard,
+        isLoading = content == PageContent.BARS,
         atOnce = true,
         says = UeWords.connectingTo(computerName, language),
-        wayOut = PocketIonWayOut(UeWords.retry(language), onRefresh),
+        wayOut = PocketIonWayOut(UeWords.retry(language), onRetry),
         placeholder = {
-            PocketIonSkeletonListCard(label = "Swarm", lines = 2, hasLead = true)
+            PocketIonSkeletonListCard(
+                label = if (isSwarm) "Swarm" else tr("background tasks", "后台任务"),
+                lines = 2,
+                hasLead = true,
+                modifier = Modifier.testTag("activity-loading"),
+            )
         },
         modifier = modifier,
     ) {
-        if (isSwarm) {
-            PocketIonStateCard(
-                title = tr("No Swarm yet", "暂无 Swarm"),
-                subtitle = tr("Type /swarm to start one.", "输入 /swarm 即可开始。"),
-                place = PocketIonStateCardPlace.SHEET,
-                isWorking = isRefreshing,
-                actionText = tr("Refresh", "刷新"),
-                actionTestTag = "btn-swarm-empty-refresh",
-                onActionClick = {
-                    isAskedFromCard = true
-                    onRefresh()
-                },
-                modifier = Modifier.testTag("activity-empty-state"),
-            )
-        } else {
-            PocketIonStateCard(
-                title = tr("No background tasks yet", "暂无后台任务"),
-                subtitle = tr("Commands show up here while they run.", "命令运行时会显示在这里。"),
-                place = PocketIonStateCardPlace.SHEET,
-                modifier = Modifier.testTag("activity-empty-state"),
-            )
+        StateCardRoom {
+            when {
+                content.isFailure -> LoadFailedCard(
+                    content = content,
+                    computerName = computerName,
+                    what = if (isSwarm) tr("load the Swarm", "加载 Swarm") else tr("load background tasks", "加载后台任务"),
+                    place = PocketIonStateCardPlace.SHEET,
+                    failure = failure,
+                    isTryingAgain = isTryingAgain,
+                    onRetry = onRetry,
+                    retryTestTag = "btn-activity-retry",
+                    modifier = Modifier.testTag("activity-load-failed"),
+                )
+                isSwarm -> PocketIonStateCard(
+                    title = UeWords.noneYet(tr("Swarm", " Swarm"), language),
+                    subtitle = tr("Type /swarm to start one.", "输入 /swarm 即可开始。"),
+                    place = PocketIonStateCardPlace.SHEET,
+                    isWorking = isTryingAgain,
+                    actionText = tr("Refresh", "刷新"),
+                    actionTestTag = "btn-swarm-empty-refresh",
+                    onActionClick = onRetry,
+                    modifier = Modifier.testTag("activity-empty-state"),
+                )
+                else -> PocketIonStateCard(
+                    title = UeWords.noneYet(tr("background tasks", "后台任务"), language),
+                    subtitle = tr("Commands show up here while they run.", "命令运行时会显示在这里。"),
+                    place = PocketIonStateCardPlace.SHEET,
+                    modifier = Modifier.testTag("activity-empty-state"),
+                )
+            }
         }
     }
 }
@@ -566,6 +643,9 @@ private fun ActivityRootContent(
     effectiveTab: ConversationActivityTab,
     isSwarmFocused: Boolean,
     isRefreshingSwarm: Boolean,
+    content: PageContent,
+    failure: SheetListFailure?,
+    isTryingAgain: Boolean,
     isFinishedExpanded: Boolean,
     runtimeBadgeLabel: String,
     conversationTitle: String,
@@ -576,6 +656,7 @@ private fun ActivityRootContent(
     language: AppLanguage,
     onDismiss: () -> Unit,
     onRefreshSwarm: () -> Unit,
+    onRetry: () -> Unit,
     onSelectTab: (ConversationActivityTab) -> Unit,
     onToggleFinished: () -> Unit,
     onOpenTask: (String) -> Unit,
@@ -605,7 +686,8 @@ private fun ActivityRootContent(
             closeTestTag = "btn-activity-close",
             trailingContent = if (isSwarmFocused) {
                 {
-                    if (isRefreshingSwarm) {
+                    // Without a Swarm the page itself says that it waits: never two rings.
+                    if (isRefreshingSwarm && snapshot.hasAnyActivity) {
                         Box(
                             modifier = Modifier
                                 .size(style.metrics.minTouchTarget)
@@ -618,7 +700,8 @@ private fun ActivityRootContent(
                         PocketIonTopBarIconButton(
                             icon = Icons.Rounded.Refresh,
                             contentDescription = tr("Refresh", "刷新"),
-                            onClick = onRefreshSwarm,
+                            onClick = if (snapshot.hasAnyActivity) onRefreshSwarm else onRetry,
+                            enabled = snapshot.hasAnyActivity || (content != PageContent.BARS && !isTryingAgain),
                             modifier = Modifier.testTag("btn-swarm-refresh"),
                         )
                     }
@@ -650,9 +733,11 @@ private fun ActivityRootContent(
         if (!snapshot.hasAnyActivity) {
             NothingInActivity(
                 isSwarm = isSwarmFocused,
-                isRefreshing = isRefreshingSwarm,
+                content = content,
+                failure = failure,
                 computerName = computerName,
-                onRefresh = onRefreshSwarm,
+                isTryingAgain = isTryingAgain,
+                onRetry = onRetry,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
             )
         } else {

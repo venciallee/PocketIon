@@ -40,6 +40,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,7 +58,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.core.ui.components.AntigravityFileIcon
 import dev.antigravity.android.core.ui.components.AntigravityFileIconContainer
 import dev.antigravity.android.core.ui.components.AntigravityMaterialSearchBarPill
-import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
 import dev.antigravity.android.core.ui.components.PocketIonHostLabel
 import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
@@ -69,8 +69,10 @@ import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonRowRhythm
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedGroup
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
+import dev.antigravity.android.core.ui.components.PocketIonSkeletonListCard
 import dev.antigravity.android.core.ui.components.PocketIonStateCard
 import dev.antigravity.android.core.ui.components.PocketIonStateCardPlace
+import dev.antigravity.android.core.ui.components.PocketIonWayOut
 import dev.antigravity.android.core.ui.components.TimedLine
 import dev.antigravity.android.core.ui.components.pocketIonSegmentedShape
 import dev.antigravity.android.core.ui.icons.LineGlyphs
@@ -83,18 +85,26 @@ import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.android.ui.LoadFailedCard
+import dev.antigravity.android.ui.LoadFailedLine
 import dev.antigravity.android.ui.StateCardRoom
+import dev.antigravity.android.ui.awaitedComputer
+import dev.antigravity.android.ui.conversationPageContent
 import dev.antigravity.android.ui.home.AgentsHomeScreen
+import dev.antigravity.android.ui.isFailure
+import dev.antigravity.android.ui.rememberPageRetry
 import dev.antigravity.android.ui.time.LocalPageNow
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
+import dev.antigravity.shared.domain.from
 import dev.antigravity.shared.model.ActionFeedback
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.ContextCandidateCategory
 import dev.antigravity.shared.model.ContextCandidateItem
 import dev.antigravity.shared.model.MentionContextEngine
+import dev.antigravity.shared.model.PageContent
 import dev.antigravity.shared.model.ProjectRuntimeTarget
 import dev.antigravity.shared.model.RemoteFolderPathUtils
-import dev.antigravity.shared.model.UeSpec
+import dev.antigravity.shared.model.SheetListFailure
 import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.model.WorkspaceFileSearchItem
 import dev.antigravity.shared.model.WorkspaceFileSearchResult
@@ -102,6 +112,7 @@ import dev.antigravity.shared.model.localizedTitle
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
@@ -592,7 +603,13 @@ fun AddContextSheetScreen(
             instanceUuid = resolvedInstanceUuid,
             retries = searchRetryNonce,
         )
-        val isSearchingLiveFiles = asksComputer && answered != question
+        val computer = connectionState.awaitedComputer(
+            name = hostName,
+            isOnline = isHostOnline,
+            isVerification = coordinator.isVerificationMode,
+        )
+        val isAnswered = answered == question
+        val readFailure = liveSearchResult.whyIncomplete.takeIf { isAnswered }
         val trimmedSearchQuery = searchQuery.trim()
         val isBrowsingDirectory = !coordinator.isVerificationMode &&
             trimmedSearchQuery.isEmpty() &&
@@ -705,9 +722,27 @@ fun AddContextSheetScreen(
             isCloudSession,
             resolvedInstanceUuid,
             searchRetryNonce,
+            computer.canAnswer,
         ) {
             answered = null
             if (!asksComputer) return@LaunchedEffect
+            if (coordinator.connectionStore.activeClient() == null) {
+                // Nobody was asked, so nothing can be called empty. It is read as soon as there is somebody.
+                liveSearchResult = WorkspaceFileSearchResult(
+                    files = liveSearchResult.files,
+                    failure = connectionState.failureWithoutClient,
+                )
+                answered = question
+                return@LaunchedEffect
+            }
+            val failed: (Throwable, List<WorkspaceFileSearchItem>) -> WorkspaceFileSearchResult = { error, files ->
+                coordinator.connectionStore.recordDiagnosticEvent("AddContext.failed", error.message.orEmpty())
+                WorkspaceFileSearchResult(
+                    files = files,
+                    failure = SheetListFailure.from(error, coordinator.connectionStore.activeClient()?.channel)
+                        ?: SheetListFailure(SheetListFailure.Kind.OTHER),
+                )
+            }
             val forceRefresh = searchRetryNonce != consumedRetryNonce
             consumedRetryNonce = searchRetryNonce
             val trimmed = searchQuery.trim()
@@ -731,10 +766,7 @@ fun AddContextSheetScreen(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (err: Throwable) {
-                    WorkspaceFileSearchResult(
-                        files = directoryEntries,
-                        errorMessage = dev.antigravity.shared.protocol.ProtocolCompatibilityEngine.formatUserFacingRpcError(err),
-                    )
+                    failed(err, directoryEntries)
                 }
                 if (browseRes != null) {
                     showDirectoryListing(browseRes)
@@ -756,10 +788,7 @@ fun AddContextSheetScreen(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (err: Throwable) {
-                    WorkspaceFileSearchResult(
-                        files = liveSearchResult.files,
-                        errorMessage = dev.antigravity.shared.protocol.ProtocolCompatibilityEngine.formatUserFacingRpcError(err),
-                    )
+                    failed(err, liveSearchResult.files)
                 }
                 answered = question
                 return@LaunchedEffect
@@ -779,10 +808,7 @@ fun AddContextSheetScreen(
             } catch (e: CancellationException) {
                 throw e
             } catch (err: Throwable) {
-                WorkspaceFileSearchResult(
-                    files = liveSearchResult.files,
-                    errorMessage = dev.antigravity.shared.protocol.ProtocolCompatibilityEngine.formatUserFacingRpcError(err),
-                )
+                failed(err, liveSearchResult.files)
             }
             answered = question
         }
@@ -905,6 +931,29 @@ fun AddContextSheetScreen(
         } else {
             effectiveCandidates.isNotEmpty()
         }
+        val retry = rememberPageRetry(coordinator, drilldownCategory to activeWorkspaceUri)
+        val lineRetry = rememberPageRetry(coordinator, drilldownCategory to activeWorkspaceUri)
+        val pageContent = retry.shown(
+            now = if (asksComputer) {
+                conversationPageContent(
+                    hasContent = hasPickerItems,
+                    hasRead = isAnswered && readFailure == null,
+                    failure = readFailure,
+                    computer = computer,
+                )
+            } else {
+                PageContent.of(hasContent = hasPickerItems, answered = true)
+            },
+            computer = computer,
+        )
+        // Asks the same question once more, and ends when that one is answered.
+        val readAgain: suspend () -> Unit = {
+            val retries = searchRetryNonce + 1
+            searchRetryNonce = retries
+            snapshotFlow { answered }.first { it?.retries == retries }
+        }
+        val loadAgain: () -> Unit = { retry.run(computer, readAgain) }
+        val whatLoads = tr("load files", "加载文件")
         val selectedCount = if (coordinator.isVerificationMode) {
             workspaceState.contextCandidates.count { it.isSelected }
         } else {
@@ -1026,44 +1075,14 @@ fun AddContextSheetScreen(
                         .padding(horizontal = spacing.s4)
                         .testTag("ctx-workspace-unsupported-banner"),
                 )
-            } else if (!liveSearchResult.errorMessage.isNullOrBlank()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(colors.slotCoralText.copy(alpha = 0.10f))
-                        .padding(horizontal = spacing.s12, vertical = spacing.s8)
-                        .testTag("ctx-workspace-error-banner"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(spacing.s8),
-                ) {
-                    Text(
-                        text = liveSearchResult.errorMessage!!,
-                        style = style.typography.secondary,
-                        color = colors.slotCoralText,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        text = tr("Retry", "重试"),
-                        style = style.typography.secondary.copy(fontWeight = FontWeight.SemiBold),
-                        color = colors.slotCoralText,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(colors.slotCoralText.copy(alpha = 0.14f))
-                            .clickable(
-                                enabled = !isSearchingLiveFiles,
-                                role = Role.Button,
-                                onClick = {
-                                    liveSearchResult = WorkspaceFileSearchResult(files = liveSearchResult.files)
-                                    searchRetryNonce += 1
-                                },
-                            )
-                            .padding(horizontal = spacing.s10, vertical = spacing.s4)
-                            .testTag("btn-ctx-workspace-retry"),
-                    )
-                }
+            } else if (hasPickerItems && (readFailure != null || lineRetry.isRunning)) {
+                LoadFailedLine(
+                    text = UeWords.couldnt(whatLoads, lang),
+                    retryTestTag = "btn-ctx-workspace-retry",
+                    onRetry = { lineRetry.run(computer, readAgain) },
+                    isWorking = lineRetry.isRunning,
+                    modifier = Modifier.testTag("ctx-workspace-error-banner"),
+                )
             }
 
             val toggleCandidateSelection: (ContextCandidateItem) -> Unit = { item ->
@@ -1079,29 +1098,43 @@ fun AddContextSheetScreen(
             }
 
             PocketIonLoadingContent(
-                isLoading = isSearchingLiveFiles && !hasPickerItems,
+                isLoading = pageContent == PageContent.BARS,
                 says = UeWords.connectingTo(hostName, lang),
-                alignment = Alignment.Center,
+                wayOut = PocketIonWayOut(UeWords.retry(lang), loadAgain),
                 placeholder = {
-                    PocketIonBrandRingSpinner(
-                        size = UeSpec.Ring.ALONE.dp,
-                        label = UeWords.loading(
-                            if (isBrowsingDirectory) tr("the folder", "文件夹") else tr("files", "文件"),
-                            lang,
-                        ),
+                    PocketIonSkeletonListCard(
+                        label = if (isBrowsingDirectory) tr("the folder", "文件夹") else tr("files", "文件"),
+                        lines = 2,
+                        hasLead = true,
+                        rowCount = WAITING_ROWS,
                     )
                 },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(280.dp),
             ) {
-                if (!hasPickerItems) {
-                    // The banner above says why nothing came, which is not the same as nothing there.
-                    if (liveSearchResult.errorMessage.isNullOrBlank() && liveSearchResult.unsupportedMessage.isNullOrBlank()) {
+                if (pageContent.isFailure) {
+                    StateCardRoom {
+                        LoadFailedCard(
+                            content = pageContent,
+                            computerName = hostName,
+                            what = whatLoads,
+                            place = PocketIonStateCardPlace.SHEET,
+                            failure = readFailure,
+                            isTryingAgain = retry.isRunning,
+                            onRetry = loadAgain,
+                            retryTestTag = "btn-ctx-workspace-retry",
+                            modifier = Modifier.testTag("ctx-workspace-error-card"),
+                        )
+                    }
+                } else if (pageContent == PageContent.EMPTY) {
+                    // The line above says that this computer can't list its files, which is not the same as nothing there.
+                    if (liveSearchResult.unsupportedMessage.isNullOrBlank()) {
                         StateCardRoom {
                             NothingToAddCard(
                                 query = trimmedSearchQuery,
                                 category = drilldownCategory,
+                                hasFoldersAbove = breadcrumbs.isNotEmpty(),
                                 isFolderSelected = currentFolderCandidate != null && currentFolderCandidate.id in liveSelectedIds,
                                 onSelectFolder = currentFolderCandidate?.let { folder -> { toggleCandidateSelection(folder) } },
                                 onClearSearch = { searchQuery = "" },
@@ -1347,6 +1380,13 @@ fun AddContextSheetScreen(
     }
 }
 
+/** As many grey rows as fit into the list, with the words and Retry under them. */
+private const val WAITING_ROWS = 2
+
+/** Why the list isn't all there is. An error from an older store comes without its kind. */
+private val WorkspaceFileSearchResult.whyIncomplete: SheetListFailure?
+    get() = failure ?: SheetListFailure(SheetListFailure.Kind.OTHER).takeUnless { errorMessage.isNullOrBlank() }
+
 /** What the computer was asked for. Only once this very question is answered can its list be called empty. */
 private data class WorkspaceListQuestion(
     val query: String,
@@ -1359,12 +1399,14 @@ private data class WorkspaceListQuestion(
 /**
  * Nothing fits the search, or nothing is in the folder.
  *
+ * @param hasFoldersAbove another folder can be picked in the path above
  * @param onSelectFolder `null` where the folder that is open can't be added
  */
 @Composable
 private fun NothingToAddCard(
     query: String,
     category: ContextCandidateCategory?,
+    hasFoldersAbove: Boolean,
     isFolderSelected: Boolean,
     onSelectFolder: (() -> Unit)?,
     onClearSearch: () -> Unit,
@@ -1383,6 +1425,7 @@ private fun NothingToAddCard(
         )
         category == ContextCandidateCategory.FOLDER -> PocketIonStateCard(
             title = tr("No subfolders here", "这里没有子文件夹"),
+            subtitle = UeWords.folderItselfCanBeUsed(lang).takeIf { onSelectFolder != null },
             place = PocketIonStateCardPlace.SHEET,
             actionText = if (isFolderSelected) {
                 tr("Selected current folder", "已选择当前文件夹")
@@ -1393,12 +1436,15 @@ private fun NothingToAddCard(
             onActionClick = onSelectFolder,
             modifier = modifier,
         )
+        category == ContextCandidateCategory.FILES -> PocketIonStateCard(
+            title = tr("This folder is empty", "此文件夹为空"),
+            subtitle = UeWords.pickAnotherFolderAbove(lang).takeIf { hasFoldersAbove },
+            place = PocketIonStateCardPlace.SHEET,
+            modifier = modifier,
+        )
         else -> PocketIonStateCard(
-            title = if (category == ContextCandidateCategory.FILES) {
-                tr("This folder is empty", "此文件夹为空")
-            } else {
-                tr("Nothing to add yet", "还没有可添加的内容")
-            },
+            title = tr("Nothing to add yet", "还没有可添加的内容"),
+            subtitle = tr("Rules, conversations and plugins show up here.", "规则、对话和插件会显示在这里。"),
             place = PocketIonStateCardPlace.SHEET,
             modifier = modifier,
         )

@@ -10,6 +10,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.runtime.key
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -33,6 +34,9 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.Role
 import dev.antigravity.android.core.ui.components.PocketIonComposerChrome
 import dev.antigravity.android.core.ui.components.PocketIonSwitch
+import dev.antigravity.android.core.ui.components.PocketIonWaitingRoom
+import dev.antigravity.android.core.ui.components.PocketIonWayOut
+import dev.antigravity.android.core.ui.components.rememberPocketIonLoadingState
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
@@ -163,6 +167,8 @@ import dev.antigravity.android.core.ui.components.rememberIsLazyListContentOcclu
 import dev.antigravity.android.core.ui.components.spokenAs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
+import dev.antigravity.android.ui.awaitedComputer
+import dev.antigravity.android.ui.rememberPageRetry
 import dev.antigravity.shared.model.NewPageMiddle
 import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.barTitle
@@ -1659,7 +1665,6 @@ fun CascadeChatScreen(
             activeSummary.stepCount == 0 &&
             activeSummary.needsTitleHydration &&
             chatState.activeSteps.isEmpty())
-    val isUncachedOfflineEmptyTopLevel = !isBrandNewEmptyTopLevel && chatState.activeSteps.isEmpty()
     val longTextLineLimit = LongTextDeviceThreshold.rememberLimit()
     var activeLongTextPresentation by remember(activeCascadeId) {
         mutableStateOf<LongTextViewerPresentation?>(null)
@@ -3356,11 +3361,6 @@ fun CascadeChatScreen(
             }
         }
 
-        val isFirstOpenSlowHintActive by remember(coordinator, activeCascadeId) {
-            coordinator.firstOpenSlowHintActiveByCascadeId
-                .map { activeCascadeId in it }
-                .distinctUntilChanged()
-        }.collectAsStateWithLifecycle(initialValue = false)
         // Strict state isolation (Item 1 & 9): initial load (`isLoadingInitialChat`) and latest
         // message sync (`isSyncingLatestSteps`) drive the floating pill independently from earlier
         // history pagination (`topPaginationState`), which renders exclusively in the constant-height
@@ -3379,7 +3379,6 @@ fun CascadeChatScreen(
             isCascadeStreaming = isCascadeStreaming,
             hasPendingWaitingStep = pendingWaitingStep != null,
             hasDisplayItems = displayItems.isNotEmpty(),
-            hasUnansweredLatestUserTurn = CascadeStep.hasUnansweredLatestUserTurn(chatState.activeSteps),
             isAwaitingHistoricalPrefix = isAwaitingHistoricalPrefix,
             isSendingActiveMessage = activeCascadeId in chatState.inFlightSendCascadeIds,
         )
@@ -3445,20 +3444,17 @@ fun CascadeChatScreen(
             isVerificationMode = coordinator.isVerificationMode,
         )
         val activeFloatingPillTitle: String? = when (effectiveFloatingPillKind) {
-            AndroidChatFloatingPillKind.NONE -> null
+            // Without messages the page itself waits, with grey bars. One loader is enough.
+            AndroidChatFloatingPillKind.NONE,
+            AndroidChatFloatingPillKind.LOADING_INITIAL_CONVERSATION,
+            -> null
             AndroidChatFloatingPillKind.CONNECTING ->
                 tr("Connecting to $cleanHostLabel...", "正在连接 $cleanHostLabel...")
             AndroidChatFloatingPillKind.SYNCING_LATEST ->
                 tr("Syncing latest messages...", "正在同步最新消息...")
-            AndroidChatFloatingPillKind.LOADING_INITIAL_CONVERSATION ->
-                if (isFirstOpenSlowHintActive) {
-                    tr("Taking longer than usual...", "响应较慢，仍在加载...")
-                } else {
-                    tr("Loading conversation...", "正在加载对话...")
-                }
             AndroidChatFloatingPillKind.AWAITING_HISTORICAL_PREFIX ->
                 tr("Loading older messages...", "正在加载历史消息...")
-        }
+        }.takeIf { hasVisibleTimelineContent }
         val activeFloatingPillTag = when (effectiveFloatingPillKind) {
             AndroidChatFloatingPillKind.SYNCING_LATEST -> "chat-syncing-latest-pill"
             else -> "chat-loading-steps"
@@ -3554,9 +3550,31 @@ fun CascadeChatScreen(
             var hadEmptyCanvasBeforeContent by remember(activeCascadeId) {
                 mutableStateOf(displayItems.isEmpty())
             }
+            val readStepsAgain: () -> Unit = {
+                coordinator.chatStore.clearStepLoadError()
+                onRetryLoadSteps()
+            }
+            val offlineRetry = rememberPageRetry(coordinator, activeCascadeId)
+            val isOfflineCardShown = displayItems.isEmpty() && (isOfflineReconnecting || offlineRetry.isRunning)
+            val firstLoad = key(activeCascadeId) {
+                rememberPocketIonLoadingState(
+                    isLoading = displayItems.isEmpty() &&
+                        unsentPage == null &&
+                        isShowingHistoryLoadPill &&
+                        chatLoadProblem == null &&
+                        !isOfflineCardShown,
+                )
+            }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .then(
+                        if (firstLoad.isComingIn) {
+                            Modifier.graphicsLayer { alpha = firstLoad.contentAlpha }
+                        } else {
+                            Modifier
+                        },
+                    )
                     .antigravityDismissKeyboardOnTap(enabled = !isChatAutocompleteOpen),
             ) {
             // Steps that show nothing don't make it a written one.
@@ -3585,6 +3603,20 @@ fun CascadeChatScreen(
             }
             if (newPageMiddle != null) {
                 // NewConversationLayer below, which can outlast this place while it fades.
+            } else if (firstLoad.isWaiting) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = style.spacing.screenHorizontal, vertical = style.spacing.s16),
+                ) {
+                    PocketIonWaitingRoom(
+                        loading = firstLoad,
+                        says = UeWords.connectingTo(computerName, lang),
+                        wayOut = PocketIonWayOut(UeWords.retry(lang), readStepsAgain),
+                        placeholder = { ChatMessagesSkeleton() },
+                    )
+                }
             } else if (displayItems.isEmpty() && activeFailedSend != null && !isShowingHistoryLoadPill) {
                 val missingSkill = MissingSkill.nameIn(activeFailedSend.errorMessage)
                 val trimmedReason = missingSkill?.let { UeWords.couldntFind(it, lang) }
@@ -3738,26 +3770,30 @@ fun CascadeChatScreen(
                         }
                     }
                 }
-            } else if (displayItems.isEmpty() && isOfflineReconnecting) {
-                // v3 Simple: offline state is surfaced solely as a quiet process-layer live line
-                // at the bottom of the stream — no top banner, no Retry button, no duplicate error card.
+            } else if (isOfflineCardShown) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .verticalScroll(rememberScrollState())
-                        .padding(horizontal = style.spacing.screenHorizontal, vertical = 16.dp),
-                    contentAlignment = Alignment.BottomStart,
+                        .padding(horizontal = style.spacing.screenHorizontal, vertical = style.spacing.s16),
+                    contentAlignment = Alignment.TopCenter,
                 ) {
-                    OfflineReconnectingLiveLine(
-                        hostLabel = offlineReconnectingHostLabel,
+                    ChatOfflineCard(
+                        computerName = computerName,
                         isNoInternet = isNoInternet,
-                        isUncachedEmpty = isUncachedOfflineEmptyTopLevel,
-                        pendingOutboxCount = chatState.pendingOutboxCount,
-                        lastSyncedAtMs = lastSyncedAtMs(chatState.activeSteps, activeSummary),
-                        animated = !coordinator.isVerificationMode,
+                        failure = connectionState.failureWithoutClient,
+                        isTryingAgain = offlineRetry.isRunning,
+                        onRetry = {
+                            val computer = connectionState.awaitedComputer(
+                                name = computerName,
+                                isOnline = isActiveSessionHostOnline && !isNoInternet,
+                                isVerification = coordinator.isVerificationMode,
+                            )
+                            offlineRetry.run(computer) { readStepsAgain() }
+                        },
                     )
                 }
-            } else if (displayItems.isEmpty() && chatLoadProblem != null && !isShowingHistoryLoadPill) {
+            } else if (displayItems.isEmpty() && chatLoadProblem != null) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -3768,46 +3804,35 @@ fun CascadeChatScreen(
                 ) {
                     ChatLoadFailedCard(
                         problem = chatLoadProblem,
-                        computerName = effectiveHeaderHostLabel,
+                        computerName = computerName,
                         isTryingAgain = chatLoadRetry.retried != null,
                         onRetry = {
                             chatLoadRetry.start(chatLoadProblem)
-                            coordinator.chatStore.clearStepLoadError()
-                            onRetryLoadSteps()
+                            readStepsAgain()
                         },
                     )
                 }
             } else if (!coordinator.isVerificationMode && displayItems.isEmpty()) {
-                if (isShowingHistoryLoadPill) {
-                    // Single loader policy: AntigravityFloatingLoadingPill already presents
-                    // loading/syncing state above the empty canvas.
-                    Box(modifier = Modifier.fillMaxSize())
-                } else {
-                    val knownStepCount = activeSummary?.stepCount ?: 0
-                    val readStepsAgain: () -> Unit = {
-                        coordinator.chatStore.clearStepLoadError()
-                        onRetryLoadSteps()
-                    }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = style.spacing.screenHorizontal, vertical = 16.dp),
-                        contentAlignment = Alignment.TopCenter,
-                    ) {
-                        if ((connectionState.hasPairedBackend || connectionState.isConnected) && !isBrandNewEmpty) {
-                            ChatNothingToShowCard(
-                                hasSteps = chatState.activeSteps.isNotEmpty(),
-                                computerName = effectiveHeaderHostLabel,
-                                onRetry = readStepsAgain,
-                            )
-                        } else if (knownStepCount > 0) {
-                            ChatHistoryNotLoadedCard(
-                                stepCount = knownStepCount,
-                                computerName = effectiveHeaderHostLabel,
-                                onLoad = readStepsAgain,
-                            )
-                        }
+                val knownStepCount = activeSummary?.stepCount ?: 0
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = style.spacing.screenHorizontal, vertical = 16.dp),
+                    contentAlignment = Alignment.TopCenter,
+                ) {
+                    if ((connectionState.hasPairedBackend || connectionState.isConnected) && !isBrandNewEmpty) {
+                        ChatNothingToShowCard(
+                            hasSteps = chatState.activeSteps.isNotEmpty(),
+                            computerName = computerName,
+                            onRetry = readStepsAgain,
+                        )
+                    } else if (knownStepCount > 0) {
+                        ChatHistoryNotLoadedCard(
+                            stepCount = knownStepCount,
+                            computerName = computerName,
+                            onLoad = readStepsAgain,
+                        )
                     }
                 }
             } else {
@@ -5966,7 +5991,6 @@ fun CascadeChatScreen(
                             OfflineReconnectingLiveLine(
                                 hostLabel = offlineReconnectingHostLabel,
                                 isNoInternet = isNoInternet,
-                                isUncachedEmpty = false,
                                 pendingOutboxCount = chatState.pendingOutboxCount,
                                 lastSyncedAtMs = lastSyncedAtMs(chatState.activeSteps, activeSummary),
                                 animated = !coordinator.isVerificationMode,
@@ -7145,7 +7169,6 @@ private fun lastSyncedAtMs(steps: List<CascadeStep>, summary: CascadeSummary?): 
 internal fun OfflineReconnectingLiveLine(
     hostLabel: String,
     isNoInternet: Boolean,
-    isUncachedEmpty: Boolean,
     pendingOutboxCount: Int,
     lastSyncedAtMs: Long?,
     animated: Boolean,
@@ -7155,7 +7178,7 @@ internal fun OfflineReconnectingLiveLine(
     val colors = style.colors
     val now = LocalPageNow.current
     val language = LocalAppLanguage.current
-    val saysWhen = !isNoInternet && !isUncachedEmpty && now.isKnown(lastSyncedAtMs)
+    val saysWhen = !isNoInternet && now.isKnown(lastSyncedAtMs)
     fun lastSyncedText(timeStyle: UeTime.Style): String {
         val ago = now.ago(lastSyncedAtMs, language, timeStyle).orEmpty()
         return if (pendingOutboxCount > 0) {
@@ -7166,17 +7189,9 @@ internal fun OfflineReconnectingLiveLine(
     }
     val subtitle = when {
         saysWhen -> lastSyncedText(UeTime.Style.LINE)
-        isNoInternet && isUncachedEmpty -> tr(
-            "No internet connection · history loads when back online",
-            "当前无网络连接 · 恢复联网后自动加载历史",
-        )
         isNoInternet -> tr(
             "No internet connection · messages will queue",
             "当前无网络连接 · 消息将排队等待",
-        )
-        isUncachedEmpty -> tr(
-            "Not cached on this device · history loads on reconnect",
-            "当前设备未缓存 · 重连后自动加载历史",
         )
         pendingOutboxCount > 0 -> tr(
             "$pendingOutboxCount queued for reconnect · showing state as of last sync",

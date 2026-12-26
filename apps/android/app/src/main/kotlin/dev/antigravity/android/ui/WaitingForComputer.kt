@@ -15,6 +15,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -22,6 +23,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -111,24 +113,52 @@ internal fun rememberConversationComputer(
     }
 }
 
-/** What stands where artifacts belong. A read counts as an answer only when there was a computer to ask. */
-internal fun artifactsPageContent(
+/** The computer itself turned this phone down. */
+internal val SheetListFailure.isRefusal: Boolean
+    get() = kind == SheetListFailure.Kind.SIGN_IN && isHostRefusal
+
+/** Over the relay it is this phone's own Google sign-in that ran out, so the way back is on the phone. */
+internal val SheetListFailure.isGoogleSignIn: Boolean
+    get() = kind == SheetListFailure.Kind.SIGN_IN && !isHostRefusal
+
+/**
+ * What stands on a page whose last read ended with [failure]. A sign-in that ran out makes the computer look offline too,
+ * and then signing in again is what helps.
+ */
+internal fun pageContentOf(
     hasContent: Boolean,
-    hasReadArtifacts: Boolean,
+    answered: Boolean,
+    failure: SheetListFailure?,
+    offline: Boolean = false,
+    isSearching: Boolean = false,
+): PageContent = PageContent.of(
+    hasContent = hasContent,
+    answered = answered,
+    isSearching = isSearching,
+    refused = failure?.isRefusal == true,
+    offline = offline && failure?.kind != SheetListFailure.Kind.SIGN_IN,
+    failed = failure != null,
+)
+
+/**
+ * What stands where things of a conversation belong.
+ *
+ * @param hasRead they were read once. It counts only when there was a computer to ask
+ */
+internal fun conversationPageContent(
+    hasContent: Boolean,
+    hasRead: Boolean,
     failure: SheetListFailure?,
     computer: AwaitedComputer,
 ): PageContent {
-    val answered = hasReadArtifacts || computer.isMissing
-    // An expired sign-in makes the computer look offline too, and signing in again is what helps.
-    val asksForSignIn = failure?.kind == SheetListFailure.Kind.SIGN_IN
+    val answered = hasRead || computer.isMissing
     // The store calls it a failure when there is no way to the computer yet. While the app still connects it is a wait.
-    val isStillConnecting = !computer.canAnswer && !computer.isOffline
-    return PageContent.of(
+    val isStillConnecting = !computer.canAnswer && !computer.isOffline && failure?.kind != SheetListFailure.Kind.SIGN_IN
+    return pageContentOf(
         hasContent = hasContent,
         answered = answered,
-        refused = asksForSignIn && failure?.isHostRefusal == true,
-        offline = !answered && computer.isOffline && !asksForSignIn,
-        failed = failure != null && (asksForSignIn || !isStillConnecting),
+        failure = failure.takeUnless { isStillConnecting },
+        offline = !answered && computer.isOffline,
     )
 }
 
@@ -194,14 +224,17 @@ internal fun rememberPageRetry(coordinator: AntigravityCoreCoordinator, key: Any
     return remember(coordinator, key) { PageRetry(scope, coordinator) }
 }
 
+/** Opens the Google sign-in. null: there is no way to it from here. */
+internal val LocalGoogleSignIn = compositionLocalOf<(() -> Unit)?> { null }
+
 /**
- * Why nothing is here: the computer refused, can't be reached, or did not answer. With the one thing to do about it.
+ * Why nothing is here: the computer refused, can't be reached, or gave nothing. With the one thing to do about it.
  *
  * @param content [PageContent.REFUSED], [PageContent.OFFLINE] or [PageContent.FAILED]
  * @param what "load artifacts" · "加载产物"
- * @param failedLine why it failed, when that is known
- * @param refusedLine what helps, when it isn't signing in on the computer
- * @param offlineLine what can still be done without the computer
+ * @param failure how the last read ended
+ * @param failedLine why it failed, when [failure] can't say it
+ * @param stillPossible what can be done without the computer
  */
 @Composable
 internal fun LoadFailedCard(
@@ -213,13 +246,18 @@ internal fun LoadFailedCard(
     place: PocketIonStateCardPlace = PocketIonStateCardPlace.PAGE,
     isTryingAgain: Boolean = false,
     retryTestTag: String = "btn-state-action",
+    failure: SheetListFailure? = null,
     failedLine: String? = null,
-    refusedLine: String? = null,
-    offlineLine: String? = null,
+    stillPossible: String? = null,
 ) {
     val language = LocalAppLanguage.current
     val isRefused = content == PageContent.REFUSED
     val isOffline = content == PageContent.OFFLINE
+    // Some stores forget why it failed as soon as the next try starts. The card stays until that one has ended.
+    var lastFailure by remember { mutableStateOf(failure) }
+    SideEffect { if (failure != null || !isTryingAgain) lastFailure = failure }
+    val why = failure ?: lastFailure.takeIf { isTryingAgain }
+    val signIn = LocalGoogleSignIn.current.takeIf { content == PageContent.FAILED && why?.isGoogleSignIn == true }
     PocketIonStateCard(
         title = when {
             isRefused -> UeWords.refusedAccess(computerName, language)
@@ -227,17 +265,24 @@ internal fun LoadFailedCard(
             else -> UeWords.couldnt(what, language)
         },
         subtitle = when {
-            isRefused -> refusedLine ?: UeWords.signInAgain(computerName, language)
-            isOffline -> offlineLine
-            else -> failedLine ?: UeWords.didntAnswer(computerName, language)
+            isRefused -> UeWords.signInAgain(computerName, language)
+            isOffline -> stillPossible
+            else -> listOfNotNull(
+                failedLine ?: (why ?: SheetListFailure(SheetListFailure.Kind.NO_ANSWER)).message(computerName, language),
+                stillPossible.takeUnless { why?.isGoogleSignIn == true },
+            ).joinToString(language.t(" ", ""))
         },
-        icon = if (isRefused) Icons.Rounded.Lock else Icons.Rounded.WarningAmber,
-        iconSlot = if (isOffline) PocketIonAccentSlot.AMBER else PocketIonAccentSlot.CORAL,
+        icon = when {
+            isRefused -> Icons.Rounded.Lock
+            isOffline -> Icons.Rounded.WifiOff
+            else -> Icons.Rounded.WarningAmber
+        },
+        iconSlot = if (isOffline) PocketIonAccentSlot.NEUTRAL else PocketIonAccentSlot.CORAL,
         place = place,
         isWorking = isTryingAgain,
-        actionText = UeWords.retry(language),
+        actionText = if (signIn != null) UeWords.signInToGoogle(language) else UeWords.retry(language),
         actionTestTag = retryTestTag,
-        onActionClick = onRetry,
+        onActionClick = signIn ?: onRetry,
         modifier = modifier,
     )
 }
@@ -296,7 +341,6 @@ internal fun LoadFailedLine(
                 onClick = onRetry,
                 size = PocketIonButtonSize.SMALL_40,
                 isLoading = isWorking,
-                loadingDescription = LocalAppLanguage.current.t("Retrying", "正在重试"),
                 modifier = Modifier.testTag(retryTestTag),
             )
         }

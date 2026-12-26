@@ -67,10 +67,12 @@ import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.core.ui.theme.wholeLines
 import dev.antigravity.android.ui.LoadFailedCard
 import dev.antigravity.android.ui.LoadFailedLine
+import dev.antigravity.android.ui.isRefusal
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.CustomizationsLoadPhase
 import dev.antigravity.shared.model.PageContent
 import dev.antigravity.shared.model.PluginCatalogItem
+import dev.antigravity.shared.model.SheetListFailure
 import dev.antigravity.shared.model.SkillSummary
 import dev.antigravity.shared.model.UeWords
 import kotlinx.coroutines.CancellationException
@@ -214,7 +216,8 @@ fun ProjectRulesAndSkillsScreen(
         }
     }
     val retrySkills: () -> Unit = {
-        isRetryingSkills = true
+        // Under the bars nothing has failed yet, so they stay.
+        isRetryingSkills = catalog.hasSkillFailure && !settingsState.isRefreshingCustomizations
         scope.launch {
             try {
                 refresh()
@@ -326,7 +329,7 @@ fun ProjectRulesAndSkillsScreen(
                 LiveCustomizations(
                     cardPhase = cardPhase,
                     computerName = computerName,
-                    isRefused = settingsState.wereCustomizationsRefused,
+                    failure = settingsState.customizationsFailure,
                     isCloudProject = false,
                     isRetrying = retriedPhase != null,
                     onRetry = retryCard,
@@ -338,10 +341,11 @@ fun ProjectRulesAndSkillsScreen(
                         val query = searchQuery.trim()
                         PocketIonStateCard(
                             title = if (query.isEmpty()) {
-                                tr("No plugins yet", "暂无插件")
+                                UeWords.noneYet(tr("plugins", "插件"), LocalAppLanguage.current)
                             } else {
                                 UeWords.noMatches(query, LocalAppLanguage.current)
                             },
+                            subtitle = UeWords.addInAntigravity(computerName, LocalAppLanguage.current).takeIf { query.isEmpty() },
                             icon = if (query.isEmpty()) SolidGlyphs.Puzzle else LineGlyphs.Search,
                             iconSlot = PocketIonAccentSlot.NEUTRAL,
                             actionText = UeWords.clearSearch(LocalAppLanguage.current).takeIf { query.isNotEmpty() },
@@ -453,7 +457,7 @@ fun ProjectRulesAndSkillsScreen(
                 LiveCustomizations(
                     cardPhase = cardPhase,
                     computerName = computerName,
-                    isRefused = settingsState.wereCustomizationsRefused,
+                    failure = settingsState.customizationsFailure,
                     isCloudProject = isCloudProject,
                     isRetrying = retriedPhase != null,
                     onRetry = retryCard,
@@ -475,6 +479,7 @@ fun ProjectRulesAndSkillsScreen(
                                     (catalog.hasSkillFailure && !settingsState.isRefreshingCustomizations),
                                 isLoading = settingsState.isRefreshingCustomizations,
                                 computerName = computerName,
+                                failure = catalog.skillFailure,
                                 isRetrying = isRetryingSkills,
                                 onRetry = retrySkills,
                             )
@@ -482,7 +487,7 @@ fun ProjectRulesAndSkillsScreen(
 
                         1 -> {
                             if (catalog.rules.isEmpty()) {
-                                NothingInTab(tr("No rules yet", "暂无规则"), Icons.Rounded.Description)
+                                NothingInTab(tr("rules", "规则"), computerName, Icons.Rounded.Description)
                             } else {
                                 PocketIonSegmentedGroup {
                                     catalog.rules.forEachIndexed { idx, rule ->
@@ -509,13 +514,13 @@ fun ProjectRulesAndSkillsScreen(
 
                         2 -> {
                             if (catalog.plugins.isEmpty()) {
-                                NothingInTab(tr("No plugins yet", "暂无插件"), SolidGlyphs.Puzzle)
+                                NothingInTab(tr("plugins", "插件"), computerName, SolidGlyphs.Puzzle)
                             }
                         }
 
                         else -> {
                             if (catalog.customAgents.isEmpty()) {
-                                NothingInTab(tr("No custom agents yet", "暂无自定义 Agent"), Icons.Rounded.Memory)
+                                NothingInTab(tr("custom agents", "自定义 Agent"), computerName, Icons.Rounded.Memory)
                             } else {
                                 CustomAgentRows(catalog.customAgents)
                             }
@@ -629,6 +634,7 @@ private fun ProjectSkills(
     hasFailed: Boolean,
     isLoading: Boolean,
     computerName: String,
+    failure: SheetListFailure?,
     isRetrying: Boolean,
     onRetry: () -> Unit,
 ) {
@@ -654,6 +660,7 @@ private fun ProjectSkills(
                     content = PageContent.FAILED,
                     computerName = computerName,
                     what = what,
+                    failure = failure,
                     onRetry = onRetry,
                     isTryingAgain = isRetrying,
                     retryTestTag = "btn-skills-retry",
@@ -665,7 +672,7 @@ private fun ProjectSkills(
                     onRetry = onRetry,
                     isWorking = isRetrying,
                 )
-                skills.isEmpty() -> NothingInTab(tr("No skills yet", "暂无技能"), SolidGlyphs.Sparkle)
+                skills.isEmpty() && !isLoading -> NothingInTab(tr("skills", "技能"), computerName, SolidGlyphs.Sparkle)
             }
             if (skills.isNotEmpty()) SkillRows(skills)
         }
@@ -707,7 +714,7 @@ private fun SkillRows(skills: List<SkillSummary>) {
 private fun LiveCustomizations(
     cardPhase: CustomizationsLoadPhase?,
     computerName: String,
-    isRefused: Boolean,
+    failure: SheetListFailure?,
     isCloudProject: Boolean,
     isRetrying: Boolean,
     onRetry: () -> Unit,
@@ -736,7 +743,7 @@ private fun LiveCustomizations(
             CustomizationsStateCard(
                 phase = cardPhase,
                 computerName = computerName,
-                isRefused = isRefused,
+                failure = failure,
                 isCloudProject = isCloudProject,
                 isRetrying = isRetrying,
                 onRetry = onRetry,
@@ -750,7 +757,7 @@ private fun LiveCustomizations(
 internal fun CustomizationsStateCard(
     phase: CustomizationsLoadPhase,
     computerName: String,
-    isRefused: Boolean,
+    failure: SheetListFailure?,
     isCloudProject: Boolean,
     isRetrying: Boolean,
     onRetry: () -> Unit,
@@ -767,11 +774,12 @@ internal fun CustomizationsStateCard(
         phase == CustomizationsLoadPhase.DISCONNECTED || phase == CustomizationsLoadPhase.ERROR -> LoadFailedCard(
             content = when {
                 phase == CustomizationsLoadPhase.DISCONNECTED -> PageContent.OFFLINE
-                isRefused -> PageContent.REFUSED
+                failure?.isRefusal == true -> PageContent.REFUSED
                 else -> PageContent.FAILED
             },
             computerName = computerName,
             what = tr("load plugins", "加载插件"),
+            failure = failure,
             onRetry = onRetry,
             isTryingAgain = isRetrying,
             retryTestTag = "btn-retry-customizations",
@@ -788,8 +796,8 @@ internal fun CustomizationsStateCard(
         )
 
         phase == CustomizationsLoadPhase.LOADED -> PocketIonStateCard(
-            title = tr("No plugins yet", "暂无插件"),
-            subtitle = tr("Add them in Antigravity on $computerName.", "请在 $computerName 的 Antigravity 中添加。"),
+            title = UeWords.noneYet(tr("plugins", "插件"), LocalAppLanguage.current),
+            subtitle = UeWords.addInAntigravity(computerName, LocalAppLanguage.current),
             icon = SolidGlyphs.Puzzle,
             iconSlot = PocketIonAccentSlot.NEUTRAL,
             modifier = Modifier.testTag("customizations-empty-card"),
@@ -797,9 +805,16 @@ internal fun CustomizationsStateCard(
     }
 }
 
+/** @param what "rules" · "规则": things that are added in Antigravity on the computer, and shown here */
 @Composable
-private fun NothingInTab(title: String, icon: ImageVector) {
-    PocketIonStateCard(title = title, icon = icon, iconSlot = PocketIonAccentSlot.NEUTRAL)
+private fun NothingInTab(what: String, computerName: String, icon: ImageVector) {
+    val language = LocalAppLanguage.current
+    PocketIonStateCard(
+        title = UeWords.noneYet(what, language),
+        subtitle = UeWords.addInAntigravity(computerName, language),
+        icon = icon,
+        iconSlot = PocketIonAccentSlot.NEUTRAL,
+    )
 }
 
 @Composable

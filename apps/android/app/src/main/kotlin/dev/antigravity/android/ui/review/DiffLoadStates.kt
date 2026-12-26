@@ -49,6 +49,7 @@ import dev.antigravity.android.ui.StateCardRoom
 import dev.antigravity.android.ui.isFailure
 import dev.antigravity.shared.domain.DiffLoadFailure
 import dev.antigravity.shared.model.PageContent
+import dev.antigravity.shared.model.SheetListFailure
 import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeWords
 
@@ -123,6 +124,17 @@ internal fun DiffSyncStrip(computerName: String, modifier: Modifier = Modifier) 
     )
 }
 
+/** The same for a card. A computer that has no such request says so itself. */
+internal val DiffLoadFailure.reason: SheetListFailure
+    get() = listFailure ?: SheetListFailure(SheetListFailure.Kind.OTHER, detail)
+
+/** Why one file didn't come, for the card that says why changes didn't. */
+internal fun SheetListFailure.asDiffFailure(): DiffLoadFailure = DiffLoadFailure(
+    kind = if (kind == SheetListFailure.Kind.SIGN_IN) DiffLoadFailure.Kind.AUTH else DiffLoadFailure.Kind.OTHER,
+    detail = detail,
+    listFailure = this,
+)
+
 /**
  * No changes to show: why, or what comes here.
  *
@@ -144,7 +156,7 @@ internal fun DiffNothingToReview(
     StateCardRoom(modifier = modifier.padding(horizontal = spacing.s12)) {
         when {
             !content.isFailure -> PocketIonStateCard(
-                title = tr("No changed files yet", "暂无变更文件"),
+                title = UeWords.noneYet(tr("changed files", "变更文件"), LocalAppLanguage.current),
                 subtitle = tr("Edits show up here as the agent makes them.", "Agent 修改文件后会显示在这里。"),
                 icon = Icons.Rounded.Description,
                 place = place,
@@ -163,9 +175,7 @@ internal fun DiffNothingToReview(
                 computerName = computerName,
                 what = what,
                 place = place,
-                // Through the relay it is this phone's sign-in that has expired, not the computer's.
-                refusedLine = UeWords.googleSignInExpired(LocalAppLanguage.current)
-                    .takeIf { failure?.listFailure?.isHostRefusal == false },
+                failure = failure?.reason,
                 isTryingAgain = isTryingAgain,
                 onRetry = onRetry,
                 retryTestTag = "btn-diff-retry",

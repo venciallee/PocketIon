@@ -3732,7 +3732,8 @@ private fun GlobalSearchModalSheet(
             ) {
                 if (trimmedQuery.isEmpty()) {
                     PocketIonStateCard(
-                        title = tr("No recent conversations", "暂无最近对话"),
+                        title = UeWords.noRecentConversations(LocalAppLanguage.current),
+                        subtitle = UeWords.newConversationsShowHere(LocalAppLanguage.current),
                         place = PocketIonStateCardPlace.SHEET,
                     )
                 } else {
@@ -4912,12 +4913,12 @@ fun AgentsSidebarDrawerContent(
                         ) {
                             PocketIonSkeletonListCard(
                                 label = tr("conversations", "对话"),
-                                lines = 2,
+                                lines = 1,
                                 hasLead = false,
                                 inBox = false,
-                                modifier = Modifier
-                                    .padding(horizontal = spacing.s12)
-                                    .testTag("sidebar-loading-state"),
+                                rowHeight = UeSpec.Row.CONVERSATION.dp,
+                                textStart = DrawerNameStart.Section,
+                                modifier = Modifier.testTag("sidebar-loading-state"),
                             )
                         }
                     }

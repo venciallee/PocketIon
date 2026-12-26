@@ -341,11 +341,6 @@ object AntigravityMotion {
             repeatMode = RepeatMode.Restart,
         )
 
-        fun ringArcBreatheSpec(): InfiniteRepeatableSpec<Float> = infiniteRepeatable(
-            animation = tween(durationMillis = RING_BREATHE_MS, easing = RingBreatheEasing),
-            repeatMode = RepeatMode.Reverse,
-        )
-
         fun shimmerSpec(): InfiniteRepeatableSpec<Float> = infiniteRepeatable(
             animation = tween(durationMillis = SHIMMER_DURATION_MS, easing = LinearEasing),
             repeatMode = RepeatMode.Restart,

@@ -43,7 +43,6 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import dev.antigravity.android.core.ui.components.LocalEmbedResourceResolver
 import dev.antigravity.android.core.ui.components.PocketIonBannerTone
 import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
@@ -63,7 +62,7 @@ import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.ui.LoadFailedCard
 import dev.antigravity.android.ui.StateCardRoom
-import dev.antigravity.android.ui.artifactsPageContent
+import dev.antigravity.android.ui.conversationPageContent
 import dev.antigravity.android.ui.isFailure
 import dev.antigravity.android.ui.rememberConversationComputer
 import dev.antigravity.android.ui.rememberPageRetry
@@ -121,7 +120,6 @@ fun ImplementationPlanReviewScreen(
     val chatState by coordinator.chatState.collectAsStateWithLifecycle()
     val syncState by coordinator.syncState.collectAsStateWithLifecycle()
     val settingsState by coordinator.settingsStore.state.collectAsStateWithLifecycle()
-    val embedResolver = LocalEmbedResourceResolver.current
     val scope = rememberCoroutineScope()
 
     val isVerify = coordinator.isVerificationMode
@@ -157,8 +155,6 @@ fun ImplementationPlanReviewScreen(
 
     // Without a computer to ask a read ends at once and says nothing, so only one that got an answer counts.
     var hasReadArtifacts by remember(activeCascadeId) { mutableStateOf(isVerify || activeCascadeId.isBlank()) }
-    // The words of the plan can come with a second read. Until that one has ended nobody can say that it failed.
-    var hasTriedContent by remember(activeCascadeId) { mutableStateOf(false) }
     val computer = rememberConversationComputer(coordinator, activeSummary)
     var isApprovingHere by remember(activeCascadeId) { mutableStateOf(false) }
     // The approval outlives this screen, so coming back must not offer to send it a second time.
@@ -167,7 +163,9 @@ fun ImplementationPlanReviewScreen(
     var approvalError by remember(activeCascadeId) { mutableStateOf<String?>(null) }
     var copiedNotice by remember(activeCascadeId) { mutableStateOf<String?>(null) }
     var showOverflowMenu by remember { mutableStateOf(false) }
+    // The words of the plan can come with a second read. Until that one has ended nobody can say that it failed.
     var resolvedLiveContent by remember(livePlanArtifact?.artifactPath) { mutableStateOf<String?>(null) }
+    var wordsFailure by remember(livePlanArtifact?.artifactPath) { mutableStateOf<SheetListFailure?>(null) }
 
     val loadPlan: suspend () -> Unit = {
         try {
@@ -194,17 +192,14 @@ fun ImplementationPlanReviewScreen(
     val loadPlanWords: suspend () -> Unit = {
         val target = livePlanArtifact
         if (!isVerify && target != null && target.content.isBlank()) {
-            try {
-                resolvedLiveContent = embedResolver?.invoke(target.artifactPath)?.textContent ?: resolvedLiveContent
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                coordinator.connectionStore.recordDiagnosticEvent("Plan.failed", e.message.orEmpty())
-            }
-            hasTriedContent = true
+            wordsFailure = null
+            val file = coordinator.readConversationFile(target.artifactPath, activeCascadeId)
+            resolvedLiveContent = file.resource?.textContent ?: resolvedLiveContent
+            // A plan that came without words can't be used.
+            wordsFailure = file.failure ?: SheetListFailure(SheetListFailure.Kind.OTHER).takeIf { file.resource != null }
         }
     }
-    LaunchedEffect(livePlanArtifact?.artifactPath, livePlanArtifact?.content, embedResolver, computer.canAnswer) {
+    LaunchedEffect(livePlanArtifact?.artifactPath, livePlanArtifact?.content, computer.canAnswer) {
         loadPlanWords()
     }
 
@@ -222,26 +217,17 @@ fun ImplementationPlanReviewScreen(
             livePlanArtifact?.content?.ifBlank { resolvedLiveContent.orEmpty() }.orEmpty()
         }
     }
-    val loadFailure = reviewState.artifactsLoadFailure.takeIf { !isVerify }
+    // The plan is known, so an answer without its words is a failure, never "no plan yet".
+    val isPlanKnown = livePlanArtifact != null || isVerify
+    val loadFailure = if (isPlanKnown) wordsFailure else reviewState.artifactsLoadFailure
     val retry = rememberPageRetry(coordinator, activeCascadeId)
     val pageContent = retry.shown(
-        now = if (livePlanArtifact == null && !isVerify) {
-            artifactsPageContent(
-                hasContent = false,
-                hasReadArtifacts = hasReadArtifacts,
-                failure = loadFailure,
-                computer = computer,
-            )
-        } else {
-            // The plan is known, so an answer without its words is a failure, never "no plan yet".
-            PageContent.of(
-                hasContent = effectiveMarkdown.isNotBlank(),
-                answered = false,
-                refused = loadFailure?.kind == SheetListFailure.Kind.SIGN_IN && loadFailure.isHostRefusal,
-                offline = computer.isOffline,
-                failed = hasTriedContent,
-            )
-        },
+        now = conversationPageContent(
+            hasContent = effectiveMarkdown.isNotBlank(),
+            hasRead = hasReadArtifacts && !isPlanKnown,
+            failure = loadFailure,
+            computer = if (isPlanKnown) computer.copy(isMissing = false) else computer,
+        ),
         computer = computer,
     )
     val loadAgain: () -> Unit = {
@@ -473,7 +459,7 @@ fun ImplementationPlanReviewScreen(
                             computerName = computer.name,
                             isTryingAgain = retry.isRunning,
                             onRetry = loadAgain,
-                            failedLine = loadFailure?.message(computer.name, lang),
+                            failure = loadFailure,
                         )
                     }
                 }
@@ -556,7 +542,7 @@ fun ImplementationPlanReviewScreen(
                     computerName = computer.name,
                     isTryingAgain = retry.isRunning,
                     onRetry = loadAgain,
-                    failedLine = loadFailure?.message(computer.name, lang),
+                    failure = loadFailure,
                 )
             }
         }
@@ -570,14 +556,14 @@ private fun PlanNothing(
     computerName: String,
     isTryingAgain: Boolean,
     onRetry: () -> Unit,
-    failedLine: String?,
+    failure: SheetListFailure?,
 ) {
     if (content.isFailure) {
         LoadFailedCard(
             content = content,
             computerName = computerName,
             what = tr("load the plan", "加载计划"),
-            failedLine = failedLine,
+            failure = failure,
             isTryingAgain = isTryingAgain,
             onRetry = onRetry,
             retryTestTag = "btn-plan-retry",
@@ -585,7 +571,7 @@ private fun PlanNothing(
         )
     } else {
         PocketIonStateCard(
-            title = tr("No plan yet", "暂无计划"),
+            title = UeWords.noneYet(tr("plan", "计划"), LocalAppLanguage.current),
             subtitle = tr("When the agent writes one, it shows up here.", "Agent 写好计划后会显示在这里。"),
             icon = Icons.Rounded.Description,
             iconSlot = PocketIonAccentSlot.VIOLET,

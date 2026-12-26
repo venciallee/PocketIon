@@ -44,6 +44,7 @@ data class PocketIonWayOut(val text: String, val onClick: () -> Unit)
  * 500 ms, and then the content fades in.
  *
  * Pass `isLoading = true` only while there is nothing to show. What is there already stays, and is refreshed in place.
+ * Content that makes room for other content (another folder) stays for the 300 ms, too, so [content] keeps what it had.
  *
  * @param atOnce in a sheet: its own way up takes the time in which nothing shows
  * @param says `UeWords.connectingTo(computer, language)`. null where the page says the name of the computer already
@@ -64,7 +65,7 @@ fun PocketIonLoadingContent(
 ) {
     val loading = rememberPocketIonLoadingState(isLoading = isLoading, atOnce = atOnce)
     Box(modifier = modifier) {
-        if (loading.isWaiting) {
+        if (loading.isWaiting && !loading.keepsContent) {
             PocketIonWaitingRoom(
                 loading = loading,
                 says = says,
@@ -133,6 +134,10 @@ class PocketIonLoadingState internal constructor(
     /** Nothing has come yet, or it came so soon after the bars that they would flicker. */
     val isWaiting: Boolean get() = isLoading || wait.isHeld
 
+    /** The wait has just begun over content: it stays until the bars come, instead of 300 ms with nothing. */
+    internal val keepsContent: Boolean
+        get() = isWaiting && wait.hasShownContent && wait.phase == LoadingPhase.NOTHING
+
     /** The bars or the ring are on the screen. */
     val isShowing: Boolean get() = isWaiting && wait.phase != LoadingPhase.NOTHING
 
@@ -167,6 +172,8 @@ internal class LoadingWait(private val scope: CoroutineScope, showsAtOnce: Boole
     var phase by mutableStateOf(if (showsAtOnce) LoadingPhase.SHOWS else LoadingPhase.NOTHING)
         private set
     var isHeld by mutableStateOf(showsAtOnce)
+        private set
+    var hasShownContent by mutableStateOf(false)
         private set
     var attempt by mutableIntStateOf(0)
     val contentAlpha = Animatable(if (showsAtOnce) 0f else 1f)
@@ -203,6 +210,7 @@ internal class LoadingWait(private val scope: CoroutineScope, showsAtOnce: Boole
             }
             phase = LoadingPhase.NOTHING
         }
+        hasShownContent = true
         isOver = true
     }
 
