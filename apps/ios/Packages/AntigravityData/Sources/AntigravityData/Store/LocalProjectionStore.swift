@@ -127,6 +127,14 @@ public struct PersistedFailedSendRecord: Codable, Sendable, Equatable {
     public let failedAt: Date
     public let clientMessageId: String?
     public let deliveryStateCode: String
+    /// The newest step of the host when the message was sent. Nil in records of older versions.
+    public let baselineMaxStepIndex: Int?
+
+    /// The first position where the host can have put the message. `stepIndex` is where its bubble stands, which is
+    /// further down when another message had failed before.
+    var earliestStepIndex: Int {
+        max(0, baselineMaxStepIndex.map { $0 + 1 } ?? stepIndex)
+    }
 
     public var deliveryState: SendDeliveryState {
         SendDeliveryState.fromWireValue(deliveryStateCode)
@@ -146,7 +154,8 @@ public struct PersistedFailedSendRecord: Codable, Sendable, Equatable {
         attemptCount: Int = 0,
         failedAt: Date = Date(),
         clientMessageId: String? = nil,
-        deliveryStateCode: String = SendDeliveryState.failed.rawValue
+        deliveryStateCode: String = SendDeliveryState.failed.rawValue,
+        baselineMaxStepIndex: Int? = nil
     ) {
         self.cascadeId = cascadeId
         self.stepIndex = stepIndex
@@ -158,11 +167,13 @@ public struct PersistedFailedSendRecord: Codable, Sendable, Equatable {
         self.failedAt = failedAt
         self.clientMessageId = clientMessageId
         self.deliveryStateCode = deliveryStateCode
+        self.baselineMaxStepIndex = baselineMaxStepIndex
     }
 
     private enum CodingKeys: String, CodingKey {
         case cascadeId, stepIndex, message, attachments, deliveryStrategy
         case errorMessage, attemptCount, failedAt, clientMessageId, deliveryStateCode
+        case baselineMaxStepIndex
     }
 
     public init(from decoder: Decoder) throws {
@@ -177,6 +188,7 @@ public struct PersistedFailedSendRecord: Codable, Sendable, Equatable {
         self.failedAt = try c.decodeIfPresent(Date.self, forKey: .failedAt) ?? Date()
         self.clientMessageId = try c.decodeIfPresent(String.self, forKey: .clientMessageId)
         self.deliveryStateCode = try c.decodeIfPresent(String.self, forKey: .deliveryStateCode) ?? SendDeliveryState.failed.rawValue
+        self.baselineMaxStepIndex = try c.decodeIfPresent(Int.self, forKey: .baselineMaxStepIndex)
     }
 }
 
@@ -1206,11 +1218,7 @@ public actor LocalProjectionStore {
         guard !hasLoadedOutboxFromDisk else { return }
         hasLoadedOutboxFromDisk = true
         let file = storageDirectory.appendingPathComponent("outbox_queue.json")
-        guard let data = try? Data(contentsOf: file),
-              let decoded = try? JSONDecoder().decode([OutboxEntry].self, from: data) else {
-            return
-        }
-        outboxQueue = decoded
+        outboxQueue = StoredList.read(OutboxEntry.self, from: file)
     }
 
     private func persistOutbox() {
@@ -1233,6 +1241,13 @@ public actor LocalProjectionStore {
             outboxQueue.append(entry)
             persistOutbox()
         }
+    }
+
+    /// Puts a retried message ahead of the messages that waited for it.
+    public func enqueueOutboxFirst(_ entry: OutboxEntry) {
+        ensureOutboxLoaded()
+        outboxQueue = [entry] + outboxQueue.filter { $0.id != entry.id }
+        persistOutbox()
     }
 
     public func updateOutboxEntry(_ entry: OutboxEntry) {
@@ -1267,12 +1282,8 @@ public actor LocalProjectionStore {
         guard !hasLoadedFailedSendsFromDisk else { return }
         hasLoadedFailedSendsFromDisk = true
         let file = storageDirectory.appendingPathComponent("failed_sends.json")
-        guard let data = try? Data(contentsOf: file),
-              let decoded = try? JSONDecoder().decode([PersistedFailedSendRecord].self, from: data) else {
-            return
-        }
         var map: [String: PersistedFailedSendRecord] = [:]
-        for item in decoded where !item.cascadeId.isEmpty {
+        for item in StoredList.read(PersistedFailedSendRecord.self, from: file) where !item.cascadeId.isEmpty {
             map[item.cascadeId] = item
         }
         failedSendsByCascade = map
@@ -1297,6 +1308,13 @@ public actor LocalProjectionStore {
         ensureFailedSendsLoaded()
         failedSendsByCascade[record.cascadeId] = record
         persistFailedSends()
+    }
+
+    /// Removes the record of one message. The record of another message stays until the user decides.
+    public func removeFailedSend(cascadeId: String, clientMessageId: String) {
+        ensureFailedSendsLoaded()
+        guard failedSendsByCascade[cascadeId]?.clientMessageId == clientMessageId else { return }
+        removeFailedSend(cascadeId: cascadeId)
     }
 
     public func removeFailedSend(cascadeId: String) {
@@ -1354,7 +1372,9 @@ public actor LocalProjectionStore {
             fixedFiles.append("outbox_queue.json")
         }
         for name in fixedFiles {
-            try? fm.removeItem(at: storageDirectory.appendingPathComponent(name))
+            let file = storageDirectory.appendingPathComponent(name)
+            try? fm.removeItem(at: file)
+            try? fm.removeItem(at: StoredList.damagedCopy(of: file))
         }
         if let contents = try? fm.contentsOfDirectory(at: storageDirectory, includingPropertiesForKeys: nil) {
             for url in contents where url.lastPathComponent.hasPrefix("steps_") && url.pathExtension == "json" {

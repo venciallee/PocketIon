@@ -23,7 +23,6 @@ struct StreamingFlickerAntiRegressionTests {
             status: status,
             stepCount: stepCount,
             updatedAt: updatedAt,
-            relativeTimeLabel: "now",
             statusSubtitle: status == .inProgress ? "Working..." : "Done",
             originInstanceUuid: originInstanceUuid,
             originHostName: originHostName,

@@ -28,6 +28,17 @@ public object UeSpec {
         public const val ONE: Int = 56
         /** Row, two lines */
         public const val TWO: Int = 72
+        /** A conversation in the sidebar */
+        public const val CONVERSATION: Int = 48
+        /** The dot in front of a row’s second line */
+        public const val DOT: Int = 7
+    }
+
+    public object NameStart {
+        /** A name in the sidebar, under a section title */
+        public const val SECTION: Int = 28
+        /** A project in the sidebar, and a name under it */
+        public const val PROJECT: Int = 64
     }
 
     public object Corner {
@@ -102,13 +113,90 @@ public object UeSpec {
         public const val ROOM: Int = 0
     }
 
+    public object SignIn {
+        /** The mark on the cover, its ring across */
+        public const val MARK: Int = 56
+        /** The mark and its words sit this much above the middle */
+        public const val HIGHER: Int = 65
+        /** From the mark to the words, from the words to a button */
+        public const val UNDER_MARK: Int = 20
+        /** Between the two lines */
+        public const val WORDS: Int = 4
+        /** Words to the sides of the screen */
+        public const val SIDES: Int = 32
+        /** The note and the code, from the bottom edge */
+        public const val BOTTOM: Int = 50
+        /** Continue and Retry: the text and this on each side */
+        public const val BUTTON_SIDES: Int = 28
+        /** The box the triangle is drawn in, when Google can’t be reached */
+        public const val WARNING: Int = 40
+        /** The app’s usual ring, under a mark that stands still */
+        public const val RING: Int = 26
+        /** The lock before the address. It grows with the text */
+        public const val LOCK: Int = 11
+        /** How far the page has loaded, under the bar */
+        public const val LINE: Int = 2
+    }
+
+    public object Computer {
+        /** Its capsule in the bar of Home */
+        public const val HEIGHT: Int = 44
+        /** Room for the dot or the ring */
+        public const val MARK: Int = 14
+        /** The dot */
+        public const val DOT: Int = 8
+    }
+
+    public object Scanner {
+        /** What the camera sees, how high */
+        public const val PICTURE: Int = 300
+        /** The same with text at 200 % */
+        public const val PICTURE_LEAST: Int = 200
+        /** The finder in it */
+        public const val FINDER: Int = 200
+        /** The finder’s line */
+        public const val FINDER_LINE: Int = 4
+        /** A row that says where the code is */
+        public const val STEP: Int = 48
+    }
+
+    public object Table {
+        /** Above and below a cell */
+        public const val ROW: Int = 12
+        /** Between columns */
+        public const val COLUMN: Int = 16
+        /** Above a name that stands for several rows */
+        public const val NAME_ABOVE: Int = 14
+        /** From that name to its first row */
+        public const val NAME_BELOW: Int = 2
+    }
+
+    public object Sheet {
+        /** The search field in its header */
+        public const val FIELD: Int = 56
+        /** Header to what is under it */
+        public const val UNDER_HEADER: Int = 16
+        /** Above what stays at the bottom */
+        public const val PINNED_TOP: Int = 8
+        /** Under what stays at the bottom */
+        public const val PINNED_BOTTOM: Int = 24
+        /** The list fades out above it over */
+        public const val PINNED_FADE: Int = 28
+        /** A grey section title while a list comes, its length */
+        public const val GREY_TITLE: Int = 92
+    }
+
     /** The only distances there are. */
     public val steps: List<Int> = listOf(2, 4, 6, 8, 12, 16, 20, 24, 32)
 
-    /** How many a list shows before the rest */
+    /** From here on a list or a row looks different */
     public object Limit {
         /** Pinned conversations in the sidebar, then “9 more”. One more than this shows all */
         public const val PINNED: Int = 5
+        /** Text size in per cent from which a name in the sidebar has two lines, and its time or its number a line of its own. On iPhone the accessibility sizes */
+        public const val LARGE_TEXT: Int = 150
+        /** Grey rows while a list comes */
+        public const val SKELETON_ROWS: Int = 5
     }
 
     /** 0xAARRGGBB */
@@ -245,6 +333,8 @@ public object UeSpec {
         public object Computer {
             /** The dot from one colour to the next */
             public const val COLOUR: Int = 300
+            /** The same when the computer is gone */
+            public const val COLOUR_LOST: Int = 200
             /** The dot becomes a ring */
             public const val DOT_TO_RING: Int = 200
             /** The arc grows to a full circle and turns green */
@@ -269,6 +359,26 @@ public object UeSpec {
             public const val HALO_LEAST: Int = 1
             /** Breaths, at most. After that only the word stays */
             public const val HALO_MOST: Int = 10
+            /** Its size when it comes and when it has closed */
+            public const val HALO_AWAY: Float = 0.4f
+            /** Its light is even up to this part of the way out */
+            public const val HALO_INNER: Float = 0.3f
+            /** as strong as */
+            public const val HALO_INNER_LIGHT: Float = 0.6f
+            /** and at this part of the way */
+            public const val HALO_MIDDLE: Float = 0.55f
+            /** as strong as */
+            public const val HALO_MIDDLE_LIGHT: Float = 0.34f
+            /** The line of the ring */
+            public const val RING_LINE: Float = 1.8f
+            /** How much of it is drawn while it turns */
+            public const val RING_ARC: Float = 0.28f
+            /** One round of the ring */
+            public const val RING_ROUND: Int = 1000
+            /** The dot grows to, as the ring comes */
+            public const val DOT_AWAY: Float = 1.5f
+            /** The dot comes back from, as the ring shrinks */
+            public const val DOT_BACK: Float = 1.2f
         }
 
         public object Launch {
@@ -448,17 +558,51 @@ public object UeWords {
     public fun syncing(language: AppLanguage): String = language.t("Syncing", "正在同步")
     /** Behind for 10 s, and the last check failed. Not: Sync delayed, Degraded, Stale */
     public fun delayed(language: AppLanguage): String = language.t("Delayed", "同步延迟")
+    /** Read aloud while the ring turns for the first time. Not: Loading */
+    public fun connecting(language: AppLanguage): String = language.t("Connecting", "正在连接")
     /** It was there a moment ago, the app tries again. Not: Connecting again */
     public fun reconnecting(language: AppLanguage): String = language.t("Reconnecting", "正在重连")
+    /** The phone itself has no network. In place of the name. Not: No internet, Offline */
+    public fun noNetwork(language: AppLanguage): String = language.t("No Network", "无网络")
+    /** The computer is there, but the sign-in for it has ended. Not: Session expired, Unauthorized */
+    public fun signInNeeded(language: AppLanguage): String = language.t("Sign in needed", "需要重新登录")
+    /** What a tap on “9 more” does, read aloud. Not: Expand, Load more */
+    public fun showAll(language: AppLanguage): String = language.t("Show them all", "全部显示")
+    /** The name of the computer in the cloud. Not: Antigravity, Remote */
+    public fun cloud(language: AppLanguage): String = language.t("Cloud", "云端")
+    /** Starts a sentence about a computer without a name. Not: The host */
+    public fun theComputer(language: AppLanguage): String = language.t("The computer", "电脑")
+    /** The computer is reached through Google, and the sign-in on this phone ran out. Not: Sign in again on the computer */
+    public fun googleSignInExpired(language: AppLanguage): String = language.t("Your Google sign-in has expired. Sign in again, then retry.", "Google 登录已过期。请重新登录，然后重试。")
+    /** Only read aloud, for a row that can’t be picked. Its second line says why. Not: Disabled */
+    public fun notAvailable(language: AppLanguage): String = language.t("Not available", "不可用")
+    /** Only read aloud, for the button that empties a search field. Not: Reset */
+    public fun clearSearch(language: AppLanguage): String = language.t("Clear search", "清除搜索内容")
     public fun needYou(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count needs you" else "$count need you", "$count 项等你处理")
     public fun unread(count: Int, language: AppLanguage): String = language.t("$count unread", "$count 项未读")
     public fun running(count: Int, language: AppLanguage): String = language.t("$count running", "$count 项运行中")
+    public fun more(count: Int, language: AppLanguage): String = language.t("$count more", "还有 $count 条")
+    public fun morePinned(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count more pinned conversation" else "$count more pinned conversations", "还有 $count 条已置顶对话")
+    public fun conversationsNeedYou(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count needs you" else "$count need you", "$count 条等你处理")
+    public fun conversationsFailed(count: Int, language: AppLanguage): String = language.t("$count failed", "$count 条失败")
+    public fun conversationsRunning(count: Int, language: AppLanguage): String = language.t("$count running", "$count 条运行中")
+    public fun conversationsUnread(count: Int, language: AppLanguage): String = language.t("$count unread", "$count 条未读")
     /** Something failed. what: open the conversation · 打开对话. Not: Failed to, Unable to, Could not */
     public fun couldnt(what: String, language: AppLanguage): String = language.t("Couldn’t ${what}", "无法${what}")
     /** The computer can’t be reached. what: its name. Not: Host offline */
     public fun isOffline(what: String, language: AppLanguage): String = language.t("${what} is offline", "${what} 已离线")
+    /** The second line when it is there but nothing came back. what: its name. Not: Host didn’t answer, Request timed out */
+    public fun didntAnswer(what: String, language: AppLanguage): String = language.t("${what} didn’t answer.", "${what} 没有回应。")
+    /** The second line when something came back that the app can’t use. what: its name. Not: HTTP 500, what the computer wrote */
+    public fun answeredWithError(what: String, language: AppLanguage): String = language.t("${what} answered with an error.", "${what} 返回了错误。")
+    /** The computer rejected this phone. what: its name. Not: Unauthorized, HTTP 401 */
+    public fun signInAgain(what: String, language: AppLanguage): String = language.t("Sign in again on ${what}, then retry.", "请在 ${what} 上重新登录，然后重试。")
+    /** Only read aloud, while grey bars show. what: artifacts · 产物. Not: Loading… */
+    public fun loading(what: String, language: AppLanguage): String = language.t("Loading ${what}", "正在加载${what}")
     /** A search without results. Not: No results */
     public fun noMatches(what: String, language: AppLanguage): String = language.t("No matches for “${what}”", "没有找到“${what}”")
+    /** Under grey bars or a ring, after 2 s. what: the computer’s name. Not: Loading, Please wait */
+    public fun connectingTo(what: String, language: AppLanguage): String = language.t("Connecting to ${what}", "正在连接 ${what}")
     /** 7, 99+ */
     public fun short(count: Int): String = if (count > 99) "99+" else "$count"
 }
@@ -475,6 +619,20 @@ public object UeTime {
         /** For TalkBack: 5 minutes ago */
         VOICE,
     }
+
+    /** A page that shows times makes them again this often while it is on the screen. */
+    public const val EVERY_MS: Long = 60_000L
+
+    /** Two clocks are never quite the same: up to this far ahead of the phone’s is now, more isn’t shown. */
+    public const val AHEAD_MS: Long = 60_000L
+
+    /** [ago] for a time that may be missing. `null`, so no text and no space for it, when there is none or it is in the future. */
+    public fun agoOrNull(thenMs: Long?, nowMs: Long, utcOffsetSeconds: Int, language: AppLanguage, style: Style = Style.ROW): String? =
+        if (thenMs != null && isKnown(thenMs, nowMs)) ago(thenMs, nowMs, utcOffsetSeconds, language, style) else null
+
+    /** False for a time that is missing (`null`, 1970 or before) or in the future. */
+    public fun isKnown(thenMs: Long?, nowMs: Long): Boolean =
+        thenMs != null && thenMs > 0L && thenMs.floorDiv(1_000L) <= (nowMs + AHEAD_MS).floorDiv(1_000L)
 
     /** [utcOffsetSeconds] is the phone's own, at [nowMs]: `TimeZone.getDefault().getOffset(nowMs) / 1000`. */
     public fun ago(thenMs: Long, nowMs: Long, utcOffsetSeconds: Int, language: AppLanguage, style: Style = Style.ROW): String {
@@ -517,18 +675,23 @@ public object UeTime {
         return if (s >= 3_600L) "${s / 3_600L}:${two(s / 60L % 60L)}:${two(s % 60L)}" else "${s / 60L}:${two(s % 60L)}"
     }
 
-    /** How long it took: 42s, 6m, 1h 4m */
-    public fun took(seconds: Long, language: AppLanguage): String {
+    /** How long it took: 42s, 6m, 1h 4m. [Style.VOICE] says it in full: 1 hour 4 minutes */
+    public fun took(seconds: Long, language: AppLanguage, style: Style = Style.ROW): String {
+        fun unit(n: Long, short: String, long: String, han: String): String =
+            language.t(if (style == Style.VOICE) "$n $long${if (n == 1L) "" else "s"}" else "$n$short", "$n $han")
         val s = seconds.coerceAtLeast(0L)
+        if (s < 60L) return unit(s, "s", "second", "秒")
         val h = s / 3_600L
         val m = s / 60L % 60L
-        return when {
-            s < 60L -> language.t("${s}s", "$s 秒")
-            s < 3_600L -> language.t("${m}m", "$m 分钟")
-            m == 0L -> language.t("${h}h", "$h 小时")
-            else -> language.t("${h}h ${m}m", "$h 小时 $m 分钟")
-        }
+        val minutes = unit(m, "m", "minute", "分钟")
+        if (h == 0L) return minutes
+        val hours = unit(h, "h", "hour", "小时")
+        return if (m == 0L) hours else "$hours $minutes"
     }
+
+    /** [took] for milliseconds: whole seconds, at least one. `null` when nobody measured it. */
+    public fun tookOrNull(milliseconds: Long?, language: AppLanguage, style: Style = Style.ROW): String? =
+        milliseconds?.takeIf { it > 0L }?.let { took((it / 1_000L).coerceAtLeast(1L), language, style) }
 
     private val months = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
     private val monthsFull = listOf(

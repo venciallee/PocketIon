@@ -4,9 +4,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.ui.home.AgentsHomeScreen
 import dev.antigravity.android.ui.review.ArtifactsSheet
@@ -93,7 +95,8 @@ class PullToRefreshUiTest {
 
     private fun pull(tag: String) {
         composeRule.onNodeWithTag(tag).performTouchInput {
-            swipeDown(startY = height * 0.2f, endY = height * 0.8f, durationMillis = 300)
+            // The box in a sheet is only as high as its rows, the finger goes further.
+            swipeDown(startY = height * 0.2f, endY = height * 0.2f + 400.dp.toPx(), durationMillis = 300)
         }
     }
 
@@ -131,8 +134,9 @@ class PullToRefreshUiTest {
         val callsBefore = calls.get()
         isFailing.set(true)
         pull(ARTIFACTS)
-        composeRule.waitUntil(WAIT_MS) { coordinator.currentActionFeedback.value != null }
-        assertEquals("Couldn’t refresh", coordinator.currentActionFeedback.value?.textEn)
+        // In the last row of the sheet. A toast would wait until the sheet is closed.
+        composeRule.waitUntil(WAIT_MS) { composeRule.onAllNodesWithTag(LAST_ROW_RETRY).fetchSemanticsNodes().isNotEmpty() }
+        assertNull(coordinator.currentActionFeedback.value)
         assertTrue(calls.get() > callsBefore)
         composeRule.waitUntil(WAIT_MS) { !isRingThere() }
     }
@@ -179,6 +183,7 @@ class PullToRefreshUiTest {
     private companion object {
         const val HOME = "home-pull-refresh"
         const val ARTIFACTS = "artifacts-pull-refresh"
+        const val LAST_ROW_RETRY = "btn-sheet-last-row-retry"
         const val CONVERSATION = "cas-pull"
         const val HOST_ID = "host-pull-to-refresh"
         const val INSTANCES = """[[["$HOST_ID",["MacBook Pro","2.42.0",true],1,[1794406100,0]]],5]"""

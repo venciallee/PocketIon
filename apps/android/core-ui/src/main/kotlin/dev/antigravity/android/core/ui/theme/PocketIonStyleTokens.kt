@@ -283,6 +283,8 @@ data class PocketIonTypographyScale(
         lineHeight = 16.sp,
         letterSpacing = 0.2.sp,
     ),
+    /** From this text size setting on, the largest before those for accessibility, a title may take a second line. */
+    val largeTextFrom: Float = 1.3f,
 ) {
     /** Hard floor per `v2-ds-standard`: never render UI text below 11sp. */
     val minimumFontSizeSp: Float get() = 11f

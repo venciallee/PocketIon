@@ -137,6 +137,12 @@ extension AntigravitySessionStore {
 
     // MARK: - Deterministic 1:1 UE Fixture Factory (`UE01` .. `UE15`)
 
+    /// Scenes for pictures stand still at this time, so that "1h" is the same on every one of them.
+    nonisolated public static let verificationNow = Date(timeIntervalSince1970: 1_762_793_357)
+
+    /// Now for made-up data: where the scene stands, or the real one in the offline demo, whose times count on.
+    public static var madeUpNow: Date { PageNow.standsAt ?? Date() }
+
     public static func makeESDDVerificationStore() -> AntigravitySessionStore {
         let macHost = RemoteHostInstance(
             instanceId: "macbook-pro-local",
@@ -221,7 +227,7 @@ extension AntigravitySessionStore {
             )
         ]
 
-        let baseNow = Date(timeIntervalSince1970: 1_762_793_357)
+        let baseNow = madeUpNow
         let summaries: [CascadeSummary] = [
             CascadeSummary(
                 cascadeId: "cas-rate-limiter",
@@ -234,7 +240,6 @@ extension AntigravitySessionStore {
                 currentStepIndex: 4,
                 totalSteps: 7,
                 updatedAt: baseNow,
-                relativeTimeLabel: "now",
                 statusSubtitle: "Running · Step 4 of 7 · go test ./internal/...",
                 isPinned: true,
                 isArchived: false,
@@ -256,7 +261,6 @@ extension AntigravitySessionStore {
                 currentStepIndex: 2,
                 totalSteps: 5,
                 updatedAt: baseNow.addingTimeInterval(-480),
-                relativeTimeLabel: "8m",
                 statusSubtitle: "Needs review · Implementation plan ready",
                 isPinned: false,
                 isArchived: false,
@@ -278,7 +282,6 @@ extension AntigravitySessionStore {
                 currentStepIndex: 5,
                 totalSteps: 5,
                 updatedAt: baseNow.addingTimeInterval(-14_400),
-                relativeTimeLabel: "4h",
                 statusSubtitle: "Done · Walkthrough ready",
                 isPinned: true,
                 isArchived: false,
@@ -299,7 +302,6 @@ extension AntigravitySessionStore {
                 currentStepIndex: 6,
                 totalSteps: 6,
                 updatedAt: baseNow.addingTimeInterval(-3600),
-                relativeTimeLabel: "1h",
                 statusSubtitle: "Done · 6 files changed",
                 isPinned: false,
                 isArchived: false,
@@ -320,7 +322,6 @@ extension AntigravitySessionStore {
                 currentStepIndex: 2,
                 totalSteps: 5,
                 updatedAt: baseNow.addingTimeInterval(-7200),
-                relativeTimeLabel: "12:04",
                 statusSubtitle: "Running in cloud · Step 2 of 5",
                 isPinned: false,
                 isArchived: false,
@@ -341,7 +342,6 @@ extension AntigravitySessionStore {
                 currentStepIndex: 8,
                 totalSteps: 8,
                 updatedAt: baseNow.addingTimeInterval(-86_400),
-                relativeTimeLabel: "1d",
                 statusSubtitle: "Done · Merged into main",
                 isPinned: false,
                 isArchived: false,
@@ -362,7 +362,6 @@ extension AntigravitySessionStore {
                 currentStepIndex: 4,
                 totalSteps: 4,
                 updatedAt: baseNow.addingTimeInterval(-172_800),
-                relativeTimeLabel: "2d",
                 statusSubtitle: "Done · -48 KB gzipped",
                 isPinned: false,
                 isArchived: false,
@@ -383,7 +382,6 @@ extension AntigravitySessionStore {
                 currentStepIndex: 2,
                 totalSteps: 3,
                 updatedAt: baseNow.addingTimeInterval(-172_800),
-                relativeTimeLabel: "2d",
                 statusSubtitle: "Archived · Planning",
                 isPinned: false,
                 isArchived: true,
@@ -402,7 +400,6 @@ extension AntigravitySessionStore {
                 currentStepIndex: 6,
                 totalSteps: 6,
                 updatedAt: baseNow.addingTimeInterval(-345_600),
-                relativeTimeLabel: "4d",
                 statusSubtitle: "Archived · Merged",
                 isPinned: false,
                 isArchived: true,
@@ -420,7 +417,8 @@ extension AntigravitySessionStore {
                 scheduleSummary: "ledger-svc · Daily at 02:00 · Flash",
                 section: .scheduled,
                 nextRunText: "Tonight, 2:00 AM (GMT+8:00)",
-                lastRunText: "Succeeded · 22h ago",
+                lastRunText: "Succeeded",
+                lastRunAt: baseNow.addingTimeInterval(-79_200),
                 needsReview: false,
                 isRunningNow: false,
                 descriptionText: "Check go.mod for outdated or vulnerable modules.",
@@ -432,9 +430,9 @@ extension AntigravitySessionStore {
                 timeLabel: "2:00 AM",
                 timezoneLabel: "GMT+8:00",
                 recentRuns: [
-                    AutomationRunRecord(id: "run-1", status: .succeeded, relativeTimeLabel: "22h ago", summaryText: "No vulnerable modules · 2 patch bumps", durationLabel: "1m 14s", cascadeId: "cas-upgrade-go"),
-                    AutomationRunRecord(id: "run-2", status: .needsReview, relativeTimeLabel: "2d ago", summaryText: "PR for golang.org/x/net waiting", durationLabel: "2m 08s", cascadeId: "cas-flaky-settlement"),
-                    AutomationRunRecord(id: "run-4", status: .failed, relativeTimeLabel: "3d ago", summaryText: "Google sign-in expired", durationLabel: "32s")
+                    AutomationRunRecord(id: "run-1", status: .succeeded, at: baseNow.addingTimeInterval(-79_200), summaryText: "No vulnerable modules · 2 patch bumps", durationLabel: "1m 14s", cascadeId: "cas-upgrade-go"),
+                    AutomationRunRecord(id: "run-2", status: .needsReview, at: baseNow.addingTimeInterval(-172_800), summaryText: "PR for golang.org/x/net waiting", durationLabel: "2m 08s", cascadeId: "cas-flaky-settlement"),
+                    AutomationRunRecord(id: "run-4", status: .failed, at: baseNow.addingTimeInterval(-259_200), summaryText: "Google sign-in expired", durationLabel: "32s")
                 ]
             ),
             AutomationItem(
@@ -444,7 +442,8 @@ extension AntigravitySessionStore {
                 scheduleSummary: "ledger-svc · Mondays at 09:00 · Neon",
                 section: .scheduled,
                 nextRunText: "Mon, 09:00",
-                lastRunText: "Needs review · 2d",
+                lastRunText: "Needs review",
+                lastRunAt: baseNow.addingTimeInterval(-172_800),
                 needsReview: true,
                 isRunningNow: false,
                 prompt: "Analyze CI test history from the last 7 days and summarize flaky Go tests with reproduction seeds.",
@@ -461,7 +460,8 @@ extension AntigravitySessionStore {
                 scheduleSummary: "web-console · On PR opened · Hydrogen",
                 section: .alwaysOn,
                 nextRunText: "On PR opened",
-                lastRunText: "Last run 14m ago",
+                lastRunText: "Ran",
+                lastRunAt: baseNow.addingTimeInterval(-840),
                 needsReview: false,
                 isRunningNow: false,
                 prompt: "Label newly opened PRs, check bundle size impact, and assign reviewers based on CODEOWNERS.",
@@ -477,7 +477,8 @@ extension AntigravitySessionStore {
                 scheduleSummary: "web-console · Daily at 08:00 · Flash",
                 section: .paused,
                 nextRunText: "Paused",
-                lastRunText: "Paused · 5d ago",
+                lastRunText: "Paused",
+                lastRunAt: baseNow.addingTimeInterval(-432_000),
                 needsReview: false,
                 isRunningNow: false,
                 prompt: "Measure production webpack/vite bundle deltas against main and flag regressions > 25 KB.",
@@ -880,7 +881,7 @@ extension AntigravitySessionStore {
                 requestFeedback: false,
                 userFacing: true,
                 version: 1,
-                updatedAt: baseNow.addingTimeInterval(-3500)
+                updatedAt: baseNow.addingTimeInterval(-3600)
             )
         ]
 

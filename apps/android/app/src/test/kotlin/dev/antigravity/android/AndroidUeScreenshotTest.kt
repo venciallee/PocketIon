@@ -8,19 +8,22 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
-import com.github.takahirom.roborazzi.captureRoboImage
+import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
+import com.github.takahirom.roborazzi.captureScreenRoboImage
 import dev.antigravity.android.ui.AndroidShowcaseScene
 import dev.antigravity.android.ui.AntigravityAppRoot
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
+import dev.antigravity.shared.model.AntigravityCloudDetector
+import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.EsddVerifySceneCase
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -44,8 +47,8 @@ class AndroidUeScreenshotTest {
         fileName: String,
         darkTheme: Boolean = true,
         touchTargetTags: List<String> = emptyList(),
+        coordinator: AntigravityCoreCoordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator(),
     ) {
-        val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
         composeRule.setContent {
             Box(modifier = Modifier.size(width = 412.dp, height = 915.dp)) {
                 AntigravityAppRoot(
@@ -62,8 +65,12 @@ class AndroidUeScreenshotTest {
             assertTouchTargetAndNoOverflow(composeRule.onNodeWithTag(tag), tag)
         }
 
-        composeRule.onRoot().captureRoboImage("build/outputs/android_ue/$fileName.png")
+        capture(fileName)
     }
+
+    /** Sheets are windows of their own, so the whole screen is captured, not one Compose root. */
+    @OptIn(ExperimentalRoborazziApi::class)
+    private fun capture(fileName: String) = captureScreenRoboImage("build/outputs/android_ue/$fileName.png")
 
     private fun assertTouchTargetAndNoOverflow(node: SemanticsNodeInteraction, tag: String) {
         val bounds = node.getUnclippedBoundsInRoot()
@@ -106,6 +113,53 @@ class AndroidUeScreenshotTest {
             touchTargetTags = listOf("btn-new-conversation", "btn-display-options", "btn-create-project", "drawer-settings"),
         )
     }
+
+    @Test
+    fun capture_UE01E_SIDEBAR_PINNED() = captureSidebarPinned("UE01E_SIDEBAR_PINNED", darkTheme = true)
+
+    @Test
+    fun capture_UE01E_SIDEBAR_PINNED_LIGHT() = captureSidebarPinned("UE01E_SIDEBAR_PINNED_LIGHT", darkTheme = false)
+
+    @Test
+    fun capture_UE01E_SIDEBAR_PINNED_ZH() =
+        captureSidebarPinned("UE01E_SIDEBAR_PINNED_ZH", darkTheme = false) { it.settingsStore.setAppLanguage(AppLanguage.ZH_HANS) }
+
+    @Test
+    fun capture_UE01E_SIDEBAR_PINNED_FOLDED() =
+        captureSidebarPinned("UE01E_SIDEBAR_PINNED_FOLDED", darkTheme = true) { it.workspaceStore.togglePinnedSectionCollapsed(persist = false) }
+
+    @Test
+    fun capture_UE01E_SIDEBAR_PINNED_TEXT_200() {
+        RuntimeEnvironment.setFontScale(2f)
+        captureSidebarPinned("UE01E_SIDEBAR_PINNED_TEXT_200", darkTheme = false)
+    }
+
+    /** The titles and the project closed: their numbers and signals. */
+    @Test
+    fun capture_UE01G_SIDEBAR_FOLDED() = captureSidebarPinned("UE01G_SIDEBAR_FOLDED", darkTheme = false, ::foldAll)
+
+    @Test
+    fun capture_UE01G_SIDEBAR_FOLDED_TEXT_200() {
+        RuntimeEnvironment.setFontScale(2f)
+        captureSidebarPinned("UE01G_SIDEBAR_FOLDED_TEXT_200", darkTheme = true, ::foldAll)
+    }
+
+    private fun foldAll(coordinator: AntigravityCoreCoordinator) = with(coordinator.workspaceStore) {
+        togglePinnedSectionCollapsed(persist = false)
+        toggleProjectExpanded("ledger-svc", persist = false)
+        toggleProjectExpanded(AntigravityCloudDetector.NO_PROJECT_DISPLAY_NAME, persist = false)
+    }
+
+    private fun captureSidebarPinned(
+        fileName: String,
+        darkTheme: Boolean,
+        prepare: (AntigravityCoreCoordinator) -> Unit = {},
+    ) = capturePortraitScreen(
+        scene = EsddVerifySceneCase.SIDEBAR_DRAWER,
+        fileName = fileName,
+        darkTheme = darkTheme,
+        coordinator = SidebarPinnedFixture.coordinator(pinnedCount = 14).also(prepare),
+    )
 
     @Test
     fun capture_UE02_DISPLAY_OPTIONS() {
@@ -294,7 +348,7 @@ class AndroidUeScreenshotTest {
         composeRule.waitForIdle()
         beforeCapture()
         composeRule.waitForIdle()
-        composeRule.onRoot().captureRoboImage("build/outputs/android_ue/$fileName.png")
+        capture(fileName)
     }
 
     @Test

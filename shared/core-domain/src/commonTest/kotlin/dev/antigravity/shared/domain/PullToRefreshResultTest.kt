@@ -151,14 +151,14 @@ class PullToRefreshResultTest {
     }
 
     @Test
-    fun aFailedPullOfArtifactsSaysSo() = runTest {
+    fun aFailedPullOfArtifactsLeavesTheWordsToTheSheet() = runTest {
         withContext(Dispatchers.Default) {
             val computer = Computer()
             val coordinator = coordinatorFor(computer)
             computer.fails = true
             coordinator.refreshArtifactsFromPull("cas-artifacts")
-            assertEquals("Couldn’t refresh", coordinator.currentActionFeedback.value?.textEn)
-            assertEquals("Retry", coordinator.currentActionFeedback.value?.action?.labelEn)
+            assertNotNull(coordinator.reviewStore.state.value.artifactsLoadFailure)
+            assertNull(coordinator.currentActionFeedback.value)
         }
     }
 

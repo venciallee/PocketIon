@@ -119,7 +119,6 @@ class CloudTriggerOAuthProtocolTest {
             pbTimestamp(14, expiringIn2DaysSec)
         val triggersPage = DirectOnePlatformCodec.decodeListTriggersResponse(
             data = pbLen(1, trigProto),
-            nowEpochMs = nowMs,
         )
         assertEquals(1, triggersPage.automations.size)
         val item = triggersPage.automations.first()
@@ -442,7 +441,6 @@ class CloudTriggerOAuthProtocolTest {
             pbLen(30, runProto)
         val page = DirectOnePlatformCodec.decodeListTriggersResponse(
             data = pbLen(1, trigProto),
-            nowEpochMs = 1_750_003_600_000L,
         )
         assertEquals(1, page.automations.size)
         val item = page.automations.first()
@@ -450,5 +448,8 @@ class CloudTriggerOAuthProtocolTest {
         assertEquals("run-pb-1", item.recentRuns.first().id)
         assertEquals("conv-pb-1", item.recentRuns.first().cascadeId)
         assertEquals(dev.antigravity.shared.model.AutomationRunStatus.SUCCEEDED, item.recentRuns.first().status)
+        assertEquals(1_750_000_060_000L, item.recentRuns.first().atEpochMs)
+        assertEquals("Ran", item.lastRunText)
+        assertEquals(1_750_000_060_000L, item.lastRunAtEpochMs)
     }
 }

@@ -39,6 +39,9 @@ public enum PocketIonPalette {
     public static let selectedModelCardDark = RGB(0x232427)
     public static let selectedModelCardLight = RGB(0xFFFFFF)
 
+    /// The middle of the ground behind a camera's picture, dark in both themes. It ends in `codeDark`.
+    public static let cameraGround = RGB(0x2A2C31)
+
     // MARK: Text / Ink Hierarchy (All WCAG AA >= 4.5:1)
     public static let inkDark = RGB(PocketIonSpec.Palette.inkDark) // 18:1 on #08090A
     public static let inkLight = RGB(PocketIonSpec.Palette.inkLight) // 18:1 on #FFFFFF
@@ -440,6 +443,25 @@ public extension View {
     }
 }
 
+private struct PocketIonLargestTextKey: EnvironmentKey {
+    static let defaultValue: CGFloat? = nil
+}
+
+public extension EnvironmentValues {
+    /// How far the text of rows, section titles and notes grows on a page that has room for it: 2 is 200 %.
+    /// nil: each of these parts stops at its own size.
+    var pocketIonLargestText: CGFloat? {
+        get { self[PocketIonLargestTextKey.self] }
+        set { self[PocketIonLargestTextKey.self] = newValue }
+    }
+}
+
+public extension PocketIonTypography.Style {
+    func largestPointSize(_ largestText: CGFloat?, otherwise ownLimit: CGFloat) -> CGFloat {
+        largestText.map { basePointSize * $0 } ?? ownLimit
+    }
+}
+
 // MARK: - 4. Spacing & Row Rhythm SSOT (`v2-ds-standard` + Board 005 — iOS 26 pt)
 
 /// Centralized spacing scale (`2·4·6·8·10·12·14·16·20·24·28·32·40·48`) and grouped-list rhythm tokens
@@ -641,9 +663,8 @@ public enum PocketIonMetrics {
     /// Floating glass top-bar & chrome controls (Board 002 & `v2-ds-standard`).
     public enum GlassControl {
         public static let iconButtonSize: CGFloat = 44
-        /// Toolbar glass pill (`36pt` per `v2-ds-standard`, e.g. `MacBook Pro`, `+128 −14`).
+        /// Toolbar glass pill (`36pt` per `v2-ds-standard`, e.g. `+128 −14`).
         public static let toolbarPillHeight: CGFloat = 36
-        public static let hostPillHeight: CGFloat = toolbarPillHeight
         public static let donePillHeight: CGFloat = 38
         public static let diffPillHeight: CGFloat = toolbarPillHeight
         public static let pillHorizontalPadding: CGFloat = 14

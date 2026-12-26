@@ -258,7 +258,6 @@ final class ApprovalWaitingAndLoadRetryRegressionTests: XCTestCase {
                 status: .waiting,
                 stepCount: 5,
                 updatedAt: Date(),
-                relativeTimeLabel: "now",
                 statusSubtitle: "Waiting for approval"
             )
         ]
@@ -320,7 +319,6 @@ final class ApprovalWaitingAndLoadRetryRegressionTests: XCTestCase {
                 status: .waiting,
                 stepCount: 6,
                 updatedAt: Date(),
-                relativeTimeLabel: "now",
                 statusSubtitle: "Waiting for approval",
                 isCloud: false,
                 originInstanceUuid: "host-retry",
@@ -415,7 +413,6 @@ final class ApprovalWaitingAndLoadRetryRegressionTests: XCTestCase {
                 status: .waiting,
                 stepCount: 3,
                 updatedAt: Date(),
-                relativeTimeLabel: "now",
                 statusSubtitle: "Waiting for approval",
                 isCloud: false,
                 originInstanceUuid: "host-notif",
@@ -495,7 +492,7 @@ final class ApprovalWaitingAndLoadRetryRegressionTests: XCTestCase {
         let waiting = makeWaitingCommandStep(cascadeId: "demo-blip")
         let summary = CascadeSummary(
             cascadeId: "demo-blip", title: "Waiting", projectSlug: "sample-repo", workspaceUri: "file:///Users/dev/sample-repo",
-            branchName: "main", status: .waiting, stepCount: waiting.stepIndex + 1, updatedAt: Date(), relativeTimeLabel: "now",
+            branchName: "main", status: .waiting, stepCount: waiting.stepIndex + 1, updatedAt: Date(),
             statusSubtitle: "Waiting", originInstanceUuid: "host-blip", originHostName: "Demo-Mac"
         )
         store.isLiveBackendConnected = true
@@ -656,7 +653,6 @@ final class ApprovalWaitingAndLoadRetryRegressionTests: XCTestCase {
                 currentStepIndex: 2,
                 totalSteps: 5,
                 updatedAt: Date(),
-                relativeTimeLabel: "now",
                 statusSubtitle: "Waiting for approval",
                 pendingInteractionTitle: "git merge --squash feature/sample",
                 isCloud: false,
@@ -708,7 +704,6 @@ final class ApprovalWaitingAndLoadRetryRegressionTests: XCTestCase {
                 status: .waiting,
                 stepCount: 10,
                 updatedAt: Date(),
-                relativeTimeLabel: "now",
                 statusSubtitle: "Waiting for approval",
                 pendingWaitingSteps: [waitingStep]
             )
@@ -744,7 +739,6 @@ final class ApprovalWaitingAndLoadRetryRegressionTests: XCTestCase {
                 status: .inProgress,
                 stepCount: 4,
                 updatedAt: Date(),
-                relativeTimeLabel: "now",
                 statusSubtitle: "Running tests"
             )
         ]
@@ -993,7 +987,6 @@ final class ApprovalWaitingAndLoadRetryRegressionTests: XCTestCase {
             status: .waiting,
             stepCount: 111,
             updatedAt: Date(),
-            relativeTimeLabel: "now",
             statusSubtitle: "Waiting for approval",
             pendingInteractionTitle: "check_health",
             pendingWaitingSteps: [staleMcpWaiting]
@@ -1055,7 +1048,6 @@ final class ApprovalWaitingAndLoadRetryRegressionTests: XCTestCase {
             status: .waiting,
             stepCount: 111,
             updatedAt: Date(),
-            relativeTimeLabel: "now",
             statusSubtitle: "Waiting for approval",
             pendingInteractionTitle: "check_health",
             pendingWaitingSteps: [staleMcpWaiting]
@@ -1069,7 +1061,6 @@ final class ApprovalWaitingAndLoadRetryRegressionTests: XCTestCase {
             status: .inProgress,
             stepCount: 351,
             updatedAt: Date().addingTimeInterval(2),
-            relativeTimeLabel: "now",
             statusSubtitle: "Running",
             pendingWaitingSteps: []
         )
@@ -1127,7 +1118,6 @@ final class ApprovalWaitingAndLoadRetryRegressionTests: XCTestCase {
                 status: .waiting,
                 stepCount: 111,
                 updatedAt: Date(),
-                relativeTimeLabel: "now",
                 statusSubtitle: "Waiting for approval",
                 pendingWaitingSteps: [mainMcpWaiting]
             )
@@ -1179,7 +1169,6 @@ final class ApprovalWaitingAndLoadRetryRegressionTests: XCTestCase {
             status: .waiting,
             stepCount: 111,
             updatedAt: now,
-            relativeTimeLabel: "now",
             statusSubtitle: "Waiting for approval",
             pendingInteractionTitle: "mobile_doctor",
             pendingWaitingSteps: [gate]
@@ -1239,7 +1228,6 @@ final class ApprovalWaitingAndLoadRetryRegressionTests: XCTestCase {
             status: .inProgress,
             stepCount: 25,
             updatedAt: Date(),
-            relativeTimeLabel: "now",
             statusSubtitle: "Working…",
             originInstanceUuid: hostId,
             originHostName: "Demo-Mac"
@@ -1287,7 +1275,6 @@ final class ApprovalWaitingAndLoadRetryRegressionTests: XCTestCase {
             status: .waiting,
             stepCount: 11,
             updatedAt: Date(),
-            relativeTimeLabel: "now",
             statusSubtitle: "Waiting for approval",
             pendingInteractionTitle: "make build",
             originInstanceUuid: hostId,
@@ -1310,7 +1297,6 @@ final class ApprovalWaitingAndLoadRetryRegressionTests: XCTestCase {
             status: .inProgress,
             stepCount: 12,
             updatedAt: Date().addingTimeInterval(2),
-            relativeTimeLabel: "now",
             statusSubtitle: "Working…",
             pendingInteractionTitle: nil,
             originInstanceUuid: hostId,
@@ -1346,7 +1332,6 @@ final class ApprovalWaitingAndLoadRetryRegressionTests: XCTestCase {
             status: .waiting,
             stepCount: 6,
             updatedAt: Date(),
-            relativeTimeLabel: "now",
             statusSubtitle: "Waiting",
             pendingInteractionTitle: "make build",
             originInstanceUuid: hostId,
@@ -1447,7 +1432,6 @@ final class ApprovalWaitingAndLoadRetryRegressionTests: XCTestCase {
             status: .inProgress,
             stepCount: 30,
             updatedAt: Date(),
-            relativeTimeLabel: "now",
             statusSubtitle: "Working…",
             originInstanceUuid: hostId,
             originHostName: "Demo-Mac"
@@ -1522,7 +1506,6 @@ final class ApprovalWaitingAndLoadRetryRegressionTests: XCTestCase {
             status: .waiting,
             stepCount: 389,
             updatedAt: now,
-            relativeTimeLabel: "now",
             statusSubtitle: "Waiting",
             originInstanceUuid: hostId,
             originHostName: "Demo-Mac"
@@ -1656,7 +1639,6 @@ final class ApprovalWaitingAndLoadRetryRegressionTests: XCTestCase {
                 status: .waiting,
                 stepCount: step.stepIndex + 1,
                 updatedAt: Date(),
-                relativeTimeLabel: "now",
                 statusSubtitle: "Waiting",
                 originInstanceUuid: hostId,
                 originHostName: "Demo-Mac",

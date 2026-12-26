@@ -21,6 +21,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -706,6 +707,46 @@ class GetAllSkillsAndSlashEncodingTest {
             assertTrue(cmds.any { it.command == "/plan" })
             assertTrue(cmds.any { it.command == "/mobile-use" && it.definitionPath?.endsWith("mobile-use/SKILL.md") == true })
             assertTrue(result.hasPartialPrimaryFailure)
+        } finally {
+            client.close()
+        }
+    }
+
+    @Test
+    fun `the light list request names the model like a message does`() = runTest {
+        // Without a model the computer answers every request with "plan model not specified".
+        val sent = mutableListOf<JsonObject>()
+        val engine = MockEngine { req ->
+            if (req.url.encodedPath.endsWith("/GetSlashCommands")) {
+                sent += Json.parseToJsonElement(req.body.toByteArray().decodeToString()).jsonObject
+            }
+            respond("{}", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+        }
+        val client = AntigravityKmpRpcClient(
+            host = testDirectHost(),
+            csrfToken = "test-csrf",
+            httpClientOverride = HttpClient(engine),
+        )
+        fun JsonObject.requestedModel(): JsonObject? = this["cascadeConfig"]?.jsonObject
+            ?.get("plannerConfig")?.jsonObject?.get("requestedModel")?.jsonObject
+        try {
+            client.fetchSlashCommandsDetailed(userInitiated = true, forceFreshRead = true, modelId = "MODEL_PLACEHOLDER_M37")
+            client.fetchSlashCommandsDetailed(
+                userInitiated = true,
+                forceFreshRead = true,
+                modelId = "demo-alias",
+                isModelAlias = true,
+            )
+            client.fetchSlashCommandsDetailed(userInitiated = true, forceFreshRead = true)
+
+            assertEquals(
+                listOf(
+                    JsonObject(mapOf("model" to JsonPrimitive("MODEL_PLACEHOLDER_M37"))),
+                    JsonObject(mapOf("alias" to JsonPrimitive("demo-alias"))),
+                    null,
+                ),
+                sent.map { it.requestedModel() },
+            )
         } finally {
             client.close()
         }

@@ -488,10 +488,15 @@ public struct AntigravityRunningArcIndicatorView: View {
 
     private var reduceMotion: Bool { systemReduceMotion && !keepsTurning }
 
+    /// The line lies on the edge of the `size` box: half of it is outside.
+    public static func lineWidth(size: CGFloat) -> CGFloat {
+        max(1.4, size * (PocketIonMetrics.Progress.inlineRingLineWidth / PocketIonMetrics.Progress.inlineRingSize))
+    }
+
     public var body: some View {
         let resolvedStroke = tint ?? AntigravityTheme.brandRingStroke
         let resolvedTrack = tint.map { $0.opacity(0.16) } ?? AntigravityTheme.brandRingTrack
-        let strokeWidth = max(1.4, size * (PocketIonMetrics.Progress.inlineRingLineWidth / PocketIonMetrics.Progress.inlineRingSize))
+        let strokeWidth = Self.lineWidth(size: size)
 
         if isAnimated && !reduceMotion {
             AnimatedArcRing(

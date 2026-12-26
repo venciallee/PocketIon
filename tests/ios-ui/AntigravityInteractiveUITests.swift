@@ -45,8 +45,10 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
     }
     private var streamsSummaryUpdates = false
     private var summaryPushes = 0
+    private var stepRequests = 0
     /// Keeps `JetboxSubscribeToSummaries` open and pushes every 400 ms: one conversation alternates
-    /// between running and idle, so Home refreshes. Without it the stream ends after one snapshot.
+    /// between running, one step further each time, and idle, so Home refreshes and the app reads the new steps.
+    /// Without it the stream ends after one snapshot.
     func startStreamingSummaryUpdates() {
         lock.lock()
         streamsSummaryUpdates = true
@@ -56,6 +58,12 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return summaryPushes
+    }
+    /// How often the app read the steps of a conversation.
+    func stepRequestCount() -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return stepRequests
     }
     private var searchWorkspaceFilesServerError = false
     private var searchWorkspaceFilesUnsupported = false
@@ -102,6 +110,7 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
         let method = path.split(separator: "/").last.map(String.init) ?? path
         let body = (try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any]) ?? [:]
         var fields: [String] = []
+        if method == "GetCascadeTrajectorySteps" { stepRequests += 1 }
         let interaction = body["interaction"] as? [String: Any]
         if let cid = (body["cascadeId"] as? String) ?? (interaction?["trajectoryId"] as? String) {
             fields.append("cid=\(cid)")
@@ -219,6 +228,15 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
         return recordedFeedbackEvents
     }
 
+    /// When this conversation changed, and that it was read since. nil: the computer doesn't say when.
+    func setTime(_ date: Date?, cascadeId: String) {
+        let format = ISO8601DateFormatter()
+        lock.lock()
+        summariesMap[cascadeId]?["lastModifiedTime"] = date.map(format.string)
+        summariesMap[cascadeId]?["annotations"] = ["lastUserViewTime": format.string(from: Date())]
+        lock.unlock()
+    }
+
     /// The computer still answers everything else, as one does whose long list never gets through.
     func setConversationListFailing(_ isFailing: Bool) {
         lock.lock()
@@ -271,6 +289,54 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
                 ]
             ]
         }
+    }
+
+    /// Read and done, the newest first: "Pinned Task 1".
+    func seedPinnedSessions(count: Int) {
+        lock.lock()
+        defer { lock.unlock() }
+        for idx in 1...max(1, count) {
+            let modified = String(format: "2026-11-10T08:%02d:00.000000000Z", max(1, 45 - idx))
+            summariesMap["cid-pinned-\(idx)"] = [
+                "summary": "Pinned Task \(idx)",
+                "stepCount": 2,
+                "status": "CASCADE_RUN_STATUS_DONE",
+                "lastModifiedTime": modified,
+                "annotations": ["pinned": true, "lastUserViewTime": "2026-11-11T08:00:00.000000Z"],
+                "workspaces": [["workspaceFolderAbsoluteUri": "file:///Users/dev/sample_app_ai", "gitBranch": "main"]]
+            ]
+        }
+    }
+
+    /// A turn that began at `start` and still works, after an answered one from `earlier`.
+    func seedRunningTurn(startedAt start: Date, afterTurnAt earlier: Date) {
+        let cid = "cid-timed-turn"
+        let format = ISO8601DateFormatter()
+        func step(_ index: Int, _ type: String, _ status: String, at date: Date, _ content: [String: Any]) -> [String: Any] {
+            [
+                "stepIndex": index,
+                "type": "CORTEX_STEP_TYPE_\(type)",
+                "status": "CORTEX_STEP_STATUS_\(status)",
+                "metadata": ["createdAt": format.string(from: date)]
+            ].merging(content) { $1 }
+        }
+        lock.lock()
+        defer { lock.unlock() }
+        trajectoriesByCascadeId[cid] = [
+            step(0, "USER_INPUT", "DONE", at: earlier, ["userInput": ["items": [["text": "Where is the retry limit?"]]]]),
+            step(1, "PLANNER_RESPONSE", "DONE", at: earlier, ["plannerResponse": ["response": "In internal/retry."]]),
+            step(2, "USER_INPUT", "DONE", at: start, ["userInput": ["items": [["text": "Raise it to five"]]]]),
+            step(3, "VIEW_FILE", "IN_PROGRESS", at: start, [
+                "viewFile": ["absolutePathUri": "file:///Users/dev/sample_app_ai/internal/retry.go", "startLine": 1, "endLine": 40]
+            ])
+        ]
+        summariesMap[cid] = [
+            "summary": "Raise the retry limit",
+            "stepCount": 4,
+            "status": "CASCADE_RUN_STATUS_RUNNING",
+            "lastModifiedTime": format.string(from: Date()),
+            "workspaces": [["workspaceFolderAbsoluteUri": "file:///Users/dev/sample_app_ai", "gitBranch": "main"]]
+        ]
     }
 
     private var streamedTailByCascadeId: [String: Int] = [:]
@@ -836,8 +902,20 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
             lock.lock()
             let stopped = isStopped
             summaryPushes += 1
+            let isRunning = summaryPushes % 2 == 1
             if var summary = summariesMap[cid] {
-                summary["status"] = summaryPushes % 2 == 1 ? "CASCADE_RUN_STATUS_RUNNING" : "CASCADE_RUN_STATUS_IDLE"
+                if isRunning {
+                    var steps = trajectoriesByCascadeId[cid] ?? []
+                    steps.append([
+                        "stepIndex": steps.count,
+                        "type": "CORTEX_STEP_TYPE_VIEW_FILE",
+                        "status": "CORTEX_STEP_STATUS_DONE",
+                        "viewFile": ["absolutePathUri": "file:///Users/dev/sample_app_ai/file\(steps.count).go", "startLine": 1, "endLine": 40]
+                    ])
+                    trajectoriesByCascadeId[cid] = steps
+                    summary["stepCount"] = steps.count
+                }
+                summary["status"] = isRunning ? "CASCADE_RUN_STATUS_RUNNING" : "CASCADE_RUN_STATUS_IDLE"
                 summary["lastModifiedTime"] = nextLiveModifiedTime()
                 summariesMap[cid] = summary
             }
@@ -2021,6 +2099,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
         let reviewRow = app.buttons["drawer-conv-cid-sample-review"]
         XCTAssertTrue(reviewRow.waitForExistence(timeout: 12))
+        XCTAssertFalse(app.buttons["sidebar-section-pinned"].exists, "Nothing pinned: no title for it")
 
         performSwipeCloseDrawer(in: app)
         XCTAssertTrue(
@@ -2292,6 +2371,63 @@ final class AntigravityInteractiveUITests: XCTestCase {
         }
     }
 
+    /// Domain: Times — a row shows the time the computer gave and says it in full. Without one there is no text in its
+    /// place: neither 1970 nor "now".
+    func testConversationRowShowsATimeOnlyWhenItIsKnown() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+        server.setTime(Date(timeIntervalSinceNow: -3 * 86_400), cascadeId: "cid-sample-tracking")
+        server.setTime(nil, cascadeId: "cid-standalone-noproj")
+
+        let app = launchLiveApp(serverPort: server.port)
+        let sidebarButton = app.buttons[PocketIonAccessibilityID.Home.sidebarButton].firstMatch
+        XCTAssertTrue(sidebarButton.waitForExistence(timeout: 8), "Home must show the sidebar button")
+        sidebarButton.tap()
+
+        let timedRow = app.buttons["drawer-conv-cid-sample-tracking"].firstMatch
+        let untimedRow = app.buttons["drawer-conv-cid-standalone-noproj"].firstMatch
+        XCTAssertTrue(timedRow.waitForExistence(timeout: 8), "The sidebar must list the conversation with a time")
+        XCTAssertTrue(untimedRow.waitForExistence(timeout: 4), "The sidebar must list the conversation without a time")
+
+        let time = app.descendants(matching: .any)["row-time-cid-sample-tracking"].firstMatch
+        XCTAssertTrue(time.waitForExistence(timeout: 4), "A known time must be in the row")
+        XCTAssertEqual(time.label, "3 days ago", "VoiceOver says the time in full")
+        XCTAssertFalse(
+            app.descendants(matching: .any)["row-time-cid-standalone-noproj"].exists,
+            "A row without a time must not have a time"
+        )
+        for invented in ["1970", "January 1", "now"] {
+            XCTAssertFalse(untimedRow.label.contains(invented), "Invented time in '\(untimedRow.label)'")
+        }
+    }
+
+    /// Domain: Times — an answer says how long ago it was. While a turn runs, its row on Home counts from the start of
+    /// the turn, and VoiceOver hears how long that is instead of a clock that changes under the finger.
+    func testAnswerSaysItsAgeAndRunningRowCountsFromTheStartOfItsTurn() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+        server.seedRunningTurn(
+            startedAt: Date(timeIntervalSinceNow: -3_849), afterTurnAt: Date(timeIntervalSinceNow: -3 * 86_400)
+        )
+
+        let app = launchLiveApp(serverPort: server.port)
+        let row = app.buttons["home-running-cid-timed-turn"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 45), "The running conversation must be on Home")
+        XCTAssertTrue(waitUntilResting(row))
+        row.tap()
+        XCTAssertTrue(app.staticTexts["chat-nav-title"].firstMatch.waitForExistence(timeout: 15))
+        XCTAssertTrue(waitForTextContaining("In internal/retry.", in: app, timeout: 15))
+        XCTAssertTrue(app.staticTexts["3 days ago"].firstMatch.waitForExistence(timeout: 6), "The answer must say its age")
+        attachScreenshot(named: "Answer_Age")
+
+        app.buttons["btn-back-sessions"].firstMatch.tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 8))
+        let clock = app.descendants(matching: .any)["row-time-cid-timed-turn"].firstMatch
+        XCTAssertTrue(clock.waitForExistence(timeout: 8), "A running row must show how long its turn has run")
+        XCTAssertTrue(clock.label.hasPrefix("1 hour"), "VoiceOver says '\(clock.label)'")
+        attachScreenshot(named: "Running_Row_Clock")
+    }
+
     /// Domain: Sidebar Drawer (`UE01B`) — Pinned section defaults expanded and collapses/expands via both chevron and header tap.
     func testSidebarPinnedSectionDefaultsExpandedAndSupportsCollapse() throws {
         let app = XCUIApplication()
@@ -2307,9 +2443,9 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(pinnedHeader.waitForExistence(timeout: 8), "Pinned section header must exist in sidebar drawer")
         XCTAssertTrue(pinnedToggle.waitForExistence(timeout: 4), "Pinned section must expose collapse/expand chevron toggle")
         XCTAssertTrue(pinnedConvRow.waitForExistence(timeout: 4), "Pinned section must default to expanded")
-        XCTAssertFalse(pinnedCollapsedBadge.exists, "Collapsed count badge must be hidden while Pinned is expanded")
+        XCTAssertTrue(pinnedCollapsedBadge.exists, "The title keeps its number while Pinned is expanded")
 
-        // Tap chevron toggle -> collapses Pinned section and shows count badge
+        // Tap chevron toggle -> collapses Pinned section, the number stays
         pinnedToggle.tap()
         XCTAssertTrue(
             waitForNonExistence(pinnedConvRow, timeout: 4),
@@ -2317,7 +2453,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
         XCTAssertTrue(
             pinnedCollapsedBadge.waitForExistence(timeout: 4),
-            "Collapsed Pinned header must display entry count badge"
+            "Collapsed Pinned header must keep its number"
         )
 
         // Tap chevron toggle again -> expands Pinned section back
@@ -2326,10 +2462,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
             pinnedConvRow.waitForExistence(timeout: 4),
             "Tapping Pinned collapse toggle a second time must expand pinned conversation rows back"
         )
-        XCTAssertTrue(
-            waitForNonExistence(pinnedCollapsedBadge, timeout: 4),
-            "Expanding Pinned section must hide the collapsed count badge"
-        )
+        XCTAssertTrue(pinnedCollapsedBadge.exists, "Expanding Pinned must keep the number of the title")
 
         // Tap Pinned section header directly -> also collapses and expands cleanly
         pinnedHeader.tap()
@@ -2339,7 +2472,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
         XCTAssertTrue(
             pinnedCollapsedBadge.waitForExistence(timeout: 4),
-            "Collapsed Pinned header must show count badge after tapping header"
+            "Collapsed Pinned header must keep its number after tapping header"
         )
 
         pinnedHeader.tap()
@@ -2467,7 +2600,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(compatibleRow.waitForExistence(timeout: 10), "A newer desktop release must stay Compatible without a false Update app warning")
 
         server.setSimulatedOffline(true)
-        XCTAssertTrue(waitForTextContaining("MacBook-Pro-Live · Offline", in: app, timeout: 60))
+        XCTAssertTrue(waitForTextContaining("MacBook-Pro-Live · Offline", in: app, timeout: 60), "Settings must say that the computer is offline")
         XCTAssertTrue(compatibleRow.exists, "An offline newer computer must stay Compatible")
         attachScreenshot(named: "Settings_Offline_Newer_Host")
 
@@ -2495,16 +2628,19 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
 
         // 1. Simulate Desktop / Bridge going offline -> verify top pill shows Reconnecting, then Offline, then auto-recover!
+        // The label is the name in every state, the value says how the computer is.
         server.setSimulatedOffline(true)
         XCTAssertTrue(
-            waitForTextContaining("MacBook-Pro-Live · Reconnecting", in: app, timeout: 18),
-            "Top host switcher pill must say '<hostname> · Reconnecting' while the app checks a host that dropped"
+            waitUntilCondition(timeout: 18) { (hostPill.value as? String) == "Reconnecting" },
+            "Top host switcher pill must say Reconnecting while the app checks a host that dropped"
         )
+        XCTAssertEqual(hostPill.label, "MacBook-Pro-Live")
         XCTAssertTrue(
             // The check asks the host for 30 seconds at most before it calls it offline.
-            waitForTextContaining("MacBook-Pro-Live · Offline", in: app, timeout: 45),
-            "Top host switcher pill must transition to '<hostname> · Offline' when Desktop stays unreachable"
+            waitUntilCondition(timeout: 45) { (hostPill.value as? String) == "Offline" },
+            "Top host switcher pill must say Offline when Desktop stays unreachable"
         )
+        XCTAssertEqual(hostPill.label, "MacBook-Pro-Live")
         attachScreenshot(named: "03b_Offline_Host_And_Cloud_Project")
 
         server.setSimulatedOffline(false)
@@ -2843,6 +2979,59 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(waitForNonExistence(notice, timeout: 8), "The notice must go once the automation is on")
         XCTAssertTrue(waitForNonExistence(resume, timeout: 8))
         XCTAssertEqual(server.manageSidecarRequestsSnapshot().filter { $0.action == "SIDECAR_ACTION_CREATE" }.count, 1)
+    }
+
+    /// What the share sheet left for the app: a picture is put into the draft and reaches the computer byte for byte,
+    /// and one that cannot be opened is named instead of being left out silently.
+    func testSharedPictureReachesTheComputerAndABrokenOneIsNamed() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+        let picture = UIGraphicsImageRenderer(size: CGSize(width: 60, height: 40)).pngData { context in
+            UIColor.orange.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 60, height: 40))
+        }
+        let shared = ["shared.png": picture, "broken.png": Data("not a picture".utf8)]
+
+        let app = XCUIApplication()
+        app.launchArguments = ["-antigravity.ios.appLanguage", "en"]
+        app.launchEnvironment = [
+            "ANTIGRAVITY_BACKEND_URL": "http://127.0.0.1:\(server.port)",
+            "ANTIGRAVITY_CSRF_TOKEN": "uitest-csrf-token",
+            "ANTIGRAVITY_HOST_NAME": "MacBook-Pro-Live",
+            "ANTIGRAVITY_UITEST_SKIP_TCC_PROMPT": "1",
+            "ANTIGRAVITY_UITEST_RESET_STATE": "1",
+            "ANTIGRAVITY_UITEST_SHARED_FILES": String(decoding: try JSONEncoder().encode(shared), as: UTF8.self),
+            "NO_PROXY": "127.0.0.1,localhost,::1",
+            "no_proxy": "127.0.0.1,localhost,::1",
+        ]
+        app.launch()
+
+        let preview = app.descendants(matching: .any)["composer-image-chip-shared.png"].firstMatch
+        XCTAssertTrue(preview.waitForExistence(timeout: 20), "A shared picture must wait in the draft of a new conversation")
+        XCTAssertFalse(
+            app.descendants(matching: .any)["composer-image-chip-broken.png"].exists,
+            "A picture that cannot be opened must not be sent"
+        )
+        let problem = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Couldn't add broken.png")).firstMatch
+        XCTAssertTrue(problem.waitForExistence(timeout: 5), "The input box must name the picture it could not add")
+        attachScreenshot(named: "Shared_Picture_In_Draft")
+
+        let sendButton = app.buttons[PocketIonAccessibilityID.Composer.send].firstMatch
+        XCTAssertTrue(sendButton.waitForExistence(timeout: 5) && sendButton.isEnabled, "A picture alone can be sent")
+        sendButton.tap()
+
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 15) { !server.sentMessageBodiesSnapshot().isEmpty },
+            "Send must reach the computer"
+        )
+        let body = try XCTUnwrap(server.sentMessageBodiesSnapshot().first)
+        let message = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any])
+        let media = message["media"] as? [[String: Any]] ?? []
+        XCTAssertEqual(
+            media.map { ($0["inlineData"] as? String).flatMap { Data(base64Encoded: $0) } },
+            [picture],
+            "The computer must get exactly the shared picture"
+        )
     }
 
     /// Domain: New Conversation Home (`UE01`) + Unified ChatComposerView (`UE07`) -> Live `StartCascade` + `SendUserCascadeMessage` round-trip.
@@ -3937,6 +4126,169 @@ final class AntigravityInteractiveUITests: XCTestCase {
         attachScreenshot(named: "07f_Live_Mention_Host_Unsupported_Banner")
     }
 
+    // MARK: Pairing: each thing that can go wrong ends in its own words
+
+    private func launchPairingShowcase(_ name: String, language: String = "en") -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-showcase", name, "--ui-appearance", "light", "--ui-language", language]
+        app.launchEnvironment["ANTIGRAVITY_UITEST_SKIP_TCC_PROMPT"] = "1"
+        app.launch()
+        return app
+    }
+
+    func testPairingScannerSaysWhereTheCodeIs() {
+        let app = launchPairingShowcase("pair-qr")
+        let close = app.buttons["btn-qr-close"]
+        XCTAssertTrue(close.waitForExistence(timeout: 10))
+        XCTAssertLessThan(close.frame.midX, app.frame.midX, "Close is on the left")
+        XCTAssertTrue(app.staticTexts["On your computer, in Antigravity"].exists)
+        let steps = ["1. Settings, Environments", "2. Turn on Remote Control", "3. Scan the code next to Device name"]
+        for (index, spoken) in steps.enumerated() {
+            let row = app.descendants(matching: .any)["qr-step-\(index + 1)"].firstMatch
+            XCTAssertEqual(row.label, spoken)
+            XCTAssertGreaterThanOrEqual(row.frame.height, 44)
+            XCTAssertTrue(app.frame.contains(row.frame), "Row \(index + 1) is on the first screen")
+        }
+        XCTAssertTrue(app.staticTexts["Turn Remote Control off there to end the access."].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["qr-notice"].exists)
+    }
+
+    func testPairingWithoutACameraPutsTheRowsFirstAndRefusesAForeignLink() {
+        let app = launchPairingShowcase("pair-qr-no-camera")
+        let row = app.descendants(matching: .any)["qr-step-1"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        let link = app.buttons["btn-qr-paste-link-toggle"]
+        let photos = app.buttons["btn-qr-choose-photos"]
+        let camera = app.buttons["btn-qr-allow-camera"]
+        XCTAssertTrue(camera.label.contains("Allow the camera in Settings"))
+        XCTAssertLessThan(row.frame.maxY, link.frame.minY)
+        XCTAssertLessThan(link.frame.maxY, camera.frame.minY)
+        XCTAssertTrue(photos.exists, "A picture still works without a camera")
+        XCTAssertFalse(app.buttons["btn-qr-torch-toggle"].exists)
+
+        let input = app.textFields["input-qr-manual-link"]
+        input.tap()
+        input.typeText("https://example.com/menu\n")
+        let notice = app.descendants(matching: .any)["qr-notice"].firstMatch
+        XCTAssertTrue(notice.waitForExistence(timeout: 5))
+        XCTAssertEqual(notice.label, "This isn’t an Antigravity code")
+        XCTAssertFalse(app.buttons["btn-qr-retry"].exists)
+        XCTAssertFalse(app.staticTexts["showcase-accepted-code"].exists)
+
+        // Folding the field in must not take the reason with it.
+        link.tap()
+        XCTAssertTrue(input.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(notice.exists)
+        XCTAssertGreaterThanOrEqual(notice.frame.minY, photos.frame.maxY)
+    }
+
+    func testPairingWithoutACameraShowsWhatIsWrongWithAPicture() {
+        let app = launchPairingShowcase("pair-qr-no-camera-offline")
+        let retry = app.buttons["btn-qr-retry"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 10))
+        let notice = app.descendants(matching: .any)["qr-notice"].firstMatch
+        let photos = app.buttons["btn-qr-choose-photos"]
+        XCTAssertGreaterThanOrEqual(notice.frame.minY, photos.frame.maxY, "Under the row the picture came from")
+
+        app.buttons["btn-qr-paste-link-toggle"].tap()
+        XCTAssertTrue(app.textFields["input-qr-manual-link"].waitForNonExistence(timeout: 3))
+        XCTAssertEqual(notice.label, "No internet connection")
+        XCTAssertTrue(retry.isHittable)
+        retry.tap()
+        XCTAssertTrue(retry.waitForExistence(timeout: 3), "Still no network: the code stays")
+    }
+
+    func testPairingNoticeAboutALinkOutlivesItsFieldButNotItsText() {
+        let app = launchPairingShowcase("pair-qr-offline")
+        let toggle = app.buttons["btn-qr-paste-link-toggle"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10))
+        toggle.tap()
+        let input = app.textFields["input-qr-manual-link"]
+        XCTAssertTrue(input.waitForExistence(timeout: 3))
+        input.tap()
+        input.typeText("https://antigravity.google.com/r/66666666-7777-8888-9999-000000000000\n")
+        let notice = app.descendants(matching: .any)["qr-notice"].firstMatch
+        let connect = app.buttons["btn-qr-manual-connect"]
+        XCTAssertTrue(notice.waitForExistence(timeout: 5))
+        XCTAssertGreaterThanOrEqual(notice.frame.minY, connect.frame.maxY, "At the field")
+
+        toggle.tap()
+        XCTAssertTrue(input.waitForNonExistence(timeout: 3))
+        let firstStep = app.descendants(matching: .any)["qr-step-1"].firstMatch
+        XCTAssertTrue(notice.waitForExistence(timeout: 3))
+        XCTAssertLessThanOrEqual(notice.frame.maxY, firstStep.frame.minY, "Under the camera")
+        XCTAssertTrue(app.buttons["btn-qr-retry"].exists)
+
+        toggle.tap()
+        XCTAssertTrue(input.waitForExistence(timeout: 3))
+        input.tap()
+        input.typeText("1")
+        XCTAssertTrue(notice.waitForNonExistence(timeout: 3), "Another link: Retry must not connect with the old one")
+        XCTAssertFalse(app.buttons["btn-qr-retry"].exists)
+    }
+
+    /// Passes with Reduce Motion on and off, and says the opposite in each: run it both ways.
+    func testPairingFinderLineFollowsReduceMotion() {
+        let app = launchPairingShowcase("pair-qr")
+        XCTAssertTrue(app.buttons["btn-qr-close"].waitForExistence(timeout: 10))
+        let torch = app.buttons["btn-qr-torch-toggle"]
+        // The camera's picture above its buttons. The bar with the clock is not in it.
+        let area = CGRect(x: 0, y: torch.frame.minY - 200, width: app.frame.width, height: 190)
+        Thread.sleep(forTimeInterval: 2)
+        let pictures = (0..<4).map { _ in
+            Thread.sleep(forTimeInterval: 0.4)
+            return pixels(of: app.screenshot().image, in: area)
+        }
+        let isMoving = Set(pictures).count > 1
+        XCTAssertEqual(isMoving, !UIAccessibility.isReduceMotionEnabled)
+    }
+
+    private func pixels(of image: UIImage, in area: CGRect) -> Data {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = image.scale
+        let cut = UIGraphicsImageRenderer(size: area.size, format: format).image { _ in
+            image.draw(at: CGPoint(x: -area.minX, y: -area.minY))
+        }
+        return cut.pngData() ?? Data()
+    }
+
+    func testPairingWithoutANetworkKeepsTheCodeAndOffersRetry() {
+        let app = launchPairingShowcase("pair-qr-offline")
+        let retry = app.buttons["btn-qr-retry"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 10))
+        let notice = app.descendants(matching: .any)["qr-notice"].firstMatch
+        XCTAssertEqual(notice.label, "No internet connection")
+        retry.tap()
+        XCTAssertTrue(retry.waitForExistence(timeout: 3), "Still no network: the code stays")
+        XCTAssertEqual(notice.label, "No internet connection")
+        XCTAssertFalse(app.staticTexts["showcase-accepted-code"].exists)
+    }
+
+    func testPairingRetryConnectsOnceTheNetworkIsBack() {
+        let app = launchPairingShowcase("pair-qr-back-online")
+        let retry = app.buttons["btn-qr-retry"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 10))
+        retry.tap()
+        let accepted = app.staticTexts["showcase-accepted-code"]
+        XCTAssertTrue(accepted.waitForExistence(timeout: 5))
+        XCTAssertEqual(accepted.label, "https://antigravity.google.com/r/11111111-2222-3333-4444-555555555555")
+    }
+
+    func testExpiredLinkIsSaidOnWelcome() {
+        let app = launchPairingShowcase("link-expired")
+        let badge = app.descendants(matching: .any)["badge-welcome-session-expired"].firstMatch
+        XCTAssertTrue(badge.waitForExistence(timeout: 10))
+        XCTAssertTrue(badge.isHittable)
+    }
+
+    func testWelcomeSaysWhereTheCodeIsInChinese() {
+        let app = launchPairingShowcase("connect-host", language: "zh-Hans")
+        XCTAssertTrue(
+            app.staticTexts["在电脑上打开 Antigravity, Settings, Environments，扫描那里的二维码。"].waitForExistence(timeout: 10),
+            "VoiceOver reads the names without the arrows"
+        )
+    }
+
     /// Regression test: pairing via modal `.sheet` on `AntigravityWelcomeView` must defer the root
     /// `Welcome -> pairedShellView` transition until UIKit finishes dismissing the modal sheet,
     /// ensuring zero orphaned touch-blocking overlay on Agents Home after first-time onboarding.
@@ -4943,12 +5295,11 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(hostPill.waitForExistence(timeout: 8))
         XCTAssertTrue(searchButton.waitForExistence(timeout: 8))
 
-        // Right after connecting, a background check turns Online into Syncing for a moment and back.
-        // The value and the label are two reads, so wait until both show the settled state.
         XCTAssertTrue(
-            waitUntilCondition(timeout: 10) { (hostPill.value as? String) == "Online" && hostPill.label == "Mac" },
-            "Host switcher pill must settle on Online and its live accessibility label before opening menu (value=\(String(describing: hostPill.value)), label=\(hostPill.label))"
+            waitUntilCondition(timeout: 10) { (hostPill.value as? String) == "Online" },
+            "Host switcher pill must be Online before opening menu (value=\(String(describing: hostPill.value)))"
         )
+        XCTAssertEqual(hostPill.label, "Mac")
         XCTAssertLessThanOrEqual(
             sidebarButton.frame.maxX,
             hostPill.frame.minX + 1.0,
@@ -4971,18 +5322,14 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "Opened host switcher menu must start centered (initial=\(initialFrame), screenMidX=\(screenMidX))"
         )
 
-        // 1. Transition Online -> Offline while the menu remains open ("Mac" -> "Mac · Offline").
+        // 1. Transition Online -> Offline while the menu remains open: the capsule gets a word and is wider.
         server.setSimulatedOffline(true)
         XCTAssertTrue(
             // The pill says Reconnecting first, while the app checks the host for 30 seconds at most.
             waitUntilCondition(timeout: 60) { (hostPill.value as? String) == "Offline" },
             "Host switcher pill must update to Offline while menu is open"
         )
-        XCTAssertEqual(
-            hostPill.label,
-            "Mac · Offline",
-            "Host switcher pill accessibility label must update to Offline while menu is open"
-        )
+        XCTAssertEqual(hostPill.label, "Mac", "The name is the name in every state")
         // Wait for UIKit's post-layout menu pass (previously shifted by -ΔW/2 = -29.67pt).
         let reconnectOption = app.buttons["Reconnect Mac"].firstMatch
         XCTAssertTrue(reconnectOption.waitForExistence(timeout: 5), "Menu must switch to Reconnect action when offline")
@@ -4998,12 +5345,12 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "Host switcher menu must stay centered on Offline update (offline=\(offlineFrame), screenMidX=\(screenMidX))"
         )
 
-        // 2. Transition Offline -> Online while the menu remains open ("Mac · Offline" -> "Mac").
+        // 2. Transition Offline -> Online while the menu remains open.
         server.setSimulatedOffline(false)
         XCTAssertTrue(
             // Reconnect waits on the offline probe backoff; this test asserts menu anchoring, not recovery latency.
-            waitUntilCondition(timeout: 30) { (hostPill.value as? String) == "Online" && hostPill.label == "Mac" },
-            "Host switcher pill must recover to Online and its plain label while menu is open (value=\(String(describing: hostPill.value)), label=\(hostPill.label))"
+            waitUntilCondition(timeout: 30) { (hostPill.value as? String) == "Online" },
+            "Host switcher pill must recover to Online while menu is open (value=\(String(describing: hostPill.value)))"
         )
         let recoveredFrame = allHostsOption.frame
         XCTAssertLessThanOrEqual(
@@ -5016,6 +5363,103 @@ final class AntigravityInteractiveUITests: XCTestCase {
             4.0,
             "Host switcher menu must stay centered on Online recovery (recovered=\(recoveredFrame), screenMidX=\(screenMidX))"
         )
+    }
+
+    /// While a conversation runs, checks in the background find the computer behind for a moment every few seconds.
+    /// For a minute the capsule shows nothing of that.
+    func testCapsuleStaysCalmForAMinuteWhileAConversationRuns() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+        server.startStreamingSummaryUpdates()
+
+        let app = launchLiveApp(serverPort: server.port)
+        let hostPill = app.buttons["host-switcher-pill"].firstMatch
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 60) { hostPill.exists && (hostPill.value as? String) == "Online" },
+            "The computer must be online before the minute starts"
+        )
+        let pushesBefore = server.summaryPushCount()
+        let readsBefore = server.stepRequestCount()
+        var changes: [String] = []
+        let end = Date().addingTimeInterval(60)
+        while Date() < end {
+            let now = "\(hostPill.label), \(hostPill.value as? String ?? "")"
+            if changes.last != now { changes.append(now) }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        }
+        XCTAssertEqual(changes, ["MacBook-Pro-Live, Online"])
+        XCTAssertGreaterThan(server.summaryPushCount(), pushesBefore + 10, "Without news from the computer this proves nothing")
+        XCTAssertGreaterThan(server.stepRequestCount(), readsBefore + 5, "Without checks behind the capsule this proves nothing")
+    }
+
+    /// After 10 s of failed checks the computer is Delayed, and its menu offers Retry.
+    func testDelayedComputerOffersRetryInItsMenu() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+
+        let app = launchLiveApp(serverPort: server.port)
+        let hostPill = app.buttons["host-switcher-pill"].firstMatch
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 60) { hostPill.exists && (hostPill.value as? String) == "Online" },
+            "The computer must be online before its checks start to fail"
+        )
+        server.setConversationListFailing(true)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.30))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.78)))
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 60) { (hostPill.value as? String) == "Delayed" },
+            "Checks that keep failing must end in Delayed (value=\(String(describing: hostPill.value)))"
+        )
+        attachScreenshot(named: "Host_Delayed")
+
+        // Home has a Retry of its own beside the list that is missing.
+        let retry = app.buttons.matching(
+            NSPredicate(format: "label == %@ AND identifier != %@", "Retry", "btn-missing-conversation-list-retry")
+        ).firstMatch
+        // On a busy Mac the simulator can miss the end of the pull above. The first tap then only ends the pull.
+        hostPill.tap()
+        if !retry.waitForExistence(timeout: 5) { hostPill.tap() }
+        XCTAssertTrue(retry.waitForExistence(timeout: 5), "The menu of a delayed computer must offer Retry")
+        attachScreenshot(named: "Host_Delayed_Menu")
+        server.setConversationListFailing(false)
+        let requestsBeforeRetry = server.trajectoriesRefreshRequestCount()
+        retry.tap()
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 10) { server.trajectoriesRefreshRequestCount() > requestsBeforeRetry },
+            "Retry must ask the computer again"
+        )
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 30) { (hostPill.value as? String) == "Online" },
+            "A check that works must take the word away (value=\(String(describing: hostPill.value)))"
+        )
+    }
+
+    /// Every state of the capsule at once, with made-up data.
+    func testCapsuleKeepsItsHeightAndIsAsWideForSyncingAsForDelayed() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-showcase", "host-status", "--ui-appearance", "light", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+
+        func capsule(_ id: String, says value: String) -> CGRect {
+            let capsule = app.descendants(matching: .any)["showcase-host-status-\(id)"].firstMatch
+            XCTAssertTrue(capsule.waitForExistence(timeout: 8), id)
+            XCTAssertEqual(capsule.value as? String, value, id)
+            return capsule.frame
+        }
+        let online = capsule("online", says: "Online")
+        let syncing = capsule("syncing", says: "Syncing")
+        let delayed = capsule("delayed", says: "Delayed")
+        let connecting = capsule("trying", says: "Connecting")
+        let catchingUp = capsule("catching-up", says: "Syncing")
+        for frame in [online, catchingUp, syncing, delayed, connecting, capsule("offline", says: "Offline"), capsule("no-network", says: "No Network")] {
+            XCTAssertEqual(frame.height, 44, accuracy: 0.5, "As high as the buttons beside it")
+        }
+        XCTAssertEqual(syncing.width, delayed.width, accuracy: 0.5)
+        XCTAssertGreaterThan(syncing.width, online.width)
+        XCTAssertEqual(connecting.width, online.width, accuracy: 0.5, "A ring is as wide as a dot")
+        XCTAssertEqual(catchingUp.width, online.width, accuracy: 0.5, "A halo takes no room")
+        XCTAssertLessThanOrEqual(capsule("long-name", says: "Delayed").width, 254.5, "A long name gets shorter")
+        attachScreenshot(named: "Host_Status_Capsules")
     }
 
     /// Whether that part of the screen shows only one colour.
@@ -5261,6 +5705,10 @@ final class AntigravityInteractiveUITests: XCTestCase {
             unreadSheet.waitForExistence(timeout: 5),
             "Tapping home-unread-overflow must open home-unread-sheet"
         )
+        let sheetTime = unreadSheet.descendants(matching: .any)["row-time-cid-extra-unread-4"].firstMatch
+        XCTAssertTrue(sheetTime.waitForExistence(timeout: 5), "A row in the sheet must show its time, as on Home")
+        XCTAssertFalse(sheetTime.label.isEmpty)
+        attachScreenshot(named: "Unread_Sheet_Times")
         XCTAssertFalse(
             unreadSheet.buttons["Mark all read"].exists,
             "Unread overflow sheet must not duplicate Home's Mark all read action"

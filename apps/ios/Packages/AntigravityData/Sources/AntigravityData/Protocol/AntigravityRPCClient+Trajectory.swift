@@ -6265,7 +6265,6 @@ extension AntigravityRPCClient {
             timeoutInterval: timeoutInterval,
             allowTimeoutPoolResetRetry: allowTimeoutPoolResetRetry
         )
-        let now = Date()
         let allCloudProjects = Array(self.cachedCloudProjectsById.values)
         let effectiveUuid = instanceUuidOverride ?? resolvedInstanceUuid
 
@@ -6275,7 +6274,6 @@ extension AntigravityRPCClient {
                 guard var s = Self.decodeTrajectorySummaryEntry(
                     cascadeId: cascadeId,
                     value: value,
-                    now: now,
                     authoritativeAnnotations: true
                 ) else {
                     return nil
@@ -6334,8 +6332,7 @@ extension AntigravityRPCClient {
             let stepCount = obj["stepCount"]?.intValue ?? 0
             let branch = isUnassigned ? "" : (obj["branchName"]?.stringValue ?? "")
             let subtitle = obj["statusSubtitle"]?.stringValue ?? ""
-            let updatedAt = Self.parseProtoTimestamp(obj["updatedAt"] ?? obj["lastModifiedTime"]) ?? now
-            let relativeLabel = obj["relativeTimeLabel"]?.stringValue ?? Self.formatRelativeTimeLabel(from: updatedAt, now: now)
+            let updatedAt = Self.parseProtoTimestamp(obj["updatedAt"] ?? obj["lastModifiedTime"]) ?? Date(timeIntervalSince1970: 0)
             return CascadeSummary(
                 cascadeId: id,
                 title: title,
@@ -6345,7 +6342,6 @@ extension AntigravityRPCClient {
                 status: CortexStepStatus.from(jsonName: statusName),
                 stepCount: stepCount,
                 updatedAt: updatedAt,
-                relativeTimeLabel: relativeLabel,
                 statusSubtitle: subtitle,
                 isPinned: obj["isPinned"]?.boolValue ?? false,
                 isArchived: obj["isArchived"]?.boolValue ?? false,
@@ -6356,6 +6352,12 @@ extension AntigravityRPCClient {
                 hasAuthoritativeAnnotations: true
             )
         }
+    }
+
+    static func requestedModelJSON(modelId: String, isModelAlias: Bool) -> JSONValue {
+        isModelAlias
+            ? .object(["alias": .string(modelId)])
+            : .object(["model": .string(normalizeProtoModelEnum(modelId))])
     }
 
     public static func normalizeProtoModelEnum(_ modelId: String) -> String {
@@ -7061,9 +7063,7 @@ extension AntigravityRPCClient {
         let mediaItems = encodedPayload.mediaItems
 
         let protoModel = Self.normalizeProtoModelEnum(modelId)
-        let requestedModelPayload: JSONValue = isModelAlias
-            ? .object(["alias": .string(modelId)])
-            : .object(["model": .string(protoModel)])
+        let requestedModelPayload = Self.requestedModelJSON(modelId: modelId, isModelAlias: isModelAlias)
 
         let isRemoteCloud = isKnownCloudCascade(cascadeId, isCloudHint: isCloud)
         let effectivePermission = (permissionPreset ?? .inheritGlobal).resolvedForRuntime(isRemote: isRemoteCloud)

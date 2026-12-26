@@ -2066,6 +2066,9 @@ internal fun shouldDeferStreamingChatStateDuringScroll(
  * 2. Defers pure tail streaming updates while the user is actively dragging/flinging through
  *    history (`isScrolling && !isPinnedToBottom`), coalescing them into a single emission the
  *    moment scrolling settles or any interactive state / history prepend arrives.
+ *
+ * A new listener always gets the stored state first: what the page shows can be older, because it was read before the
+ * listening began, or because the app was away in the meantime.
  */
 internal class ChatScrollLiveUpdateGate {
     @Volatile
@@ -2108,12 +2111,13 @@ internal class ChatScrollLiveUpdateGate {
         isVerificationMode: () -> Boolean,
     ): Flow<CascadeChatState> = channelFlow {
         val lock = Any()
-        var lastEmitted = source.value
+        var lastEmitted: CascadeChatState? = null
         var pendingDeferred: CascadeChatState? = null
 
         suspend fun emitIfChanged(candidate: CascadeChatState) {
             val shouldSend = synchronized(lock) {
-                if (areActiveChatStatesEquivalentForScreen(lastEmitted, candidate)) {
+                val emitted = lastEmitted
+                if (emitted != null && areActiveChatStatesEquivalentForScreen(emitted, candidate)) {
                     false
                 } else {
                     lastEmitted = candidate
@@ -2130,8 +2134,9 @@ internal class ChatScrollLiveUpdateGate {
             flushNonce.collect {
                 val toFlush = synchronized(lock) {
                     val pending = pendingDeferred ?: return@synchronized null
-                    if (shouldDeferStreamingChatStateDuringScroll(
-                            current = lastEmitted,
+                    val emitted = lastEmitted
+                    if (emitted != null && shouldDeferStreamingChatStateDuringScroll(
+                            current = emitted,
                             incoming = pending,
                             isScrollInProgress = isScrolling,
                             isAutoScrollPinnedToBottom = isPinnedToBottom,
@@ -2156,8 +2161,9 @@ internal class ChatScrollLiveUpdateGate {
                 .distinctUntilChanged(::areActiveChatStatesEquivalentForScreen)
                 .collect { incoming ->
                     val deferred = synchronized(lock) {
-                        if (shouldDeferStreamingChatStateDuringScroll(
-                                current = lastEmitted,
+                        val emitted = lastEmitted
+                        if (emitted != null && shouldDeferStreamingChatStateDuringScroll(
+                                current = emitted,
                                 incoming = incoming,
                                 isScrollInProgress = isScrolling,
                                 isAutoScrollPinnedToBottom = isPinnedToBottom,

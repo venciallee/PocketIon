@@ -9,6 +9,7 @@ import dev.antigravity.shared.model.NewProjectTargetResolution
 import dev.antigravity.shared.model.NewProjectTargetResolver
 import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.RemoteHostInstance
+import dev.antigravity.shared.model.SheetListFailure
 import dev.antigravity.shared.model.UserGreetingFormatter
 import dev.antigravity.shared.platform.KeyValuePreferencesStore
 import dev.antigravity.shared.platform.LiveCookieProvider
@@ -41,9 +42,11 @@ import dev.antigravity.shared.protocol.RelayInstanceStatus
 import dev.antigravity.shared.protocol.RelayNetworkTrace
 import dev.antigravity.shared.protocol.RelayResolutionResult
 import dev.antigravity.shared.protocol.SapisidHashGenerator
+import dev.antigravity.shared.protocol.SkillInventoryCache
 import dev.antigravity.shared.protocol.SmartHeartbeatCoordinator
 import dev.antigravity.shared.protocol.TlsEngineConfig
 import dev.antigravity.shared.protocol.UnifiedTaskNetworkScheduler
+import dev.antigravity.shared.protocol.TransportConnectionDeadException
 import dev.antigravity.shared.protocol.currentTimeMillis
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -131,7 +134,24 @@ public data class ConnectionState(
     public val deletingHostIds: Set<String> = emptySet(),
     public val verifyingTargetHostId: String? = null,
     public val targetVerificationState: HostTargetVerificationState? = null,
+    /**
+     * Where an attempt goes, until the computer has told its name. So long [activeHost] can be the computer of an
+     * attempt before. Only for the name that is shown ([connectingComputerName]), and only while [isConnecting].
+     */
+    public val connectingHost: RemoteHostInstance? = null,
 ) {
+    /** The Google sign-in has run out: over the relay no computer can be asked before the next one. */
+    public val needsGoogleSignIn: Boolean
+        get() = hasPairedBackend && requiresCloudSignIn && activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY
+
+    /** What a list says when there is nobody to ask. `null` without a paired computer: then nothing went wrong. */
+    public val failureWithoutClient: SheetListFailure?
+        get() = when {
+            !hasPairedBackend -> null
+            needsGoogleSignIn -> SheetListFailure(SheetListFailure.Kind.SIGN_IN, isHostRefusal = false)
+            else -> SheetListFailure(SheetListFailure.Kind.NO_ANSWER)
+        }
+
     /**
      * `true` when at least one paired local Desktop host (Mac/PC) is currently reachable.
      */
@@ -341,6 +361,15 @@ public data class ConnectionState(
         return "$scopeKey|$targetSummary"
     }
 
+    /** Computers that are only at different points of a sync aren't a problem. One that is late or refuses the app is. */
+    private fun stateOfAll(states: List<HostBusinessSyncState>): HostBusinessSyncState = when {
+        states.isEmpty() -> HostBusinessSyncState.UNAVAILABLE
+        states.distinct().size == 1 -> states.first()
+        states.any { it == HostBusinessSyncState.STALE || it == HostBusinessSyncState.DEGRADED || it == HostBusinessSyncState.UNAVAILABLE } ->
+            HostBusinessSyncState.DEGRADED
+        else -> HostBusinessSyncState.SYNCING
+    }
+
     /** Presentation only. An empty health tracker does not prove disconnection. */
     public fun displaySyncState(
         scope: AgentsHostFilterScope,
@@ -369,12 +398,7 @@ public data class ConnectionState(
                 knownHosts.ifEmpty { listOfNotNull(activeHost) }.filter { it.isOnline || isReconnecting(it.instanceId) }
                     .map { AgentsHostFilterScope.LocalHost(it.instanceId, it.hostname) }
             }
-            val states = locals.map { displaySyncState(it, health) }
-            return when {
-                states.isEmpty() -> HostBusinessSyncState.UNAVAILABLE
-                states.distinct().size == 1 -> states.first()
-                else -> HostBusinessSyncState.DEGRADED
-            }
+            return stateOfAll(locals.map { displaySyncState(it, health) })
         }
         if (scope !is AgentsHostFilterScope.LocalHost) return HostBusinessSyncState.UNAVAILABLE
         val key = resolveReachableRelayInstance(scope.id, scope.name)?.uuid ?: scope.id
@@ -682,6 +706,9 @@ public class ConnectionDomainStore(
 
     /** Optional provider supplying the shared [UnifiedTaskNetworkScheduler] to attach to every active RPC client. */
     public var taskSchedulerProvider: (() -> UnifiedTaskNetworkScheduler)? = null
+
+    /** Handed to every new client, so that skill lists outlive the connection. */
+    internal var skillInventoryCache: SkillInventoryCache? = null
 
     @kotlin.concurrent.Volatile
     private var lastProbeTargetHostId: String? = null
@@ -1061,6 +1088,7 @@ public class ConnectionDomainStore(
                 lifecyclePhase = ConnectionLifecyclePhase.Connecting,
                 activeHost = nextActive,
                 knownHosts = updatedHosts,
+                connectingHost = placeholderHost,
             )
         }
     }
@@ -1127,6 +1155,7 @@ public class ConnectionDomainStore(
                     statusText = "Handshaking with ${hostPart.ifEmpty { trimmed }}...",
                     lifecyclePhase = ConnectionLifecyclePhase.Connecting,
                     connectGeneration = generation,
+                    connectingHost = hostInstance,
                 )
             }
         } else {
@@ -1373,6 +1402,7 @@ public class ConnectionDomainStore(
                     statusText = "Connecting · $cleanInitialHostName...",
                     lifecyclePhase = ConnectionLifecyclePhase.Connecting,
                     connectGeneration = generation,
+                    connectingHost = hostInstance,
                 )
             }
         } else {
@@ -1476,6 +1506,7 @@ public class ConnectionDomainStore(
                             requiresCloudSignIn = false,
                             errorText = null,
                             activeHost = resolvedHost,
+                            connectingHost = null,
                             knownHosts = mergeHostList(
                                 existing = prev.knownHosts.filterNot { it.instanceId == "unpaired" },
                                 incoming = listOf(resolvedHost) + resolvedPeers,
@@ -1940,6 +1971,7 @@ public class ConnectionDomainStore(
                         heartbeatArbiter.recordDiscoveryFailure(probeGen, probeStartedAtMs)
                         return@leader
                     }
+                    if (e is AntigravityRpcError.HttpError && e.saysNothingAboutHost) return@leader
                     val isAuthError = e is AntigravityRpcError.Unauthorized
                     val isStrongAnomaly = ProtocolCompatibilityEngine.isInstanceNotRegisteredError(e)
                     val isRateLimit429 = e is AntigravityRpcError.HttpError && e.statusCode == 429
@@ -3836,6 +3868,7 @@ public class ConnectionDomainStore(
         client.heartbeatArbiter = heartbeatArbiter
         client.hostSyncHealthTracker = hostSyncHealthTracker
         (taskSchedulerProvider?.invoke() ?: taskScheduler)?.let { client.taskScheduler = it }
+        skillInventoryCache?.let { client.skillInventoryCache = it }
         val persisted = loadPersistedStrippedFieldsByHost()
         if (persisted.isNotEmpty()) {
             client.seedStrippedFieldsByHost(persisted)
@@ -3943,8 +3976,12 @@ public class ConnectionDomainStore(
         }
 
         internal fun isBackendOfflineError(error: Throwable): Boolean {
-            if (error is CancellationException) return false
-            if (error is AntigravityRpcError.HttpError && error.isDiscoveryFailure) return false
+            if (error is CancellationException || error is TransportConnectionDeadException) return false
+            if (error is AntigravityRpcError.HttpError &&
+                (error.isDiscoveryFailure || error.isPhonePathFailure || error.isLocalCircuitOpen)
+            ) {
+                return false
+            }
             if (ProtocolCompatibilityEngine.isInstanceNotRegisteredError(error)) return true
             return when (error) {
                 is AntigravityRpcError.Unauthorized,

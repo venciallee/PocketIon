@@ -180,19 +180,15 @@ extension AntigravitySessionStore {
         postFailedRefresh(again: again)
     }
 
-    /// Pulling Artifacts. Kotlin twin: `refreshArtifactsFromPull`.
+    /// Pulling Artifacts. The sheet says itself, in its last row, that it failed. Kotlin twin: `refreshArtifactsFromPull`.
     public func refreshArtifactsFromPull() async {
         let state = activeSummary.map { displaySyncState(for: $0) } ?? displaySyncState(for: selectedHostScope)
         guard state != .unavailable else {
             Task { @MainActor [weak self] in await self?.reconnectNow(userInitiated: true) }
             return
         }
-        let conversation = activeCascadeId
         // Its own task: letting go of the gesture must not end the load.
         await Task { @MainActor [weak self] in await self?.refreshConversationOverview() }.value
-        // Asking an older computer again for what it doesn't know wouldn't help.
-        guard activeCascadeId == conversation, let failure = turnDiffLoadFailure, failure.kind != .unsupported else { return }
-        postFailedRefresh { await $0.refreshArtifactsFromPull() }
     }
 
     /// One line, with Retry. For a list that was pulled and has no better place to say it.

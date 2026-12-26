@@ -326,17 +326,23 @@ struct HomeHiddenApprovalsMark: View {
 private struct HomeApprovalSubtitle: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    let text: String
+    let text: TimedText
     let color: Color
     let approval: HomeApprovalRow?
     let language: AppLanguage
 
     var body: some View {
-        let isThrough = approval?.mark == .through
-        Text(isThrough ? HomeListActionLabel.through(language: language) : text)
-            .foregroundStyle(isThrough ? PocketIonAccentSlot.emerald.textColor : color)
-            .contentTransition(.opacity)
-            .animation(HomeListMotion.change(reduceMotion: reduceMotion), value: isThrough)
+        AtPageNow { page in
+            let isThrough = approval?.mark == .through
+            let through = HomeListActionLabel.through(language: language)
+            let shown = isThrough ? through : text.string(at: page)
+            Text(shown)
+                .foregroundStyle(isThrough ? PocketIonAccentSlot.emerald.textColor : color)
+                .contentTransition(.opacity)
+                .animation(HomeListMotion.change(reduceMotion: reduceMotion), value: isThrough)
+                .keepsTime(text.time(at: page), in: shown)
+                .accessibilityLabel(isThrough ? through : text.string(at: page, .voice))
+        }
     }
 }
 
@@ -381,9 +387,11 @@ struct HomeListRow<Mark: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let title: String
-    var subtitle: String?
+    var subtitle: TimedText?
     var subtitleColor: Color = AntigravityTheme.inkSecondary
-    var time: String?
+    var time: RowTime?
+    /// Words instead of a time.
+    var note: String?
     var minHeight: CGFloat = HomeListMetrics.rowHeight
     var isChevronVisible = true
     @ViewBuilder let mark: Mark
@@ -393,14 +401,12 @@ struct HomeListRow<Mark: View>: View {
             HomeListRowText(title: title) {
                 mark
             } subtitle: {
-                if let subtitle, !subtitle.isEmpty {
-                    Text(subtitle)
-                        .foregroundStyle(subtitleColor)
-                }
+                subtitle?.foregroundStyle(subtitleColor)
             }
-            if let time, !time.isEmpty {
-                Text(time)
-                    .monospacedDigit()
+            if let time {
+                time
+            } else if let note {
+                Text(note)
                     .pocketIonFont(.caption1, maxPointSize: 16)
                     .foregroundStyle(AntigravityTheme.inkMuted)
                     .lineLimit(1)
@@ -431,7 +437,7 @@ struct HomeNeedsYouRow: View {
     }
 
     let title: String
-    let subtitle: String
+    let subtitle: TimedText
     let symbolName: String
     let color: Color
     let subtitleColor: Color

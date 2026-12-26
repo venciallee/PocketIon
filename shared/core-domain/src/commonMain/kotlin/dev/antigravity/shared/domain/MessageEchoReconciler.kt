@@ -32,6 +32,11 @@ public data class PendingMessageRecord(
     public val clientMessageId: String get() = identity.clientMessageId
     public val sendSequence: Long get() = identity.sendSequence
     public val localDisplayId: String get() = identity.localDisplayId
+
+    /** The send did not succeed, so only finding this very message on the host proves that it arrived. */
+    internal val isUndelivered: Boolean
+        get() = deliveryState == SendDeliveryState.FAILED ||
+            deliveryState == SendDeliveryState.UNKNOWN_PENDING_RECONCILIATION
 }
 
 /**
@@ -334,7 +339,8 @@ public object MessageEchoReconciler {
         val remainingPending = mutableListOf<PendingMessageRecord>()
         var duplicateCandidates = 0
 
-        for ((turnIndex, turn) in validPending.withIndex()) {
+        // A delivered message claims its step first: a lost one may have the same text. `turnIndex` stays the send order.
+        for ((turnIndex, turn) in validPending.withIndex().sortedBy { it.value.isUndelivered }) {
             // Check if already confirmed via permanent mapping (prevents re-entering pending).
             val existingMapping = updatedMappings[turn.clientMessageId]
             if (existingMapping != null) {
@@ -485,7 +491,9 @@ public object MessageEchoReconciler {
         // 5. Build unique presentation list: confirmed server steps + strictly unconfirmed pending turns
         // (never duplicating any clientMessageId already confirmed in enrichedServerSteps).
         val confirmedClientIdsInPresentation = enrichedServerSteps.mapNotNull { it.clientMessageId }.toSet()
-        val finalPending = remainingPending.filter { it.clientMessageId !in confirmedClientIdsInPresentation }
+        val finalPending = remainingPending
+            .filter { it.clientMessageId !in confirmedClientIdsInPresentation }
+            .sortedBy { it.sendSequence }
 
         if (finalPending.isEmpty()) {
             return ReconcileResult(
@@ -564,7 +572,10 @@ public object MessageEchoReconciler {
         source: StepMergeSource,
         remainingPendingCount: Int,
     ): MatchOutcome? {
-        val unclaimedUsers = serverUserSteps.filter { it.stepIndex !in claimedServerIndices }
+        val unclaimedUsers = serverUserSteps.filter {
+            it.stepIndex !in claimedServerIndices &&
+                (!turn.isUndelivered || it.clientMessageId.isNullOrBlank() || it.clientMessageId == turn.clientMessageId)
+        }
         val isSteer = turn.step.deliveryStrategy.isSteer
         val isHistoricalOrCacheSource = source == StepMergeSource.HISTORY_PAGE || source == StepMergeSource.DISK_CACHE
 
@@ -643,7 +654,9 @@ public object MessageEchoReconciler {
         }
 
         // P3C: Truncated tail slice strictly past baseline with server renderable/error progress (non-steer only).
-        if (!isSteer && !isHistoricalOrCacheSource && turn.baselineMaxStepIndex >= 0 && allServerSteps.isNotEmpty()) {
+        if (!isSteer && !turn.isUndelivered && !isHistoricalOrCacheSource &&
+            turn.baselineMaxStepIndex >= 0 && allServerSteps.isNotEmpty()
+        ) {
             val remoteStartsAfterBaseline = allServerSteps.first().stepIndex > turn.baselineMaxStepIndex + 1
             if (remoteStartsAfterBaseline &&
                 allServerSteps.any { it.stepIndex > turn.baselineMaxStepIndex && (it.hasRenderableChatContent || it.isErrorMessageStep) }

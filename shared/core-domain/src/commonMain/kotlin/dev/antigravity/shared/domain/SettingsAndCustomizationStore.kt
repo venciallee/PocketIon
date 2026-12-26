@@ -20,6 +20,7 @@ import dev.antigravity.shared.platform.KeyValuePreferencesStore
 import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
 import dev.antigravity.shared.protocol.HostCapability
 import dev.antigravity.shared.protocol.ProtocolCompatibilityEngine
+import dev.antigravity.shared.protocol.SkillRead
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -1018,6 +1019,11 @@ public class SettingsAndCustomizationStore(
         }
     }
 
+    private class CustomizationsRead(val isForPage: Boolean)
+
+    /** The read that runs now. One for the plugins page wins over one that only shows what is saved. */
+    private val latestCustomizationsRead = MutableStateFlow<CustomizationsRead?>(null)
+
     @Throws(Throwable::class)
     public suspend fun refreshCustomizations(
         client: AntigravityKmpRpcClient?,
@@ -1025,6 +1031,7 @@ public class SettingsAndCustomizationStore(
         scopeKey: String = if (workspaceUris.isEmpty()) "global" else "project:${workspaceUris.first()}",
         hostName: String? = null,
         instanceUuidOverride: String? = null,
+        skillRead: SkillRead = SkillRead.OPENED,
     ): CustomizationsCatalog {
         if (client == null) {
             setCustomizationsDisconnected(
@@ -1034,6 +1041,27 @@ public class SettingsAndCustomizationStore(
             )
             return CustomizationsCatalog.empty
         }
+        val read = CustomizationsRead(isForPage = skillRead != SkillRead.SAVED_ONLY)
+        if (!read.isForPage && latestCustomizationsRead.value?.isForPage == true) return _state.value.customizations
+        latestCustomizationsRead.value = read
+        return try {
+            readCustomizations(client, workspaceUris, scopeKey, hostName, instanceUuidOverride, skillRead) {
+                read.isForPage || latestCustomizationsRead.value === read
+            }
+        } finally {
+            latestCustomizationsRead.compareAndSet(read, null)
+        }
+    }
+
+    private suspend fun readCustomizations(
+        client: AntigravityKmpRpcClient,
+        workspaceUris: List<String>,
+        scopeKey: String,
+        hostName: String?,
+        instanceUuidOverride: String?,
+        skillRead: SkillRead,
+        mayShow: () -> Boolean,
+    ): CustomizationsCatalog {
         val effectiveHostName = hostName?.takeIf { it.isNotBlank() } ?: client.host.hostname
         val scopeOrHostChanged = _state.value.customizationsScopeKey != scopeKey ||
             _state.value.customizationsHostName != effectiveHostName
@@ -1052,7 +1080,12 @@ public class SettingsAndCustomizationStore(
             val catalog = client.fetchCustomizationsCatalog(
                 workspaceUris = workspaceUris,
                 instanceUuidOverride = instanceUuidOverride,
+                skillRead = skillRead,
+                onPartialCatalog = { partial ->
+                    if (mayShow()) showPartialCustomizations(partial, scopeKey, effectiveHostName)
+                },
             )
+            if (!mayShow()) return catalog
             _state.update { prev ->
                 prev.copy(
                     customizations = catalog,
@@ -1072,9 +1105,10 @@ public class SettingsAndCustomizationStore(
             }
             catalog
         } catch (c: CancellationException) {
-            _state.update { it.copy(isRefreshingCustomizations = false) }
+            if (mayShow()) _state.update { it.copy(isRefreshingCustomizations = false) }
             throw c
         } catch (e: Throwable) {
+            if (!mayShow()) return _state.value.customizations
             val isUnimplemented = ProtocolCompatibilityEngine.isMethodUnimplementedError(e)
             val msg = if (isUnimplemented) {
                 client.capabilityProfile().userFacingUnsupportedMessage(HostCapability.CUSTOMIZATIONS_CATALOG)
@@ -1097,6 +1131,14 @@ public class SettingsAndCustomizationStore(
             }
             recordCapabilityError(msg)
             CustomizationsCatalog.empty
+        }
+    }
+
+    /** Shows the plugins while the skills still load; the load phase stays LOADING. */
+    private fun showPartialCustomizations(partial: CustomizationsCatalog, scopeKey: String, hostName: String) {
+        _state.update { prev ->
+            if (prev.customizationsScopeKey != scopeKey || prev.customizationsHostName != hostName) return@update prev
+            prev.copy(customizations = partial, hasLiveCustomizationsCatalog = true)
         }
     }
 

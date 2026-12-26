@@ -93,6 +93,16 @@ class WeakNetworkListSyncTest {
     }
 
     @Test
+    fun aListWhoseHeadersHaveArrivedIsNotAskedForTwice() = runTest {
+        val relay = WeakRelayFixture(this) { _, _ -> RelayAnswer(firstByteMs = 500L, bodyDelayMs = 12_000L) }
+
+        val list = relay.client.getAllCascadeTrajectories(instanceUuidOverride = HOST_ID)
+
+        assertEquals(listOf(CHAT_ID), list.map { it.cascadeId })
+        assertEquals(1, relay.arrivalsOf(LIST).size, "The connection had answered, so only the computer was slow")
+    }
+
+    @Test
     fun aHostThatAnswersNothingIsReportedAsQuicklyAsBefore() = runTest {
         val relay = WeakRelayFixture(this) { _, _ -> RelayAnswer(firstByteMs = 600_000L) }
 
