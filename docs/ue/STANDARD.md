@@ -669,7 +669,7 @@ That is iPhone. Android has the ripple.
 | Retrying | 正在重试 | Only read aloud, for Retry while it works | Loading Retry |
 | Working | 正在处理 | Only read aloud, for any other button while it works | Loading and the button’s name |
 | The conversation starts on the current branch. | 对话会从当前分支开始。 | The line under No branches yet | The title alone |
-| No recent conversations | 暂无最近对话 | The list of recent conversations is empty | No recent chats |
+| No recent conversations | 还没有最近对话 | The list of recent conversations is empty | No recent chats |
 | New conversations show up here. | 新对话会显示在这里。 | The line under No recent conversations | The title alone |
 | You can use this folder itself. | 可以直接使用这个文件夹。 | The line under No subfolders here | The title alone |
 | Pick another folder above. | 可以在上方换一个文件夹。 | The line under This folder is empty | The title alone |

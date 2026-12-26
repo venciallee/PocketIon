@@ -756,7 +756,7 @@ public object UeWords {
     /** The line under No branches yet. Not: The title alone */
     public fun startsOnCurrentBranch(language: AppLanguage): String = language.t("The conversation starts on the current branch.", "对话会从当前分支开始。")
     /** The list of recent conversations is empty. Not: No recent chats */
-    public fun noRecentConversations(language: AppLanguage): String = language.t("No recent conversations", "暂无最近对话")
+    public fun noRecentConversations(language: AppLanguage): String = language.t("No recent conversations", "还没有最近对话")
     /** The line under No recent conversations. Not: The title alone */
     public fun newConversationsShowHere(language: AppLanguage): String = language.t("New conversations show up here.", "新对话会显示在这里。")
     /** The line under No subfolders here. Not: The title alone */

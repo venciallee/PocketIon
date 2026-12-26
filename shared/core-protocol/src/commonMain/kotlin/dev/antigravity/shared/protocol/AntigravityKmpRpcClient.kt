@@ -56,6 +56,7 @@ import dev.antigravity.shared.model.ResolvedEmbedResource
 import dev.antigravity.shared.model.RevertCodeActionType
 import dev.antigravity.shared.model.RevertFilePreview
 import dev.antigravity.shared.model.RevertPreviewResult
+import dev.antigravity.shared.model.SheetListFailure
 import dev.antigravity.shared.model.SidecarManageAction
 import dev.antigravity.shared.model.SkillSummary
 import dev.antigravity.shared.model.SlashCommandItem
@@ -21079,7 +21080,7 @@ public class AntigravityKmpRpcClient(
 
         val pluginsBody = workspaceUrisBody(cleanedWorkspaceUris)
         val savedSkills = MutableStateFlow(emptyList<SkillSummary>())
-        val hasSkillFailure = MutableStateFlow(false)
+        val skillFailure = MutableStateFlow<SheetListFailure?>(null)
 
         // Parallel primary path: real Antigravity `GetAllPlugins` + `GetAllSkills` + `GetAllCustomAgentConfigs`
         val (customAgents, standaloneSkills, pluginsResult) = coroutineScope {
@@ -21110,7 +21111,7 @@ public class AntigravityKmpRpcClient(
                 } catch (u: AntigravityRpcError.Unauthorized) {
                     throw u
                 } catch (e: Throwable) {
-                    hasSkillFailure.value = !ProtocolCompatibilityEngine.isMethodUnimplementedError(e)
+                    skillFailure.value = e.toListFailure(channel)
                     savedSkills.value
                 }
             }
@@ -21141,7 +21142,7 @@ public class AntigravityKmpRpcClient(
 
         val getAllPluginsError: Throwable? = if (pluginsResult.isSuccess) {
             return pluginsPage(pluginsResult.getOrThrow(), customAgents, standaloneSkills)
-                .copy(hasSkillFailure = hasSkillFailure.value)
+                .copy(skillFailure = skillFailure.value)
         } else {
             val err = pluginsResult.exceptionOrNull()!!
             if (!ProtocolCompatibilityEngine.isMethodUnimplementedError(err)) {
@@ -21181,7 +21182,7 @@ public class AntigravityKmpRpcClient(
                     primarySkills = standaloneSkills,
                     secondarySkills = parsed.skills,
                 ),
-                hasSkillFailure = hasSkillFailure.value,
+                skillFailure = skillFailure.value,
             )
         } catch (c: CancellationException) {
             throw c
@@ -21190,7 +21191,7 @@ public class AntigravityKmpRpcClient(
                 CustomizationsCatalog(
                     skills = standaloneSkills,
                     customAgents = customAgents,
-                    hasSkillFailure = hasSkillFailure.value,
+                    skillFailure = skillFailure.value,
                 )
             } else {
                 throw (getAllPluginsError ?: fallbackErr)
