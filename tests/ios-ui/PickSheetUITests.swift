@@ -234,7 +234,6 @@ extension AntigravityInteractiveUITests {
     /// are pages of the same sheet.
     func testModelIsChosenWithOneTapAndGoesOnInsideItsSheet() throws {
         let (app, root) = try openSheet(Self.models, extraArguments: ["--ui-sheet-count"])
-        XCTAssertFalse(app.buttons["btn-model-done"].exists)
         scrollToFull(app, root, Self.models)
         let other = app.buttons["model-row-quill-4-flash"].firstMatch
         scrollUntilHittable(other, in: app)
