@@ -1,7 +1,7 @@
 import SwiftUI
 import AntigravityData
 
-/// A question beside the conversation (`v2-ios-side-question`). The answer stays here until it is added to the chat.
+/// A question beside the conversation (`v2-ios-side-question`). The answer stays here until it is added to the conversation.
 public struct SideQuestionSheetView: View {
     @Bindable private var store: AntigravitySessionStore
     @State private var draftText: String = ""
@@ -61,7 +61,7 @@ public struct SideQuestionSheetView: View {
             VStack(spacing: PocketIonSpacing.s10) {
                 if messages.contains(where: { !$0.isUser }) && !store.sideQuestionThread.isStreaming {
                     PocketIonSheetPinnedButton(
-                        lang.t("Add to chat", "添加到对话"),
+                        lang.t("Add to conversation", "添加到对话"),
                         accessibilityIdentifier: "btn_insert_btw_into_main"
                     ) {
                         store.insertSideQuestionAnswerIntoMain()
@@ -84,7 +84,7 @@ public struct SideQuestionSheetView: View {
             title: lang.t("No side question yet", "还没有旁路提问"),
             message: isLiveDesktopUnsupported
                 ? unsupported
-                : lang.t("Answers stay here unless you add them to the chat.", "回答只留在这里，除非你主动添加到对话。")
+                : lang.t("Answers stay here unless you add them to the conversation.", "回答只留在这里，除非你主动添加到对话。")
         )
     }
 

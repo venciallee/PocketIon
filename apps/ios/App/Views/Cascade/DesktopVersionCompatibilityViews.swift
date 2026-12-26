@@ -176,7 +176,6 @@ struct DesktopCompatUpdateGuideSheet: View {
     let appVersion: String
     let lang: AppLanguage
     let onRetryCheck: () -> Void
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.dismiss) private var dismiss
 
     private var resolvedHost: String {
@@ -194,7 +193,7 @@ struct DesktopCompatUpdateGuideSheet: View {
     var body: some View {
         PocketIonModalSheet(
             .short,
-            header: .title(sheetTitle, subtitle: sheetSubtitle),
+            header: .title(sheetTitle, subtitle: assessment.settingsStatus == .updatePC ? resolvedHost : nil),
             action: checkAgain,
             identifiers: .init(close: "btn-compat-sheet-done")
         ) {
@@ -210,15 +209,11 @@ struct DesktopCompatUpdateGuideSheet: View {
     }
 
     private var checkAgain: PocketIonSheetAction {
-        let title = lang.t("Check again", "重新检查")
-        let run = {
+        // Not in words: they would leave the title no room.
+        .init(lang.t("Check again", "重新检查"), systemImage: "arrow.clockwise") {
             onRetryCheck()
             dismiss()
         }
-        // With the largest text the words would leave the title no room.
-        return dynamicTypeSize.isAccessibilitySize
-            ? .init(title, systemImage: "arrow.clockwise", run: run)
-            : .init(title, run: run)
     }
 
     private var versions: some View {
@@ -271,7 +266,7 @@ struct DesktopCompatUpdateGuideSheet: View {
         case .updatePC, .checkVersions:
             PocketIonSheetSection {
                 ForEach(Array(updateSteps.enumerated()), id: \.offset) { index, step in
-                    HStack(alignment: .firstTextBaseline, spacing: PocketIonSpacing.s10) {
+                    HStack(alignment: .firstTextBaseline, spacing: PocketIonSpec.Distance.inline) {
                         Text("\(index + 1).")
                             .foregroundStyle(AntigravityTheme.inkSecondary)
                             .monospacedDigit()
@@ -304,24 +299,11 @@ struct DesktopCompatUpdateGuideSheet: View {
         return nil
     }
 
-    /// Short, because it shares the row with Check again. What to update stands under it.
     private var sheetTitle: String {
         switch assessment.settingsStatus {
-        case .updatePC, .updateApp:
-            return lang.t("Update", "更新")
-        case .checkVersions, .compatible:
-            return lang.t("Versions", "版本")
-        }
-    }
-
-    private var sheetSubtitle: String? {
-        switch assessment.settingsStatus {
-        case .updatePC:
-            return "Antigravity"
-        case .updateApp:
-            return "PocketIon"
-        case .checkVersions, .compatible:
-            return nil
+        case .updatePC: "\(PocketIonWords.update(lang)) Antigravity"
+        case .updateApp: "\(PocketIonWords.update(lang)) PocketIon"
+        case .checkVersions, .compatible: PocketIonWords.versions(lang)
         }
     }
 

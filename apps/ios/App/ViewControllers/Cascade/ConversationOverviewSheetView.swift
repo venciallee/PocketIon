@@ -324,7 +324,6 @@ public struct ConversationOverviewSheetView: View {
         opens: @escaping () -> DrilldownRoute
     ) -> some View {
         Button {
-            AntigravityHaptics.selection()
             store.selectedArtifactPath = artifact.artifactPath
             navigationPath.append(opens())
         } label: {
@@ -353,7 +352,6 @@ public struct ConversationOverviewSheetView: View {
         PocketIonSheetSection(ArtifactCodeChanges.title(changedFiles.count, lang)) {
             ForEach(changedFiles) { file in
                 Button {
-                    AntigravityHaptics.selection()
                     navigationPath.append(.fileDiff(filePath: file.filePath))
                 } label: {
                     fileRow(file)
@@ -433,7 +431,6 @@ public struct ConversationOverviewSheetView: View {
             isWide: true,
             identifier: "btn-overview-open-diff-review"
         ) {
-            AntigravityHaptics.selection()
             store.presentedSheet = nil
             store.activeRoute = .turnDiffReview
         }
@@ -448,7 +445,6 @@ public struct ConversationOverviewSheetView: View {
             ForEach(linkedPullRequests) { pr in
                 if let url = URL(string: pr.url) {
                     Button {
-                        AntigravityHaptics.selection()
                         store.markPullRequestOpenedExternally(pr)
                         openURL(url)
                     } label: {

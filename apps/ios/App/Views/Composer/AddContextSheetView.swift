@@ -130,7 +130,7 @@ public struct AddContextSheetView: View {
     }
 
     private var tiles: some View {
-        HStack(spacing: PocketIonSpacing.s10) {
+        HStack(spacing: PocketIonSpec.Distance.inline) {
             if let onPickPhotos {
                 PocketIonSheetActionTile(
                     systemImage: "photo.fill",
@@ -203,7 +203,6 @@ public struct AddContextSheetView: View {
             isNewConversationContext ? lang.t("New conversations", "新对话") : lang.t("This conversation", "当前对话")
         ) {
             Button {
-                AntigravityHaptics.selection()
                 path.append(.permission)
             } label: {
                 PocketIonListRow(
@@ -227,7 +226,6 @@ public struct AddContextSheetView: View {
         action: @escaping () -> Void
     ) -> some View {
         Button {
-            AntigravityHaptics.selection()
             action()
         } label: {
             PocketIonListRow(
@@ -245,7 +243,6 @@ public struct AddContextSheetView: View {
     private var browserRow: some View {
         let isAdded = store.composerWorkflowCommand?.trimmingCharacters(in: .whitespacesAndNewlines) == Self.browserCommand
         return Button {
-            AntigravityHaptics.selection()
             if let onActivateBrowserWorkflow {
                 onActivateBrowserWorkflow()
             } else {

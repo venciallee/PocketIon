@@ -139,7 +139,6 @@ struct AddContextBrowsePage: View {
     }
 
     private func retry() {
-        AntigravityHaptics.selection()
         retries += 1
     }
 
@@ -242,7 +241,6 @@ struct AddContextBrowsePage: View {
     }
 
     private func goUp() {
-        AntigravityHaptics.selection()
         guard !currentPath.isEmpty, currentPath != rootPath else { return go(to: "", leavingRoot: true) }
         let parent = RemoteFolderPathUtils.parentPath(of: currentPath) ?? ""
         let isAboveRoot = parent.isEmpty || parent == rootPath || !parent.hasPrefix(rootPath)
@@ -252,7 +250,6 @@ struct AddContextBrowsePage: View {
     private func open(_ folder: WorkspaceFileSearchItem) {
         let path = Self.path(of: folder.uri)
         guard !path.isEmpty else { return }
-        AntigravityHaptics.selection()
         if rootUri.isEmpty { pickedRootUri = folder.uri }
         go(to: path)
     }

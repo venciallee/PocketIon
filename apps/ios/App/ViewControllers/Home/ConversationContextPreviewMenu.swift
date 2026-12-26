@@ -107,8 +107,8 @@ public struct ConversationContextPreviewMenu: View {
             }
         }
         .accessibilityIdentifier("sheet-context-preview")
-        .alert(lang.t("Rename conversation", "重命名会话"), isPresented: $isRenameAlertPresented) {
-            TextField(lang.t("Conversation name", "会话名称"), text: $renameDraftTitle)
+        .alert(lang.t("Rename conversation", "重命名对话"), isPresented: $isRenameAlertPresented) {
+            TextField(lang.t("Conversation name", "对话名称"), text: $renameDraftTitle)
             Button(lang.t("Cancel", "取消"), role: .cancel) {}
             Button(lang.t("Save", "保存")) {
                 let trimmed = renameDraftTitle.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -121,7 +121,7 @@ public struct ConversationContextPreviewMenu: View {
         }
         .pocketIonConfirmDialog(
             isPresented: $isDeleteConfirmPresented,
-            title: lang.t("Delete conversation?", "删除此会话？"),
+            title: lang.t("Delete conversation?", "删除此对话？"),
             message: lang.t(
                 "\"\(targetTitle)\" will be permanently deleted.",
                 "“\(targetTitle)”将被永久删除，无法恢复。"

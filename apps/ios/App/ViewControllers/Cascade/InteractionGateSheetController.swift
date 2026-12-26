@@ -58,7 +58,7 @@ public struct InteractionGateSheetController: View {
             } else {
                 PocketIonModalSheet(
                     .list,
-                    header: .title(PocketIonWords.needsReview(store.appearancePreferences.language)),
+                    header: .title(PocketIonWords.needsYou(store.appearancePreferences.language)),
                     onClose: { store.presentedSheet = nil }
                 ) {
                     approvalView

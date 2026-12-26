@@ -175,8 +175,8 @@ public struct FeedbackIssueSheetView: View {
                         .foregroundStyle(PocketIonAccentSlot.emerald.glyphColor)
                         .padding(.top, 2)
                     Text(language.t(
-                        "Never included: conversations, prompts, code, file paths, host names, or screenshots.",
-                        "绝不附带：对话内容、提示词、代码、文件路径、主机名或截图。"
+                        "Never included: conversations, prompts, code, file paths, computer names, or screenshots.",
+                        "绝不附带：对话内容、提示词、代码、文件路径、电脑名称或截图。"
                     ))
                     .pocketIonFont(.caption1, maxPointSize: 13)
                     .foregroundStyle(AntigravityTheme.inkSecondary)
@@ -327,7 +327,7 @@ public struct FeedbackIssueSheetView: View {
             return language.t("Connect again", "重新连接 GitHub")
         }
         if activeError != nil {
-            return language.t("Try again", "重试提交")
+            return PocketIonWords.retry(language)
         }
         if githubService.isConnected {
             return language.t("Post issue", "提交 Issue")

@@ -29,6 +29,7 @@ public struct SingleFileDiffSheetView: View {
     @State private var hasFinishedInitialLoad: Bool = false
     @State private var loadFailure: DiffLoadFailure? = nil
     @State private var didCopy: Bool = false
+    @State private var copies = 0
 
     public init(
         store: AntigravitySessionStore,
@@ -182,26 +183,6 @@ public struct SingleFileDiffSheetView: View {
         return nil
     }
 
-    private var additionsCount: Int {
-        if let ca = matchedCodeAction, ca.additions > 0 || ca.deletions > 0 {
-            return ca.additions
-        }
-        if let patch = matchedLivePatch {
-            return patch.additions
-        }
-        return resolvedDiffLines.filter { $0.kind == .addition }.count
-    }
-
-    private var deletionsCount: Int {
-        if let ca = matchedCodeAction, ca.additions > 0 || ca.deletions > 0 {
-            return ca.deletions
-        }
-        if let patch = matchedLivePatch {
-            return patch.deletions
-        }
-        return resolvedDiffLines.filter { $0.kind == .deletion }.count
-    }
-
     private var totalChangedFilesCount: Int {
         store.isVerificationMode ? store.activeTurnDiffs.count : store.effectiveLiveTurnDiffs.count
     }
@@ -258,6 +239,15 @@ public struct SingleFileDiffSheetView: View {
         .task(id: "\(filePath)#\(stepIndex ?? -1)") {
             await loadIfNeeded(forceTurnDiffReload: false)
         }
+        .task(id: copies) {
+            guard copies > 0 else { return }
+            do {
+                try await Task.sleep(for: .milliseconds(PocketIonSpec.Toast.plain))
+                didCopy = false
+            } catch {
+                return // Copied again: the next run takes the check away.
+            }
+        }
         .accessibilityIdentifier("sheet-single-file-diff")
     }
 
@@ -284,7 +274,8 @@ public struct SingleFileDiffSheetView: View {
                     systemImage: didCopy ? "checkmark" : "doc.on.doc"
                 ) {
                     copyText(buildCopyablePayload(mode: mode, diffLines: diffLines, textContent: textContent))
-                    showCopied()
+                    didCopy = true
+                    copies += 1
                 }
                 : nil,
             identifiers: .init(
@@ -307,15 +298,6 @@ public struct SingleFileDiffSheetView: View {
             contentBody(diffLines: diffLines, textContent: textContent, mode: mode)
         } pinned: {
             pinned()
-        }
-    }
-
-    private func showCopied() {
-        AntigravityHaptics.selection()
-        didCopy = true
-        Task {
-            try? await Task.sleep(for: .seconds(PocketIonSpec.Wait.say))
-            didCopy = false
         }
     }
 
@@ -514,7 +496,6 @@ public struct SingleFileDiffSheetView: View {
             ),
             accessibilityIdentifier: "btn-single-file-open-full-review"
         ) {
-            AntigravityHaptics.selection()
             store.selectedDiffFilePath = displayPath
             store.presentedSheet = nil
             dismiss()

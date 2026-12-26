@@ -2418,7 +2418,7 @@ public struct CommandOutputFullScreenSheetView: View {
             return lang.t("Finished in \(durationLabel)", "用时 \(durationLabel)")
         }
         if let code = exitCode, code != 0 {
-            return lang.t("Exited with code \(code)", "退出码 \(code)")
+            return lang.t("Failed · exit \(code)", "失败 · 退出码 \(code)")
         }
         return lang.t("Finished", "已完成")
     }
@@ -2473,7 +2473,6 @@ public struct CommandOutputFullScreenSheetView: View {
     }
 
     private func copy() {
-        AntigravityHaptics.selection()
         MarkdownClipboardHelper.copyText(output.isEmpty ? commandLine : "\(commandLine)\n\n\(output)")
         didCopy = true
         copyResetTask?.cancel()

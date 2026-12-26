@@ -93,7 +93,6 @@ public struct DisplayOptionsSheetView: View {
             .short,
             header: .title(lang.t("Display options", "显示选项")),
             action: .init(lang.t("Reset", "重置")) {
-                AntigravityHaptics.selection()
                 store.resetDisplayOptions()
             },
             identifiers: .init(close: "sheet-done-btn", action: "sheet-reset-btn"),
@@ -236,7 +235,6 @@ public struct DisplayOptionsSheetView: View {
 
     private var markAllAsRead: some View {
         Button {
-            AntigravityHaptics.selection()
             store.markAllConversationsAsRead()
         } label: {
             PocketIonListRow(

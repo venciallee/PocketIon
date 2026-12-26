@@ -50,7 +50,6 @@ struct ActivityTaskRow: View {
         // Each minute, for VoiceOver. The time at the right counts on by itself.
         AtPageNow { page in
             Button {
-                AntigravityHaptics.selection()
                 open()
             } label: {
                 row
