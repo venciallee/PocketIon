@@ -186,7 +186,6 @@ import dev.antigravity.shared.model.DynamicWorkflowPayload
 import dev.antigravity.shared.model.EvidenceRowPosition
 import dev.antigravity.shared.model.ForkConversationTarget
 import dev.antigravity.shared.model.LongText
-import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UserPromptCapsuleParser
 import dev.antigravity.shared.model.canRevertUserStep
 import dev.antigravity.shared.model.GitHubPullRequestInfo

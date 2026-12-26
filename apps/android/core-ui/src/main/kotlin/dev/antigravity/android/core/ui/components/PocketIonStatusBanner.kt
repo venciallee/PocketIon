@@ -25,7 +25,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,7 +36,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -50,16 +48,9 @@ import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
+import dev.antigravity.android.core.ui.theme.isAccessibilityTextSize
 import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeWords
-
-private const val LARGE_TEXT_SCALE = 1.5f
-
-/** Text at 150 % or more: a button leaves the text's line, and a toast has a third one. */
-val isLargeText: Boolean
-    @Composable
-    @ReadOnlyComposable
-    get() = LocalDensity.current.fontScale >= LARGE_TEXT_SCALE
 
 /** How much a [PocketIonStatusBanner] asks for. Only its icon and a light wash say it, the text stays in ink. */
 enum class PocketIonBannerTone {
@@ -117,7 +108,7 @@ fun PocketIonStatusBanner(
     } else {
         null
     }
-    val isActionBelow = isLargeText || onDismiss != null
+    val isActionBelow = isAccessibilityTextSize() || onDismiss != null
 
     BannerSurface(tone = tone, animated = animated, holdAction = holdAction, modifier = modifier) {
         Row(

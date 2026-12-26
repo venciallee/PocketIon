@@ -54,6 +54,7 @@ import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
+import dev.antigravity.android.core.ui.theme.isAccessibilityTextSize
 import dev.antigravity.shared.model.ActionFeedback
 import dev.antigravity.shared.model.ActionFeedbackKind
 import dev.antigravity.shared.model.ActionFeedbackTone
@@ -146,7 +147,7 @@ private fun PocketIonSnackbar(feedback: ActionFeedback, onAction: () -> Unit, on
         Snackbar(
             action = action,
             dismissAction = close,
-            actionOnNewLine = action != null && isLargeText,
+            actionOnNewLine = action != null && isAccessibilityTextSize(),
             shape = shape,
             containerColor = colors.surfacePopover,
             contentColor = colors.inkReading,
@@ -171,7 +172,7 @@ private fun PocketIonSnackbar(feedback: ActionFeedback, onAction: () -> Unit, on
                 Text(
                     text = feedback.localizedText(language.isChinese),
                     style = style.typography.bodyMedium,
-                    maxLines = if (isLargeText) UeSpec.Limit.TOAST_LINES_LARGE_TEXT else UeSpec.Limit.TOAST_LINES,
+                    maxLines = if (isAccessibilityTextSize()) UeSpec.Limit.TOAST_LINES_LARGE_TEXT else UeSpec.Limit.TOAST_LINES,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
