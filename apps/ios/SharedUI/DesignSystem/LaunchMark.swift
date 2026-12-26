@@ -121,8 +121,27 @@ extension View {
         _ flight: LaunchFlight?,
         effect: @escaping (Double) -> Effect
     ) -> some View {
-        animation(flight == nil ? nil : .linear(duration: LaunchPlan.done)) { content in
+        animation(flight.map { Animation(LaunchClock(goAt: $0.goAt)) }) { content in
             content.modifier(effect(flight == nil ? 0 : LaunchPlan.done))
         }
+    }
+}
+
+/// Runs evenly from go to the end, on the clock of the ring. SwiftUI counts from the first frame it has ready, and at a
+/// cold start that one comes late: Home would lag behind its ring, and a mark come after its ion.
+nonisolated private struct LaunchClock: CustomAnimation {
+    /// On the clock of Core Animation.
+    let goAt: Double
+
+    private struct Began: AnimationStateKey {
+        static let defaultValue: Double? = nil
+    }
+
+    func animate<V: VectorArithmetic>(value: V, time: TimeInterval, context: inout AnimationContext<V>) -> V? {
+        // Asked for once: from then on SwiftUI's own time is that of the frame it draws.
+        let began = context.state[Began.self] ?? ProcessInfo.processInfo.systemUptime - time
+        context.state[Began.self] = began
+        let progress = LaunchPlan.progress(at: began + time, goAt: goAt)
+        return progress < 1 ? value.scaled(by: progress) : nil
     }
 }

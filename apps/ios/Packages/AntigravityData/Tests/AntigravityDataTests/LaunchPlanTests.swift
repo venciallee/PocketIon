@@ -191,6 +191,17 @@ struct LaunchPlanTests {
         #expect(isNear(0.35, LaunchPlan.markScale(.icon, sinceLanding: 0), 0.001))
     }
 
+    /// SwiftUI draws a view in its full size when its transform can't be inverted. A mark would be there before its ion.
+    @Test
+    func whatIsHiddenIsStillATransform() {
+        let hidden = LaunchPlan.scaling(by: 0, around: CGPoint(x: 8, y: 8))
+        #expect(hidden.a * hidden.d - hidden.b * hidden.c > 0)
+        let mark = CGRect(x: 0, y: 0, width: 16, height: 16).applying(hidden)
+        #expect(mark.width < 0.1)
+        #expect(isNear(8, mark.midX, 0.001))
+        #expect(LaunchPlan.scaling(by: 0.9, around: .zero).a == 0.9)
+    }
+
     // MARK: Home and the launch picture
 
     @Test

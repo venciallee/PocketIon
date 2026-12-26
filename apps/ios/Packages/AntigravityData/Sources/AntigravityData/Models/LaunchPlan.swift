@@ -159,6 +159,9 @@ public enum LaunchPlan {
     /// Home and all its marks stand still: whatever scaled or hid them is taken off.
     public static func isDone(_ sinceGo: Double) -> Bool { sinceGo >= done }
 
+    /// How much of the way from go to the end is over at `clock`. `goAt` is on the same clock.
+    public static func progress(at clock: Double, goAt: Double) -> Double { share(clock - goAt, done) }
+
     // MARK: Turning
 
     /// How far the ring has turned. `go` is nil while it waits: when its first round has slowed down to 900 ms a round
@@ -201,8 +204,12 @@ public enum LaunchPlan {
 
     // MARK: Helpers
 
+    /// Far less than a pixel of a mark. SwiftUI draws what has a transform without an inverse in its full size.
+    private static let hidden = 0.001
+
     public static func scaling(by scale: Double, around middle: CGPoint) -> CGAffineTransform {
-        CGAffineTransform(translationX: middle.x, y: middle.y)
+        let scale = max(scale, hidden)
+        return CGAffineTransform(translationX: middle.x, y: middle.y)
             .scaledBy(x: scale, y: scale)
             .translatedBy(x: -middle.x, y: -middle.y)
     }

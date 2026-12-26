@@ -280,6 +280,20 @@ struct LaunchMotionTests {
         #expect(flight.ions.first?.y == -180)
     }
 
+    /// The ring runs on Core Animation's clock. Home and its marks follow the same one, however late they are drawn first.
+    @Test
+    func homeAndItsMarksRunOnTheRingsClock() throws {
+        clock.move(to: 7)
+        let launch = started()
+        launch.dataReady()
+        clock.move(to: 7.301)
+        let flight = try #require(launch.flight)
+        #expect(abs(flight.goAt - 7.3) < 0.002)
+        #expect(LaunchPlan.progress(at: flight.goAt - 1, goAt: flight.goAt) == 0)
+        #expect(abs(LaunchPlan.progress(at: flight.goAt + 0.065, goAt: flight.goAt) - 0.065) < 0.000_1)
+        #expect(LaunchPlan.progress(at: flight.goAt + 5, goAt: flight.goAt) == 1)
+    }
+
     @Test
     func aMarkThatChangedPlacesCountsOnce() {
         let launch = started()
@@ -579,9 +593,14 @@ struct LaunchDataReadyTests {
         cold.prepareFastLaunchSessionState(environment: [:])
         #expect(cold.hasPairedBackend)
         #expect(!cold.isLaunchDataReady)
+        // The computer's ion has the color of the ring from the first picture on, never of a computer nobody has asked.
+        #expect(cold.shownHostStatus(for: cold.selectedHostScope).state == .trying)
 
         #expect(await cold.hydrateForLaunch() != nil)
         #expect(cold.isLaunchDataReady)
+        #expect(cold.shownHostStatus(for: cold.selectedHostScope).state == .trying)
+        cold.isDeviceNetworkReachable = false
+        #expect(cold.shownHostStatus(for: cold.selectedHostScope).state == .offline)
         #expect(cold.summaries.map(\.cascadeId) == ["cid-launch-1"])
         let project = try #require(cold.defaultProject(in: cold.projects.filter { !$0.isNoProject }))
         #expect(project.name == "ledger-svc")

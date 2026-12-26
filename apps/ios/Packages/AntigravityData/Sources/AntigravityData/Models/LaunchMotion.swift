@@ -32,6 +32,8 @@ public struct LaunchFlight: Equatable, Sendable {
 
     public let ring: LaunchRing
     public let go: Double
+    /// Go on the clock of `LaunchMotion`, for what is drawn by somebody with a time of their own.
+    public let goAt: Double
     /// The middle of the screen in Home's space. Home grows out of it.
     public let middle: CGPoint
     public let ions: [Ion]
@@ -329,7 +331,7 @@ public final class LaunchMotion {
                   let landsAt = ring.landsAt(x: x, y: y) else { return nil }
             return LaunchFlight.Ion(owner: owner, mark: mark, tint: tint, landsAt: landsAt, x: x, y: y)
         }
-        return LaunchFlight(ring: ring, go: go, middle: middle, ions: ions)
+        return LaunchFlight(ring: ring, go: go, goAt: (startedAt ?? 0) + go, middle: middle, ions: ions)
     }
 
     /// All of it is gone at once.
