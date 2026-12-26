@@ -49,7 +49,9 @@ fun CreateProjectScreen(
     val connection by coordinator.connectionState.collectAsStateWithLifecycle()
     val isDemo = coordinator.isVerificationMode
     val targets = remember(connection, isDemo) { connection.resolveNewProjectTargets(isVerificationMode = isDemo) }
-    val form = remember(coordinator) { NewProjectForm(isDemo, targets) }
+    val form = remember(coordinator) {
+        NewProjectForm(isDemo, startName = if (coordinator.isVerificationMode) "ledger-svc" else "", targets = targets)
+    }
     LaunchedEffect(targets) { form.update(targets) }
     val repos = if (isDemo) workspace.availableRepos.ifEmpty { defaultFallbackRepos } else workspace.availableRepos
     val links = rememberLinkOpener()

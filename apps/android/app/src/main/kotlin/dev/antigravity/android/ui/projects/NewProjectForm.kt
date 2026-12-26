@@ -12,19 +12,18 @@ import dev.antigravity.shared.model.ProjectRuntimeTarget
 import dev.antigravity.shared.model.ProjectSourceKind
 import dev.antigravity.shared.model.RemoteFolderPathUtils
 
-private const val DEMO_NAME = "ledger-svc"
 private const val NAME_OF_LAST_RESORT = "new-project"
 
 /** What is typed and picked in New project, and what follows from it. */
 @Stable
-internal class NewProjectForm(private val isDemo: Boolean, targets: NewProjectTargetResolution) {
+internal class NewProjectForm(private val isDemo: Boolean, startName: String, targets: NewProjectTargetResolution) {
     var targets by mutableStateOf(targets)
         private set
     private var wantedPlace by mutableStateOf(targets.defaultRuntime ?: ProjectRuntimeTarget.CLOUD)
     private var hostId by mutableStateOf(targets.defaultHost?.instanceId)
 
-    var name by mutableStateOf(if (isDemo) DEMO_NAME else "")
-    private var filledInName by mutableStateOf(name)
+    var name by mutableStateOf(startName)
+    private var filledInName by mutableStateOf(startName)
     var folder by mutableStateOf("")
 
     var source by mutableStateOf(ProjectSourceKind.NONE)
