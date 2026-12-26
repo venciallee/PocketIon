@@ -3,6 +3,7 @@ package dev.antigravity.android.ui.chat
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -10,6 +11,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.ui.automations.AutomationLiveHost
+import dev.antigravity.shared.platform.NetworkReachabilityStatus
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
@@ -53,22 +55,24 @@ class AddContextFolderStatesTest {
 
     private fun waitFor(tag: String) = composeRule.waitUntil("no $tag", WAIT_MS) { exists(tag) }
 
-    private fun waitForRing(label: String) = composeRule.waitUntil("no ring: $label", WAIT_MS) {
+    private fun waitForBars(label: String) = composeRule.waitUntil("no bars: $label", WAIT_MS) {
         composeRule.onAllNodes(hasContentDescription(label)).fetchSemanticsNodes().isNotEmpty()
     }
 
     private fun holdAnswers() = CompletableDeferred<Unit>().also { host.gate = it }
 
     @Test
-    fun `a ring, then what it waits for, then an empty folder`() {
+    fun `grey bars, then what it waits for, a way out, and then an empty folder`() {
         host.answers["ReadDir"] = NOTHING
         val answer = holdAnswers()
         open("ctx-menu-files")
-        waitForRing("Loading files")
+        waitForBars("Loading files")
         assertFalse(exists(EMPTY))
         composeRule.mainClock.advanceTimeBy(2_500)
         composeRule.onNodeWithTag("loading-says").assertIsDisplayed()
         composeRule.onNodeWithText("Connecting to MacBook Pro").assertIsDisplayed()
+        composeRule.mainClock.advanceTimeBy(8_000)
+        composeRule.onNodeWithTag("btn-loading-way-out").assertIsDisplayed()
 
         answer.complete(Unit)
         waitFor(EMPTY)
@@ -90,11 +94,12 @@ class AddContextFolderStatesTest {
             assertFalse("called empty in frame $frame", exists(EMPTY))
         }
         composeRule.mainClock.autoAdvance = true
-        waitForRing("Loading the folder")
+        waitForBars("Loading the folder")
 
         answer.complete(Unit)
         waitFor(EMPTY)
         composeRule.onNodeWithText("No subfolders here").assertIsDisplayed()
+        composeRule.onNodeWithText("You can use this folder itself.").assertIsDisplayed()
         composeRule.onNodeWithText("Select this folder").assertIsDisplayed()
         composeRule.onNodeWithTag("btn-ctx-select-current-folder").performClick()
         composeRule.onNodeWithText("Selected current folder").assertIsDisplayed()
@@ -122,20 +127,48 @@ class AddContextFolderStatesTest {
     fun `a folder that could not be read is not called empty, and Retry reads it`() {
         host.failsWith = HttpStatusCode.GatewayTimeout
         open("ctx-menu-files")
-        waitFor("ctx-workspace-error-banner")
+        waitFor(FAILED)
+        composeRule.onNodeWithText("Couldn’t load files").assertIsDisplayed()
+        composeRule.onNodeWithText("MacBook Pro didn’t answer.").assertIsDisplayed()
         assertFalse(exists(EMPTY))
 
         host.answers["ReadDir"] = DOCS_AND_README
         host.failsWith = null
         composeRule.onNodeWithTag("btn-ctx-workspace-retry").performClick()
         waitFor(README)
-        assertFalse(exists("ctx-workspace-error-banner"))
+        assertFalse(exists(FAILED))
+    }
+
+    @Test
+    fun `an error is said in words, an expired sign-in too, and neither is an empty folder`() {
+        host.failsWith = HttpStatusCode.InternalServerError
+        open("ctx-menu-files")
+        waitFor(FAILED)
+        composeRule.onNodeWithText("MacBook Pro answered with an error.").assertIsDisplayed()
+
+        host.failsWith = HttpStatusCode.Unauthorized
+        composeRule.onNodeWithTag("btn-ctx-workspace-retry").performClick()
+        composeRule.waitUntil("no Google sign-in", WAIT_MS) {
+            composeRule.onAllNodes(hasText("Your Google sign-in has expired. Sign in again, then retry.")).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertFalse(exists(EMPTY))
+    }
+
+    @Test
+    fun `an offline computer is named, and nobody calls its folder empty`() {
+        host.failsWith = HttpStatusCode.GatewayTimeout
+        host.coordinator.connectionStore.onNetworkStatusChanged(NetworkReachabilityStatus.Unsatisfied)
+        open("ctx-menu-files")
+        waitFor(FAILED)
+        composeRule.onNodeWithText("MacBook Pro is offline").assertIsDisplayed()
+        assertFalse(exists(EMPTY))
     }
 
     private companion object {
         const val WAIT_MS = 20_000L
         const val ROOT = "file:///Users/dev/sample-repo"
         const val EMPTY = "ctx-workspace-empty-state"
+        const val FAILED = "ctx-workspace-error-card"
         const val README = "context-candidate-file:README.md"
         const val NOTHING = """{"entries":[]}"""
         const val DOCS_AND_README =

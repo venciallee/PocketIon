@@ -10,8 +10,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.ui.AwaitedComputer
-import dev.antigravity.android.ui.artifactsPageContent
 import dev.antigravity.android.ui.automations.AutomationLiveHost
+import dev.antigravity.android.ui.conversationPageContent
 import dev.antigravity.android.ui.orStays
 import dev.antigravity.shared.domain.DiffLoadFailure
 import dev.antigravity.shared.model.PageContent
@@ -52,7 +52,7 @@ class PlanPageStatesTest {
         computer: AwaitedComputer = online,
         hasRead: Boolean = false,
         hasContent: Boolean = false,
-    ) = artifactsPageContent(hasContent, hasRead, failure, computer)
+    ) = conversationPageContent(hasContent, hasRead, failure, computer)
 
     @Test
     fun `only artifacts that were read can be none`() {
@@ -149,6 +149,16 @@ class PlanPageStatesTest {
     }
 
     @Test
+    fun `a plan whose text was refused is not called missing`() {
+        host.answers["GetArtifactSnapshots"] = SAMPLE_ANSWER
+        host.failingMethods["ReadFile"] = HttpStatusCode.Unauthorized
+        open()
+        waitFor("plan-load-failed")
+        composeRule.onNodeWithText(GOOGLE_SIGN_IN).assertIsDisplayed()
+        assertFalse(exists("plan-empty-state"))
+    }
+
+    @Test
     fun `an offline computer is named`() {
         host.failsWith = HttpStatusCode.GatewayTimeout
         host.coordinator.connectionStore.onNetworkStatusChanged(NetworkReachabilityStatus.Unsatisfied)
@@ -179,8 +189,8 @@ class PlanPageStatesTest {
     @Test
     fun `changes that were refused through the relay ask for the Google sign-in`() {
         val failure = DiffLoadFailure(DiffLoadFailure.Kind.AUTH, "HTTP 401", REFUSED.copy(isHostRefusal = false))
-        showChanges(PageContent.REFUSED, failure)
-        composeRule.onNodeWithText("MacBook Pro refused access").assertIsDisplayed()
+        showChanges(PageContent.FAILED, failure)
+        composeRule.onNodeWithText("Couldn’t load changes").assertIsDisplayed()
         composeRule.onNodeWithText(GOOGLE_SIGN_IN).assertIsDisplayed()
         composeRule.onNodeWithTag("diff-empty-state").assertDoesNotExist()
     }

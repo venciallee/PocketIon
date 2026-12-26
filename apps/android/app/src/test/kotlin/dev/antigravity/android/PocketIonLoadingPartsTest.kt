@@ -153,6 +153,29 @@ class PocketIonLoadingPartsTest {
     }
 
     @Test
+    fun `what is there stays until the bars come`() {
+        isWaiting = false
+        showList()
+        frame()
+        assertShows(CONTENT)
+        composeRule.runOnUiThread { isWaiting = true }
+        repeat(12) {
+            frame()
+            assertShows(CONTENT)
+        }
+        answers()
+        repeat(40) {
+            assertShows(CONTENT)
+            frame()
+        }
+
+        composeRule.runOnUiThread { isWaiting = true }
+        frame()
+        forward(400)
+        assertShows(BARS)
+    }
+
+    @Test
     fun `in a sheet they are there at once`() {
         showList(atOnce = true)
         assertShows(BARS)
@@ -189,7 +212,6 @@ class PocketIonLoadingPartsTest {
                     isWorking = true
                 },
                 isLoading = isWorking,
-                loadingDescription = "Retrying",
                 modifier = Modifier.testTag(BUTTON),
             )
         }

@@ -1,6 +1,7 @@
 package dev.antigravity.android.ui.automations
 
 import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
@@ -11,12 +12,15 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import dev.antigravity.android.core.ui.components.rememberPocketIonLoadingState
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.ui.AwaitedComputer
+import dev.antigravity.android.ui.LocalGoogleSignIn
 import dev.antigravity.shared.domain.WorkspaceAndAutomationState
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.PageContent
+import dev.antigravity.shared.model.SheetListFailure
 import dev.antigravity.shared.model.UnavailableAutomationHost
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.CompletableDeferred
@@ -39,6 +43,7 @@ class AutomationsEmptyStateTest {
 
     private var retries = 0
     private var started = 0
+    private var signIns = 0
 
     // region Which of them it is
 
@@ -50,14 +55,14 @@ class AutomationsEmptyStateTest {
         computer: AwaitedComputer = online,
         needsGoogleSignIn: Boolean = false,
         hasContent: Boolean = false,
-    ) = automationsPageContent(state, hasContent, computer, needsGoogleSignIn)
+    ) = automationsPageContent(state, hasContent, computer, state.whyAutomationsAreMissing(needsGoogleSignIn))
 
     private fun read(vararg missing: UnavailableAutomationHost, error: String? = null, isRefused: Boolean = false) =
         WorkspaceAndAutomationState(
             hasLoadedAutomations = true,
             unavailableAutomationHosts = missing.toList(),
             automationsLoadError = error,
-            wereAutomationsRefused = isRefused,
+            automationsLoadFailure = REFUSED.takeIf { isRefused },
         )
 
     private fun host(name: String, isOffline: Boolean = false, needsSignIn: Boolean = false) =
@@ -82,7 +87,7 @@ class AutomationsEmptyStateTest {
 
     @Test
     fun `a 401 or 403 is never an empty list`() {
-        assertEquals(PageContent.REFUSED, contentOf(read(host("Antigravity Cloud", needsSignIn = true))))
+        assertEquals("Google's answer", PageContent.FAILED, contentOf(read(host("Antigravity Cloud", needsSignIn = true))))
         assertEquals(PageContent.REFUSED, contentOf(read(error = "HTTP 401", isRefused = true)))
         assertEquals(PageContent.REFUSED, contentOf(read(error = "HTTP 401", isRefused = true), computer = offline))
     }
@@ -117,19 +122,21 @@ class AutomationsEmptyStateTest {
         computers: List<String> = listOf("MacBook Pro"),
         language: AppLanguage = AppLanguage.ENGLISH,
         isTryingAgain: Boolean = false,
-        signsInToGoogle: Boolean = false,
+        failure: SheetListFailure? = null,
     ) = composeRule.setContent {
         AntigravityTheme(darkTheme = true, language = language) {
-            AutomationsNothing(
-                content = content,
-                computers = computers,
-                loading = rememberPocketIonLoadingState(isLoading = content == PageContent.BARS),
-                isTryingAgain = isTryingAgain,
-                signsInToGoogle = signsInToGoogle,
-                onRetry = { retries += 1 },
-                onNewAutomation = { started += 1 },
-                hostAccessory = { Text("The computer", Modifier.testTag(HOST)) },
-            )
+            CompositionLocalProvider(LocalGoogleSignIn provides { signIns += 1 }) {
+                AutomationsNothing(
+                    content = content,
+                    computers = computers,
+                    loading = rememberPocketIonLoadingState(isLoading = content == PageContent.BARS),
+                    isTryingAgain = isTryingAgain,
+                    failure = failure,
+                    onRetry = { retries += 1 },
+                    onNewAutomation = { started += 1 },
+                    hostAccessory = { Text("The computer", Modifier.testTag(HOST)) },
+                )
+            }
         }
     }
 
@@ -193,10 +200,22 @@ class AutomationsEmptyStateTest {
     }
 
     @Test
-    fun `an expired Google sign-in is not looked for on the computer`() {
-        show(PageContent.REFUSED, signsInToGoogle = true)
+    fun `an expired Google sign-in is not looked for on the computer, and its button opens the sign-in`() {
+        show(PageContent.FAILED, failure = GOOGLE)
+        composeRule.onNodeWithText("Couldn’t load automations").assertIsDisplayed()
         composeRule.onNodeWithText(GOOGLE_SIGN_IN).assertIsDisplayed()
-        composeRule.onNodeWithText("Sign in again on MacBook Pro, then retry.").assertDoesNotExist()
+        composeRule.onNodeWithText("Sign in to Google").performClick()
+        assertEquals(1, signIns)
+        assertEquals(0, retries)
+    }
+
+    @Test
+    fun `a computer that answered with an error is not called silent`() {
+        show(PageContent.FAILED, failure = SheetListFailure(SheetListFailure.Kind.OTHER, "HTTP 500: internal"))
+        composeRule.onNodeWithText("MacBook Pro answered with an error.").assertIsDisplayed()
+        composeRule.onNodeWithText("500", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("Retry").performClick()
+        assertEquals(1, retries)
     }
 
     @Test
@@ -286,10 +305,24 @@ class AutomationsEmptyStateTest {
     }
 
     @Test
+    fun `a prompt that is being written stays when the computer turns out to have none`() {
+        onPage(prepare = { it.failsWith = HttpStatusCode.InternalServerError }) { relay ->
+            waitFor("automations-not-loaded")
+            composeRule.onNodeWithText("MacBook Pro answered with an error.").assertExists()
+            composeRule.onNodeWithTag("input-automation-prompt").performTextInput(PROMPT)
+
+            relay.failsWith = null
+            composeRule.onNodeWithTag(ACTION).performClick()
+            waitFor("automations-empty-card")
+            composeRule.onNodeWithText(PROMPT).assertExists()
+        }
+    }
+
+    @Test
     fun `a page that was refused never says that there are none`() {
         onPage(prepare = { it.failsWith = HttpStatusCode.Unauthorized }) {
-            waitFor("automations-refused-card")
-            composeRule.onNodeWithText("MacBook Pro refused access").assertExists()
+            waitFor("automations-not-loaded")
+            composeRule.onNodeWithText("Couldn’t load automations").assertExists()
             composeRule.onNodeWithText(GOOGLE_SIGN_IN).assertExists()
             assertFalse(exists("automations-empty-card"))
             assertFalse(exists("automations-error-banner"))
@@ -303,7 +336,10 @@ class AutomationsEmptyStateTest {
         const val ACTION = "btn-state-action"
         const val BARS = "automations-syncing-indicator"
         const val GOOGLE_SIGN_IN = "Your Google sign-in has expired. Sign in again, then retry."
+        const val PROMPT = "Run the tests every night"
         const val WAIT_MS = 20_000L
+        val REFUSED = SheetListFailure(SheetListFailure.Kind.SIGN_IN)
+        val GOOGLE = REFUSED.copy(isHostRefusal = false)
         val CARDS = listOf(
             "automations-empty-card",
             "automations-not-loaded",

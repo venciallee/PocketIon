@@ -21,11 +21,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertWidthIsEqualTo
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
+import androidx.compose.ui.unit.width
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
 import dev.antigravity.android.core.ui.components.PocketIonLoadingContent
@@ -41,6 +44,8 @@ import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeWords
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -61,7 +66,7 @@ class AndroidUePartsTest {
         val name = "${if (dark) "DARK" else "LIGHT"}${if (fontScale > 1f) "_LARGE" else ""}"
     }
 
-    private fun pictures(name: String, waitedMs: Long = 400, check: () -> Unit = {}, part: @Composable () -> Unit) {
+    private fun pictures(name: String, waitedMs: Long = 400, check: (Look) -> Unit = {}, part: @Composable () -> Unit) {
         // The clock only moves when the test says so, and what turns is in the same place in every picture.
         composeRule.mainClock.autoAdvance = false
         var look by mutableStateOf(LOOKS.first())
@@ -87,7 +92,7 @@ class AndroidUePartsTest {
                 Snapshot.sendApplyNotifications()
             }
             composeRule.mainClock.advanceTimeBy(100)
-            check()
+            check(next)
             composeRule.onNodeWithTag(PART).captureRoboImage("build/outputs/android_ue/PART_${name}_${next.name}.png")
         }
     }
@@ -103,16 +108,34 @@ class AndroidUePartsTest {
     }
 
     @Test
-    fun bars() = pictures(name = "BARS") {
-        PocketIonSkeletonListCard(label = "branches", lines = 1, hasLead = false, animated = false)
-        PocketIonSkeletonListCard(label = "plugins", lines = 2, hasLead = true, animated = false)
+    fun bars() = pictures(
+        name = "BARS",
+        check = { look ->
+            assertRowsAreHigh("bars-one", rowHeight = UeSpec.Row.ONE, look)
+            assertRowsAreHigh("bars-two", rowHeight = UeSpec.Row.TWO, look)
+        },
+    ) {
+        PocketIonSkeletonListCard(label = "branches", lines = 1, hasLead = false, animated = false, modifier = Modifier.testTag("bars-one"))
+        PocketIonSkeletonListCard(label = "plugins", lines = 2, hasLead = true, animated = false, modifier = Modifier.testTag("bars-two"))
+    }
+
+    /** As high as the rows they stand for, and higher with large text. */
+    private fun assertRowsAreHigh(tag: String, rowHeight: Int, look: Look) {
+        val rows = UeSpec.Limit.SKELETON_ROWS
+        val expected = rows * rowHeight + (rows - 1) * ROW_GAP
+        val actual = composeRule.onNodeWithTag(tag).getUnclippedBoundsInRoot().height.value
+        if (look.fontScale == 1f) {
+            assertEquals("$tag in ${look.name}", expected, actual, 0.6f)
+        } else {
+            assertTrue("$tag in ${look.name}: $actual", actual > expected)
+        }
     }
 
     @Test
     fun longWait() = pictures(
         name = "LONG_WAIT",
         waitedMs = UeSpec.Wait.WAY_OUT + 100,
-        check = {
+        check = { _ ->
             composeRule.onNodeWithTag("loading-says").assertIsDisplayed()
             composeRule.onNodeWithTag("btn-loading-way-out").assertIsDisplayed()
         },
@@ -142,25 +165,42 @@ class AndroidUePartsTest {
         onActionClick = {},
     )
 
-    private fun assertCardIsWhole() {
+    private fun assertCardIsWhole(look: Look) {
         composeRule.onNodeWithText("Couldn’t load automations", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("MacBook Pro didn’t answer.", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("btn-state-action").assertIsDisplayed()
+        val button = composeRule.onNodeWithTag("btn-state-action").assertIsDisplayed().getUnclippedBoundsInRoot()
+        if (look.fontScale > 1f) return
+        val words = composeRule.onNodeWithText("Couldn’t load automations").getUnclippedBoundsInRoot()
+        assertEquals("the button", UeSpec.Button.BAR.toFloat(), button.height.value, 0.6f)
+        assertEquals("above the button", ABOVE_BUTTON, (button.top - words.bottom).value, 0.6f)
     }
 
     /** Under the button that rests, so that a change of its size can be seen. */
     @Test
-    fun workingButton() = pictures(name = "WORKING_BUTTON") {
+    fun workingButton() = pictures(
+        name = "WORKING_BUTTON",
+        check = { look ->
+            for (name in listOf("connect", "retry")) {
+                val rests = composeRule.onNodeWithTag("$name-false").getUnclippedBoundsInRoot()
+                val works = composeRule.onNodeWithTag("$name-true").getUnclippedBoundsInRoot()
+                assertEquals("width of $name in ${look.name}", rests.width.value, works.width.value, 0.6f)
+                assertEquals("height of $name in ${look.name}", rests.height.value, works.height.value, 0.6f)
+                if (look.fontScale == 1f) assertEquals(UeSpec.Button.BAR.toFloat(), rests.height.value, 0.6f)
+            }
+        },
+    ) {
         for (isLoading in listOf(false, true)) {
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                PocketIonPrimaryButton(text = "Connect", onClick = {}, isLoading = isLoading)
-                PocketIonSecondaryButton(text = "Retry", onClick = {}, isLoading = isLoading)
+                PocketIonPrimaryButton(text = "Connect", onClick = {}, isLoading = isLoading, modifier = Modifier.testTag("connect-$isLoading"))
+                PocketIonSecondaryButton(text = "Retry", onClick = {}, isLoading = isLoading, modifier = Modifier.testTag("retry-$isLoading"))
             }
         }
     }
 
     private companion object {
         const val PART = "part"
+        const val ROW_GAP = 2f
+        const val ABOVE_BUTTON = 16f
         val RINGS = listOf(UeSpec.Ring.INLINE, UeSpec.Ring.ROW, UeSpec.Ring.ALONE)
         val LOOKS = listOf(false, true).flatMap { dark -> listOf(1f, 2f).map { Look(dark, it) } }
     }

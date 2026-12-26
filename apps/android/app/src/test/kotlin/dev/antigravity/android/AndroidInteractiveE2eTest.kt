@@ -1863,7 +1863,7 @@ class AndroidInteractiveE2eTest {
     }
 
     @Test
-    fun atc25b_offlineUncachedDesktopHistoryRendersCalmOfflineWaitingCardInsteadOfErrorCard() {
+    fun atc25b_offlineUncachedDesktopHistoryRendersOfflineCardInsteadOfErrorCard() {
         val coordinator = AntigravityCoreCoordinator(autoPreloadConversations = false)
         val offlineHost = dev.antigravity.shared.model.RemoteHostInstance(
             instanceId = "mbp01a2b3c-dark-ray",
@@ -1925,17 +1925,16 @@ class AndroidInteractiveE2eTest {
             }
         }
 
-        // UE v3 Simple: offline banner and Retry button are removed; live line reads "Reconnecting to <host>…"
+        // One card says it, with Retry. No banner, no pill, and no line at the bottom beside it.
         assertEquals(0, composeRule.onAllNodesWithTag("chat-offline-status-banner").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("btn-offline-banner-retry").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("chat-empty-history-card").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("chat-offline-status-pill").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("chat-step-load-error-card").fetchSemanticsNodes().size)
-        assertTrue(
-            "Offline live line must show Reconnecting status",
-            composeRule.onAllNodesWithText("Reconnecting", substring = true, useUnmergedTree = true)
-                .fetchSemanticsNodes().isNotEmpty(),
-        )
+        composeRule.onNodeWithTag("chat-offline-card").assertIsDisplayed()
+        composeRule.onNodeWithText(" is offline", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-chat-load-retry").assertIsDisplayed()
+        composeRule.onNodeWithTag("chat-offline-live-line").assertDoesNotExist()
         assertEquals(0, checkAgainTapped)
     }
 
@@ -3748,7 +3747,7 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("btn-chat-reload-empty").performClick()
         assertEquals(2, retryTapCount)
 
-        // 3. UE v3 Simple: when mobile device loses internet, no offline banner or Retry button; live line shows Reconnecting/Offline
+        // 3. Without internet one card says so, instead of the empty one
         coordinator.connectionStore.onNetworkStatusChanged(
             dev.antigravity.shared.platform.NetworkReachabilityStatus.Unsatisfied
         )
@@ -3756,18 +3755,13 @@ class AndroidInteractiveE2eTest {
         assertEquals(0, composeRule.onAllNodesWithTag("chat-offline-status-banner").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("btn-offline-banner-retry").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("chat-empty-history-card").fetchSemanticsNodes().size)
-        assertTrue(
-            "Offline state must display Reconnecting or No internet live line",
-            composeRule.onAllNodesWithText("Reconnecting", substring = true, useUnmergedTree = true)
-                .fetchSemanticsNodes().isNotEmpty() ||
-                composeRule.onAllNodesWithText("No internet", substring = true, useUnmergedTree = true)
-                    .fetchSemanticsNodes().isNotEmpty(),
-        )
+        composeRule.onNodeWithTag("chat-offline-card").assertIsDisplayed()
+        composeRule.onNodeWithText("No internet connection").assertIsDisplayed()
         assertEquals(2, retryTapCount)
     }
 
     @Test
-    fun atc35_enteringHistoricalConversationRendersFloatingTopLoadingPill() {
+    fun atc35_enteringHistoricalConversationRendersGreyBarsAndNoPill() {
         val coordinator = AntigravityCoreCoordinator(
             autoPreloadConversations = false,
             enableForegroundHeartbeatLoop = false,
@@ -3800,15 +3794,19 @@ class AndroidInteractiveE2eTest {
             }
         }
 
-        // Floating top-center pill appears during historical conversation entry (never the old bulky card)
-        composeRule.onNodeWithTag("chat-loading-steps").assertIsDisplayed()
-        composeRule.onNodeWithText("Loading conversation...", useUnmergedTree = true).assertIsDisplayed()
+        // Grey bars stand where the messages will be, and nothing else says it once more
+        composeRule.mainClock.advanceTimeBy(500)
+        composeRule.onNodeWithTag("chat-loading-messages").assertIsDisplayed().assertContentDescriptionEquals("Loading messages")
+        composeRule.onNodeWithTag("chat-loading-steps").assertDoesNotExist()
+        composeRule.onNodeWithTag("btn-loading-way-out").assertDoesNotExist()
+        composeRule.mainClock.advanceTimeBy(10_000)
+        composeRule.onNodeWithTag("btn-loading-way-out").assertIsDisplayed()
         assertEquals(
             0,
             composeRule.onAllNodesWithTag("chat-step-load-error-card").fetchSemanticsNodes().size,
         )
 
-        // Once historical steps arrive (> 60 items), floating pill dismisses and tail window renders
+        // Once historical steps arrive (> 60 items), the bars go and the tail window renders
         val longHistorySteps = (0 until 75).map { idx ->
             CascadeStep(
                 cascadeId = historyCid,
@@ -3824,6 +3822,7 @@ class AndroidInteractiveE2eTest {
         )
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithTag("chat-loading-messages").assertDoesNotExist()
         assertEquals(0, composeRule.onAllNodesWithTag("chat-loading-steps").fetchSemanticsNodes().size)
         composeRule.onNodeWithTag("chat-steps-list").assertIsDisplayed()
         composeRule.onNodeWithText("Historical message #74", useUnmergedTree = true).assertIsDisplayed()

@@ -183,7 +183,7 @@ class TimesInPlaceUiTest {
             AntigravityTheme(darkTheme = true, language = language) {
                 CompositionLocalProvider(LocalPageNow provides now) {
                     OfflineReconnectingLiveLine(
-                        hostLabel = "MacBook Pro", isNoInternet = isNoInternet, isUncachedEmpty = false, pendingOutboxCount = queued,
+                        hostLabel = "MacBook Pro", isNoInternet = isNoInternet, pendingOutboxCount = queued,
                         lastSyncedAtMs = syncedAtMs, animated = false,
                     )
                 }
