@@ -497,14 +497,14 @@ public struct ChatComposerView: View {
             return lang.t("Edit message (empty to unsend)…", "编辑消息（清空即撤回）…")
         }
         if !isHomeComposer {
+            if isHostOffline {
+                return lang.t("Queue a message for when it’s back", "离线排队，恢复连接后自动发送")
+            }
             if resolvedIsWaitingForQuestion {
                 return lang.t("Or type your own answer…", "或输入你的回答…")
             }
             if resolvedIsWaitingForApproval {
                 return lang.t("Or tell the agent what to do instead…", "或者告诉 agent 改做什么…")
-            }
-            if isHostOffline {
-                return lang.t("Queue a message for when it’s back", "离线排队，恢复连接后自动发送")
             }
             if isMidTurnStreaming {
                 return lang.t("Queue for after this turn…", "本轮结束后发送…")
@@ -955,8 +955,8 @@ public struct ChatComposerView: View {
     /// Everything but the keyboard that can make the box higher or lower, so that all of it grows the same way.
     private struct BoxContents: Equatable {
         let isVoiceActive: Bool
-        let isEditingQueuedMessage: Bool
         let attachmentCount: Int
+        let isImportingMedia: Bool
         let workflow: String?
         let errors: [String]
         let draft: String
@@ -966,14 +966,14 @@ public struct ChatComposerView: View {
         [voiceManager.errorMessage, mediaErrorMessage].compactMap { $0 }
     }
 
-    /// At the accessibility sizes a model's name doesn't fit between two buttons.
-    private var isModelOnItsOwnLine: Bool { dynamicTypeSize.isAccessibilitySize }
+    /// From here the placeholder needs more than a line, and a model's name one of its own: it doesn't fit between two buttons.
+    private var isTextLarge: Bool { dynamicTypeSize.isAccessibilitySize }
 
     private func boxContents(isVoiceActive: Bool) -> BoxContents {
         BoxContents(
             isVoiceActive: isVoiceActive,
-            isEditingQueuedMessage: isEditingQueuedMessage,
             attachmentCount: max(store.composerAttachments.count, attachedChipLabels.count),
+            isImportingMedia: isImportingMedia,
             workflow: store.composerWorkflowCommand,
             errors: errorLines,
             draft: currentDraftText
@@ -984,6 +984,7 @@ public struct ChatComposerView: View {
         let isActive = isInputFocused || isVoiceActive
         let rowIdentifier = isVoiceActive ? "composer-voice-recording-bar" : "composer-idle-toolbar"
         let tapEmptySpace: (() -> Void)? = isActive ? nil : { focusComposerInput() }
+        let growth = AntigravityMotion.composerHeight(reduceMotion: reduceMotion)
 
         return PocketIonComposerChromeContainer(
             isExpanded: expanded,
@@ -998,16 +999,11 @@ public struct ChatComposerView: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(PocketIonAccessibilityID.Composer.box)
         .gesture(swipeToCancelVoice, including: isVoiceActive ? .all : .subviews)
-        // Opens and closes in one step, and the keyboard carries the box: a spring of its own at the same time
-        // gives the text view another size on every frame while the keyboard comes up, and the text lags behind.
-        .animation(
-            isVoiceActive ? AntigravityMotion.composerHeight(reduceMotion: reduceMotion) : nil,
-            value: expanded
-        )
-        .animation(
-            AntigravityMotion.composerHeight(reduceMotion: reduceMotion),
-            value: boxContents(isVoiceActive: isVoiceActive)
-        )
+        // When the keyboard comes or goes, it carries the box: a spring of its own at the same time gives the text view
+        // another size on every frame, and the text lags behind. Editing a queued message brings the keyboard too.
+        .animation(isVoiceActive ? growth : nil, value: isInputFocused)
+        .animation(isEditingQueuedMessage ? nil : growth, value: isEditingQueuedMessage)
+        .animation(growth, value: boxContents(isVoiceActive: isVoiceActive))
     }
 
     /// Swiping left while speaking cancels and brings the draft back.
@@ -1017,7 +1013,7 @@ public struct ChatComposerView: View {
                 if voiceManager.isVoiceSessionUIActive,
                    value.translation.width < -52,
                    abs(value.translation.height) < 48 {
-                    triggerVoiceHaptic(.soft)
+                    AntigravityHaptics.lightImpact()
                     voiceManager.cancelRecordingAndRestoreDraft()
                 }
             }
@@ -1035,9 +1031,15 @@ public struct ChatComposerView: View {
                     )
                     .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
                 }
-                if (!store.composerAttachments.isEmpty || !attachedChipLabels.isEmpty || isImportingMedia) && !isVoiceActive {
-                    attachmentStrip
-                }
+            }
+            .padding(.horizontal, PocketIonMetrics.Composer.textInset)
+
+            // Its files go on to the edge of the box.
+            if (!store.composerAttachments.isEmpty || !attachedChipLabels.isEmpty || isImportingMedia) && !isVoiceActive {
+                attachmentStrip
+            }
+
+            Group {
                 if !isVoiceActive,
                    let rawWorkflow = store.composerWorkflowCommand?.trimmingCharacters(in: .whitespacesAndNewlines),
                    !rawWorkflow.isEmpty {
@@ -1050,7 +1052,7 @@ public struct ChatComposerView: View {
 
             composerInputLine(expanded: expanded, isVoiceActive: isVoiceActive)
 
-            if expanded && !isVoiceActive && isModelOnItsOwnLine {
+            if expanded && !isVoiceActive && isTextLarge {
                 modelCapsule
                     .padding(.horizontal, PocketIonMetrics.Composer.textInset)
                     .transition(.opacity)
@@ -1093,6 +1095,7 @@ public struct ChatComposerView: View {
                 }
             }
         }
+        .contentMargins(.horizontal, PocketIonMetrics.Composer.textInset, for: .scrollContent)
         .contentShape(Rectangle())
         .onTapGesture {
             focusComposerInput()
@@ -1174,6 +1177,10 @@ public struct ChatComposerView: View {
     /// The one text field, in every state: it keeps the keyboard, so it must never leave the view tree.
     private func composerInputLine(expanded: Bool, isVoiceActive: Bool) -> some View {
         ZStack(alignment: .leading) {
+            if isTextLarge && currentDraftText.isEmpty && !isVoiceActive {
+                largePlaceholder
+                    .padding(.vertical, PocketIonSpacing.s4)
+            }
             composerTextField
                 .padding(.vertical, PocketIonSpacing.s4)
                 .background(
@@ -1207,6 +1214,16 @@ public struct ChatComposerView: View {
                     .accessibilityHidden(true)
             }
         }
+    }
+
+    /// The field's own placeholder stays on one line and would be cut.
+    private var largePlaceholder: some View {
+        Text(resolvedPlaceholder)
+            .pocketIonFont(.callout)
+            .foregroundStyle(AntigravityTheme.inkMuted)
+            .fixedSize(horizontal: false, vertical: true)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 
     private var composerTextField: some View {
@@ -1245,7 +1262,7 @@ public struct ChatComposerView: View {
                     setCurrentDraftText(newValue)
                 }
             ),
-            prompt: Text(resolvedPlaceholder).foregroundStyle(AntigravityTheme.inkMuted),
+            prompt: Text(isTextLarge ? "" : resolvedPlaceholder).foregroundStyle(AntigravityTheme.inkMuted),
             axis: .vertical
         )
         .lineLimit(1...PocketIonMetrics.Composer.maxVisibleLines)
@@ -1294,7 +1311,7 @@ public struct ChatComposerView: View {
                     .transition(.opacity)
             } else {
                 HStack(spacing: PocketIonMetrics.Composer.gap) {
-                    if !isModelOnItsOwnLine {
+                    if !isTextLarge {
                         modelCapsule
                             .layoutPriority(1)
                     }
@@ -1455,25 +1472,7 @@ public struct ChatComposerView: View {
         #endif
     }
 
-    private enum VoiceHapticKind {
-        case light
-        case soft
-        case medium
-    }
-
-    private func triggerVoiceHaptic(_ kind: VoiceHapticKind) {
-        #if canImport(UIKit) && os(iOS)
-        let style: UIImpactFeedbackGenerator.FeedbackStyle = switch kind {
-        case .light: .light
-        case .soft: .soft
-        case .medium: .medium
-        }
-        let generator = UIImpactFeedbackGenerator(style: style)
-        generator.impactOccurred()
-        #endif
-    }
-
-    /// Brief tactile accent wash + keyboard focus handoff when stopping dictation into text editing.
+    /// After speaking, the text is lit for a moment and the keyboard is there to change it.
     private func triggerVoiceEditHandoffHighlight() {
         voiceEditHandoffTask?.cancel()
         guard !currentDraftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
@@ -1741,7 +1740,6 @@ public struct ChatComposerView: View {
                 : PocketIonAccessibilityID.Composer.addContext
         ) {
             if voiceManager.isVoiceSessionUIActive {
-                triggerVoiceHaptic(.soft)
                 voiceManager.cancelRecordingAndRestoreDraft()
             } else {
                 openComposerSheet(.addContext)
@@ -1828,18 +1826,26 @@ public struct ChatComposerView: View {
             )
             .pocketIonFont(.callout)
             .foregroundStyle(AntigravityTheme.inkSecondary)
-            .lineLimit(3)
             .frame(maxWidth: .infinity, alignment: .leading)
         } else {
             let split = splitVoiceTranscriptSegments(fullDraft: trimmed, baseline: voiceBaselineDraft)
             let confirmed = Text(split.confirmed).foregroundStyle(AntigravityTheme.inkReading)
             let tentative = Text(split.tentative).foregroundStyle(AntigravityTheme.inkSecondary)
             let caret = Text(verbatim: "|").foregroundStyle(AntigravityTheme.inkReading)
-            Text("\(confirmed)\(tentative)\(caret)")
+            let transcript = Text("\(confirmed)\(tentative)\(caret)")
                 .pocketIonFont(.callout)
-                .accessibilityLabel(trimmed)
-            .lineLimit(3)
-            .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            // As high as the field would be with this text, and always at the last word.
+            transcript
+                .lineLimit(PocketIonMetrics.Composer.maxVisibleLines)
+                .hidden()
+                .overlay {
+                    ScrollView(showsIndicators: false) {
+                        transcript.accessibilityLabel(trimmed)
+                    }
+                    .defaultScrollAnchor(.bottom)
+                    .scrollBounceBehavior(.basedOnSize)
+                }
         }
     }
 
@@ -2042,7 +2048,6 @@ public struct ChatComposerView: View {
     private func handleTrailingAction() {
         switch trailingActionMode {
         case .mic:
-            triggerVoiceHaptic(.light)
             voiceManager.toggleRecording(
                 existingDraft: currentDraftText,
                 appLanguage: lang,
@@ -2056,7 +2061,6 @@ public struct ChatComposerView: View {
         case .send:
             submitMessage()
         case .voiceStop:
-            triggerVoiceHaptic(.light)
             voiceManager.stopRecordingAndKeepDraft()
             triggerVoiceEditHandoffHighlight()
         case .confirmEdit:
