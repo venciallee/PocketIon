@@ -8,6 +8,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
@@ -17,6 +18,8 @@ import dev.antigravity.android.core.ui.components.SheetKind
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.ui.automations.AutomationLiveHost
 import dev.antigravity.shared.model.ActionFeedbackKind
+import dev.antigravity.shared.model.AppLanguage
+import dev.antigravity.shared.model.UeWords
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
@@ -74,6 +77,10 @@ class NewProjectSheetTest {
 
     private fun waitFor(tag: String) = composeRule.waitUntil("no $tag", WAIT_MS) { exists(tag) }
 
+    private fun waitForText(text: String) = composeRule.waitUntil("nobody says: $text", WAIT_MS) {
+        composeRule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+    }
+
     private fun projects() = host.coordinator.workspaceStore.state.value.projects.map { it.name }
 
     @Test
@@ -92,6 +99,18 @@ class NewProjectSheetTest {
         composeRule.onNodeWithTag("btn-retry-folder-picker").performClick()
         waitFor("folder-row-ledger-svc")
         composeRule.onNodeWithTag("folder-row-ledger-svc").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-confirm-select-folder").performClick()
+        composeRule.waitForIdle()
+        assertEquals(FOLDER, chosen)
+    }
+
+    @Test
+    fun `an Antigravity that can't list folders says so, and the typed path is taken as it is`() {
+        host.failingMethods["ReadDir"] = HttpStatusCode.NotImplemented
+        openPicker()
+        waitForText(UeWords.cantBrowseFolders(AppLanguage.ENGLISH))
+
+        composeRule.onNodeWithTag("input-folder-picker-manual-path").assertTextContains(FOLDER)
         composeRule.onNodeWithTag("btn-confirm-select-folder").performClick()
         composeRule.waitForIdle()
         assertEquals(FOLDER, chosen)
