@@ -124,7 +124,7 @@ internal fun SheetListScope.projectName(form: NewProjectForm, placeholder: Strin
 
 internal fun SheetListScope.folderOnComputer(form: NewProjectForm, language: AppLanguage, onBrowse: () -> Unit) {
     val hostName = form.host?.displayName
-    section(title = language.t("Source", "项目来源")) {
+    section(title = language.t("Source", "来源")) {
         if (form.targets.canSwitchLocalHosts) item(key = "computer") { ComputerRow(form, language) }
         item(key = "folder") {
             val folder = form.folder.trim()
