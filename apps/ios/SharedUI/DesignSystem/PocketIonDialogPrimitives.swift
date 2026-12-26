@@ -1,3 +1,4 @@
+import AntigravityData
 import SwiftUI
 
 // MARK: - 1. Floating Glass Confirm / Alert Dialog (Board 110 & Board 153)
@@ -340,7 +341,7 @@ public struct PocketIonActionMenuItem: View {
             .frame(minHeight: PocketIonMetrics.minTouchTargetPt)
             .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.98, pressedOpacity: 0.78))
+        .buttonStyle(.pocketIonRow)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .modifier(OptionalAccessibilityIdentifierModifier(identifier: accessibilityIdentifier))
     }
@@ -372,7 +373,11 @@ public struct PocketIonApprovalActionPair<AllowContextMenu: View>: View {
     public var denyTitle: String
     public var allowTitle: String
     public var allowSystemImage: String?
-    public var isSubmitting: Bool
+    /// The answer that is on its way. The ring is in the button that was tapped, the other one is off.
+    public var submitting: InteractionDecision?
+    /// What VoiceOver says on the button while its answer is on its way.
+    public var denyWorkingLabel: String?
+    public var allowWorkingLabel: String?
     public var denyWidth: CGFloat
     public var denyRole: PocketIonButtonRole
     public var spacing: CGFloat
@@ -389,7 +394,9 @@ public struct PocketIonApprovalActionPair<AllowContextMenu: View>: View {
         denyTitle: String = "Deny",
         allowTitle: String = "Allow",
         allowSystemImage: String? = nil,
-        isSubmitting: Bool = false,
+        submitting: InteractionDecision? = nil,
+        denyWorkingLabel: String? = nil,
+        allowWorkingLabel: String? = nil,
         denyWidth: CGFloat = 104,
         denyRole: PocketIonButtonRole = .glass,
         spacing: CGFloat = PocketIonSpacing.s8,
@@ -405,7 +412,9 @@ public struct PocketIonApprovalActionPair<AllowContextMenu: View>: View {
         self.denyTitle = denyTitle
         self.allowTitle = allowTitle
         self.allowSystemImage = allowSystemImage
-        self.isSubmitting = isSubmitting
+        self.submitting = submitting
+        self.denyWorkingLabel = denyWorkingLabel
+        self.allowWorkingLabel = allowWorkingLabel
         self.denyWidth = denyWidth
         self.denyRole = denyRole
         self.spacing = spacing
@@ -426,15 +435,20 @@ public struct PocketIonApprovalActionPair<AllowContextMenu: View>: View {
                 role: denyRole,
                 size: buttonSize,
                 isFullWidth: true,
+                isLoading: isDenying,
+                workingLabel: denyWorkingLabel,
                 accessibilityIdentifier: denyAccessibilityIdentifier,
                 action: onDeny
             )
             .frame(width: denyWidth)
-            .disabled(isSubmitting)
+            .disabled(submitting != nil && !isDenying)
 
             allowButton
         }
     }
+
+    private var isDenying: Bool { submitting == .reject }
+    private var isAllowing: Bool { submitting == .allowOnce || submitting == .allowWithFaceID }
 
     @ViewBuilder
     private var allowButton: some View {
@@ -444,16 +458,19 @@ public struct PocketIonApprovalActionPair<AllowContextMenu: View>: View {
             role: .prominent,
             size: buttonSize,
             isFullWidth: true,
-            isLoading: isSubmitting,
+            isLoading: isAllowing,
+            workingLabel: allowWorkingLabel,
             accessibilityIdentifier: allowAccessibilityIdentifier,
             action: onAllow
         )
         .frame(maxWidth: .infinity)
+        .disabled(submitting != nil && !isAllowing)
         .modifier(OptionalAccessibilityHintModifier(hint: allowAccessibilityHint))
 
         if hasAllowContextMenu {
             base.contextMenu {
-                allowContextMenu
+                // Nothing to choose any more once the answer is on its way.
+                if submitting == nil { allowContextMenu }
             }
         } else {
             base
@@ -466,7 +483,9 @@ public extension PocketIonApprovalActionPair where AllowContextMenu == EmptyView
         denyTitle: String = "Deny",
         allowTitle: String = "Allow",
         allowSystemImage: String? = nil,
-        isSubmitting: Bool = false,
+        submitting: InteractionDecision? = nil,
+        denyWorkingLabel: String? = nil,
+        allowWorkingLabel: String? = nil,
         denyWidth: CGFloat = 104,
         denyRole: PocketIonButtonRole = .glass,
         spacing: CGFloat = PocketIonSpacing.s8,
@@ -481,7 +500,9 @@ public extension PocketIonApprovalActionPair where AllowContextMenu == EmptyView
             denyTitle: denyTitle,
             allowTitle: allowTitle,
             allowSystemImage: allowSystemImage,
-            isSubmitting: isSubmitting,
+            submitting: submitting,
+            denyWorkingLabel: denyWorkingLabel,
+            allowWorkingLabel: allowWorkingLabel,
             denyWidth: denyWidth,
             denyRole: denyRole,
             spacing: spacing,

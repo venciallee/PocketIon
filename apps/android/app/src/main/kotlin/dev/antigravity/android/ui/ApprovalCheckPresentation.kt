@@ -1,17 +1,23 @@
 package dev.antigravity.android.ui
 
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
@@ -66,25 +72,32 @@ internal fun ApprovalCheckButton(
 ) {
     val style = LocalPocketIonStyle.current
     val isChecking = connectionLostText == null && progress?.isChecking == true
-    TextButton(
-        onClick = onCheck,
-        enabled = connectionLostText == null && !isChecking,
-        // Without an action this is still the line that says what is going on, so it stays readable.
-        colors = ButtonDefaults.textButtonColors(disabledContentColor = style.colors.inkSecondary),
-        contentPadding = PaddingValues(horizontal = style.spacing.s16, vertical = style.spacing.s8),
+    val canCheck = connectionLostText == null && !isChecking
+    Row(
         modifier = modifier
             .fillMaxWidth()
+            .heightIn(min = style.metrics.minTouchTarget)
+            .clip(RoundedCornerShape(style.radii.capsule))
+            .clickable(enabled = canCheck, role = Role.Button, onClick = onCheck)
             .testTag("btn-chat-check-approval")
-            .semantics { liveRegion = LiveRegionMode.Polite },
+            .semantics { liveRegion = LiveRegionMode.Polite }
+            .padding(horizontal = style.spacing.s16, vertical = style.spacing.s8),
+        horizontalArrangement = Arrangement.spacedBy(style.spacing.s8, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (isChecking) PocketIonBrandRingSpinner(size = 14.dp, modifier = Modifier.padding(end = style.spacing.s8))
+        // The words are the information here, so the ring stands beside them.
+        if (isChecking) PocketIonBrandRingSpinner(size = 14.dp)
         Text(
-            when {
+            text = when {
                 connectionLostText != null ->
                     lang.t("$connectionLostText · Checks again once connected", "$connectionLostText · 恢复后自动核对")
                 isChecking -> progress.text(lang)
                 else -> progress.text(lang) + lang.t(" · Check status", " · 核对状态")
             },
+            style = style.typography.labelLarge,
+            // Without an action this is still the line that says what is going on, so it stays readable.
+            color = if (canCheck) style.colors.accentPeriwinkle else style.colors.inkSecondary,
+            textAlign = TextAlign.Center,
         )
     }
 }

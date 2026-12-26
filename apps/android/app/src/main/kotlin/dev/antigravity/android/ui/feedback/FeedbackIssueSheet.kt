@@ -518,18 +518,13 @@ private fun FeedbackIssueSheetContent(
                     )
 
                     val primaryTitle = when {
-                        isSubmitting -> lang.t("Posting…", "正在提交…")
                         usesDirectBrowserSubmit -> lang.t("Open on GitHub", "前往 GitHub 提交")
                         activeError?.requiresReconnect == true -> lang.t("Connect again", "重新连接 GitHub")
                         activeError != null -> lang.t("Try again", "重试提交")
                         !connectedHandle.isNullOrBlank() -> lang.t("Post issue", "提交 Issue")
                         else -> lang.t("Continue with GitHub", "连接 GitHub 并提交")
                     }
-                    val primaryIcon = when {
-                        isSubmitting -> null
-                        usesDirectBrowserSubmit -> Icons.Rounded.NorthEast
-                        else -> Icons.Rounded.Send
-                    }
+                    val primaryIcon = if (usesDirectBrowserSubmit) Icons.Rounded.NorthEast else Icons.Rounded.Send
 
                     if (activeError is FeedbackGitHubError.IssuesDisabled) {
                         PocketIonPrimaryButton(
@@ -550,7 +545,9 @@ private fun FeedbackIssueSheetContent(
                             text = primaryTitle,
                             onClick = { handlePrimarySubmit() },
                             leadingIcon = primaryIcon,
-                            enabled = draft.canSubmit && !isSubmitting,
+                            enabled = draft.canSubmit,
+                            isLoading = isSubmitting,
+                            workingLabel = lang.t("Posting…", "正在提交…"),
                             size = PocketIonButtonSize.REGULAR_48,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -645,7 +642,9 @@ private fun FeedbackIssueSheetContent(
                             handlePrimarySubmit()
                         },
                         leadingIcon = if (usesDirectBrowserSubmit) Icons.Rounded.NorthEast else Icons.Rounded.Send,
-                        enabled = draft.canSubmit && !isSubmitting,
+                        enabled = draft.canSubmit,
+                        isLoading = isSubmitting,
+                        workingLabel = lang.t("Posting…", "正在提交…"),
                         size = PocketIonButtonSize.REGULAR_48,
                         modifier = Modifier
                             .fillMaxWidth()

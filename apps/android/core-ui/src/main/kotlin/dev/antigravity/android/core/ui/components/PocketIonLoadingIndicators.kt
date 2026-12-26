@@ -3,7 +3,6 @@ package dev.antigravity.android.core.ui.components
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -86,10 +85,7 @@ fun PocketIonBrandRingSpinner(
 
     val visibilityAlpha by animateFloatAsState(
         targetValue = if (isShown) 1f else 0f,
-        animationSpec = tween(
-            durationMillis = if (reducedMotion) 0 else AntigravityMotion.Loading.SHOW_FADE_IN_MS,
-            easing = AntigravityMotion.EaseOutEasing,
-        ),
+        animationSpec = AntigravityMotion.Loading.showFadeSpec(reducedMotion),
         label = "brandRingVisibilityAlpha",
     )
 
@@ -160,7 +156,7 @@ fun PocketIonBrandRingSpinner(
 
 /** Whether a ring shows: nothing in the first 300 ms, and once it is there it stays for at least 500 ms (Board 154). */
 @Composable
-internal fun rememberRingShown(isLoading: Boolean, respectShowDelay: Boolean = true): Boolean {
+private fun rememberRingShown(isLoading: Boolean, respectShowDelay: Boolean = true): Boolean {
     var isShown by remember { mutableStateOf(isLoading && !respectShowDelay) }
     var shownSinceMs by remember { mutableLongStateOf(0L) }
 

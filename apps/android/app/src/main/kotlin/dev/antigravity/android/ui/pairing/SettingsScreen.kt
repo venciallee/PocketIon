@@ -8,7 +8,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -57,9 +56,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -106,13 +105,13 @@ import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedGroup
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
 import dev.antigravity.android.core.ui.components.PocketIonStatusBanner
+import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
 import dev.antigravity.android.core.ui.components.PocketIonTopAppBar
 import dev.antigravity.android.core.ui.components.StatusDot
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.icons.toAccentSlot
 import dev.antigravity.android.core.ui.icons.toMaterialIcon
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
-import dev.antigravity.android.core.ui.motion.antigravityTactilePress
 import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.ui.hostStatusSlot
@@ -1222,7 +1221,8 @@ fun SettingsAndCustomizationsScreen(
                                         )
                                     },
                                     confirmButton = {
-                                        TextButton(
+                                        PocketIonDestructiveButton(
+                                            text = tr("Remove", "移除"),
                                             onClick = {
                                                 val uuidToDelete = target.instanceId
                                                 pendingDeleteHost = null
@@ -1236,22 +1236,16 @@ fun SettingsAndCustomizationsScreen(
                                                     }
                                                 }
                                             },
+                                            size = PocketIonButtonSize.SMALL_40,
+                                            textOnly = true,
                                             modifier = Modifier.testTag("btn-confirm-delete-host"),
-                                        ) {
-                                            Text(
-                                                text = tr("Remove", "移除"),
-                                                color = colors.slotCoral,
-                                                fontWeight = FontWeight.SemiBold,
-                                            )
-                                        }
+                                        )
                                     },
                                     dismissButton = {
-                                        TextButton(onClick = { pendingDeleteHost = null }) {
-                                            Text(
-                                                text = tr("Cancel", "取消"),
-                                                color = colors.inkSecondary,
-                                            )
-                                        }
+                                        PocketIonTextActionButton(
+                                            text = tr("Cancel", "取消"),
+                                            onClick = { pendingDeleteHost = null },
+                                        )
                                     },
                                     containerColor = colors.surfaceSheet,
                                 )
@@ -1800,7 +1794,6 @@ private fun AppearancePreviewCard(
     val spacing = style.spacing
     val lightPalette = remember { AntigravityDesignTokens.extendedColors(darkTheme = false) }
     val darkPalette = remember { AntigravityDesignTokens.extendedColors(darkTheme = true) }
-    val interactionSource = remember { MutableInteractionSource() }
     val borderColor by animateColorAsState(
         targetValue = if (selected) colors.inkReading else colors.cardBorder,
         animationSpec = AntigravityMotion.Springs.fastEffects(reducedMotion = style.reducedMotion),
@@ -1810,10 +1803,10 @@ private fun AppearancePreviewCard(
 
     Column(
         modifier = modifier
-            .antigravityTactilePress(interactionSource = interactionSource)
+            .clip(previewShape)
             .clickable(
-                interactionSource = interactionSource,
-                indication = null,
+                interactionSource = null,
+                indication = ripple(),
                 role = Role.RadioButton,
                 onClick = onClick,
             )

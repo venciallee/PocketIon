@@ -295,7 +295,6 @@ public struct CustomizationsSettingsView: View {
                         await store.refreshCustomizations(scope: scope, probeIfOffline: true)
                     }
                 }
-                .disabled(store.isRefreshingCustomizations)
             }
         }
     }

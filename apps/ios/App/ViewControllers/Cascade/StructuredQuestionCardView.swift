@@ -489,7 +489,6 @@ public struct V3DockedQuestionPanelView: View {
         let step = activeStep
         let isMultiStep = steps.count > 1
         let isLastStep = currentStepIndex >= steps.count - 1
-        let canAdvance = hasCurrentSelection && !isSubmitting
 
         VStack(alignment: .leading, spacing: PocketIonSpacing.s12) {
             // Title row: 17pt semibold question + optional muted "1 of N" counter
@@ -564,7 +563,7 @@ public struct V3DockedQuestionPanelView: View {
                     ) {
                         advanceOrSubmit(steps: steps)
                     }
-                    .disabled(!canAdvance)
+                    .disabled(!hasCurrentSelection)
                 }
                 .padding(.horizontal, PocketIonSpacing.s16)
             }
@@ -647,7 +646,7 @@ public struct V3DockedQuestionPanelView: View {
             .background(isSelected ? selectedWash : Color.clear, in: rowShape)
             .contentShape(rowShape)
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.985))
+        .buttonStyle(.pocketIonRow)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityIdentifier(option.testId)
     }

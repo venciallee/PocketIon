@@ -2979,6 +2979,10 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Fri"].isSelected, "The saved day must be shown")
         editInstructions.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.2)).tap()
         editInstructions.typeText(" today")
+        // On a busy Mac the last letters arrive after `typeText` is back, and Save takes what is there.
+        XCTAssertTrue(waitUntilCondition(timeout: 10) {
+            editInstructions.value as? String == "Summarize open reviews today"
+        })
         attachScreenshot(named: "03f_Edit_Automation")
         saveButton.tap()
 
@@ -5703,9 +5707,12 @@ final class AntigravityInteractiveUITests: XCTestCase {
         server.setConversationListFailing(true)
         app.buttons[PocketIonAccessibilityID.Home.sidebarButton].firstMatch.tap()
         XCTAssertTrue(app.buttons["drawer-conv-cid-sample-review"].waitForExistence(timeout: 12))
-        // Home keeps its own notice behind the sidebar, so look for the button that can be tapped.
+        // Home keeps its own notice behind the sidebar, so look for the button that can be tapped. While the app
+        // asks for the list the button stays, says so in its value and takes no tap.
         func visibleRetryButton() -> XCUIElement? {
-            retryButtons.allElementsBoundByIndex.first { $0.exists && $0.isHittable }
+            retryButtons.allElementsBoundByIndex.first {
+                $0.exists && $0.isHittable && ($0.value as? String ?? "").isEmpty
+            }
         }
         XCTAssertTrue(
             waitUntilCondition(timeout: 20) { visibleRetryButton() != nil },

@@ -320,26 +320,46 @@ struct PocketIonSheetInkButton: View {
     let title: String
     let size: Size
     /// It works on it: the ring takes the place of the words, and the button keeps its size.
-    var isLoading = false
-    var identifier: String?
+    let isLoading: Bool
+    let identifier: String?
     let action: () -> Void
 
+    @State private var showsRing = false
+
+    init(
+        title: String,
+        size: Size,
+        isLoading: Bool = false,
+        identifier: String? = nil,
+        action: @escaping () -> Void
+    ) {
+        self.title = title
+        self.size = size
+        self.isLoading = isLoading
+        self.identifier = identifier
+        self.action = action
+    }
+
     var body: some View {
-        Button(action: action) {
-            Text(title)
-                .pocketIonFont(size.style)
-                .fontWeight(size == .row ? .medium : nil)
-                .foregroundStyle(AntigravityTheme.inkReading)
-                .pocketIonRingInPlace(isLoading: isLoading)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, size.sides)
-                .frame(maxWidth: size == .full ? .infinity : nil, minHeight: size.height)
-                .background(AntigravityTheme.inkReading.opacity(colorScheme == .dark ? 0.12 : 0.08), in: shape)
-                .frame(minHeight: PocketIonMetrics.minTouchTargetPt)
-                .contentShape(Rectangle())
+        Button {
+            guard !isLoading else { return }
+            action()
+        } label: {
+            PocketIonWorkingLabel(showsRing: showsRing, tint: AntigravityTheme.inkReading) {
+                Text(title)
+                    .pocketIonFont(size.style)
+                    .fontWeight(size == .row ? .medium : nil)
+                    .foregroundStyle(AntigravityTheme.inkReading)
+                    .multilineTextAlignment(.center)
+            }
+            .padding(.horizontal, size.sides)
+            .frame(maxWidth: size == .full ? .infinity : nil, minHeight: size.height)
+            .background(AntigravityTheme.inkReading.opacity(colorScheme == .dark ? 0.12 : 0.08), in: shape)
+            .frame(minHeight: PocketIonMetrics.minTouchTargetPt)
+            .contentShape(Rectangle())
         }
         .buttonStyle(AntigravityTactileButtonStyle())
-        .disabled(isLoading)
+        .pocketIonWorking(isLoading, showsRing: $showsRing)
         .accessibilityLabel(title)
         .modifier(OptionalAccessibilityIdentifierModifier(identifier: identifier))
     }

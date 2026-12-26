@@ -3,7 +3,6 @@ package dev.antigravity.android.ui.chat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,8 +45,6 @@ import dev.antigravity.android.core.ui.components.pocketIonSegmentedShape
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.toAccentSlot
 import dev.antigravity.android.core.ui.icons.toMaterialIcon
-import dev.antigravity.android.core.ui.motion.AntigravityMotion
-import dev.antigravity.android.core.ui.motion.antigravityTactilePress
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
@@ -173,7 +170,6 @@ fun PermissionsPresetOverlayScreen(
                 val isSelected = activePreset == preset
                 val position = PocketIonSegmentedPosition.forIndex(index, availablePresets.size)
                 val shape = pocketIonSegmentedShape(position)
-                val interactionSource = remember { MutableInteractionSource() }
                 val cardBg = if (isSelected) colors.surfaceRowSelected else colors.surfacePopover
 
                 Surface(
@@ -201,7 +197,6 @@ fun PermissionsPresetOverlayScreen(
                         }
                         onDismiss()
                     },
-                    interactionSource = interactionSource,
                     shape = shape,
                     color = cardBg,
                     border = if (colors.isDark) null else BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
@@ -209,10 +204,6 @@ fun PermissionsPresetOverlayScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .defaultMinSize(minHeight = spacing.androidRowTwoLineHeight)
-                        .antigravityTactilePress(
-                            interactionSource = interactionSource,
-                            pressedScale = AntigravityMotion.ModelSwitch.PRESS_SCALE,
-                        )
                         .semantics {
                             selected = isSelected
                             role = Role.RadioButton

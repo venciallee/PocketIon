@@ -441,7 +441,7 @@ public extension ButtonStyle where Self == AntigravityTactileButtonStyle {
     /// A row or a box: it stays where it is under a finger. Unlike `.plain` it doesn't fade when it is disabled, so that
     /// the line that says why stays readable.
     static var pocketIonRow: AntigravityTactileButtonStyle {
-        .init(pressedScale: PocketIonSpec.Press.rowScale, pressedOpacity: PocketIonSpec.Press.rowOpacity)
+        .init(.row)
     }
 }
 
@@ -527,6 +527,10 @@ public enum PocketIonButtonRole: Sendable, Equatable {
     case destructive
     /// Ion Blue / Cobalt accent CTA (reserved strictly for brand/flow CTAs, never blue-flooded).
     case accent
+    /// Only its words, without a shape: what stands beside a button or at the end of a row (`Edit`, `Check status`).
+    case quiet
+    /// The same in coral (`Delete` beside `Retry`).
+    case quietDestructive
 }
 
 /// Height tiers from `v2-ds-standard` (`50 large · 44 regular · 36 compact` — compact only inside cards).
@@ -564,9 +568,11 @@ public enum PocketIonButtonSize: Sendable, Equatable {
 }
 
 /// Centralized PocketIon v2 Capsule CTA Button (`50 large · 44 regular · 36 compact`).
-/// Automatically applies Stage 1 tokens, tactile press spring, accessible touch target, and optional loading ring.
+/// Automatically applies Stage 1 tokens, tactile press spring and accessible touch target.
+/// While it works (`isLoading`) a ring takes the place of its words and it keeps its size; `workingLabel` is read aloud.
 public struct PocketIonCapsuleButton: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.isEnabled) private var isEnabled
 
     public var title: String
@@ -578,8 +584,11 @@ public struct PocketIonCapsuleButton: View {
     /// The room on both sides of the words, when it isn't the one of `size`.
     public var horizontalPadding: CGFloat?
     public var isLoading: Bool
+    public var workingLabel: String?
     public var accessibilityIdentifier: String?
     public var action: () -> Void
+
+    @State private var showsRing = false
 
     public init(
         _ title: String,
@@ -590,6 +599,7 @@ public struct PocketIonCapsuleButton: View {
         isFullWidth: Bool = false,
         horizontalPadding: CGFloat? = nil,
         isLoading: Bool = false,
+        workingLabel: String? = nil,
         accessibilityIdentifier: String? = nil,
         action: @escaping () -> Void
     ) {
@@ -601,61 +611,64 @@ public struct PocketIonCapsuleButton: View {
         self.isFullWidth = isFullWidth
         self.horizontalPadding = horizontalPadding
         self.isLoading = isLoading
+        self.workingLabel = workingLabel
         self.accessibilityIdentifier = accessibilityIdentifier
         self.action = action
     }
 
     public var body: some View {
         Button {
-            guard !isLoading else { return }
+            guard WorkingButton.takesTaps(isEnabled: isEnabled, isWorking: isLoading) else { return }
             switch role {
-            case .destructive:
+            case .destructive, .quietDestructive:
                 AntigravityHaptics.softImpact()
             case .prominent, .accent:
                 AntigravityHaptics.lightImpact()
-            case .secondary, .glass:
+            case .secondary, .glass, .quiet:
                 AntigravityHaptics.selection()
             }
             action()
         } label: {
-            HStack(spacing: PocketIonSpacing.s8) {
-                if isLoading {
-                    AntigravityRunningArcIndicatorView(
-                        isAnimated: true,
-                        size: PocketIonMetrics.Progress.inlineRingSize,
-                        tint: foregroundColor
-                    )
-                } else if let systemImage {
-                    Image(systemName: systemImage)
-                        .font(.system(size: size == .compact ? PocketIonMetrics.IconSize.inline : PocketIonMetrics.IconSize.badge, weight: .semibold))
-                        .foregroundStyle(leadingSlotColor ?? foregroundColor)
-                }
+            PocketIonWorkingLabel(showsRing: showsRing, tint: foregroundColor) {
+                HStack(spacing: PocketIonSpacing.s8) {
+                    if let systemImage {
+                        Image(systemName: systemImage)
+                            .font(.system(size: size == .compact ? PocketIonMetrics.IconSize.inline : PocketIonMetrics.IconSize.badge, weight: .semibold))
+                            .foregroundStyle(leadingSlotColor ?? foregroundColor)
+                    }
 
-                Text(title)
-                    .pocketIonFont(size.typographyStyle, maxPointSize: size == .compact ? 17 : 20)
-                    .foregroundStyle(foregroundColor)
-                    .lineLimit(1)
+                    Text(title)
+                        .pocketIonFont(size.typographyStyle, maxPointSize: size == .compact ? 17 : 20)
+                        .foregroundStyle(foregroundColor)
+                        .pocketIonButtonTitleLines()
+                }
             }
             .padding(.horizontal, horizontalPadding ?? size.horizontalPadding)
+            .padding(.vertical, dynamicTypeSize.isAccessibilitySize ? PocketIonSpacing.s8 : 0)
             .frame(maxWidth: isFullWidth ? .infinity : nil)
-            .frame(height: size.height)
+            .frame(minHeight: size.height)
             .background { buttonBackground }
-            .frame(minHeight: size == .compact ? size.height : PocketIonMetrics.minTouchTargetPt)
-            .contentShape(Capsule())
+            .contentShape(touchShape)
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.97, pressedOpacity: 0.86))
-        .allowsHitTesting(!isLoading)
-        .opacity(isEnabled ? 1.0 : 0.45)
+        .buttonStyle(AntigravityTactileButtonStyle())
+        .pocketIonWorking(isLoading, showsRing: $showsRing, saying: workingLabel, touchShape: touchShape)
+        // The title is transparent under the ring, and VoiceOver leaves out what is transparent.
+        .accessibilityLabel(title)
+        .pocketIonDisabledLook(isWorking: isLoading || showsRing)
         .modifier(OptionalAccessibilityIdentifierModifier(identifier: accessibilityIdentifier))
+    }
+
+    private var touchShape: some Shape {
+        Capsule().pocketIonTouchTarget(height: size.height)
     }
 
     private var foregroundColor: Color {
         switch role {
         case .prominent:
             return AntigravityTheme.monochromeCTAForeground
-        case .secondary, .glass:
+        case .secondary, .glass, .quiet:
             return AntigravityTheme.inkReading
-        case .destructive:
+        case .destructive, .quietDestructive:
             return PocketIonAccentSlot.coral.textColor
         case .accent:
             return AntigravityTheme.inkOnPrimaryCTA
@@ -719,6 +732,9 @@ public struct PocketIonCapsuleButton: View {
         case .accent:
             Capsule()
                 .fill(AntigravityTheme.accentPeriwinkle)
+
+        case .quiet, .quietDestructive:
+            EmptyView()
         }
     }
 }
@@ -860,7 +876,7 @@ public struct PocketIonFilterPill: View {
             )
             .contentShape(Capsule())
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.95, pressedOpacity: 0.85))
+        .buttonStyle(AntigravityTactileButtonStyle())
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .modifier(OptionalAccessibilityIdentifierModifier(identifier: accessibilityIdentifier))
     }
@@ -1004,7 +1020,7 @@ public struct PocketIonCollapsedCodeFadePill: View {
             .background(Capsule().fill(AntigravityTheme.surfaceWell))
             .overlay(Capsule().strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1))
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.95, pressedOpacity: 0.85))
+        .buttonStyle(AntigravityTactileButtonStyle())
         .accessibilityLabel(title)
         .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
     }

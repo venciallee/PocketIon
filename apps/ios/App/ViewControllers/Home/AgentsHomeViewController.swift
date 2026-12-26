@@ -1301,7 +1301,7 @@ public struct AgentsHomeViewController: View {
                     .launchMark(color: dotColor, order: launchOrder, kind: .dot)
             }
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.84))
+        .buttonStyle(.pocketIonRow)
         .modifier(HomeConversationRowMenu(store: store, summary: summary, placeLabel: envLabel, dialog: $conversationDialog))
         .accessibilityIdentifier(inSheet ? "sheet-unread-\(summary.cascadeId)" : "home-unread-\(summary.cascadeId)")
     }
@@ -1391,7 +1391,7 @@ public struct AgentsHomeViewController: View {
                 )
             }
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.84))
+        .buttonStyle(.pocketIonRow)
         .modifier(HomeConversationRowMenu(store: store, summary: summary, placeLabel: envLabel, dialog: $conversationDialog))
         .accessibilityIdentifier("home-running-\(summary.cascadeId)")
     }
@@ -1561,22 +1561,14 @@ public struct AgentsHomeViewController: View {
                     .foregroundStyle(AntigravityTheme.textPrimary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Button {
+            PocketIonCapsuleButton(
+                lang.t("Sign in with Google Again", "重新登录 Google"),
+                systemImage: "person.crop.circle.badge.checkmark",
+                size: .compact,
+                accessibilityIdentifier: "btn-home-google-reauth"
+            ) {
                 activeHomeSheet = .googleSignIn
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "person.crop.circle.badge.checkmark")
-                        .font(.system(size: 13.5, weight: .semibold))
-                    Text(lang.t("Sign in with Google Again", "重新登录 Google"))
-                        .font(.system(size: 13.5, weight: .semibold))
-                }
-                .foregroundStyle(AntigravityTheme.inkOnPrimaryCTA)
-                .padding(.horizontal, 14)
-                .frame(minHeight: 36)
-                .background(Capsule().fill(AntigravityTheme.accentPeriwinkle))
             }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("btn-home-google-reauth")
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -4011,7 +4003,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                 .frame(maxWidth: .infinity, minHeight: PocketIonSpacing.streamCardMinHeight)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.82))
+            .buttonStyle(.pocketIonRow)
             .accessibilityIdentifier(PocketIonAccessibilityID.Home.drawerNavSettings)
         }
         .background(AntigravityTheme.surfaceSheet.ignoresSafeArea())
@@ -4838,7 +4830,7 @@ public struct AgentsSidebarDrawerPanelView: View {
             .frame(maxWidth: .infinity, minHeight: PocketIonSpacing.streamCardMinHeight)
             .contentShape(Rectangle())
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.80))
+        .buttonStyle(.pocketIonRow)
         .accessibilityIdentifier(testId)
     }
 
@@ -5401,7 +5393,7 @@ private struct GlobalConversationSearchSheet: View {
                                                     showsChevron: true
                                                 )
                                             }
-                                            .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.84))
+                                            .buttonStyle(.pocketIonRow)
                                             .accessibilityIdentifier("search-project-\(proj.id)")
 
                                             if index < projectResults.count - 1 {
@@ -5511,7 +5503,7 @@ private struct GlobalConversationSearchSheet: View {
                 .frame(minHeight: PocketIonSpacing.listRowHeightSubtitle)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.84))
+            .buttonStyle(.pocketIonRow)
             .onAppear {
                 preloadCoalescer.handleVisible(id: summary.cascadeId) { id in
                     store.requestPreloadForVisibleConversation(id)

@@ -246,7 +246,7 @@ public struct SideQuestionSheetView: View {
                         .frame(width: 40, height: 40)
                         .background(AntigravityTheme.monochromeCTABackground, in: Circle())
                 }
-                .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.92))
+                .buttonStyle(AntigravityTactileButtonStyle())
                 .accessibilityLabel(lang.t("Send side question", "发送旁路问题"))
                 .accessibilityIdentifier("btn_send_side_question")
             } else {

@@ -184,39 +184,25 @@ internal struct ProgressiveCodePreviewView: View {
                     .monospacedDigit()
                     .foregroundStyle(AntigravityTheme.inkMuted)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                if isLoadingRemoteMore {
-                    PocketIonRingSpinner(size: 14, tint: AntigravityTheme.inkSecondary, respectsShowDelay: false)
-                        .frame(minHeight: 44)
-                } else if hasMoreLocalLines {
-                    footerButton(lang.t("Load more", "加载更多")) {
+                if hasMoreLocalLines, !isLoadingRemoteMore {
+                    EmbedFooterButton(title: lang.t("Load more", "加载更多")) {
                         visibleLineLimit += Self.localPageStepLines
                     }
                     if totalLines - displayedLineCount > Self.localPageStepLines {
-                        footerButton(lang.t("Show all", "显示全部")) {
+                        EmbedFooterButton(title: lang.t("Show all", "显示全部")) {
                             visibleLineLimit = totalLines
                         }
                     }
-                } else if hasMoreRemoteBytes, onLoadMoreRemote != nil {
-                    footerButton(
-                        remoteLoadFailed ? lang.t("Retry", "重试") : lang.t("Load more", "加载更多"),
+                } else if isLoadingRemoteMore || hasMoreRemoteBytes, onLoadMoreRemote != nil {
+                    EmbedFooterButton(
+                        title: remoteLoadFailed ? lang.t("Retry", "重试") : lang.t("Load more", "加载更多"),
+                        isLoading: isLoadingRemoteMore,
                         action: loadMoreRemote
                     )
                 }
             }
             .padding(.horizontal, 16)
         }
-    }
-
-    private func footerButton(_ title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(verbatim: title)
-                .markdownText(.cell, weight: .medium)
-                .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                .fixedSize()
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
     }
 
     private var footerText: String {
@@ -239,14 +225,12 @@ internal struct ProgressiveCodePreviewView: View {
     private func loadMoreRemote() {
         guard !isLoadingRemoteMore, let onLoadMoreRemote else { return }
         isLoadingRemoteMore = true
-        remoteLoadFailed = false
         Task {
             let didLoad = await onLoadMoreRemote()
             isLoadingRemoteMore = false
+            remoteLoadFailed = !didLoad
             if didLoad {
                 visibleLineLimit += Self.localPageStepLines
-            } else {
-                remoteLoadFailed = true
             }
         }
     }
@@ -266,6 +250,34 @@ internal struct ProgressiveCodePreviewView: View {
             start = end
         }
         return (blocks, lines.count)
+    }
+}
+
+/// `Load more`, `Show all` and `Retry` under a long file.
+private struct EmbedFooterButton: View {
+    let title: String
+    var isLoading = false
+    let action: () -> Void
+
+    @State private var showsRing = false
+
+    var body: some View {
+        Button {
+            guard WorkingButton.takesTaps(isEnabled: true, isWorking: isLoading) else { return }
+            action()
+        } label: {
+            PocketIonWorkingLabel(showsRing: showsRing, tint: AntigravityTheme.accentPeriwinkle) {
+                Text(verbatim: title)
+                    .markdownText(.cell, weight: .medium)
+                    .foregroundStyle(AntigravityTheme.accentPeriwinkle)
+                    .fixedSize()
+            }
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(AntigravityTactileButtonStyle())
+        .pocketIonWorking(isLoading, showsRing: $showsRing)
+        .accessibilityLabel(title)
     }
 }
 
@@ -938,7 +950,7 @@ internal struct QuickLookDocumentLauncher<Label: View>: View {
             } label: {
                 label
             }
-            .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 1, pressedOpacity: 0.6))
+            .buttonStyle(.pocketIonRow)
             if didFail {
                 Text(lang.t("Couldn't open the document", "无法打开文档"))
                     .markdownText(.footnote)

@@ -382,18 +382,16 @@ public struct AutomationDetailView: View {
             Spacer(minLength: PocketIonSpacing.s8)
 
             PocketIonCapsuleButton(
-                item.isRunningNow
-                    ? (isStarting ? lang.t("Starting…", "正在启动…") : lang.t("Running…", "运行中…"))
-                    : lang.t("Run Now", "立即运行"),
+                lang.t("Run Now", "立即运行"),
                 systemImage: "play",
                 role: .prominent,
                 size: .regular,
                 isLoading: item.isRunningNow,
+                workingLabel: isStarting ? lang.t("Starting…", "正在启动…") : lang.t("Running…", "运行中…"),
                 accessibilityIdentifier: "btn-automation-run-now"
             ) {
                 store.triggerAutomationNow(item.id)
             }
-            .disabled(item.isRunningNow)
         }
     }
 
@@ -711,9 +709,11 @@ public struct AutomationEditSheetView: View {
 
     private var runsIn: AgentsHostFilterScope { store.automationScope(of: original) }
 
-    private var canSave: Bool {
-        !isSaving && !isEventAutomation && !promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    private var isFormComplete: Bool {
+        !isEventAutomation && !promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
+
+    private var canSave: Bool { !isSaving && isFormComplete }
 
     private static func isNoProject(_ slug: String) -> Bool {
         slug.isEmpty || AutomationListPresentation.namesNoProject(slug)
@@ -765,16 +765,18 @@ public struct AutomationEditSheetView: View {
             },
             trailing: {
                 PocketIonSheetNestedPillButton(
-                    isSaving ? lang.t("Saving…", "保存中…") : lang.t("Save", "保存"),
-                    foregroundColor: canSave ? AntigravityTheme.monochromeCTAForeground : AntigravityTheme.inkMuted,
-                    isProminent: canSave,
+                    lang.t("Save", "保存"),
+                    foregroundColor: isFormComplete ? AntigravityTheme.monochromeCTAForeground : AntigravityTheme.inkMuted,
+                    isProminent: isFormComplete,
                     horizontalPadding: PocketIonSpacing.s16,
                     height: 40,
+                    isLoading: isSaving,
+                    workingLabel: lang.t("Saving…", "保存中…"),
                     accessibilityIdentifier: "btn-save-automation-edit"
                 ) {
                     Task { await saveChanges() }
                 }
-                .disabled(!canSave)
+                .disabled(!isFormComplete)
             },
             content: {
                 if let saveError {

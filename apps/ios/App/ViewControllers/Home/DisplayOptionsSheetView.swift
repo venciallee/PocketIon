@@ -240,7 +240,7 @@ public struct DisplayOptionsSheetView: View {
                         .background(AntigravityTheme.surfaceWell, in: Capsule())
                         .contentShape(Rectangle().inset(by: -10))
                     }
-                    .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.80))
+                    .buttonStyle(AntigravityTactileButtonStyle())
                     .accessibilityIdentifier(store.displayOptions.newestFirst ? "sort-dir-newest" : "sort-dir-oldest")
                 }
 
@@ -299,7 +299,7 @@ public struct DisplayOptionsSheetView: View {
                             showsChevron: true
                         )
                     }
-                    .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.82))
+                    .buttonStyle(.pocketIonRow)
                     .accessibilityIdentifier("row-sort-projects")
 
                     PocketIonInsetDivider()
@@ -318,7 +318,7 @@ public struct DisplayOptionsSheetView: View {
                             showsChevron: true
                         )
                     }
-                    .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.82))
+                    .buttonStyle(.pocketIonRow)
                     .accessibilityIdentifier("row-filter-scope")
                 }
             }
@@ -334,7 +334,7 @@ public struct DisplayOptionsSheetView: View {
                         trailingValue: lang.t("\(store.unreadCount) unread", "\(store.unreadCount) 条未读")
                     )
                 }
-                .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.82))
+                .buttonStyle(.pocketIonRow)
                 .accessibilityIdentifier("btn-mark-all-read")
             }
         }

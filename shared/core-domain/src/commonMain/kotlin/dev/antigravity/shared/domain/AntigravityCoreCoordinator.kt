@@ -10775,7 +10775,7 @@ public class AntigravityCoreCoordinator(
         }
         val initialStepForLock = resolvedStepOverride ?: waitingStepForConversation(targetCid, resolvedStepIndex)
         val preClaimedApprovalKey = initialStepForLock?.let { step ->
-            chatStore.tryBeginApprovalSubmission(targetCid, step)
+            chatStore.tryBeginApprovalSubmission(targetCid, step, decision)
                 ?: throw AntigravityRpcError.InteractionRejected("Approval already in progress")
         }
         var isHandedToChatStore = false

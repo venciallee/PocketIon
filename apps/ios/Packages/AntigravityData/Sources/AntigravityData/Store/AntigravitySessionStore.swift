@@ -505,7 +505,8 @@ public final class AntigravitySessionStore {
     @ObservationIgnored internal var acknowledgedApprovalsByCascadeId: [String: [AcknowledgedApprovalHold]] = [:]
     @ObservationIgnored internal var acknowledgedApprovalHoldSeconds: TimeInterval = 8.0
     @ObservationIgnored internal var acknowledgedApprovalClock: () -> Date = Date.init
-    public var submittingApprovalKeys: Set<String> = []
+    /// The answer that is on its way, per interaction key. Its button shows the work, the others are off.
+    public var submittingApprovals: [String: InteractionDecision] = [:]
     /// Most recent approval submission error per interaction key (`"\(cascadeId)|\(step.waitingInteractionKey)"`),
     /// rendered inline beneath the approval card title so users can retry even after leaving and re-entering the chat.
     public var approvalFailureByKey: [String: String] = [:]

@@ -1,6 +1,5 @@
 package dev.antigravity.android.core.ui.components
 
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -16,7 +15,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -27,18 +25,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.antigravity.android.core.ui.motion.antigravityTactilePress
 import dev.antigravity.android.core.ui.theme.LocalAntigravityColors
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.core.ui.theme.wholeLines
+import dev.antigravity.shared.model.WorkingButton
 
 /**
  * Reusable native Material 3 navigation back button for pushed secondary screens.
  *
  * Follows Material 3 Top App Bar guidelines (`v2-ds-standard`):
  * - Guaranteed `48dp × 48dp` minimum touch target (`metrics.minTouchTarget`)
- * - Native circular Material 3 [IconButton] state layer and ripple with tactile press feedback
+ * - Native circular Material 3 [IconButton] state layer and ripple
  * - RTL-mirrored `24dp` (`iconSizes.androidBar`) [Icons.AutoMirrored.Rounded.ArrowBack] tinted in `inkReading`
  */
 @Composable
@@ -60,8 +58,8 @@ fun AntigravityBackButton(
 }
 
 /**
- * Standardized `48×48dp` circular Material 3 Top App Bar icon button (`v2-ds-standard` + Android boards)
- * with tactile press feedback honoring `LocalReducedMotion`.
+ * Standardized `48×48dp` circular Material 3 Top App Bar icon button (`v2-ds-standard` + Android boards).
+ * While it works a ring takes the place of its glyph; its size and its name stay.
  */
 @Composable
 fun PocketIonTopBarIconButton(
@@ -72,26 +70,32 @@ fun PocketIonTopBarIconButton(
     tint: Color = LocalAntigravityColors.current.inkReading,
     iconSize: Dp = LocalPocketIonStyle.current.iconSizes.composer,
     enabled: Boolean = true,
+    isLoading: Boolean = false,
+    /** Read aloud while it works. Null: "Working". */
+    workingLabel: String? = null,
 ) {
     val style = LocalPocketIonStyle.current
-    val interactionSource = remember { MutableInteractionSource() }
+    val showsRing = rememberWorkingRing(isLoading)
+    val looksDisabled = WorkingButton.looksDisabled(enabled, isLoading || showsRing)
+    val glyphColor = if (looksDisabled) tint.copy(alpha = 0.4f) else tint
     IconButton(
         onClick = onClick,
-        enabled = enabled,
-        interactionSource = interactionSource,
+        enabled = WorkingButton.takesTaps(enabled, isLoading),
         modifier = modifier
             .defaultMinSize(
                 minWidth = style.metrics.minTouchTarget,
                 minHeight = style.metrics.minTouchTarget,
             )
-            .antigravityTactilePress(interactionSource = interactionSource),
+            .pocketIonWorking(isLoading, workingLabel),
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = contentDescription,
-            tint = if (enabled) tint else tint.copy(alpha = 0.4f),
-            modifier = Modifier.size(iconSize),
-        )
+        PocketIonWorkingContent(showsRing = showsRing, color = glyphColor) { contentModifier ->
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = glyphColor,
+                modifier = contentModifier.size(iconSize),
+            )
+        }
     }
 }
 

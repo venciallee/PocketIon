@@ -47,7 +47,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -631,12 +630,11 @@ fun MarkdownContentView(
                 )
             },
             confirmButton = {
-                TextButton(
+                PocketIonTextActionButton(
+                    text = tr("OK", "知道了"),
                     onClick = { desktopOnlyLinkNotice = null },
                     modifier = Modifier.testTag("btn-desktop-only-link-ok"),
-                ) {
-                    Text(tr("OK", "知道了"))
-                }
+                )
             },
         )
     }
