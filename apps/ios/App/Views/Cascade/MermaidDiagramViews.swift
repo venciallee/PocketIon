@@ -1238,9 +1238,9 @@ internal struct MermaidFullScreenModalView: View {
                 .foregroundStyle(AntigravityTheme.inkLabel)
                 .fixedSize()
                 .textSelection(.enabled)
-                .padding(.horizontal, 16)
-                .padding(.top, 12)
-                .padding(.bottom, 24)
+                .padding(.horizontal, PocketIonSpacing.s16)
+                .padding(.top, PocketIonSpacing.s12)
+                .padding(.bottom, PocketIonSpacing.s24)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
