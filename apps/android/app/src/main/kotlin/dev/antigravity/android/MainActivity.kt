@@ -104,7 +104,7 @@ class MainActivity : FragmentActivity() {
 
         val isFromIcon = isFromIcon()
         val launchClock = LaunchClock()
-        val motion = createLaunchMotion(savedInstanceState, isFromIcon, launchClock)
+        val motion = createLaunchMotion(isFromIcon, launchClock)
         launchMotion = motion
         if (motion != null) AppGraph.launchGate.launchBegins()
 
@@ -196,11 +196,10 @@ class MainActivity : FragmentActivity() {
         AntigravityPerfTrace.end()
     }
 
-    private fun createLaunchMotion(savedInstanceState: Bundle?, isFromIcon: Boolean, clock: LaunchClock): LaunchMotion? {
-        val isFirstPage = AppGraph.launchGate.claimFirstPage()
-        return LaunchMotion.of(
+    private fun createLaunchMotion(isFromIcon: Boolean, clock: LaunchClock): LaunchMotion? =
+        LaunchMotion.of(
             start = LaunchStart(
-                isFirst = isFirstPage && savedInstanceState == null,
+                isFirst = AppGraph.launchGate.claimFirstPage(),
                 startedInBackground = AppGraph.launchGate.startedInBackground,
                 isStaged = activeVerifyScene != null || activeShowcaseScene != null ||
                     activeCoordinator?.isVerificationMode == true,
@@ -212,7 +211,6 @@ class MainActivity : FragmentActivity() {
             showsWords = isFromIcon && isLaunchScreenOfSystem,
             clock = clock::ms,
         )
-    }
 
     /** Not from a notification, a link, a share or the widget: they have something of their own to show. */
     private fun isFromIcon(): Boolean = intent?.action == Intent.ACTION_MAIN && intent.data == null &&

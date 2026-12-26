@@ -175,6 +175,24 @@ class LaunchStartTest {
         opened(fromIcon) { overlay().assertCountEquals(0) }
     }
 
+    /** Android ends the process of an app that nobody looks at. Its page comes back with its state, in a new process. */
+    @Test
+    fun aPageThatComesBackInANewProcessShowsThePictureToo() {
+        useCoordinator().endLaunchDataWait()
+        freshProcess()
+        opened(fromIcon) { scenario ->
+            overlay().assertCountEquals(1)
+            composeRule.mainClock.advanceTimeBy(1_100)
+            overlay().assertCountEquals(0)
+            freshProcess()
+            scenario.recreate()
+            overlay().assertCountEquals(1)
+            assertTrue(AppGraph.launchGate.isMoving.value)
+            composeRule.mainClock.advanceTimeBy(1_100)
+            overlay().assertCountEquals(0)
+        }
+    }
+
     @Test
     fun aProcessThatWasStartedInTheBackgroundShowsNothingHoweverLateItIsOpened() {
         useCoordinator()
