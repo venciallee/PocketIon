@@ -28,6 +28,9 @@ class ComputerWordsTest {
         assertEquals("Your computer is offline", ComputerWords.isOffline("Desktop", en))
         assertEquals("你的电脑已离线", ComputerWords.isOffline(null, zh))
         assertEquals("云端没有回应。", ComputerWords.didntAnswer("Cloud", zh))
+        assertEquals("云端返回了错误。", ComputerWords.answeredWithError("Cloud", zh))
+        assertEquals("Sign in again on your computer, then retry.", ComputerWords.signInAgain(null, en))
+        assertEquals("请在你的电脑上重新登录，然后重试。", ComputerWords.signInAgain("桌面端", zh))
         assertEquals("书房的电脑拒绝了访问", ComputerWords.refusedAccess("书房的电脑", zh))
         assertEquals("Your computer refused access", ComputerWords.refusedAccess(null, en))
     }

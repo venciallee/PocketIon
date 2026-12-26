@@ -48,6 +48,11 @@ public object ComputerWords {
 
     public fun didntAnswer(raw: String?, language: AppLanguage): String = fill(UeWords.didntAnswer(PLACE, language), raw, language)
 
+    public fun answeredWithError(raw: String?, language: AppLanguage): String =
+        fill(UeWords.answeredWithError(PLACE, language), raw, language)
+
+    public fun signInAgain(raw: String?, language: AppLanguage): String = fill(UeWords.signInAgain(PLACE, language), raw, language)
+
     public fun refusedAccess(raw: String?, language: AppLanguage): String = fill(UeWords.refusedAccess(PLACE, language), raw, language)
 
     private fun Char.isHan(): Boolean = this in '\u4E00'..'\u9FFF'
