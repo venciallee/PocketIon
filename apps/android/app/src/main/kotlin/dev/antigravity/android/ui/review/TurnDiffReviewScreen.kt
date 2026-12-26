@@ -106,6 +106,7 @@ import dev.antigravity.android.core.ui.theme.wholeLines
 import dev.antigravity.android.ui.rememberConversationComputer
 import dev.antigravity.android.ui.rememberPageRetry
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
+import dev.antigravity.shared.domain.DiffLoadFailure
 import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.ArtifactKind
 import dev.antigravity.shared.model.ArtifactSnapshot
