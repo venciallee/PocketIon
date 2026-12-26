@@ -271,7 +271,7 @@ class AndroidUeScreenshotTest {
         capturePortraitScreen(
             scene = EsddVerifySceneCase.MODEL_AND_MODE,
             fileName = "UE09_MODEL_AND_MODE",
-            touchTargetTags = listOf("btn-model-done", "model-row-MODEL_GOOGLE_GEMINI_4_NEON"),
+            touchTargetTags = listOf("btn-refresh-models", "model-row-MODEL_GOOGLE_GEMINI_4_NEON"),
         )
     }
 

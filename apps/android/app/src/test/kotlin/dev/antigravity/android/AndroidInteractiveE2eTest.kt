@@ -412,7 +412,8 @@ class AndroidInteractiveE2eTest {
         // Claude Opus 5.5 supports only Low/Medium/High (no Extra High)
         assertEquals(0, composeRule.onAllNodesWithTag("effort-chip-extra").fetchSemanticsNodes().size)
         composeRule.onNodeWithTag("effort-chip-medium").assertIsDisplayed()
-        composeRule.onNodeWithTag("btn-model-done").assertIsDisplayed()
+        // The choice applied when it was tapped, and the sheet stays for its level.
+        composeRule.onNodeWithTag("model-picker-sheet").assertIsDisplayed()
     }
 
     @Test
@@ -581,10 +582,11 @@ class AndroidInteractiveE2eTest {
         assertEquals(0, composeRule.onAllNodesWithText("Paid Pro").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("third-party-upgrade-notice-card").fetchSemanticsNodes().size)
 
-        // Tapping (i) on a disabled model does NOT switch selectedModelId and opens the third-party Google App guidance dialog
+        // Tapping (i) on a disabled model does NOT switch selectedModelId and explains it on a page of the same sheet
         composeRule.onNodeWithTag("btn-disabled-model-info-MODEL_CARBON_PRO").performScrollTo().performClick()
         assertEquals("MODEL_HYDROGEN_HIGH", coordinator.settingsStore.state.value.selectedModelId)
-        composeRule.onNodeWithTag("third-party-subscription-dialog").assertIsDisplayed()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("third-party-subscription-sheet").assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithTag("btn-sheet-google-one").fetchSemanticsNodes().size)
         composeRule.onNodeWithTag("btn-sheet-google-app").assertIsDisplayed()
     }
@@ -5703,7 +5705,7 @@ class AndroidInteractiveE2eTest {
         assertEquals(0, composeRule.onAllNodesWithTag("model-usage-page").fetchSemanticsNodes().size)
         composeRule.onNodeWithTag("model-picker-sheet").assertIsDisplayed()
 
-        // 4. Switch thinking effort on Gemini 4 Neon, then switch to Orchestrator Carbon planner, then Done
+        // 4. Switch thinking effort on Gemini 4 Neon, then switch to Orchestrator Carbon planner, then Back
         composeRule.onNodeWithTag("effort-chip-high").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertEquals(ThinkingEffortLevel.HIGH, coordinator.settingsStore.state.value.selectedEffort)
@@ -5714,9 +5716,7 @@ class AndroidInteractiveE2eTest {
         composeRule.waitForIdle()
         assertEquals("MODEL_ORCHESTRATOR_CARBON", coordinator.settingsStore.state.value.selectedModelId)
 
-        composeRule.onNodeWithTag("btn-model-done").performClick()
-        composeRule.waitForIdle()
-        assertEquals(0, composeRule.onAllNodesWithTag("model-picker-sheet").fetchSemanticsNodes().size)
+        composeRule.closeSheetWithBack("model-picker-sheet")
 
         // 5. Navigate into Cascade Chat (multiple approvals open the sheet first; tap cas-rate-limiter)
         composeRule.onNodeWithTag("home-needs-approval-banner").performClick()
@@ -5751,9 +5751,7 @@ class AndroidInteractiveE2eTest {
         assertEquals("MODEL_ORCHESTRATOR_CARBON", settingsAfterChatPick.selectedModelId)
         assertEquals("MODEL_ORCHESTRATOR_CARBON", settingsAfterChatPick.effectiveModelIdFor("cas-other"))
 
-        composeRule.onNodeWithTag("btn-model-done").performClick()
-        composeRule.waitForIdle()
-        assertEquals(0, composeRule.onAllNodesWithTag("model-picker-sheet").fetchSemanticsNodes().size)
+        composeRule.closeSheetWithBack("model-picker-sheet")
         kotlinx.coroutines.runBlocking { coordinator.close() }
     }
 
@@ -7130,24 +7128,22 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("global-search-sheet").assertIsDisplayed()
         composeRule.onNodeWithTag("search-input").assertIsDisplayed()
 
-        // 2. Typing filters conversations and shows Clear button
+        // 2. Typing filters conversations and the field gets its cross
         composeRule.onNodeWithTag("search-input").performTextInput("Settlement")
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("btn-clear-search").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-sheet-search-clear").assertIsDisplayed()
         composeRule.onNodeWithTag("search-result-cas-flaky-settlement")
             .assertIsDisplayed()
             .assertTextContains("Fix flaky TestSettlementBatch", substring = true)
         assertEquals(0, composeRule.onAllNodesWithTag("search-result-cas-rate-limiter").fetchSemanticsNodes().size)
 
         // 3. Clearing query restores recent conversations
-        composeRule.onNodeWithTag("btn-clear-search").performClick()
+        composeRule.onNodeWithTag("btn-sheet-search-clear").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("search-result-cas-rate-limiter").assertIsDisplayed()
 
-        // 4. Leading Back arrow dismisses the M3 search sheet cleanly
-        composeRule.onNodeWithTag("btn-close-search").assertIsDisplayed().performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("global-search-sheet").assertDoesNotExist()
+        // 4. Back closes the sheet
+        composeRule.closeSheetWithBack("global-search-sheet")
         composeRule.onNodeWithTag("home-greeting").assertIsDisplayed()
 
         // 5. Re-open and select a conversation navigates into Chat
@@ -7191,14 +7187,14 @@ class AndroidInteractiveE2eTest {
         assertEquals(0, composeRule.onAllNodesWithTag("search-result-cas-rate-limiter").fetchSemanticsNodes().size)
 
         // 3. Multi-token non-contiguous title query matches accurately
-        composeRule.onNodeWithTag("btn-clear-search").performClick()
+        composeRule.onNodeWithTag("btn-sheet-search-clear").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("search-input").performTextInput("rate transfers")
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("search-result-cas-rate-limiter").assertIsDisplayed()
 
         // 4. Selecting a project match closes search and selects the project
-        composeRule.onNodeWithTag("btn-clear-search").performClick()
+        composeRule.onNodeWithTag("btn-sheet-search-clear").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("search-input").performTextInput("web-console")
         composeRule.waitForIdle()
@@ -7724,17 +7720,14 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("composer-slash-item-model").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("model-picker-sheet").assertIsDisplayed()
-        composeRule.onNodeWithTag("btn-model-done").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("model-picker-sheet").assertDoesNotExist()
+        composeRule.closeSheetWithBack("model-picker-sheet")
 
         composeRule.onNodeWithTag("home-composer-input").performTextReplacement("/mode")
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("btn-home-send").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("model-picker-sheet").assertIsDisplayed()
-        composeRule.onNodeWithTag("btn-model-done").performClick()
-        composeRule.waitForIdle()
+        composeRule.closeSheetWithBack("model-picker-sheet")
 
         composeRule.onNodeWithTag("home-composer-input").performTextReplacement("/perm")
         composeRule.waitForIdle()
@@ -7789,8 +7782,7 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("composer-btn-send").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("model-picker-sheet").assertIsDisplayed()
-        composeRule.onNodeWithTag("btn-model-done").performClick()
-        composeRule.waitForIdle()
+        composeRule.closeSheetWithBack("model-picker-sheet")
 
         coordinator.chatStore.setDraftInputText("/permissions")
         composeRule.waitForIdle()
@@ -7818,8 +7810,7 @@ class AndroidInteractiveE2eTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("model-picker-sheet").assertIsDisplayed()
         assertEquals(summaryCountBeforeDraft, coordinator.syncState.value.summaries.size)
-        composeRule.onNodeWithTag("btn-model-done").performClick()
-        composeRule.waitForIdle()
+        composeRule.closeSheetWithBack("model-picker-sheet")
 
         // 8. `/new` in Chat clears attachments and opens a fresh draft conversation in Chat
         coordinator.workspaceStore.addComposerChip(
@@ -8577,8 +8568,7 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("btn-model-picker").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("model-picker-sheet").assertIsDisplayed()
-        composeRule.onNodeWithTag("btn-model-done").performClick()
-        composeRule.waitForIdle()
+        composeRule.closeSheetWithBack("model-picker-sheet")
 
         // 2. Navigate to Chat composer: same generous input tap zone + inline ModelChip when expanded
         composeRule.onNodeWithTag("home-needs-approval-banner").performClick()
@@ -8915,23 +8905,23 @@ class AndroidInteractiveE2eTest {
                 .assertTextContains("demo-service", substring = true)
             composeRule.onNodeWithTag("home-branch-picker").assertIsDisplayed()
 
-            // Open project picker -> "No Project" option is available and selectable
+            // Open project picker -> "No project" is available and selectable
             composeRule.onNodeWithTag("home-project-picker").performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("home-project-option-no-project")
                 .assertIsDisplayed()
-                .assertTextContains("No Project", substring = false)
+                .assertTextContains("No project", substring = false)
                 .performClick()
             composeRule.waitForIdle()
 
-            // Picker reflects "No Project", store records canonical Recents sentinel, and branch picker hides
+            // Picker reflects "No project", store records canonical Recents sentinel, and branch picker hides
             assertEquals(
                 dev.antigravity.shared.model.AntigravityCloudDetector.NO_PROJECT_DISPLAY_NAME,
                 coordinator.workspaceStore.state.value.selectedProjectId,
             )
             composeRule.onNodeWithTag("home-project-picker")
                 .assertIsDisplayed()
-                .assertTextContains("No Project", substring = true)
+                .assertTextContains("No project", substring = true)
             assertEquals(
                 0,
                 composeRule.onAllNodesWithTag("home-branch-picker").fetchSemanticsNodes().size,
