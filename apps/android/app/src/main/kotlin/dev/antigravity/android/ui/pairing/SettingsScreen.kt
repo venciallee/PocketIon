@@ -939,7 +939,7 @@ fun SettingsAndCustomizationsScreen(
                                 PocketIonStatusBanner(
                                     title = when {
                                         isConnectingHero -> tr("Connecting…", "正在连接…")
-                                        isNoInternet -> tr("No Internet Connection", "无网络连接")
+                                        isNoInternet -> UeWords.noInternet(lang)
                                         isGoogleAuthExpired -> tr("Google Sign-In Expired", "Google 登录已过期")
                                         connectionState.isCloudOnlyOnline -> tr("Connected to Antigravity Cloud", "已连接 Antigravity Cloud")
                                         else -> ComputerWords.isOffline(offlineComputerName, lang)
@@ -975,7 +975,7 @@ fun SettingsAndCustomizationsScreen(
                             val refreshLabel = when {
                                 connectionState.isRefreshingRelayHosts || isPullRefreshingHosts -> tr("Probing…", "探测中…")
                                 didRefreshHosts -> tr("Refreshed", "已刷新")
-                                else -> tr("Pull to refresh", "下拉刷新")
+                                else -> UeWords.pullToRefresh(lang)
                             }
                             SettingsSectionHeader(
                                 label = tr("Paired", "已配对"),

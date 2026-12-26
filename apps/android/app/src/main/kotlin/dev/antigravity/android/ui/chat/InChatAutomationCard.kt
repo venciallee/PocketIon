@@ -238,7 +238,7 @@ fun InChatAutomationCard(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier.padding(horizontal = 14.dp),
                             ) {
-                                Text(tr("Edit", "编辑"), color = colors.inkReading, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                                Text(UeWords.edit(lang), color = colors.inkReading, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
@@ -313,7 +313,7 @@ fun InChatAutomationCard(
                             }
                         }
                         Text(
-                            text = tr("Edit", "编辑"),
+                            text = UeWords.edit(lang),
                             color = colors.inkReading,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold,

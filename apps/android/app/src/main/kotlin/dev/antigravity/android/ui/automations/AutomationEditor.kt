@@ -42,6 +42,7 @@ import dev.antigravity.shared.model.ComputerWords
 import dev.antigravity.shared.model.ProjectRuntimeTarget
 import dev.antigravity.shared.model.ProjectWorkspace
 import dev.antigravity.shared.model.RemoteConnectionChannel
+import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.protocol.AntigravityRpcError
 import dev.antigravity.shared.protocol.ComputerFailureWords
 import dev.antigravity.shared.protocol.DirectOnePlatformCodec
@@ -133,7 +134,7 @@ fun AutomationNewScreen(
 
     Box(modifier = modifier.fillMaxSize()) {
         AutomationFormSheet(
-            title = tr("New Automation", "新建自动化"),
+            title = UeWords.newAutomation(lang),
             submitLabel = tr("Create", "创建"),
             submitTestTag = "btn-submit-new-automation",
             canSubmit = prompt.isNotBlank(),

@@ -194,7 +194,7 @@ fun PocketIonDocumentViewerFrame(
                     if (onEdit != null) {
                         PocketIonTopBarIconButton(
                             icon = LineGlyphs.Edit,
-                            contentDescription = tr("Edit", "编辑"),
+                            contentDescription = UeWords.edit(LocalAppLanguage.current),
                             onClick = onEdit,
                             modifier = if (editTestTag != null) Modifier.testTag(editTestTag) else Modifier,
                         )

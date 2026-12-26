@@ -353,7 +353,7 @@ fun AutomationsScreen(
                     actions = {
                         PocketIonTopBarIconButton(
                             icon = LineGlyphs.Plus,
-                            contentDescription = tr("New automation", "新建自动化"),
+                            contentDescription = UeWords.newAutomation(lang),
                             onClick = onNewAutomation,
                             tint = colors.inkReading,
                             modifier = Modifier.testTag("btn-new-automation"),
@@ -1346,7 +1346,7 @@ fun AutomationDetailScreen(
                         modifier = Modifier.weight(1f),
                     )
                     Text(
-                        text = tr("Edit", "编辑"),
+                        text = UeWords.edit(lang),
                         style = style.typography.titleSmall,
                         color = colors.slotIonBlueText,
                         modifier = Modifier

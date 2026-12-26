@@ -171,7 +171,7 @@ class ComputerWordsUiTest {
         composeRule.onNodeWithTag("diff-load-failed").assertIsDisplayed()
         composeRule.onNodeWithTag("btn-diff-retry").assertIsDisplayed()
         assertShown("Mac Studio refused access")
-        assertShown("Sign in again on the computer, then retry.")
+        assertShown("Sign in again on Mac Studio, then retry.")
         assertNowhere(status.value.toString())
         assertNowhere("http")
     }
@@ -237,7 +237,7 @@ class ComputerWordsUiTest {
         }
         assertNotCut("$name refused access · these may not be the latest changes")
         assertNotCut("$name refused access")
-        assertNotCut("Sign in again on the computer, then retry.")
+        assertNotCut("Sign in again on $name, then retry.")
     }
 
     @Test
