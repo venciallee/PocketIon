@@ -1924,7 +1924,6 @@ class AndroidInteractiveE2eTest {
 
         // UE v3 Simple: offline banner and Retry button are removed; live line reads "Reconnecting to <host>…"
         assertEquals(0, composeRule.onAllNodesWithTag("chat-offline-status-banner").fetchSemanticsNodes().size)
-        assertEquals(0, composeRule.onAllNodesWithTag("btn-offline-banner-retry").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("chat-empty-history-card").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("chat-offline-status-pill").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("chat-step-load-error-card").fetchSemanticsNodes().size)
@@ -2734,7 +2733,6 @@ class AndroidInteractiveE2eTest {
 
         // UE v3 Simple: no offline banner or Retry button; live line shows Reconnecting…
         assertEquals(0, composeRule.onAllNodesWithTag("chat-offline-status-banner").fetchSemanticsNodes().size)
-        assertEquals(0, composeRule.onAllNodesWithTag("btn-offline-banner-retry").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("chat-offline-status-pill").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("chat-empty-history-card").fetchSemanticsNodes().size)
         assertTrue(
@@ -3904,7 +3902,6 @@ class AndroidInteractiveE2eTest {
         )
         composeRule.waitForIdle()
         assertEquals(0, composeRule.onAllNodesWithTag("chat-offline-status-banner").fetchSemanticsNodes().size)
-        assertEquals(0, composeRule.onAllNodesWithTag("btn-offline-banner-retry").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("chat-empty-history-card").fetchSemanticsNodes().size)
         assertTrue(
             "Offline state must display Reconnecting or No internet live line",

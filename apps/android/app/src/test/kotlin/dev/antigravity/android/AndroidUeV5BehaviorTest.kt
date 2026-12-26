@@ -533,11 +533,11 @@ class AndroidUeV5BehaviorTest {
 
         composeRule.runOnIdle { coordinator.presentCapabilityNotice("The branch could not be reverted.") }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("banner-compatibility-notice").assertDoesNotExist()
+        composeRule.onNodeWithTag("action-feedback-snackbar").assertDoesNotExist()
 
         composeRule.onNodeWithTag("btn-close-unread-sheet").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("banner-compatibility-notice").assertIsDisplayed()
+        composeRule.onNodeWithTag("action-feedback-snackbar").assertIsDisplayed()
     }
 
     // endregion
