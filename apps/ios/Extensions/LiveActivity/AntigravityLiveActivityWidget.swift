@@ -529,14 +529,24 @@ private struct LiveActivityCompactTrailingView: View {
     let isStale: Bool
     let isZh: Bool
 
+    private static let font = Font.system(size: 14, weight: .semibold, design: .monospaced)
+
     var body: some View {
+        // Always as wide as the longest text: the system cuts what still fades out to the width of what comes.
+        ZStack(alignment: .trailing) {
+            Text(verbatim: "0/0").font(Self.font).hidden()
+            content
+        }
+    }
+
+    @ViewBuilder private var content: some View {
         let frontPhase = state.effectiveFrontPhase
         let frontStale = isStale && state.canRenderStaleForFront
         let stateColor = frontPhase.stateColor ?? LiveActivityStyle.inkPrimary
 
         if frontStale {
             Text(state.effectiveCompactTrailingText(isChinese: isZh, isStale: true) ?? "1")
-                .font(.system(size: 14, weight: .semibold, design: .monospaced))
+                .font(Self.font)
                 .monospacedDigit()
                 .foregroundStyle(LiveActivityStyle.inkSecondary)
                 .lineLimit(1)
@@ -566,7 +576,7 @@ private struct LiveActivityCompactTrailingView: View {
         } else if frontPhase == .unread {
             let countText = state.compactTrailingText(isChinese: isZh) ?? "1"
             Text(countText)
-                .font(.system(size: 14, weight: .semibold, design: .monospaced))
+                .font(Self.font)
                 .monospacedDigit()
                 .foregroundStyle(stateColor)
                 .lineLimit(1)
@@ -574,7 +584,7 @@ private struct LiveActivityCompactTrailingView: View {
                 .accessibilityLabel(LiveActivityLocale.t("Unread", "未读", isChinese: isZh))
         } else if let text = state.compactTrailingText(isChinese: isZh) {
             Text(text)
-                .font(.system(size: 14, weight: .semibold, design: .monospaced))
+                .font(Self.font)
                 .monospacedDigit()
                 .foregroundStyle(LiveActivityStyle.inkPrimary)
                 .lineLimit(1)

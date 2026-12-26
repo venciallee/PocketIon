@@ -21,10 +21,11 @@ struct IslandNoticeMark: View {
     var body: some View {
         ZStack {
             if reduceMotion {
-                IslandNoticePart(notice: notice, arrival: .linear(duration: PocketIonSpec.Motion.Base.fade)) {
+                IslandNoticePart(notice: notice, arrival: .linear(duration: PocketIonSpec.Motion.Base.fade)) { _ in
+                    // The old mark and the new one are there together: a black one would darken the ring for a moment.
                     ZStack {
-                        ring
-                        dot
+                        ring(.seen)
+                        dot(.seen)
                     }
                 }
             } else {
@@ -32,15 +33,14 @@ struct IslandNoticeMark: View {
                     IslandNoticePart(
                         notice: notice,
                         arrival: .linear(duration: Island.piece).delay(Island.leave + Double(index) * Island.step)
-                    ) {
-                        // Thinner than the ring by less than a pixel on each side: with a piece below its soft edges, they
-                        // would be hard.
-                        IslandRingPiece(index: index, thinner: 1.5 / displayScale)
-                            .fill(grey ?? Self.pieceColors[index])
+                    ) { copy in
+                        // With a piece as wide as the ring below its soft edges, they would be hard.
+                        IslandRingPiece(index: index, thinner: Island.thinner / displayScale)
+                            .fill(copy == .gone ? .black : grey ?? Self.pieceColors[index])
                     }
                 }
-                IslandNoticePart(notice: notice, arrival: .linear(duration: Island.wholeIn).delay(Island.whole)) {
-                    ring
+                IslandNoticePart(notice: notice, arrival: .linear(duration: Island.wholeIn).delay(Island.whole)) { copy in
+                    ring(copy)
                 }
                 IslandNoticePart(
                     notice: notice,
@@ -50,8 +50,8 @@ struct IslandNoticeMark: View {
                     ).delay(Island.dot),
                     scale: Island.dotScale,
                     anchor: Self.dotCenter
-                ) {
-                    dot
+                ) { copy in
+                    dot(copy)
                 }
             }
             AntigravityBrandPrompt()
@@ -60,21 +60,25 @@ struct IslandNoticeMark: View {
         .frame(width: size, height: size)
     }
 
-    private var ring: some View {
-        Rectangle()
-            .fill(grey.map(AnyShapeStyle.init) ?? AnyShapeStyle(LinearGradient(
-                stops: AntigravityBrandMark.ringStopsDark,
-                startPoint: AntigravityBrandMark.ringStart,
-                endPoint: AntigravityBrandMark.ringEnd
-            )))
+    // Every copy is drawn from the new state. What goes turns black on the black island, or it would take the new
+    // colours while it can still be seen.
+
+    private func ring(_ copy: IslandNoticeCopy) -> some View {
+        let style = (copy == .gone ? .black : grey).map(AnyShapeStyle.init) ?? AnyShapeStyle(LinearGradient(
+            stops: AntigravityBrandMark.ringStopsDark,
+            startPoint: AntigravityBrandMark.ringStart,
+            endPoint: AntigravityBrandMark.ringEnd
+        ))
+        return Rectangle()
+            .fill(style)
             .mask(AntigravityBrandRing().stroke(Color.black, style: AntigravityBrandRing.style(size: size)))
     }
 
-    /// Always there, black on the black island where the state has no dot. The system leaves a clear one out of its
-    /// picture, and would then fade the next dot in at once instead of at its time.
-    private var dot: some View {
+    /// Always there, also where the state has no dot. The system leaves a clear one out of its picture, and would then
+    /// fade the next dot in at once instead of at its time.
+    private func dot(_ copy: IslandNoticeCopy) -> some View {
         Circle()
-            .fill(dotColor ?? .black)
+            .fill(copy == .seen ? dotColor ?? .black : .black)
             .frame(width: size * Self.dotSize, height: size * Self.dotSize)
             .position(x: size * Self.dotCenter.x, y: size * Self.dotCenter.y)
     }
@@ -148,10 +152,17 @@ struct IslandNoticeSide<Content: View>: View {
         IslandNoticePart(
             notice: notice,
             arrival: reduceMotion ? fade : fade.delay(PocketIonSpec.Motion.Island.dot)
-        ) {
+        ) { _ in
             content
         }
     }
+}
+
+private enum IslandNoticeCopy {
+    case seen
+    /// The one that is seen after the next notice.
+    case next
+    case gone
 }
 
 /// A part of the picture that goes and comes again, at its own time, when `notice` changes.
@@ -171,18 +182,21 @@ private struct IslandNoticePart<Content: View>: View {
     /// The size it comes from. It only fades when it goes.
     var scale: CGFloat = 1
     var anchor: UnitPoint = .center
-    @ViewBuilder let content: Content
+    @ViewBuilder let content: (IslandNoticeCopy) -> Content
 
     var body: some View {
         ZStack {
-            ForEach(0..<Self.copies, id: \.self) { copy in
-                let isSeen = notice % Self.copies == copy
-                let isNext = (notice + 1) % Self.copies == copy
-                content
-                    .scaleEffect(isNext ? scale : 1, anchor: anchor)
-                    .opacity(isSeen ? 1 : 0)
-                    .animation(isLuminanceReduced ? nil : isSeen ? arrival : Self.leave, value: notice)
-                    .accessibilityHidden(!isSeen)
+            ForEach(0..<Self.copies, id: \.self) { index in
+                let copy: IslandNoticeCopy = switch index {
+                case notice % Self.copies: .seen
+                case (notice + 1) % Self.copies: .next
+                default: .gone
+                }
+                content(copy)
+                    .scaleEffect(copy == .next ? scale : 1, anchor: anchor)
+                    .opacity(copy == .seen ? 1 : 0)
+                    .animation(isLuminanceReduced ? nil : copy == .seen ? arrival : Self.leave, value: notice)
+                    .accessibilityHidden(copy != .seen)
             }
         }
     }
