@@ -70,7 +70,7 @@ internal fun ChatLoadFailedCard(
     modifier: Modifier = Modifier,
 ) {
     val language = LocalAppLanguage.current
-    val isRefusal = problem.failure?.isRefusal == true
+    val isRefusal = problem.failure?.kind == SheetListFailure.Kind.SIGN_IN && problem.failure?.isHostRefusal == true
     PocketIonStateCard(
         title = if (isRefusal) {
             UeWords.refusedAccess(computerName, language)

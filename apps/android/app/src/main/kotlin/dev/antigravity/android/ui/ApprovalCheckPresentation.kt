@@ -20,6 +20,7 @@ import dev.antigravity.shared.domain.ApprovalCheckProgress
 import dev.antigravity.shared.domain.ConnectionState
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.RemoteConnectionChannel
+import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.protocol.HostBusinessSyncState
 import dev.antigravity.shared.protocol.HostSyncHealth
@@ -77,7 +78,7 @@ internal fun ApprovalCheckButton(
             .testTag("btn-chat-check-approval")
             .semantics { liveRegion = LiveRegionMode.Polite },
     ) {
-        if (isChecking) PocketIonBrandRingSpinner(size = 14.dp, modifier = Modifier.padding(end = style.spacing.s8))
+        if (isChecking) PocketIonBrandRingSpinner(size = UeSpec.Ring.INLINE.dp, modifier = Modifier.padding(end = style.spacing.s8))
         Text(
             when {
                 connectionLostText != null ->

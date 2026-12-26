@@ -206,6 +206,7 @@ internal fun rememberPageRetry(coordinator: AntigravityCoreCoordinator, key: Any
  * @param content [PageContent.REFUSED], [PageContent.OFFLINE] or [PageContent.FAILED]
  * @param what "load artifacts" · "加载产物"
  * @param failedLine why it failed, when that is known
+ * @param refusedLine what helps, when it isn't signing in on the computer
  * @param offlineLine what can still be done without the computer
  */
 @Composable
@@ -219,6 +220,7 @@ internal fun LoadFailedCard(
     isTryingAgain: Boolean = false,
     retryTestTag: String = "btn-state-action",
     failedLine: String? = null,
+    refusedLine: String? = null,
     offlineLine: String? = null,
 ) {
     val language = LocalAppLanguage.current
@@ -231,7 +233,7 @@ internal fun LoadFailedCard(
             else -> UeWords.couldnt(what, language)
         },
         subtitle = when {
-            isRefused -> UeWords.signInAgain(computerName, language)
+            isRefused -> refusedLine ?: UeWords.signInAgain(computerName, language)
             isOffline -> offlineLine
             else -> failedLine ?: UeWords.didntAnswer(computerName, language)
         },
