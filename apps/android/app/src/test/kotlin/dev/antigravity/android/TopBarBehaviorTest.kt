@@ -28,11 +28,13 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
@@ -54,6 +56,7 @@ import dev.antigravity.android.core.ui.components.PocketIonTopAppBar
 import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.ui.AntigravityAppRoot
+import dev.antigravity.android.ui.chat.CHAT_TOP_STATUS_SLOT_KEY
 import dev.antigravity.android.ui.chat.ConversationBarPlace
 import dev.antigravity.android.ui.chat.ConversationBarTitle
 import dev.antigravity.android.ui.chat.UnderLine
@@ -339,6 +342,17 @@ class TopBarBehaviorTest {
         composeRule.onNodeWithTag("btn-chat-header-host-info").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("chat-host-info-popover").assertIsDisplayed()
+    }
+
+    @Test
+    fun `the oldest message starts under the bar like the first thing on every page`() {
+        open(EsddVerifySceneCase.CHAT_AND_COMPOSER)
+        listOf(1f, 2f).forEach { scale ->
+            setScale(scale)
+            composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag(CHAT_TOP_STATUS_SLOT_KEY))
+            val barEnd = bounds("chat-header-divider").bottom
+            assertNear(TopBarPolicy.contentTop().dp, bounds(CHAT_TOP_STATUS_SLOT_KEY).top - barEnd, "$scale, under the bar")
+        }
     }
 
     @Test

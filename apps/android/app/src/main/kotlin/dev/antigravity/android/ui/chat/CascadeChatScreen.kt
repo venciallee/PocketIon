@@ -218,6 +218,7 @@ import dev.antigravity.shared.model.SlashCommandExecutionKind
 import dev.antigravity.shared.model.StepInterval
 import dev.antigravity.shared.model.SlashCommandItem
 import dev.antigravity.shared.model.StepDisplayPathFormatter
+import dev.antigravity.shared.model.TopBarPolicy
 import dev.antigravity.shared.model.UeTime
 import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.model.availableForkTargets
@@ -5303,7 +5304,7 @@ fun CascadeChatScreen(
                     contentPadding = PaddingValues(
                         start = style.spacing.screenHorizontal,
                         end = style.spacing.screenHorizontal,
-                        top = 6.dp,
+                        top = TopBarPolicy.contentTop().dp,
                         bottom = 20.dp,
                     ),
                     verticalArrangement = if (renderedRows.isEmpty()) Arrangement.Bottom else ChatShortListArrangement,
