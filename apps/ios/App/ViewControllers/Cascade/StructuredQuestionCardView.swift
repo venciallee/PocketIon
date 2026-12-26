@@ -949,8 +949,6 @@ public struct StructuredQuestionCardView: View {
             isExpanded: false,
             isFocused: false
         ) {
-            PocketIonComposerPlusButton(isExpanded: false) {}
-        } input: {
             TextField(
                 V3DockedQuestionComposerBridge.composerPlaceholder(language: lang),
                 text: $composerDraftText
@@ -962,10 +960,14 @@ public struct StructuredQuestionCardView: View {
                 submitShowcaseComposerFreeText()
             }
             .accessibilityIdentifier("composer-question-free-answer")
+            .padding(.horizontal, PocketIonMetrics.Composer.besideButton)
+        } leading: {
+            PocketIonComposerPlusButton {}
+        } middle: {
+            EmptyView()
         } trailing: {
             PocketIonComposerActionButton(
                 mode: hasText ? .send : .stop,
-                isExpanded: false,
                 accessibilityIdentifier: "btn-composer-question-action"
             ) {
                 if hasText {

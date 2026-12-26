@@ -63,12 +63,13 @@ internal data class ConversationBarPlace(
  *
  * Takes only what the two lines show, so a reply that is being written doesn't compose them again.
  *
+ * @param place null until the conversation was sent. Then nothing stands under the name.
  * @param popover what a tap on the second line opens, anchored to it. See [rememberUnderPlaceLine].
  */
 @Composable
 internal fun ConversationBarTitle(
     name: String,
-    place: ConversationBarPlace,
+    place: ConversationBarPlace?,
     isPopoverOpen: Boolean,
     onPlaceClick: () -> Unit,
     popover: @Composable () -> Unit,
@@ -91,10 +92,12 @@ internal fun ConversationBarTitle(
                 .semantics { heading() }
                 .testTag("chat-nav-title"),
         )
-        // Its highlight reaches out on both sides; the words stand under the name.
-        Box(modifier = Modifier.offset(x = -HighlightReach)) {
-            PlaceLine(place = place, isPopoverOpen = isPopoverOpen, onClick = onPlaceClick)
-            if (isPopoverOpen) popover()
+        if (place != null) {
+            // Its highlight reaches out on both sides; the words stand under the name.
+            Box(modifier = Modifier.offset(x = -HighlightReach)) {
+                PlaceLine(place = place, isPopoverOpen = isPopoverOpen, onClick = onPlaceClick)
+                if (isPopoverOpen) popover()
+            }
         }
     }
 }

@@ -3192,8 +3192,9 @@ public object JsonStepAndSummaryDecoder {
         }
         (innerItem.obj("slashCommand") ?: innerItem.obj("slash_command"))?.let { o ->
             val info = o.obj("info")
-            val name = nonEmpty(info?.str("displayName")) ?: nonEmpty(info?.str("display_name")) ?: nonEmpty(info?.str("name"))
-                ?: nonEmpty(o.str("displayName")) ?: nonEmpty(o.str("display_name")) ?: nonEmpty(o.str("name")) ?: "command"
+            // The name comes first: it is what was picked and sent. The title may be other words.
+            val name = nonEmpty(info?.str("name")) ?: nonEmpty(info?.str("displayName")) ?: nonEmpty(info?.str("display_name"))
+                ?: nonEmpty(o.str("name")) ?: nonEmpty(o.str("displayName")) ?: nonEmpty(o.str("display_name")) ?: "command"
             val sourceStr = nonEmpty(info?.str("source")) ?: nonEmpty(info?.str("type")) ?: nonEmpty(info?.str("kind"))
                 ?: nonEmpty(o.str("source")) ?: nonEmpty(o.str("type"))
             val isSkill = sourceStr?.contains("SKILL", ignoreCase = true) == true ||

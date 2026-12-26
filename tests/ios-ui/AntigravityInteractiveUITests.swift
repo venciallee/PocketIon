@@ -14,6 +14,7 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
     private var isStopped = false
     private var simulatedOffline = false
     private var isConversationListFailing = false
+    private var isRefusingMessages = false
     private var trajectoriesByCascadeId: [String: [[String: Any]]] = [:]
     private var summariesMap: [String: [String: Any]] = [:]
     private var createdCounter = 0
@@ -90,6 +91,14 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
     func setRefusesFileReads(_ refuses: Bool) {
         lock.lock()
         isRefusingFileReads = refuses
+        lock.unlock()
+    }
+
+    private var artifacts: (status: Int, names: [String])?
+    /// What the computer answers when it is asked for the artifacts of a conversation.
+    func setArtifacts(_ names: [String], status: Int = 200) {
+        lock.lock()
+        artifacts = (status, names)
         lock.unlock()
     }
 
@@ -241,6 +250,20 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
     func setConversationListFailing(_ isFailing: Bool) {
         lock.lock()
         isConversationListFailing = isFailing
+        lock.unlock()
+    }
+
+    /// The skills of the user on this computer. nil: it answers like a computer that can't list them.
+    private var userSkills: [String]?
+    func setUserSkills(_ names: [String]) {
+        lock.lock()
+        userSkills = names
+        lock.unlock()
+    }
+
+    func setRefusingMessages(_ isRefusing: Bool) {
+        lock.lock()
+        isRefusingMessages = isRefusing
         lock.unlock()
     }
 
@@ -659,7 +682,7 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
     }
 
     /// Simulates a new message sent from Antigravity Desktop (PC) while iOS is viewing the conversation.
-    func injectPCMessage(cascadeId: String, userText: String, assistantReply: String) {
+    func injectPCMessage(cascadeId: String, userText: String, assistantReply: String, files: [[String: Any]] = []) {
         lock.lock()
         defer { lock.unlock() }
         var steps = trajectoriesByCascadeId[cascadeId] ?? []
@@ -668,6 +691,7 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
             "stepIndex": baseIdx,
             "type": "CORTEX_STEP_TYPE_USER_INPUT",
             "status": "CORTEX_STEP_STATUS_DONE",
+            "attachedMedia": files,
             "userInput": [
                 "items": [["text": userText]]
             ]
@@ -1009,9 +1033,13 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
         lock.lock()
         let isOffline = simulatedOffline
         let isListFailing = isConversationListFailing
+        let isRefusingMessages = isRefusingMessages
         lock.unlock()
         if isOffline {
             return (503, "application/json", Data("{\"error\":\"Antigravity Desktop is offline\"}".utf8))
+        }
+        if isRefusingMessages, path.hasSuffix("/SendUserCascadeMessage") {
+            return (400, "application/json", Data("{\"error\":\"The message was refused\"}".utf8))
         }
         if isListFailing, path.hasSuffix("/GetAllCascadeTrajectories") || path.hasSuffix("/JetboxSubscribeToSummaries") {
             return (500, "application/json", Data("{\"error\":\"The conversation list is not available\"}".utf8))
@@ -1030,10 +1058,16 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
         if let method = path.split(separator: "/").last.map(String.init), Self.fileReadMethods.contains(method) {
             lock.lock()
             let isRefusing = isRefusingFileReads
+            let list = method == "GetArtifactSnapshots" ? artifacts : nil
             let file = method == "ReadFile" ? (jsonBody["uri"] as? String).flatMap { filesByUri[$0] } : nil
             lock.unlock()
             if isRefusing {
                 return (401, "application/json", Data(#"{"code":"unauthenticated","message":"unauthenticated"}"#.utf8))
+            }
+            if let list {
+                let snapshots = list.names.map { ["artifactName": $0, "artifactAbsoluteUri": "file:///demo/brain/\($0)"] }
+                let answer = list.status == 200 ? ["artifactSnapshots": snapshots] : [:]
+                return (list.status, "application/json", (try? JSONSerialization.data(withJSONObject: answer)) ?? Data())
             }
             if let file {
                 let answer: [String: Any] = [
@@ -1124,6 +1158,19 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
         } else if path.hasSuffix("/GetAllPlugins") {
             let errData = Data("{\"code\":\"unimplemented\",\"message\":\"GetAllPlugins not implemented\"}".utf8)
             return (404, "application/json", errData)
+        } else if userSkills != nil, path.hasSuffix("/GetSlashCommands") {
+            responseDict = ["commands": []]
+        } else if let userSkills, path.hasSuffix("/GetAllSkills") {
+            responseDict = [
+                "skills": userSkills.map { name in
+                    [
+                        "name": name,
+                        "description": "A skill of the user",
+                        "path": "/Users/dev/.gemini/config/skills/\(name)/SKILL.md",
+                        "customizationScope": "CUSTOMIZATION_SCOPE_GLOBAL"
+                    ]
+                }
+            ]
         } else if path.hasSuffix("/GetCustomizationsCatalog") {
             responseDict = [
                 "skills": [
@@ -1371,8 +1418,15 @@ final class AntigravityInteractiveUITests: XCTestCase {
         print("=== [UITEST-HIERARCHY-END] ===")
     }
 
-    func launchLiveApp(serverPort: UInt16, hostName: String = "MacBook-Pro-Live") -> XCUIApplication {
+    func launchLiveApp(
+        serverPort: UInt16,
+        hostName: String = "MacBook-Pro-Live",
+        environment: [String: String] = [:],
+        arguments: [String] = []
+    ) -> XCUIApplication {
         let app = XCUIApplication()
+        app.launchArguments += arguments
+        app.launchEnvironment.merge(environment) { _, new in new }
         app.launchEnvironment["ANTIGRAVITY_BACKEND_URL"] = "http://127.0.0.1:\(serverPort)"
         app.launchEnvironment["ANTIGRAVITY_CSRF_TOKEN"] = "uitest-csrf-token"
         app.launchEnvironment["ANTIGRAVITY_HOST_NAME"] = hostName
@@ -2837,8 +2891,12 @@ final class AntigravityInteractiveUITests: XCTestCase {
         let draftCard = app.descendants(matching: .any)["chat-pending-draft-card"].firstMatch
         XCTAssertTrue(
             draftCard.waitForExistence(timeout: 5),
-            "Create with Prompt must show the unsent draft card rather than immediately sending /automation"
+            "Create with Prompt must show the unsent draft page rather than immediately sending /automation"
         )
+        XCTAssertEqual(app.staticTexts["new-page-title"].firstMatch.label, "Say what should run, and when")
+        XCTAssertEqual(app.staticTexts["chat-nav-title"].firstMatch.label, "New automation")
+        XCTAssertFalse(app.buttons["btn-chat-header-host-info"].exists, "Nothing stands under the name until it was sent")
+        XCTAssertFalse(app.buttons["btn-draft-recheck-host"].exists, "Nothing to retry while the computer is there")
         XCTAssertFalse(
             app.buttons[PocketIonAccessibilityID.Composer.stop].exists,
             "Create with Prompt must NOT immediately start streaming before user taps Send"
@@ -3885,6 +3943,11 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(compactRow.waitForExistence(timeout: 4), "Active Chat must expose /compact in floating slash popup")
         compactRow.tap()
         XCTAssertTrue(waitForNonExistence(slashPopup, timeout: 4))
+        // A picked command is a chip: clearing the text leaves it, its ✕ takes it away.
+        let removeCompact = app.buttons["Remove /compact"].firstMatch
+        XCTAssertTrue(removeCompact.waitForExistence(timeout: 4), "/compact must become a chip")
+        removeCompact.tap()
+        XCTAssertTrue(waitForNonExistence(removeCompact, timeout: 4))
 
         // Attachment-only send (empty text + `@README.md` chip)
         clearComposerText(chatInput)
@@ -4686,7 +4749,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
     /// Picks a project in the Home project selector menu and waits until the selector shows it.
     /// A tap that lands while the menu is still animating in can be dropped, which left Home on
     /// the cloud project and hid the Desktop-only Add Context rows (Batch #37).
-    private func selectHomeProject(
+    func selectHomeProject(
         _ name: String,
         selector projectSelector: XCUIElement,
         in app: XCUIApplication,
@@ -4882,12 +4945,13 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(planItem.waitForExistence(timeout: 4))
         planItem.tap()
         XCTAssertTrue(waitForNonExistence(slashPopup, timeout: 4))
+        XCTAssertTrue(app.staticTexts["/plan, command"].waitForExistence(timeout: 4), "A picked command is a chip")
 
-        // 5. Tap Browser -> attaches removable /browser workflow pill
+        // 5. Tap Browser -> a second chip beside /plan
         XCTAssertTrue(openAddContextMenu(addContextButton, in: app))
         XCTAssertTrue(app.buttons[PocketIonAccessibilityID.AddContext.browser].waitForExistence(timeout: 5))
         app.buttons[PocketIonAccessibilityID.AddContext.browser].tap()
-        XCTAssertTrue(app.buttons["composer-workflow-chip"].waitForExistence(timeout: 5), "Tapping Browser must attach /browser workflow pill")
+        XCTAssertTrue(app.staticTexts["/browser, command"].waitForExistence(timeout: 5), "Tapping Browser must attach the chip /browser")
 
         // 6. Send message -> assert real SendUserCascadeMessage RPC received /browser + /plan + file + folder + conversation mention
         let sendButton = app.buttons[PocketIonAccessibilityID.Composer.send].firstMatch
@@ -5651,7 +5715,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
     }
 
     /// How light each pixel of that part of the screen is, 0 to 255.
-    private func greysOnScreen(in rect: CGRect, of app: XCUIApplication) throws -> [UInt8] {
+    func greysOnScreen(in rect: CGRect, of app: XCUIApplication) throws -> [UInt8] {
         let screen = try XCTUnwrap(XCUIScreen.main.screenshot().image.cgImage)
         let scale = CGFloat(screen.width) / app.frame.width
         let part = try XCTUnwrap(
@@ -5766,7 +5830,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
 
         // The search for the first message ends by itself. More is loaded by hand.
         let loadEarlier = app.buttons
-            .matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "btn-load-earlier-server-history", "Load earlier"))
+            .matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "btn-load-earlier-server-history", "Earlier messages"))
             .firstMatch
         XCTAssertTrue(
             loadEarlier.waitForExistence(timeout: 30),
@@ -5847,6 +5911,110 @@ final class AntigravityInteractiveUITests: XCTestCase {
             waitUntilCondition(timeout: 45) { !notices.firstMatch.exists },
             "The app must pull the list again by itself and remove the notice (\(server.requestLogSnapshot(last: 12)))"
         )
+    }
+
+    /// Every other test starts the app without its launch motion. Here the starts are the ones people have: with a computer
+    /// and stored data, and none of the flags of a test. The ring opens Home, nothing stays over it, and every mark an ion
+    /// turned into looks as after a start without a launch, also when another page or leaving the app cuts it off.
+    func testLaunchOpensIntoHomeAndLeavesNothingOverIt() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+        server.seedExtraUnreadCompletedSessions(count: 2)
+
+        let first = launchLiveApp(serverPort: server.port)
+        XCTAssertTrue(
+            first.descendants(matching: .any)["home-unread-count"].firstMatch.waitForExistence(timeout: 12),
+            "The first start must store Home's lists"
+        )
+        let project = first.descendants(matching: .any)["home-project-selector"].firstMatch.label
+        // The lists are written a moment after they came.
+        RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+        first.terminate()
+
+        let plain = startWithStoredData(["ANTIGRAVITY_UITEST_SKIP_TCC_PROMPT": "1"])
+        let state = try settledHostState(in: plain)
+        let marks = try marksOnHome(in: plain)
+        plain.terminate()
+
+        var app = plain
+        for (launch, end) in [("page", "cut"), ("background", "cut"), ("whole", "opened")] {
+            var seen = ""
+            // On a busy Mac the launch can be over before it is cut off.
+            for _ in 0..<3 where seen.isEmpty || seen == "too late" {
+                app.terminate()
+                app = startWithStoredData(["ANTIGRAVITY_UITEST_LAUNCH": launch])
+                let witness = app.descendants(matching: .any)["launch-witness"].firstMatch
+                XCTAssertTrue(witness.waitForExistence(timeout: 10), "\(launch): the launch must end")
+                seen = witness.label
+            }
+            XCTAssertEqual(seen, end, "\(launch): the ring must open Home")
+            let overlay = app.descendants(matching: .any)["launch-overlay"].firstMatch
+            XCTAssertTrue(overlay.waitForNonExistence(timeout: 5), "\(launch): the launch picture must leave the tree")
+            let unread = app.descendants(matching: .any)["home-unread-count"].firstMatch
+            XCTAssertTrue(unread.waitForExistence(timeout: 5), "\(launch): Home must have the lists the phone has stored")
+            XCTAssertEqual(try settledHostState(in: app), state, launch)
+            for (name, mark) in try marksOnHome(in: app) {
+                let plainMark = try XCTUnwrap(marks[name])
+                XCTAssertEqual(mark.count, plainMark.count, "\(launch): \(name) must have its place")
+                let difference = zip(mark, plainMark).map { abs(Int($0) - Int($1)) }.max() ?? 0
+                XCTAssertLessThan(difference, 48, "\(launch): the mark of \(name) must look as without a launch")
+            }
+            attachScreenshot(named: "Launch_Home_At_Rest_\(launch)")
+        }
+
+        XCTAssertEqual(
+            app.descendants(matching: .any)["home-project-selector"].firstMatch.label, project,
+            "Home must come with its project, not with No Project"
+        )
+        let sidebar = app.buttons[PocketIonAccessibilityID.Home.sidebarButton]
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 5) { sidebar.exists && sidebar.isHittable },
+            "Nothing may stay over Home after the launch"
+        )
+        app.buttons["btn-global-search"].tap()
+        XCTAssertTrue(
+            app.descendants(matching: .any)["global-search-input"].firstMatch.waitForExistence(timeout: 5),
+            "Home must take the finger after the launch"
+        )
+    }
+
+    /// A start with what the last one has stored, and not with the address of a computer.
+    private func startWithStoredData(_ environment: [String: String]) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchEnvironment = environment.merging(
+            ["NO_PROXY": "127.0.0.1,localhost,::1", "no_proxy": "127.0.0.1,localhost,::1"],
+            uniquingKeysWith: { own, _ in own }
+        )
+        app.launch()
+        return app
+    }
+
+    /// What the capsule says about the computer when it no longer tries it: until then its mark turns.
+    private func settledHostState(in app: XCUIApplication) throws -> String {
+        let capsule = app.buttons["host-switcher-pill"].firstMatch
+        XCTAssertTrue(capsule.waitForExistence(timeout: 8), "Home must have the capsule of its computer")
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 15) { !["Connecting", "Syncing"].contains(capsule.value as? String ?? "") },
+            "The computer must have answered"
+        )
+        return try XCTUnwrap(capsule.value as? String)
+    }
+
+    /// The marks the ions of the launch turn into, as they are on the screen.
+    private func marksOnHome(in app: XCUIApplication) throws -> [String: [UInt8]] {
+        // The dot may still swell once.
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        var marks: [String: [UInt8]] = [:]
+        for name in ["host-switcher-pill", "home-unread-cid-extra-unread-1", "home-unread-cid-extra-unread-2"] {
+            let element = app.buttons[name].firstMatch
+            XCTAssertTrue(element.waitForExistence(timeout: 5), name)
+            let frame = element.frame
+            let greys = try greysOnScreen(in: CGRect(x: frame.minX, y: frame.minY + 8, width: 32, height: frame.height - 16), of: app)
+            let range = Int(greys.max() ?? 0) - Int(greys.min() ?? 0)
+            XCTAssertGreaterThan(range, 48, "\(name) must show its mark")
+            marks[name] = greys
+        }
+        return marks
     }
 
     /// Verifies that Agents Home displays the Unread section (`Unread N` + `Mark all read`),

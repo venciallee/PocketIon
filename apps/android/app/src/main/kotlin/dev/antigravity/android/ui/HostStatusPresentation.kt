@@ -45,6 +45,20 @@ internal fun rememberShownHostStatus(coordinator: AntigravityCoreCoordinator): (
     }
 }
 
+/** The computer is lost or tried again, but not for long enough to show it. Whatever explains that waits as well. */
+@Composable
+internal fun rememberIsHostLossTooShortToShow(coordinator: AntigravityCoreCoordinator): (AgentsHostFilterScope) -> Boolean {
+    val shown = rememberShownHostStatus(coordinator)
+    val connection = coordinator.connectionState.collectAsStateWithLifecycle()
+    val health = coordinator.hostSyncHealthFlow.collectAsStateWithLifecycle()
+    return remember(coordinator, shown, connection, health) {
+        { scope ->
+            val known = connection.value.hostStatusInput(scope, health.value, coordinator.isVerificationMode)
+            shown(scope).isLossTooShortToShow(known)
+        }
+    }
+}
+
 /** How a computer is, in one word: read aloud, and in lists that always say it. */
 internal fun HostStatusShown.hostStatusText(lang: AppLanguage): String = when (state) {
     HostShown.ONLINE -> UeWords.online(lang)

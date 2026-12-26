@@ -10,12 +10,15 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.core.app.NotificationCompat
+import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.ConversationNotificationEvent
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.LiveProgressPhase
 import dev.antigravity.shared.model.LiveProgressSnapshot
 import dev.antigravity.shared.model.LiveQueueActionKind
 import dev.antigravity.shared.model.NotificationTransitionPolicy
+import dev.antigravity.shared.model.UeConversationState
+import dev.antigravity.shared.model.conversationState
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 
@@ -604,8 +607,9 @@ object AndroidLiveUpdateBuilder {
 
         val segmentColors = (0 until totalSegments).map { index ->
             when {
-                isJustRead || snapshot.phase == LiveProgressPhase.COMPLETED -> COLOR_DONE
-                snapshot.phase == LiveProgressPhase.UNREAD -> COLOR_RUNNING
+                isJustRead ||
+                    snapshot.phase == LiveProgressPhase.COMPLETED ||
+                    snapshot.phase == LiveProgressPhase.UNREAD -> COLOR_DONE
                 snapshot.phase == LiveProgressPhase.FAILED ->
                     if (index == totalSegments - 1) COLOR_ERROR else COLOR_RUNNING
                 index < completedSegments ->
@@ -645,10 +649,16 @@ object AndroidLiveUpdateBuilder {
 
         val tapStatus = tapStatusText(snapshot, isChinese = isChinese)
 
+        // Without a connection too: a new reply and a failure can't get old.
+        val endedWord = when (snapshot.phase) {
+            LiveProgressPhase.UNREAD, LiveProgressPhase.FAILED ->
+                snapshot.phase.conversationState().word(if (isChinese) AppLanguage.ZH_HANS else AppLanguage.ENGLISH)
+            else -> null
+        }
+
         val subtitle = when {
             isJustRead -> if (isChinese) "已读" else "Read"
-            snapshot.phase == LiveProgressPhase.UNREAD -> if (isChinese) "新回复" else "New reply"
-            snapshot.phase == LiveProgressPhase.FAILED -> if (isChinese) "执行出错" else "Failed"
+            endedWord != null -> endedWord
             isStale -> if (isChinese) "后台未实时同步 · 点击查看最新进度" else "Not live in background · Tap to check"
             tapStatus != null -> tapStatus
             !snapshot.actionFeedback.isNullOrBlank() -> snapshot.actionFeedback!!
@@ -821,8 +831,7 @@ object AndroidLiveUpdateBuilder {
         }
         val publicSubtitle = when {
             isJustRead -> if (isChinese) "已读" else "Read"
-            snapshot.phase == LiveProgressPhase.UNREAD -> if (isChinese) "新回复" else "New reply"
-            snapshot.phase == LiveProgressPhase.FAILED -> if (isChinese) "执行出错" else "Failed"
+            endedWord != null -> endedWord
             isStale -> subtitle
             tapStatus != null -> tapStatus
             snapshot.phase == LiveProgressPhase.WAITING_APPROVAL -> {
@@ -920,15 +929,15 @@ object AndroidLiveUpdateBuilder {
                 LiveProgressPhase.WAITING_APPROVAL -> "等待你的确认"
                 LiveProgressPhase.COMPLETED -> "任务已完成"
                 LiveProgressPhase.RUNNING -> "任务执行中..."
-                LiveProgressPhase.UNREAD -> "新回复"
-                LiveProgressPhase.FAILED -> "执行出错"
+                LiveProgressPhase.UNREAD -> UeConversationState.UNREAD.word(AppLanguage.ZH_HANS).orEmpty()
+                LiveProgressPhase.FAILED -> UeConversationState.FAILED.word(AppLanguage.ZH_HANS).orEmpty()
             }
         }
         return when (lower) {
             "needs your confirmation", "waiting for approval", "waiting for your confirmation" -> "等待你的确认"
             "completed", "done" -> "任务已完成"
-            "new reply" -> "新回复"
-            "failed" -> "执行出错"
+            "new reply" -> UeConversationState.UNREAD.word(AppLanguage.ZH_HANS).orEmpty()
+            "failed" -> UeConversationState.FAILED.word(AppLanguage.ZH_HANS).orEmpty()
             "idle" -> "空闲"
             else -> trimmed
         }
@@ -975,9 +984,10 @@ object AndroidLiveUpdateBuilder {
         }
 
         val accentColor = when {
-            snapshot.isJustRead || snapshot.phase == LiveProgressPhase.COMPLETED -> COLOR_DONE
+            snapshot.isJustRead ||
+                snapshot.phase == LiveProgressPhase.COMPLETED ||
+                snapshot.phase == LiveProgressPhase.UNREAD -> COLOR_DONE
             snapshot.phase == LiveProgressPhase.FAILED -> COLOR_ERROR
-            snapshot.phase == LiveProgressPhase.UNREAD -> COLOR_RUNNING
             spec.isStale -> COLOR_STALE
             snapshot.phase == LiveProgressPhase.WAITING_APPROVAL -> COLOR_WAITING
             else -> COLOR_RUNNING

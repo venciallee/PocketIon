@@ -21,7 +21,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -35,6 +34,7 @@ import dev.antigravity.android.core.ui.components.StatusDot
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
+import dev.antigravity.android.core.ui.theme.isAccessibilityTextSize
 import dev.antigravity.shared.model.SidebarPinnedRows
 import dev.antigravity.shared.model.SidebarQuickStatusFilter
 import dev.antigravity.shared.model.SidebarSignal
@@ -51,14 +51,8 @@ internal object DrawerNameStart {
     val Project = UeSpec.NameStart.PROJECT.dp
 }
 
-/** Android has no "accessibility sizes", the standard says from where on text is large. */
 @Composable
-internal fun isDrawerTextLarge(): Boolean = LocalDensity.current.fontScale * PERCENT >= UeSpec.Limit.LARGE_TEXT
-
-private const val PERCENT = 100
-
-@Composable
-internal fun drawerNameMaxLines(): Int = if (isDrawerTextLarge()) 2 else 1
+internal fun drawerNameMaxLines(): Int = if (isAccessibilityTextSize()) 2 else 1
 
 /**
  * A title and what is folded into it. With large text [count] and [signals] have a line of their own, so that the
@@ -71,7 +65,7 @@ internal fun DrawerTitleLine(
     count: @Composable () -> Unit = {},
     title: @Composable RowScope.() -> Unit,
 ) {
-    if (isDrawerTextLarge()) {
+    if (isAccessibilityTextSize()) {
         Column(modifier = modifier.padding(vertical = LocalPocketIonStyle.current.spacing.s6)) {
             Row(verticalAlignment = Alignment.CenterVertically, content = title)
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

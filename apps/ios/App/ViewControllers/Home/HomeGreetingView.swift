@@ -28,7 +28,7 @@ struct HomeGreetingStack<Lists: View>: View {
             : .identity
 
         HomeGreetingLayout(progress: progress, isCompact: isCompact) {
-            AntigravityBrandVectorBadge(size: HomeGreetingGeometry.largeBadge, cornerRadius: 12)
+            LaunchedBadge(size: HomeGreetingGeometry.largeBadge, cornerRadius: 12)
                 .scaleEffect(
                     isCompact ? HomeGreetingGeometry.smallBadge / HomeGreetingGeometry.largeBadge : 1,
                     anchor: .topLeading
@@ -66,7 +66,7 @@ struct HomeGreetingStack<Lists: View>: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
                 .contentTransition(.opacity)
-                .animation(HomeListMotion.change(reduceMotion: reduceMotion), value: counts)
+                .animation(isMotionOn ? HomeListMotion.change(reduceMotion: reduceMotion) : nil, value: counts)
                 .modifier(HomeGreetingFade(progress: progress, part: .counts))
                 .accessibilityHidden(!isCompact)
                 .accessibilityIdentifier(PocketIonAccessibilityID.Home.heroGreeting)

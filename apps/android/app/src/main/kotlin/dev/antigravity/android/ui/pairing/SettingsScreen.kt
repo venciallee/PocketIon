@@ -756,10 +756,7 @@ fun SettingsAndCustomizationsScreen(
                                 showChevron = true,
                                 leadingContent = {
                                     PocketIonLeadingIconBox(slot = PocketIonAccentSlot.NEUTRAL) {
-                                        PocketIonBrandMark(
-                                            size = style.iconSizes.toolbar,
-                                            tint = colors.slotNeutralText,
-                                        )
+                                        PocketIonBrandMark(size = style.iconSizes.toolbar)
                                     }
                                 },
                                 trailingContent = if (latestAppUpdate?.isUpdateAvailable == true) {
@@ -807,14 +804,7 @@ fun SettingsAndCustomizationsScreen(
                         scope.launch {
                             isPullRefreshingHosts = true
                             try {
-                                if (!coordinator.isVerificationMode) {
-                                    coordinator.refreshAvailableRelayHosts(verifyEndToEnd = true)
-                                    coordinator.refreshWorkspacesAndSummaries(skipRelayListRefresh = true, userInitiated = true)
-                                }
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (_: Throwable) {
-                                // Surfaced cleanly in connectionState
+                                coordinator.refreshHostsFromPull()
                             } finally {
                                 isPullRefreshingHosts = false
                             }
@@ -2326,10 +2316,7 @@ private fun SettingsNotificationsSubpage(
                     segmentPosition = PocketIonSegmentedPosition.SINGLE,
                     leadingContent = {
                         PocketIonLeadingIconBox(slot = PocketIonAccentSlot.NEUTRAL) {
-                            PocketIonBrandMark(
-                                size = style.iconSizes.toolbar,
-                                tint = colors.slotNeutralText,
-                            )
+                            PocketIonBrandMark(size = style.iconSizes.toolbar)
                         }
                     },
                     onClick = {

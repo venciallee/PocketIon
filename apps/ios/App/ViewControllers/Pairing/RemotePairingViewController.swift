@@ -366,14 +366,6 @@ public struct RemotePairingViewController: View {
             .padding(.horizontal, PocketIonSpacing.s16)
             .padding(.top, TopBarPolicy.contentTop())
             .padding(.bottom, PocketIonSpacing.s28)
-            .antigravityPullToRefreshStyle()
-        }
-        .antigravityRefreshable {
-            if store.hasPairedBackend && !store.isVerificationMode {
-                await store.refreshAvailableRelayHosts(verifyEndToEnd: true)
-            }
-            await store.reconnectNow(userInitiated: true)
-            await store.refreshPermissionSettings()
         }
         .antigravitySoftTopScrollEdge()
         .safeAreaInset(edge: .top, spacing: 0) {
@@ -773,17 +765,11 @@ public struct RemotePairingViewController: View {
             .padding(.horizontal, PocketIonSpacing.s16)
             .padding(.top, TopBarPolicy.contentTop())
             .padding(.bottom, PocketIonSpacing.s28)
-            .antigravityPullToRefreshStyle()
+            .antigravityPullToRefreshStyle(isEnabled: subpage == .hosts)
         }
-        .antigravityRefreshable {
-            if subpage == .hosts {
-                if store.hasPairedBackend && !store.isVerificationMode {
-                    await store.refreshAvailableRelayHosts(verifyEndToEnd: true)
-                }
-                await store.reconnectNow(userInitiated: true)
-            } else if subpage == .permissions {
-                await store.refreshPermissionSettings()
-            }
+        // Only a list can be pulled. The computers are the one list in Settings.
+        .antigravityRefreshable(isEnabled: subpage == .hosts) {
+            await store.refreshHostsFromPull()
         }
         .antigravitySoftTopScrollEdge()
         .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
@@ -1722,10 +1708,7 @@ public struct RemotePairingViewController: View {
                         leading: .custom(
                             AnyView(
                                 AntigravityIconBadge(slot: .neutral) {
-                                    AntigravityBrandMonochromeMark(
-                                        tint: PocketIonAccentSlot.neutral.glyphColor,
-                                        size: 13
-                                    )
+                                    AntigravityBrandMark(size: 16)
                                 }
                             )
                         ),
@@ -1756,10 +1739,7 @@ public struct RemotePairingViewController: View {
                         leading: .custom(
                             AnyView(
                                 AntigravityIconBadge(slot: .neutral) {
-                                    AntigravityBrandMonochromeMark(
-                                        tint: PocketIonAccentSlot.neutral.glyphColor,
-                                        size: 13
-                                    )
+                                    AntigravityBrandMark(size: 16)
                                 }
                             )
                         ),
@@ -1972,7 +1952,7 @@ public struct RemotePairingViewController: View {
                     statusDotSlot: hasUpdate ? .ionBlue : nil,
                     leading: .custom(
                         AnyView(
-                            AntigravityBrandMonochromeMark(tint: AntigravityTheme.inkReading, size: 16)
+                            AntigravityBrandMark(size: 16)
                                 .frame(
                                     width: PocketIonMetrics.IconBadge.width,
                                     height: PocketIonMetrics.IconBadge.height
