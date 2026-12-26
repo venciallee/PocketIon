@@ -95,6 +95,8 @@ ALL_XCUITESTS: list[str] = [
     "testNewAutomationFitsAtTheLargestTextWithTheKeyboardUp",
     "testNewAutomationKeepsTheTextWhileTheComputerIsOffline",
     "testNewConversationAsksWhatToBuildAndGoesWithTheFirstMessage",
+    "testNewConversationWaitsForItsComputerAndOneComputerIsNotPicked",
+    "testPlusOfAProjectOpensTheNewConversationPage",
     # AntigravityDesignSizeUITests.swift, another one
     "testSettingsRowsAndSectionsFollowTheData",
     "testSettingsSubpagesKeepTheGapBetweenSections",
@@ -831,6 +833,8 @@ def classify_file(path: str) -> dict[str, Any]:
             "testNewAutomationFitsAtTheLargestTextWithTheKeyboardUp",
             "testNewAutomationKeepsTheTextWhileTheComputerIsOffline",
             "testNewConversationAsksWhatToBuildAndGoesWithTheFirstMessage",
+            "testNewConversationWaitsForItsComputerAndOneComputerIsNotPicked",
+            "testPlusOfAProjectOpensTheNewConversationPage",
         ]
         return res
 

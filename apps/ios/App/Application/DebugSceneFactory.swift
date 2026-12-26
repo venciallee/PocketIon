@@ -270,6 +270,8 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
     case newAutomationOffline = "UE06_NEW_AUTOMATION_OFFLINE"
     case newAutomationNoInternet = "UE06_NEW_AUTOMATION_NO_INTERNET"
     case newConversation = "UE06_NEW_CONVERSATION"
+    case newConversationOffline = "UE06_NEW_CONVERSATION_OFFLINE"
+    case newConversationOneComputer = "UE06_NEW_CONVERSATION_ONE_COMPUTER"
     case conversationOverview = "UE07C_CONVERSATION_OVERVIEW"
     case artifactsLoading = "UE07C_ARTIFACTS_LOADING"
     case artifactsEmpty = "UE07C_ARTIFACTS_EMPTY"
@@ -353,6 +355,10 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
             return .newAutomationNoInternet
         case "ue06-new-conversation", "new-conversation":
             return .newConversation
+        case "ue06-new-conversation-offline", "new-conversation-offline":
+            return .newConversationOffline
+        case "ue06-new-conversation-one-computer", "new-conversation-one-computer":
+            return .newConversationOneComputer
         case "ue07c", "conversation-overview", "overview":
             return .conversationOverview
         case "ue07c-loading", "artifacts-loading":
@@ -420,24 +426,25 @@ extension ShowcaseSceneCase {
             store.hasPairedBackend = true
             store.openAutomationPromptDraft()
             store.isDeviceNetworkReachable = self != .newAutomationNoInternet
-            if self == .newAutomationOffline {
-                store.hosts = store.hosts.map { host in
-                    var host = host
-                    host.isOnline = host.hostname != "MacBook Pro"
-                    return host
-                }
-            }
-        case .newConversation:
+            if self == .newAutomationOffline { takeActiveComputerOffline(store) }
+        case .newConversation, .newConversationOffline, .newConversationOneComputer:
             store.hasPairedBackend = true
-            store.openAutomationPromptDraft()
-            store.pendingDraftConversation = PendingDraftConversation(
-                originInstanceUuid: store.pendingDraftConversation?.originInstanceUuid,
-                originHostName: store.pendingDraftConversation?.originHostName
-            )
-            store.composerWorkflowCommand = nil
-            store.composerDraftText = ""
+            _ = store.createConversationInProject("ledger-svc")
+            if self != .newConversation { takeActiveComputerOffline(store) }
+            if self == .newConversationOneComputer {
+                store.hosts = store.hosts.filter { $0.instanceId == store.activeHost.instanceId }
+            }
         default:
             break
+        }
+    }
+
+    @MainActor
+    private func takeActiveComputerOffline(_ store: AntigravitySessionStore) {
+        store.hosts = store.hosts.map { host in
+            var host = host
+            host.isOnline = host.instanceId != store.activeHost.instanceId
+            return host
         }
     }
 }
