@@ -238,18 +238,9 @@ public struct CascadeChatViewController: View {
         return display
     }
 
-    private var activeCloudName: String {
-        (store.hasPairedBackend || store.isLiveBackendConnected) ? "Antigravity" : lang.t("Cloud", "云端")
-    }
-
-    /// The name alone. `activeHostDisplayName` says in front of Antigravity that it is offline.
-    private var activeComputerName: String {
-        isActiveSessionCloud ? activeCloudName : activeHostDisplayName
-    }
-
     private var activeHostDisplayName: String {
         if isActiveSessionCloud {
-            let base = activeCloudName
+            let base = (store.hasPairedBackend || store.isLiveBackendConnected) ? "Antigravity" : lang.t("Cloud", "云端")
             if store.hasPairedBackend && !isActiveSessionHostOnline {
                 if store.isConnectingToBackend || store.connectionLifecyclePhase == .connecting {
                     return lang.t("Connecting · \(base)", "连接中 · \(base)")
@@ -1439,7 +1430,7 @@ public struct CascadeChatViewController: View {
                     bufferedCachedSteps: bufferedCachedSteps,
                     earlierCount: firstStepIdx,
                     showExplicitLoadEarlierPill: showExplicitLoadEarlierPill,
-                    computer: activeComputerName,
+                    computer: store.openConversationComputerName(lang),
                     isPinnedToTop: !isTimelineContentScrollable
                         && (resolvedTopPaginationState.phase != .idle || showExplicitLoadEarlierPill)
                 )

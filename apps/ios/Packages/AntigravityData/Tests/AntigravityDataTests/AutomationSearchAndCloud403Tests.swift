@@ -1455,6 +1455,13 @@ final class AutomationSearchAndCloud403Tests: XCTestCase {
         XCTAssertNil(store.automationsErrorText)
         XCTAssertFalse(store.isLoadingAutomations)
         XCTAssertEqual(store.automations.map(\.id), ["auto-hi-refreshed"])
+
+        // 5. While the computer is offline the pull ends at once, and the phone goes on looking for it.
+        store.isLiveBackendConnected = false
+        await store.refreshAutomationsFromPull()
+        XCTAssertEqual(mockEngine.snapshotCounts().explicitReconnectCalls, 0, "The pull must not wait for the computer")
+        for _ in 0..<500 where mockEngine.snapshotCounts().explicitReconnectCalls == 0 { await Task.yield() }
+        XCTAssertEqual(mockEngine.snapshotCounts().explicitReconnectCalls, 1)
     }
 
     // MARK: - 9. Automation Create & Run Now Latency Regression (Zero ListProjects Scan, P0 Priority, Targeted Single-Sidecar Poll)
