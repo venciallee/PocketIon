@@ -41,7 +41,6 @@ import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.ConnectionState
-import dev.antigravity.shared.domain.DiffLoadFailure
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.PageContent
@@ -133,13 +132,6 @@ internal fun artifactsPageContent(
     )
 }
 
-/** The one line under a title. What the host said can be English or a status code: that stays in the log. */
-internal fun DiffLoadFailure.reason(computer: String, language: AppLanguage): String = when (kind) {
-    DiffLoadFailure.Kind.AUTH -> UeWords.signInAgain(computer, language)
-    DiffLoadFailure.Kind.UNSUPPORTED -> detail
-    DiffLoadFailure.Kind.OTHER -> UeWords.didntAnswer(computer, language)
-}
-
 /** The page says why it is empty, and offers to try again. */
 internal val PageContent.isFailure: Boolean
     get() = this == PageContent.REFUSED || this == PageContent.OFFLINE || this == PageContent.FAILED
@@ -172,6 +164,8 @@ internal class PageRetry(private val scope: CoroutineScope, private val coordina
         isRunning = true
         scope.launch {
             try {
+                // A computer that failed twice isn't asked for a while. Whoever taps Retry wants it asked now.
+                coordinator.connectionStore.notifyExplicitUserReconnect()
                 if (!computer.canAnswer) coordinator.reconnectNow()
                 read()
             } catch (e: CancellationException) {

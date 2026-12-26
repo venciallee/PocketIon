@@ -3568,7 +3568,7 @@ fun CascadeChatScreen(
                 !isShowingHistoryLoadPill &&
                 !isOfflineReconnecting &&
                 activeFailedSend == null &&
-                chatState.stepLoadErrorText.isNullOrBlank() &&
+                chatLoadProblem == null &&
                 (activeSummary?.stepCount ?: 0) == 0 &&
                 (isBrandNewEmpty || !(connectionState.hasPairedBackend || connectionState.isConnected))
             val newPageMiddle = when {

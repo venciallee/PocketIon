@@ -260,7 +260,8 @@ class PocketIonSheetBehaviorTest {
     fun `an empty list says so and is read out`() {
         open { SampleBranchesSheet(onDismiss = close, state = SheetContentState.Empty("No branches yet", "They show up here.")) }
         node("sheet-empty").assertIsDisplayed()
-        composeRule.onNodeWithText("No branches yet", useUnmergedTree = true)
+        // Title and line are one element for TalkBack.
+        composeRule.onNodeWithText("No branches yet")
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
         assertEquals("nothing to retry", 0, count("btn-sheet-retry"))
     }

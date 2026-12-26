@@ -5255,7 +5255,7 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("sheet-single-file-diff").assertIsDisplayed()
         composeRule.onNodeWithText("L1–120", substring = true, useUnmergedTree = true).assertDoesNotExist()
         composeRule.onNodeWithText("Line-by-line patch content", substring = true, useUnmergedTree = true).assertDoesNotExist()
-        composeRule.onNodeWithText("Preview unavailable for this file from this host.", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("This computer gave no preview for this file.", useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test
@@ -11626,6 +11626,17 @@ class AndroidInteractiveE2eTest {
             availableRepos = emptyList(),
             contextCandidates = emptyList(),
             selectedProjectId = mainProject.id,
+        )
+        // What the computer gave last time. Without it the sheet waits for the computer with grey bars.
+        coordinator.workspaceStore.seedRepoBranchesForFixture(
+            RepoBranchesSnapshot(
+                repoUri = mainProject.workspaceUri,
+                repoPath = "/Users/dev/code/demo-main",
+                repoName = "demo-main",
+                branches = listOf(RepoBranchInfo(name = "main", isCurrentBranch = true)),
+                fetchedAtEpochMs = System.currentTimeMillis(),
+            ),
+            instanceUuid = "uuid-dev-mac",
         )
         coordinator.conversationSyncStore.seedFixtureData(
             workspaces = emptyList(),

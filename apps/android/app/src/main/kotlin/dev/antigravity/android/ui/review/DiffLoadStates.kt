@@ -163,6 +163,9 @@ internal fun DiffNothingToReview(
                 computerName = computerName,
                 what = what,
                 place = place,
+                // Through the relay it is this phone's sign-in that has expired, not the computer's.
+                refusedLine = UeWords.googleSignInExpired(LocalAppLanguage.current)
+                    .takeIf { failure?.listFailure?.isHostRefusal == false },
                 isTryingAgain = isTryingAgain,
                 onRetry = onRetry,
                 retryTestTag = "btn-diff-retry",
