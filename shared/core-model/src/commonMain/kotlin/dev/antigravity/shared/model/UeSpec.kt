@@ -304,6 +304,12 @@ public object UeSpec {
         public const val WAY_OUT: Long = 10000L
         /** A ring that shows stays this long. So it never flickers. */
         public const val HOLD: Long = 500L
+        /** A sheet has come up. Only now is what it shows asked for again, so that nothing in it changes on the way. */
+        public const val SETTLE: Long = 450L
+        /** The last key, when the phone has what is searched. The list changes. */
+        public const val TYPING_HERE: Long = 120L
+        /** The last key, when the computer has to be asked. It is asked. */
+        public const val TYPING: Long = 250L
     }
 
     /** Milliseconds a toast stays */
@@ -667,6 +673,22 @@ public object UeWords {
     public fun local(language: AppLanguage): String = language.t("Local", "本地")
     /** Empties the search field: the button under “No matches for …”, and read aloud for the one in the field. Not: Reset, Clear */
     public fun clearSearch(language: AppLanguage): String = language.t("Clear search", "清除搜索")
+    /** The field of Search. Not: Search */
+    public fun searchEverything(language: AppLanguage): String = language.t("Search conversations & projects", "搜索对话与项目")
+    /** Under “No matches for …”, in Search. Not: Try another word */
+    public fun searchLooksAt(language: AppLanguage): String = language.t("Search looks at titles and project names.", "只搜索标题和项目名。")
+    /** The field of Branch, while nobody has counted them. Not: Search */
+    public fun searchBranchNames(language: AppLanguage): String = language.t("Search branches", "搜索分支")
+    /** Under a branch that another worktree has checked out, before its path. Not: Checked out elsewhere, Unavailable */
+    public fun inAnotherWorktree(language: AppLanguage): String = language.t("In another worktree", "在另一个 worktree 中")
+    /** Under New worktree. Not: Creates an isolated workspace */
+    public fun keepsCheckout(language: AppLanguage): String = language.t("Keeps your checkout untouched", "保持当前工作区不变")
+    /** Under the models. Not: Applies to this session · 本会话 */
+    public fun modelFromNextMessage(language: AppLanguage): String = language.t("Applies from your next message, in this conversation.", "从这个对话的下一条消息开始生效。")
+    /** Over the models, while no computer has sent its own list. Not: Default catalog */
+    public fun defaultModels(language: AppLanguage): String = language.t("Showing the default list · Connect a computer and tap Refresh to see your models", "当前为默认列表 · 连接电脑后点击刷新以同步账号模型")
+    /** The second button of a model that isn’t in your plan. Not: Refresh */
+    public fun alreadySubscribed(language: AppLanguage): String = language.t("Already subscribed? Refresh models", "已购买？刷新模型列表")
     /** The phone itself has no network. In place of the name. Not: No internet, Offline */
     public fun noNetwork(language: AppLanguage): String = language.t("No Network", "无网络")
     /** The computer is there, but the sign-in for it has ended. Not: Session expired, Unauthorized */
@@ -765,7 +787,7 @@ public object UeWords {
     public fun file(what: String, language: AppLanguage): String = language.t("${what}, file", "${what}，文件")
     /** A chip, only read aloud. what: its name. Not: Directory */
     public fun folder(what: String, language: AppLanguage): String = language.t("${what}, folder", "${what}，文件夹")
-    /** Only read aloud, for the project above the composer. what: its name, or No Project · 无项目. Not: The name alone */
+    /** Only read aloud, for the project above the composer. what: its name, or No project · 无项目. Not: The name alone */
     public fun targetProject(what: String, language: AppLanguage): String = language.t("Project, ${what}", "项目，${what}")
     /** Only read aloud, for the computer above the composer. what: its name. Not: The name alone */
     public fun targetComputer(what: String, language: AppLanguage): String = language.t("Computer, ${what}", "电脑，${what}")

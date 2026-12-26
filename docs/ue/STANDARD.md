@@ -375,6 +375,9 @@ The mark is always the blue and gold ring with `>_`, only the dot says the state
 | 2000 ms | Say what is going on | In words, with the name of the computer: Connecting to MacBook Pro. |
 | 10000 ms | Offer a way out | Cancel, or Retry. Leaving the page never stops the work. |
 | 500 ms | A ring that shows stays this long | So it never flickers. |
+| 450 ms | A sheet has come up | Only now is what it shows asked for again, so that nothing in it changes on the way. |
+| 120 ms | The last key, when the phone has what is searched | The list changes. |
+| 250 ms | The last key, when the computer has to be asked | It is asked. |
 
 | What happened | What you see | What you feel |
 |---|---|---|
@@ -618,6 +621,14 @@ That is iPhone. Android has the ripple.
 | New worktree | 新建 Worktree | The next conversation gets its own checkout | Create worktree |
 | Local | 本地 | What runs on your computers, over their projects | Desktop |
 | Clear search | 清除搜索 | Empties the search field: the button under “No matches for …”, and read aloud for the one in the field | Reset, Clear |
+| Search conversations & projects | 搜索对话与项目 | The field of Search | Search |
+| Search looks at titles and project names. | 只搜索标题和项目名。 | Under “No matches for …”, in Search | Try another word |
+| Search branches | 搜索分支 | The field of Branch, while nobody has counted them | Search |
+| In another worktree | 在另一个 worktree 中 | Under a branch that another worktree has checked out, before its path | Checked out elsewhere, Unavailable |
+| Keeps your checkout untouched | 保持当前工作区不变 | Under New worktree | Creates an isolated workspace |
+| Applies from your next message, in this conversation. | 从这个对话的下一条消息开始生效。 | Under the models | Applies to this session · 本会话 |
+| Showing the default list · Connect a computer and tap Refresh to see your models | 当前为默认列表 · 连接电脑后点击刷新以同步账号模型 | Over the models, while no computer has sent its own list | Default catalog |
+| Already subscribed? Refresh models | 已购买？刷新模型列表 | The second button of a model that isn’t in your plan | Refresh |
 | No Network | 无网络 | The phone itself has no network. In place of the name | No internet, Offline |
 | Sign in needed | 需要重新登录 | The computer is there, but the sign-in for it has ended | Session expired, Unauthorized |
 | Show them all | 全部显示 | What a tap on “9 more” does, read aloud | Expand, Load more |
@@ -661,7 +672,7 @@ That is iPhone. Android has the ripple.
 | {what}, plugin | {what}，插件 | A chip, only read aloud. what: its name | Extension |
 | {what}, file | {what}，文件 | A chip, only read aloud. what: its name | Document |
 | {what}, folder | {what}，文件夹 | A chip, only read aloud. what: its name | Directory |
-| Project, {what} | 项目，{what} | Only read aloud, for the project above the composer. what: its name, or No Project · 无项目 | The name alone |
+| Project, {what} | 项目，{what} | Only read aloud, for the project above the composer. what: its name, or No project · 无项目 | The name alone |
 | Computer, {what} | 电脑，{what} | Only read aloud, for the computer above the composer. what: its name | The name alone |
 
 ## Time and numbers
