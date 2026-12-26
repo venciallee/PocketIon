@@ -19015,9 +19015,14 @@ public class AntigravityKmpRpcClient(
     private inner class SignInEvidence {
         private var wasRefused = false
         private var wasAccepted = false
+        private var hasTold = false
+
+        /** The last way that ended without telling whether the file is there: too slow, broken, or an error. */
+        private var untold: Throwable? = null
 
         fun accepted() {
             wasAccepted = true
+            hasTold = true
         }
 
         fun failed(error: Throwable) {
@@ -19025,18 +19030,28 @@ public class AntigravityKmpRpcClient(
                 is AntigravityRpcError.Unauthorized -> refused(error.detail)
                 is AntigravityRpcError.HttpError -> when {
                     error.statusCode == 401 || error.statusCode == 403 -> refused(error.body)
+                    // The relay knows this phone, and the computer isn't there to be asked.
+                    ProtocolCompatibilityEngine.isInstanceNotRegisteredError(error) -> {
+                        wasAccepted = true
+                        untold = error
+                    }
                     ProtocolCompatibilityEngine.isResourceNotFoundResponse(error.statusCode, error.body) ||
                         error.body.contains("no such file", ignoreCase = true) -> accepted()
+                    isMissingFilesystemPathError(error) -> hasTold = true
+                    // A computer without this request has no such file to offer.
+                    ProtocolCompatibilityEngine.isMethodUnimplementedError(error) ||
+                        ProtocolCompatibilityEngine.isRelayUnknownMethodFallbackError(error) -> Unit
+                    else -> untold = error
                 }
-                else -> Unit
+                else -> untold = error
             }
         }
 
-        fun answeredByCloud(result: DirectOnePlatformUnaryResult) {
+        suspend fun answeredByCloud(result: DirectOnePlatformUnaryResult) {
             when (result) {
                 is DirectOnePlatformUnaryResult.Ok -> accepted()
                 is DirectOnePlatformUnaryResult.NotFound ->
-                    if (!SapisidHashGenerator.isInvalidApiKeyError(400, result.detail)) accepted()
+                    if (SapisidHashGenerator.isInvalidApiKeyError(400, result.detail)) keyIsInvalid(result.detail) else accepted()
                 is DirectOnePlatformUnaryResult.Unavailable -> {
                     val reason = result.reason
                     // A bare 403 is about the conversation or the account, not about the sign-in.
@@ -19044,6 +19059,8 @@ public class AntigravityKmpRpcClient(
                         (reason.startsWith("auth-403") && isExplicitSessionAuthExpired403Reason(reason))
                     ) {
                         wasRefused = true
+                    } else if (!isNotOfferedByCloud(reason)) {
+                        untold = toDirectCloudRpcError("read a file", reason)
                     }
                 }
             }
@@ -19055,8 +19072,23 @@ public class AntigravityKmpRpcClient(
             }
         }
 
+        /** For a reader that says "there is none": it may say so only if somebody was asked and knew. */
+        fun throwIfUntold() {
+            throwIfExpired()
+            untold?.takeUnless { hasTold }?.let { throw it }
+        }
+
+        private fun isNotOfferedByCloud(reason: String): Boolean =
+            reason == "disabled" || reason == "no-origin" || reason == "route-404" ||
+                reason.startsWith("http-501") || reason.contains("unimplemented", ignoreCase = true)
+
         private fun refused(detail: String) {
-            if (!SapisidHashGenerator.isInvalidApiKeyError(403, detail)) wasRefused = true
+            if (SapisidHashGenerator.isInvalidApiKeyError(403, detail)) keyIsInvalid(detail) else wasRefused = true
+        }
+
+        /** The key of the web page is out of date. That is an error, and signing in again would not help. */
+        private fun keyIsInvalid(detail: String) {
+            untold = AntigravityRpcError.HttpError(400, detail)
         }
     }
 
@@ -19705,7 +19737,11 @@ public class AntigravityKmpRpcClient(
      *
      * Never called on chat open or message stream ticks; bounded to fast 10s per-call timeout so
      * weak networks fail quickly without competing with main chat traffic.
+     *
+     * @return null if the conversation has no Swarm.
+     * @throws AntigravityRpcError why nobody could tell.
      */
+    @Throws(Throwable::class)
     public suspend fun fetchSwarmBoard(
         cascadeId: String,
         isCloudHint: Boolean = false,
@@ -19722,11 +19758,16 @@ public class AntigravityKmpRpcClient(
             channel == RemoteConnectionChannel.CLOUD_RELAY &&
                 isKnownCloudCascade(cleanCid, isCloud = false)
             )
+        val fromDesktop = SignInEvidence()
+        val fromCloud = SignInEvidence()
+        // Who knows whether there is a Swarm. What the other one says is only a second try.
+        var whoKnows = if (isKnownCloud && channel == RemoteConnectionChannel.CLOUD_RELAY) fromCloud else fromDesktop
         if (isKnownCloud) {
             fetchCloudSwarmBoard(
                 swarmId = cleanCid,
                 isConversationRunning = isConversationRunning,
                 perCallTimeoutMs = perCallTimeoutMs,
+                evidence = fromCloud,
             )?.let { return it }
         }
 
@@ -19746,6 +19787,7 @@ public class AntigravityKmpRpcClient(
                 hostCacheKey = hostCacheKey,
                 instanceUuidOverride = instanceUuidOverride,
                 perCallTimeoutMs = perCallTimeoutMs,
+                evidence = fromDesktop,
             )
             dirCandidates = SwarmBoardFileCodec.candidateSwarmDirectoryUris(
                 cascadeId = cleanCid,
@@ -19764,6 +19806,7 @@ public class AntigravityKmpRpcClient(
                         maxBytes = 512 * 1024,
                         instanceUuidOverride = instanceUuidOverride,
                         perCallTimeoutMs = perCallTimeoutMs,
+                        signIn = fromDesktop,
                     )
                 }
                 val boardJob = async {
@@ -19773,6 +19816,7 @@ public class AntigravityKmpRpcClient(
                         maxBytes = 1024 * 1024,
                         instanceUuidOverride = instanceUuidOverride,
                         perCallTimeoutMs = perCallTimeoutMs,
+                        signIn = fromDesktop,
                     )
                 }
                 membersJob.await() to boardJob.await()
@@ -19807,10 +19851,12 @@ public class AntigravityKmpRpcClient(
                     SwarmBoardFileCodec.parseRemoteAnchorJson(it)
                 }
                 if (anchor != null) {
+                    whoKnows = fromCloud
                     fetchCloudSwarmBoard(
                         swarmId = anchor.swarmId,
                         isConversationRunning = isConversationRunning,
                         perCallTimeoutMs = perCallTimeoutMs,
+                        evidence = fromCloud,
                     )?.let { return it }
                 }
             }
@@ -19818,12 +19864,14 @@ public class AntigravityKmpRpcClient(
 
         // Last-resort Cloud fallback when relay is active and Desktop files were absent
         if (!isKnownCloud && channel == RemoteConnectionChannel.CLOUD_RELAY) {
-            return fetchCloudSwarmBoard(
+            fetchCloudSwarmBoard(
                 swarmId = cleanCid,
                 isConversationRunning = isConversationRunning,
                 perCallTimeoutMs = perCallTimeoutMs,
-            )
+                evidence = SignInEvidence(),
+            )?.let { return it }
         }
+        whoKnows.throwIfUntold()
         return null
     }
 
@@ -19831,16 +19879,22 @@ public class AntigravityKmpRpcClient(
         hostCacheKey: String,
         instanceUuidOverride: String?,
         perCallTimeoutMs: Long,
+        evidence: SignInEvidence,
     ): String? {
         stateMutex.withLock { standaloneDirByHostKey[hostCacheKey] }?.let { return it }
-        val res = runCatching {
+        val res = try {
             callUnaryJson(
                 method = "GetStandaloneDir",
                 body = buildJsonObject {},
                 instanceUuidOverride = instanceUuidOverride,
                 perCallTimeoutMs = perCallTimeoutMs,
             )
-        }.getOrNull() ?: return null
+        } catch (e: Throwable) {
+            currentCoroutineContext().ensureActive()
+            // Only a failure tells something: where the folder is does not say what is in it.
+            evidence.failed(e)
+            return null
+        }
         val dir = (res["standaloneDir"] as? JsonPrimitive)?.contentOrNull?.trim()
             ?.takeIf { it.isNotEmpty() }
             ?: (res["standalone_dir"] as? JsonPrimitive)?.contentOrNull?.trim()
@@ -19859,6 +19913,7 @@ public class AntigravityKmpRpcClient(
         swarmId: String,
         isConversationRunning: Boolean,
         perCallTimeoutMs: Long,
+        evidence: SignInEvidence,
     ): SwarmBoardPayload? {
         if (channel != RemoteConnectionChannel.CLOUD_RELAY) return null
         if (stateMutex.withLock { directOnePlatformCloudUnsupported }) return null
@@ -19895,6 +19950,7 @@ public class AntigravityKmpRpcClient(
             }
             Triple(overviewJob.await(), membersJob.await(), messagesJob.await())
         }
+        listOf(overviewRes, membersRes, messagesRes).forEach { evidence.answeredByCloud(it) }
 
         val overview = (overviewRes as? DirectOnePlatformUnaryResult.Ok)?.payload?.let {
             DirectOnePlatformCodec.decodeGetSwarmOverviewResponse(it)

@@ -14672,13 +14672,19 @@ public class AntigravityCoreCoordinator(
         val brainHints = collectBrainPathHintsForSwarm(cleanId, activeSteps)
         val workspaceUri = matchedSummary?.workspaceUri?.takeIf { it.isNotBlank() }
         val isCloudHint = matchedSummary?.isCloud == true || cleanId in knownCloudCascadeIds.value
-        val client = connectionStore.activeClient() ?: return@withContext orchestrationStore.state.value.swarmBoard
+        val client = awaitActiveClientIfConnecting()
+        if (client == null) {
+            val orchestration = orchestrationStore.state.value
+            orchestrationStore.recordSwarmBoardFailure(cleanId, connectionStore.state.value.failureWithoutClient)
+            return@withContext orchestration.swarmBoard.takeIf { orchestration.swarmBoardCascadeId == cleanId }
+        }
 
         orchestrationStore.refreshSwarmBoard(
             cascadeId = cleanId,
             isConversationRunning = isRunning,
             forceRefresh = forceRefresh,
             protectedCascadeIds = chatStore.protectedHighValueCascadeIds(),
+            channel = client.channel,
         ) {
             client.fetchSwarmBoard(
                 cascadeId = cleanId,

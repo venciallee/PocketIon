@@ -5,6 +5,7 @@ import dev.antigravity.shared.model.AutomationSectionKind
 import dev.antigravity.shared.model.AutomationSetupIssue
 import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.RemoteHostInstance
+import dev.antigravity.shared.model.SheetListFailure
 import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
 import dev.antigravity.shared.protocol.DirectOnePlatformCodec
 import dev.antigravity.shared.protocol.AntigravityRpcError
@@ -155,7 +156,11 @@ class AutomationFailureReportingTest {
             store.refreshAutomations(client = rejectingClient(), silent = true)
 
             assertTrue(!store.state.value.automationsLoadError.isNullOrBlank())
-            assertTrue(store.state.value.wereAutomationsRefused, "Signing in helps, reading again does not")
+            assertEquals(
+                SheetListFailure.Kind.SIGN_IN,
+                store.state.value.automationsLoadFailure?.kind,
+                "Signing in helps, reading again does not",
+            )
             assertEquals(setOf("auto-a"), store.automationIds())
             assertFalse(store.state.value.hasCompleteAutomationList)
         }

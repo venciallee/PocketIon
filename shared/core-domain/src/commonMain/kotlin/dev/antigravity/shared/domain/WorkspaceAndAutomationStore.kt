@@ -16,11 +16,13 @@ import dev.antigravity.shared.model.HomeBranchSelection
 import dev.antigravity.shared.model.NewProjectDraft
 import dev.antigravity.shared.model.ProjectRuntimeTarget
 import dev.antigravity.shared.model.ProjectWorkspace
+import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.RemoteDirectoryEntry
 import dev.antigravity.shared.model.RemoteFolderPathUtils
 import dev.antigravity.shared.model.RemotePathStat
 import dev.antigravity.shared.model.RepoBranchInfo
 import dev.antigravity.shared.model.RepoBranchesSnapshot
+import dev.antigravity.shared.model.SheetListFailure
 import dev.antigravity.shared.model.UnavailableAutomationHost
 import dev.antigravity.shared.platform.InMemoryPreferencesStore
 import dev.antigravity.shared.platform.KeyValuePreferencesStore
@@ -81,8 +83,8 @@ public data class WorkspaceAndAutomationState(
     public val unavailableAutomationHosts: List<UnavailableAutomationHost> = emptyList(),
     /** Why the last read of the whole list failed. */
     public val automationsLoadError: String? = null,
-    /** That read was answered with 401 or 403: signing in helps, reading again does not. */
-    public val wereAutomationsRefused: Boolean = false,
+    /** The same for people: whether the computer said nothing, refused, or answered with an error. */
+    public val automationsLoadFailure: SheetListFailure? = null,
     /** Changes with the set of hosts to read, so that an answer about the previous set is dropped. */
     internal val automationsReadGeneration: Int = 0,
     public val cloudTriggerAuthState: CloudTriggerAuthState = CloudTriggerAuthState(),
@@ -101,10 +103,14 @@ public data class WorkspaceAndAutomationState(
     public val loadingRepoBranchKeys: Set<String> = emptySet(),
     public val refreshingRepoBranchKeys: Set<String> = emptySet(),
     public val repoBranchErrorByKey: Map<String, String> = emptyMap(),
-    /** The keys of [repoBranchErrorByKey] whose host answered with 401 or 403. */
-    public val repoBranchRefusedKeys: Set<String> = emptySet(),
+    /** The same for people: whether the computer said nothing, refused, or answered with an error. */
+    public val repoBranchFailureByKey: Map<String, SheetListFailure> = emptyMap(),
     public val homeBranchSelectionByProjectId: Map<String, HomeBranchSelection> = emptyMap(),
 ) {
+    /** The keys of [repoBranchFailureByKey] that were answered with 401 or 403. */
+    public val repoBranchRefusedKeys: Set<String>
+        get() = repoBranchFailureByKey.filterValues { it.kind == SheetListFailure.Kind.SIGN_IN }.keys
+
     /** Hosts that failed to answer, as opposed to [offlineAutomationHostNames]. */
     public val unavailableAutomationHostNames: List<String>
         get() = unavailableAutomationHosts.filterNot { it.isOffline || it.needsSignIn }.map { it.name }
@@ -547,7 +553,7 @@ public class WorkspaceAndAutomationStore(
                         hasLoadedAutomations = true,
                         unavailableAutomationHosts = result.unavailableHosts,
                         automationsLoadError = null,
-                        wereAutomationsRefused = false,
+                        automationsLoadFailure = null,
                         lastCapabilityError = null,
                         automationSetupIssue = prev.automationSetupIssue?.stillOpenIn(remote),
                     )
@@ -577,8 +583,8 @@ public class WorkspaceAndAutomationStore(
                 _state.value.let { it.automations.isNotEmpty() && it.automationsLoadError == null }
             if (isAboutCurrentHosts && (e is AntigravityRpcError.Unauthorized || (!silent && !isSaidBesideList))) {
                 val message = ProtocolCompatibilityEngine.formatUserFacingRpcError(e)
-                val isRefused = DiffLoadFailure.from(e, unsupportedMessage = "").kind == DiffLoadFailure.Kind.AUTH
-                _state.update { it.copy(automationsLoadError = message, wereAutomationsRefused = isRefused) }
+                val failure = failureToShow(e, client.channel)
+                _state.update { it.copy(automationsLoadError = message, automationsLoadFailure = failure) }
                 recordCapabilityError(message)
             } else if (isAboutCurrentHosts) {
                 onFailureBesideList?.invoke()
@@ -586,6 +592,11 @@ public class WorkspaceAndAutomationStore(
             _state.value.automations
         }
     }
+
+    /** A computer without this request has answered, too: with an error. */
+    private fun failureToShow(error: Throwable, channel: RemoteConnectionChannel): SheetListFailure =
+        SheetListFailure.from(error, channel)
+            ?: SheetListFailure(SheetListFailure.Kind.OTHER, detail = error.message.orEmpty())
 
     private fun endLoadingAutomations(readGeneration: Int) {
         _state.update {
@@ -610,7 +621,7 @@ public class WorkspaceAndAutomationStore(
                 hasLoadedAutomations = false,
                 unavailableAutomationHosts = emptyList(),
                 automationsLoadError = null,
-                wereAutomationsRefused = false,
+                automationsLoadFailure = null,
                 automationSetupIssue = null,
             )
         }
@@ -1771,9 +1782,9 @@ public class WorkspaceAndAutomationStore(
                     // The host is back, but the list has still not been read.
                     hasLoadedAutomations = prev.hasLoadedAutomations && prev.automationsLoadError == null,
                     automationsLoadError = null,
-                    wereAutomationsRefused = false,
+                    automationsLoadFailure = null,
                     repoBranchErrorByKey = emptyMap(),
-                    repoBranchRefusedKeys = emptySet(),
+                    repoBranchFailureByKey = emptyMap(),
                 )
             }
         }
@@ -1844,7 +1855,7 @@ public class WorkspaceAndAutomationStore(
             prev.copy(
                 repoBranchesByKey = prev.repoBranchesByKey + (key to snapshot),
                 repoBranchErrorByKey = prev.repoBranchErrorByKey - key,
-                repoBranchRefusedKeys = prev.repoBranchRefusedKeys - key,
+                repoBranchFailureByKey = prev.repoBranchFailureByKey - key,
             )
         }
     }
@@ -1874,7 +1885,7 @@ public class WorkspaceAndAutomationStore(
                     loadingRepoBranchKeys = emptySet(),
                     refreshingRepoBranchKeys = emptySet(),
                     repoBranchErrorByKey = emptyMap(),
-                    repoBranchRefusedKeys = emptySet(),
+                    repoBranchFailureByKey = emptyMap(),
                     homeBranchSelectionByProjectId = emptyMap(),
                 )
             }
@@ -1944,7 +1955,7 @@ public class WorkspaceAndAutomationStore(
                 loadingRepoBranchKeys = if (hasCached) prev.loadingRepoBranchKeys else prev.loadingRepoBranchKeys + key,
                 refreshingRepoBranchKeys = if (hasCached) prev.refreshingRepoBranchKeys + key else prev.refreshingRepoBranchKeys,
                 repoBranchErrorByKey = prev.repoBranchErrorByKey - key,
-                repoBranchRefusedKeys = prev.repoBranchRefusedKeys - key,
+                repoBranchFailureByKey = prev.repoBranchFailureByKey - key,
             )
         }
 
@@ -1980,7 +1991,7 @@ public class WorkspaceAndAutomationStore(
                         loadingRepoBranchKeys = prev.loadingRepoBranchKeys - key,
                         refreshingRepoBranchKeys = prev.refreshingRepoBranchKeys - key,
                         repoBranchErrorByKey = prev.repoBranchErrorByKey - key,
-                        repoBranchRefusedKeys = prev.repoBranchRefusedKeys - key,
+                        repoBranchFailureByKey = prev.repoBranchFailureByKey - key,
                     )
                 }
                 deferred.complete(normalizedSnapshot)
@@ -1998,7 +2009,7 @@ public class WorkspaceAndAutomationStore(
                         loadingRepoBranchKeys = prev.loadingRepoBranchKeys - key,
                         refreshingRepoBranchKeys = prev.refreshingRepoBranchKeys - key,
                         repoBranchErrorByKey = prev.repoBranchErrorByKey - key,
-                        repoBranchRefusedKeys = prev.repoBranchRefusedKeys - key,
+                        repoBranchFailureByKey = prev.repoBranchFailureByKey - key,
                     )
                 }
                 val answer = cached ?: fallbackSnapshot
@@ -2017,13 +2028,13 @@ public class WorkspaceAndAutomationStore(
         } catch (e: Throwable) {
             val message = ProtocolCompatibilityEngine.formatUserFacingRpcError(e)
                 .ifBlank { e.message ?: "Couldn't load branches" }
-            val isRefused = DiffLoadFailure.from(e, unsupportedMessage = "").kind == DiffLoadFailure.Kind.AUTH
+            val failure = failureToShow(e, client.channel)
             _state.update { prev ->
                 prev.copy(
                     loadingRepoBranchKeys = prev.loadingRepoBranchKeys - key,
                     refreshingRepoBranchKeys = prev.refreshingRepoBranchKeys - key,
                     repoBranchErrorByKey = prev.repoBranchErrorByKey + (key to message),
-                    repoBranchRefusedKeys = if (isRefused) prev.repoBranchRefusedKeys + key else prev.repoBranchRefusedKeys - key,
+                    repoBranchFailureByKey = prev.repoBranchFailureByKey + (key to failure),
                 )
             }
             deferred.complete(cached)
