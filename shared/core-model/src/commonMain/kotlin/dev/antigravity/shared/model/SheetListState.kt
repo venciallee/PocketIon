@@ -33,6 +33,14 @@ public data class SheetListFailure(
         Kind.NO_ANSWER -> UeWords.didntAnswer(sheetComputerName(computer, language), language)
     }
 
+    /** The reason in a line that has said what went wrong. That the computer is offline says more than that it didn't answer. */
+    public fun why(computer: String, isOffline: Boolean, language: AppLanguage): String =
+        if (isOffline && kind != Kind.SIGN_IN) {
+            UeWords.isOffline(sheetComputerName(computer, language), language)
+        } else {
+            message(computer, language)
+        }
+
     public companion object
 }
 

@@ -15,6 +15,7 @@ import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.ui.components.PocketIonPopupSpec
 import dev.antigravity.android.core.ui.components.SheetKind
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
+import dev.antigravity.android.ui.AndroidShowcaseScene
 import dev.antigravity.android.ui.review.ArtifactsSheet
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.UeSpec
@@ -33,6 +34,8 @@ import kotlin.math.abs
 internal class SheetUnderTest(
     val name: String,
     val kind: SheetKind,
+    /** A sheet that had a name for its list before keeps it. */
+    val listTag: String = "sheet-list",
     val content: @Composable (onDismiss: () -> Unit) -> Unit,
 ) {
     override fun toString(): String = name
@@ -46,6 +49,10 @@ internal val sheetsUnderTest: List<SheetUnderTest> = listOf(
             onDismiss = onDismiss,
         )
     },
+    SheetUnderTest("search", SheetKind.List) { SampleSearchSheet(onDismiss = it, hasMany = true) },
+    SheetUnderTest("branch", SheetKind.List, listTag = "branch-picker-list") { SamplePickSheet(AndroidShowcaseScene.PICK_BRANCH) },
+    SheetUnderTest("project", SheetKind.List) { SamplePickSheet(AndroidShowcaseScene.PICK_PROJECT) },
+    SheetUnderTest("model", SheetKind.List) { SamplePickSheet(AndroidShowcaseScene.PICK_MODEL) },
     SheetUnderTest("sample-list", SheetKind.List) { SampleBranchesSheet(onDismiss = it) },
     SheetUnderTest("sample-short", SheetKind.Short) { SamplePermissionsSheet(onDismiss = it, onBack = {}) },
     SheetUnderTest("sample-form", SheetKind.Form) { SampleFormSheet(onDismiss = it) },
@@ -121,7 +128,7 @@ class PocketIonSheetFrameTest(private val name: String) {
     @Test
     fun `buttons in the header are 48`() {
         open()
-        listOf("btn-sheet-back", "btn-sheet-action", "btn-sheet-search-clear").forEach { tag ->
+        listOf("btn-sheet-back", "btn-sheet-action", "btn-refresh-models", "btn-sheet-search-clear").forEach { tag ->
             val buttons = composeRule.onAllNodesWithTag(tag, useUnmergedTree = true)
             repeat(buttons.fetchSemanticsNodes().size) { index ->
                 val button = buttons[index].getUnclippedBoundsInRoot()
@@ -137,7 +144,7 @@ class PocketIonSheetFrameTest(private val name: String) {
         open()
         val opened = top()
         assertTrue("$name opens at $opened, higher than half", opened >= ScreenHeight / 2 - 1.dp)
-        composeRule.onNodeWithTag("sheet-list").performTouchInput { swipeUp() }
+        composeRule.onNodeWithTag(sheet.listTag).performTouchInput { swipeUp() }
         composeRule.waitForIdle()
         assertTrue("$name is at ${top()} after a scroll", top() <= FullTop)
     }

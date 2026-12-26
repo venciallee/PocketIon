@@ -578,8 +578,10 @@ class MainActivity : FragmentActivity() {
             val rawSlug = uri.lastPathSegment?.trim().orEmpty()
             if (rawSlug.isEmpty()) return null
 
+            // `ue21-branch` on the iPhone is `UE21_BRANCH` here.
+            val name = rawSlug.replace('-', '_')
             AndroidShowcaseScene.entries.firstOrNull {
-                it.rawValue.equals(rawSlug, ignoreCase = true) || it.name.equals(rawSlug, ignoreCase = true)
+                it.rawValue.equals(name, ignoreCase = true) || it.name.equals(name, ignoreCase = true)
             }?.let { return it }
 
             return when (rawSlug.lowercase()) {

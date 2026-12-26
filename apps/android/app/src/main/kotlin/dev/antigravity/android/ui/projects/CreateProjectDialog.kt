@@ -2,6 +2,7 @@ package dev.antigravity.android.ui.projects
 
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -30,7 +31,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,7 +45,6 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
 import dev.antigravity.android.core.ui.components.PocketIonGroupCaption
 import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
@@ -64,17 +63,16 @@ import dev.antigravity.android.core.ui.components.StatusDot
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
+import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
-import dev.antigravity.shared.model.GitHubRepoItem
-import dev.antigravity.shared.model.NewProjectDraft
 import dev.antigravity.shared.model.ProjectRuntimeTarget
 import dev.antigravity.shared.model.ProjectSourceKind
 import dev.antigravity.shared.model.RemoteFolderPathUtils
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.launch
+import dev.antigravity.shared.model.UeWords
+import kotlinx.coroutines.CoroutineScope
 
 /**
  * Board 031 (`v2-and-create-project.png`): Android 16 Material 3 Expressive New Project modal
@@ -97,608 +95,407 @@ fun CreateProjectScreen(
     onDismiss: () -> Unit,
     onCreated: () -> Unit = onDismiss,
     modifier: Modifier = Modifier,
+    /** Outlives the sheet, or what the computer is asked to create is given up when the sheet closes. */
+    createScope: CoroutineScope = rememberCoroutineScope(),
 ) {
+    val style = LocalPocketIonStyle.current
+    val form = rememberNewProjectForm(coordinator)
+    // The folder takes the place of the form in the same sheet.
+    val folders = if (form.isPickingFolder) rememberFolderPicker(coordinator, form) else null
+
+    Box(modifier = modifier.fillMaxSize()) {
+        PocketIonModalSheet(
+            title = if (folders != null) tr("Choose folder", "选择目录") else UeWords.newProject(LocalAppLanguage.current),
+            onDismiss = onDismiss,
+            isDirty = form.isDirty,
+            showCloseButton = true,
+            onClose = if (folders != null) form::leaveFolders else onDismiss,
+            closeTestTag = if (folders != null) "btn-cancel-folder-picker" else "btn-cancel-create-project",
+            modifier = Modifier
+                .fillMaxSize()
+                .background(style.colors.canvasObsidian),
+            footer = {
+                if (folders != null) {
+                    UseFolderButton(folders)
+                } else {
+                    CreateProjectButton(
+                        form = form,
+                        onClick = {
+                            form.create(createScope)
+                            onCreated()
+                        },
+                        modifier = Modifier.padding(horizontal = style.spacing.s4),
+                    )
+                }
+            },
+        ) {
+            if (folders != null) {
+                BackHandler(onBack = form::leaveFolders)
+                FolderPickerContent(folders, Modifier.weight(1f))
+            } else {
+                NewProjectFields(form, Modifier.weight(1f, fill = false))
+            }
+        }
+    }
+}
+
+@Composable
+internal fun CreateProjectButton(form: NewProjectForm, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    PocketIonPrimaryButton(
+        text = tr("Create Project", "创建项目"),
+        onClick = onClick,
+        size = PocketIonButtonSize.MEDIUM_56,
+        enabled = form.canCreate,
+        modifier = modifier.fillMaxWidth().testTag("btn-create-project-submit"),
+    )
+}
+
+/** What a new project needs. It scrolls by itself, in the sheet from the sidebar and in the Project sheet. */
+@Composable
+internal fun NewProjectFields(form: NewProjectForm, modifier: Modifier = Modifier) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val spacing = style.spacing
     val radii = style.radii
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
-    val workspaceState by coordinator.workspaceStore.state.collectAsStateWithLifecycle()
-    val connectionState by coordinator.connectionState.collectAsStateWithLifecycle()
-    val scope = rememberCoroutineScope()
-
-    val targetResolution = remember(connectionState, coordinator.isVerificationMode) {
-        connectionState.resolveNewProjectTargets(isVerificationMode = coordinator.isVerificationMode)
-    }
-
-    val repos = remember(workspaceState.availableRepos, coordinator.isVerificationMode) {
-        if (coordinator.isVerificationMode) {
-            workspaceState.availableRepos.ifEmpty { defaultFallbackRepos }
-        } else {
-            workspaceState.availableRepos
-        }
-    }
-
-    var runsOn by remember {
-        mutableStateOf(targetResolution.defaultRuntime ?: ProjectRuntimeTarget.CLOUD)
-    }
-    var selectedHostId by remember {
-        mutableStateOf(targetResolution.defaultHost?.instanceId)
-    }
     var deviceRowMenuExpanded by remember { mutableStateOf(false) }
 
-    var sourceKind by remember { mutableStateOf(ProjectSourceKind.NONE) }
-    var repoSearchQuery by remember { mutableStateOf("") }
-    var selectedRepo by remember { mutableStateOf<GitHubRepoItem?>(null) }
-    var projectName by remember {
-        mutableStateOf(if (coordinator.isVerificationMode) "ledger-svc" else "")
-    }
-    var lastAutoFilledName by remember {
-        mutableStateOf(if (coordinator.isVerificationMode) "ledger-svc" else "")
-    }
-    var localFolderPath by remember { mutableStateOf("") }
-    var showFolderPicker by remember { mutableStateOf(false) }
-    var driveFolderUrl by remember { mutableStateOf("") }
-    // A name the form filled in by itself comes back with what it was taken from.
-    val isDirty = (projectName.isNotBlank() && projectName != lastAutoFilledName) || repoSearchQuery.isNotBlank() ||
-        selectedRepo != null || localFolderPath.isNotBlank() || driveFolderUrl.isNotBlank()
-
-    LaunchedEffect(targetResolution) {
-        val currentValidHost = selectedHostId?.let { id ->
-            targetResolution.onlineHosts.firstOrNull { it.instanceId == id }
-        }
-        if (currentValidHost == null) {
-            selectedHostId = targetResolution.defaultHost?.instanceId
-        }
-        if (runsOn == ProjectRuntimeTarget.MAC_BOOK_PRO &&
-            targetResolution.onlineHosts.isEmpty() &&
-            targetResolution.isCloudAvailable
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(spacing.s14),
+    ) {
+        // 1. Runs on (Board 031 M3 2-segment pill or explicit 0-host / offline states)
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(spacing.s14),
         ) {
-            runsOn = ProjectRuntimeTarget.CLOUD
-        } else if (runsOn == ProjectRuntimeTarget.CLOUD &&
-            !targetResolution.isCloudAvailable &&
-            targetResolution.onlineHosts.isNotEmpty()
-        ) {
-            runsOn = ProjectRuntimeTarget.MAC_BOOK_PRO
-        }
-    }
+            PocketIonGroupCaption(tr("Runs on", "运行环境"))
 
-    val selectedOnlineHost = remember(selectedHostId, targetResolution) {
-        targetResolution.onlineHosts.firstOrNull { it.instanceId == selectedHostId }
-            ?: targetResolution.defaultHost
-            ?: targetResolution.onlineHosts.firstOrNull()
-    }
-
-    val effectiveRunsOn: ProjectRuntimeTarget? = remember(runsOn, targetResolution) {
-        if (!targetResolution.hasAnyAvailableTarget) {
-            null
-        } else if (runsOn == ProjectRuntimeTarget.CLOUD) {
-            if (targetResolution.isCloudAvailable) ProjectRuntimeTarget.CLOUD else ProjectRuntimeTarget.MAC_BOOK_PRO
-        } else if (targetResolution.onlineHosts.isNotEmpty()) {
-            ProjectRuntimeTarget.MAC_BOOK_PRO
-        } else if (targetResolution.isCloudAvailable) {
-            ProjectRuntimeTarget.CLOUD
-        } else {
-            null
-        }
-    }
-
-    val derivedNameFromFolderPath = remember(localFolderPath) {
-        localFolderPath.trim()
-            .trimEnd('/', '\\')
-            .substringAfterLast('/')
-            .substringAfterLast('\\')
-            .trim()
-    }
-
-    val effectiveSubmittedName = remember(projectName, effectiveRunsOn, derivedNameFromFolderPath) {
-        val trimmed = projectName.trim()
-        when {
-            trimmed.isNotEmpty() -> trimmed
-            effectiveRunsOn == ProjectRuntimeTarget.MAC_BOOK_PRO -> derivedNameFromFolderPath
-            else -> ""
-        }
-    }
-
-    val canSubmit = targetResolution.hasAnyAvailableTarget &&
-        (coordinator.isVerificationMode || effectiveSubmittedName.isNotEmpty())
-
-    val filteredRepos = remember(repos, repoSearchQuery) {
-        val q = repoSearchQuery.trim().lowercase()
-        if (q.isEmpty()) repos else repos.filter { it.fullName.lowercase().contains(q) }
-    }
-
-    val submitProject = {
-        val activeTarget = effectiveRunsOn
-        if (activeTarget != null) {
-            val isCloud = activeTarget == ProjectRuntimeTarget.CLOUD
-            val trimmedName = effectiveSubmittedName.ifBlank { "new-project" }
-            val trimmedDrive = driveFolderUrl.trim()
-            val draft = NewProjectDraft(
-                runsOn = activeTarget,
-                source = if (isCloud) sourceKind else ProjectSourceKind.NONE,
-                repoSearchQuery = repoSearchQuery,
-                selectedRepo = if (isCloud && sourceKind == ProjectSourceKind.GITHUB_REPO) selectedRepo else null,
-                branchWorktree = "",
-                projectName = trimmedName,
-                driveResourceLinks = if (isCloud && sourceKind == ProjectSourceKind.DRIVE_FOLDER && trimmedDrive.isNotEmpty()) {
-                    listOf(trimmedDrive)
-                } else {
-                    emptyList()
-                },
-                envSetupScript = "",
-                targetHostId = if (isCloud) null else selectedOnlineHost?.instanceId,
-                targetHostName = if (isCloud) "" else selectedOnlineHost?.displayName.orEmpty(),
-                localFolderPath = if (isCloud) "" else localFolderPath.trim(),
-            )
-            coordinator.workspaceStore.updateNewProjectDraft { draft }
-            scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                val rpcClient = if (coordinator.isVerificationMode) null else coordinator.connectionStore.activeClient()
-                coordinator.workspaceStore.createProject(client = rpcClient, draft = draft)
-            }
-            onCreated()
-        }
-    }
-
-    Box(modifier = modifier.fillMaxSize()) {
-        PocketIonModalSheet(
-            title = tr("New project", "新建项目"),
-            onDismiss = onDismiss,
-            isDirty = isDirty,
-            showCloseButton = true,
-            closeTestTag = "btn-cancel-create-project",
-            modifier = Modifier
-                .fillMaxSize()
-                .background(colors.canvasObsidian),
-            footer = {
-                PocketIonPrimaryButton(
-                    text = tr("Create Project", "创建项目"),
-                    onClick = submitProject,
-                    size = PocketIonButtonSize.MEDIUM_56,
-                    enabled = canSubmit,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = spacing.s4)
-                        .testTag("btn-create-project-submit"),
+            if (!form.targets.hasAnyAvailableTarget) {
+                PocketIonStateCard(
+                    title = tr("No online devices or Cloud connection", "暂无在线设备或云端连接"),
+                    subtitle = tr(
+                        "Connect a desktop device or sign in to Antigravity Cloud before creating a project.",
+                        "请先连接一台在线桌面设备，或登录 Antigravity 云端后再创建项目。",
+                    ),
+                    icon = Icons.Rounded.WifiOff,
+                    iconSlot = PocketIonAccentSlot.CORAL,
+                    modifier = Modifier.testTag("banner-no-online-targets"),
                 )
-            },
-        ) {
+            } else if (form.targets.onlineHosts.isEmpty()) {
+                PocketIonListRow(
+                    title = tr("Cloud", "云端"),
+                    subtitle = tr(
+                        "No desktop devices are online. This project will run in Antigravity Cloud.",
+                        "当前没有在线的桌面设备，该项目将在云端运行。",
+                    ),
+                    rhythm = PocketIonRowRhythm.ANDROID_M3,
+                    segmentPosition = PocketIonSegmentedPosition.SINGLE,
+                    leadingContent = {
+                        PocketIonLeadingIconBox(
+                            icon = SolidGlyphs.Cloud,
+                            slot = PocketIonAccentSlot.ION_BLUE,
+                        )
+                    },
+                    trailingContent = {
+                        PocketIonStatusPill(
+                            text = tr("Online", "在线"),
+                            slot = PocketIonAccentSlot.EMERALD,
+                            showLeadingDot = true,
+                        )
+                    },
+                    modifier = Modifier.testTag("runtime-cloud"),
+                )
+            } else {
+                val activeDesktopLabel = form.computer?.displayName ?: tr("Desktop", "桌面设备")
+                val cloudLabel = tr("Cloud", "云端")
+                PocketIonSegmentedControl(
+                    options = listOfNotNull(
+                        ProjectRuntimeTarget.MAC_BOOK_PRO,
+                        ProjectRuntimeTarget.CLOUD.takeIf { form.targets.isCloudAvailable },
+                    ),
+                    selectedOption = form.runsOn,
+                    labelFor = { target ->
+                        if (target == ProjectRuntimeTarget.CLOUD) cloudLabel else activeDesktopLabel
+                    },
+                    onSelect = { target ->
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        form.runOn(target)
+                        if (target == ProjectRuntimeTarget.CLOUD) deviceRowMenuExpanded = false
+                    },
+                    optionTestTag = { target ->
+                        if (target == ProjectRuntimeTarget.CLOUD) "runtime-cloud" else "runtime-local"
+                    },
+                    modifier = Modifier.testTag("runtime-segmented-row"),
+                    stacksLargeText = true,
+                )
+            }
+        }
+
+        // 2. Target-Specific Form Fields
+        AnimatedContent(
+            targetState = form.runsOn,
+            transitionSpec = { AntigravityMotion.routeTransition(style.profile, style.reducedMotion) },
+            label = "createProjectRuntimeForm",
+        ) { activeTarget ->
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f, fill = false)
-                    .verticalScroll(rememberScrollState()),
+                modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(spacing.s14),
             ) {
-                // 1. Runs on (Board 031 M3 2-segment pill or explicit 0-host / offline states)
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(spacing.s14),
-                ) {
-                    PocketIonGroupCaption(tr("Runs on", "运行环境"))
+                when (activeTarget) {
+                    ProjectRuntimeTarget.MAC_BOOK_PRO -> {
+                        val hostName = form.computer?.displayName ?: tr("Desktop", "桌面设备")
+                        val trimmedFolder = form.localFolderPath.trim()
 
-                    if (!targetResolution.hasAnyAvailableTarget) {
-                        PocketIonStateCard(
-                            title = tr("No online devices or Cloud connection", "暂无在线设备或云端连接"),
-                            subtitle = tr(
-                                "Connect a desktop device or sign in to Antigravity Cloud before creating a project.",
-                                "请先连接一台在线桌面设备，或登录 Antigravity 云端后再创建项目。",
-                            ),
-                            icon = Icons.Rounded.WifiOff,
-                            iconSlot = PocketIonAccentSlot.CORAL,
-                            modifier = Modifier.testTag("banner-no-online-targets"),
-                        )
-                    } else if (targetResolution.onlineHosts.isEmpty()) {
-                        PocketIonListRow(
-                            title = tr("Cloud", "云端"),
-                            subtitle = tr(
-                                "No desktop devices are online. This project will run in Antigravity Cloud.",
-                                "当前没有在线的桌面设备，该项目将在云端运行。",
-                            ),
-                            rhythm = PocketIonRowRhythm.ANDROID_M3,
-                            segmentPosition = PocketIonSegmentedPosition.SINGLE,
-                            leadingContent = {
-                                PocketIonLeadingIconBox(
-                                    icon = SolidGlyphs.Cloud,
-                                    slot = PocketIonAccentSlot.ION_BLUE,
-                                )
-                            },
-                            trailingContent = {
-                                PocketIonStatusPill(
-                                    text = tr("Online", "在线"),
-                                    slot = PocketIonAccentSlot.EMERALD,
-                                    showLeadingDot = true,
-                                )
-                            },
-                            modifier = Modifier.testTag("runtime-cloud"),
-                        )
-                    } else {
-                        val activeDesktopLabel = selectedOnlineHost?.displayName ?: tr("Desktop", "桌面设备")
-                        val cloudLabel = tr("Cloud", "云端")
-                        PocketIonSegmentedControl(
-                            options = listOfNotNull(
-                                ProjectRuntimeTarget.MAC_BOOK_PRO,
-                                ProjectRuntimeTarget.CLOUD.takeIf { targetResolution.isCloudAvailable },
-                            ),
-                            selectedOption = effectiveRunsOn,
-                            labelFor = { target ->
-                                if (target == ProjectRuntimeTarget.CLOUD) cloudLabel else activeDesktopLabel
-                            },
-                            onSelect = { target ->
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                runsOn = target
-                                if (target == ProjectRuntimeTarget.CLOUD) {
-                                    deviceRowMenuExpanded = false
-                                } else if (selectedHostId == null) {
-                                    selectedHostId = targetResolution.defaultHost?.instanceId
-                                }
-                            },
-                            optionTestTag = { target ->
-                                if (target == ProjectRuntimeTarget.CLOUD) "runtime-cloud" else "runtime-local"
-                            },
-                            modifier = Modifier.testTag("runtime-segmented-row"),
-                        )
-                    }
-                }
-
-                // 2. Target-Specific Form Fields
-                AnimatedContent(
-                    targetState = effectiveRunsOn,
-                    transitionSpec = { AntigravityMotion.routeTransition(style.profile, style.reducedMotion) },
-                    label = "createProjectRuntimeForm",
-                ) { activeTarget ->
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(spacing.s14),
-                    ) {
-                        when (activeTarget) {
-                            ProjectRuntimeTarget.MAC_BOOK_PRO -> {
-                                val hostName = selectedOnlineHost?.displayName ?: tr("Desktop", "桌面设备")
-                                val trimmedFolder = localFolderPath.trim()
-
-                                if (targetResolution.canSwitchLocalHosts) {
-                                    Box(modifier = Modifier.fillMaxWidth()) {
-                                        PocketIonListRow(
-                                            title = hostName,
-                                            subtitle = tr(
-                                                "${targetResolution.onlineHosts.size} online devices",
-                                                "${targetResolution.onlineHosts.size} 台在线设备",
-                                            ),
-                                            rhythm = PocketIonRowRhythm.ANDROID_M3,
-                                            segmentPosition = PocketIonSegmentedPosition.SINGLE,
-                                            onClick = {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                deviceRowMenuExpanded = true
-                                            },
-                                            modifier = Modifier.testTag("btn-switch-desktop-host"),
-                                            leadingContent = {
-                                                PocketIonLeadingIconBox(
-                                                    icon = SolidGlyphs.Laptop,
-                                                    slot = PocketIonAccentSlot.EMERALD,
-                                                )
-                                            },
-                                            trailingContent = {
-                                                Icon(
-                                                    imageVector = LineGlyphs.ChevronDown,
-                                                    contentDescription = tr("Switch online device", "切换在线设备"),
-                                                    tint = colors.inkSecondary,
-                                                    modifier = Modifier.size(style.iconSizes.toolbar),
-                                                )
-                                            },
+                        if (form.targets.canSwitchLocalHosts) {
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                PocketIonListRow(
+                                    title = hostName,
+                                    subtitle = tr(
+                                        "${form.targets.onlineHosts.size} online devices",
+                                        "${form.targets.onlineHosts.size} 台在线设备",
+                                    ),
+                                    rhythm = PocketIonRowRhythm.ANDROID_M3,
+                                    segmentPosition = PocketIonSegmentedPosition.SINGLE,
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        deviceRowMenuExpanded = true
+                                    },
+                                    modifier = Modifier.testTag("btn-switch-desktop-host"),
+                                    leadingContent = {
+                                        PocketIonLeadingIconBox(
+                                            icon = SolidGlyphs.Laptop,
+                                            slot = PocketIonAccentSlot.EMERALD,
                                         )
+                                    },
+                                    trailingContent = {
+                                        Icon(
+                                            imageVector = LineGlyphs.ChevronDown,
+                                            contentDescription = tr("Switch online device", "切换在线设备"),
+                                            tint = colors.inkSecondary,
+                                            modifier = Modifier.size(style.iconSizes.toolbar),
+                                        )
+                                    },
+                                )
 
-                                        DropdownMenu(
-                                            expanded = deviceRowMenuExpanded,
-                                            onDismissRequest = { deviceRowMenuExpanded = false },
-                                            containerColor = colors.surfaceMenu,
-                                        ) {
-                                            targetResolution.onlineHosts.forEach { host ->
-                                                val isChosen = host.instanceId == selectedOnlineHost?.instanceId
-                                                DropdownMenuItem(
-                                                    modifier = Modifier.testTag("host-option-${host.instanceId}"),
-                                                    leadingIcon = {
-                                                        StatusDot(
-                                                            color = colors.slotEmerald,
-                                                            size = style.metrics.statusDotSize,
-                                                        )
-                                                    },
-                                                    text = {
-                                                        Text(
-                                                            text = host.displayName,
-                                                            style = style.typography.bodyLarge,
-                                                            color = colors.inkReading,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis,
-                                                        )
-                                                    },
-                                                    trailingIcon = if (isChosen) {
-                                                        {
-                                                            Icon(
-                                                                imageVector = Icons.Rounded.Check,
-                                                                contentDescription = null,
-                                                                tint = colors.slotIonBlue,
-                                                                modifier = Modifier.size(style.iconSizes.row),
-                                                            )
-                                                        }
-                                                    } else {
-                                                        null
-                                                    },
-                                                    onClick = {
-                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                        if (selectedHostId != host.instanceId) {
-                                                            localFolderPath = ""
-                                                            val curName = projectName.trim()
-                                                            if (lastAutoFilledName.isNotEmpty() && curName == lastAutoFilledName) {
-                                                                projectName = ""
-                                                                lastAutoFilledName = ""
-                                                            }
-                                                        }
-                                                        selectedHostId = host.instanceId
-                                                        runsOn = ProjectRuntimeTarget.MAC_BOOK_PRO
-                                                        deviceRowMenuExpanded = false
-                                                    },
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-
-                                // Source section (Board 031: Desktop folder picker row only — no fake local clone/worktree)
-                                Column(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalArrangement = Arrangement.spacedBy(spacing.s14),
+                                DropdownMenu(
+                                    expanded = deviceRowMenuExpanded,
+                                    onDismissRequest = { deviceRowMenuExpanded = false },
+                                    containerColor = colors.surfaceMenu,
                                 ) {
-                                    PocketIonGroupCaption(tr("Source", "项目来源"))
-
-                                    PocketIonSegmentedGroup {
-                                        PocketIonListRow(
-                                            title = if (trimmedFolder.isEmpty()) {
-                                                tr("Folder on $hostName", "$hostName 上的文件夹")
-                                            } else {
-                                                RemoteFolderPathUtils.basename(trimmedFolder)
-                                            },
-                                            subtitle = if (trimmedFolder.isEmpty()) {
-                                                tr("Browse directories", "浏览远程目录")
-                                            } else {
-                                                trimmedFolder
-                                            },
-                                            rhythm = PocketIonRowRhythm.ANDROID_M3,
-                                            segmentPosition = PocketIonSegmentedPosition.SINGLE,
-                                            showChevron = true,
-                                            onClick = { showFolderPicker = true },
-                                            modifier = Modifier.testTag("btn-browse-folder"),
-                                            leadingContent = {
-                                                PocketIonLeadingIconBox(
-                                                    icon = SolidGlyphs.Folder,
-                                                    slot = PocketIonAccentSlot.NEUTRAL,
+                                    form.targets.onlineHosts.forEach { host ->
+                                        val isChosen = host.instanceId == form.computer?.instanceId
+                                        DropdownMenuItem(
+                                            modifier = Modifier.testTag("host-option-${host.instanceId}"),
+                                            leadingIcon = {
+                                                StatusDot(
+                                                    color = colors.slotEmerald,
+                                                    size = style.metrics.statusDotSize,
                                                 )
                                             },
-                                        )
-                                    }
-
-                                    PocketIonOutlinedField(
-                                        value = localFolderPath,
-                                        onValueChange = { localFolderPath = it },
-                                        label = tr("Folder path (optional)", "文件夹路径（可选）"),
-                                        placeholder = tr("/path/to/folder on $hostName", "$hostName 上的目录绝对路径"),
-                                        trailingContent = if (trimmedFolder.isNotEmpty()) {
-                                            {
-                                                IconButton(
-                                                    onClick = { localFolderPath = "" },
-                                                    modifier = Modifier.testTag("btn-clear-local-folder-path"),
-                                                ) {
+                                            text = {
+                                                Text(
+                                                    text = host.displayName,
+                                                    style = style.typography.bodyLarge,
+                                                    color = colors.inkReading,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            },
+                                            trailingIcon = if (isChosen) {
+                                                {
                                                     Icon(
-                                                        imageVector = Icons.Rounded.Close,
-                                                        contentDescription = tr("Clear folder path", "清除目录路径"),
-                                                        tint = colors.inkSecondary,
+                                                        imageVector = Icons.Rounded.Check,
+                                                        contentDescription = null,
+                                                        tint = colors.slotIonBlue,
                                                         modifier = Modifier.size(style.iconSizes.row),
                                                     )
                                                 }
-                                            }
-                                        } else {
-                                            null
-                                        },
-                                        modifier = Modifier
-                                            .padding(top = spacing.s6)
-                                            .testTag("input-local-folder-path"),
-                                    )
-                                }
-
-                                PocketIonOutlinedField(
-                                    value = projectName,
-                                    onValueChange = { projectName = it },
-                                    label = tr("Name", "项目名称"),
-                                    placeholder = derivedNameFromFolderPath.takeIf { it.isNotEmpty() },
-                                    modifier = Modifier
-                                        .padding(top = spacing.s6)
-                                        .testTag("input-project-name"),
-                                )
-                            }
-
-                            ProjectRuntimeTarget.CLOUD -> {
-                                PocketIonOutlinedField(
-                                    value = projectName,
-                                    onValueChange = { projectName = it },
-                                    label = tr("Name", "项目名称"),
-                                    modifier = Modifier
-                                        .padding(top = spacing.s6)
-                                        .testTag("input-project-name"),
-                                )
-
-                                Column(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalArrangement = Arrangement.spacedBy(spacing.s14),
-                                ) {
-                                    PocketIonGroupCaption(
-                                        text = tr("Source · Optional", "资源 · 可选"),
-                                        trailingContent = {
-                                            if (sourceKind != ProjectSourceKind.NONE) {
-                                                PocketIonTextActionButton(
-                                                    text = tr("Clear", "清除"),
-                                                    onClick = {
-                                                        sourceKind = ProjectSourceKind.NONE
-                                                        selectedRepo = null
-                                                        driveFolderUrl = ""
-                                                    },
-                                                    tint = colors.inkSecondary,
-                                                    modifier = Modifier.testTag("btn-clear-resource"),
-                                                )
-                                            }
-                                        },
-                                    )
-
-                                    val isGithub = sourceKind == ProjectSourceKind.GITHUB_REPO
-                                    val isDrive = sourceKind == ProjectSourceKind.DRIVE_FOLDER
-                                    PocketIonSegmentedGroup {
-                                        PocketIonListRow(
-                                            title = tr("GitHub repository", "GitHub 仓库"),
-                                            subtitle = selectedRepo?.fullName
-                                                ?: tr("Clone from GitHub", "从 GitHub 关联仓库"),
-                                            rhythm = PocketIonRowRhythm.ANDROID_M3,
-                                            segmentPosition = PocketIonSegmentedPosition.TOP,
-                                            selected = isGithub,
-                                            showCheckmark = isGithub,
+                                            } else {
+                                                null
+                                            },
                                             onClick = {
-                                                sourceKind = if (isGithub) {
-                                                    ProjectSourceKind.NONE
-                                                } else {
-                                                    ProjectSourceKind.GITHUB_REPO
-                                                }
-                                            },
-                                            modifier = Modifier.testTag("source-github"),
-                                            leadingContent = {
-                                                PocketIonLeadingIconBox(
-                                                    icon = Icons.Rounded.Code,
-                                                    slot = if (isGithub) PocketIonAccentSlot.ION_BLUE else PocketIonAccentSlot.NEUTRAL,
-                                                    iconTint = if (isGithub) null else colors.inkReading,
-                                                )
-                                            },
-                                        )
-                                        PocketIonListRow(
-                                            title = tr("Google Drive folder", "Google Drive 文件夹"),
-                                            subtitle = driveFolderUrl.trim().ifEmpty {
-                                                tr("Mount a Drive folder in Cloud", "挂载云端目录")
-                                            },
-                                            rhythm = PocketIonRowRhythm.ANDROID_M3,
-                                            segmentPosition = PocketIonSegmentedPosition.BOTTOM,
-                                            selected = isDrive,
-                                            showCheckmark = isDrive,
-                                            onClick = {
-                                                sourceKind = if (isDrive) {
-                                                    ProjectSourceKind.NONE
-                                                } else {
-                                                    ProjectSourceKind.DRIVE_FOLDER
-                                                }
-                                            },
-                                            modifier = Modifier.testTag("source-drive"),
-                                            leadingContent = {
-                                                PocketIonLeadingIconBox(
-                                                    icon = SolidGlyphs.Cloud,
-                                                    slot = if (isDrive) PocketIonAccentSlot.ION_BLUE else PocketIonAccentSlot.NEUTRAL,
-                                                    iconTint = if (isDrive) null else colors.inkReading,
-                                                )
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                form.chooseComputer(host.instanceId)
+                                                deviceRowMenuExpanded = false
                                             },
                                         )
                                     }
                                 }
+                            }
+                        }
 
-                                if (sourceKind == ProjectSourceKind.GITHUB_REPO) {
-                                    if (repos.isEmpty()) {
-                                        PocketIonListRow(
-                                            title = tr("No GitHub repositories connected", "暂未连接 GitHub 仓库"),
-                                            rhythm = PocketIonRowRhythm.ANDROID_M3,
-                                            segmentPosition = PocketIonSegmentedPosition.SINGLE,
-                                            trailingContent = {
-                                                PocketIonTextActionButton(
-                                                    text = tr("Configure", "去配置"),
-                                                    onClick = {
-                                                        runCatching {
-                                                            context.startActivity(
-                                                                Intent(
-                                                                    Intent.ACTION_VIEW,
-                                                                    Uri.parse("https://github.com/settings/installations"),
-                                                                ),
-                                                            )
-                                                        }
-                                                    },
-                                                    tint = colors.slotIonBlueText,
-                                                )
-                                            },
-                                        )
+                        // Source section (Board 031: Desktop folder picker row only — no fake local clone/worktree)
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(spacing.s14),
+                        ) {
+                            PocketIonGroupCaption(tr("Source", "项目来源"))
+
+                            PocketIonSegmentedGroup {
+                                PocketIonListRow(
+                                    title = if (trimmedFolder.isEmpty()) {
+                                        tr("Folder on $hostName", "$hostName 上的文件夹")
                                     } else {
-                                        Surface(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            shape = RoundedCornerShape(radii.capsule),
-                                            color = colors.surfacePopover,
+                                        RemoteFolderPathUtils.basename(trimmedFolder)
+                                    },
+                                    subtitle = if (trimmedFolder.isEmpty()) {
+                                        tr("Browse directories", "浏览远程目录")
+                                    } else {
+                                        trimmedFolder
+                                    },
+                                    rhythm = PocketIonRowRhythm.ANDROID_M3,
+                                    segmentPosition = PocketIonSegmentedPosition.SINGLE,
+                                    showChevron = true,
+                                    onClick = form::browseFolders,
+                                    modifier = Modifier.testTag("btn-browse-folder"),
+                                    leadingContent = {
+                                        PocketIonLeadingIconBox(
+                                            icon = SolidGlyphs.Folder,
+                                            slot = PocketIonAccentSlot.NEUTRAL,
+                                        )
+                                    },
+                                )
+                            }
+
+                            PocketIonOutlinedField(
+                                value = form.localFolderPath,
+                                onValueChange = { form.localFolderPath = it },
+                                label = tr("Folder path (optional)", "文件夹路径（可选）"),
+                                placeholder = tr("/path/to/folder on $hostName", "$hostName 上的目录绝对路径"),
+                                trailingContent = if (trimmedFolder.isNotEmpty()) {
+                                    {
+                                        IconButton(
+                                            onClick = { form.localFolderPath = "" },
+                                            modifier = Modifier.testTag("btn-clear-local-folder-path"),
                                         ) {
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(horizontal = spacing.s16, vertical = spacing.s12),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(spacing.s12),
-                                            ) {
-                                                Icon(
-                                                    imageVector = LineGlyphs.Search,
-                                                    contentDescription = null,
-                                                    tint = colors.inkSecondary,
-                                                    modifier = Modifier.size(style.iconSizes.toolbar),
-                                                )
-                                                val searchReposHint = tr("Search repositories", "搜索仓库")
-                                                BasicTextField(
-                                                    value = repoSearchQuery,
-                                                    onValueChange = { repoSearchQuery = it },
-                                                    modifier = Modifier
-                                                        .weight(1f)
-                                                        .testTag("input-repo-search"),
-                                                    singleLine = true,
-                                                    textStyle = style.typography.bodyLarge.copy(color = colors.inkReading),
-                                                    cursorBrush = SolidColor(colors.slotIonBlue),
-                                                    decorationBox = { inner ->
-                                                        if (repoSearchQuery.isEmpty()) {
-                                                            Text(
-                                                                text = searchReposHint,
-                                                                style = style.typography.bodyLarge,
-                                                                color = colors.inkMuted,
-                                                            )
-                                                        }
-                                                        inner()
-                                                    },
-                                                )
-                                            }
+                                            Icon(
+                                                imageVector = Icons.Rounded.Close,
+                                                contentDescription = tr("Clear folder path", "清除目录路径"),
+                                                tint = colors.inkSecondary,
+                                                modifier = Modifier.size(style.iconSizes.row),
+                                            )
                                         }
+                                    }
+                                } else {
+                                    null
+                                },
+                                modifier = Modifier
+                                    .padding(top = spacing.s6)
+                                    .testTag("input-local-folder-path"),
+                            )
+                        }
 
-                                        PocketIonSegmentedGroup {
-                                            filteredRepos.forEachIndexed { idx, repo ->
-                                                val isSelected = selectedRepo?.id == repo.id
-                                                PocketIonListRow(
-                                                    title = repo.fullName,
-                                                    subtitle = repo.visibilityLabel,
-                                                    rhythm = PocketIonRowRhythm.ANDROID_M3,
-                                                    segmentPosition = PocketIonSegmentedPosition.forIndex(idx, filteredRepos.size),
-                                                    selected = isSelected,
-                                                    showCheckmark = isSelected,
-                                                    onClick = {
-                                                        if (isSelected) {
-                                                            selectedRepo = null
-                                                        } else {
-                                                            selectedRepo = repo
-                                                            val slug = repo.fullName.substringAfter("/")
-                                                            val cur = projectName.trim()
-                                                            if (cur.isEmpty() || cur == lastAutoFilledName) {
-                                                                projectName = slug
-                                                                lastAutoFilledName = slug
-                                                            }
-                                                        }
-                                                    },
-                                                    modifier = Modifier.testTag("repo-row-${repo.id}"),
-                                                )
-                                            }
-                                        }
+                        PocketIonOutlinedField(
+                            value = form.projectName,
+                            onValueChange = { form.projectName = it },
+                            label = tr("Name", "项目名称"),
+                            placeholder = form.nameFromFolder.takeIf { it.isNotEmpty() },
+                            modifier = Modifier
+                                .padding(top = spacing.s6)
+                                .testTag("input-project-name"),
+                        )
+                    }
 
+                    ProjectRuntimeTarget.CLOUD -> {
+                        PocketIonOutlinedField(
+                            value = form.projectName,
+                            onValueChange = { form.projectName = it },
+                            label = tr("Name", "项目名称"),
+                            modifier = Modifier
+                                .padding(top = spacing.s6)
+                                .testTag("input-project-name"),
+                        )
+
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(spacing.s14),
+                        ) {
+                            PocketIonGroupCaption(
+                                text = tr("Source · Optional", "资源 · 可选"),
+                                trailingContent = {
+                                    if (form.sourceKind != ProjectSourceKind.NONE) {
                                         PocketIonTextActionButton(
-                                            text = tr("Missing a repo? Configure on GitHub", "找不到仓库？前往 GitHub 配置"),
+                                            text = tr("Clear", "清除"),
+                                            onClick = {
+                                                form.sourceKind = ProjectSourceKind.NONE
+                                                form.selectedRepo = null
+                                                form.driveFolderUrl = ""
+                                            },
+                                            tint = colors.inkSecondary,
+                                            modifier = Modifier.testTag("btn-clear-resource"),
+                                        )
+                                    }
+                                },
+                            )
+
+                            val isGithub = form.sourceKind == ProjectSourceKind.GITHUB_REPO
+                            val isDrive = form.sourceKind == ProjectSourceKind.DRIVE_FOLDER
+                            PocketIonSegmentedGroup {
+                                PocketIonListRow(
+                                    title = tr("GitHub repository", "GitHub 仓库"),
+                                    subtitle = form.selectedRepo?.fullName
+                                        ?: tr("Clone from GitHub", "从 GitHub 关联仓库"),
+                                    rhythm = PocketIonRowRhythm.ANDROID_M3,
+                                    segmentPosition = PocketIonSegmentedPosition.TOP,
+                                    selected = isGithub,
+                                    showCheckmark = isGithub,
+                                    onClick = {
+                                        form.sourceKind = if (isGithub) {
+                                            ProjectSourceKind.NONE
+                                        } else {
+                                            ProjectSourceKind.GITHUB_REPO
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("source-github"),
+                                    leadingContent = {
+                                        PocketIonLeadingIconBox(
+                                            icon = Icons.Rounded.Code,
+                                            slot = if (isGithub) PocketIonAccentSlot.ION_BLUE else PocketIonAccentSlot.NEUTRAL,
+                                            iconTint = if (isGithub) null else colors.inkReading,
+                                        )
+                                    },
+                                )
+                                PocketIonListRow(
+                                    title = tr("Google Drive folder", "Google Drive 文件夹"),
+                                    subtitle = form.driveFolderUrl.trim().ifEmpty {
+                                        tr("Mount a Drive folder in Cloud", "挂载云端目录")
+                                    },
+                                    rhythm = PocketIonRowRhythm.ANDROID_M3,
+                                    segmentPosition = PocketIonSegmentedPosition.BOTTOM,
+                                    selected = isDrive,
+                                    showCheckmark = isDrive,
+                                    onClick = {
+                                        form.sourceKind = if (isDrive) {
+                                            ProjectSourceKind.NONE
+                                        } else {
+                                            ProjectSourceKind.DRIVE_FOLDER
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("source-drive"),
+                                    leadingContent = {
+                                        PocketIonLeadingIconBox(
+                                            icon = SolidGlyphs.Cloud,
+                                            slot = if (isDrive) PocketIonAccentSlot.ION_BLUE else PocketIonAccentSlot.NEUTRAL,
+                                            iconTint = if (isDrive) null else colors.inkReading,
+                                        )
+                                    },
+                                )
+                            }
+                        }
+
+                        if (form.sourceKind == ProjectSourceKind.GITHUB_REPO) {
+                            if (form.repos.isEmpty()) {
+                                PocketIonListRow(
+                                    title = tr("No GitHub repositories connected", "暂未连接 GitHub 仓库"),
+                                    rhythm = PocketIonRowRhythm.ANDROID_M3,
+                                    segmentPosition = PocketIonSegmentedPosition.SINGLE,
+                                    trailingContent = {
+                                        PocketIonTextActionButton(
+                                            text = tr("Configure", "去配置"),
                                             onClick = {
                                                 runCatching {
                                                     context.startActivity(
@@ -711,77 +508,111 @@ fun CreateProjectScreen(
                                             },
                                             tint = colors.slotIonBlueText,
                                         )
-                                    }
-                                } else if (sourceKind == ProjectSourceKind.DRIVE_FOLDER) {
-                                    PocketIonOutlinedField(
-                                        value = driveFolderUrl,
-                                        onValueChange = { driveFolderUrl = it },
-                                        label = tr("Google Drive folder link", "Google Drive 文件夹链接"),
+                                    },
+                                )
+                            } else {
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(radii.capsule),
+                                    color = colors.surfacePopover,
+                                ) {
+                                    Row(
                                         modifier = Modifier
-                                            .padding(top = spacing.s6)
-                                            .testTag("input-drive-url"),
-                                    )
+                                            .fillMaxWidth()
+                                            .padding(horizontal = spacing.s16, vertical = spacing.s12),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(spacing.s12),
+                                    ) {
+                                        Icon(
+                                            imageVector = LineGlyphs.Search,
+                                            contentDescription = null,
+                                            tint = colors.inkSecondary,
+                                            modifier = Modifier.size(style.iconSizes.toolbar),
+                                        )
+                                        val searchReposHint = tr("Search repositories", "搜索仓库")
+                                        BasicTextField(
+                                            value = form.repoSearchQuery,
+                                            onValueChange = { form.repoSearchQuery = it },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("input-repo-search"),
+                                            singleLine = true,
+                                            textStyle = style.typography.bodyLarge.copy(color = colors.inkReading),
+                                            cursorBrush = SolidColor(colors.slotIonBlue),
+                                            decorationBox = { inner ->
+                                                if (form.repoSearchQuery.isEmpty()) {
+                                                    Text(
+                                                        text = searchReposHint,
+                                                        style = style.typography.bodyLarge,
+                                                        color = colors.inkMuted,
+                                                    )
+                                                }
+                                                inner()
+                                            },
+                                        )
+                                    }
                                 }
 
-                                Text(
-                                    text = tr(
-                                        "Connected resources are mounted in your cloud environment. You can skip this and add resources later.",
-                                        "关联的资源将挂载到云端环境中，也可以直接留空跳过。",
-                                    ),
-                                    style = style.typography.bodyMedium,
-                                    color = colors.inkSecondary,
-                                    modifier = Modifier.padding(horizontal = spacing.s4),
+                                PocketIonSegmentedGroup {
+                                    form.shownRepos.forEachIndexed { idx, repo ->
+                                        val isSelected = form.selectedRepo?.id == repo.id
+                                        PocketIonListRow(
+                                            title = repo.fullName,
+                                            subtitle = repo.visibilityLabel,
+                                            rhythm = PocketIonRowRhythm.ANDROID_M3,
+                                            segmentPosition = PocketIonSegmentedPosition.forIndex(idx, form.shownRepos.size),
+                                            selected = isSelected,
+                                            showCheckmark = isSelected,
+                                            onClick = {
+                                                if (isSelected) form.selectedRepo = null else form.chooseRepo(repo)
+                                            },
+                                            modifier = Modifier.testTag("repo-row-${repo.id}"),
+                                        )
+                                    }
+                                }
+
+                                PocketIonTextActionButton(
+                                    text = tr("Missing a repo? Configure on GitHub", "找不到仓库？前往 GitHub 配置"),
+                                    onClick = {
+                                        runCatching {
+                                            context.startActivity(
+                                                Intent(
+                                                    Intent.ACTION_VIEW,
+                                                    Uri.parse("https://github.com/settings/installations"),
+                                                ),
+                                            )
+                                        }
+                                    },
+                                    tint = colors.slotIonBlueText,
                                 )
                             }
-
-                            null -> {
-                                Spacer(modifier = Modifier.height(spacing.s4))
-                            }
+                        } else if (form.sourceKind == ProjectSourceKind.DRIVE_FOLDER) {
+                            PocketIonOutlinedField(
+                                value = form.driveFolderUrl,
+                                onValueChange = { form.driveFolderUrl = it },
+                                label = tr("Google Drive folder link", "Google Drive 文件夹链接"),
+                                modifier = Modifier
+                                    .padding(top = spacing.s6)
+                                    .testTag("input-drive-url"),
+                            )
                         }
+
+                        Text(
+                            text = tr(
+                                "Connected resources are mounted in your cloud environment. You can skip this and add resources later.",
+                                "关联的资源将挂载到云端环境中，也可以直接留空跳过。",
+                            ),
+                            style = style.typography.bodyMedium,
+                            color = colors.inkSecondary,
+                            modifier = Modifier.padding(horizontal = spacing.s4),
+                        )
+                    }
+
+                    null -> {
+                        Spacer(modifier = Modifier.height(spacing.s4))
                     }
                 }
             }
         }
-
-        if (showFolderPicker && effectiveRunsOn == ProjectRuntimeTarget.MAC_BOOK_PRO) {
-            RemoteFolderPickerDialog(
-                coordinator = coordinator,
-                targetHostId = selectedOnlineHost?.instanceId,
-                targetHostName = selectedOnlineHost?.displayName ?: tr("Desktop", "桌面设备"),
-                initialPath = localFolderPath,
-                onSelectFolder = { pickedPath ->
-                    localFolderPath = pickedPath
-                    val derived = RemoteFolderPathUtils.basename(pickedPath)
-                    val currentTrimmed = projectName.trim()
-                    if (derived.isNotEmpty() && derived != "/" && (currentTrimmed.isEmpty() || currentTrimmed == lastAutoFilledName)) {
-                        projectName = derived
-                        lastAutoFilledName = derived
-                    }
-                    showFolderPicker = false
-                },
-                onDismiss = { showFolderPicker = false },
-            )
-        }
     }
 }
-
-private val defaultFallbackRepos = listOf(
-    GitHubRepoItem(
-        id = "repo-ledger-svc",
-        fullName = "acme/ledger-svc",
-        visibilityLabel = "Private · Go",
-        defaultBranch = "main",
-    ),
-    GitHubRepoItem(
-        id = "repo-web-console",
-        fullName = "acme/web-console",
-        visibilityLabel = "Private · TypeScript",
-        defaultBranch = "main",
-    ),
-    GitHubRepoItem(
-        id = "repo-design-tokens",
-        fullName = "acme/design-tokens",
-        visibilityLabel = "Public",
-        defaultBranch = "main",
-    ),
-)

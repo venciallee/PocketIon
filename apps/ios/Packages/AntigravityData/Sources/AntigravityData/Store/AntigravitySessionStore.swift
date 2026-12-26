@@ -266,7 +266,8 @@ public final class AntigravitySessionStore {
     public var repoBranchesByKey: [String: RepoBranchesSnapshot] = [:]
     public var loadingRepoBranchKeys: Set<String> = []
     public var refreshingRepoBranchKeys: Set<String> = []
-    public var repoBranchErrorByKey: [String: String] = [:]
+    /// Why the last load of a repository's branches brought nothing. Stays until the next load has ended.
+    public var repoBranchFailureByKey: [String: SheetListFailure] = [:]
     public var homeBranchSelectionByProjectId: [String: HomeBranchSelection] = [:]
     @ObservationIgnored internal var pendingWorktreeBaseBranchByCascadeId: [String: String] = [:]
     @ObservationIgnored internal var inFlightRepoBranchTasks: [String: Task<RepoBranchesSnapshot?, Never>] = [:]
@@ -584,6 +585,8 @@ public final class AntigravitySessionStore {
     public var availableAgents: [String]
     public var isRefreshingModels: Bool = false
     public var hasLiveModelCatalog: Bool = false
+    /// Why the last refresh of the models brought nothing. Stays until the next one has ended; the models stay too.
+    public var modelCatalogFailure: SheetListFailure? = nil
     public var accountPlanDisplayName: String? = nil
     public var isStarterOrFreeTier: Bool = false
     public var upgradeSubscriptionUri: String? = nil

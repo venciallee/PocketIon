@@ -3463,9 +3463,7 @@ extension AntigravitySessionStore {
         if repoBranchesByKey[key] != snapshot {
             repoBranchesByKey[key] = snapshot
         }
-        if repoBranchErrorByKey[key] != nil {
-            repoBranchErrorByKey.removeValue(forKey: key)
-        }
+        setRepoBranchFailure(nil, forKey: key)
     }
 
     public func invalidateRepoBranches(forRepoUri repoUri: String, instanceUuid: String? = nil) {
@@ -3485,7 +3483,7 @@ extension AntigravitySessionStore {
         if !repoBranchesByKey.isEmpty { repoBranchesByKey.removeAll() }
         if !loadingRepoBranchKeys.isEmpty { loadingRepoBranchKeys.removeAll() }
         if !refreshingRepoBranchKeys.isEmpty { refreshingRepoBranchKeys.removeAll() }
-        if !repoBranchErrorByKey.isEmpty { repoBranchErrorByKey.removeAll() }
+        if !repoBranchFailureByKey.isEmpty { repoBranchFailureByKey.removeAll() }
         if !homeBranchSelectionByProjectId.isEmpty { homeBranchSelectionByProjectId.removeAll() }
         pendingWorktreeBaseBranchByCascadeId.removeAll()
     }
@@ -3514,7 +3512,9 @@ extension AntigravitySessionStore {
            Date().timeIntervalSince(cached.fetchedAt) < freshTTL {
             return cached
         }
-        guard !isVerificationMode, (kmpEngine != nil || rpcClient != nil) else {
+        guard !isVerificationMode else { return cached }
+        guard kmpEngine != nil || rpcClient != nil else {
+            if cached == nil || forceRefresh { noteNobodyAnswers(forKey: key) }
             return cached
         }
         let targetForShedding = instanceUuidOverride ?? activeLocalOriginInstanceUuid
@@ -3524,6 +3524,7 @@ extension AntigravitySessionStore {
             forTarget: targetForShedding,
             isScreenVisible: isScreenVisible
         )) {
+            if cached == nil || forceRefresh, isScreenVisible { noteNobodyAnswers(forKey: key) }
             return cached
         }
         if let existingTask = inFlightRepoBranchTasks[key] {
@@ -3539,9 +3540,6 @@ extension AntigravitySessionStore {
             if !loadingRepoBranchKeys.contains(key) {
                 loadingRepoBranchKeys.insert(key)
             }
-        }
-        if repoBranchErrorByKey[key] != nil {
-            repoBranchErrorByKey.removeValue(forKey: key)
         }
 
         let engineRef = kmpEngine
@@ -3563,6 +3561,8 @@ extension AntigravitySessionStore {
             do {
                 var fetched: RepoBranchesSnapshot? = nil
                 var allowFallback = (engineRef == nil)
+                // The shared engine catches what went wrong, answers with what it has, and keeps the reason.
+                var engineFailure: SheetListFailure?
                 if let engineRef {
                     do {
                         fetched = try await engineRef.fetchRepoBranches(
@@ -3579,6 +3579,9 @@ extension AntigravitySessionStore {
                             )
                             allowFallback = reason.allowsSwiftRpcFallback
                         }
+                        engineFailure = engineRef.repoBranchFailure(
+                            repoUri: trimmedUri, instanceUuid: instanceUuidOverride
+                        )
                     } catch is CancellationError {
                         throw CancellationError()
                     } catch {
@@ -3599,6 +3602,7 @@ extension AntigravitySessionStore {
                     }
                 }
                 if fetched == nil, allowFallback, let clientRef {
+                    engineFailure = nil
                     let repos = try await clientRef.getRepoInfos(
                         repoUris: [trimmedUri],
                         instanceUuidOverride: instanceUuidOverride
@@ -3621,27 +3625,40 @@ extension AntigravitySessionStore {
                     if self.repoBranchesByKey[key] != normalized {
                         self.repoBranchesByKey[key] = normalized
                     }
-                    if self.repoBranchErrorByKey[key] != nil {
-                        self.repoBranchErrorByKey.removeValue(forKey: key)
-                    }
+                    self.setRepoBranchFailure(engineFailure, forKey: key)
                     self.syncProjectBranchMetadata(from: normalized, instanceUuid: instanceUuidOverride)
                     return normalized
                 }
+                if allowFallback, clientRef == nil, cached == nil || forceRefresh {
+                    self.noteNobodyAnswers(forKey: key)
+                } else {
+                    self.setRepoBranchFailure(allowFallback ? nil : engineFailure, forKey: key)
+                }
                 return cached
-            } catch is CancellationError {
+            } catch where SheetListFailure.isCancellation(error) {
                 return cached
             } catch {
                 guard let self else { return cached }
-                let msg = ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
-                let effectiveMsg = msg.isEmpty ? "Couldn't load branches" : msg
-                if self.repoBranchErrorByKey[key] != effectiveMsg {
-                    self.repoBranchErrorByKey[key] = effectiveMsg
-                }
+                self.setRepoBranchFailure(SheetListFailure.from(error, channel: self.activeHost.channel), forKey: key)
                 return cached
             }
         }
         inFlightRepoBranchTasks[key] = task
         return await task.value
+    }
+
+    /// Somebody waits and there is nobody to ask, so say why. A sign-in that has ended is the reason; that nobody
+    /// answers says less than what the last load found out.
+    private func noteNobodyAnswers(forKey key: String) {
+        let known = failureWithoutClient
+        let failure = known?.kind == .signIn ? known : repoBranchFailureByKey[key] ?? known
+        setRepoBranchFailure(failure ?? SheetListFailure(kind: .noAnswer), forKey: key)
+    }
+
+    private func setRepoBranchFailure(_ failure: SheetListFailure?, forKey key: String) {
+        if repoBranchFailureByKey[key] != failure {
+            repoBranchFailureByKey[key] = failure
+        }
     }
 
     /// Starts a periodic background refresh loop for a single selected local repository's branch catalog.

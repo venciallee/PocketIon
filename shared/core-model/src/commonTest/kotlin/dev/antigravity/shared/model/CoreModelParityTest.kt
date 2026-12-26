@@ -1142,6 +1142,12 @@ class CoreModelParityTest {
         )
         assertTrue(otherWt.isCheckedOutInAnotherWorktree)
         assertEquals("~/code/demo-wt/rate-limiter", otherWt.displayWorktreePath)
+        fun shownAs(path: String) = RepoBranchInfo("feat/a", worktreePath = path).displayWorktreePath
+        assertEquals("~/code/My App", shownAs("file:///Users/alex/code/My%20App"))
+        assertEquals("~/code/100%20", shownAs("/Users/alex/code/100%20"), "Only an address is encoded")
+        assertEquals("~", shownAs("/Users/alex"))
+        assertEquals("~", shownAs("file:///home/alex/"))
+        assertEquals("/srv/code/demo", shownAs("file:///srv/code/demo"))
 
         val snapshot = RepoBranchesSnapshot(
             repoUri = "file:///Users/dev/code/demo",

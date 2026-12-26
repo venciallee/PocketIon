@@ -215,6 +215,7 @@ fun PocketIonInkButton(
     modifier: Modifier = Modifier,
     size: PocketIonButtonSize = PocketIonButtonSize.REGULAR_48,
     enabled: Boolean = true,
+    leadingIcon: ImageVector? = null,
     isLoading: Boolean = false,
 ) {
     val style = LocalPocketIonStyle.current
@@ -224,6 +225,7 @@ fun PocketIonInkButton(
         modifier = modifier,
         size = size,
         enabled = enabled,
+        leadingIcon = leadingIcon,
         isLoading = isLoading,
         ringInPlace = true,
         containerColor = style.colors.buttonOnSheet,

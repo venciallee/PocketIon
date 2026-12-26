@@ -2,6 +2,7 @@ package dev.antigravity.shared.model
 
 import kotlin.math.ceil
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 
 @Serializable(with = PrimaryTabSerializer::class)
 public enum class PrimaryTab(public val displayTitle: String) {
@@ -893,11 +894,17 @@ public data class RepoBranchInfo(
     public val displayWorktreePath: String?
         get() {
             val raw = worktreePath?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-            val unprefixed = raw.removePrefix("file://")
-            val homeRegex = Regex("""^/(?:Users|home)/[^/]+(/.*)$""")
-            val match = homeRegex.matchEntire(unprefixed)
-            return if (match != null) "~${match.groupValues[1]}" else unprefixed
+            return homeRelativePath(raw)
         }
+}
+
+private val homePath = Regex("""^/(?:Users|home)/[^/]+(/.*)?$""")
+
+/** `file:///Users/alex/code/ledger-svc` → `~/code/ledger-svc` */
+internal fun homeRelativePath(raw: String): String {
+    // Only an address is encoded. A path may have a % of its own.
+    val path = if (raw.startsWith("file://")) percentDecodeUtf8(raw.removePrefix("file://")) else raw
+    return homePath.matchEntire(path)?.let { "~${it.groupValues[1].trimEnd('/')}" } ?: path
 }
 
 @Serializable
@@ -949,6 +956,9 @@ public data class RepoBranchesSnapshot(
 
     public companion object {
         public const val DEFAULT_CACHE_FRESH_TTL_MS: Long = 30_000L
+
+        /** For a search that finds nothing in the list: the branch may be this new. */
+        public const val NO_MATCH_FRESH_TTL_MS: Long = 5_000L
         public const val DEFAULT_PERIODIC_REFRESH_INTERVAL_MS: Long = 90_000L
         public const val DEFAULT_SHEET_REFRESH_INTERVAL_MS: Long = 45_000L
         public const val CLIENT_PAGE_SIZE: Int = 50
@@ -2585,6 +2595,9 @@ public data class LiveModelCatalogResult(
     public val accountPlanDisplayName: String? = null,
     public val isStarterOrFreeTier: Boolean = false,
     public val upgradeSubscriptionUri: String? = null,
+    /** Why the computer's own list isn't in it. Only without [isFromLiveServer]. */
+    @Transient
+    public val error: Throwable? = null,
 )
 
 @Serializable(with = SlashCommandCategorySerializer::class)

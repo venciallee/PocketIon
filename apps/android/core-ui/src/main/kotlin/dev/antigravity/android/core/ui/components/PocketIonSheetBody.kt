@@ -108,9 +108,22 @@ internal fun SheetBody(
             } else {
                 PulledSheetRows(onRefresh, tags) { SheetRowsList(listState, lastRow, hasPinned, tags, content) }
             }
-            is SheetContentState.Empty -> SheetMessage(place, target.title, target.message, null, tags.empty, tags)
-            is SheetContentState.Failed ->
-                SheetMessage(place, target.title, target.message, target.onRetry, tags.failed, tags)
+            is SheetContentState.Empty -> SheetMessage(
+                place = place,
+                title = target.title,
+                message = target.message,
+                action = target.action,
+                tag = tags.empty,
+                actionTag = tags.emptyAction,
+            )
+            is SheetContentState.Failed -> SheetMessage(
+                place = place,
+                title = target.title,
+                message = target.message,
+                action = SheetAction(UeWords.retry(LocalAppLanguage.current), onClick = target.onRetry),
+                tag = tags.failed,
+                actionTag = tags.retry,
+            )
         }
     }
 }
@@ -200,16 +213,34 @@ private fun SheetLastRowView(row: SheetLastRow, tags: SheetTags) {
             is SheetLastRow.Note -> LastRowWords(row.text, TextAlign.Center)
             is SheetLastRow.Failed -> {
                 LastRowWords(row.text, TextAlign.Start, Modifier.weight(1f))
-                PocketIonInkButton(
-                    text = UeWords.retry(LocalAppLanguage.current),
-                    onClick = row.onRetry,
-                    size = PocketIonButtonSize.SMALL_40,
-                    modifier = Modifier.testTag(tags.lastRowRetry),
-                )
+                RetryInRow(row.onRetry, tags.lastRowRetry)
             }
         }
     }
 }
+
+/** What went wrong while the rows stay, and Retry at the right. For the top of a list whose last row is far away. */
+@Composable
+fun SheetFailedLine(text: String, onRetry: () -> Unit, retryTag: String, modifier: Modifier = Modifier, isRetrying: Boolean = false) {
+    val spacing = LocalPocketIonStyle.current.spacing
+    Row(
+        modifier = modifier.fillMaxWidth().heightIn(min = spacing.streamCardMinHeight).padding(horizontal = spacing.s16),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(spacing.s12),
+    ) {
+        LastRowWords(text, TextAlign.Start, Modifier.weight(1f))
+        RetryInRow(onRetry, retryTag, isRetrying)
+    }
+}
+
+@Composable
+private fun RetryInRow(onRetry: () -> Unit, tag: String, isRetrying: Boolean = false) = PocketIonInkButton(
+    text = UeWords.retry(LocalAppLanguage.current),
+    onClick = onRetry,
+    size = PocketIonButtonSize.SMALL_40,
+    isLoading = isRetrying,
+    modifier = Modifier.testTag(tag),
+)
 
 @Composable
 private fun LastRowWords(text: String, align: TextAlign, modifier: Modifier = Modifier) {
@@ -228,7 +259,8 @@ private fun LastRowWords(text: String, align: TextAlign, modifier: Modifier = Mo
 private fun SheetSkeletonRows(skeleton: SheetSkeleton, what: String, tags: SheetTags) {
     val style = LocalPocketIonStyle.current
     val spacing = style.spacing
-    val spoken = UeWords.loading(what, LocalAppLanguage.current).trim()
+    // The rows are silent, so the title that is already there is said with them.
+    val spoken = listOfNotNull(skeleton.titleText, UeWords.loading(what, LocalAppLanguage.current).trim()).joinToString(", ")
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -257,7 +289,9 @@ private fun SheetSkeletonRows(skeleton: SheetSkeleton, what: String, tags: Sheet
             }
         }
         val above = if (skeleton.tabs) PocketIonPopupSpec.section else NoGap
-        if (skeleton.sectionTitle) {
+        if (skeleton.titleText != null) {
+            SheetSectionTitle(skeleton.titleText, above = above)
+        } else if (skeleton.sectionTitle) {
             Box(
                 // As high as the title that comes here.
                 modifier = Modifier
@@ -278,7 +312,7 @@ private fun SheetSkeletonRows(skeleton: SheetSkeleton, what: String, tags: Sheet
                 position = PocketIonSegmentedPosition.forIndex(index, PocketIonPopupSpec.skeletonRows),
                 above = when {
                     index > 0 -> spacing.androidSegmentedRowGap
-                    skeleton.sectionTitle -> NoGap
+                    skeleton.sectionTitle || skeleton.titleText != null -> NoGap
                     else -> above
                 },
                 tag = tags.sectionBox,
@@ -299,9 +333,9 @@ private fun SheetMessage(
     place: SheetPlace,
     title: String,
     message: String?,
-    onRetry: (() -> Unit)?,
+    action: SheetAction?,
     tag: String,
-    tags: SheetTags,
+    actionTag: String,
 ) {
     Box(
         modifier = Modifier
@@ -315,9 +349,9 @@ private fun SheetMessage(
             title = title,
             subtitle = message,
             isPlain = true,
-            actionText = if (onRetry != null) UeWords.retry(LocalAppLanguage.current) else null,
-            onActionClick = onRetry,
-            actionTestTag = tags.retry,
+            actionText = action?.text,
+            onActionClick = action?.onClick,
+            actionTestTag = actionTag,
             modifier = Modifier
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = PocketIonPopupSpec.edge)

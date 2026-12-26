@@ -1266,6 +1266,9 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
         forceRefresh: Bool,
         preferCloud: Bool
     ) async -> AntigravityData.AntigravityRPCClient.LiveModelCatalogResult? {
+        let isCloudRelay = coordinator.connectionState.value.activeHost.map {
+            KmpBridgeHelpers.shared.isCloudRelayChannel(channel: $0.channel)
+        } ?? false
         do {
             guard let kmpResult = try await coordinator.refreshModelCatalog(
                 forceRefresh: forceRefresh,
@@ -1273,9 +1276,15 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
             ) else {
                 return nil
             }
-            return KmpModelConverters.toSwiftModelCatalog(kmpResult)
+            return KmpModelConverters.toSwiftModelCatalog(kmpResult, isCloudRelay: isCloudRelay)
         } catch {
-            return nil
+            let mapped = KmpModelConverters.mapKmpError(error)
+            guard !AntigravityData.SheetListFailure.isCancellation(mapped) else { return nil }
+            return AntigravityData.AntigravityRPCClient.LiveModelCatalogResult(
+                models: [],
+                isFromLiveServer: false,
+                failure: AntigravityData.SheetListFailure.from(mapped, channel: isCloudRelay ? .cloudRelay : .directHost)
+            )
         }
     }
 
@@ -1848,6 +1857,20 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
         } catch {
             throw KmpModelConverters.mapKmpError(error)
         }
+    }
+
+    public func repoBranchFailure(repoUri: String, instanceUuid: String?) -> AntigravityData.SheetListFailure? {
+        guard let failure = coordinator.workspaceStore.repoBranchFailure(repoUri: repoUri, instanceUuid: instanceUuid) else {
+            return nil
+        }
+        let kind: AntigravityData.SheetListFailure.Kind = switch failure.kind {
+        case .noAnswer: .noAnswer
+        case .signIn: .signIn
+        default: .other
+        }
+        return AntigravityData.SheetListFailure(
+            kind: kind, detail: failure.detail, isHostRefusal: failure.isHostRefusal
+        )
     }
 
     public func createWorktree(

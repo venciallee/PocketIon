@@ -883,13 +883,11 @@ public struct ChatComposerView: View {
             case .modelAndMode:
                 ModelAndModeSheetView(
                     store: store,
-                    isPresentedAsNativeSheet: true,
                     conversationCascadeId: isHomeComposer ? nil : store.activeCascadeId,
                     onDismiss: {
                         activeModalSheet = nil
                     }
                 )
-                .pocketIonModalSheetPresentation(preset: .tallLarge)
 
             case .permissions:
                 PermissionsSheetView(

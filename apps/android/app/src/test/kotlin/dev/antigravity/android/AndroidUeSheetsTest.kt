@@ -134,6 +134,89 @@ class AndroidUeSheetsTest(private val theme: String) {
         capture("artifacts-offline")
     }
 
+    private fun pick(
+        name: String,
+        scene: AndroidShowcaseScene,
+        language: AppLanguage = AppLanguage.ENGLISH,
+        fontScale: Float = 1f,
+    ) {
+        show(language, fontScale) { SamplePickSheet(scene) }
+        capture(name)
+    }
+
+    @Test
+    fun search() {
+        show { SampleSearchSheet(onDismiss = {}) }
+        capture("search")
+    }
+
+    @Test
+    fun searchInChinese() {
+        show(AppLanguage.ZH_HANS) { SampleSearchSheet(onDismiss = {}) }
+        capture("search-zh")
+    }
+
+    @Test
+    fun searchWithLargeText() {
+        show(fontScale = 2f) { SampleSearchSheet(onDismiss = {}) }
+        capture("search-200")
+    }
+
+    @Test
+    fun searchFindsProjectsAndConversations() {
+        show { SampleSearchSheet(onDismiss = {}, typed = "ledger") }
+        capture("search-found")
+    }
+
+    @Test
+    fun searchFindsNothing() = pick("search-empty", AndroidShowcaseScene.PICK_SEARCH_NO_MATCHES)
+
+    @Test
+    fun branch() = pick("branch", AndroidShowcaseScene.PICK_BRANCH)
+
+    @Test
+    fun branchInChinese() = pick("branch-zh", AndroidShowcaseScene.PICK_BRANCH, AppLanguage.ZH_HANS)
+
+    @Test
+    fun branchWithLargeText() = pick("branch-200", AndroidShowcaseScene.PICK_BRANCH, fontScale = 2f)
+
+    @Test
+    fun branchLoading() = pick("branch-loading", AndroidShowcaseScene.PICK_BRANCH_LOADING)
+
+    @Test
+    fun branchFailed() = pick("branch-failed", AndroidShowcaseScene.PICK_BRANCH_FAILED)
+
+    @Test
+    fun branchOffline() = pick("branch-offline", AndroidShowcaseScene.PICK_BRANCH_OFFLINE)
+
+    @Test
+    fun project() = pick("project", AndroidShowcaseScene.PICK_PROJECT)
+
+    @Test
+    fun projectInChinese() = pick("project-zh", AndroidShowcaseScene.PICK_PROJECT, AppLanguage.ZH_HANS)
+
+    @Test
+    fun projectWithLargeText() = pick("project-200", AndroidShowcaseScene.PICK_PROJECT, fontScale = 2f)
+
+    @Test
+    fun newProject() {
+        show { SamplePickSheet(AndroidShowcaseScene.PICK_PROJECT) }
+        composeRule.onNodeWithTag("btn-new-project").performClick()
+        capture("project-new")
+    }
+
+    @Test
+    fun model() = pick("model", AndroidShowcaseScene.PICK_MODEL)
+
+    @Test
+    fun modelInChinese() = pick("model-zh", AndroidShowcaseScene.PICK_MODEL, AppLanguage.ZH_HANS)
+
+    @Test
+    fun modelWithLargeText() = pick("model-200", AndroidShowcaseScene.PICK_MODEL, fontScale = 2f)
+
+    @Test
+    fun modelLocked() = pick("model-locked", AndroidShowcaseScene.PICK_MODEL_LOCKED)
+
     @Test
     fun searchList() {
         show { SampleBranchesSheet(onDismiss = {}) }

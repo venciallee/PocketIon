@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -46,6 +45,7 @@ import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -58,7 +58,6 @@ import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.core.ui.theme.wholeLines
-import dev.antigravity.shared.model.UeSpec
 
 /**
  * Position of a row inside an Android 16 Material 3 Expressive segmented group (Boards 005, 027,
@@ -301,6 +300,12 @@ fun PocketIonListRow(
     subtitleContent: (@Composable () -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
     onLongClickLabel: String? = null,
+    /** [title] as it is drawn, with colours and places where it may break. [title] stays what is read aloud. */
+    titleParts: AnnotatedString? = null,
+    /** [trailingValue] as it is read aloud: "2 hours ago" for "2h". */
+    trailingValueSpoken: String? = null,
+    /** The test tag of [trailingValue], wherever it stands. */
+    trailingValueTag: String? = null,
     /** For a title or a subtitle with a time in it, what TalkBack says: `5 minutes ago` for `5m ago`. See [TimedLine]. */
     titleSpoken: String? = null,
     subtitleSpoken: String? = null,
@@ -396,108 +401,119 @@ fun PocketIonListRow(
             bottom = verticalPadding,
         )
 
-    Row(
-        modifier = baseModifier,
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(leadGap),
-    ) {
-        if (leadingContent != null) {
-            Box(
-                modifier = Modifier.width(leadSlotWidth),
-                contentAlignment = Alignment.Center,
-            ) {
-                leadingContent()
-            }
-        }
+    val titleStyle = lineStyle(style.typography.rowTitle).copy(
+        fontWeight = titleWeight ?: when {
+            rhythm == PocketIonRowRhythm.COMPACT_CAPSULE -> FontWeight.SemiBold
+            isOnSheet -> if (selected) FontWeight.SemiBold else FontWeight.Normal
+            else -> FontWeight.Medium
+        },
+    )
+    val value = trailingValue?.takeIf { it.isNotBlank() }
+    val valueStyle = listRowValueStyle(asks = trailingValueColor != null)
+    val valueColor = if (enabled) trailingValueColor ?: colors.inkSecondary else colors.inkMuted
+    val valueModifier = if (trailingValueTag != null) Modifier.testTag(trailingValueTag) else Modifier
+    // From here on nothing is cut on a sheet; what stood beside the texts goes under them.
+    val isLarge = isOnSheet && isLargeText()
+    val trailingGap = if (rhythm == PocketIonRowRhythm.ANDROID_M3) spacing.s16 else spacing.s4
+    val checkSize = if (isOnSheet) style.iconSizes.androidBar else style.iconSizes.row
+    val nameToFit = if (isOnSheet && !isLarge && value != null && titleLines > 1) {
+        ListRowName(
+            name = titleParts ?: AnnotatedString(title),
+            nameStyle = titleStyle,
+            lines = titleLines,
+            value = value,
+            valueStyle = valueStyle,
+            taken = leadGap + (if (leadingContent != null) leadSlotWidth + leadGap else 0.dp) +
+                (if (showCheckmark) checkSize + trailingGap else 0.dp),
+        )
+    } else {
+        null
+    }
 
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = if (isRoomy) Arrangement.Top else Arrangement.spacedBy(spacing.s2),
+    ListRowValuePlace(modifier = baseModifier, name = nameToFit, isUnder = isLarge) { rowModifier, valueIsUnder ->
+        Row(
+            modifier = rowModifier,
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(leadGap),
         ) {
-            val titleStyle = lineStyle(style.typography.rowTitle).copy(
-                fontWeight = titleWeight ?: when {
-                    rhythm == PocketIonRowRhythm.COMPACT_CAPSULE -> FontWeight.SemiBold
-                    isOnSheet -> if (selected) FontWeight.SemiBold else FontWeight.Normal
-                    else -> FontWeight.Medium
-                },
-            )
-            if (titleSpoken != null) {
-                TimedLine(text = title, spoken = titleSpoken, style = titleStyle, color = titleColor, maxLines = titleLines)
-            } else {
-                Text(
-                    text = title,
-                    style = titleStyle,
-                    color = titleColor,
-                    maxLines = if (isOnSheet && isLargeText()) titleLines.coerceAtLeast(2) else titleLines,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            if (leadingContent != null) {
+                Box(
+                    modifier = Modifier.width(leadSlotWidth),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    leadingContent()
+                }
             }
-            if (subtitleContent != null) {
-                subtitleContent()
-            } else if (hasSubtitle) {
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = if (isRoomy) Arrangement.Top else Arrangement.spacedBy(spacing.s2),
+            ) {
+                if (titleSpoken != null) {
+                    TimedLine(text = title, spoken = titleSpoken, style = titleStyle, color = titleColor, maxLines = titleLines)
+                } else {
+                    ListRowTitle(
+                        title = title,
+                        parts = titleParts,
+                        style = titleStyle,
+                        color = titleColor,
+                        maxLines = if (isLarge) Int.MAX_VALUE else titleLines,
+                    )
+                }
+                if (subtitleContent != null) {
+                    subtitleContent()
+                } else if (hasSubtitle) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(spacing.s6),
+                    ) {
+                        if (subtitleDot != null) {
+                            PocketIonStateDot(subtitleDot)
+                        }
+                        val subtitleStyle = lineStyle(style.typography.rowSubtitle)
+                        if (subtitleSpoken != null) {
+                            TimedLine(
+                                text = subtitle.orEmpty(),
+                                spoken = subtitleSpoken,
+                                style = subtitleStyle,
+                                color = colors.inkSecondary,
+                                maxLines = subtitleMaxLines,
+                            )
+                        } else {
+                            Text(
+                                text = subtitle.orEmpty(),
+                                style = subtitleStyle,
+                                color = colors.inkSecondary,
+                                maxLines = if (isLarge) Int.MAX_VALUE else subtitleMaxLines,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+                if (value != null && valueIsUnder) ListRowValue(value, trailingValueSpoken, valueColor, valueStyle, valueModifier)
+            }
+
+            val valueBeside = value?.takeIf { !valueIsUnder }
+            if (trailingContent != null || valueBeside != null || showCheckmark || showChevron) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(spacing.s6),
+                    horizontalArrangement = Arrangement.spacedBy(trailingGap),
                 ) {
-                    if (subtitleDot != null) {
-                        Box(Modifier.size(UeSpec.Row.DOT.dp).background(subtitleDot, CircleShape))
+                    if (valueBeside != null) ListRowValue(valueBeside, trailingValueSpoken, valueColor, valueStyle, valueModifier)
+                    if (trailingContent != null) {
+                        trailingContent()
                     }
-                    val subtitleStyle = lineStyle(style.typography.rowSubtitle)
-                    if (subtitleSpoken != null) {
-                        TimedLine(
-                            text = subtitle.orEmpty(),
-                            spoken = subtitleSpoken,
-                            style = subtitleStyle,
-                            color = colors.inkSecondary,
-                            maxLines = subtitleMaxLines,
-                        )
-                    } else {
-                        Text(
-                            text = subtitle.orEmpty(),
-                            style = subtitleStyle,
-                            color = colors.inkSecondary,
-                            maxLines = subtitleMaxLines,
-                            overflow = TextOverflow.Ellipsis,
+                    if (showCheckmark) {
+                        Icon(
+                            imageVector = LineGlyphs.Tick,
+                            contentDescription = null,
+                            tint = colors.inkReading,
+                            modifier = Modifier.size(checkSize),
                         )
                     }
-                }
-            }
-        }
-
-        if (trailingContent != null || !trailingValue.isNullOrBlank() || showCheckmark || showChevron) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(
-                    if (rhythm == PocketIonRowRhythm.ANDROID_M3) spacing.s16 else spacing.s4,
-                ),
-            ) {
-                if (!trailingValue.isNullOrBlank()) {
-                    val valueStyle = if (isOnSheet) style.typography.bodySmall else style.typography.bodyMedium
-                    Text(
-                        text = trailingValue,
-                        style = if (trailingValueColor == null) {
-                            valueStyle
-                        } else {
-                            valueStyle.copy(fontWeight = FontWeight.SemiBold)
-                        },
-                        color = if (enabled) trailingValueColor ?: colors.inkSecondary else colors.inkMuted,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                }
-                if (trailingContent != null) {
-                    trailingContent()
-                }
-                if (showCheckmark) {
-                    Icon(
-                        imageVector = LineGlyphs.Tick,
-                        contentDescription = null,
-                        tint = colors.inkReading,
-                        modifier = Modifier.size(if (isOnSheet) style.iconSizes.androidBar else style.iconSizes.row),
-                    )
-                }
-                if (showChevron) {
-                    PocketIonRowChevron()
+                    if (showChevron) {
+                        PocketIonRowChevron()
+                    }
                 }
             }
         }
@@ -746,79 +762,102 @@ fun <T> PocketIonSegmentedControl(
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
     optionTestTag: ((T) -> String)? = null,
+    /** With large text every option gets a line of its own, so that no word is cut. */
+    stacksLargeText: Boolean = false,
 ) {
     val style = LocalPocketIonStyle.current
-    val colors = style.colors
     val metrics = style.metrics
-    val spacing = style.spacing
-    val colorSpec = AntigravityMotion.Springs.fastEffects<Color>(reducedMotion = style.reducedMotion)
+    val lineColor = style.colors.outlineControl
     val shape = RoundedCornerShape(style.radii.buttonSmall)
     // Four words and a check only just fit a phone.
     val isTight = options.size > 3 && options.any { labelFor(it).length > 9 }
-    val labelGap = if (isTight) spacing.s2 else spacing.s6
+    val frame = modifier.fillMaxWidth()
+    val outline = Modifier.clip(shape).border(metrics.dividerThickness, lineColor, shape)
+    val segment: @Composable (T, Boolean, Modifier) -> Unit = { option, hasLittleRoom, place ->
+        PocketIonSegment(
+            label = labelFor(option),
+            isSelected = option == selectedOption,
+            isTight = hasLittleRoom,
+            onClick = { onSelect(option) },
+            testTag = optionTestTag?.invoke(option),
+            modifier = place,
+        )
+    }
 
+    if (stacksLargeText && isLargeText()) {
+        Column(modifier = frame.then(outline)) {
+            options.forEachIndexed { index, option ->
+                if (index > 0) Box(Modifier.fillMaxWidth().height(metrics.dividerThickness).background(lineColor))
+                segment(option, false, Modifier.fillMaxWidth().defaultMinSize(minHeight = metrics.minTouchTarget))
+            }
+        }
+        return
+    }
     Row(
-        modifier = modifier
-            .fillMaxWidth()
+        modifier = frame
             .height(metrics.buttonSmallHeight + metrics.dividerThickness * 2)
-            .clip(shape)
-            .border(metrics.dividerThickness, colors.outlineControl, shape),
+            .then(outline),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         options.forEachIndexed { index, option ->
-            val isSelected = option == selectedOption
-            val segmentBg by animateColorAsState(
-                targetValue = if (isSelected) colors.surfaceSegmentSelected else Color.Transparent,
-                animationSpec = colorSpec,
-                label = "segmentedControlBg",
-            )
-            val segmentFg by animateColorAsState(
-                targetValue = if (isSelected) colors.inkSelected else colors.inkReading,
-                animationSpec = colorSpec,
-                label = "segmentedControlFg",
-            )
-
-            if (index > 0) {
-                Box(
-                    modifier = Modifier
-                        .width(metrics.dividerThickness)
-                        .fillMaxHeight()
-                        .background(colors.outlineControl),
-                )
-            }
-
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .background(segmentBg)
-                    .clickable(role = Role.RadioButton, onClick = { onSelect(option) })
-                    .semantics { selected = isSelected }
-                    .then(optionTestTag?.let { Modifier.testTag(it(option)) } ?: Modifier)
-                    .padding(horizontal = if (isTight) 0.dp else spacing.s2),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(labelGap, Alignment.CenterHorizontally),
-            ) {
-                if (isSelected) {
-                    Icon(
-                        imageVector = LineGlyphs.Tick,
-                        contentDescription = null,
-                        tint = segmentFg,
-                        modifier = Modifier.size(spacing.s16),
-                    )
-                }
-                Text(
-                    text = labelFor(option),
-                    style = style.typography.labelLarge.copy(
-                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                    ),
-                    color = segmentFg,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            if (index > 0) Box(Modifier.width(metrics.dividerThickness).fillMaxHeight().background(lineColor))
+            segment(option, isTight, Modifier.weight(1f).fillMaxHeight())
         }
+    }
+}
+
+/** One option of a [PocketIonSegmentedControl], with a check while it is the chosen one. */
+@Composable
+private fun PocketIonSegment(
+    label: String,
+    isSelected: Boolean,
+    isTight: Boolean,
+    onClick: () -> Unit,
+    testTag: String?,
+    modifier: Modifier,
+) {
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
+    val colorSpec = AntigravityMotion.Springs.fastEffects<Color>(reducedMotion = style.reducedMotion)
+    val background by animateColorAsState(
+        targetValue = if (isSelected) colors.surfaceSegmentSelected else Color.Transparent,
+        animationSpec = colorSpec,
+        label = "segmentedControlBg",
+    )
+    val foreground by animateColorAsState(
+        targetValue = if (isSelected) colors.inkSelected else colors.inkReading,
+        animationSpec = colorSpec,
+        label = "segmentedControlFg",
+    )
+    Row(
+        modifier = modifier
+            .background(background)
+            .clickable(role = Role.RadioButton, onClick = onClick)
+            .semantics { selected = isSelected }
+            .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
+            .padding(horizontal = if (isTight) 0.dp else spacing.s2),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(if (isTight) spacing.s2 else spacing.s6, Alignment.CenterHorizontally),
+    ) {
+        if (isSelected) {
+            Icon(
+                imageVector = LineGlyphs.Tick,
+                contentDescription = null,
+                tint = foreground,
+                modifier = Modifier.size(spacing.s16),
+            )
+        }
+        Text(
+            text = label,
+            style = style.typography.labelLarge.copy(
+                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+            ),
+            color = foreground,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

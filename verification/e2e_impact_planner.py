@@ -134,6 +134,21 @@ ALL_XCUITESTS: list[str] = [
     "testRowThatCannotBePickedDoesNotTakeTheTap",
     "testSmallControlsInArtifactsAreBigEnoughToTouch",
     "testArtifactsSayWhyTheyDidNotLoad",
+    # PickSheetUITests.swift, an extension of the same class
+    "testPickSheetsStopAndStartOnTheSameLines",
+    "testOnlyBranchShowsGreyRowsAndOnlyWithNothingStored",
+    "testBranchNameOfSixtyLettersIsWholeInTwoLines",
+    "testEveryBranchIsThereOnceAlsoAfterFastSwipes",
+    "testNewWorktreeMakesABranchOfAnotherWorktreeAvailable",
+    "testBranchesThatDidNotLoadSayWhyAndNewWorktreeStartsOnMain",
+    "testNewWorktreeCanBeTurnedOffAgainAfterRetry",
+    "testBranchSearchNarrowsWhatIsStoredWhileTheComputerIsOffline",
+    "testAPullOnBranchThatBringsNothingSaysWhyAtTheTop",
+    "testSearchThatFindsNothingSaysWhereItLooksAndOffersToClear",
+    "testProjectIsChosenWithOneTap",
+    "testNewProjectAndItsFolderOpenInsideTheProjectSheet",
+    "testModelIsChosenWithOneTapAndGoesOnInsideItsSheet",
+    "testARefreshOfTheModelsThatFailsSaysWhy",
     # AntigravityTopOfListUITests.swift, an extension of the same class
     "testEarlierMessagesTakeTheSameRoomInEveryState",
     "testEarlierMessagesSayWhatTheyDoAndWhatCanBeDoneIsAButton",
@@ -808,6 +823,35 @@ def classify_file(path: str) -> dict[str, Any]:
         res["esdd_screens"] = ["UE03_CONTEXT_MENU_PIN"]
         return res
 
+    if norm in (
+        "apps/ios/App/ViewControllers/Home/GlobalSearchSheet.swift",
+        "apps/ios/App/ViewControllers/Home/HomeBranchPickerSheet.swift",
+        "apps/ios/App/ViewControllers/Home/HomeProjectPickerSheet.swift",
+        "apps/ios/App/ViewControllers/Home/HomeProjectChoice.swift",
+    ):
+        res = _empty_impact("ui-pick-sheets", "Search, Branch or Project sheet over Home changed")
+        res["gate3_ios_build"] = True
+        res["xcuitests"] = [
+            "testHomeMenuTapsSurviveLiveUpdates",
+            "testPickSheetsStopAndStartOnTheSameLines",
+            "testOnlyBranchShowsGreyRowsAndOnlyWithNothingStored",
+            "testBranchNameOfSixtyLettersIsWholeInTwoLines",
+            "testEveryBranchIsThereOnceAlsoAfterFastSwipes",
+            "testNewWorktreeMakesABranchOfAnotherWorktreeAvailable",
+            "testBranchesThatDidNotLoadSayWhyAndNewWorktreeStartsOnMain",
+            "testNewWorktreeCanBeTurnedOffAgainAfterRetry",
+            "testBranchSearchNarrowsWhatIsStoredWhileTheComputerIsOffline",
+            "testAPullOnBranchThatBringsNothingSaysWhyAtTheTop",
+            "testSearchThatFindsNothingSaysWhereItLooksAndOffersToClear",
+            "testProjectIsChosenWithOneTap",
+            "testNewProjectAndItsFolderOpenInsideTheProjectSheet",
+        ]
+        res["simulator_screens"] = ["UE01_AGENTS_HOME"]
+        res["esdd_stages"] = [1, 3, 4]
+        res["esdd_tcs"] = ["TC-01"]
+        res["esdd_screens"] = ["UE01_AGENTS_HOME"]
+        return res
+
     if norm.startswith("apps/ios/App/ViewControllers/Home/"):
         res = _empty_impact("ui-home", "Agents Home / Sidebar view (UE01) changed")
         res["gate3_ios_build"] = True
@@ -825,6 +869,7 @@ def classify_file(path: str) -> dict[str, Any]:
     if norm.startswith("apps/ios/App/ViewControllers/Projects/"):
         res = _empty_impact("ui-create-project", "Create Project sheet (UE05) changed")
         res["gate3_ios_build"] = True
+        res["xcuitests"] = ["testNewProjectAndItsFolderOpenInsideTheProjectSheet"]
         res["simulator_screens"] = ["UE05_CREATE_PROJECT"]
         res["esdd_stages"] = [1, 3, 4]
         res["esdd_tcs"] = ["TC-05"]
@@ -921,10 +966,16 @@ def classify_file(path: str) -> dict[str, Any]:
         res["esdd_screens"] = ["UE08_ADD_CONTEXT"]
         return res
 
-    if norm == "apps/ios/App/Views/Composer/ModelAndModeSheetView.swift":
+    if norm == "apps/ios/App/Views/Composer/ModelAndModeSheetView.swift" or norm.startswith(
+        "apps/ios/App/Views/Composer/ModelPicker"
+    ):
         res = _empty_impact("ui-model-mode", "Model & Mode sheet (UE09) changed")
         res["gate3_ios_build"] = True
-        res["xcuitests"] = ["testComposeFABStartCascadeAndStreamedReply"]
+        res["xcuitests"] = [
+            "testComposeFABStartCascadeAndStreamedReply",
+            "testModelIsChosenWithOneTapAndGoesOnInsideItsSheet",
+            "testARefreshOfTheModelsThatFailsSaysWhy",
+        ]
         res["simulator_screens"] = ["UE09_MODEL_AND_MODE"]
         res["esdd_stages"] = [1, 3, 4]
         res["esdd_tcs"] = ["TC-10"]
@@ -1201,6 +1252,7 @@ UITEST_SUITE_FILES = (
     "tests/ios-ui/AntigravityDesignSizeUITests.swift",
     "tests/ios-ui/AntigravityBrandUITests.swift",
     "tests/ios-ui/PocketIonSheetUITests.swift",
+    "tests/ios-ui/PickSheetUITests.swift",
     "tests/ios-ui/AntigravityTopOfListUITests.swift",
 )
 _SWIFT_MEMBER = re.compile(
@@ -1908,6 +1960,7 @@ def run_self_tests() -> None:
         "testAutomationsCreateWithPromptDraftFlow",
         "testAutomationNewAndEditPagesSaveToTheHost",
         "testNewAutomationThatCannotBeTurnedOnSaysSo",
+        "testNewProjectAndItsFolderOpenInsideTheProjectSheet",
     ]
     assert p10["simulatorScreens"] == ["UE05_CREATE_PROJECT", "UE06_AUTOMATIONS"]
 

@@ -726,11 +726,9 @@ public struct AntigravityRootContainerView: View {
                     case .modelAndMode, .modelConfigPicker:
                         ModelAndModeSheetView(
                             store: store,
-                            isPresentedAsNativeSheet: true,
                             conversationCascadeId: store.activeRoute == .tabRoot ? nil : store.activeCascadeId,
                             onDismiss: { store.presentedSheet = nil }
                         )
-                        .antigravityLiquidGlassSheet(detents: [.fraction(0.80), .large], dragIndicator: .visible)
                     case .addContext, .fileMentionPicker:
                         AddContextSheetView(
                             store: store,
@@ -751,12 +749,7 @@ public struct AntigravityRootContainerView: View {
                         )
                         .pocketIonModalSheetPresentation(preset: .custom([.fraction(0.72), .large]))
                     case .createProject:
-                        CreateProjectSheetView(
-                            store: store,
-                            isPresentedAsNativeSheet: true,
-                            onDismiss: { store.presentedSheet = nil }
-                        )
-                        .pocketIonModalSheetPresentation(preset: .largeOnly)
+                        CreateProjectSheetView(store: store, onDismiss: { store.presentedSheet = nil })
                     case .contextMenuPreview(let cid):
                         ConversationContextPreviewMenu(
                             store: store,
@@ -826,12 +819,7 @@ public struct AntigravityRootContainerView: View {
                 )
                 .pocketIonModalSheetPresentation(preset: .custom([.fraction(0.72), .large]))
             case .createProject:
-                CreateProjectSheetView(
-                    store: store,
-                    isPresentedAsNativeSheet: true,
-                    onDismiss: { activeModalSheet = nil }
-                )
-                .pocketIonModalSheetPresentation(preset: .largeOnly)
+                CreateProjectSheetView(store: store, onDismiss: { activeModalSheet = nil })
             case .contextMenuPreview:
                 ConversationContextPreviewMenu(
                     store: store,
@@ -1230,7 +1218,6 @@ public struct AntigravityRootContainerView: View {
                     openSidebarDrawer()
                 },
                 onOpenDisplayOptions: { activeModalSheet = .displayOptions },
-                onOpenNewProject: { activeModalSheet = .createProject },
                 onOpenContextMenuPreview: { activeModalSheet = .contextMenuPreview },
                 onOpenConversation: { convId in
                     openOrCreateConversation(convId, defaultProjectSlug: store.selectedProjectId)
@@ -1639,6 +1626,9 @@ public struct AntigravityRootContainerView: View {
             SheetShowcaseScene(store: store) { SheetShowcaseShort(hasPinned: false) }
         case .sheetShortPinned:
             SheetShowcaseScene(store: store) { SheetShowcaseShort(hasPinned: true) }
+        case .pickHome, .pickSearchNoMatches, .pickSearchNothing, .pickBranch, .pickBranchLoading, .pickBranchFailed,
+             .pickBranchOffline, .pickProject, .pickModel, .pickModelLocked:
+            PickSheetShowcaseScene(store: store, showcaseCase: showcaseCase)
         case .modelUsage:
             ModelAndModeSheetView(store: store, initialShowUsagePage: true)
         case .liveActivityLive:

@@ -36,7 +36,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
 import dev.antigravity.android.core.ui.components.TimedLine
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.ui.chat.CascadeStepItemView
@@ -329,8 +328,7 @@ class PageTimeUiTest {
             if (isSearch) {
                 SearchConversationRow(
                     cascadeId = "cas-1", title = "Add a rate limiter to the gateway", project = "ledger-svc",
-                    updatedAtMs = at("2025-12-19T08:00:00Z"), activity = null, animated = false,
-                    segmentPosition = PocketIonSegmentedPosition.SINGLE, onClick = {},
+                    updatedAtMs = at("2025-12-19T08:00:00Z"), activity = null, onClick = {},
                 )
             } else {
                 AgentsSidebarDrawerContent(
@@ -350,27 +348,20 @@ class PageTimeUiTest {
     }
 
     @Test
-    fun aSearchResultWithoutATimeHasOnlyItsMarkInTheMiddleOfTheRow() {
+    fun aSearchResultWithoutATimeHasNoTextForIt() {
         var updatedAtMs by mutableStateOf<Long?>(startMs)
         show {
             SearchConversationRow(
                 cascadeId = "cas-1", title = "Add a rate limiter", project = "ledger-svc", updatedAtMs = updatedAtMs,
-                activity = ConversationRowActivity.SEND_FAILED, animated = false,
-                segmentPosition = PocketIonSegmentedPosition.SINGLE, onClick = {}, modifier = Modifier.testTag("result"),
+                activity = ConversationRowActivity.SEND_FAILED, onClick = {},
             )
         }
-        fun offCentre(): Float {
-            val row = composeRule.onNodeWithTag("result", useUnmergedTree = true).getUnclippedBoundsInRoot()
-            val dot = composeRule.onNodeWithTag("search-failed-dot-cas-1", useUnmergedTree = true).getUnclippedBoundsInRoot()
-            return ((dot.top + dot.bottom) / 2 - (row.top + row.bottom) / 2).value
-        }
-        time().assertTextEquals("now")
-        assertTrue("${offCentre()}", offCentre() > 4f)
+        time().assertTextEquals("now").assertContentDescriptionEquals("just now")
 
         updatedAtMs = 0L
         composeRule.waitForIdle()
         time().assertDoesNotExist()
-        assertEquals(0f, offCentre(), 1f)
+        composeRule.onNodeWithTag("search-failed-dot-cas-1", useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test

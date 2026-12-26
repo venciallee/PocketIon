@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// A sheet that goes deeper: tapping something opens it inside the same sheet, with Back at the left, instead of a second
 /// sheet on top.
@@ -38,13 +39,46 @@ public struct PocketIonSheetStack<Route: Hashable, Frame: View, Destination: Vie
                 .environment(\.pocketIonSheetPlace, .first(height, isNativeSheet: isPresented))
                 .navigationDestination(for: Route.self) { route in
                     destination(route)
+                        // Every page brings its own Back. Without this the system puts a second one above it.
+                        .toolbar(.hidden, for: .navigationBar)
+                        .background { SheetSwipeBack().accessibilityHidden(true) }
                         .environment(\.pocketIonSheetPlace, .deeper(height, route: route, isNativeSheet: isPresented))
                 }
         }
-        .onChange(of: path) { _, path in
+        .onChange(of: path, initial: true) { _, path in
             height.keepPages(path.map(AnyHashable.init))
             if !path.isEmpty { height.openFully() }
         }
         .modifier(PocketIonSheetPresentation(height: height))
+    }
+}
+
+/// Without its bar the system also turns off the swipe from the edge. This keeps it for as long as the page is there.
+private struct SheetSwipeBack: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> Controller { Controller() }
+
+    func updateUIViewController(_ controller: Controller, context: Context) {}
+
+    final class Controller: UIViewController, UIGestureRecognizerDelegate {
+        private weak var systemsDelegate: UIGestureRecognizerDelegate?
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            guard let swipe = navigationController?.interactivePopGestureRecognizer, swipe.delegate !== self else { return }
+            systemsDelegate = swipe.delegate
+            swipe.delegate = self
+            swipe.isEnabled = true
+        }
+
+        override func viewWillDisappear(_ animated: Bool) {
+            super.viewWillDisappear(animated)
+            guard let swipe = navigationController?.interactivePopGestureRecognizer, swipe.delegate === self else { return }
+            swipe.delegate = systemsDelegate
+        }
+
+        /// On the first page a swipe would have nowhere to go, and the stack would hang.
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            (navigationController?.viewControllers.count ?? 0) > 1
+        }
     }
 }

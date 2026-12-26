@@ -1,20 +1,26 @@
 import SwiftUI
 import AntigravityData
 
-/// Native iOS Remote Folder Picker sheet for `CreateProjectSheetView` (Board 025).
+/// Which computer to look at, and where to start.
+struct RemoteFolderRequest: Hashable {
+    let hostId: String?
+    let hostName: String
+    let path: String
+    /// Something typed in the form below. A swipe down on this page would lose it too.
+    let keepsTypedText: Bool
+}
+
+/// The folder page of New project (Board 025). It opens inside the same sheet; Back returns to the form.
 ///
 /// Mirrors Antigravity Browser's `InteractiveFolderPicker` (`GetLocalUserInfo` -> `ReadDir` ->
-/// `StatUri` -> `CreateDirectory`) using PocketIon v2 glass-nested sheet cards (`r=22pt`),
-/// Board 005 Neutral `34×28pt` folder badges, inverted active mono capsule breadcrumbs,
-/// Emerald `Show hidden folders` toggle card, and monochrome `Use this folder` CTA.
+/// `StatUri` -> `CreateDirectory`).
 /// Omits N+1 child folder/file counts because `ReadDir` does not return them.
-public struct RemoteFolderPickerSheetView: View {
-    @Bindable public var store: AntigravitySessionStore
-    public var targetHostId: String?
-    public var targetHostName: String
-    public var initialPath: String
-    public var onSelectFolder: (String) -> Void
-    public var onDismiss: () -> Void
+struct RemoteFolderPickerPage: View {
+    @Bindable var store: AntigravitySessionStore
+    let request: RemoteFolderRequest
+    let onSelectFolder: (String) -> Void
+
+    private var targetHostId: String? { request.hostId }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -38,22 +44,6 @@ public struct RemoteFolderPickerSheetView: View {
 
     @State private var pendingMissingPathToCreate: String? = nil
 
-    public init(
-        store: AntigravitySessionStore,
-        targetHostId: String?,
-        targetHostName: String,
-        initialPath: String = "",
-        onSelectFolder: @escaping (String) -> Void,
-        onDismiss: @escaping () -> Void
-    ) {
-        self.store = store
-        self.targetHostId = targetHostId
-        self.targetHostName = targetHostName
-        self.initialPath = initialPath
-        self.onSelectFolder = onSelectFolder
-        self.onDismiss = onDismiss
-    }
-
     private var visibleEntries: [RemoteDirectoryEntry] {
         showHiddenFolders ? entries : entries.filter { !$0.isHidden }
     }
@@ -73,26 +63,22 @@ public struct RemoteFolderPickerSheetView: View {
     }
 
     private var resolvedHostName: String {
-        targetHostName.isEmpty ? lang.t("Desktop", "桌面设备") : targetHostName
+        request.hostName.isEmpty ? lang.t("Computer", "电脑") : request.hostName
     }
 
-    public var body: some View {
-        VStack(spacing: 0) {
-            headerBar
-                .padding(.top, PocketIonSpacing.s14)
-                .padding(.bottom, PocketIonSpacing.s10)
-
+    var body: some View {
+        PocketIonModalSheet(
+            .form,
+            header: .title(lang.t("Choose folder", "选择目录"), wayOut: .back),
+            isDirty: request.keepsTypedText,
+            identifiers: .init(back: "btn-back-folder-picker")
+        ) {
             pathAndToolbarSection
-                .padding(.horizontal, PocketIonSpacing.s16)
-                .padding(.bottom, PocketIonSpacing.s10)
-
             directoryContentArea
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-            bottomConfirmBar
+        } pinned: {
+            confirmBar
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .antigravityLiquidGlassSheetSurface(isNativeSheet: true)
+        .accessibilityIdentifier("folder-picker-page")
         .task {
             await loadInitialDirectory()
         }
@@ -153,45 +139,6 @@ public struct RemoteFolderPickerSheetView: View {
                 )
             }
         }
-    }
-
-    // MARK: - Header Bar (Board 025: 40×40 circular Back + "Choose folder" + 40×40 circular Close)
-
-    private var headerBar: some View {
-        PocketIonSheetHeaderBar(
-            title: lang.t("Choose folder", "选择目录"),
-            horizontalPadding: PocketIonSpacing.s16,
-            leading: {
-                PocketIonSheetNestedIconButton(
-                    systemImage: "chevron.left",
-                    diameter: 40,
-                    iconSize: 15,
-                    iconWeight: .semibold,
-                    accessibilityLabel: parentPath != nil
-                        ? lang.t("Parent folder", "上一级目录")
-                        : lang.t("Back", "返回"),
-                    accessibilityIdentifier: "btn-back-folder-picker"
-                ) {
-                    if let parent = parentPath {
-                        Task { await loadDirectory(path: parent) }
-                    } else {
-                        onDismiss()
-                    }
-                }
-            },
-            trailing: {
-                PocketIonSheetNestedIconButton(
-                    systemImage: "xmark",
-                    diameter: 40,
-                    iconSize: 15,
-                    iconWeight: .bold,
-                    accessibilityLabel: lang.t("Close", "关闭"),
-                    accessibilityIdentifier: "btn-cancel-folder-picker"
-                ) {
-                    onDismiss()
-                }
-            }
-        )
     }
 
     // MARK: - Breadcrumbs & Manual Path Bar (Board 025: 30pt mono capsules, inverted active pill)
@@ -356,143 +303,127 @@ public struct RemoteFolderPickerSheetView: View {
     @ViewBuilder
     private var directoryContentArea: some View {
         if isLoading {
-            ScrollView(.vertical, showsIndicators: false) {
-                PocketIonSheetNestedCard {
-                    ForEach(0..<5, id: \.self) { index in
-                        PocketIonSkeletonRow(
-                            showsSubtitle: false,
-                            titleWidth: index % 2 == 0 ? 156 : 124
-                        )
-                        if index < 4 {
-                            PocketIonInsetDivider()
-                        }
+            PocketIonSheetNestedCard {
+                ForEach(0..<5, id: \.self) { index in
+                    PocketIonSkeletonRow(
+                        showsSubtitle: false,
+                        titleWidth: index % 2 == 0 ? 156 : 124
+                    )
+                    if index < 4 {
+                        PocketIonInsetDivider()
                     }
                 }
-                .padding(.horizontal, PocketIonSpacing.s16)
-                .padding(.top, PocketIonSpacing.s4)
             }
         } else if let errorMessage {
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(spacing: PocketIonSpacing.s12) {
-                    PocketIonStateCard(
-                        systemImage: isReadDirUnsupported ? "folder.badge.questionmark" : "exclamationmark.triangle.fill",
-                        slot: isReadDirUnsupported ? .neutral : .coral,
-                        title: isReadDirUnsupported
-                            ? lang.t("Directory browsing unavailable", "暂不支持目录浏览")
-                            : lang.t("Couldn’t load folder", "无法读取目录"),
-                        message: errorMessage,
-                        actionTitle: isReadDirUnsupported
-                            ? lang.t("Enter path manually", "手动输入路径")
-                            : lang.t("Retry", "重试"),
-                        actionRole: .secondary
-                    ) {
-                        if isReadDirUnsupported {
-                            manualPathInput = currentPath
-                            isEditingPathManually = true
-                        } else {
-                            Task { await loadDirectory(path: currentPath.isEmpty ? "/" : currentPath) }
-                        }
-                    }
+            PocketIonStateCard(
+                systemImage: isReadDirUnsupported ? "folder.badge.questionmark" : "exclamationmark.triangle.fill",
+                slot: isReadDirUnsupported ? .neutral : .coral,
+                title: isReadDirUnsupported
+                    ? lang.t("Directory browsing unavailable", "暂不支持目录浏览")
+                    : lang.t("Couldn’t load folder", "无法读取目录"),
+                message: errorMessage,
+                actionTitle: isReadDirUnsupported
+                    ? lang.t("Enter path manually", "手动输入路径")
+                    : lang.t("Retry", "重试"),
+                actionRole: .secondary
+            ) {
+                if isReadDirUnsupported {
+                    manualPathInput = currentPath
+                    isEditingPathManually = true
+                } else {
+                    Task { await loadDirectory(path: currentPath.isEmpty ? "/" : currentPath) }
                 }
-                .padding(.horizontal, PocketIonSpacing.s16)
-                .padding(.top, PocketIonSpacing.s12)
             }
             .accessibilityIdentifier("folder-picker-error-state")
         } else {
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(spacing: PocketIonSpacing.s12) {
-                    PocketIonSheetNestedCard {
-                        LazyVStack(spacing: 0) {
-                            if let parent = parentPath {
+            VStack(spacing: PocketIonSpacing.s12) {
+                PocketIonSheetNestedCard {
+                    LazyVStack(spacing: 0) {
+                        if let parent = parentPath {
+                            Button {
+                                AntigravityHaptics.selection()
+                                Task { await loadDirectory(path: parent) }
+                            } label: {
+                                PocketIonListRow(
+                                    leading: .badge(systemName: "arrow.up.left", slot: .neutral),
+                                    title: "..",
+                                    subtitle: lang.t("Parent folder", "上一级目录")
+                                )
+                            }
+                            .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.82))
+                            .accessibilityIdentifier("row-parent-folder")
+
+                            if !visibleEntries.isEmpty {
+                                PocketIonInsetDivider()
+                            }
+                        }
+
+                        if visibleEntries.isEmpty {
+                            VStack(spacing: PocketIonSpacing.s8) {
+                                Image(systemName: "folder")
+                                    .font(.system(size: 24, weight: .regular))
+                                    .foregroundStyle(AntigravityTheme.inkMuted)
+                                Text(lang.t("No subfolders in this directory", "此目录下没有子文件夹"))
+                                    .pocketIonFont(.footnote, maxPointSize: 16)
+                                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, PocketIonSpacing.s32)
+                            .accessibilityIdentifier("folder-picker-empty-state")
+                        } else {
+                            ForEach(Array(visibleEntries.enumerated()), id: \.element.id) { index, entry in
                                 Button {
                                     AntigravityHaptics.selection()
-                                    Task { await loadDirectory(path: parent) }
+                                    Task { await loadDirectory(path: entry.path) }
                                 } label: {
                                     PocketIonListRow(
-                                        leading: .badge(systemName: "arrow.up.left", slot: .neutral),
-                                        title: "..",
-                                        subtitle: lang.t("Parent folder", "上一级目录")
+                                        leading: .badge(systemName: "folder.fill", slot: .neutral),
+                                        title: entry.name,
+                                        titleColor: entry.isHidden
+                                            ? AntigravityTheme.inkSecondary
+                                            : AntigravityTheme.inkReading,
+                                        showsChevron: true
                                     )
                                 }
                                 .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.82))
-                                .accessibilityIdentifier("row-parent-folder")
+                                .accessibilityIdentifier("folder-row-\(entry.name)")
 
-                                if !visibleEntries.isEmpty {
+                                if index < visibleEntries.count - 1 {
                                     PocketIonInsetDivider()
                                 }
                             }
-
-                            if visibleEntries.isEmpty {
-                                VStack(spacing: PocketIonSpacing.s8) {
-                                    Image(systemName: "folder")
-                                        .font(.system(size: 24, weight: .regular))
-                                        .foregroundStyle(AntigravityTheme.inkMuted)
-                                    Text(lang.t("No subfolders in this directory", "此目录下没有子文件夹"))
-                                        .pocketIonFont(.footnote, maxPointSize: 16)
-                                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                                }
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, PocketIonSpacing.s32)
-                                .accessibilityIdentifier("folder-picker-empty-state")
-                            } else {
-                                ForEach(Array(visibleEntries.enumerated()), id: \.element.id) { index, entry in
-                                    Button {
-                                        AntigravityHaptics.selection()
-                                        Task { await loadDirectory(path: entry.path) }
-                                    } label: {
-                                        PocketIonListRow(
-                                            leading: .badge(systemName: "folder.fill", slot: .neutral),
-                                            title: entry.name,
-                                            titleColor: entry.isHidden
-                                                ? AntigravityTheme.inkSecondary
-                                                : AntigravityTheme.inkReading,
-                                            showsChevron: true
-                                        )
-                                    }
-                                    .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.82))
-                                    .accessibilityIdentifier("folder-row-\(entry.name)")
-
-                                    if index < visibleEntries.count - 1 {
-                                        PocketIonInsetDivider()
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Board 025: Dedicated "Show hidden folders" toggle card with Emerald switch
-                    PocketIonSheetNestedCard {
-                        PocketIonListRow(
-                            leading: .badge(systemName: showHiddenFolders ? "eye.fill" : "eye.slash.fill", slot: .neutral),
-                            title: lang.t("Show hidden folders", "显示隐藏文件夹"),
-                            subtitle: hiddenCount > 0
-                                ? lang.t("\(hiddenCount) hidden in this folder", "当前目录含 \(hiddenCount) 个隐藏项")
-                                : nil
-                        ) {
-                            Toggle("", isOn: Binding(
-                                get: { showHiddenFolders },
-                                set: { next in
-                                    AntigravityHaptics.selection()
-                                    showHiddenFolders = next
-                                }
-                            ))
-                            .labelsHidden()
-                            .tint(AntigravityTheme.switchOn)
-                            .accessibilityIdentifier("btn-toggle-hidden-folders")
                         }
                     }
                 }
-                .padding(.horizontal, PocketIonSpacing.s16)
-                .padding(.top, PocketIonSpacing.s4)
-                .padding(.bottom, PocketIonSpacing.s20)
+
+                // Board 025: Dedicated "Show hidden folders" toggle card with Emerald switch
+                PocketIonSheetNestedCard {
+                    PocketIonListRow(
+                        leading: .badge(systemName: showHiddenFolders ? "eye.fill" : "eye.slash.fill", slot: .neutral),
+                        title: lang.t("Show hidden folders", "显示隐藏文件夹"),
+                        subtitle: hiddenCount > 0
+                            ? lang.t("\(hiddenCount) hidden in this folder", "当前目录含 \(hiddenCount) 个隐藏项")
+                            : nil
+                    ) {
+                        Toggle("", isOn: Binding(
+                            get: { showHiddenFolders },
+                            set: { next in
+                                AntigravityHaptics.selection()
+                                showHiddenFolders = next
+                            }
+                        ))
+                        .labelsHidden()
+                        .tint(AntigravityTheme.switchOn)
+                        .accessibilityIdentifier("btn-toggle-hidden-folders")
+                    }
+                }
             }
-            .antigravitySoftVerticalScrollEdges()
         }
     }
 
     // MARK: - Sticky Bottom Confirm Bar (Board 025: host · path + monochrome "Use this folder")
 
-    private var bottomConfirmBar: some View {
+    private var confirmBar: some View {
         let canConfirmCurrent = !currentPath.isEmpty && !isLoading && errorMessage == nil
         let manualTrimmed = manualPathInput.trimmingCharacters(in: .whitespacesAndNewlines)
         let canConfirmManual = isEditingPathManually && !manualTrimmed.isEmpty && !isResolvingManualPath
@@ -501,37 +432,28 @@ public struct RemoteFolderPickerSheetView: View {
             ? manualTrimmed
             : (currentPath.isEmpty ? "/" : currentPath)
 
-        return VStack(spacing: 0) {
-            Rectangle()
-                .fill(AntigravityTheme.subtleDivider)
-                .frame(height: 1)
+        return VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
+            Text("\(resolvedHostName) · \(shownPath)")
+                .pocketIonFont(.footnote, maxPointSize: 15)
+                .foregroundStyle(AntigravityTheme.inkSecondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(maxWidth: .infinity, alignment: .center)
 
-            VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
-                Text("\(resolvedHostName) · \(shownPath)")
-                    .pocketIonFont(.footnote, maxPointSize: 15)
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .frame(maxWidth: .infinity, alignment: .center)
-
-                PocketIonCapsuleButton(
-                    lang.t("Use this folder", "使用此文件夹"),
-                    role: .prominent,
-                    size: .large,
-                    isFullWidth: true,
-                    accessibilityIdentifier: "btn-confirm-select-folder"
-                ) {
-                    if isEditingPathManually && !manualTrimmed.isEmpty && manualTrimmed != currentPath {
-                        Task { await confirmManualPath(manualTrimmed) }
-                    } else if !currentPath.isEmpty {
-                        onSelectFolder(currentPath)
-                    }
+            PocketIonCapsuleButton(
+                lang.t("Use this folder", "使用此文件夹"),
+                role: .prominent,
+                size: .large,
+                isFullWidth: true,
+                accessibilityIdentifier: "btn-confirm-select-folder"
+            ) {
+                if isEditingPathManually && !manualTrimmed.isEmpty && manualTrimmed != currentPath {
+                    Task { await confirmManualPath(manualTrimmed) }
+                } else if !currentPath.isEmpty {
+                    onSelectFolder(currentPath)
                 }
-                .disabled(!enabled)
             }
-            .padding(.horizontal, PocketIonSpacing.s16)
-            .padding(.top, PocketIonSpacing.s10)
-            .padding(.bottom, PocketIonSpacing.s16)
+            .disabled(!enabled)
         }
     }
 
@@ -544,7 +466,7 @@ public struct RemoteFolderPickerSheetView: View {
         isReadDirUnsupported = false
         createFolderError = nil
 
-        let trimmedInitial = initialPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedInitial = request.path.trimmingCharacters(in: .whitespacesAndNewlines)
         let startPath: String
         if !trimmedInitial.isEmpty {
             startPath = RemoteFolderPathUtils.normalizeDisplayPath(trimmedInitial)
@@ -554,6 +476,8 @@ public struct RemoteFolderPickerSheetView: View {
             } catch {
                 startPath = "/"
             }
+            // A path was typed in the meantime.
+            guard currentPath.isEmpty else { return }
         }
         await loadDirectory(path: startPath)
     }
@@ -569,18 +493,21 @@ public struct RemoteFolderPickerSheetView: View {
 
         do {
             let loaded = try await store.readRemoteDirectory(path: normalized, targetHostId: targetHostId)
+            // Another folder was opened before this one answered.
+            guard currentPath == normalized else { return }
             entries = loaded
             isReadDirUnsupported = false
             isLoading = false
         } catch {
+            guard currentPath == normalized else { return }
             entries = []
             isLoading = false
             if isUnsupportedCapabilityError(error) {
                 isReadDirUnsupported = true
                 isEditingPathManually = true
                 errorMessage = lang.t(
-                    "Folder browsing is not supported on this host version. Enter a folder path manually above.",
-                    "当前桌面主机版本暂不支持目录浏览，请在上方手动输入目录路径。"
+                    "This computer can’t show its folders yet. Enter a folder path above.",
+                    "这台电脑暂不支持浏览文件夹，请在上方输入路径。"
                 )
             } else {
                 errorMessage = ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
