@@ -92,6 +92,7 @@ import dev.antigravity.shared.model.AppUpdateCheckResult
 import dev.antigravity.shared.model.AppUpdateStatus
 import dev.antigravity.shared.model.PocketIonAppMetadata
 import dev.antigravity.shared.model.SemanticVersionComparator
+import dev.antigravity.shared.model.shownTitle
 import dev.antigravity.shared.protocol.AppReleaseUpdateChecker
 import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
 import dev.antigravity.shared.protocol.HostCapabilityProfile
@@ -3599,20 +3600,86 @@ public class AntigravityCoreCoordinator(
         return draft
     }
 
+    /**
+     * The page [cascadeId] stands for as long as nothing was sent from it: the draft (blank), or a new conversation that
+     * only this phone knows.
+     */
+    public fun openUnsentConversation(cascadeId: String = chatStore.state.value.activeCascadeId): PendingDraftConversation? {
+        if (cascadeId.isBlank()) return chatStore.state.value.pendingDraftConversation
+        if (!isUnsentLocalNewConversation(cascadeId)) return null
+        val sync = conversationSyncStore.state.value
+        val summary = sync.summaries.firstOrNull { it.cascadeId == cascadeId } ?: return null
+        val project = (workspaceStore.state.value.projects + sync.projects).firstOrNull { it.id == summary.projectSlug }
+        return PendingDraftConversation(
+            projectId = summary.projectSlug,
+            projectName = project?.name ?: AntigravityCloudDetector.stripProjectScopePrefix(summary.projectSlug),
+            workspaceUri = summary.workspaceUri,
+            isCloud = isSummaryCloudRuntime(cascadeId, summary),
+            cloudProjectId = summary.cloudProjectId,
+            originInstanceUuid = summary.originInstanceUuid,
+            originHostName = summary.originHostName,
+            localProjectId = summary.localProjectId,
+            title = summary.title,
+        )
+    }
+
+    /** The draft keeps where it goes for itself, a new conversation in the row it already has. */
+    private fun retargetOpenPage(target: PendingDraftConversation) {
+        val cascadeId = chatStore.state.value.activeCascadeId
+        if (cascadeId.isBlank()) {
+            chatStore.updatePendingDraftConversation { target }
+            return
+        }
+        val summary = conversationSyncStore.state.value.summaries.firstOrNull { it.cascadeId == cascadeId } ?: return
+        val isSameProject = summary.projectSlug == target.projectId && summary.isCloud == target.isCloud
+        knownCloudCascadeIds.update { if (target.isCloud) it + cascadeId else it - cascadeId }
+        if (!target.isCloud) conversationSyncStore.forgetCloudId(cascadeId)
+        conversationSyncStore.upsertSummary(
+            summary.copy(
+                projectSlug = target.projectId,
+                workspaceUri = target.workspaceUri,
+                branchName = if (isSameProject) summary.branchName else checkedOutBranch(target),
+                isCloud = target.isCloud,
+                cloudProjectId = target.cloudProjectId,
+                localProjectId = target.localProjectId,
+                originInstanceUuid = target.originInstanceUuid,
+                originHostName = target.originHostName,
+            ),
+        )
+    }
+
+    private fun checkedOutBranch(target: PendingDraftConversation): String {
+        if (target.workspaceUri.isBlank()) return ""
+        val cached = if (target.isCloud) {
+            null
+        } else {
+            workspaceStore.cachedRepoBranches(target.workspaceUri, target.originInstanceUuid)?.currentBranchName
+        }
+        val project = (workspaceStore.state.value.projects + conversationSyncStore.state.value.projects)
+            .firstOrNull { it.id == target.projectId }
+        return (cached?.ifBlank { null } ?: project?.activeBranch).orEmpty().trim()
+    }
+
     public fun updatePendingDraftProject(projectSlug: String) {
-        val current = chatStore.state.value.pendingDraftConversation ?: return
+        val open = openUnsentConversation() ?: return
+        // What ran in the cloud has no computer to stay on.
+        val current = if (open.isCloud) {
+            open.copy(originInstanceUuid = activeLocalOriginInstanceUuid(), originHostName = connectionStore.state.value.activeHost?.hostname)
+        } else {
+            open
+        }
         val trimmed = projectSlug.trim()
         if (trimmed.isEmpty() || AntigravityCloudDetector.isNoProjectSlug(trimmed)) {
-            chatStore.updatePendingDraftConversation { prev ->
-                prev.copy(
+            retargetOpenPage(
+                current.copy(
                     projectId = AntigravityCloudDetector.NO_PROJECT_DISPLAY_NAME,
                     projectName = AntigravityCloudDetector.NO_PROJECT_DISPLAY_NAME,
                     workspaceUri = "",
                     isCloud = false,
                     cloudProjectId = null,
                     localProjectId = null,
-                )
-            }
+                ),
+            )
             return
         }
         val isCloudSlug = trimmed.lowercase().startsWith("cloud:")
@@ -3622,10 +3689,10 @@ public class AntigravityCoreCoordinator(
             originInstanceUuid = current.originInstanceUuid,
             originHostName = current.originHostName,
         )
-        chatStore.updatePendingDraftConversation { prev ->
+        retargetOpenPage(
             if (match != null && !match.isNoProject) {
                 val isCloudProj = match.runtime == ProjectRuntimeTarget.CLOUD
-                prev.copy(
+                (if (isCloudProj) open else current).copy(
                     projectId = match.id,
                     projectName = match.name,
                     workspaceUri = match.workspaceUri,
@@ -3634,7 +3701,7 @@ public class AntigravityCoreCoordinator(
                     localProjectId = if (isCloudProj) null else match.localProjectId,
                 )
             } else {
-                prev.copy(
+                current.copy(
                     projectId = trimmed,
                     projectName = trimmed,
                     workspaceUri = "",
@@ -3642,16 +3709,16 @@ public class AntigravityCoreCoordinator(
                     cloudProjectId = null,
                     localProjectId = null,
                 )
-            }
-        }
+            },
+        )
     }
 
     /**
-     * Switches the target device on an unsent pending draft synchronously (zero network calls)
-     * and resets the draft's selected project to `No Project` if it does not belong to the new host.
+     * Switches the target device of the page nobody has written in yet synchronously (zero network calls)
+     * and resets its selected project to `No Project` if it does not belong to the new host.
      */
     public fun updatePendingDraftHost(instanceId: String, hostname: String) {
-        val current = chatStore.state.value.pendingDraftConversation ?: return
+        val current = openUnsentConversation() ?: return
         val trimmedId = instanceId.trim()
         val trimmedName = hostname.trim().ifEmpty { current.originHostName ?: "Desktop" }
         val localHosts = pairedLocalHosts()
@@ -3668,18 +3735,41 @@ public class AntigravityCoreCoordinator(
             existingProject.runtime != ProjectRuntimeTarget.CLOUD &&
             (localHosts.size <= 1 || projectMatchesHostScope(existingProject, newHostScope))
 
-        chatStore.updatePendingDraftConversation { prev ->
-            prev.copy(
+        retargetOpenPage(
+            current.copy(
                 originInstanceUuid = trimmedId.takeIf { it.isNotEmpty() },
                 originHostName = trimmedName,
                 isCloud = false,
-                projectId = if (keepExistingProject) prev.projectId else AntigravityCloudDetector.NO_PROJECT_DISPLAY_NAME,
-                projectName = if (keepExistingProject) prev.projectName else AntigravityCloudDetector.NO_PROJECT_DISPLAY_NAME,
-                workspaceUri = if (keepExistingProject) prev.workspaceUri else "",
+                projectId = if (keepExistingProject) current.projectId else AntigravityCloudDetector.NO_PROJECT_DISPLAY_NAME,
+                projectName = if (keepExistingProject) current.projectName else AntigravityCloudDetector.NO_PROJECT_DISPLAY_NAME,
+                workspaceUri = if (keepExistingProject) current.workspaceUri else "",
                 cloudProjectId = null,
-                localProjectId = if (keepExistingProject) prev.localProjectId else null,
-            )
+                localProjectId = if (keepExistingProject) current.localProjectId else null,
+            ),
+        )
+    }
+
+    /**
+     * Retry on a page that wasn't sent yet. Over the relay its list says it fastest; without one, or without an answer, the
+     * connection is tried. The page goes on saying what is wrong, so a failure only has to be written down.
+     */
+    @Throws(Throwable::class)
+    public suspend fun lookForUnsentPageComputer() {
+        val conn = connectionStore.state.value
+        if (conn.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY && conn.isDeviceNetworkReachable) {
+            val listed = recordingFailure { refreshAvailableRelayHosts(verifyEndToEnd = false) }
+            if (listed != null) return
         }
+        recordingFailure { reconnectNow() }
+    }
+
+    private suspend fun <T> recordingFailure(look: suspend () -> T): T? = try {
+        look()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        connectionStore.recordDiagnosticEvent("unsent-page-retry-failed", e.message ?: "unknown")
+        null
     }
 
     public fun discardPendingDraftConversation() {
@@ -4283,7 +4373,8 @@ public class AntigravityCoreCoordinator(
         if (isVerificationMode) return@withContext true
         val conn = connectionStore.state.value
         if (!conn.hasPairedBackend) return@withContext false
-        if (!conn.isDeviceNetworkReachable) return@withContext false
+        // Who taps Retry may know better than what the system said last.
+        if (!userInitiated && !conn.isDeviceNetworkReachable) return@withContext false
         if (!userInitiated &&
             conn.requiresCloudSignIn &&
             (conn.activeHost == null || conn.activeHost.channel == RemoteConnectionChannel.CLOUD_RELAY)
@@ -7719,16 +7810,17 @@ public class AntigravityCoreCoordinator(
     /**
      * Returns the user-facing display title for [summary], replacing placeholder `"New Conversation"`
      * on unloaded server conversations immediately with `"Untitled conversation"` (matching
-     * Antigravity Web) while preserving `"New Conversation"` for unsent local drafts.
+     * Antigravity Web), and naming what this phone created in the language of the app.
      */
     public fun displayTitleForSummary(summary: CascadeSummary): String {
+        val language = settingsStore.state.value.appearance.language
         if (summary.cascadeId.startsWith("cascade-new-")) {
-            return summary.title.ifBlank { CascadeSummaryTitleResolver.PLACEHOLDER_TITLE }
+            return shownTitle(summary.title.ifBlank { CascadeSummaryTitleResolver.PLACEHOLDER_TITLE }, language)
         }
         if (summary.needsTitleHydration) {
             return CascadeSummaryTitleResolver.UNTITLED_FALLBACK
         }
-        return summary.title
+        return shownTitle(summary.title, language)
     }
 
     /**

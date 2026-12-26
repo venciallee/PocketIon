@@ -115,6 +115,8 @@ public struct CascadeChatViewController: View {
 
     @Environment(\.antigravityDuoLayoutProfile) private var duoLayout
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isCheckingDraftComputer: Bool = false
     @State private var isTurnStopped: Bool = false
     @State private var earlierMessagesTimer = EarlierMessagesTimer()
     @State private var reconnectingReadSince: Date?
@@ -216,10 +218,41 @@ public struct CascadeChatViewController: View {
         store.isOpenConversationHostOnline
     }
 
-    private var isPendingDraftSendBlocked: Bool {
-        guard activePendingDraft != nil else { return false }
-        guard !store.isVerificationMode, (store.hasPairedBackend || store.isLiveBackendConnected) else { return false }
+    /// The page as long as nothing was sent from it: the draft, or a new conversation that only this phone knows.
+    private var unsentPage: PendingDraftConversation? {
+        store.openUnsentConversation
+    }
+
+    private var isUnsentPageSendBlocked: Bool {
+        guard unsentPage != nil else { return false }
+        guard store.hasPairedBackend || store.isLiveBackendConnected else { return false }
         return !store.isDeviceNetworkReachable || !isActiveSessionHostOnline
+    }
+
+    /// What the unsent page says of its computer, in the middle and in the pill.
+    private var unsentPageHostStatus: HostStatusShown {
+        let id = unsentPage?.originInstanceUuid ?? store.activeHost.instanceId
+        let scope: AgentsHostFilterScope = isActiveSessionCloud ? .antigravityCloud : .localHost(id: id, name: unsentPageHostName)
+        return store.shownHostStatus(for: scope).forUnsentPage(
+            isSendBlocked: isUnsentPageSendBlocked,
+            isTooShortToShow: store.isHostLossTooShortToShow(for: scope),
+            hasInternet: store.isDeviceNetworkReachable
+        )
+    }
+
+    private var unsentPageHostName: String {
+        isActiveSessionCloud ? PocketIonWords.cloud(lang) : activeHostDisplayName
+    }
+
+    /// The middle goes with the first message. Under Reduce Motion it fades out.
+    private var newPageLeaves: AnyTransition {
+        guard reduceMotion, unsentPage != nil || store.isBrandNewEmptyCascade(store.activeCascadeId) else {
+            return .identity
+        }
+        return .asymmetric(
+            insertion: .identity,
+            removal: .opacity.animation(AntigravityMotion.fade(PocketIonSpec.Motion.Base.fade, reduceMotion: true))
+        )
     }
 
     private var lang: AppLanguage { store.appearancePreferences.language }
@@ -1376,7 +1409,7 @@ public struct CascadeChatViewController: View {
         )
         let queuedInlineSlots = isStaticESDDFixtureView ? [] : mappedQueuedInlineSlots()
         let showsOfflineLine = (isHeaderOffline || (reconnectingReadSince != nil && reconnectingReadSince == activeReadTimeout && store.activeFailedSend == nil))
-            && activePendingDraft == nil && !isStaticESDDFixtureView
+            && unsentPage == nil && !isStaticESDDFixtureView
         let endsWithMessages = subagentWaitings.isEmpty
             && trailingLiveEntry == nil
             && queuedInlineSlots.isEmpty
@@ -2665,7 +2698,7 @@ public struct CascadeChatViewController: View {
             store: store,
             draftState: draftState,
             isActiveSessionCloud: isActiveSessionCloud,
-            isNewConversation: activePendingDraft != nil,
+            isNewConversation: unsentPage != nil,
             workspaceUri: activeChatMentionWorkspaceUri,
             instanceUuidOverride: activeChatMentionInstanceUuidOverride,
             hostDisplayName: activeHostDisplayName,
@@ -2767,26 +2800,33 @@ public struct CascadeChatViewController: View {
                     ScrollViewReader { scrollProxy in
                 ZStack(alignment: .top) {
                     if !isStaticESDDFixtureView && allDisplayItems.isEmpty {
-                        ScrollView {
-                            VStack(alignment: .leading, spacing: 9) {
-                                emptyOrLoadingSessionCard(isFloatingPillActive: activeFloatingPillModel != nil)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, PocketIonSpacing.pageMargin)
-                            .padding(.top, effectiveTopInset + 4)
-                            .padding(.bottom, 8)
-                            .antigravityReadableContentWidth()
-                            .background(
-                                ChatScrollViewPullToRefreshBridge(
-                                    isEnabled: pullToRefreshPolicy.isRefreshControlEnabled,
-                                    contentTop: effectiveTopInset
-                                ) {
-                                    await performPullToRefresh(hiddenPrefixCount: hiddenPrefixCount)
+                        // Around the scroll view alone: the composer below keeps following the keyboard by itself.
+                        GeometryReader { room in
+                            ScrollView {
+                                VStack(alignment: .leading, spacing: 9) {
+                                    emptyOrLoadingSessionCard(
+                                        isFloatingPillActive: activeFloatingPillModel != nil,
+                                        middleHeight: room.size.height - effectiveTopInset - PocketIonSpacing.s4 - PocketIonSpacing.s8
+                                    )
                                 }
-                            )
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, PocketIonSpacing.pageMargin)
+                                .padding(.top, effectiveTopInset + PocketIonSpacing.s4)
+                                .padding(.bottom, PocketIonSpacing.s8)
+                                .antigravityReadableContentWidth()
+                                .background(
+                                    ChatScrollViewPullToRefreshBridge(
+                                        isEnabled: pullToRefreshPolicy.isRefreshControlEnabled,
+                                        contentTop: effectiveTopInset
+                                    ) {
+                                        await performPullToRefresh(hiddenPrefixCount: hiddenPrefixCount)
+                                    }
+                                )
+                            }
+                            .scrollBounceBehavior(.always, axes: .vertical)
+                            .scrollDismissesKeyboard(.interactively)
                         }
-                        .scrollBounceBehavior(.always, axes: .vertical)
-                        .scrollDismissesKeyboard(.interactively)
+                        .transition(newPageLeaves)
                     } else {
                         Group {
                             #if canImport(UIKit)
@@ -3303,22 +3343,21 @@ public struct CascadeChatViewController: View {
                                 draftState: draftState,
                                 isActiveSessionCloud: isActiveSessionCloud,
                                 isHostOffline: isHeaderOffline,
-                                isSendBlocked: isPendingDraftSendBlocked,
+                                isSendBlocked: isUnsentPageSendBlocked,
                                 isWaitingForApproval: bottomDockedApproval != nil,
                                 isWaitingForQuestion: bottomDockedQuestionStep != nil,
                                 persistsDraftToStore: !isStaticESDDFixtureView
                             ) {
-                                if let draft = activePendingDraft {
+                                if let draft = unsentPage {
                                     CascadeDraftTargetSelectorBarView(
                                         store: store,
                                         draft: draft,
                                         activeProjectWorkspaceName: activeProjectWorkspace?.name,
-                                        activeHostDisplayName: activeHostDisplayName,
-                                        isPendingDraftSendBlocked: isPendingDraftSendBlocked
+                                        hostName: unsentPageHostName,
+                                        hostStatus: unsentPageHostStatus
                                     )
                                     .padding(.horizontal, PocketIonSpacing.pageMargin)
-                                    .padding(.top, PocketIonSpacing.s10)
-                                    .padding(.bottom, PocketIonSpacing.s8)
+                                    .padding(.vertical, PocketIonSpec.NewPage.pills)
                                 }
                             }
                             .antigravityReadableContentWidth()
@@ -3329,7 +3368,7 @@ public struct CascadeChatViewController: View {
                         store: store,
                         draftState: draftState,
                         isActiveSessionCloud: isActiveSessionCloud,
-                        isNewConversation: activePendingDraft != nil,
+                        isNewConversation: unsentPage != nil,
                         workspaceUri: activeChatMentionWorkspaceUri,
                         instanceUuidOverride: activeChatMentionInstanceUuidOverride,
                         hostDisplayName: activeHostDisplayName,
@@ -3547,7 +3586,7 @@ public struct CascadeChatViewController: View {
         if !store.isCascadeStreaming && isActiveSessionHostOnline {
             store.flushNextQueuedMessageIfIdle()
         }
-        if activePendingDraft != nil,
+        if unsentPage != nil,
            !store.isVerificationMode,
            store.hasPairedBackend,
            store.isDeviceNetworkReachable,
@@ -3839,105 +3878,25 @@ public struct CascadeChatViewController: View {
         InlineCommandApprovalCardView(store: store)
     }
 
+    /// `middleHeight` is the room between the bar and the composer. What is taller scrolls.
     @ViewBuilder
-    private func emptyOrLoadingSessionCard(isFloatingPillActive: Bool) -> some View {
-        if let draft = activePendingDraft {
-            let isAutomationDraft = (draft.workflowCommand?.lowercased() == "/automation")
-            let isNoInternet = store.hasPairedBackend && !store.isDeviceNetworkReachable
-            let hasAnotherOnlineLocalHost = store.pairedLocalHosts.contains { host in
-                let isCurrent = (draft.originInstanceUuid == host.instanceId)
-                    || (draft.originInstanceUuid == nil && host.instanceId == store.activeHost.instanceId)
-                return !isCurrent && store.isLocalHostOnline(instanceId: host.instanceId, hostname: host.hostname)
-            }
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    Image(
-                        systemName: isPendingDraftSendBlocked
-                            ? (isNoInternet ? "wifi.slash" : "desktopcomputer")
-                            : (isAutomationDraft ? "sparkles" : "bubble.left.and.bubble.right")
-                    )
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(isPendingDraftSendBlocked ? AntigravityTheme.statusError : AntigravityTheme.accentPeriwinkle)
-                    Text(
-                        isPendingDraftSendBlocked
-                            ? (isNoInternet
-                                ? lang.t("No internet connection", "无网络连接")
-                                : lang.t("\(activeHostDisplayName) is offline", "\(activeHostDisplayName) 已离线"))
-                            : (isAutomationDraft
-                                ? lang.t("Create Automation with Prompt", "用提示词创建自动化")
-                                : lang.t("New Conversation", "新建对话"))
-                    )
-                        .font(.system(size: 14.5, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                }
-                Text(
-                    isPendingDraftSendBlocked
-                        ? (isNoInternet
-                            ? lang.t(
-                                "Connect to the internet before sending to create this automation.",
-                                "当前无网络连接，无法发送。联网后再试。"
-                            )
-                            : (hasAnotherOnlineLocalHost
-                                ? lang.t(
-                                    "\(activeHostDisplayName) is offline and cannot send. Switch to an online device below to continue.",
-                                    "\(activeHostDisplayName) 已离线，无法发送。请在下方切换到在线设备后发送。"
-                                )
-                                : lang.t(
-                                    "\(activeHostDisplayName) is offline and cannot send. Bring it online, then tap Send.",
-                                    "\(activeHostDisplayName) 已离线，无法发送。请等待设备上线后再发送。"
-                                )))
-                        : (isAutomationDraft
-                            ? lang.t(
-                                "Review or edit the prompt below, then tap Send. Antigravity on \(activeHostDisplayName) will guide you through setting up the schedule and instructions.",
-                                "检查或编辑下方提示词后点击发送。\(activeHostDisplayName) 上的 Antigravity 将引导你完成计划与指令配置。"
-                            )
-                            : lang.t(
-                                "Draft ready on \(activeHostDisplayName). Edit your message below and tap Send to start.",
-                                "草稿已在 \(activeHostDisplayName) 就绪。编辑下方消息并点击发送即可开始。"
-                            ))
-                )
-                    .font(.system(size: 13.5))
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .lineSpacing(2)
-
-                if isPendingDraftSendBlocked {
-                    Button {
-                        triggerRetryOrReconnect()
-                    } label: {
-                        HStack(spacing: 6) {
-                            if store.isRefreshingRelayHosts {
-                                ProgressView()
-                                    .controlSize(.mini)
-                                    .tint(AntigravityTheme.accentPeriwinkle)
-                            }
-                            Text(lang.t("Check Again", "重新检测"))
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                        }
-                        .padding(.horizontal, 12)
-                        .frame(minHeight: 34)
-                        .background(AntigravityTheme.surfaceElevated)
-                        .clipShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(store.isRefreshingRelayHosts)
-                    .accessibilityIdentifier("btn-draft-recheck-host")
-                }
-            }
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(AntigravityTheme.surfaceCard)
-            .overlay(
-                RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
-                    .stroke(
-                        isPendingDraftSendBlocked ? AntigravityTheme.statusError.opacity(0.32) : AntigravityTheme.cardBorder,
-                        lineWidth: 1
-                    )
+    private func emptyOrLoadingSessionCard(isFloatingPillActive: Bool, middleHeight: CGFloat) -> some View {
+        if let draft = unsentPage {
+            let status = unsentPageHostStatus
+            NewConversationPage(
+                middle: .of(
+                    draft,
+                    isComputerOffline: status.state == .offline,
+                    hasInternet: status.reason != .noNetwork,
+                    computerName: unsentPageHostName,
+                    computers: store.pairedLocalHosts.count
+                ),
+                lang: lang,
+                isChecking: isCheckingDraftComputer || store.isRefreshingRelayHosts,
+                onRetry: triggerRetryOrReconnect
             )
-            .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
-            .padding(.top, 12)
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("chat-pending-draft-card")
+            .frame(minHeight: max(0, middleHeight))
+            .accessibilityIdentifier(activePendingDraft == nil ? "chat-empty-ready-card" : "chat-pending-draft-card")
         } else if isFloatingPillActive {
             // The floating top loading pill owns the loading indicator; never render an inline duplicate.
             EmptyView()
@@ -4028,22 +3987,18 @@ public struct CascadeChatViewController: View {
             let isNoInternet = store.hasPairedBackend && !store.isDeviceNetworkReachable
             let isOfflinePaired = (!isActiveSessionCloud && store.hasPairedBackend && !isActiveSessionHostOnline)
             let isHeaderOffline = store.hasPairedBackend && (!store.isDeviceNetworkReachable || !isActiveSessionHostOnline)
-            let isBrandNewEmpty = activePendingDraft != nil || store.isBrandNewEmptyCascade(store.activeCascadeId)
+            let isBrandNewEmpty = store.isBrandNewEmptyCascade(store.activeCascadeId)
             if isHeaderOffline || isNoInternet || isOfflinePaired {
-                if activePendingDraft == nil {
-                    ChatOfflineReconnectingLiveLine(
-                        isNoInternet: isNoInternet,
-                        hostDisplayName: activeHostDisplayName,
-                        lastUpdatedAt: resolvedOfflineLastUpdatedAt,
-                        pendingOutboxCount: store.pendingOutboxCount,
-                        isUncachedEmpty: !isBrandNewEmpty && store.activeSteps.isEmpty,
-                        shouldAnimateLive: shouldAnimateLive,
-                        lang: lang
-                    )
-                    .padding(.top, PocketIonSpacing.s12)
-                } else {
-                    EmptyView()
-                }
+                ChatOfflineReconnectingLiveLine(
+                    isNoInternet: isNoInternet,
+                    hostDisplayName: activeHostDisplayName,
+                    lastUpdatedAt: resolvedOfflineLastUpdatedAt,
+                    pendingOutboxCount: store.pendingOutboxCount,
+                    isUncachedEmpty: !isBrandNewEmpty && store.activeSteps.isEmpty,
+                    shouldAnimateLive: shouldAnimateLive,
+                    lang: lang
+                )
+                .padding(.top, PocketIonSpacing.s12)
             } else if (store.hasPairedBackend || store.isLiveBackendConnected), let err = store.stepLoadErrorText {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 8) {
@@ -4133,33 +4088,9 @@ public struct CascadeChatViewController: View {
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("chat-empty-history-card")
             } else {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 8) {
-                        Image(systemName: "sparkles")
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                        Text(lang.t("Conversation Ready", "会话已就绪"))
-                            .font(.system(size: 14.5, weight: .semibold))
-                            .foregroundStyle(AntigravityTheme.inkReading)
-                    }
-                    Text(lang.t(
-                        "Type a message below to start collaborating with Antigravity on \(effectiveHeaderHostLabel).",
-                        "在下方输入消息，即可开始与 \(effectiveHeaderHostLabel) 上的 Antigravity 协作。"
-                    ))
-                        .font(.system(size: 13.5))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                        .lineSpacing(2)
-                }
-                .padding(14)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(AntigravityTheme.surfaceCard)
-                .overlay(
-                    RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
-                        .stroke(AntigravityTheme.cardBorder, lineWidth: 1)
-                )
-                .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
-                .padding(.top, 12)
-                .accessibilityIdentifier("chat-empty-ready-card")
+                NewConversationPage(middle: .conversation, lang: lang)
+                    .frame(minHeight: max(0, middleHeight))
+                    .accessibilityIdentifier("chat-empty-ready-card")
             }
         }
     }
@@ -4222,8 +4153,11 @@ public struct CascadeChatViewController: View {
     }
 
     private func triggerRetryOrReconnect() {
-        if activePendingDraft != nil {
+        if unsentPage != nil {
+            guard !isCheckingDraftComputer else { return }
+            isCheckingDraftComputer = true
             Task {
+                defer { isCheckingDraftComputer = false }
                 if store.activeHost.channel == .cloudRelay && store.isDeviceNetworkReachable {
                     await store.refreshAvailableRelayHosts(verifyEndToEnd: false)
                 } else {
@@ -4374,7 +4308,7 @@ public struct CascadeChatViewController: View {
     }
 
     private var conversationTitle: String {
-        activePendingDraft?.title
+        unsentPage?.barTitle(lang)
             ?? store.activeSummary.map { store.displayTitle(for: $0) }
             ?? (store.isVerificationMode ? "Add rate limiter to /transfers" : lang.t("Conversation", "对话"))
     }
@@ -4457,65 +4391,68 @@ public struct CascadeChatViewController: View {
                     .truncationMode(.tail)
                     .accessibilityIdentifier("chat-nav-title")
 
-                // Clean tappable subtitle (`[dot if offline] repo · ⎇ branch ⌄`) anchoring Board 037 popover
-                Button {
-                    AntigravityHaptics.selection()
-                    isHostInfoPopoverPresented.toggle()
-                } label: {
-                    HStack(spacing: PocketIonSpacing.s4) {
-                        if isHeaderOffline {
-                            PocketIonStatusDot(slot: .coral, diameter: 7)
-                        }
-                        Text(projectLabel)
-                            .pocketIonFont(.caption1, maxPointSize: 14)
-                            .foregroundStyle(isHeaderOffline ? PocketIonAccentSlot.coral.textColor : AntigravityTheme.inkSecondary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-
-                        if !branchLabel.isEmpty {
-                            Text("·")
+                // Nothing under the name until it was sent: the pills above the composer say where it goes.
+                if unsentPage == nil {
+                    // Clean tappable subtitle (`[dot if offline] repo · ⎇ branch ⌄`) anchoring Board 037 popover
+                    Button {
+                        AntigravityHaptics.selection()
+                        isHostInfoPopoverPresented.toggle()
+                    } label: {
+                        HStack(spacing: PocketIonSpacing.s4) {
+                            if isHeaderOffline {
+                                PocketIonStatusDot(slot: .coral, diameter: 7)
+                            }
+                            Text(projectLabel)
                                 .pocketIonFont(.caption1, maxPointSize: 14)
-                                .foregroundStyle(AntigravityTheme.inkMuted)
-                            PocketIonGlyphView(.branchSmall, side: 11)
-                                .foregroundStyle(AntigravityTheme.inkSecondary)
-                            Text(branchLabel)
-                                .pocketIonFont(.caption1, maxPointSize: 14)
-                                .foregroundStyle(AntigravityTheme.inkSecondary)
+                                .foregroundStyle(isHeaderOffline ? PocketIonAccentSlot.coral.textColor : AntigravityTheme.inkSecondary)
                                 .lineLimit(1)
                                 .truncationMode(.tail)
-                        }
 
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundStyle(AntigravityTheme.inkMuted)
-                            .accessibilityHidden(true)
+                            if !branchLabel.isEmpty {
+                                Text("·")
+                                    .pocketIonFont(.caption1, maxPointSize: 14)
+                                    .foregroundStyle(AntigravityTheme.inkMuted)
+                                PocketIonGlyphView(.branchSmall, side: 11)
+                                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                                Text(branchLabel)
+                                    .pocketIonFont(.caption1, maxPointSize: 14)
+                                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                            }
+
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(AntigravityTheme.inkMuted)
+                                .accessibilityHidden(true)
+                        }
+                        .padding(.horizontal, isHostInfoPopoverPresented ? PocketIonSpacing.s8 : 0)
+                        .padding(.vertical, isHostInfoPopoverPresented ? PocketIonSpacing.s2 : 0)
+                        .background(
+                            Capsule()
+                                .fill(isHostInfoPopoverPresented ? AntigravityTheme.attachmentChipFill : Color.clear)
+                        )
+                        .contentShape(Rectangle())
                     }
-                    .padding(.horizontal, isHostInfoPopoverPresented ? PocketIonSpacing.s8 : 0)
-                    .padding(.vertical, isHostInfoPopoverPresented ? PocketIonSpacing.s2 : 0)
-                    .background(
-                        Capsule()
-                            .fill(isHostInfoPopoverPresented ? AntigravityTheme.attachmentChipFill : Color.clear)
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(
+                        branchLabel.isEmpty
+                            ? "\(projectLabel), \(activeHostAccessibilityName)"
+                            : "\(projectLabel), \(branchLabel), \(activeHostAccessibilityName)"
                     )
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(
-                    branchLabel.isEmpty
-                        ? "\(projectLabel), \(activeHostAccessibilityName)"
-                        : "\(projectLabel), \(branchLabel), \(activeHostAccessibilityName)"
-                )
-                .accessibilityIdentifier("btn-chat-header-host-info")
-                .popover(
-                    isPresented: $isHostInfoPopoverPresented,
-                    attachmentAnchor: .rect(.bounds),
-                    arrowEdge: .top
-                ) {
-                    chatHostInfoPopoverContent(
-                        projectLabel: projectLabel,
-                        branchLabel: branchLabel,
-                        isHeaderOffline: isHeaderOffline
-                    )
-                    .presentationCompactAdaptation(.popover)
+                    .accessibilityIdentifier("btn-chat-header-host-info")
+                    .popover(
+                        isPresented: $isHostInfoPopoverPresented,
+                        attachmentAnchor: .rect(.bounds),
+                        arrowEdge: .top
+                    ) {
+                        chatHostInfoPopoverContent(
+                            projectLabel: projectLabel,
+                            branchLabel: branchLabel,
+                            isHeaderOffline: isHeaderOffline
+                        )
+                        .presentationCompactAdaptation(.popover)
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -5184,8 +5121,8 @@ private struct CascadeDraftTargetSelectorBarView: View {
     @Bindable var store: AntigravitySessionStore
     let draft: PendingDraftConversation
     let activeProjectWorkspaceName: String?
-    let activeHostDisplayName: String
-    let isPendingDraftSendBlocked: Bool
+    let hostName: String
+    let hostStatus: HostStatusShown
 
     @State private var deferredSelectionTask: Task<Void, Never>?
 
@@ -5201,7 +5138,8 @@ private struct CascadeDraftTargetSelectorBarView: View {
             name: draftHostName
         )
         return store.projects.filter { proj in
-            guard proj.runtime != .cloud && !proj.isNoProject else { return false }
+            guard !proj.isNoProject else { return false }
+            if proj.runtime == .cloud { return draft.isCloud }
             if store.pairedLocalHosts.count > 1 {
                 return store.projectMatchesHostScope(proj, scope: activeHostScope)
             }
@@ -5230,7 +5168,7 @@ private struct CascadeDraftTargetSelectorBarView: View {
             : (activeProjectWorkspaceName ?? AntigravityCloudDetector.stripProjectScopePrefix(draft.projectSlug))
         let projects = localSelectableProjects
 
-        HStack(spacing: 8) {
+        HomeSelectorPillRowLayout(spacing: PocketIonSpec.NewPage.pills) {
             Menu {
                 Button {
                     performAfterMenuCollapse {
@@ -5260,69 +5198,23 @@ private struct CascadeDraftTargetSelectorBarView: View {
                     }
                 }
             } label: {
-                HStack(spacing: 5) {
-                    Text(currentLabel)
-                        .font(.system(size: 13.5, weight: .medium))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .lineLimit(1)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
+                ComposerTargetPill(title: currentLabel) {
+                    ComposerProjectMark(hasProject: !isNoProj, isCloud: draft.isCloud)
                 }
-                .padding(.horizontal, 11)
-                .frame(minHeight: 32)
-                .background(AntigravityTheme.surfacePill)
-                .overlay(
-                    Capsule()
-                        .stroke(AntigravityTheme.cardBorder, lineWidth: 1)
-                )
-                .clipShape(Capsule())
             }
+            .accessibilityLabel(PocketIonWords.targetProject(currentLabel, lang))
+            .accessibilityHint(PocketIonWords.pickAnotherProject(lang))
             .accessibilityIdentifier("draft-project-selector")
 
-            Spacer(minLength: 8)
-
+            // With one computer there is nothing to pick.
             let localHosts = store.pairedLocalHosts
-            let selectedHostId = draft.originInstanceUuid ?? store.activeHost.instanceId
-            let shownHost = store.shownHostStatus(for: .localHost(id: selectedHostId, name: activeHostDisplayName))
-            let selectedHostOnline = shownHost.state != .offline
-            let hostDotColor = shownHost.hostStatusSlot().swatchColor
-            let hostPillLabel = HStack(spacing: 6) {
-                Circle()
-                    .fill(hostDotColor)
-                    .frame(width: 7, height: 7)
-                Image(systemName: "desktopcomputer")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(selectedHostOnline ? AntigravityTheme.inkSecondary : AntigravityTheme.statusError)
-                Text(activeHostDisplayName)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(selectedHostOnline ? AntigravityTheme.inkReading : AntigravityTheme.statusError)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                if localHosts.count > 1 {
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                }
-            }
-            .padding(.horizontal, 11)
-            .frame(minHeight: 32)
-            .background(AntigravityTheme.surfacePill)
-            .overlay(
-                Capsule()
-                    .stroke(
-                        selectedHostOnline ? AntigravityTheme.cardBorder : AntigravityTheme.statusError.opacity(0.36),
-                        lineWidth: 1
-                    )
-            )
-            .clipShape(Capsule())
-
             if localHosts.count > 1 {
+                let selectedHostId = draft.originInstanceUuid ?? store.activeHost.instanceId
                 Menu {
                     Section(lang.t("Target Device", "目标设备")) {
                         ForEach(localHosts, id: \.instanceId) { host in
-                            let isSelected = (host.instanceId == selectedHostId)
-                                || (draft.originInstanceUuid == nil && host.hostname == activeHostDisplayName)
+                            let isSelected = !draft.isCloud && (host.instanceId == selectedHostId
+                                || (draft.originInstanceUuid == nil && host.hostname == hostName))
                             let status = store.shownHostStatus(for: .localHost(id: host.instanceId, name: host.hostname))
                             let hostOnline = status.state != .offline
                             Button {
@@ -5341,15 +5233,19 @@ private struct CascadeDraftTargetSelectorBarView: View {
                         }
                     }
                 } label: {
-                    hostPillLabel
+                    ComposerTargetPill(title: hostName) {
+                        Circle()
+                            .fill(hostStatus.hostStatusSlot(cloud: draft.isCloud).swatchColor)
+                            .frame(width: PocketIonSpec.Computer.dot, height: PocketIonSpec.Computer.dot)
+                    }
                 }
-                .accessibilityLabel(lang.t("Switch target device, \(activeHostDisplayName)", "切换目标设备，当前 \(activeHostDisplayName)"))
+                .accessibilityLabel(PocketIonWords.targetComputer(hostName, lang))
+                .accessibilityValue(hostStatus.hostStatusText(lang))
+                .accessibilityHint(PocketIonWords.pickAnotherComputer(lang))
                 .accessibilityIdentifier("draft-host-selector")
-            } else {
-                hostPillLabel
-                    .accessibilityIdentifier("draft-host-selector")
             }
         }
+        .composerTargetRow()
         .onDisappear {
             deferredSelectionTask?.cancel()
             deferredSelectionTask = nil

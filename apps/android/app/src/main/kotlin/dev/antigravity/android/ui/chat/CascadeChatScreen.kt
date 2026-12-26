@@ -33,7 +33,6 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.Role
 import dev.antigravity.android.core.ui.components.PocketIonComposerChrome
 import dev.antigravity.android.core.ui.components.PocketIonSwitch
-import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import androidx.compose.foundation.layout.Arrangement
@@ -65,7 +64,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Difference
 import androidx.compose.material.icons.rounded.ForkLeft
 import androidx.compose.material.icons.rounded.MoreVert
@@ -77,8 +75,6 @@ import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -172,6 +168,8 @@ import dev.antigravity.android.core.ui.components.rememberIsLazyListContentOcclu
 import dev.antigravity.android.core.ui.components.spokenAs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
+import dev.antigravity.shared.model.NewPageMiddle
+import dev.antigravity.shared.model.barTitle
 import dev.antigravity.shared.protocol.DesktopVersionCompatibilityEvaluator
 import dev.antigravity.android.BuildConfig
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
@@ -179,14 +177,14 @@ import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.FailedSendRequest
 import dev.antigravity.shared.domain.HistoryPaginationPhase
+import dev.antigravity.shared.domain.HostStatusReason
 import dev.antigravity.shared.domain.OutboxRetryStatus
 import dev.antigravity.shared.domain.conversationComputerName
 import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.android.ui.ApprovalCheckButton
 import dev.antigravity.android.ui.connectionLostText
-import dev.antigravity.android.ui.hostStatusSlot
-import dev.antigravity.android.ui.hostStatusText
+import dev.antigravity.android.ui.rememberIsHostLossTooShortToShow
 import dev.antigravity.android.ui.rememberShownHostStatus
 import dev.antigravity.android.ui.time.LocalPageNow
 import dev.antigravity.shared.model.CascadeTimelineRow
@@ -195,8 +193,6 @@ import dev.antigravity.shared.model.CascadeDisplayItem
 import dev.antigravity.android.core.ui.motion.antigravityInteractiveScrollDismissIme
 import dev.antigravity.shared.domain.ChatHistoryPagingConstants
 import dev.antigravity.shared.domain.ChatViewportHistory
-import dev.antigravity.shared.domain.HostShown
-import dev.antigravity.shared.domain.HostStatusShown
 import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.ComposerAttachmentChip
@@ -214,7 +210,6 @@ import dev.antigravity.shared.model.PendingDraftConversation
 import dev.antigravity.shared.model.ProjectRuntimeTarget
 import dev.antigravity.shared.model.ProjectWorkspace
 import dev.antigravity.shared.model.RemoteConnectionChannel
-import dev.antigravity.shared.model.RemoteHostInstance
 import dev.antigravity.shared.model.RepoBranchesSnapshot
 import dev.antigravity.shared.model.RequestedInteraction
 import dev.antigravity.shared.model.RevertCodeActionType
@@ -225,6 +220,7 @@ import dev.antigravity.shared.model.StepInterval
 import dev.antigravity.shared.model.SlashCommandItem
 import dev.antigravity.shared.model.StepDisplayPathFormatter
 import dev.antigravity.shared.model.UeTime
+import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.model.availableForkTargets
 import dev.antigravity.shared.model.canForkAssistantStep
 import dev.antigravity.shared.protocol.ConnectionPowerPolicy
@@ -577,6 +573,7 @@ fun CascadeChatScreen(
     forceSlashPopupNonce: Int = 0,
     onBiometricPrompt: (title: String, onSuccess: () -> Unit) -> Unit,
     onRetryLoadSteps: () -> Unit = {},
+    onLookForComputer: suspend () -> Unit = coordinator::lookForUnsentPageComputer,
     sendScope: CoroutineScope? = null,
     readingPlaceKeeper: ChatReadingPlaceKeeper? = null,
     modifier: Modifier = Modifier,
@@ -720,7 +717,9 @@ fun CascadeChatScreen(
         activePendingDraft?.isCloud ?: coordinator.isSummaryCloudRuntime(activeCascadeId, activeSummary)
     }
 
-    val rawTitle = activePendingDraft?.title
+    // The page as long as nothing was sent from it: the draft, or a new conversation that only this phone knows.
+    val unsentPage = activePendingDraft ?: coordinator.openUnsentConversation(activeCascadeId)
+    val rawTitle = unsentPage?.barTitle(LocalAppLanguage.current)
         ?: activeSummary?.let { coordinator.displayTitleForSummary(it) }
         ?: if (coordinator.isVerificationMode) "Add rate limiter" else tr("Conversation", "对话")
     val headerTitle = if (rawTitle == "Add rate limiter to /transfers") "Add rate limiter" else rawTitle
@@ -739,22 +738,47 @@ fun CascadeChatScreen(
             else -> coordinator.isHostOnlineForSummary(activeSummary)
         }
     }
-    val isPendingDraftSendBlocked = activePendingDraft != null &&
+    val isUnsentPageSendBlocked = unsentPage != null &&
         !coordinator.isVerificationMode &&
         (connectionState.hasPairedBackend || connectionState.isConnected) &&
         (!connectionState.isDeviceNetworkReachable || !isActiveSessionHostOnline)
+    val unsentPageHostName = if (resolvedIsCloud) UeWords.cloud(LocalAppLanguage.current) else cleanHostLabel
+    val shownHostStatus = rememberShownHostStatus(coordinator)
+    val isHostLossTooShortToShow = rememberIsHostLossTooShortToShow(coordinator)
+    val unsentPageHostStatus = {
+        val id = unsentPage?.originInstanceUuid ?: connectionState.activeHost?.instanceId.orEmpty()
+        val computer = if (resolvedIsCloud) AgentsHostFilterScope.AntigravityCloud else AgentsHostFilterScope.LocalHost(id, unsentPageHostName)
+        shownHostStatus(computer).forUnsentPage(
+            isSendBlocked = isUnsentPageSendBlocked,
+            isTooShortToShow = isHostLossTooShortToShow(computer),
+            hasInternet = connectionState.isDeviceNetworkReachable,
+        )
+    }
+    var isLookingForComputer by remember(activeCascadeId) { mutableStateOf(false) }
+    val lookForComputer: () -> Unit = {
+        if (!isLookingForComputer) {
+            isLookingForComputer = true
+            scope.launch {
+                try {
+                    onLookForComputer()
+                } finally {
+                    isLookingForComputer = false
+                }
+            }
+        }
+    }
     val pairedLocalHosts = remember(connectionState.knownHosts, connectionState.activeHost) {
         coordinator.pairedLocalHosts()
     }
     val draftSelectableProjects = remember(
-        activePendingDraft,
+        unsentPage,
         workspaceState.projects,
         syncProjects,
         pairedLocalHosts,
         connectionState.knownHosts,
         connectionState.activeHost,
     ) {
-        val draft = activePendingDraft ?: return@remember emptyList<ProjectWorkspace>()
+        val draft = unsentPage ?: return@remember emptyList<ProjectWorkspace>()
         val targetScope = AgentsHostFilterScope.LocalHost(
             id = draft.originInstanceUuid ?: connectionState.activeHost?.instanceId.orEmpty(),
             name = draft.originHostName ?: cleanHostLabel,
@@ -762,9 +786,10 @@ fun CascadeChatScreen(
         (workspaceState.projects + syncProjects)
             .distinctBy { it.id }
             .filter { proj ->
-                proj.runtime != ProjectRuntimeTarget.CLOUD &&
-                    !proj.isNoProject &&
-                    (pairedLocalHosts.size <= 1 || coordinator.projectMatchesHostScope(proj, targetScope))
+                !proj.isNoProject && when {
+                    proj.runtime == ProjectRuntimeTarget.CLOUD -> draft.isCloud
+                    else -> pairedLocalHosts.size <= 1 || coordinator.projectMatchesHostScope(proj, targetScope)
+                }
             }
     }
     val canReplayQueuedNow = remember(activeCascadeId, activeSummary, resolvedIsCloud, connectionState) {
@@ -871,11 +896,11 @@ fun CascadeChatScreen(
         voiceController.stopRecording()
     }
     LaunchedEffect(
-        activePendingDraft != null,
+        unsentPage != null,
         connectionState.hasPairedBackend,
         connectionState.isDeviceNetworkReachable,
     ) {
-        if (activePendingDraft != null &&
+        if (unsentPage != null &&
             !coordinator.isVerificationMode &&
             connectionState.hasPairedBackend &&
             connectionState.isDeviceNetworkReachable &&
@@ -1287,7 +1312,7 @@ fun CascadeChatScreen(
             }
         }
 
-        if (isPendingDraftSendBlocked) return
+        if (isUnsentPageSendBlocked) return
         if (text.isEmpty() && attachments.isEmpty() && !hasWorkflow) return
 
         if (!hasWorkflow) {
@@ -1525,7 +1550,7 @@ fun CascadeChatScreen(
         (!connectionState.isDeviceNetworkReachable || !isActiveSessionHostOnline)
     val isNoInternetTopLevel = connectionState.hasPairedBackend && !connectionState.isDeviceNetworkReachable
     val isOfflinePairedTopLevel = !resolvedIsCloud && connectionState.hasPairedBackend && !isActiveSessionHostOnline
-    val isOfflineReconnectingTopLevel = activePendingDraft == null &&
+    val isOfflineReconnectingTopLevel = unsentPage == null &&
         isHeaderHostOffline &&
         (isNoInternetTopLevel || isOfflinePairedTopLevel)
 
@@ -1684,6 +1709,8 @@ fun CascadeChatScreen(
 
                         val subtitleStyle = style.typography.bodyMedium.copy(lineHeightStyle = ChatWholeLines)
 
+                        // Nothing stands under the name until it was sent.
+                        if (unsentPage == null) {
                         // Its highlight reaches 8dp out on both sides; the words stand under the title.
                         Box(modifier = Modifier.offset(x = (-8).dp)) {
                             Row(
@@ -1818,6 +1845,7 @@ fun CascadeChatScreen(
                                     )
                                 }
                             }
+                        }
                         }
                     }
 
@@ -2287,21 +2315,20 @@ fun CascadeChatScreen(
                 }
 
                 // Draft Project & Target Device Selector Bar (step aside while @ or / list is open)
-                if (activePendingDraft != null && !isChatAutocompleteVisible) {
-                    val shownHostStatus = rememberShownHostStatus(coordinator)
+                if (unsentPage != null && !isChatAutocompleteVisible) {
                     DraftTargetSelectorBar(
-                        draft = activePendingDraft,
+                        draft = unsentPage,
                         selectableProjects = draftSelectableProjects,
                         pairedLocalHosts = pairedLocalHosts,
-                        activeHostDisplayName = cleanHostLabel,
-                        hostStatus = { id, name -> shownHostStatus(AgentsHostFilterScope.LocalHost(id, name)) },
-                        fallbackId = connectionState.activeHost?.instanceId.orEmpty(),
+                        hostName = unsentPageHostName,
+                        pickedHostStatus = unsentPageHostStatus(),
+                        hostStatus = { host -> shownHostStatus(AgentsHostFilterScope.LocalHost(host.instanceId, host.hostname)) },
                         onSelectProject = { slug -> coordinator.updatePendingDraftProject(slug) },
                         onSelectHost = { host -> coordinator.updatePendingDraftHost(host.instanceId, host.hostname) },
+                        // The pills are 32dp in a 48dp touch target: their 8dp above and below are in it.
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = style.spacing.screenHorizontal)
-                            .padding(top = 10.dp, bottom = 8.dp),
+                            .padding(horizontal = style.spacing.screenHorizontal),
                     )
                 }
 
@@ -2381,7 +2408,7 @@ fun CascadeChatScreen(
                     onOpenPastedText = { activeComposerPastedTextChip = it },
                     workflowCommand = chatState.composerWorkflowCommand,
                     onRemoveWorkflowCommand = { coordinator.chatStore.setComposerWorkflowCommand(null) },
-                    isSendBlocked = isPendingDraftSendBlocked && !isFeedbackDraft,
+                    isSendBlocked = isUnsentPageSendBlocked && !isFeedbackDraft,
                     isHostOffline = isHeaderHostOffline && (isNoInternetTopLevel || isOfflinePairedTopLevel),
                     permissionPreset = activePermissionPreset,
                     modelPillParts = modelPillParts,
@@ -3483,120 +3510,32 @@ fun CascadeChatScreen(
                     .fillMaxSize()
                     .antigravityDismissKeyboardOnTap(enabled = !isChatAutocompleteOpen),
             ) {
-            if (activePendingDraft != null && displayItems.isEmpty()) {
-                val isAutomationDraft = activePendingDraft.workflowCommand.equals("/automation", ignoreCase = true)
-                val hasAnotherOnlineLocalHost = pairedLocalHosts.any { host ->
-                    val isCurrent = (activePendingDraft.originInstanceUuid == host.instanceId) ||
-                        (activePendingDraft.originInstanceUuid.isNullOrBlank() && host.instanceId == connectionState.activeHost?.instanceId)
-                    !isCurrent && connectionState.isLocalHostOnline(host.instanceId, host.hostname)
+            // Steps that show nothing don't make it a written one.
+            val isUnwrittenConversation = unsentPage == null &&
+                !coordinator.isVerificationMode &&
+                !isShowingHistoryLoadPill &&
+                !isOfflineReconnecting &&
+                activeFailedSend == null &&
+                chatState.stepLoadErrorText.isNullOrBlank() &&
+                (activeSummary?.stepCount ?: 0) == 0 &&
+                (isBrandNewEmpty || !(connectionState.hasPairedBackend || connectionState.isConnected))
+            val newPageMiddle = when {
+                displayItems.isNotEmpty() -> null
+                unsentPage != null -> {
+                    val status = unsentPageHostStatus()
+                    NewPageMiddle.of(
+                        draft = unsentPage,
+                        isComputerOffline = status.state == HostShown.OFFLINE,
+                        hasInternet = status.reason != HostStatusReason.NO_NETWORK,
+                        computerName = unsentPageHostName,
+                        computers = pairedLocalHosts.size,
+                    )
                 }
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = style.spacing.screenHorizontal, vertical = 16.dp),
-                    contentAlignment = Alignment.TopCenter,
-                ) {
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 8.dp)
-                            .testTag("chat-pending-draft-card"),
-                        shape = RoundedCornerShape(style.radii.card),
-                        color = colors.surfaceCard,
-                        border = BorderStroke(
-                            1.dp,
-                            if (isPendingDraftSendBlocked) colors.statusError.copy(alpha = 0.35f) else colors.cardBorder,
-                        ),
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Icon(
-                                    imageVector = when {
-                                        isPendingDraftSendBlocked && isNoInternet -> Icons.Rounded.WifiOff
-                                        isPendingDraftSendBlocked -> SolidGlyphs.Laptop
-                                        isAutomationDraft -> SolidGlyphs.Sparkle
-                                        else -> SolidGlyphs.Sparkle
-                                    },
-                                    contentDescription = null,
-                                    tint = if (isPendingDraftSendBlocked) colors.statusError else colors.accentPeriwinkle,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Text(
-                                    text = when {
-                                        isPendingDraftSendBlocked && isNoInternet ->
-                                            tr("No internet connection", "无网络连接")
-                                        isPendingDraftSendBlocked ->
-                                            tr("$cleanHostLabel is offline", "$cleanHostLabel 已离线")
-                                        isAutomationDraft ->
-                                            tr("Create Automation with Prompt", "用提示词创建自动化")
-                                        else ->
-                                            tr("New Conversation", "新建对话")
-                                    },
-                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                    color = colors.inkReading,
-                                )
-                            }
-                            Text(
-                                text = when {
-                                    isPendingDraftSendBlocked && isNoInternet -> tr(
-                                        "Connect to the internet before sending to create this automation.",
-                                        "当前无网络连接，无法发送。联网后再试。",
-                                    )
-                                    isPendingDraftSendBlocked && hasAnotherOnlineLocalHost -> tr(
-                                        "$cleanHostLabel is offline and cannot send. Switch to an online device below to continue.",
-                                        "$cleanHostLabel 已离线，无法发送。请在下方切换到在线设备后发送。",
-                                    )
-                                    isPendingDraftSendBlocked -> tr(
-                                        "$cleanHostLabel is offline and cannot send. Bring it online, then tap Send.",
-                                        "$cleanHostLabel 已离线，无法发送。请等待设备上线后再发送。",
-                                    )
-                                    isAutomationDraft -> tr(
-                                        "Review or edit the prompt below, then tap Send. Antigravity on $cleanHostLabel will guide you through setting up the schedule and instructions.",
-                                        "检查或编辑下方提示词后点击发送。$cleanHostLabel 上的 Antigravity 将引导你完成计划与指令配置。",
-                                    )
-                                    else -> tr(
-                                        "Draft ready on $cleanHostLabel. Edit your message below and tap Send to start.",
-                                        "草稿已在 $cleanHostLabel 就绪。编辑下方消息并点击发送即可开始。",
-                                    )
-                                },
-                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.5.sp),
-                                color = colors.inkSecondary,
-                            )
-                            if (isPendingDraftSendBlocked) {
-                                FilledTonalButton(
-                                    onClick = onRetryLoadSteps,
-                                    enabled = !connectionState.isRefreshingRelayHosts,
-                                    colors = ButtonDefaults.filledTonalButtonColors(
-                                        containerColor = colors.accentPeriwinkle.copy(alpha = 0.16f),
-                                        contentColor = colors.accentPeriwinkle,
-                                    ),
-                                    modifier = Modifier.testTag("btn-draft-recheck-host"),
-                                ) {
-                                    if (connectionState.isRefreshingRelayHosts) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(14.dp),
-                                            strokeWidth = 2.dp,
-                                            color = colors.accentPeriwinkle,
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                    }
-                                    Text(
-                                        text = tr("Check Again", "重新检测"),
-                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
+                isUnwrittenConversation -> NewPageMiddle.Conversation
+                else -> null
+            }
+            if (newPageMiddle != null) {
+                // NewConversationLayer below, which can outlast this place while it fades.
             } else if (displayItems.isEmpty() && activeFailedSend != null && !isShowingHistoryLoadPill) {
                 val trimmedReason = activeFailedSend.errorMessage.trim()
                 val retrySuffix = if (activeFailedSend.attemptCount > 0) {
@@ -3956,44 +3895,6 @@ fun CascadeChatScreen(
                                             )
                                         }
                                     }
-                                }
-                            }
-                        } else {
-                            AntigravitySurfaceCard(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 12.dp)
-                                    .testTag("chat-empty-ready-card"),
-                                contentPadding = PaddingValues(18.dp),
-                            ) {
-                                Column(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = SolidGlyphs.Sparkle,
-                                            contentDescription = null,
-                                            tint = colors.accentPeriwinkle,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                        Text(
-                                            text = tr("Conversation Ready", "会话已就绪"),
-                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                            color = colors.inkReading,
-                                        )
-                                    }
-                                    Text(
-                                        text = tr(
-                                            "Type a message below to start collaborating with Antigravity on $effectiveHeaderHostLabel.",
-                                            "在下方输入消息，即可开始与 $effectiveHeaderHostLabel 上的 Antigravity 协作。",
-                                        ),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = colors.inkSecondary,
-                                    )
                                 }
                             }
                         }
@@ -6256,6 +6157,12 @@ fun CascadeChatScreen(
                         ),
                 )
             }
+            NewConversationLayer(
+                middle = newPageMiddle,
+                tag = if (activePendingDraft != null) "chat-pending-draft-card" else "chat-empty-ready-card",
+                isChecking = isLookingForComputer || connectionState.isRefreshingRelayHosts,
+                onRetry = lookForComputer,
+            )
             }
 
             AnimatedVisibility(
@@ -7023,210 +6930,6 @@ fun CascadeChatScreen(
     }
 }
 
-
-@Composable
-private fun DraftTargetSelectorBar(
-    draft: PendingDraftConversation,
-    selectableProjects: List<ProjectWorkspace>,
-    pairedLocalHosts: List<RemoteHostInstance>,
-    activeHostDisplayName: String,
-    hostStatus: (String, String) -> HostStatusShown,
-    fallbackId: String,
-    onSelectProject: (String) -> Unit,
-    onSelectHost: (RemoteHostInstance) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val isNoProject = dev.antigravity.shared.model.AntigravityCloudDetector.isNoProjectSlug(draft.projectId)
-    val localizedNoProject = tr("No Project", "无项目")
-    val currentProjectLabel = if (isNoProject) {
-        localizedNoProject
-    } else {
-        dev.antigravity.shared.model.AntigravityCloudDetector.stripProjectScopePrefix(draft.projectName)
-    }
-    var projectMenuExpanded by remember { mutableStateOf(false) }
-    var hostMenuExpanded by remember { mutableStateOf(false) }
-
-    Row(
-        modifier = modifier,
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Box {
-            Surface(
-                onClick = { projectMenuExpanded = true },
-                shape = CircleShape,
-                color = colors.surfaceElevated,
-                border = BorderStroke(1.dp, colors.cardBorder),
-                modifier = Modifier.testTag("draft-project-selector"),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(
-                        text = currentProjectLabel,
-                        style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium),
-                        color = colors.inkReading,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Icon(
-                        imageVector = LineGlyphs.ChevronDown,
-                        contentDescription = null,
-                        tint = colors.inkSecondary,
-                        modifier = Modifier.size(14.dp),
-                    )
-                }
-            }
-            DropdownMenu(
-                expanded = projectMenuExpanded,
-                onDismissRequest = { projectMenuExpanded = false },
-                containerColor = colors.surfaceMenu,
-            ) {
-                DropdownMenuItem(
-                    text = { Text(localizedNoProject, color = colors.inkReading) },
-                    trailingIcon = {
-                        if (isNoProject) {
-                            Icon(Icons.Rounded.Check, contentDescription = null, tint = colors.accentPeriwinkle)
-                        }
-                    },
-                    onClick = {
-                        projectMenuExpanded = false
-                        onSelectProject(dev.antigravity.shared.model.AntigravityCloudDetector.NO_PROJECT_DISPLAY_NAME)
-                    },
-                )
-                if (selectableProjects.isNotEmpty()) {
-                    HorizontalDivider(color = colors.subtleDivider)
-                    selectableProjects.forEach { proj ->
-                        val isChosen = !isNoProject && (draft.projectId == proj.id || draft.projectName == proj.name)
-                        DropdownMenuItem(
-                            text = { Text(proj.name, color = colors.inkReading) },
-                            trailingIcon = {
-                                if (isChosen) {
-                                    Icon(Icons.Rounded.Check, contentDescription = null, tint = colors.accentPeriwinkle)
-                                }
-                            },
-                            onClick = {
-                                projectMenuExpanded = false
-                                onSelectProject(proj.id)
-                            },
-                        )
-                    }
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.weight(1f))
-
-        val canSwitchHosts = pairedLocalHosts.size > 1
-        val shownHost = hostStatus(draft.originInstanceUuid ?: fallbackId, activeHostDisplayName)
-        val isTargetHostOnline = shownHost.state != HostShown.OFFLINE
-        val dotColor = shownHost.hostStatusSlot().fillColor(colors)
-        Box {
-            Surface(
-                onClick = {
-                    if (canSwitchHosts) {
-                        hostMenuExpanded = true
-                    }
-                },
-                enabled = canSwitchHosts,
-                shape = CircleShape,
-                color = colors.surfaceElevated,
-                border = BorderStroke(
-                    1.dp,
-                    if (isTargetHostOnline) colors.cardBorder else colors.statusError.copy(alpha = 0.36f),
-                ),
-                modifier = Modifier.testTag("draft-host-selector"),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(dotColor),
-                    )
-                    Icon(
-                        imageVector = SolidGlyphs.Laptop,
-                        contentDescription = null,
-                        tint = if (isTargetHostOnline) colors.inkSecondary else colors.statusError,
-                        modifier = Modifier.size(14.dp),
-                    )
-                    Text(
-                        text = activeHostDisplayName,
-                        style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium),
-                        color = if (isTargetHostOnline) colors.inkReading else colors.statusError,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (canSwitchHosts) {
-                        Icon(
-                            imageVector = LineGlyphs.ChevronDown,
-                            contentDescription = tr("Switch target device", "切换目标设备"),
-                            tint = colors.inkSecondary,
-                            modifier = Modifier.size(14.dp),
-                        )
-                    }
-                }
-            }
-
-            if (canSwitchHosts) {
-                DropdownMenu(
-                    expanded = hostMenuExpanded,
-                    onDismissRequest = { hostMenuExpanded = false },
-                    containerColor = colors.surfaceMenu,
-                ) {
-                    pairedLocalHosts.forEach { host ->
-                        val isSelected = draft.originInstanceUuid == host.instanceId ||
-                            (draft.originInstanceUuid.isNullOrBlank() && host.hostname == activeHostDisplayName)
-                        val status = hostStatus(host.instanceId, host.hostname)
-                        val hostOnline = status.state != HostShown.OFFLINE
-                        DropdownMenuItem(
-                            text = {
-                                Column {
-                                    Text(
-                                        text = host.hostname,
-                                        color = colors.inkReading,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = status.hostStatusText(LocalAppLanguage.current),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = status.hostStatusSlot().fillColor(colors),
-                                    )
-                                }
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = SolidGlyphs.Laptop,
-                                    contentDescription = null,
-                                    tint = if (hostOnline) colors.inkSecondary else colors.inkMuted,
-                                )
-                            },
-                            trailingIcon = {
-                                if (isSelected) {
-                                    Icon(Icons.Rounded.Check, contentDescription = null, tint = colors.accentPeriwinkle)
-                                }
-                            },
-                            onClick = {
-                                hostMenuExpanded = false
-                                onSelectHost(host)
-                            },
-                            modifier = Modifier.testTag("draft-host-option-${host.instanceId}"),
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
 
 /**
  * The composer of a conversation: [PocketIonComposerChrome] with the text, what is attached to it, and while

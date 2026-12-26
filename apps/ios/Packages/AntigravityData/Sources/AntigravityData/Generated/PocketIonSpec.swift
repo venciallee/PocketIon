@@ -145,6 +145,25 @@ public enum PocketIonSpec {
         public static let line: CGFloat = 2
     }
 
+    public enum NewPage {
+        /// The tile in the middle of a page nobody has written in yet. It doesn’t grow with the text
+        public static let tile: CGFloat = 56
+        /// Its corner
+        public static let corner: CGFloat = 16
+        /// What stands on it
+        public static let glyph: CGFloat = 28
+        /// From the tile to the title
+        public static let underTile: CGFloat = 16
+        /// From the title to the line under it
+        public static let underTitle: CGFloat = 8
+        /// The words are at most this wide
+        public static let text: CGFloat = 310
+        /// From the line to Retry
+        public static let aboveButton: CGFloat = 16
+        /// Between the two pills, and from them to the composer
+        public static let pills: CGFloat = 8
+    }
+
     public enum Computer {
         /// Its capsule in the bar of Home
         public static let height: CGFloat = 44
@@ -482,6 +501,11 @@ public enum PocketIonSpec {
             public static let fade: Double = 0.2
         }
 
+        public enum Composer {
+            /// Send stays where it is while nothing can be sent, this strong
+            public static let blocked: CGFloat = 0.42
+        }
+
         public enum SignIn {
             /// The cover comes and goes
             public static let cover: Double = 0.2
@@ -645,6 +669,28 @@ public enum PocketIonWords {
     public static func pullToRefresh(_ language: AppLanguage) -> String { language.t("Pull to refresh", "下拉刷新") }
     /// A list that was pulled got nothing. With Retry. Not: Refresh failed
     public static func couldntRefresh(_ language: AppLanguage) -> String { language.t("Couldn’t refresh", "无法刷新") }
+    /// The bar over an automation that wasn’t sent yet. Not: New Automation, Create automation
+    public static func newAutomation(_ language: AppLanguage) -> String { language.t("New automation", "新建自动化") }
+    /// The bar over a conversation that wasn’t sent yet. Not: New chat, New session
+    public static func newConversation(_ language: AppLanguage) -> String { language.t("New conversation", "新建对话") }
+    /// The middle of a new automation. Not: Create Automation with Prompt
+    public static func whatToRun(_ language: AppLanguage) -> String { language.t("Say what should run, and when", "说说要做什么、什么时候做") }
+    /// The line under it. Not: Review or edit the prompt below, then tap Send
+    public static func agentSetsItUp(_ language: AppLanguage) -> String { language.t("The agent sets up the schedule with you.", "Agent 会和你一起定好计划。") }
+    /// The middle of a new conversation, without a line under it. Not: Conversation Ready
+    public static func whatToBuild(_ language: AppLanguage) -> String { language.t("What should we build?", "要做点什么？") }
+    /// The title when the phone itself has no internet. Not: Offline, You are offline
+    public static func noInternet(_ language: AppLanguage) -> String { language.t("No internet connection", "无网络连接") }
+    /// The computer can’t be reached and there is no other one. Not: Cannot send
+    public static func sendWhenItIsBack(_ language: AppLanguage) -> String { language.t("Your text is kept. Send it when the computer is back.", "文字会保留。等电脑恢复后发送。") }
+    /// The same with another computer to pick. Not: Switch to an online device below to continue
+    public static func sendWhenItIsBackOrPick(_ language: AppLanguage) -> String { language.t("Your text is kept. Send it when the computer is back, or pick another one below.", "文字会保留。等电脑恢复后发送，或在下方换一台。") }
+    /// Under No internet connection. Not: Connect to the internet before sending
+    public static func sendWhenOnline(_ language: AppLanguage) -> String { language.t("Your text is kept. Send it when you are back online.", "文字会保留，联网后再发送。") }
+    /// Only read aloud, for what a tap on the project above the composer does. Not: Select project
+    public static func pickAnotherProject(_ language: AppLanguage) -> String { language.t("Pick another project", "换一个项目") }
+    /// Only read aloud, for what a tap on the computer above the composer does. Not: Target Device, Switch host
+    public static func pickAnotherComputer(_ language: AppLanguage) -> String { language.t("Pick another computer", "换一台电脑") }
     public static func needYou(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) needs you" : "\(count) need you", "\(count) 项等你处理") }
     public static func unread(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) unread", "\(count) 项未读") }
     public static func running(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) running", "\(count) 项运行中") }
@@ -670,6 +716,10 @@ public enum PocketIonWords {
     public static func noMatches(_ what: String, _ language: AppLanguage) -> String { language.t("No matches for “\(what)”", "没有找到“\(what)”") }
     /// Under grey bars or a ring, after 2 s. what: the computer’s name. Not: Loading, Please wait
     public static func connectingTo(_ what: String, _ language: AppLanguage) -> String { language.t("Connecting to \(what)", "正在连接 \(what)") }
+    /// Only read aloud, for the project above the composer. what: its name, or No Project · 无项目. Not: The name alone
+    public static func targetProject(_ what: String, _ language: AppLanguage) -> String { language.t("Project, \(what)", "项目，\(what)") }
+    /// Only read aloud, for the computer above the composer. what: its name. Not: The name alone
+    public static func targetComputer(_ what: String, _ language: AppLanguage) -> String { language.t("Computer, \(what)", "电脑，\(what)") }
     /// 7, 99+
     public static func short(_ count: Int) -> String { count > 99 ? "99+" : "\(count)" }
 }

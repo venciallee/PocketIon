@@ -1001,7 +1001,7 @@ class CoreDomainStoreTest {
             )
             val localDraftSummary = previewCoordinator.syncState.value.summaries.first { it.cascadeId == localDraftId }
             assertFalse(previewCoordinator.isSummaryTitleLoading(localDraftSummary))
-            assertEquals("New Conversation", previewCoordinator.displayTitleForSummary(localDraftSummary))
+            assertEquals("New conversation", previewCoordinator.displayTitleForSummary(localDraftSummary))
 
             // 2. Live connection schedules background preloader -> hydrates title & caches steps to memory + disk
             val coordinator = AntigravityCoreCoordinator(

@@ -29,6 +29,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -118,6 +119,8 @@ fun PocketIonSecondaryButton(
     containerColor: Color = LocalPocketIonStyle.current.colors.tonalButtonBackground,
     /** The room beside the label when a board asks for more than [size] gives. */
     horizontalPadding: Dp? = null,
+    /** While it loads the ring takes the place of the words, and the button keeps its size. */
+    ringInPlace: Boolean = false,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
@@ -134,6 +137,7 @@ fun PocketIonSecondaryButton(
         leadingIcon = leadingIcon,
         contentDescription = contentDescription,
         horizontalPadding = horizontalPadding,
+        ringInPlace = ringInPlace,
     )
 }
 
@@ -211,6 +215,7 @@ fun PocketIonInkButton(
     modifier: Modifier = Modifier,
     size: PocketIonButtonSize = PocketIonButtonSize.REGULAR_48,
     enabled: Boolean = true,
+    isLoading: Boolean = false,
 ) {
     val style = LocalPocketIonStyle.current
     PocketIonSecondaryButton(
@@ -219,6 +224,8 @@ fun PocketIonInkButton(
         modifier = modifier,
         size = size,
         enabled = enabled,
+        isLoading = isLoading,
+        ringInPlace = true,
         containerColor = style.colors.buttonOnSheet,
         horizontalPadding = if (size == PocketIonButtonSize.SMALL_40) style.spacing.s16 else style.spacing.s24,
     )
@@ -238,12 +245,14 @@ private fun PocketIonCapsuleButtonCore(
     leadingIcon: ImageVector?,
     contentDescription: String?,
     horizontalPadding: Dp? = null,
+    ringInPlace: Boolean = false,
 ) {
     val style = LocalPocketIonStyle.current
     val metrics = style.metrics
     val spacing = style.spacing
     val radii = style.radii
     val interactionSource = remember { MutableInteractionSource() }
+    val isRingInPlace = rememberRingShown(isLoading && ringInPlace)
 
     val visualHeight = when (size) {
         PocketIonButtonSize.MEDIUM_56 -> metrics.buttonMediumHeight
@@ -297,7 +306,7 @@ private fun PocketIonCapsuleButtonCore(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(spacing.s8, Alignment.CenterHorizontally),
         ) {
-            if (isLoading) {
+            if (isLoading && !ringInPlace) {
                 AntigravityThinSpinner(
                     size = style.metrics.progressRingInlineSize,
                     strokeWidth = style.metrics.progressRingStrokeWidth,
@@ -311,14 +320,18 @@ private fun PocketIonCapsuleButtonCore(
                     modifier = Modifier.size(iconSize),
                 )
             }
-            Text(
-                text = text,
-                style = textStyle,
-                color = contentColor,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Box(contentAlignment = Alignment.Center) {
+                Text(
+                    text = text,
+                    style = textStyle,
+                    color = contentColor,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = if (isRingInPlace) Modifier.alpha(0f) else Modifier,
+                )
+                if (isRingInPlace) PocketIonBrandRingSpinner(tint = contentColor)
+            }
         }
     }
 }

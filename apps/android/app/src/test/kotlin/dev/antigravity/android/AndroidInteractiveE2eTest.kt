@@ -14,6 +14,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertContentDescriptionContains
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -2502,7 +2503,7 @@ class AndroidInteractiveE2eTest {
     }
 
     @Test
-    fun atc32_emptyChatStaysCleanWhenOnlineAndShowsCompactPillWhenOffline() {
+    fun atc32_newConversationStaysCleanWhenOnlineAndSaysInTheMiddleThatTheComputerIsOffline() {
         val hostUuid = "devstation-mac-mini-local-swift-vapor"
         val storage = dev.antigravity.shared.domain.InMemoryProjectionStorage()
         val coordinator = AntigravityCoreCoordinator(
@@ -2552,9 +2553,12 @@ class AndroidInteractiveE2eTest {
         assertEquals(0, composeRule.onAllNodesWithTag("chat-offline-status-pill").fetchSemanticsNodes().size)
         composeRule.onNodeWithText("Ready for Prompt", substring = true, useUnmergedTree = true).assertDoesNotExist()
         composeRule.onNodeWithText("Unassigned conversation", substring = true, useUnmergedTree = true).assertDoesNotExist()
-        composeRule.onNodeWithText("Recents · $hostUuid", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("New conversation", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-chat-header-host-info").assertDoesNotExist()
+        composeRule.onNodeWithTag("draft-project-selector").assertIsDisplayed()
+        composeRule.onNodeWithTag("draft-host-selector").assertDoesNotExist()
 
-        // 2. When host goes offline with 1 queued message, header shows Offline prefix and ONLY the single top offline banner surfaces queued count (no duplicate canvas pill)
+        // 2. When host goes offline while another conversation has a queued message, only the middle of the page says so
         coordinator.connectionStore.markInstanceOffline(
             instanceUuid = hostUuid,
             errorMessage = "Antigravity Desktop is offline or unregistered on Cloud Relay.",
@@ -2576,17 +2580,16 @@ class AndroidInteractiveE2eTest {
         coordinator.chatStore.setActiveCascade(emptyDraftId)
         composeRule.waitForIdle()
 
-        // UE v3 Simple: no offline banner or Retry button; live line shows Reconnecting…
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodesWithText("$hostUuid is offline", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("Your text is kept. Send it when the computer is back.", useUnmergedTree = true).assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithTag("chat-offline-status-banner").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("btn-offline-banner-retry").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("chat-offline-status-pill").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("chat-empty-history-card").fetchSemanticsNodes().size)
-        assertTrue(
-            "Offline state must display Reconnecting live line",
-            composeRule.onAllNodesWithText("Reconnecting", substring = true, useUnmergedTree = true)
-                .fetchSemanticsNodes().isNotEmpty(),
-        )
-        composeRule.onNodeWithText("Recents · Offline · $hostUuid", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Reconnecting", substring = true, useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithText("Recents", substring = true, useUnmergedTree = true).assertDoesNotExist()
         composeRule.onNodeWithText("Unassigned conversation", substring = true, useUnmergedTree = true).assertDoesNotExist()
     }
 
@@ -6454,7 +6457,12 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("chat-loading-steps").assertDoesNotExist()
 
         // 3. Selected device (Mac mini) is offline -> Send is disabled and offline hint is visible.
-        composeRule.onNodeWithText("Mac mini is offline", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodesWithText("Mac mini is offline", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("btn-draft-recheck-host").assertIsDisplayed()
+        composeRule.onNodeWithText("New automation", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-chat-header-host-info").assertDoesNotExist()
         composeRule.onNodeWithTag("composer-btn-send").assertIsNotEnabled()
 
         // 4. Switch target device right inside the conversation page to online MacBook Pro -> Send immediately enables.
@@ -6463,7 +6471,8 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("draft-host-option-$onlineHostId").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("Create Automation with Prompt", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Say what should run, and when", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-draft-recheck-host").assertDoesNotExist()
         composeRule.onNodeWithTag("composer-btn-send").assertIsEnabled()
 
         // 5. Navigating back before sending discards draft cleanly with zero orphan summaries.
@@ -6554,7 +6563,8 @@ class AndroidInteractiveE2eTest {
         val createdSummary = coordinator.syncState.value.summaries.first { it.cascadeId == createdId }
         assertEquals("inst-online-a", createdSummary.originInstanceUuid)
         assertEquals("online-mac", createdSummary.originHostName)
-        composeRule.onNodeWithText("Recents · online-mac", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("draft-project-selector").assertContentDescriptionContains("Project, No Project")
+        composeRule.onNodeWithTag("draft-host-selector").assertContentDescriptionContains("Computer, online-mac")
 
         kotlinx.coroutines.runBlocking { coordinator.close() }
     }

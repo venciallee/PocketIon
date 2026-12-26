@@ -2869,8 +2869,12 @@ final class AntigravityInteractiveUITests: XCTestCase {
         let draftCard = app.descendants(matching: .any)["chat-pending-draft-card"].firstMatch
         XCTAssertTrue(
             draftCard.waitForExistence(timeout: 5),
-            "Create with Prompt must show the unsent draft card rather than immediately sending /automation"
+            "Create with Prompt must show the unsent draft page rather than immediately sending /automation"
         )
+        XCTAssertEqual(app.staticTexts["new-page-title"].firstMatch.label, "Say what should run, and when")
+        XCTAssertEqual(app.staticTexts["chat-nav-title"].firstMatch.label, "New automation")
+        XCTAssertFalse(app.buttons["btn-chat-header-host-info"].exists, "Nothing stands under the name until it was sent")
+        XCTAssertFalse(app.buttons["btn-draft-recheck-host"].exists, "Nothing to retry while the computer is there")
         XCTAssertFalse(
             app.buttons[PocketIonAccessibilityID.Composer.stop].exists,
             "Create with Prompt must NOT immediately start streaming before user taps Send"

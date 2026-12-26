@@ -140,6 +140,25 @@ public object UeSpec {
         public const val LINE: Int = 2
     }
 
+    public object NewPage {
+        /** The tile in the middle of a page nobody has written in yet. It doesn’t grow with the text */
+        public const val TILE: Int = 56
+        /** Its corner */
+        public const val CORNER: Int = 16
+        /** What stands on it */
+        public const val GLYPH: Int = 28
+        /** From the tile to the title */
+        public const val UNDER_TILE: Int = 16
+        /** From the title to the line under it */
+        public const val UNDER_TITLE: Int = 8
+        /** The words are at most this wide */
+        public const val TEXT: Int = 310
+        /** From the line to Retry */
+        public const val ABOVE_BUTTON: Int = 16
+        /** Between the two pills, and from them to the composer */
+        public const val PILLS: Int = 8
+    }
+
     public object Computer {
         /** Its capsule in the bar of Home */
         public const val HEIGHT: Int = 44
@@ -466,6 +485,11 @@ public object UeSpec {
             public const val FADE: Int = 200
         }
 
+        public object Composer {
+            /** Send stays where it is while nothing can be sent, this strong */
+            public const val BLOCKED: Float = 0.42f
+        }
+
         public object SignIn {
             /** The cover comes and goes */
             public const val COVER: Int = 200
@@ -618,6 +642,28 @@ public object UeWords {
     public fun pullToRefresh(language: AppLanguage): String = language.t("Pull to refresh", "下拉刷新")
     /** A list that was pulled got nothing. With Retry. Not: Refresh failed */
     public fun couldntRefresh(language: AppLanguage): String = language.t("Couldn’t refresh", "无法刷新")
+    /** The bar over an automation that wasn’t sent yet. Not: New Automation, Create automation */
+    public fun newAutomation(language: AppLanguage): String = language.t("New automation", "新建自动化")
+    /** The bar over a conversation that wasn’t sent yet. Not: New chat, New session */
+    public fun newConversation(language: AppLanguage): String = language.t("New conversation", "新建对话")
+    /** The middle of a new automation. Not: Create Automation with Prompt */
+    public fun whatToRun(language: AppLanguage): String = language.t("Say what should run, and when", "说说要做什么、什么时候做")
+    /** The line under it. Not: Review or edit the prompt below, then tap Send */
+    public fun agentSetsItUp(language: AppLanguage): String = language.t("The agent sets up the schedule with you.", "Agent 会和你一起定好计划。")
+    /** The middle of a new conversation, without a line under it. Not: Conversation Ready */
+    public fun whatToBuild(language: AppLanguage): String = language.t("What should we build?", "要做点什么？")
+    /** The title when the phone itself has no internet. Not: Offline, You are offline */
+    public fun noInternet(language: AppLanguage): String = language.t("No internet connection", "无网络连接")
+    /** The computer can’t be reached and there is no other one. Not: Cannot send */
+    public fun sendWhenItIsBack(language: AppLanguage): String = language.t("Your text is kept. Send it when the computer is back.", "文字会保留。等电脑恢复后发送。")
+    /** The same with another computer to pick. Not: Switch to an online device below to continue */
+    public fun sendWhenItIsBackOrPick(language: AppLanguage): String = language.t("Your text is kept. Send it when the computer is back, or pick another one below.", "文字会保留。等电脑恢复后发送，或在下方换一台。")
+    /** Under No internet connection. Not: Connect to the internet before sending */
+    public fun sendWhenOnline(language: AppLanguage): String = language.t("Your text is kept. Send it when you are back online.", "文字会保留，联网后再发送。")
+    /** Only read aloud, for what a tap on the project above the composer does. Not: Select project */
+    public fun pickAnotherProject(language: AppLanguage): String = language.t("Pick another project", "换一个项目")
+    /** Only read aloud, for what a tap on the computer above the composer does. Not: Target Device, Switch host */
+    public fun pickAnotherComputer(language: AppLanguage): String = language.t("Pick another computer", "换一台电脑")
     public fun needYou(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count needs you" else "$count need you", "$count 项等你处理")
     public fun unread(count: Int, language: AppLanguage): String = language.t("$count unread", "$count 项未读")
     public fun running(count: Int, language: AppLanguage): String = language.t("$count running", "$count 项运行中")
@@ -643,6 +689,10 @@ public object UeWords {
     public fun noMatches(what: String, language: AppLanguage): String = language.t("No matches for “${what}”", "没有找到“${what}”")
     /** Under grey bars or a ring, after 2 s. what: the computer’s name. Not: Loading, Please wait */
     public fun connectingTo(what: String, language: AppLanguage): String = language.t("Connecting to ${what}", "正在连接 ${what}")
+    /** Only read aloud, for the project above the composer. what: its name, or No Project · 无项目. Not: The name alone */
+    public fun targetProject(what: String, language: AppLanguage): String = language.t("Project, ${what}", "项目，${what}")
+    /** Only read aloud, for the computer above the composer. what: its name. Not: The name alone */
+    public fun targetComputer(what: String, language: AppLanguage): String = language.t("Computer, ${what}", "电脑，${what}")
     /** 7, 99+ */
     public fun short(count: Int): String = if (count > 99) "99+" else "$count"
 }
