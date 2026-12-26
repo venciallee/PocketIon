@@ -82,6 +82,7 @@ import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.model.PairingScan
 import dev.antigravity.shared.model.RemoteControlPairingGuide
+import dev.antigravity.shared.model.TopBarPolicy
 import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeWords
 
@@ -162,7 +163,7 @@ internal fun PairingScannerPage(
                     .weight(1f)
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = UeSpec.Distance.EDGE.dp)
-                    .padding(bottom = UeSpec.Distance.EDGE.dp),
+                    .padding(top = TopBarPolicy.contentTop().dp, bottom = UeSpec.Distance.EDGE.dp),
                 verticalArrangement = Arrangement.spacedBy(UeSpec.Distance.SECTION.dp),
             ) {
                 if (state.hasCamera) CameraPicture(state, actions, picture)

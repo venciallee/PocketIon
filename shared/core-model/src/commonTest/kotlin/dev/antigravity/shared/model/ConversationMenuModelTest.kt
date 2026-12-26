@@ -173,7 +173,14 @@ class ConversationMenuModelTest {
         val pinned = ActionFeedback.confirmedPin("1", isPinned = true)
         assertEquals("Pinned to the top", pinned.textEn)
         assertEquals("已置顶", pinned.textZh)
-        assertEquals(2000L, pinned.autoDismissMs)
+        assertEquals("Undo", pinned.action?.labelEn)
+        assertEquals("撤销", pinned.action?.labelZh)
+        assertEquals(3000L, pinned.autoDismissMs)
+        assertNull(ActionFeedback.confirmedPin("1b", isPinned = false).action)
+
+        val read = ActionFeedback.markedRead("1c")
+        assertEquals("Marked as read" to "已标为已读", read.textEn to read.textZh)
+        assertEquals("Undo", read.action?.labelEn)
 
         val archived = ActionFeedback.confirmedArchive("2", isArchived = true)
         assertEquals("Archived", archived.textEn)
@@ -196,8 +203,8 @@ class ConversationMenuModelTest {
         )
         assertEquals("MacBook is offline", offlineReason.first)
         val failed = ActionFeedback.failedPin("4", isPinning = true, reasonEn = offlineReason.first, reasonZh = offlineReason.second)
-        assertEquals("Couldn't pin \u00B7 MacBook is offline", failed.textEn)
-        assertEquals("Try again", failed.action?.labelEn)
+        assertEquals("Couldn’t pin \u00B7 MacBook is offline", failed.textEn)
+        assertEquals("Retry", failed.action?.labelEn)
         assertEquals(3000L, failed.autoDismissMs)
 
         val unimplementedReason = ActionFeedback.resolveFailureReason(
@@ -206,6 +213,11 @@ class ConversationMenuModelTest {
             isMethodUnimplemented = true,
         )
         assertEquals("Needs a newer Antigravity", unimplementedReason.first)
+
+        val notReverted = ActionFeedback.failedRevertFile("6", "internal/limits/limiter.go", reasonEn = "MacBook is offline", reasonZh = "MacBook 已离线")
+        assertEquals("Couldn’t revert limiter.go \u00B7 MacBook is offline", notReverted.textEn)
+        assertEquals("无法还原 limiter.go \u00B7 MacBook 已离线", notReverted.textZh)
+        assertEquals("Retry", notReverted.action?.labelEn)
 
         val syncing = ActionFeedback.syncing("5")
         assertNull(syncing.autoDismissMs)

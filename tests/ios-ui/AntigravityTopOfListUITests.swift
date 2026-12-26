@@ -111,7 +111,7 @@ extension AntigravityInteractiveUITests {
 
     /// Sent to SpringBoard, it lands on the app in front all the same: XCTest would wait until the app it was sent to
     /// is still, and by then the ring and the toast are gone.
-    private func pullDown(from top: CGFloat, by distance: CGFloat = 0.48) {
+    func pullDown(from top: CGFloat, by distance: CGFloat = 0.48) {
         let screen = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         screen.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: top)).press(
             forDuration: 0.05,

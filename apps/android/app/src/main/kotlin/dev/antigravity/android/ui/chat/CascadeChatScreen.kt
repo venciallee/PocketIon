@@ -4,13 +4,11 @@ import android.os.SystemClock
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -30,18 +28,19 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.semantics.Role
+import dev.antigravity.android.core.ui.components.PocketIonButtonSize
 import dev.antigravity.android.core.ui.components.PocketIonComposerChrome
+import dev.antigravity.android.core.ui.components.PocketIonDestructiveButton
 import dev.antigravity.android.core.ui.components.PocketIonSwitch
+import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
+import dev.antigravity.android.core.ui.components.toastGround
 import dev.antigravity.android.core.ui.icons.LineGlyphs
-import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -53,7 +52,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -65,18 +63,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Difference
-import androidx.compose.material.icons.rounded.ForkLeft
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PriorityHigh
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Warning
-import androidx.compose.material.icons.rounded.WifiOff
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -85,9 +77,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.pullToRefresh
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
@@ -125,17 +115,12 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupProperties
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.rememberScrollState
 import dev.antigravity.android.core.platform.AndroidPowerStateProvider
@@ -155,11 +140,8 @@ import dev.antigravity.android.core.ui.components.LocalEmbedResourceResolver
 import dev.antigravity.android.core.ui.components.LocalIsParentListScrolling
 import dev.antigravity.android.core.ui.components.LocalOpenSwarmBoardHandler
 import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
-import dev.antigravity.android.core.ui.components.PocketIonButtonSize
-import dev.antigravity.android.core.ui.components.PocketIonDestructiveButton
 import dev.antigravity.android.core.ui.components.PocketIonModalDialog
-import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
-import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
+import dev.antigravity.android.core.ui.components.PocketIonTopAppBar
 import dev.antigravity.android.core.ui.components.RemoteArtifactPreviewDialog
 import dev.antigravity.android.core.ui.components.animateScrollToBottom
 import dev.antigravity.android.core.ui.components.antigravityDismissKeyboardOnTap
@@ -182,6 +164,7 @@ import dev.antigravity.shared.domain.OutboxRetryStatus
 import dev.antigravity.shared.domain.conversationComputerName
 import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AgentsHostFilterScope
+import dev.antigravity.shared.model.AlertWords
 import dev.antigravity.android.ui.ApprovalCheckButton
 import dev.antigravity.android.ui.connectionLostText
 import dev.antigravity.android.ui.rememberIsHostLossTooShortToShow
@@ -200,9 +183,13 @@ import dev.antigravity.shared.model.ComposerBoxText
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
 import dev.antigravity.shared.model.ForkConversationTarget
+import dev.antigravity.android.core.ui.components.PocketIonConfirmActions
 import dev.antigravity.android.core.ui.components.PocketIonConfirmDialog
+import dev.antigravity.android.core.ui.components.PocketIonDialogText
 import dev.antigravity.android.core.ui.components.KeyboardFriendlyBox
+import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
 import dev.antigravity.android.core.ui.components.keepsEndInView
+import dev.antigravity.android.core.ui.components.tonalFillOnCard
 import dev.antigravity.shared.model.ConversationMenuModel
 import dev.antigravity.shared.model.ConversationMenuSurface
 import dev.antigravity.shared.model.InteractionDecision
@@ -221,6 +208,7 @@ import dev.antigravity.shared.model.SlashCommandExecutionKind
 import dev.antigravity.shared.model.StepInterval
 import dev.antigravity.shared.model.SlashCommandItem
 import dev.antigravity.shared.model.StepDisplayPathFormatter
+import dev.antigravity.shared.model.TopBarPolicy
 import dev.antigravity.shared.model.UeTime
 import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.model.availableForkTargets
@@ -812,19 +800,20 @@ fun CascadeChatScreen(
         originHostName = activePendingDraft?.originHostName ?: activeSummary?.originHostName,
         language = LocalAppLanguage.current,
     )
-    val effectiveHeaderHostLabel = when {
-        resolvedIsCloud -> {
-            val base = if (connectionState.hasPairedBackend || connectionState.isConnected) "Antigravity" else "Cloud"
-            if (!coordinator.isVerificationMode && connectionState.hasPairedBackend && !isActiveSessionHostOnline) {
-                if (connectionState.isConnecting) "Connecting · $base" else "Offline · $base"
-            } else {
-                base
-            }
-        }
-        !coordinator.isVerificationMode && connectionState.hasPairedBackend && !isActiveSessionHostOnline ->
-            if (connectionState.isConnecting) "Connecting · $cleanHostLabel" else "Offline · $cleanHostLabel"
-        else -> cleanHostLabel
+    // Only if the computer of this conversation can't be reached.
+    val headerHostState = when {
+        coordinator.isVerificationMode || !connectionState.hasPairedBackend || isActiveSessionHostOnline -> null
+        connectionState.isConnecting -> UeWords.connecting(LocalAppLanguage.current)
+        else -> UeWords.offline(LocalAppLanguage.current)
     }
+    val effectiveHeaderHostLabel = listOfNotNull(
+        headerHostState,
+        when {
+            !resolvedIsCloud -> cleanHostLabel
+            connectionState.hasPairedBackend || connectionState.isConnected -> "Antigravity"
+            else -> "Cloud"
+        },
+    ).joinToString(" · ")
     val fallbackProjectSlug = workspaceState.projects.firstOrNull { it.id == workspaceState.selectedProjectId }?.id
         ?: syncProjects.firstOrNull { it.id == workspaceState.selectedProjectId }?.id
         ?: if (coordinator.isVerificationMode) "ledger-svc" else dev.antigravity.shared.model.AntigravityCloudDetector.NO_PROJECT_DISPLAY_NAME
@@ -1689,346 +1678,181 @@ fun CascadeChatScreen(
                     .background(colors.canvasObsidian)
                     .antigravityDismissKeyboardOnTap(),
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                        .heightIn(min = 64.dp)
-                        .padding(horizontal = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    AntigravityBackButton(
-                        onClick = onBack,
-                        modifier = Modifier.testTag("btn-chat-back"),
-                    )
-
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(end = 4.dp),
-                    ) {
-                        Text(
-                            text = headerTitle,
-                            style = style.typography.titleLarge.copy(
-                                lineHeight = 30.sp,
-                                lineHeightStyle = ChatWholeLines,
-                                fontWeight = FontWeight.Medium,
-                            ),
-                            color = colors.inkReading,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                PocketIonTopAppBar(
+                    title = "",
+                    modifier = Modifier.statusBarsPadding(),
+                    navigationIcon = {
+                        AntigravityBackButton(
+                            onClick = onBack,
+                            modifier = Modifier.testTag("btn-chat-back"),
                         )
-                        val isHeaderOfflineTappable = !coordinator.isVerificationMode &&
-                            connectionState.hasPairedBackend &&
-                            !isActiveSessionHostOnline
-                        val envBadgeDescription = if (resolvedIsCloud) {
-                            tr("Cloud environment", "云端环境")
-                        } else {
-                            tr("Local environment", "本地环境")
-                        }
-                        val envBadgeState = if (resolvedIsCloud) "cloud" else "local"
-                        val fullHostNameForPopover = if (resolvedIsCloud) {
-                            tr("Antigravity Cloud", "Antigravity 云端")
-                        } else {
-                            matchedHostForPopover?.hostname?.takeIf { it.isNotBlank() }
-                                ?: cleanHostLabel
-                        }
-                        val popoverYOffsetPx = with(LocalDensity.current) { 28.dp.roundToPx() }
-                        val popoverXOffsetPx = with(LocalDensity.current) { 8.dp.roundToPx() }
-                        val chevronRotation by animateFloatAsState(
-                            targetValue = if (isHostInfoPopoverVisible) 180f else 0f,
-                            animationSpec = AntigravityMotion.Disclosure.chevronSpec(style.reducedMotion),
-                            label = "chat-subtitle-chevron",
+                    },
+                    titleContent = {
+                        ConversationBarTitle(
+                            name = headerTitle,
+                            place = if (unsentPage == null) {
+                                ConversationBarPlace(
+                                    label = headerSubtitle,
+                                    project = displayHeaderProject,
+                                    computer = computerName,
+                                    branch = branchForPopover,
+                                    isCloud = resolvedIsCloud,
+                                    state = headerHostState,
+                                )
+                            } else {
+                                null
+                            },
+                            isSheetOpen = isHostInfoPopoverVisible,
+                            onPlaceClick = {
+                                headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                isHostInfoPopoverVisible = !isHostInfoPopoverVisible
+                            },
                         )
-                        val subtitleActiveHighlight = colors.inkReading.copy(
-                            alpha = if (colors.isDark) 0.12f else 0.08f,
-                        )
-
-                        val subtitleStyle = style.typography.bodyMedium.copy(lineHeightStyle = ChatWholeLines)
-
-                        // Nothing stands under the name until it was sent.
-                        if (unsentPage == null) {
-                        // Its highlight reaches 8dp out on both sides; the words stand under the title.
-                        Box(modifier = Modifier.offset(x = (-8).dp)) {
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (isHostInfoPopoverVisible) subtitleActiveHighlight else Color.Transparent)
-                                    .clickable {
-                                        headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        isHostInfoPopoverVisible = !isHostInfoPopoverVisible
-                                    }
-                                    .padding(horizontal = 8.dp, vertical = 2.dp)
-                                    .semantics(mergeDescendants = true) {
-                                        contentDescription = envBadgeDescription
-                                        stateDescription = envBadgeState
-                                    }
-                                    .testTag(if (isHeaderOfflineTappable) "btn-chat-header-reconnect" else "btn-chat-header-host-info"),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            ) {
-                                if (isHeaderOfflineTappable) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(7.dp)
-                                            .clip(CircleShape)
-                                            .background(colors.slotCoral)
-                                            .testTag("chat-env-badge"),
-                                    )
-                                } else if (resolvedIsCloud) {
-                                    Icon(
-                                        imageVector = SolidGlyphs.Cloud,
-                                        contentDescription = null,
-                                        tint = colors.slotIonBlue,
-                                        modifier = Modifier
-                                            .size(13.dp)
-                                            .testTag("chat-env-badge"),
+                    },
+                    actions = {
+                        val hasPersistedConversation = activePendingDraft == null && activeCascadeId.isNotBlank()
+                        val isPinned = activeSummary?.isPinned == true
+                        val isArchived = activeSummary?.isArchived == true
+                        val latestForkableStep = remember(
+                            chatState.activeSteps,
+                            resolvedIsCloud,
+                            isCascadeStreaming,
+                            isForkUnsupported,
+                            coordinator.isVerificationMode,
+                        ) {
+                            if (coordinator.isVerificationMode || isForkUnsupported) {
+                                null
+                            } else {
+                                chatState.activeSteps.lastOrNull { step ->
+                                    canForkAssistantStep(
+                                        step = step,
+                                        isCloudConversation = resolvedIsCloud,
+                                        isStepActivelyStreaming = isCascadeStreaming &&
+                                            (step.status == CortexStepStatus.IN_PROGRESS || step.status == CortexStepStatus.PENDING),
                                     )
                                 }
+                            }
+                        }
+                        val sessionForkTargets = remember(activeSummary?.workspaceUri, latestForkableStep) {
+                            if (latestForkableStep == null) {
+                                emptyList()
+                            } else {
+                                availableForkTargets(hasWorkspace = !activeSummary?.workspaceUri.isNullOrBlank())
+                            }
+                        }
 
-                                if (!isHeaderOfflineTappable && branchForPopover.isNotBlank()) {
-                                    Text(
-                                        text = displayHeaderProject,
-                                        style = subtitleStyle,
-                                        color = if (isHeaderOfflineTappable) colors.slotCoralText else colors.inkSecondary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = "·",
-                                        style = subtitleStyle,
-                                        color = colors.inkMuted,
-                                    )
-                                    Icon(
-                                        imageVector = ChatGlyphs.TitleBranch,
-                                        contentDescription = null,
-                                        tint = colors.inkSecondary,
-                                        modifier = Modifier.size(13.dp),
-                                    )
-                                    Text(
-                                        text = branchForPopover,
-                                        style = subtitleStyle,
-                                        color = colors.inkSecondary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false),
-                                    )
-                                } else {
-                                    Text(
-                                        text = headerSubtitle,
-                                        style = subtitleStyle,
-                                        color = if (isHeaderOfflineTappable) colors.slotCoralText else colors.inkSecondary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false),
-                                    )
-                                }
-
-                                Icon(
-                                    imageVector = ChatGlyphs.ChevronDown,
-                                    contentDescription = tr("Session location details", "会话运行位置详情"),
-                                    tint = colors.inkSecondary,
+                        if (activePendingDraft == null || hasPersistedConversation) {
+                            val moreHighlight = colors.inkReading.copy(alpha = if (colors.isDark) 0.12f else 0.08f)
+                            Box {
+                                IconButton(
+                                    onClick = { isHeaderMoreMenuExpanded = true },
                                     modifier = Modifier
-                                        .size(14.dp)
-                                        .rotate(chevronRotation),
-                                )
-                            }
-
-                            // Where this conversation runs
-                            if (isHostInfoPopoverVisible) {
-                                Popup(
-                                    alignment = Alignment.TopStart,
-                                    offset = IntOffset(popoverXOffsetPx, popoverYOffsetPx),
-                                    onDismissRequest = { isHostInfoPopoverVisible = false },
-                                    properties = PopupProperties(
-                                        focusable = true,
-                                        dismissOnBackPress = true,
-                                        dismissOnClickOutside = true,
-                                    ),
+                                        .defaultMinSize(
+                                            minWidth = style.metrics.minTouchTarget,
+                                            minHeight = style.metrics.minTouchTarget,
+                                        )
+                                        .clip(CircleShape)
+                                        .background(if (isHeaderMoreMenuExpanded) moreHighlight else Color.Transparent)
+                                        .testTag("btn-chat-more"),
                                 ) {
-                                    val hostSlot = when {
-                                        isHeaderOfflineTappable -> PocketIonAccentSlot.CORAL
-                                        resolvedIsCloud -> PocketIonAccentSlot.ION_BLUE
-                                        else -> PocketIonAccentSlot.EMERALD
-                                    }
-                                    val statusSubtitle = when {
-                                        isHeaderOfflineTappable -> if (connectionState.isConnecting) {
-                                            tr("Connecting to host…", "正在连接主机…")
-                                        } else {
-                                            tr("Host offline", "主机已离线")
-                                        }
-                                        resolvedIsCloud -> tr("Online · Managed Cloud VM", "在线 · 云端托管环境")
-                                        else -> tr("Online · This computer", "在线 · 此电脑")
-                                    }
-
-                                    ChatLocationPopover(
-                                        location = ChatLocation(
-                                            hostName = fullHostNameForPopover,
-                                            hostStatus = statusSubtitle,
-                                            hostSlot = hostSlot,
-                                            isCloud = resolvedIsCloud,
-                                            projectLabel = displayHeaderProject,
-                                            workspacePath = workspacePathForPopover,
-                                            branchLabel = branchForPopover,
-                                        ),
-                                        onReconnect = if (isHeaderOfflineTappable) {
-                                            {
-                                                isHostInfoPopoverVisible = false
-                                                onRetryLoadSteps()
-                                            }
-                                        } else {
-                                            null
-                                        },
+                                    Icon(
+                                        imageVector = Icons.Rounded.MoreVert,
+                                        contentDescription = tr("More options", "更多操作"),
+                                        tint = colors.inkReading,
+                                        modifier = Modifier.size(style.iconSizes.androidBar),
                                     )
                                 }
-                            }
-                        }
-                        }
-                    }
 
-                    val hasPersistedConversation = activePendingDraft == null && activeCascadeId.isNotBlank()
-                    val isPinned = activeSummary?.isPinned == true
-                    val isArchived = activeSummary?.isArchived == true
-                    val latestForkableStep = remember(
-                        chatState.activeSteps,
-                        resolvedIsCloud,
-                        isCascadeStreaming,
-                        isForkUnsupported,
-                        coordinator.isVerificationMode,
-                    ) {
-                        if (coordinator.isVerificationMode || isForkUnsupported) {
-                            null
-                        } else {
-                            chatState.activeSteps.lastOrNull { step ->
-                                canForkAssistantStep(
-                                    step = step,
-                                    isCloudConversation = resolvedIsCloud,
-                                    isStepActivelyStreaming = isCascadeStreaming &&
-                                        (step.status == CortexStepStatus.IN_PROGRESS || step.status == CortexStepStatus.PENDING),
-                                )
-                            }
-                        }
-                    }
-                    val sessionForkTargets = remember(activeSummary?.workspaceUri, latestForkableStep) {
-                        if (latestForkableStep == null) {
-                            emptyList()
-                        } else {
-                            availableForkTargets(hasWorkspace = !activeSummary?.workspaceUri.isNullOrBlank())
-                        }
-                    }
-
-                    if (activePendingDraft == null || hasPersistedConversation) {
-                        val moreHighlight = colors.inkReading.copy(alpha = if (colors.isDark) 0.12f else 0.08f)
-                        Box {
-                            IconButton(
-                                onClick = { isHeaderMoreMenuExpanded = true },
-                                modifier = Modifier
-                                    .defaultMinSize(
-                                        minWidth = style.metrics.minTouchTarget,
-                                        minHeight = style.metrics.minTouchTarget,
+                                val isChinese = LocalAppLanguage.current.isChinese
+                                val chatMenuGroups = remember(
+                                    activeSummary,
+                                    activeCascadeId,
+                                    totalAdditions,
+                                    totalDeletions,
+                                    latestForkableStep?.stepIndex,
+                                    sessionForkTargets,
+                                    hasPersistedConversation,
+                                    activePendingDraft,
+                                    connectionState.activeHost,
+                                    isCascadeStreamingForDisplay,
+                                ) {
+                                    ConversationMenuModel.build(
+                                        surface = ConversationMenuSurface.CHAT,
+                                        conversation = activeSummary,
+                                        host = connectionState.activeHost,
+                                        isRunningOverride = isCascadeStreamingForDisplay,
+                                        additionsOverride = totalAdditions,
+                                        deletionsOverride = totalDeletions,
+                                        hasForkableStep = latestForkableStep != null && sessionForkTargets.isNotEmpty(),
+                                        forkTargets = sessionForkTargets,
+                                        isPersistedOverride = hasPersistedConversation,
+                                        showOverview = activePendingDraft == null,
                                     )
-                                    .clip(CircleShape)
-                                    .background(if (isHeaderMoreMenuExpanded) moreHighlight else Color.Transparent)
-                                    .testTag("btn-chat-more"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.MoreVert,
-                                    contentDescription = tr("More options", "更多操作"),
-                                    tint = colors.inkReading,
-                                    modifier = Modifier.size(style.iconSizes.androidBar),
-                                )
-                            }
-
-                            val isChinese = LocalAppLanguage.current.isChinese
-                            val chatMenuGroups = remember(
-                                activeSummary,
-                                activeCascadeId,
-                                totalAdditions,
-                                totalDeletions,
-                                latestForkableStep?.stepIndex,
-                                sessionForkTargets,
-                                hasPersistedConversation,
-                                activePendingDraft,
-                                connectionState.activeHost,
-                                isCascadeStreamingForDisplay,
-                            ) {
-                                ConversationMenuModel.build(
-                                    surface = ConversationMenuSurface.CHAT,
-                                    conversation = activeSummary,
-                                    host = connectionState.activeHost,
-                                    isRunningOverride = isCascadeStreamingForDisplay,
-                                    additionsOverride = totalAdditions,
-                                    deletionsOverride = totalDeletions,
-                                    hasForkableStep = latestForkableStep != null && sessionForkTargets.isNotEmpty(),
-                                    forkTargets = sessionForkTargets,
-                                    isPersistedOverride = hasPersistedConversation,
-                                    showOverview = activePendingDraft == null,
-                                )
-                            }
-                            ConversationMenuDropdown(
-                                expanded = isHeaderMoreMenuExpanded,
-                                groups = chatMenuGroups,
-                                isChinese = isChinese,
-                                onDismissRequest = {
-                                    isHeaderMoreMenuExpanded = false
-                                    isHeaderForkSubmenuExpanded = false
-                                },
-                                menuTestTag = "chat-more-menu",
-                                offset = DpOffset(x = (-8).dp, y = 0.dp),
-                                onOverview = {
-                                    headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onOpenOverview()
-                                },
-                                onPinToggle = {
-                                    headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    coordinator.toggleConversationPinned(activeCascadeId)
-                                },
-                                onRename = {
-                                    renameDraftTitle = rawTitle
-                                    isRenameDialogVisible = true
-                                },
-                                onFork = { target ->
-                                    val forkStep = latestForkableStep ?: return@ConversationMenuDropdown
-                                    scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                        try {
-                                            val result = coordinator.forkConversation(
-                                                cascadeId = activeCascadeId,
-                                                forkAtStepIndex = forkStep.stepIndex,
-                                                target = target,
-                                                isCloudOverride = resolvedIsCloud,
-                                                instanceUuidOverride = activeSummary?.originInstanceUuid,
-                                            )
-                                            if (result != null && result.newCascadeId.isNotBlank()) {
-                                                onOpenConversation(result.newCascadeId)
+                                }
+                                ConversationMenuDropdown(
+                                    expanded = isHeaderMoreMenuExpanded,
+                                    groups = chatMenuGroups,
+                                    isChinese = isChinese,
+                                    onDismissRequest = {
+                                        isHeaderMoreMenuExpanded = false
+                                        isHeaderForkSubmenuExpanded = false
+                                    },
+                                    menuTestTag = "chat-more-menu",
+                                    offset = DpOffset(x = (-8).dp, y = 0.dp),
+                                    onOverview = {
+                                        headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onOpenOverview()
+                                    },
+                                    onPinToggle = {
+                                        headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        coordinator.toggleConversationPinned(activeCascadeId)
+                                    },
+                                    onRename = {
+                                        renameDraftTitle = rawTitle
+                                        isRenameDialogVisible = true
+                                    },
+                                    onFork = { target ->
+                                        val forkStep = latestForkableStep ?: return@ConversationMenuDropdown
+                                        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                            try {
+                                                val result = coordinator.forkConversation(
+                                                    cascadeId = activeCascadeId,
+                                                    forkAtStepIndex = forkStep.stepIndex,
+                                                    target = target,
+                                                    isCloudOverride = resolvedIsCloud,
+                                                    instanceUuidOverride = activeSummary?.originInstanceUuid,
+                                                )
+                                                if (result != null && result.newCascadeId.isNotBlank()) {
+                                                    onOpenConversation(result.newCascadeId)
+                                                }
+                                            } catch (e: CancellationException) {
+                                                throw e
+                                            } catch (_: Throwable) {
+                                                // Surfaced via chatStore.stepLoadErrorText
                                             }
-                                        } catch (e: CancellationException) {
-                                            throw e
-                                        } catch (_: Throwable) {
-                                            // Surfaced via chatStore.stepLoadErrorText
                                         }
-                                    }
-                                },
-                                onBackgroundTasks = {
-                                    headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onOpenActivityCenter()
-                                },
-                                onCopyId = {
-                                    clipboardManager.setText(AnnotatedString(activeCascadeId))
-                                    headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    coordinator.notifyConversationIdCopied(activeCascadeId)
-                                },
-                                onArchiveToggle = {
-                                    headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    coordinator.setConversationArchived(activeCascadeId, isArchived = !isArchived)
-                                },
-                                onDelete = {
-                                    isDeleteDialogVisible = true
-                                },
-                            )
+                                    },
+                                    onBackgroundTasks = {
+                                        headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onOpenActivityCenter()
+                                    },
+                                    onCopyId = {
+                                        clipboardManager.setText(AnnotatedString(activeCascadeId))
+                                        headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        coordinator.notifyConversationIdCopied(activeCascadeId)
+                                    },
+                                    onArchiveToggle = {
+                                        headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        coordinator.setConversationArchived(activeCascadeId, isArchived = !isArchived)
+                                    },
+                                    onDelete = {
+                                        isDeleteDialogVisible = true
+                                    },
+                                )
+                            }
                         }
-                    }
-                }
+                    },
+                )
 
                 HorizontalDivider(
                     thickness = if (resolvedIsCloud) 1.dp else 0.5.dp,
@@ -2038,11 +1862,7 @@ fun CascadeChatScreen(
                         // The design has no line here; only a cloud session tints its edge.
                         Color.Transparent
                     },
-                    modifier = Modifier
-                        .semantics {
-                            stateDescription = if (resolvedIsCloud) "cloud" else "local"
-                        }
-                        .testTag("chat-header-divider"),
+                    modifier = Modifier.testTag("chat-header-divider"),
                 )
             }
         },
@@ -2052,7 +1872,8 @@ fun CascadeChatScreen(
                     .fillMaxWidth()
                     .background(colors.canvasObsidian)
                     .navigationBarsPadding()
-                    .imePadding(),
+                    .imePadding()
+                    .toastGround(),
             ) {
                 val activeFailedSend = chatState.lastFailedSendByCascadeId[activeCascadeId]
                 val lastUserStepIdxForBanner = chatState.activeSteps.lastOrNull {
@@ -2131,7 +1952,6 @@ fun CascadeChatScreen(
                 if (!coordinator.isVerificationMode &&
                     DesktopVersionCompatibilityEvaluator.shouldPresent(compatAssessment, dismissedCompatKeys)
                 ) {
-                    val clipboardManager = LocalClipboardManager.current
                     DesktopCompatBanner(
                         assessment = compatAssessment,
                         hostName = connectionState.activeHost?.hostname?.takeIf { it.isNotBlank() } ?: tr("Desktop", "桌面端"),
@@ -2139,10 +1959,6 @@ fun CascadeChatScreen(
                         onOpenGuide = { showCompatGuideSheet = true },
                         onRetry = {
                             scope.launch { coordinator.reconnectNow() }
-                        },
-                        onCopyDiagnostics = {
-                            val diag = "PocketIon Android ${BuildConfig.VERSION_NAME} | Host ${connectionState.activeHost?.hostname ?: "PC"} (${compatAssessment.serverVersion ?: "unknown"}) | Error: ${compatAssessment.activeProtocolError ?: "none"}"
-                            clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(diag))
                         },
                         onDismiss = {
                             compatAssessment.dismissKey?.let { key ->
@@ -2162,38 +1978,24 @@ fun CascadeChatScreen(
                         color = colors.surfaceCard,
                         border = BorderStroke(1.dp, colors.statusWaiting.copy(alpha = 0.4f)),
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Warning,
-                                contentDescription = null,
-                                tint = colors.statusWaiting,
-                                modifier = Modifier.size(15.dp),
-                            )
-                            Text(
-                                text = chatState.forkWarningText.orEmpty(),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.inkReading,
-                                maxLines = 4,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            TextButton(
-                                onClick = { coordinator.dismissForkWarning() },
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
-                                modifier = Modifier.testTag("chat-fork-warning-dismiss"),
-                            ) {
-                                Text(
-                                    text = tr("Dismiss", "关闭"),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = colors.inkSecondary,
+                        ChatBannerContent(
+                            text = chatState.forkWarningText.orEmpty(),
+                            textColor = colors.inkReading,
+                            mark = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Warning,
+                                    contentDescription = null,
+                                    tint = colors.statusWaiting,
+                                    modifier = Modifier.size(15.dp),
                                 )
-                            }
+                            },
+                        ) {
+                            PocketIonTextActionButton(
+                                text = tr("Dismiss", "关闭"),
+                                onClick = { coordinator.dismissForkWarning() },
+                                horizontalPadding = style.spacing.s8,
+                                modifier = Modifier.testTag("chat-fork-warning-dismiss"),
+                            )
                         }
                     }
                 }
@@ -2225,29 +2027,21 @@ fun CascadeChatScreen(
                         color = colors.surfaceCard,
                         border = BorderStroke(1.dp, colors.statusError.copy(alpha = 0.35f)),
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ChatBannerContent(
+                            text = missingSkill?.let { UeWords.couldntFind(it, lang) }
+                                ?: chatState.stepLoadErrorText.orEmpty(),
+                            textColor = colors.statusError,
+                            mark = {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.statusError),
+                                )
+                            },
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(colors.statusError),
-                            )
-                            Text(
-                                text = missingSkill?.let { UeWords.couldntFind(it, lang) }
-                                    ?: chatState.stepLoadErrorText.orEmpty(),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.statusError,
-                                maxLines = 4,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            TextButton(
+                            PocketIonTextActionButton(
+                                text = if (missingSkill != null) UeWords.edit(lang) else tr("Retry", "重试"),
                                 onClick = {
                                     if (missingSkill != null) {
                                         editFailedSend()
@@ -2271,18 +2065,13 @@ fun CascadeChatScreen(
                                         onRetryLoadSteps()
                                     }
                                 },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                horizontalPadding = style.spacing.s8,
                                 modifier = Modifier.testTag(
                                     if (missingSkill != null) "chat-inline-error-edit" else "chat-inline-error-retry",
                                 ),
-                            ) {
-                                Text(
-                                    text = if (missingSkill != null) UeWords.edit(lang) else tr("Retry", "重试"),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = colors.accentPeriwinkle,
-                                )
-                            }
-                            TextButton(
+                            )
+                            PocketIonTextActionButton(
+                                text = tr("Dismiss", "关闭"),
                                 onClick = {
                                     if (hasFailedSend) {
                                         scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -2301,15 +2090,9 @@ fun CascadeChatScreen(
                                         coordinator.chatStore.clearStepLoadError()
                                     }
                                 },
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                                horizontalPadding = style.spacing.s8,
                                 modifier = Modifier.testTag("chat-inline-error-dismiss"),
-                            ) {
-                                Text(
-                                    text = tr("Dismiss", "关闭"),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = colors.inkSecondary,
-                                )
-                            }
+                            )
                         }
                     }
                 }
@@ -2399,6 +2182,7 @@ fun CascadeChatScreen(
                             step = takeoverStep,
                             requested = takeoverInteraction,
                             isSubmitting = chatState.isSubmittingApproval(activeCascadeId, takeoverStep),
+                            isDenying = chatState.isSubmittingDenial(activeCascadeId, takeoverStep),
                             failureMessage = chatState.approvalFailureMessage(activeCascadeId, takeoverStep),
                             onResolve = { decision ->
                                 keyboardController?.hide()
@@ -3526,16 +3310,14 @@ fun CascadeChatScreen(
                 }
             }
 
-            // Also stays open, with a loading line, while a typed `/query` waits for skills that are still loading.
-            val isChatSlashPopupOpen = chatSlashMatches.isNotEmpty() || (
-                !isSlashPopupDismissed &&
-                    settingsState.isRefreshingSlashCommands &&
-                    coordinator.isAwaitingSlashMatches(
-                        draft = localDraftText,
-                        hasMatches = false,
-                        isRemoteAgent = resolvedIsCloud,
-                    )
-                )
+            // Stays open while a `/query` is typed on, also when nothing matches it.
+            val chatSlashQuery = if (isSlashPopupForced) {
+                ""
+            } else {
+                SlashCommandItem.activeSlashContext(localDraftText)?.query.orEmpty()
+            }
+            val isChatSlashPopupOpen = !isSlashPopupDismissed &&
+                (chatSlashMatches.isNotEmpty() || chatSlashQuery.isNotEmpty())
 
             val chatMentionContext = remember(localDraftText, isMentionPopupDismissed, isChatSlashPopupOpen) {
                 if (isMentionPopupDismissed || isChatSlashPopupOpen) {
@@ -3686,33 +3468,18 @@ fun CascadeChatScreen(
                                         }
                                     }
                                 }
-                                Surface(
+                                PocketIonSecondaryButton(
+                                    text = if (missingSkill != null) UeWords.edit(lang) else tr("Retry Send", "重试发送"),
                                     onClick = if (missingSkill != null) editFailedSend else retryFailedSend,
-                                    shape = CircleShape,
-                                    color = colors.statusError,
-                                    modifier = Modifier
-                                        .defaultMinSize(minHeight = 36.dp)
-                                        .testTag(if (missingSkill != null) "btn-empty-failed-edit" else "btn-empty-failed-retry"),
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = if (missingSkill != null) LineGlyphs.Edit else Icons.Rounded.Refresh,
-                                            contentDescription = null,
-                                            tint = Color.White,
-                                            modifier = Modifier.size(14.dp),
-                                        )
-                                        Text(
-                                            text = if (missingSkill != null) UeWords.edit(lang) else tr("Retry Send", "重试发送"),
-                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                            color = Color.White,
-                                        )
-                                    }
-                                }
-                                TextButton(
+                                    size = PocketIonButtonSize.SMALL_40,
+                                    leadingIcon = if (missingSkill != null) LineGlyphs.Edit else Icons.Rounded.Refresh,
+                                    containerColor = colors.tonalFillOnCard,
+                                    modifier = Modifier.testTag(
+                                        if (missingSkill != null) "btn-empty-failed-edit" else "btn-empty-failed-retry",
+                                    ),
+                                )
+                                PocketIonDestructiveButton(
+                                    text = tr("Delete", "删除"),
                                     onClick = {
                                         scope.launch(start = CoroutineStart.UNDISPATCHED) {
                                             try {
@@ -3727,14 +3494,10 @@ fun CascadeChatScreen(
                                             }
                                         }
                                     },
+                                    size = PocketIonButtonSize.SMALL_40,
+                                    textOnly = true,
                                     modifier = Modifier.testTag("btn-empty-failed-dismiss"),
-                                ) {
-                                    Text(
-                                        text = tr("Delete", "删除"),
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = colors.inkSecondary,
-                                    )
-                                }
+                                )
                             }
                         }
                     }
@@ -3798,22 +3561,15 @@ fun CascadeChatScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = colors.inkSecondary,
                             )
-                            FilledTonalButton(
+                            PocketIonSecondaryButton(
+                                text = tr("Retry", "重试"),
                                 onClick = {
                                     coordinator.chatStore.clearStepLoadError()
                                     onRetryLoadSteps()
                                 },
-                                colors = ButtonDefaults.filledTonalButtonColors(
-                                    containerColor = colors.accentPeriwinkle.copy(alpha = 0.16f),
-                                    contentColor = colors.accentPeriwinkle,
-                                ),
+                                size = PocketIonButtonSize.SMALL_40,
                                 modifier = Modifier.testTag("btn-chat-retry-steps"),
-                            ) {
-                                Text(
-                                    text = tr("Retry", "重试"),
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                )
-                            }
+                            )
                         }
                     }
                 }
@@ -3868,22 +3624,15 @@ fun CascadeChatScreen(
                                         style = MaterialTheme.typography.bodySmall,
                                         color = colors.inkSecondary,
                                     )
-                                    FilledTonalButton(
+                                    PocketIonSecondaryButton(
+                                        text = tr("Reload", "重新加载"),
                                         onClick = {
                                             coordinator.chatStore.clearStepLoadError()
                                             onRetryLoadSteps()
                                         },
-                                        colors = ButtonDefaults.filledTonalButtonColors(
-                                            containerColor = colors.accentPeriwinkle.copy(alpha = 0.16f),
-                                            contentColor = colors.accentPeriwinkle,
-                                        ),
+                                        size = PocketIonButtonSize.SMALL_40,
                                         modifier = Modifier.testTag("btn-chat-reload-empty"),
-                                    ) {
-                                        Text(
-                                            text = tr("Reload", "重新加载"),
-                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                        )
-                                    }
+                                    )
                                 }
                             }
                         } else if (knownStepCount > 0) {
@@ -3922,32 +3671,16 @@ fun CascadeChatScreen(
                                         style = MaterialTheme.typography.bodySmall,
                                         color = colors.inkSecondary,
                                     )
-                                    FilledTonalButton(
+                                    PocketIonSecondaryButton(
+                                        text = tr("Load History", "加载历史记录"),
                                         onClick = {
                                             coordinator.chatStore.clearStepLoadError()
                                             onRetryLoadSteps()
                                         },
-                                        colors = ButtonDefaults.filledTonalButtonColors(
-                                            containerColor = colors.accentPeriwinkle.copy(alpha = 0.16f),
-                                            contentColor = colors.accentPeriwinkle,
-                                        ),
+                                        size = PocketIonButtonSize.SMALL_40,
+                                        leadingIcon = Icons.Rounded.Refresh,
                                         modifier = Modifier.testTag("chat-btn-load-unhydrated-history"),
-                                    ) {
-                                        Row(
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Refresh,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(14.dp),
-                                            )
-                                            Text(
-                                                text = tr("Load History", "加载历史记录"),
-                                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                            )
-                                        }
-                                    }
+                                    )
                                 }
                             }
                         }
@@ -5421,7 +5154,7 @@ fun CascadeChatScreen(
                     contentPadding = PaddingValues(
                         start = style.spacing.screenHorizontal,
                         end = style.spacing.screenHorizontal,
-                        top = 6.dp,
+                        top = TopBarPolicy.contentTop().dp,
                         bottom = 20.dp,
                     ),
                     verticalArrangement = if (renderedRows.isEmpty()) Arrangement.Bottom else ChatShortListArrangement,
@@ -5697,14 +5430,7 @@ fun CascadeChatScreen(
                                         onRetryLoadSteps()
                                     },
                                     onStopSubagent = { subagentId ->
-                                        scope.launch {
-                                            val client = coordinator.connectionStore.activeClient()
-                                            coordinator.orchestrationStore.stopSubagent(
-                                                client = client,
-                                                cascadeId = activeCascadeId,
-                                                subagentId = subagentId,
-                                            )
-                                        }
+                                        coordinator.stopBackgroundTask(activeCascadeId, backgroundTaskId = null, subagentId = subagentId)
                                     },
                                     isTerminalError = (step.isErrorMessageStep || step.showsStepError) &&
                                         terminalErrorStepIndex == step.stepIndex,
@@ -5742,17 +5468,20 @@ fun CascadeChatScreen(
                                         scope.launch {
                                             val rpc = if (coordinator.isVerificationMode) null else coordinator.connectionStore.activeClient()
                                             coordinator.workspaceStore.resumeAutomation(client = rpc, automationId = autoItem.id)
+                                            coordinator.presentAutomationActionError(autoItem.id)
                                         }
                                     },
                                     onPauseAutomation = { autoItem ->
                                         scope.launch {
                                             val rpc = if (coordinator.isVerificationMode) null else coordinator.connectionStore.activeClient()
                                             coordinator.workspaceStore.pauseAutomation(client = rpc, automationId = autoItem.id)
+                                            coordinator.presentAutomationActionError(autoItem.id)
                                         }
                                     },
                                     onRunAutomationNow = { autoItem ->
                                         scope.launch {
                                             coordinator.runAutomationNow(automationId = autoItem.id)
+                                            coordinator.presentAutomationActionError(autoItem.id)
                                         }
                                     },
                                     onOpenAutomationRun = { autoItem ->
@@ -6416,8 +6145,6 @@ fun CascadeChatScreen(
                 )
 
                 if (isChatSlashPopupOpen) {
-                    val hasActiveChatSlashQuery = !isSlashPopupForced &&
-                        !SlashCommandItem.activeSlashContext(localDraftText)?.query.isNullOrEmpty()
                     val canRetryChatSlash = !resolvedIsCloud &&
                         !coordinator.isVerificationMode &&
                         connectionState.isConnected &&
@@ -6425,9 +6152,8 @@ fun CascadeChatScreen(
                         (settingsState.liveSlashCommands.isNullOrEmpty() || coordinator.isLastSlashCommandsFetchIncomplete())
                     SlashCommandAutocompletePopup(
                         commands = chatSlashMatches,
-                        projectName = displayHeaderProject,
                         maxHeight = chatPopupMaxHeight,
-                        hasActiveQuery = hasActiveChatSlashQuery,
+                        query = chatSlashQuery,
                         isLoading = !resolvedIsCloud && settingsState.isRefreshingSlashCommands,
                         onRetry = if (canRetryChatSlash) {
                             {
@@ -6567,19 +6293,19 @@ fun CascadeChatScreen(
         val supportsConversationOnly = revertPreview?.supportsConversationOnly ?: true
         val effectiveConversationOnly = if (supportsConversationOnly) revertConversationOnlyPref else false
 
+        val revertWords = AlertWords.revertConversation(lang)
         PocketIonModalDialog(
-            title = tr("Confirm Undo", "确认回退"),
+            title = revertWords.title,
             onDismiss = { pendingRevertStepIndex = null },
             dialogTestTag = "dialog-confirm-user-revert",
             actions = {
-                PocketIonTextActionButton(
-                    text = tr("Cancel", "取消"),
-                    onClick = { pendingRevertStepIndex = null },
-                    modifier = Modifier.testTag("btn-cancel-user-revert"),
-                )
-                PocketIonDestructiveButton(
-                    text = tr("Revert", "回退"),
-                    onClick = {
+                PocketIonConfirmActions(
+                    confirmText = revertWords.action,
+                    isDestructive = true,
+                    onDismiss = { pendingRevertStepIndex = null },
+                    cancelTestTag = "btn-cancel-user-revert",
+                    confirmTestTag = "btn-confirm-user-revert",
+                    onConfirm = {
                         pendingRevertStepIndex = null
                         scope.launch(start = CoroutineStart.UNDISPATCHED) {
                             try {
@@ -6598,26 +6324,10 @@ fun CascadeChatScreen(
                             }
                         }
                     },
-                    size = PocketIonButtonSize.SMALL_40,
-                    modifier = Modifier.testTag("btn-confirm-user-revert"),
                 )
             },
         ) {
-            Text(
-                text = if (effectiveConversationOnly) {
-                    tr(
-                        "Rewinds conversation only and keeps workspace files as-is.",
-                        "仅回退对话记录，保留当前工作区文件。",
-                    )
-                } else {
-                    tr(
-                        "Removes this message and later steps, and restores it to the input box.",
-                        "移除此消息及后续步骤，并将原消息回填到输入框。",
-                    )
-                },
-                style = style.typography.bodyMedium,
-                color = colors.inkBody,
-            )
+            PocketIonDialogText(revertWords.message)
 
             Row(
                 modifier = Modifier
@@ -6777,14 +6487,7 @@ fun CascadeChatScreen(
 
     if (isDeleteDialogVisible && activeCascadeId.isNotBlank()) {
         PocketIonConfirmDialog(
-            title = tr("Delete conversation?", "删除此会话？"),
-            message = tr(
-                "This conversation will be permanently deleted.",
-                "此会话将被永久删除，无法恢复。",
-            ),
-            confirmText = tr("Delete", "删除"),
-            cancelText = tr("Cancel", "取消"),
-            isDestructive = true,
+            words = AlertWords.deleteConversation(lang),
             onDismiss = { isDeleteDialogVisible = false },
             onConfirm = {
                 isDeleteDialogVisible = false
@@ -6802,20 +6505,16 @@ fun CascadeChatScreen(
             onDismiss = { isRenameDialogVisible = false },
             dialogTestTag = "dialog-rename-conversation",
             actions = {
-                PocketIonTextActionButton(
-                    text = tr("Cancel", "取消"),
-                    onClick = { isRenameDialogVisible = false },
-                    modifier = Modifier.testTag("chat-rename-dialog-cancel"),
-                )
-                PocketIonPrimaryButton(
-                    text = tr("Save", "保存"),
-                    enabled = trimmedDraft.isNotEmpty(),
-                    size = PocketIonButtonSize.SMALL_40,
-                    onClick = {
+                PocketIonConfirmActions(
+                    confirmText = tr("Save", "保存"),
+                    isConfirmEnabled = trimmedDraft.isNotEmpty(),
+                    onConfirm = {
                         coordinator.renameConversation(activeCascadeId, trimmedDraft)
                         isRenameDialogVisible = false
                     },
-                    modifier = Modifier.testTag("chat-rename-dialog-save"),
+                    onDismiss = { isRenameDialogVisible = false },
+                    cancelTestTag = "chat-rename-dialog-cancel",
+                    confirmTestTag = "chat-rename-dialog-save",
                 )
             },
         ) {
@@ -6844,6 +6543,34 @@ fun CascadeChatScreen(
                 ),
             )
         }
+    }
+
+    // Nothing runs anywhere until it was sent.
+    if (isHostInfoPopoverVisible && unsentPage == null) {
+        val computerId = activeSummary?.originInstanceUuid?.takeIf { it.isNotBlank() }
+            ?: matchedHostForPopover?.takeIf { it.hostname.equals(computerName, ignoreCase = true) }?.instanceId
+        val scopeOfComputer = if (resolvedIsCloud) {
+            AgentsHostFilterScope.AntigravityCloud
+        } else {
+            AgentsHostFilterScope.LocalHost(computerId.orEmpty(), computerName)
+        }
+        ChatLocationSheet(
+            coordinator = coordinator,
+            location = ChatLocation(
+                computer = computerName,
+                computerId = computerId,
+                state = shownHostStatus(scopeOfComputer).place,
+                isCloud = resolvedIsCloud,
+                project = displayHeaderProject,
+                path = workspacePathForPopover,
+                branch = branchForPopover,
+            ),
+            onReconnect = {
+                isHostInfoPopoverVisible = false
+                onRetryLoadSteps()
+            },
+            onDismiss = { isHostInfoPopoverVisible = false },
+        )
     }
 
     approvalCommandDetailPreview?.let { preview ->

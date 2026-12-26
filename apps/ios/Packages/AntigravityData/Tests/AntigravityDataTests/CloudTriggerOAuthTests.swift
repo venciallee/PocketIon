@@ -206,17 +206,27 @@ final class CloudTriggerOAuthTests: XCTestCase {
         XCTAssertNil(store.cloudTriggerAuthState.oauthAuthorizeUri, "One-time URI must be scrubbed immediately")
         XCTAssertTrue(store.isAwaitingCloudTriggerOAuthReturn)
 
+        let stoppedHalfway = await store.pollCloudTriggerOAuthCompletion(backoffDelaysSeconds: [0.01])
+        XCTAssertFalse(stoppedHalfway)
+        XCTAssertEqual(store.cloudTriggerAuthNotice, "Account connection was not completed.")
+        XCTAssertFalse(store.cloudTriggerAuthNoticeIsError, "Stopping halfway is no error")
+
+        _ = await store.beginCloudTriggerOAuthAuthorization()
+        XCTAssertNil(store.cloudTriggerAuthNotice, "Starting again takes the notice away")
         flow.setConsent(false, uri: nil)
         let completed = await store.pollCloudTriggerOAuthCompletion(backoffDelaysSeconds: [0.01])
         XCTAssertTrue(completed)
         XCTAssertFalse(store.cloudTriggerAuthState.needsOAuthConsent(for: store.automations))
         XCTAssertFalse(store.isAwaitingCloudTriggerOAuthReturn)
-        XCTAssertEqual(store.cloudTriggerAuthNotice, "Refreshed credentials for all automations.")
-        XCTAssertFalse(store.cloudTriggerAuthNoticeIsError)
+        XCTAssertNil(store.cloudTriggerAuthNotice)
+        XCTAssertEqual(store.currentActionFeedback?.textEn, "Refreshed credentials for all automations.")
+        XCTAssertEqual(store.currentActionFeedback?.tone, .success)
 
+        store.dismissActionFeedback()
         await store.renewAllCloudTriggerCredentials()
         XCTAssertEqual(flow.renewCount, 1)
-        XCTAssertEqual(store.cloudTriggerAuthNotice, "Refreshed credentials for all automations.")
+        XCTAssertNil(store.cloudTriggerAuthNotice)
+        XCTAssertEqual(store.currentActionFeedback?.textEn, "Refreshed credentials for all automations.")
     }
 }
 

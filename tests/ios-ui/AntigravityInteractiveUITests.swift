@@ -14,6 +14,7 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
     private var isStopped = false
     private var simulatedOffline = false
     private var isConversationListFailing = false
+    private var isModelListFailing = false
     private var isRefusingMessages = false
     private var trajectoriesByCascadeId: [String: [[String: Any]]] = [:]
     private var summariesMap: [String: [String: Any]] = [:]
@@ -250,6 +251,23 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
     func setConversationListFailing(_ isFailing: Bool) {
         lock.lock()
         isConversationListFailing = isFailing
+        lock.unlock()
+    }
+
+    /// The branches of every repository. nil: it answers like a folder without one.
+    private var branchNames: [String]?
+    private var areBranchesFailing = false
+    func setBranches(_ names: [String], areFailing: Bool = false) {
+        lock.lock()
+        branchNames = names
+        areBranchesFailing = areFailing
+        lock.unlock()
+    }
+
+    /// Everything else goes on working, also who is signed in.
+    func setModelListFailing(_ isFailing: Bool) {
+        lock.lock()
+        isModelListFailing = isFailing
         lock.unlock()
     }
 
@@ -1033,6 +1051,9 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
         lock.lock()
         let isOffline = simulatedOffline
         let isListFailing = isConversationListFailing
+        let areModelsFailing = isModelListFailing
+        let areBranchesFailing = areBranchesFailing
+        let branchNames = branchNames
         let isRefusingMessages = isRefusingMessages
         lock.unlock()
         if isOffline {
@@ -1043,6 +1064,13 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
         }
         if isListFailing, path.hasSuffix("/GetAllCascadeTrajectories") || path.hasSuffix("/JetboxSubscribeToSummaries") {
             return (500, "application/json", Data("{\"error\":\"The conversation list is not available\"}".utf8))
+        }
+        let modelMethods = ["/GetCascadeModelConfigData", "/GetCascadeModelConfigs", "/GetAvailableModels"]
+        if areModelsFailing, modelMethods.contains(where: path.hasSuffix) {
+            return (500, "application/json", Data("{\"error\":\"The models are not available\"}".utf8))
+        }
+        if areBranchesFailing, path.hasSuffix("/GetRepoInfos") {
+            return (500, "application/json", Data("{\"error\":\"The branches are not available\"}".utf8))
         }
         if path.hasPrefix("/$rpc/") {
             return routeRelayRequest(path: path, bodyData: bodyData)
@@ -1136,6 +1164,13 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
                         "gitBranch": "main"
                     ]
                 ]
+            ]
+        } else if let branchNames, path.hasSuffix("/GetRepoInfos") {
+            let uris = (jsonBody["repoUris"] as? [String]) ?? ["file:///Users/dev/sample_app_ai"]
+            responseDict = [
+                "repos": uris.map { uri in
+                    ["repoUri": uri, "branches": branchNames.map { ["name": $0, "isCurrentBranch": $0 == "main"] }]
+                }
             ]
         } else if path.hasSuffix("/GetUserStatus") {
             responseDict = [
@@ -1336,6 +1371,12 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
                 summariesMap[cid] = summary
             }
             responseDict = ["ok": true]
+        } else if path.hasSuffix("/GetRevertPreview") {
+            responseDict = [
+                "codeEditPreviews": [
+                    ["fileUri": "file:///Users/dev/sample_app_ai/manager.go", "actionType": "CODE_REVERT_ACTION_TYPE_MODIFY"]
+                ]
+            ]
         } else if path.hasSuffix("/RecordAnalyticsEvent") {
             let eventName = (jsonBody["eventName"] as? String) ?? ""
             let extra = (jsonBody["extra"] as? [String: String]) ?? [:]
@@ -1462,7 +1503,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         }
     }
 
-    private func focusComposerInput(_ input: XCUIElement, in app: XCUIApplication) {
+    func focusComposerInput(_ input: XCUIElement, in app: XCUIApplication) {
         for _ in 0..<3 {
             input.tap()
             if waitUntilCondition(timeout: 1.5, predicate: {
@@ -1721,6 +1762,13 @@ final class AntigravityInteractiveUITests: XCTestCase {
             localHostInfoButton.label.contains("sample_app_ai") || localHostInfoButton.label.contains("MacBook-Pro-Live"),
             "Local conversation header subtitle must advertise project/host context (got '\(localHostInfoButton.label)')"
         )
+        localHostInfoButton.tap()
+        let whereItRuns = app.descendants(matching: .any)["chat-host-info-popover"].firstMatch
+        XCTAssertTrue(whereItRuns.waitForExistence(timeout: 5), "A tap must open Where it runs")
+        XCTAssertTrue(app.staticTexts["Where it runs"].exists)
+        XCTAssertTrue(app.descendants(matching: .any)["chat-host-popover-hostname"].firstMatch.exists)
+        app.buttons["btn-sheet-close"].firstMatch.tap()
+        XCTAssertTrue(waitForNonExistence(whereItRuns, timeout: 4), "Close must close Where it runs")
         XCTAssertTrue(
             app.buttons["btn-back-sessions"].waitForExistence(timeout: 5),
             "CascadeChatViewController must render top-left back button (btn-back-sessions)"
@@ -2116,6 +2164,8 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "Tapping btn-global-search must present the Liquid Glass Global Search sheet"
         )
         attachScreenshot(named: "01b_Live_Global_Search_Liquid_Glass")
+        // At half the field has the whole row. Full, Close joins it.
+        globalSearchInput.tap()
         let closeSearchButton = app.buttons["btn-close-global-search"].firstMatch
         XCTAssertTrue(
             closeSearchButton.waitForExistence(timeout: 5),
@@ -2182,8 +2232,8 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "Tapping top-left Back button on Conversation page must return to Home"
         )
         XCTAssertFalse(
-            app.descendants(matching: .any)["composer-queued-messages-strip"].exists,
-            "Home composer must never display queued follow-up messages strip from conversation"
+            app.descendants(matching: .any)[PocketIonAccessibilityID.Queued.inlineCaption].exists,
+            "Home must never display the queued messages of a conversation"
         )
 
         sidebarButton.tap()
@@ -2196,8 +2246,8 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "Swiping left-to-right from the left edge on Conversation page must pop back to Home"
         )
         XCTAssertFalse(
-            app.descendants(matching: .any)["composer-queued-messages-strip"].exists,
-            "Home composer must never display queued follow-up messages strip after swipe back"
+            app.descendants(matching: .any)[PocketIonAccessibilityID.Queued.inlineCaption].exists,
+            "Home must never display the queued messages of a conversation after swipe back"
         )
 
         sidebarButton.tap()
@@ -2382,8 +2432,8 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 4), "Rename must open its alert")
     }
 
-    /// Domain: Home project and host menus — one tap selects a row while the host keeps pushing updates.
-    /// Same bug as in the chat menu above, so again no retries.
+    /// Domain: Home's Project sheet and host menu — one tap selects a row while the host keeps pushing updates.
+    /// Same bug as in the chat menu above, so again no retries. In the sheet the rows keep their place while it is open.
     func testHomeMenuTapsSurviveLiveUpdates() throws {
         let server = try EmbeddedDesktopMockServer()
         defer { server.stop() }
@@ -2393,33 +2443,36 @@ final class AntigravityInteractiveUITests: XCTestCase {
         let hostPill = app.buttons["host-switcher-pill"].firstMatch
         XCTAssertTrue(projectSelector.waitForExistence(timeout: 15))
 
-        func openAndTapOnce(_ menu: XCUIElement, _ name: String, round: Int) -> XCUIElement {
-            menu.tap()
-            let row = app.buttons[name].firstMatch
-            XCTAssertTrue(row.waitForExistence(timeout: 5), "Round \(round): the menu with '\(name)' must open")
+        func openAndTapOnce(_ opener: XCUIElement, _ row: XCUIElement, _ name: String, round: Int) {
+            opener.tap()
+            XCTAssertTrue(row.waitForExistence(timeout: 5), "Round \(round): the list with '\(name)' must open")
             let pushesBefore = server.summaryPushCount()
             XCTAssertTrue(
                 waitUntilCondition(timeout: 4) { server.summaryPushCount() >= pushesBefore + 2 },
-                "The host must push while the menu is open, or this test proves nothing"
+                "The host must push while the list is open, or this test proves nothing"
             )
             XCTAssertTrue(row.isHittable, "Round \(round): '\(name)' cannot be tapped while updates arrive")
             row.tap()
-            return row
         }
 
         for round in 1...6 {
-            let name = round % 2 == 1 ? "No Project" : "sample_app_ai"
-            _ = openAndTapOnce(projectSelector, name, round: round)
+            let name = round % 2 == 1 ? "No project" : "sample_app_ai"
+            openAndTapOnce(projectSelector, homeProjectOption(name, in: app), name, round: round)
             XCTAssertTrue(
                 waitUntilCondition(timeout: 4) { projectSelector.label.contains(name) },
                 "Round \(round): the tap on '\(name)' was dropped (selector shows '\(projectSelector.label)')"
+            )
+            XCTAssertTrue(
+                waitForNonExistence(app.descendants(matching: .any)["home-project-sheet"].firstMatch, timeout: 4),
+                "Round \(round): the tap must close the sheet"
             )
         }
 
         // From here on, background checks turn the host to Syncing and back, which must not reach the open menu.
         XCTAssertTrue(waitUntilCondition(timeout: 15) { (hostPill.value as? String) == "Online" })
         for round in 1...6 {
-            let row = openAndTapOnce(hostPill, "All Hosts (Cloud & Local)", round: round)
+            let row = app.buttons["All Hosts (Cloud & Local)"].firstMatch
+            openAndTapOnce(hostPill, row, "All Hosts (Cloud & Local)", round: round)
             // The pill can show the same name for both choices. A tap that arrives closes the menu.
             XCTAssertTrue(waitForNonExistence(row, timeout: 4), "Round \(round): the tap on All Hosts was dropped")
         }
@@ -2659,13 +2712,23 @@ final class AntigravityInteractiveUITests: XCTestCase {
         attachScreenshot(named: "Settings_Offline_Newer_Host")
 
         compatibleRow.tap()
-        let done = app.buttons["btn-compat-sheet-done"]
-        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        let close = app.buttons["btn-compat-sheet-done"]
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        XCTAssertEqual(close.label, "Close")
         attachScreenshot(named: "Version_Sheet")
         let screen = app.windows.firstMatch.frame
-        XCTAssertLessThan(screen.maxY - done.frame.maxY, 60, "The sheet must end below its button, without empty room")
-        done.tap()
-        XCTAssertTrue(waitForNonExistence(done, timeout: 5))
+        let advice = app.descendants(matching: .any)["compat-sheet-advice"].firstMatch
+        XCTAssertTrue(advice.exists, "Nothing to update: the last thing in the sheet is what that means")
+        XCTAssertLessThan(screen.maxY - advice.frame.maxY, 60, "The sheet must end below its last line, without empty room")
+        close.tap()
+        XCTAssertTrue(waitForNonExistence(close, timeout: 5))
+
+        compatibleRow.tap()
+        let checkAgain = app.buttons["btn-sheet-action"].firstMatch
+        XCTAssertTrue(checkAgain.waitForExistence(timeout: 5))
+        XCTAssertEqual(checkAgain.label, "Check again")
+        checkAgain.tap()
+        XCTAssertTrue(waitForNonExistence(close, timeout: 5), "Check again checks and closes")
     }
 
     func testOfflineHostRecoveryAndSettingsAttribution() throws {
@@ -2780,6 +2843,12 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(app.buttons["row-about-support"].waitForExistence(timeout: 3), "About screen must render Help & support row")
         XCTAssertTrue(app.buttons["row-about-features"].waitForExistence(timeout: 3), "About screen must render Features row")
         XCTAssertTrue(app.buttons["row-about-check-update"].waitForExistence(timeout: 3), "About screen must render Check for Updates row")
+
+        app.buttons["btn-about-copy-version"].firstMatch.tap()
+        // One look, because the toast is there for two seconds only.
+        let copied = app.descendants(matching: .any)["pocketion-action-toast"].firstMatch
+            .staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "PocketIon v")).firstMatch
+        XCTAssertTrue(copied.waitForExistence(timeout: 4), "The app's own toast must say what was copied")
 
         let copyrightCard = app.descendants(matching: .any)["card-about-copyright"].firstMatch
         scrollUntilHittable(copyrightCard, in: app, maxSwipes: 4)
@@ -2979,6 +3048,10 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Fri"].isSelected, "The saved day must be shown")
         editInstructions.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.2)).tap()
         editInstructions.typeText(" today")
+        // On a busy Mac the last letters arrive after `typeText` is back, and Save takes what is there.
+        XCTAssertTrue(waitUntilCondition(timeout: 10) {
+            editInstructions.value as? String == "Summarize open reviews today"
+        })
         attachScreenshot(named: "03f_Edit_Automation")
         saveButton.tap()
 
@@ -3159,30 +3232,28 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
         homePermRow.tap()
         XCTAssertTrue(
-            app.buttons["permission-row-turbo"].waitForExistence(timeout: 5),
+            app.buttons["preset-option-turbo"].waitForExistence(timeout: 5),
             "Initial cloud project must display Remote Permissions presets"
         )
         XCTAssertFalse(
-            app.buttons["permission-row-auto"].exists,
+            app.buttons["preset-option-auto"].exists,
             "Cloud project Remote Permissions must not expose local-only Auto mode"
         )
-        let homePermDone = app.buttons["btn-permissions-done"]
-        XCTAssertTrue(homePermDone.waitForExistence(timeout: 5))
-        homePermDone.tap()
+        let backToAddContext = app.buttons["btn-add-context-back"].firstMatch
+        XCTAssertTrue(backToAddContext.waitForExistence(timeout: 5), "Permission opens inside Add Context")
+        backToAddContext.tap()
+        XCTAssertTrue(closeAddContextButton.waitForExistence(timeout: 5))
+        closeAddContextButton.tap()
+        XCTAssertTrue(waitForNonExistence(closeAddContextButton, timeout: 4))
 
-        // Switching to "No Project" must hide branch selector, then switching to local project `sample_app_ai` restores it & exposes Auto permission mode
+        // Switching to "No project" must hide branch selector, then switching to local project `sample_app_ai` restores it & exposes Auto permission mode
         let projectSelector = app.descendants(matching: .any)["home-project-selector"].firstMatch
         XCTAssertTrue(projectSelector.waitForExistence(timeout: 5))
-        projectSelector.tap()
-        let noProjectOption = app.buttons["No Project"].firstMatch
-        XCTAssertTrue(noProjectOption.waitForExistence(timeout: 5), "'No Project' must appear in Home project selector menu")
-        // The menu grows while the projects of the second computer arrive.
-        XCTAssertTrue(waitUntilResting(noProjectOption, for: 1), "Home project selector menu must come to rest")
-        noProjectOption.tap()
+        selectHomeProject("No project", selector: projectSelector, in: app)
         let homeBranchSelector = app.descendants(matching: .any)["home-branch-selector"].firstMatch
         XCTAssertTrue(
             waitForNonExistence(homeBranchSelector, timeout: 4),
-            "Selecting 'No Project' must hide home-branch-selector"
+            "Selecting 'No project' must hide home-branch-selector"
         )
 
         selectHomeProject("sample_app_ai", selector: projectSelector, in: app)
@@ -3200,24 +3271,26 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "Switching to a local project must update AddContext Permission row to the local default preset (got '\(homePermRow.label)')"
         )
         homePermRow.tap()
-        let homeAutoRow = app.buttons["permission-row-auto"]
+        let homeAutoRow = app.buttons["preset-option-auto"]
         XCTAssertTrue(
             homeAutoRow.waitForExistence(timeout: 5),
-            "Selecting a local project on Home must expose permission-row-auto in PermissionsSheetView"
+            "Selecting a local project on Home must expose preset-option-auto in PermissionsSheetView"
         )
         homeAutoRow.tap()
-        XCTAssertTrue(
-            waitForAppearanceOptionSelected(homeAutoRow, timeout: 4),
-            "Tapping permission-row-auto on a local project must select Auto mode"
-        )
-        XCTAssertTrue(homePermDone.waitForExistence(timeout: 5))
-        homePermDone.tap()
+        XCTAssertTrue(waitForNonExistence(homeAutoRow, timeout: 5), "A choice applies at once and closes the sheet")
         addContextButton.tap()
         XCTAssertTrue(homePermRow.waitForExistence(timeout: 5))
         XCTAssertTrue(
             homePermRow.label.localizedCaseInsensitiveContains("Auto"),
             "Selecting Auto in PermissionsSheetView must immediately update AddContext Permission row (got '\(homePermRow.label)')"
         )
+        homePermRow.tap()
+        XCTAssertTrue(
+            waitForAppearanceOptionSelected(homeAutoRow, timeout: 5),
+            "Tapping preset-option-auto on a local project must select Auto mode"
+        )
+        XCTAssertTrue(backToAddContext.waitForExistence(timeout: 5))
+        backToAddContext.tap()
 
         // 2b. Verify v2 native Model bottom sheet & in-sheet Usage sub-page drill-down.
         // Since #517 the sheet opens from the expanded composer's inline model chip, not from `+`.
@@ -3237,12 +3310,13 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "Tapping composer-btn-model must open the v2 native Model bottom sheet"
         )
         attachScreenshot(named: "04a1_Live_Model_Sheet_Claude_Style")
+        XCTAssertEqual(app.buttons["btn-refresh-models"].firstMatch.label, "Refresh models")
 
         let viewUsageButton = app.buttons["btn-view-usage"].firstMatch
         XCTAssertTrue(viewUsageButton.waitForExistence(timeout: 5), "Model sheet must show View Usage trigger")
-        if !viewUsageButton.isHittable {
-            modelSheet.swipeUp()
-        }
+        scrollUntilHittable(viewUsageButton, in: app)
+        // The swipe makes the sheet higher, and a tap while it moves is lost.
+        XCTAssertTrue(waitUntilResting(viewUsageButton, for: 0.5))
         viewUsageButton.tap()
         let usagePage = app.descendants(matching: .any)["model-usage-page"].firstMatch
         XCTAssertTrue(
@@ -3267,12 +3341,13 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(highEffortChip.waitForExistence(timeout: 5))
         highEffortChip.tap()
 
-        let modelDoneButton = app.buttons["btn-model-done"].firstMatch
-        XCTAssertTrue(modelDoneButton.waitForExistence(timeout: 5))
-        modelDoneButton.tap()
+        // The tap has applied it. There is no Done.
+        let closeModelButton = app.buttons["btn-close-model"].firstMatch
+        XCTAssertTrue(closeModelButton.waitForExistence(timeout: 5))
+        closeModelButton.tap()
         XCTAssertTrue(
             waitForNonExistence(modelSheet, timeout: 4),
-            "Tapping Done on the Model bottom sheet must dismiss it cleanly"
+            "Tapping Close on the Model sheet must dismiss it cleanly"
         )
 
         attachScreenshot(named: "04a_Live_Composer_Idle_Claude_Style")
@@ -3363,7 +3438,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
         attachScreenshot(named: "04_Live_Composed_And_Streamed_Reply")
 
-        // Verify long-pressing the user bubble exposes Rewind and presents the Confirm Undo sheet
+        // Verify long-pressing the user bubble exposes Rewind, which asks before it reverts
         // Target the bubble container: the nav title carries the same label as the prompt text.
         let sentUserBubble = app.descendants(matching: .any)["step-user-0"].firstMatch
         XCTAssertTrue(sentUserBubble.waitForExistence(timeout: 5))
@@ -3380,7 +3455,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "Long-pressing a user bubble must expose Rewind in the context menu"
         )
         // The menu item exists while the context menu is still springing in, and a tap in that window
-        // is dropped: Batch #67 tapped Rewind, the menu stayed up and no Confirm Undo sheet appeared.
+        // is dropped: Batch #67 tapped Rewind, the menu stayed up and nothing was asked.
         // Wait for the item to stop moving, then tap. If the menu is still showing afterwards the tap
         // never reached it (a delivered tap closes the menu), so tap it once more.
         var lastRewindFrame = CGRect.null
@@ -3390,7 +3465,8 @@ final class AntigravityInteractiveUITests: XCTestCase {
             return rewindMenuBtn.isHittable && frame == lastRewindFrame
         }
         rewindMenuBtn.tap()
-        let revertConfirmBtn = app.buttons["btn-confirm-user-revert"]
+        let revertAlert = app.alerts["Revert conversation to this message?"].firstMatch
+        let revertConfirmBtn = revertAlert.buttons["Revert"].firstMatch
         if !revertConfirmBtn.waitForExistence(timeout: 3), rewindMenuBtn.exists {
             print("[UITEST-DIAG] Rewind tap left the context menu open; tapping again")
             RunLoop.current.run(until: Date().addingTimeInterval(0.5))
@@ -3398,18 +3474,16 @@ final class AntigravityInteractiveUITests: XCTestCase {
         }
         XCTAssertTrue(
             revertConfirmBtn.waitForExistence(timeout: 5),
-            "Tapping Revert must present the Confirm Undo sheet with destructive Revert action"
+            "Rewind must ask with the system's alert, in the same words as every other place"
         )
-        let revertCancelBtn = app.buttons["btn-cancel-user-revert"].firstMatch
-        let revertFilesToggle = app.switches["toggle-revert-files"].firstMatch
-        XCTAssertTrue(revertCancelBtn.exists, "Confirm Undo sheet must include Cancel action")
-        XCTAssertTrue(revertFilesToggle.waitForExistence(timeout: 3), "Confirm Undo sheet must include Revert file changes toggle")
-        attachScreenshot(named: "04c_Live_Revert_Confirmation_Sheet")
-        revertCancelBtn.tap()
         XCTAssertTrue(
-            waitForNonExistence(revertConfirmBtn, timeout: 5),
-            "Tapping Cancel must dismiss the Confirm Undo sheet"
+            revertAlert.staticTexts.matching(NSPredicate(format: "label CONTAINS 'the changes to manager.go'")).firstMatch.exists,
+            "The question must say which file changes back"
         )
+        XCTAssertTrue(revertAlert.buttons["Conversation only"].exists, "The files can stay as they are")
+        attachScreenshot(named: "04c_Live_Revert_Alert")
+        revertAlert.buttons["Cancel"].firstMatch.tap()
+        XCTAssertTrue(waitForNonExistence(revertAlert, timeout: 5), "Cancel must close the question")
     }
 
     /// Domain: Flattened Settings (`UE15`: Appearance `System`/`Dark`/`Light`, Default Permissions 4 presets,
@@ -3550,31 +3624,33 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
         chatPermRow.tap()
 
-        let chatAutoRow = app.buttons["permission-row-auto"]
+        let chatAutoRow = app.buttons["preset-option-auto"]
         XCTAssertTrue(
             chatAutoRow.waitForExistence(timeout: 5),
-            "PermissionsSheetView must render permission-row-auto"
+            "PermissionsSheetView must render preset-option-auto"
         )
         XCTAssertTrue(
             waitForAppearanceOptionSelected(chatAutoRow, timeout: 4),
             "Selecting Auto in Settings must sync directly to Chat PermissionsSheetView"
         )
-        let chatTurboRow = app.buttons["permission-row-turbo"]
+        let chatTurboRow = app.buttons["preset-option-turbo"]
         XCTAssertTrue(chatTurboRow.waitForExistence(timeout: 5))
         chatTurboRow.tap()
-        XCTAssertTrue(
-            waitForAppearanceOptionSelected(chatTurboRow, timeout: 4),
-            "Tapping permission-row-turbo in Chat must select Turbo mode"
-        )
-        let permissionsDoneButton = app.buttons["btn-permissions-done"]
-        XCTAssertTrue(permissionsDoneButton.waitForExistence(timeout: 5))
-        permissionsDoneButton.tap()
+        XCTAssertTrue(waitForNonExistence(chatTurboRow, timeout: 5), "A choice applies at once and closes the sheet")
         chatAddContextBtn.tap()
         XCTAssertTrue(chatPermRow.waitForExistence(timeout: 5))
         XCTAssertTrue(
             chatPermRow.label.localizedCaseInsensitiveContains("Turbo"),
             "Changing permissions to Turbo in Chat must immediately update AddContext Permission row (got '\(chatPermRow.label)')"
         )
+        chatPermRow.tap()
+        XCTAssertTrue(
+            waitForAppearanceOptionSelected(chatTurboRow, timeout: 5),
+            "Tapping preset-option-turbo in Chat must select Turbo mode"
+        )
+        let chatBackToAddContext = app.buttons["btn-add-context-back"].firstMatch
+        XCTAssertTrue(chatBackToAddContext.waitForExistence(timeout: 5))
+        chatBackToAddContext.tap()
         let chatCloseAddContextBtn = app.buttons[PocketIonAccessibilityID.AddContext.close].firstMatch
         if chatCloseAddContextBtn.waitForExistence(timeout: 3) {
             chatCloseAddContextBtn.tap()
@@ -3695,7 +3771,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "Tapping Mark All as Read must drop live unread count to 0 unread"
         )
 
-        // 6. Reset restores default 'Last Updated', and Done dismisses the sheet
+        // 6. Reset restores default 'Last Updated', and Close (still sheet-done-btn) dismisses the sheet
         let resetButton = app.buttons["sheet-reset-btn"]
         XCTAssertTrue(resetButton.waitForExistence(timeout: 4))
         resetButton.tap()
@@ -3710,7 +3786,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         doneButton.tap()
         XCTAssertTrue(
             waitUntilElementDisappears(sortRow, timeout: 5),
-            "Tapping Done must dismiss Display Options sheet back to Sidebar"
+            "Close must dismiss the Display options sheet back to Sidebar"
         )
     }
 
@@ -3837,7 +3913,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         modelSlashRow.tap()
         let modelSheet = app.descendants(matching: .any)["model-picker-sheet"].firstMatch
         XCTAssertTrue(modelSheet.waitForExistence(timeout: 5), "Selecting /model must open Model Picker sheet")
-        app.buttons["btn-model-done"].firstMatch.tap()
+        app.buttons["btn-close-model"].firstMatch.tap()
         XCTAssertTrue(waitForNonExistence(modelSheet, timeout: 4))
 
         // 3. Composable `/` chaining + combined `@` mention selection (Rule, File, Conversation, Plugin) + chip removal + Send
@@ -3987,7 +4063,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
                     ? hostPopover.staticTexts.allElementsBoundByIndex.map(\.label)
                     : []
                 print("[UITEST-DIAG] @read miss host popover: \(popoverTexts)")
-                if hostPopover.exists { failHeader.tap() }
+                if hostPopover.exists { app.buttons["btn-sheet-close"].firstMatch.tap() }
             }
             XCTFail(
                 "Expected mention-row-file:README.md after typing '@read' in Active Chat "
@@ -4067,7 +4143,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         attachScreenshot(named: "07d_Live_Cloud_Mention_Guard")
 
         // Cloud live compose with `@rule` + `@conv` chips while `cid-arch-research` is streaming ->
-        // Send queues follow-up into `composer-queued-messages-strip`, then Steer dispatches NEXT_INVOCATION + both chips
+        // Send queues the follow-up as a bubble at the end of the chat, then Send now dispatches NEXT_INVOCATION + both chips
         let cloudRuleRow = app.buttons["mention-row-rule:AGENTS.md"].firstMatch
         XCTAssertTrue(cloudRuleRow.waitForExistence(timeout: 4), "Cloud mention popup must expose @rule:AGENTS.md")
         cloudRuleRow.tap()
@@ -4085,12 +4161,13 @@ final class AntigravityInteractiveUITests: XCTestCase {
         sendButton.tap()
 
         // UE v3 Simple: queued message appears inline at end of chat as a dimmed bubble with "Sends after this turn · Send now" caption
-        let queuedStrip = app.descendants(matching: .any)["composer-queued-messages-strip"].firstMatch
-        let queuedBubble = app.buttons["btn-queued-bubble"].firstMatch
-        let hasQueuedUI = queuedStrip.waitForExistence(timeout: 4)
-            || queuedBubble.waitForExistence(timeout: 2)
-            || waitForTextContaining("cloud steer", in: app, timeout: 4)
-        XCTAssertTrue(hasQueuedUI, "Mid-turn Send with default WHEN_IDLE must enqueue follow-up into inline dimmed queued bubble")
+        let queuedBubble = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "queued-inline-bubble-", "cloud steer")
+        ).firstMatch
+        XCTAssertTrue(
+            queuedBubble.waitForExistence(timeout: 6),
+            "Mid-turn Send with default WHEN_IDLE must enqueue follow-up into inline dimmed queued bubble"
+        )
         XCTAssertEqual(
             server.sentMessageBodiesSnapshot().count,
             countBeforeCloudQueue,
@@ -4102,27 +4179,8 @@ final class AntigravityInteractiveUITests: XCTestCase {
             RunLoop.current.run(until: Date().addingTimeInterval(0.35))
         }
         let captionSendNowBtn = app.buttons[PocketIonAccessibilityID.Queued.inlineSendNow].firstMatch
-        let sendNowFallbackBtn = app.buttons["Send now"].firstMatch
-        if captionSendNowBtn.waitForExistence(timeout: 3) {
-            captionSendNowBtn.tap()
-        } else if sendNowFallbackBtn.waitForExistence(timeout: 2) {
-            if sendNowFallbackBtn.isHittable {
-                sendNowFallbackBtn.tap()
-            } else {
-                sendNowFallbackBtn.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-            }
-        } else if queuedBubble.exists {
-            queuedBubble.tap()
-            let sendNowMenuBtn = app.buttons["btn-queued-menu-send-now"].firstMatch
-            if sendNowMenuBtn.waitForExistence(timeout: 3) {
-                sendNowMenuBtn.tap()
-            } else {
-                XCTAssertTrue(sendNowFallbackBtn.waitForExistence(timeout: 3), "Queued caption or menu must expose Send now action")
-                sendNowFallbackBtn.tap()
-            }
-        } else {
-            XCTFail("Expected Send now action in queued caption")
-        }
+        XCTAssertTrue(captionSendNowBtn.waitForExistence(timeout: 5), "The caption under the bubble must offer Send now")
+        captionSendNowBtn.tap()
 
         let cloudSteeredVerified = waitUntilCondition(timeout: 8.0) {
             let bodies = server.sentMessageBodiesSnapshot()
@@ -4746,9 +4804,14 @@ final class AntigravityInteractiveUITests: XCTestCase {
         return element.exists && element.label == expected
     }
 
-    /// Picks a project in the Home project selector menu and waits until the selector shows it.
-    /// A tap that lands while the menu is still animating in can be dropped, which left Home on
-    /// the cloud project and hid the Desktop-only Add Context rows (Batch #37).
+    /// The row of a project in Home's Project sheet. Its identifier ends with the id, which the computer gives.
+    func homeProjectOption(_ name: String, in app: XCUIApplication) -> XCUIElement {
+        app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH 'home-project-option-' AND label BEGINSWITH %@", name)
+        ).firstMatch
+    }
+
+    /// Picks a project in Home's Project sheet and waits until the chip shows it.
     func selectHomeProject(
         _ name: String,
         selector projectSelector: XCUIElement,
@@ -4756,56 +4819,22 @@ final class AntigravityInteractiveUITests: XCTestCase {
         file: StaticString = #filePath,
         line: UInt = #line
     ) {
-        let attempts = 3
-        for attempt in 0..<attempts {
-            projectSelector.tap()
-            let option = app.buttons[name].firstMatch
-            // The selector tap right after another menu closes is sometimes dropped (Batch #40), so
-            // only the last attempt fails the test when the menu row never shows.
-            guard option.waitForExistence(timeout: 5) else {
-                if attempt == attempts - 1 {
-                    XCTFail("Project \(name) must appear in Home project selector menu", file: file, line: line)
-                }
-                RunLoop.current.run(until: Date().addingTimeInterval(0.6))
-                continue
-            }
-            RunLoop.current.run(until: Date().addingTimeInterval(0.35))
-            // The menu row can exist before it is laid out or while the menu still animates in:
-            // its frame is infinite or its activation point is invalid, and `tap()` then fails the
-            // test outright (Batch scoped runs 50219208043 and 50227697967). Wait for a hit point,
-            // then fall back to tapping the row's frame centre, and otherwise reopen the menu.
-            let hitDeadline = Date().addingTimeInterval(2.5)
-            while Date() < hitDeadline && !option.isHittable {
-                RunLoop.current.run(until: Date().addingTimeInterval(0.2))
-            }
-            let rowFrame = option.frame
-            if option.isHittable {
-                option.tap()
-            } else if rowFrame.width > 0, rowFrame.height > 0, rowFrame.midX.isFinite, rowFrame.midY.isFinite {
-                app.coordinate(withNormalizedOffset: .zero)
-                    .withOffset(CGVector(dx: rowFrame.midX, dy: rowFrame.midY))
-                    .tap()
-            } else {
-                if attempt == attempts - 1 {
-                    XCTFail("Project \(name) row in the Home project selector never became tappable", file: file, line: line)
-                }
-                RunLoop.current.run(until: Date().addingTimeInterval(0.8))
-                continue
-            }
-            let deadline = Date().addingTimeInterval(3)
-            while Date() < deadline && !projectSelector.label.contains(name) {
-                RunLoop.current.run(until: Date().addingTimeInterval(0.2))
-            }
-            if projectSelector.label.contains(name) { break }
-            if attempt == attempts - 1 {
-                XCTFail(
-                    "Home project selector must switch to \(name) (still '\(projectSelector.label)')",
-                    file: file,
-                    line: line
-                )
-            }
-        }
-        // Let the menu collapse and the composer settle so the next tap gets a valid hit point.
+        let sheet = app.descendants(matching: .any)["home-project-sheet"].firstMatch
+        let option = homeProjectOption(name, in: app)
+        projectSelector.tap()
+        XCTAssertTrue(
+            option.waitForExistence(timeout: 15),
+            "Project \(name) must be in Home's Project sheet, also when the computer answers after it opened",
+            file: file, line: line
+        )
+        waitUntilStill(sheet)
+        option.tap()
+        XCTAssertTrue(waitForNonExistence(sheet, timeout: 4), "One tap picks \(name)", file: file, line: line)
+        XCTAssertTrue(
+            waitUntilCondition { projectSelector.label.contains(name) },
+            "Home's chip must say \(name), not '\(projectSelector.label)'", file: file, line: line
+        )
+        // The composer settles after the sheet, so that the next tap gets a valid hit point.
         RunLoop.current.run(until: Date().addingTimeInterval(0.5))
     }
 
@@ -4918,23 +4947,37 @@ final class AntigravityInteractiveUITests: XCTestCase {
         app.buttons["btn-add-to-message"].tap()
         XCTAssertTrue(waitForNonExistence(app.descendants(matching: .any)["add-context-workspace-picker"].firstMatch, timeout: 4))
 
-        // 4. Tap Mentions -> closes sheet & opens floating composer-mention-popup with Google Drive row -> select Conversation
+        // 4. Tap Mentions -> the list opens in the same sheet, without a Google Drive row -> pick a conversation and add it
         XCTAssertTrue(openAddContextMenu(addContextButton, in: app))
         XCTAssertTrue(app.buttons[PocketIonAccessibilityID.AddContext.mentions].waitForExistence(timeout: 5))
         app.buttons[PocketIonAccessibilityID.AddContext.mentions].tap()
-        let mentionPopup = app.descendants(matching: .any)["composer-mention-popup"].firstMatch
-        XCTAssertTrue(mentionPopup.waitForExistence(timeout: 6), "Tapping Mentions must open live floating @ mention popup")
+        let mentions = app.descendants(matching: .any)["add-context-mentions"].firstMatch
+        XCTAssertTrue(mentions.waitForExistence(timeout: 6), "Mentions must open inside Add Context")
         XCTAssertFalse(
             app.buttons["mention-row-google-drive"].exists,
-            "Desktop @ mention popup must hide unconfigured Google Drive row when plugin is not enabled"
+            "Mentions must hide an unconfigured Google Drive when the plugin is not enabled"
         )
+        let addMentions = app.buttons["btn-add-to-message"].firstMatch
+        XCTAssertTrue(addMentions.waitForExistence(timeout: 4))
+        XCTAssertFalse(addMentions.isEnabled, "Nothing is picked yet")
         let convRow = app.buttons["mention-row-conv:cid-arch-research"].firstMatch
-        XCTAssertTrue(convRow.waitForExistence(timeout: 5), "Live @ mention popup must list real conversation candidates")
+        XCTAssertTrue(convRow.waitForExistence(timeout: 5), "Mentions must list real conversation candidates")
         convRow.tap()
-        XCTAssertTrue(waitForNonExistence(mentionPopup, timeout: 4))
+        XCTAssertEqual(addMentions.label, "Add 1 to message")
+        addMentions.tap()
+        XCTAssertTrue(waitForNonExistence(mentions, timeout: 4))
+
+        // 4a. Tap Actions -> the commands open in the same sheet; Back leads to Add Context
+        XCTAssertTrue(openAddContextMenu(addContextButton, in: app))
+        app.buttons[PocketIonAccessibilityID.AddContext.actions].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["slash-menu-card"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["slash-item-plan"].firstMatch.waitForExistence(timeout: 4))
+        app.buttons["btn-add-context-back"].firstMatch.tap()
+        XCTAssertTrue(closeAddContext.waitForExistence(timeout: 4))
+        closeAddContext.tap()
+        XCTAssertTrue(waitForNonExistence(closeAddContext, timeout: 4))
 
         // 4b. Type `/` in the (still empty) composer -> floating composer-slash-popup -> select /plan.
-        // This is what the old `+` -> Actions row did for an empty draft before #482 removed that row on iOS.
         let liveComposerInput = app.descendants(matching: .any)[PocketIonAccessibilityID.Composer.textInput].firstMatch
         XCTAssertTrue(liveComposerInput.waitForExistence(timeout: 5))
         focusComposerInput(liveComposerInput, in: app)
@@ -5034,9 +5077,13 @@ final class AntigravityInteractiveUITests: XCTestCase {
             RunLoop.current.run(until: Date().addingTimeInterval(0.35))
         }
 
+        let bubbles = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH %@", "queued-inline-bubble-")
+        )
+        XCTAssertTrue(waitUntilCondition(timeout: 5) { bubbles.count >= 2 }, "Each queued message is a bubble of its own")
         XCTAssertFalse(
-            app.descendants(matching: .any)["queued-messages-sheet"].firstMatch.exists,
-            "UE v3 Simple must not present legacy queued-messages-sheet"
+            app.descendants(matching: .any)["sheet-list"].firstMatch.exists,
+            "Queued messages stand in the chat, no sheet opens for them"
         )
         XCTAssertTrue(
             waitForTextContaining("First queued task", in: app, timeout: 5),
@@ -5230,6 +5277,222 @@ final class AntigravityInteractiveUITests: XCTestCase {
             app.descendants(matching: .any)["diff-file-switcher"].firstMatch.waitForExistence(timeout: 5),
             "Go to file sheet must still open from the top-bar pill"
         )
+    }
+
+    /// Domain: Turn Diff Review (`UE12`) — the file picked under Go to file stops under the bar, not behind it.
+    func testGoToFileStopsUnderTheBar() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-verify", "UE12_TURN_DIFF_REVIEW"]
+        app.launchEnvironment["ANTIGRAVITY_UITEST_SKIP_TCC_PROMPT"] = "1"
+        app.launch()
+
+        let goToFile = app.buttons["diff-summary-pill"].firstMatch
+        XCTAssertTrue(goToFile.waitForExistence(timeout: 10), "Changes in several files must offer Go to file")
+        let firstHead = app.descendants(matching: .any)["diff-file-header-0"].firstMatch
+        XCTAssertTrue(waitUntilResting(firstHead, for: 1), "The list must come to rest")
+        XCTAssertGreaterThanOrEqual(
+            firstHead.frame.minY,
+            goToFile.frame.maxY + 16,
+            "The page must open at the top of the list, not with its first rows under the bar"
+        )
+
+        // The files below have to be open, or the list is too short to bring the second one up to the bar.
+        for index in [3, 2] {
+            let head = app.descendants(matching: .any)["diff-file-header-\(index)"].firstMatch
+            XCTAssertTrue(head.exists, "The list must show file \(index)")
+            head.tap()
+        }
+        goToFile.tap()
+        let row = app.descendants(matching: .any)["diff-file-row-1"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5), "Go to file must list the second file")
+        row.tap()
+        XCTAssertTrue(
+            waitForNonExistence(app.descendants(matching: .any)["diff-file-switcher"].firstMatch, timeout: 5),
+            "Picking a file must close the list"
+        )
+
+        let head = app.descendants(matching: .any)["diff-file-header-1"].firstMatch
+        XCTAssertTrue(waitUntilResting(head, for: 1), "The picked file must come to rest")
+        XCTAssertEqual(
+            head.frame.minY,
+            goToFile.frame.maxY + 16,
+            accuracy: 2,
+            "The head of the picked file must stop right under the bar, fully visible"
+        )
+    }
+
+    // MARK: - The one top bar (`UE18_TOP_BAR`)
+
+    private static let topBarEdge: CGFloat = 16
+    private static let topBarGap: CGFloat = 12
+    private static let topBarButton: CGFloat = 44
+    private static let topBarUnderButtons: CGFloat = 16
+
+    /// Domain: Top bar (`UE18`) — every kind of bar, light and dark, at the usual and at very large text.
+    func testTopBarLooksRightAtNormalAndLargeText() throws {
+        for appearance in ["light", "dark"] {
+            for (category, percent) in [
+                ("UICTContentSizeCategoryL", 100),
+                ("UICTContentSizeCategoryAccessibilityL", 200),
+            ] {
+                let app = XCUIApplication()
+                app.launchArguments = [
+                    "--ui-showcase", "UE18_TOP_BAR",
+                    "--ui-appearance", appearance,
+                    "-UIPreferredContentSizeCategoryName", category,
+                ]
+                app.launchEnvironment["ANTIGRAVITY_UITEST_SKIP_TCC_PROMPT"] = "1"
+                app.launch()
+
+                let first = app.descendants(matching: .any)["top-bar-sample-1"].firstMatch
+                XCTAssertTrue(first.waitForExistence(timeout: 10), "The scene must show its bars")
+                attachScreenshot(named: "UE18_TOP_BAR_\(appearance.uppercased())_\(percent)")
+
+                for number in 1...8 {
+                    checkTopBarSample(number, isLargeText: percent == 200, in: app)
+                }
+                if percent == 100 {
+                    checkTopBarTitleGetsSmallerBeforeItIsCut(in: app)
+                } else {
+                    // The bars of the conversation are below the first screen.
+                    let last = app.descendants(matching: .any)["top-bar-sample-8"].firstMatch
+                    for _ in 0..<6 where last.frame.maxY > app.frame.maxY { app.swipeUp() }
+                    XCTAssertTrue(waitUntilResting(last, for: 0.6), "The scene must come to rest")
+                    XCTAssertLessThanOrEqual(last.frame.maxY, app.frame.maxY, "The scene must show its last bar")
+                    attachScreenshot(named: "UE18_TOP_BAR_\(appearance.uppercased())_\(percent)_END")
+                }
+                app.terminate()
+            }
+        }
+    }
+
+    /// Bar 1 has room for its title. That of bar 2 is too long even at the smallest size.
+    private func checkTopBarTitleGetsSmallerBeforeItIsCut(in app: XCUIApplication) {
+        let heights = [1, 2].map { number in
+            app.descendants(matching: .any)["top-bar-sample-\(number)"].firstMatch
+                .staticTexts["page-bar-title"].firstMatch.frame.height
+        }
+        XCTAssertGreaterThan(heights[0], 0)
+        XCTAssertEqual(heights[1] / heights[0], 0.8, accuracy: 0.03, "A long title is 80% of a short one: \(heights)")
+    }
+
+    private func checkTopBarSample(_ number: Int, isLargeText: Bool, in app: XCUIApplication) {
+        let sample = app.descendants(matching: .any)["top-bar-sample-\(number)"].firstMatch
+        let name = "Bar \(number), \(isLargeText ? "large" : "usual") text"
+        XCTAssertTrue(sample.exists, "\(name) must be there")
+        let buttons = sample.buttons.allElementsBoundByIndex.map(\.frame).sorted { $0.minX < $1.minX }
+        guard let left = buttons.first, let right = buttons.last else {
+            return XCTFail("\(name) must have a button")
+        }
+        for button in buttons {
+            XCTAssertEqual(button.width, Self.topBarButton, accuracy: 1, "\(name): width of a button")
+            XCTAssertEqual(button.height, Self.topBarButton, accuracy: 1, "\(name): height of a button")
+        }
+        XCTAssertEqual(left.minX, Self.topBarEdge, accuracy: 1, "\(name): the first button's edge")
+        if buttons.count > 1 {
+            XCTAssertEqual(right.maxX, app.frame.maxX - Self.topBarEdge, accuracy: 1, "\(name): the last button's edge")
+        }
+
+        let titles = sample.staticTexts.matching(identifier: "page-bar-title")
+        // Bar 5 has no title, bar 6 the computer's capsule in its place.
+        guard number != 5, number != 6 else {
+            return XCTAssertEqual(titles.count, 0, "\(name) has no title")
+        }
+        XCTAssertEqual(titles.count, 1, "\(name) must have its title once")
+        let title = titles.firstMatch.frame
+        if isLargeText {
+            XCTAssertGreaterThanOrEqual(title.minY, left.maxY, "\(name): the title goes under the buttons")
+            XCTAssertEqual(title.minX, Self.topBarEdge, accuracy: 1, "\(name): the title's edge")
+            XCTAssertLessThanOrEqual(title.maxX, app.frame.maxX - Self.topBarEdge + 1, "\(name): the title stays on the page")
+        } else {
+            XCTAssertEqual(title.minX, left.maxX + Self.topBarGap, accuracy: 1, "\(name): the title starts beside the button")
+            if buttons.count > 1 {
+                XCTAssertLessThanOrEqual(title.maxX, buttons[1].minX, "\(name): the title ends before the buttons")
+            }
+        }
+    }
+
+    /// Domain: Top bar (`UE18`) — going from page to page, the button at the left never moves, and what a page shows
+    /// first is always as far under it.
+    func testEveryPageHasTheSameTopBar() throws {
+        let app = XCUIApplication()
+        app.launchEnvironment["ANTIGRAVITY_UITEST_SKIP_TCC_PROMPT"] = "1"
+        var places: [(page: String, frame: CGRect)] = []
+
+        func open(_ scene: String, as kind: String = "--ui-verify") {
+            app.terminate()
+            app.launchArguments = [kind, scene, "--ui-appearance", "light"]
+            app.launch()
+        }
+        func checkStart(of first: XCUIElement, on page: String) throws {
+            XCTAssertTrue(first.waitForExistence(timeout: 10), "\(page) must show what comes first")
+            XCTAssertTrue(waitUntilResting(first, for: 0.6), "\(page) must come to rest")
+            let button = try XCTUnwrap(places.last).frame
+            XCTAssertEqual(first.frame.minY - button.maxY, Self.topBarUnderButtons, accuracy: 1, "\(page): its first thing")
+        }
+        func note(_ page: String, _ identifier: String) {
+            let button = app.buttons[identifier].firstMatch
+            XCTAssertTrue(button.waitForExistence(timeout: 10), "\(page) must have \(identifier)")
+            XCTAssertTrue(waitUntilResting(button, for: 0.6), "\(page) must come to rest")
+            places.append((page, button.frame))
+        }
+
+        open("settings")
+        note("Settings", "btn-settings-back")
+        let appearanceRow = app.buttons["row-settings-appearance"].firstMatch
+        scrollUntilHittable(appearanceRow, in: app)
+        appearanceRow.tap()
+        note("Appearance", "btn-settings-subpage-back")
+        app.buttons["btn-settings-subpage-back"].tap()
+
+        let aboutRow = app.buttons["row-settings-about"].firstMatch
+        XCTAssertTrue(aboutRow.waitForExistence(timeout: 5))
+        scrollUntilHittable(aboutRow, in: app)
+        aboutRow.tap()
+        note("About", "btn-about-back")
+        for (page, row, back) in [
+            ("Features & What's New", "row-about-features", "btn-features-back"),
+            ("Acknowledgements", "row-about-acknowledgements", "btn-licenses-back"),
+        ] {
+            let element = app.buttons[row].firstMatch
+            XCTAssertTrue(element.waitForExistence(timeout: 5), "About must have \(row)")
+            scrollUntilHittable(element, in: app)
+            element.tap()
+            note(page, back)
+            app.buttons[back].tap()
+        }
+
+        for (page, scene, back) in [
+            ("Home", "agents-home", "btn-sidebar"),
+            ("Automations", "automations", "btn-sidebar"),
+            ("One automation", "automation-detail", "btn-back-automations"),
+            ("Plugins", "rules-and-skills", "btn-back"),
+            ("Plan", "plan-review", "btn-back-from-plan"),
+            ("Changes", "turn-diff-review", "btn-back-from-diff"),
+            ("Conversation", "chat-and-composer", "btn-back-sessions"),
+        ] {
+            open(scene)
+            note(page, back)
+            if page == "Home" {
+                // The lists make the greeting small. Its text is as high as the mark beside it.
+                try checkStart(of: app.staticTexts[PocketIonAccessibilityID.Home.heroSubtitle].firstMatch, on: page)
+            }
+        }
+
+        open("UE18B_ARTIFACT_PAGE", as: "--ui-showcase")
+        note("Artifact", "btn-artifact-viewer-close")
+        try checkStart(of: app.webViews.firstMatch, on: "Artifact")
+
+        let first = try XCTUnwrap(places.first).frame
+        XCTAssertEqual(first.width, Self.topBarButton, accuracy: 1)
+        XCTAssertEqual(first.height, Self.topBarButton, accuracy: 1)
+        XCTAssertEqual(first.minX, Self.topBarEdge, accuracy: 1)
+        for (page, frame) in places {
+            XCTAssertEqual(frame.minX, first.minX, accuracy: 1, "\(page): left edge")
+            XCTAssertEqual(frame.minY, first.minY, accuracy: 1, "\(page): top edge")
+            XCTAssertEqual(frame.width, first.width, accuracy: 1, "\(page): width")
+            XCTAssertEqual(frame.height, first.height, accuracy: 1, "\(page): height")
+        }
     }
 
     /// Domain: Steps v4 Rail (`UE07E`..`UE07H`) — Verifies the hairline rail across running (collapsed by default),
@@ -5703,9 +5966,12 @@ final class AntigravityInteractiveUITests: XCTestCase {
         server.setConversationListFailing(true)
         app.buttons[PocketIonAccessibilityID.Home.sidebarButton].firstMatch.tap()
         XCTAssertTrue(app.buttons["drawer-conv-cid-sample-review"].waitForExistence(timeout: 12))
-        // Home keeps its own notice behind the sidebar, so look for the button that can be tapped.
+        // Home keeps its own notice behind the sidebar, so look for the button that can be tapped. While the app
+        // asks for the list the button stays, says so in its value and takes no tap.
         func visibleRetryButton() -> XCUIElement? {
-            retryButtons.allElementsBoundByIndex.first { $0.exists && $0.isHittable }
+            retryButtons.allElementsBoundByIndex.first {
+                $0.exists && $0.isHittable && ($0.value as? String ?? "").isEmpty
+            }
         }
         XCTAssertTrue(
             waitUntilCondition(timeout: 20) { visibleRetryButton() != nil },
@@ -5872,6 +6138,11 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(
             unreadSheet.waitForExistence(timeout: 5),
             "Tapping home-unread-overflow must open home-unread-sheet"
+        )
+        assertHomeListFrame(unreadSheet, in: app)
+        XCTAssertTrue(
+            unreadSheet.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Unread · ")).firstMatch.exists,
+            "The title says how many"
         )
         let sheetTime = unreadSheet.descendants(matching: .any)["row-time-cid-extra-unread-4"].firstMatch
         XCTAssertTrue(sheetTime.waitForExistence(timeout: 5), "A row in the sheet must show its time, as on Home")

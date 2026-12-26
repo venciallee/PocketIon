@@ -67,7 +67,7 @@ struct ApprovalCheckButton: View {
             .frame(maxWidth: .infinity, minHeight: 44)
             .contentShape(Rectangle())
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedOpacity: 0.6))
+        .buttonStyle(AntigravityTactileButtonStyle())
         .disabled(!canCheck)
         .accessibilityIdentifier("btn-chat-check-approval")
     }

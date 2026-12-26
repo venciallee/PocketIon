@@ -226,6 +226,45 @@ class MarkReadPersistenceTest {
         assertTrue(coordinator.conversationSyncStore.pendingMarkReadSnapshot().isEmpty())
     }
 
+    private fun markingUnreadDropsTheWaitingMarkRead(markUnread: ConversationSyncStore.(String) -> Unit) = runTest {
+        val told = mutableListOf<String>()
+        val prefs = InMemoryPreferencesStore()
+        val coordinator = makeCoordinator(
+            preferencesStore = prefs,
+            mockResponder = { path ->
+                if (path.contains("UpdateConversationAnnotations")) told += path
+                HttpStatusCode.OK to "{}"
+            },
+        )
+        val store = coordinator.conversationSyncStore
+        val unread = makeUnreadSummary("cid-again")
+        store.upsertSummary(unread)
+        assertEquals(MarkReadOutcome.QUEUED_PENDING, coordinator.markRead("cid-again", nowEpochMs = baseNowMs))
+
+        store.markUnread("cid-again")
+
+        assertTrue(store.pendingMarkReadSnapshot().isEmpty())
+        assertTrue(store.mergeIncomingSummary(existing = store.state.value.summaries.first(), incoming = unread).isUnread)
+        assertTrue(makeCoordinator(preferencesStore = prefs).conversationSyncStore.pendingMarkReadSnapshot().isEmpty())
+        coordinator.connectDirectLan(
+            endpointUrlString = localTestEndpoint,
+            csrfToken = "test-csrf",
+            hostName = "studio-box",
+            startSummaryStream = false,
+        )
+        assertEquals(0, coordinator.flushPendingMarkReadRecords())
+        assertEquals(emptyList(), told)
+        assertTrue(store.state.value.summaries.first { it.cascadeId == "cid-again" }.isUnread)
+    }
+
+    @Test
+    fun aConversationMarkedUnreadStaysUnreadWhileAMarkReadWaits() =
+        markingUnreadDropsTheWaitingMarkRead { setUnread(cascadeId = it, isUnread = true) }
+
+    @Test
+    fun conversationsMarkedUnreadTogetherStayUnreadWhileAMarkReadWaits() =
+        markingUnreadDropsTheWaitingMarkRead { setUnreadBatch(cascadeIds = listOf(it), isUnread = true) }
+
     /** Each refusal the platform is told of, and whether the conversation was unread again by then. */
     private fun AntigravityCoreCoordinator.recordRefusals(): List<Pair<String, Boolean>> {
         val refusals = mutableListOf<Pair<String, Boolean>>()
@@ -283,7 +322,7 @@ class MarkReadPersistenceTest {
         assertEquals(MarkReadOutcome.QUEUED_PENDING, timeoutCoordinator.markRead("cid-timeout", nowEpochMs = baseNowMs))
         assertFalse(timeoutCoordinator.syncState.value.summaries.first { it.cascadeId == "cid-timeout" }.isUnread)
         assertEquals(1, timeoutCoordinator.conversationSyncStore.pendingMarkReadSnapshot().size)
-        assertNull(timeoutCoordinator.capabilityErrorBanner.value)
+        assertNull(timeoutCoordinator.currentActionFeedback.value)
 
         // 2. Explicit host refusal (403 Forbidden) reverts to unread, drops pending record, and emits no toast
         val refusalPrefs = InMemoryPreferencesStore()
@@ -309,7 +348,7 @@ class MarkReadPersistenceTest {
         assertEquals(MarkReadOutcome.REFUSED, refusalCoordinator.markRead("cid-refused", nowEpochMs = baseNowMs, emitErrors = false))
         assertTrue(refusalCoordinator.syncState.value.summaries.first { it.cascadeId == "cid-refused" }.isUnread)
         assertTrue(refusalCoordinator.conversationSyncStore.pendingMarkReadSnapshot().isEmpty())
-        assertNull(refusalCoordinator.capabilityErrorBanner.value)
+        assertNull(refusalCoordinator.currentActionFeedback.value)
         assertEquals(listOf("cid-refused" to true), refused, "The platform hears of it when the conversation is unread again")
 
         // Direct classification checks

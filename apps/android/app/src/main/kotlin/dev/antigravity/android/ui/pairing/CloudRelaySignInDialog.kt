@@ -52,9 +52,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import dev.antigravity.android.core.platform.AndroidHeadlessCookieRenewer
 import dev.antigravity.android.core.platform.CloudRelayCookieBridge
-import dev.antigravity.android.core.ui.components.PocketIonButtonSize
+import dev.antigravity.android.core.ui.components.PocketIonConfirmActions
 import dev.antigravity.android.core.ui.components.PocketIonModalDialog
-import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
@@ -623,7 +622,7 @@ fun CloudRelaySignInScreen(
 }
 
 /**
- * In-window Material 3 overlay dialog for entering or pasting a Desktop Remote Control QR link
+ * Dialog for entering or pasting a Desktop Remote Control QR link
  * (`https://antigravity.google.com/r/<uuid>` or `pocketion://pair?...`). Android users can also scan
  * the QR directly with the system camera because `MainActivity` registers `pocketion://` and
  * `https://antigravity.google.com/r/` deep links.
@@ -646,17 +645,12 @@ fun RemoteControlLinkDialog(
         icon = Icons.Rounded.QrCodeScanner,
         iconSlot = PocketIonAccentSlot.ION_BLUE,
         actions = {
-            PocketIonTextActionButton(
-                text = tr("Cancel", "取消"),
-                onClick = onDismiss,
-                tint = colors.inkSecondary,
-            )
-            PocketIonPrimaryButton(
-                text = tr("Continue", "继续"),
-                onClick = { onSubmitLink(linkText.trim()) },
-                enabled = linkText.trim().isNotEmpty(),
-                size = PocketIonButtonSize.SMALL_40,
-                modifier = Modifier.testTag("btn-submit-remote-link"),
+            PocketIonConfirmActions(
+                confirmText = tr("Continue", "继续"),
+                onConfirm = { onSubmitLink(linkText.trim()) },
+                onDismiss = onDismiss,
+                isConfirmEnabled = linkText.trim().isNotEmpty(),
+                confirmTestTag = "btn-submit-remote-link",
             )
         },
         body = {

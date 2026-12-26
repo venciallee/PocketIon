@@ -34,10 +34,11 @@ public struct HomeGreetingGeometry: Equatable, Sendable {
     public static let smallBadge = PocketIonSpec.Tile.homeSmall
     /// Left edge of the text beside the small badge.
     public static let smallTextLeading = smallBadge + 12
-    /// Room over the large badge.
-    public static let largeTop: CGFloat = 21
+    /// Room over the large badge. What every page has under its bar comes on top (`TopBarPolicy.contentTop`).
+    public static let largeTop: CGFloat = 11
 
-    private static let smallTop: CGFloat = 10
+    /// The small one starts where every page does.
+    private static let smallTop: CGFloat = 0
     private static let badgeToHello: CGFloat = 14
     private static let helloToTitle: CGFloat = 6
     private static let titleToLists: CGFloat = 14

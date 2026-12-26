@@ -10,8 +10,6 @@ public enum PocketIonSheetDetentPreset: Sendable, Equatable {
     case mediumLarge
     /// Tall 80% → Large sheet (`[.fraction(0.80), .large]`, e.g. Model, Permissions, Add Context).
     case tallLarge
-    /// Compact 55% → Large sheet (`[.fraction(0.55), .large]`, e.g. Display Options, Queued).
-    case compactLarge
     /// Large-only modal sheet (`[.large]`, e.g. Search, Full Artifact Viewer).
     case largeOnly
     /// Custom detent set.
@@ -21,7 +19,6 @@ public enum PocketIonSheetDetentPreset: Sendable, Equatable {
         switch self {
         case .mediumLarge: return [.medium, .large]
         case .tallLarge: return [.fraction(0.80), .large]
-        case .compactLarge: return [.fraction(0.55), .large]
         case .largeOnly: return [.large]
         case .custom(let set): return set
         }
@@ -51,16 +48,22 @@ public extension View {
 /// Circular `40×40pt` (or `36×36pt`) glass-nested icon button sitting inside a Liquid Glass sheet
 /// (`xmark`, `checkmark`, `chevron.left`, `pencil`, `trash`). Uses lightweight nested fill with
 /// zero double `.glassEffect()` and guaranteed `44pt` minimum touch target.
+/// While it works (`isLoading`) a ring takes the place of its glyph; `workingLabel` is read aloud.
 public struct PocketIonSheetNestedIconButton: View {
+    @Environment(\.isEnabled) private var isEnabled
+
     public var systemImage: String
     public var diameter: CGFloat
     public var iconSize: CGFloat
     public var iconWeight: Font.Weight
     public var iconTint: Color
     public var isLoading: Bool
+    public var workingLabel: String?
     public var accessibilityLabel: String
     public var accessibilityIdentifier: String?
     public var action: () -> Void
+
+    @State private var showsRing = false
 
     public init(
         systemImage: String,
@@ -69,6 +72,7 @@ public struct PocketIonSheetNestedIconButton: View {
         iconWeight: Font.Weight = .semibold,
         iconTint: Color = AntigravityTheme.inkReading,
         isLoading: Bool = false,
+        workingLabel: String? = nil,
         accessibilityLabel: String,
         accessibilityIdentifier: String? = nil,
         action: @escaping () -> Void
@@ -79,25 +83,21 @@ public struct PocketIonSheetNestedIconButton: View {
         self.iconWeight = iconWeight
         self.iconTint = iconTint
         self.isLoading = isLoading
+        self.workingLabel = workingLabel
         self.accessibilityLabel = accessibilityLabel
         self.accessibilityIdentifier = accessibilityIdentifier
         self.action = action
     }
 
     public var body: some View {
-        Button(action: action) {
-            Group {
-                if isLoading {
-                    AntigravityRunningArcIndicatorView(
-                        isAnimated: true,
-                        size: PocketIonMetrics.Progress.inlineRingSize,
-                        tint: iconTint
-                    )
-                } else {
-                    Image(systemName: systemImage)
-                        .font(.system(size: iconSize, weight: iconWeight))
-                        .foregroundStyle(iconTint)
-                }
+        Button {
+            guard WorkingButton.takesTaps(isEnabled: isEnabled, isWorking: isLoading) else { return }
+            action()
+        } label: {
+            PocketIonWorkingLabel(showsRing: showsRing, tint: iconTint) {
+                Image(systemName: systemImage)
+                    .font(.system(size: iconSize, weight: iconWeight))
+                    .foregroundStyle(iconTint)
             }
             .frame(width: diameter, height: diameter)
             .pocketIonGlassNestedSurface(.sheetNestedControl, in: Circle())
@@ -107,14 +107,19 @@ public struct PocketIonSheetNestedIconButton: View {
             )
             .contentShape(Rectangle())
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.92, pressedOpacity: 0.80))
+        .buttonStyle(AntigravityTactileButtonStyle())
+        .pocketIonWorking(isLoading, showsRing: $showsRing, saying: workingLabel, touchShape: Rectangle())
         .accessibilityLabel(accessibilityLabel)
         .modifier(OptionalAccessibilityIdentifierModifier(identifier: accessibilityIdentifier))
     }
 }
 
 /// Compact `36pt` glass-nested capsule pill button inside a sheet card (e.g. `Steer` with amber bolt in Board 045).
+/// While it works (`isLoading`) a ring takes the place of its words and it keeps its size; `workingLabel` is read aloud.
 public struct PocketIonSheetNestedPillButton: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.isEnabled) private var isEnabled
+
     public var title: String
     public var leadingSystemImage: String?
     public var leadingIconColor: Color?
@@ -125,8 +130,12 @@ public struct PocketIonSheetNestedPillButton: View {
     public var maxPointSize: CGFloat
     public var horizontalPadding: CGFloat
     public var height: CGFloat
+    public var isLoading: Bool
+    public var workingLabel: String?
     public var accessibilityIdentifier: String?
     public var action: () -> Void
+
+    @State private var showsRing = false
 
     public init(
         _ title: String,
@@ -138,6 +147,8 @@ public struct PocketIonSheetNestedPillButton: View {
         maxPointSize: CGFloat = 17,
         horizontalPadding: CGFloat = PocketIonSpacing.s16,
         height: CGFloat = PocketIonMetrics.Button.compactHeight,
+        isLoading: Bool = false,
+        workingLabel: String? = nil,
         accessibilityIdentifier: String? = nil,
         action: @escaping () -> Void
     ) {
@@ -150,26 +161,34 @@ public struct PocketIonSheetNestedPillButton: View {
         self.maxPointSize = maxPointSize
         self.horizontalPadding = horizontalPadding
         self.height = height
+        self.isLoading = isLoading
+        self.workingLabel = workingLabel
         self.accessibilityIdentifier = accessibilityIdentifier
         self.action = action
     }
 
     public var body: some View {
-        Button(action: action) {
-            HStack(spacing: PocketIonSpacing.s6) {
-                if let leadingSystemImage {
-                    Image(systemName: leadingSystemImage)
-                        .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
-                        .foregroundStyle(leadingIconColor ?? foregroundColor)
-                        .accessibilityHidden(true)
+        Button {
+            guard WorkingButton.takesTaps(isEnabled: isEnabled, isWorking: isLoading) else { return }
+            action()
+        } label: {
+            PocketIonWorkingLabel(showsRing: showsRing, tint: foregroundColor) {
+                HStack(spacing: PocketIonSpacing.s6) {
+                    if let leadingSystemImage {
+                        Image(systemName: leadingSystemImage)
+                            .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
+                            .foregroundStyle(leadingIconColor ?? foregroundColor)
+                            .accessibilityHidden(true)
+                    }
+                    Text(title)
+                        .pocketIonFont(textStyle, maxPointSize: maxPointSize)
+                        .foregroundStyle(foregroundColor)
+                        .pocketIonButtonTitleLines()
                 }
-                Text(title)
-                    .pocketIonFont(textStyle, maxPointSize: maxPointSize)
-                    .foregroundStyle(foregroundColor)
-                    .lineLimit(1)
             }
             .padding(.horizontal, horizontalPadding)
-            .frame(height: height)
+            .padding(.vertical, dynamicTypeSize.isAccessibilitySize ? PocketIonSpacing.s8 : 0)
+            .frame(minHeight: height)
             .background {
                 if isProminent {
                     Capsule().fill(AntigravityTheme.monochromeCTABackground)
@@ -177,10 +196,17 @@ public struct PocketIonSheetNestedPillButton: View {
                     Color.clear.pocketIonGlassNestedSurface(.sheetNestedControl, in: Capsule())
                 }
             }
-            .contentShape(Capsule())
+            .contentShape(touchShape)
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.95, pressedOpacity: 0.84))
+        .buttonStyle(AntigravityTactileButtonStyle())
+        .pocketIonWorking(isLoading, showsRing: $showsRing, saying: workingLabel, touchShape: touchShape)
+        // The title is transparent under the ring, and VoiceOver leaves out what is transparent.
+        .accessibilityLabel(title)
         .modifier(OptionalAccessibilityIdentifierModifier(identifier: accessibilityIdentifier))
+    }
+
+    private var touchShape: some Shape {
+        Capsule().pocketIonTouchTarget(height: height)
     }
 }
 
@@ -268,95 +294,6 @@ public extension PocketIonSheetHeaderBar where Leading == EmptyView, Trailing ==
     }
 }
 
-/// The sheet before `PocketIonModalSheet`: a title between two views of the caller's, and margins of its own.
-/// Its six callers move over in UE PRs 22 and 23, then it goes.
-public struct PocketIonTitledSheet<Leading: View, Trailing: View, Content: View, Footer: View>: View {
-    public var title: String
-    public var subtitle: String?
-    public var isPresentedAsNativeSheet: Bool
-    public var contentHorizontalPadding: CGFloat
-    public var contentSpacing: CGFloat
-    /// A full-height sheet that is a page of its own: the page colour behind the same solid cards as the tabs.
-    public var isPage: Bool
-    /// The sheet is as tall as its content and sets its own presentation height.
-    public var fitsContent: Bool
-    private let leading: Leading
-    private let trailing: Trailing
-    private let content: Content
-    private let footer: Footer
-
-    @State private var measured = PocketIonSheetMeasures()
-
-    /// Only until the first measurement, which comes before the sheet is on screen.
-    private static var estimatedHeight: CGFloat { 400 }
-
-    public init(
-        title: String,
-        subtitle: String? = nil,
-        isPresentedAsNativeSheet: Bool = true,
-        contentHorizontalPadding: CGFloat = PocketIonSpacing.s14,
-        contentSpacing: CGFloat = PocketIonSpacing.s14,
-        isPage: Bool = false,
-        fitsContent: Bool = false,
-        @ViewBuilder leading: () -> Leading,
-        @ViewBuilder trailing: () -> Trailing,
-        @ViewBuilder content: () -> Content,
-        @ViewBuilder footer: () -> Footer
-    ) {
-        self.title = title
-        self.subtitle = subtitle
-        self.isPresentedAsNativeSheet = isPresentedAsNativeSheet
-        self.contentHorizontalPadding = contentHorizontalPadding
-        self.contentSpacing = contentSpacing
-        self.isPage = isPage
-        self.fitsContent = fitsContent
-        self.leading = leading()
-        self.trailing = trailing()
-        self.content = content()
-        self.footer = footer()
-    }
-
-    public var body: some View {
-        if fitsContent {
-            let height = measured.header + measured.rows + measured.pinned
-            sheet.modifier(
-                PocketIonFittedSheetPresentation(contentHeight: measured.rows > 0 ? height : Self.estimatedHeight)
-            )
-        } else {
-            sheet
-        }
-    }
-
-    private var sheet: some View {
-        PocketIonSheetFrame(isPage: isPage, isNativeSheet: isPresentedAsNativeSheet, measured: $measured) {
-            PocketIonSheetHeaderBar(
-                title: title,
-                subtitle: subtitle,
-                horizontalPadding: contentHorizontalPadding,
-                leading: { leading },
-                trailing: { trailing }
-            )
-            .padding(.top, isPage ? PocketIonSpacing.pageSheetHeaderTop : PocketIonSpacing.s10)
-            .padding(.bottom, isPage ? PocketIonSpacing.s10 : PocketIonSpacing.s8)
-        } content: {
-            ScrollView(.vertical, showsIndicators: true) {
-                VStack(alignment: .leading, spacing: contentSpacing) {
-                    content
-                }
-                .padding(.horizontal, contentHorizontalPadding)
-                .padding(.top, PocketIonSpacing.s4)
-                .padding(.bottom, PocketIonSpacing.s20)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measured.rows = $0 }
-            }
-            // The bottom margin above already clears the home indicator, and it is part of the measured height.
-            .ignoresSafeArea(.container, edges: fitsContent ? .bottom : [])
-            .antigravitySoftVerticalScrollEdges()
-        } pinned: {
-            footer
-        }
-    }
-}
-
 /// A sheet as tall as what it shows, up to the full height. While `expandedDetents` is set the sheet uses those
 /// instead, for a state that needs the room (typing, browsing files).
 /// The system insets a sheet below full height and draws it smaller. With `fullHeight` known, content that
@@ -420,45 +357,6 @@ public struct PocketIonSheetSurface: ViewModifier {
         } else {
             content.antigravityLiquidGlassSheetSurface(isNativeSheet: isNativeSheet)
         }
-    }
-}
-
-public extension PocketIonTitledSheet where Leading == EmptyView, Trailing == PocketIonSheetNestedIconButton, Footer == EmptyView {
-    /// Ergonomic modal sheet with centered title, circular `xmark` close button, and scrollable content.
-    init(
-        title: String,
-        subtitle: String? = nil,
-        isPresentedAsNativeSheet: Bool = true,
-        contentHorizontalPadding: CGFloat = PocketIonSpacing.s14,
-        contentSpacing: CGFloat = PocketIonSpacing.s14,
-        closeAccessibilityLabel: String = "Close",
-        closeAccessibilityIdentifier: String = "btn-sheet-close",
-        fitsContent: Bool = false,
-        onClose: @escaping () -> Void,
-        @ViewBuilder content: () -> Content
-    ) {
-        self.init(
-            title: title,
-            subtitle: subtitle,
-            isPresentedAsNativeSheet: isPresentedAsNativeSheet,
-            contentHorizontalPadding: contentHorizontalPadding,
-            contentSpacing: contentSpacing,
-            fitsContent: fitsContent,
-            leading: { EmptyView() },
-            trailing: {
-                PocketIonSheetNestedIconButton(
-                    systemImage: "xmark",
-                    diameter: 40,
-                    iconSize: 15,
-                    iconWeight: .bold,
-                    accessibilityLabel: closeAccessibilityLabel,
-                    accessibilityIdentifier: closeAccessibilityIdentifier,
-                    action: onClose
-                )
-            },
-            content: content,
-            footer: { EmptyView() }
-        )
     }
 }
 
@@ -535,7 +433,7 @@ public struct PocketIonSheetActionTile: View {
             .pocketIonGlassNestedSurface(.sheetNestedGroup, in: shape)
             .contentShape(shape)
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.97, pressedOpacity: 0.86))
+        .buttonStyle(.pocketIonRow)
         .modifier(OptionalAccessibilityIdentifierModifier(identifier: accessibilityIdentifier))
     }
 }

@@ -23,21 +23,51 @@ public data class SheetListFailure(
     public fun message(computer: String, language: AppLanguage): String = when (kind) {
         Kind.SIGN_IN -> when {
             !isHostRefusal -> UeWords.googleSignInExpired(language)
-            // Not at the start of the sentence, so without its capital.
-            else -> UeWords.signInAgain(
-                computer.trim().ifEmpty { UeWords.theComputer(language).replaceFirstChar { it.lowercase() } },
-                language,
-            )
+            else -> ComputerWords.signInAgain(computer, language)
         }
-        Kind.OTHER -> UeWords.answeredWithError(sheetComputerName(computer, language), language)
-        Kind.NO_ANSWER -> UeWords.didntAnswer(sheetComputerName(computer, language), language)
+        Kind.OTHER -> ComputerWords.answeredWithError(computer, language)
+        Kind.NO_ANSWER -> ComputerWords.didntAnswer(computer, language)
     }
 
-    public companion object
-}
+    /** The reason in a line that has said what went wrong. That the computer is offline says more than that it didn't answer. */
+    public fun why(computer: String, isOffline: Boolean, language: AppLanguage): String =
+        if (isOffline && kind != Kind.SIGN_IN) {
+            ComputerWords.isOffline(computer, language)
+        } else {
+            message(computer, language)
+        }
 
-private fun sheetComputerName(computer: String, language: AppLanguage): String =
-    computer.trim().ifEmpty { UeWords.theComputer(language) }
+    public companion object {
+        /**
+         * Where only the words of an error came through (`WorkspaceFileSearchResult.errorMessage`). `null`: none came.
+         * What the computer said may name any file, so "HTTP 500: open /srv/app-403" is decided by its code, and a path in
+         * a sentence of the app counts for nothing.
+         */
+        public fun from(message: String?, needsGoogleSignIn: Boolean = false): SheetListFailure? {
+            val detail = message?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+            if (needsGoogleSignIn) return SheetListFailure(Kind.SIGN_IN, detail, isHostRefusal = false)
+            val code = httpCode.find(detail)?.groupValues?.get(1)?.toIntOrNull()
+            val words = detail.split(' ').filterNot { '/' in it }.joinToString(" ").lowercase()
+            val kind = when {
+                code != null -> when (code) {
+                    401, 403 -> Kind.SIGN_IN
+                    in noAnswerCodes -> Kind.NO_ANSWER
+                    else -> Kind.OTHER
+                }
+                words.startsWith("unauthorized") -> Kind.SIGN_IN
+                noAnswerWords.any { it in words } -> Kind.NO_ANSWER
+                else -> Kind.OTHER
+            }
+            return SheetListFailure(kind, detail)
+        }
+
+        /** -1: the connection broke. */
+        public val noAnswerCodes: Set<Int> = setOf(-1, 408, 502, 503, 504)
+
+        private val httpCode = Regex("^http (?:error )?(-?\\d+)\\b", RegexOption.IGNORE_CASE)
+        private val noAnswerWords = listOf("timed out", "offline", "disconnected", "connection")
+    }
+}
 
 /**
  * What a sheet with a list shows, the same for every list (`v2-ds-sheets`). Swift has the same rules in `SheetListState.swift`.
@@ -91,7 +121,7 @@ public data class SheetListState(
             language: AppLanguage,
             isPhoneOffline: Boolean = false,
         ): SheetListState {
-            val offlineNote = UeWords.isOffline(sheetComputerName(computer, language), language)
+            val offlineNote = ComputerWords.isOffline(computer, language)
             val asksForSignIn = failure?.kind == SheetListFailure.Kind.SIGN_IN && !isPhoneOffline
             val saysOffline = (isOffline || isPhoneOffline) && !asksForSignIn
             if (!hasRows) {

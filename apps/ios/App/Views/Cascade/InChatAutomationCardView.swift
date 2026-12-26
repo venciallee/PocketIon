@@ -139,7 +139,7 @@ struct InChatAutomationCardView: View {
                 .font(.system(size: 12.5, weight: .semibold))
                 .foregroundStyle(AntigravityTheme.inkSecondary)
                 .padding(.horizontal, 9)
-                .frame(height: 24)
+                .frame(minHeight: 24)
                 .background(AntigravityTheme.surfaceElevated)
                 .clipShape(Capsule())
         case .on:
@@ -152,27 +152,27 @@ struct InChatAutomationCardView: View {
             .font(.system(size: 12.5, weight: .semibold))
             .foregroundStyle(Color(red: 0.06, green: 0.73, blue: 0.51))
             .padding(.horizontal, 9)
-            .frame(height: 24)
+            .frame(minHeight: 24)
             .background(Color(red: 0.06, green: 0.73, blue: 0.51).opacity(0.14))
             .clipShape(Capsule())
         case .starting, .running:
             HStack(spacing: 5) {
                 ProgressView()
                     .controlSize(.mini)
-                Text(visualState == .starting ? lang.t("Starting", "启动中") : lang.t("Running", "运行中"))
+                Text((visualState == .starting ? AutomationRunStatus.starting : .running).localizedTitle(for: lang))
             }
             .font(.system(size: 12.5, weight: .semibold))
             .foregroundStyle(AntigravityTheme.inkReading)
             .padding(.horizontal, 9)
-            .frame(height: 24)
+            .frame(minHeight: 24)
             .background(AntigravityTheme.surfaceElevated)
             .clipShape(Capsule())
         case .failed:
-            Text(lang.t("Failed", "失败"))
+            Text(AutomationRunStatus.failed.localizedTitle(for: lang))
                 .font(.system(size: 12.5, weight: .semibold))
                 .foregroundStyle(Color(red: 0.94, green: 0.34, blue: 0.34))
                 .padding(.horizontal, 9)
-                .frame(height: 24)
+                .frame(minHeight: 24)
                 .background(Color(red: 0.94, green: 0.34, blue: 0.34).opacity(0.14))
                 .clipShape(Capsule())
         }
@@ -182,7 +182,7 @@ struct InChatAutomationCardView: View {
     private var statusLine: some View {
         switch visualState {
         case .off:
-            Text(lang.t("Created by the agent · not scheduled yet", "由代理创建 · 尚未启用定时运行"))
+            Text(lang.t("Created by the agent · not scheduled yet", "由 Agent 创建 · 尚未启用定时运行"))
                 .font(.system(size: 13))
                 .foregroundStyle(AntigravityTheme.inkSecondary)
         case .on:
@@ -191,18 +191,18 @@ struct InChatAutomationCardView: View {
                 .font(.system(size: 13).monospacedDigit())
                 .foregroundStyle(AntigravityTheme.inkSecondary)
         case .starting:
-            Text(lang.t("Starting on \(store.activeHost.hostname)…", "正在 \(store.activeHost.hostname) 上启动…"))
+            Text(PocketIonComputerWords.fill(lang.t("Starting on {name}…", "正在 {name} 上启动…"), store.automationComputerName(item), lang))
                 .font(.system(size: 13))
                 .foregroundStyle(AntigravityTheme.inkSecondary)
         case .running:
-            Text(lang.t("Running on \(store.activeHost.hostname)…", "正在 \(store.activeHost.hostname) 上运行…"))
+            Text(PocketIonComputerWords.fill(lang.t("Running on {name}…", "正在 {name} 上运行…"), store.automationComputerName(item), lang))
                 .font(.system(size: 13))
                 .foregroundStyle(AntigravityTheme.inkSecondary)
         case .failed:
             Text(item.lastError ?? lang.t("Last run failed", "上次运行失败"))
                 .font(.system(size: 13))
                 .foregroundStyle(Color(red: 0.94, green: 0.34, blue: 0.34))
-                .lineLimit(1)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -211,55 +211,26 @@ struct InChatAutomationCardView: View {
         HStack(spacing: 8) {
             switch visualState {
             case .off:
-                Button {
-                    AntigravityHaptics.selection()
+                PocketIonCapsuleButton(lang.t("Turn on", "开启"), size: .compact) {
                     store.resumeAutomation(item.id)
-                } label: {
-                    Text(lang.t("Turn on", "开启"))
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(Color.white)
-                        .padding(.horizontal, 14)
-                        .frame(height: 36)
-                        .background(AntigravityTheme.accentPrimary)
-                        .clipShape(Capsule())
                 }
-                .buttonStyle(.plain)
 
-                Button {
-                    AntigravityHaptics.selection()
+                PocketIonCapsuleButton(PocketIonWords.edit(lang), role: .secondary, size: .compact) {
                     store.openAutomationEdit(item.id)
-                } label: {
-                    Text(lang.t("Edit", "编辑"))
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .padding(.horizontal, 14)
-                        .frame(height: 36)
-                        .background(AntigravityTheme.surfaceElevated)
-                        .clipShape(Capsule())
                 }
-                .buttonStyle(.plain)
 
                 Spacer()
 
             case .on:
-                Button {
-                    AntigravityHaptics.selection()
+                PocketIonCapsuleButton(
+                    PocketIonWords.runNow(lang),
+                    systemImage: "play.fill",
+                    role: .secondary,
+                    size: .compact
+                ) {
                     isStartingLocally = true
                     store.triggerAutomationNow(item.id)
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "play.fill")
-                            .font(.system(size: 12, weight: .semibold))
-                        Text(lang.t("Run now", "立即运行"))
-                    }
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                    .padding(.horizontal, 14)
-                    .frame(height: 36)
-                    .background(AntigravityTheme.surfaceElevated)
-                    .clipShape(Capsule())
                 }
-                .buttonStyle(.plain)
 
                 Spacer()
 
@@ -281,72 +252,39 @@ struct InChatAutomationCardView: View {
                 .tint(Color(red: 0.06, green: 0.73, blue: 0.51))
 
             case .starting, .running:
-                Button {
-                    AntigravityHaptics.selection()
+                PocketIonCapsuleButton(lang.t("Open run", "查看运行"), role: .quiet, size: .compact) {
                     if let cid = item.lastRunCascadeId, !cid.isEmpty {
                         store.selectCascade(cid)
                     } else {
                         store.openAutomationDetail(item.id)
                     }
-                } label: {
-                    Text(lang.t("Open run", "查看运行"))
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .padding(.horizontal, 10)
-                        .frame(height: 36)
                 }
-                .buttonStyle(.plain)
 
                 Spacer()
 
-                Button {
-                    AntigravityHaptics.selection()
+                PocketIonCapsuleButton(PocketIonWords.cancel(lang), role: .quietDestructive, size: .compact) {
                     isStartingLocally = false
                     if let cid = item.lastRunCascadeId, !cid.isEmpty {
                         store.stopCascadeStreaming(cid)
                     } else {
                         store.pauseAutomation(item.id)
                     }
-                } label: {
-                    Text(lang.t("Cancel", "取消"))
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(Color(red: 0.94, green: 0.34, blue: 0.34))
-                        .padding(.horizontal, 10)
-                        .frame(height: 36)
                 }
-                .buttonStyle(.plain)
 
             case .failed:
-                Button {
-                    AntigravityHaptics.selection()
+                PocketIonCapsuleButton(
+                    PocketIonWords.retry(lang),
+                    systemImage: "arrow.clockwise",
+                    role: .secondary,
+                    size: .compact
+                ) {
                     isStartingLocally = true
                     store.triggerAutomationNow(item.id)
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 12.5, weight: .semibold))
-                        Text(lang.t("Retry", "重试"))
-                    }
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                    .padding(.horizontal, 14)
-                    .frame(height: 36)
-                    .background(AntigravityTheme.surfaceElevated)
-                    .clipShape(Capsule())
                 }
-                .buttonStyle(.plain)
 
-                Button {
-                    AntigravityHaptics.selection()
+                PocketIonCapsuleButton(PocketIonWords.edit(lang), role: .quiet, size: .compact) {
                     store.openAutomationEdit(item.id)
-                } label: {
-                    Text(lang.t("Edit", "编辑"))
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .padding(.horizontal, 10)
-                        .frame(height: 36)
                 }
-                .buttonStyle(.plain)
 
                 Spacer()
             }

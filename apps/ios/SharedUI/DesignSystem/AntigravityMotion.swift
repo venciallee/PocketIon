@@ -98,8 +98,6 @@ public enum PocketIonMotionSpec {
     public static let composerChipSpringDamping: Double = 0.80
     public static let composerSendSpringResponse: Double = 0.35
     public static let composerSendSpringDamping: Double = 0.85
-    public static let composerQueueSpringResponse: Double = 0.30
-    public static let composerQueueSpringDamping: Double = 0.90
 
     // MARK: Motion 07 — Voice Input (Board 159)
     public static let voiceWaveformFPS: Double = 30.0
@@ -109,8 +107,6 @@ public enum PocketIonMotionSpec {
     public static let voiceCancelFadeDuration: Double = 0.15
 
     // MARK: Motion 08 — Model Switch (Board 160)
-    public static let modelPressScale: CGFloat = 0.98
-    public static let modelPressDuration: Double = 0.09
     public static let modelOldCheckFadeDuration: Double = 0.09
     public static let modelCardMoveSpringResponse: Double = 0.35
     public static let modelCardMoveSpringDamping: Double = 0.86
@@ -477,16 +473,6 @@ public enum AntigravityMotion {
             )
     }
 
-    /// Queued message collapsing into the "Queued · N" pill while agent runs (`spring 0.30 / 0.90`).
-    public static func composerQueuePill(reduceMotion: Bool = false) -> Animation {
-        reduceMotion
-            ? .easeOut(duration: PocketIonMotionSpec.reduceMotionCrossfadeDuration)
-            : .spring(
-                response: PocketIonMotionSpec.composerQueueSpringResponse,
-                dampingFraction: PocketIonMotionSpec.composerQueueSpringDamping
-            )
-    }
-
     // MARK: - Motion 07: Voice Input (Board 159)
 
     /// Streaming transcript word fade-in (`120ms ease-out`).
@@ -500,11 +486,6 @@ public enum AntigravityMotion {
     }
 
     // MARK: - Motion 08: Model Switch (Board 160)
-
-    /// Model row press compression (`scale 0.98`, `90ms ease-out`).
-    public static func modelPressScale(reduceMotion: Bool = false) -> Animation {
-        .easeOut(duration: PocketIonMotionSpec.modelPressDuration)
-    }
 
     /// Previous checkmark exit (`90ms ease-in`).
     public static func modelOldCheckFade(reduceMotion: Bool = false) -> Animation {

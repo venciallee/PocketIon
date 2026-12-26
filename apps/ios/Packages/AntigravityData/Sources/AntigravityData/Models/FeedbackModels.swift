@@ -237,7 +237,7 @@ public enum FeedbackGitHubError: Error, Sendable, Equatable {
         case .accessDenied:
             return lang.t("GitHub authorization was canceled", "已取消 GitHub 授权")
         case .unknown:
-            return lang.t("Couldn’t post the issue", "未能提交 Issue")
+            return lang.t("Couldn’t post the issue", "无法提交 Issue")
         }
     }
 
@@ -248,12 +248,8 @@ public enum FeedbackGitHubError: Error, Sendable, Equatable {
                 "Your report is kept. Use “Open in browser instead” to post it directly on GitHub.",
                 "你的反馈草稿已保留，点击「改在浏览器中打开」即可直接前往 GitHub 提交。"
             )
-        case .offlineOrServer(let code):
-            let suffix = code.map { " (HTTP \($0))" } ?? ""
-            return lang.t(
-                "Nothing was posted\(suffix). Your report is kept — try again or open it in your browser.",
-                "尚未提交\(suffix)，你的内容已保留。请稍后重试或在浏览器中打开。"
-            )
+        case .offlineOrServer:
+            return lang.t("Nothing was posted. Your report is kept.", "尚未提交，你的内容已保留。")
         case .timedOut:
             return lang.t(
                 "It may have posted. Check GitHub before sending again to avoid a duplicate.",
@@ -261,7 +257,7 @@ public enum FeedbackGitHubError: Error, Sendable, Equatable {
             )
         case .unauthorized:
             return lang.t(
-                "Nothing was posted. Your report is kept — reconnect GitHub to finish posting.",
+                "Nothing was posted. Your report is kept. Connect GitHub again to post it.",
                 "尚未提交，你的内容已保留。重新连接 GitHub 后即可继续提交。"
             )
         case .forbiddenOrRateLimited(let retryAfter):
@@ -272,8 +268,8 @@ public enum FeedbackGitHubError: Error, Sendable, Equatable {
                 )
             }
             return lang.t(
-                "Nothing was posted. Your report is kept — try again shortly or open it in your browser.",
-                "尚未提交，你的内容已保留。请稍后重试或改在浏览器中打开。"
+                "Nothing was posted. Your report is kept. Retry later, or open it in your browser.",
+                "尚未提交，你的内容已保留。请稍后重试，或在浏览器中打开。"
             )
         case .issuesDisabled:
             return lang.t(
@@ -327,7 +323,7 @@ public enum FeedbackMarkdownBuilder {
         if draft.includeVersions {
             envLines.append("- **Device:** \(environment.deviceModel) · \(environment.osVersion)")
             envLines.append("- **PocketIon:** \(environment.appVersion) (\(environment.appBuild))")
-            envLines.append("- **Antigravity Desktop:** \(environment.normalizedDesktopVersion) · \(environment.connectionLabel)")
+            envLines.append("- **Antigravity:** \(environment.normalizedDesktopVersion) · \(environment.connectionLabel)")
         }
         if draft.includeLastError, let errorLine = environment.lastErrorSummaryLine {
             envLines.append("- **Last error:** `\(errorLine)`")

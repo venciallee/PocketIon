@@ -29,7 +29,7 @@ private val sampleArtifacts = listOf(
     ),
 )
 
-private val sampleDiffs = listOf("TransferLedger.kt" to 48, "OutboxWriter.kt" to 31, "OutboxWriterTest.kt" to 22).map { (name, added) ->
+internal val sampleDiffs: List<FilePatchDiff> = listOf("TransferLedger.kt" to 48, "OutboxWriter.kt" to 31, "OutboxWriterTest.kt" to 22).map { (name, added) ->
     FilePatchDiff(
         filePath = "/Users/dev/ledger-svc/src/$name",
         additions = added,

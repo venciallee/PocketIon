@@ -401,7 +401,7 @@ public struct AntigravityWelcomeView: View {
                             .frame(minHeight: PocketIonMetrics.minTouchTargetPt)
                             .contentShape(Capsule())
                     }
-                    .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.80))
+                    .buttonStyle(AntigravityTactileButtonStyle())
                     .accessibilityIdentifier("btn-welcome-cancel-connecting")
                 }
             }
@@ -428,7 +428,7 @@ public struct AntigravityWelcomeView: View {
                                 .fill(PocketIonAccentSlot.coral.softCarrierFill)
                         )
                     }
-                    .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.85))
+                    .buttonStyle(AntigravityTactileButtonStyle())
                     .accessibilityIdentifier("badge-welcome-session-expired")
                 } else if !isShowingConnectSheet,
                           let errorText = store.connectionErrorText,
@@ -543,7 +543,7 @@ public struct AntigravityWelcomeView: View {
 
     private var connectRemoteHostCard: some View {
         let showGoogleSignInFirst = isSessionExpired || hasRelayRetryAction
-        let cardShape = RoundedRectangle(cornerRadius: PocketIonRadii.compactSheet, style: .continuous)
+        let cardShape = RoundedRectangle(cornerRadius: PocketIonSpec.Corner.box, style: .continuous)
         let errorCardTitle: String = isSessionExpired
             ? lang.t(
                 "Google sign-in for \(expiredHostDisplayName) expired",
@@ -654,7 +654,7 @@ public struct AntigravityWelcomeView: View {
                             .frame(maxWidth: .infinity, minHeight: PocketIonMetrics.Button.regularHeight)
                             .contentShape(Capsule())
                     }
-                    .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.97, pressedOpacity: 0.82))
+                    .buttonStyle(AntigravityTactileButtonStyle())
                     .accessibilityIdentifier("btn-welcome-demo")
                 }
             }
@@ -663,7 +663,7 @@ public struct AntigravityWelcomeView: View {
         .padding(.horizontal, 18)
         .padding(.bottom, 18)
         .frame(maxWidth: .infinity)
-        .antigravityLiquidGlassPopover(cornerRadius: PocketIonRadii.compactSheet)
+        .antigravityLiquidGlassPopover()
         .clipShape(cardShape)
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)

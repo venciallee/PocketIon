@@ -166,6 +166,8 @@ public struct PocketIonListRow<Trailing: View>: View {
 
     public var leading: PocketIonRowLeading?
     public var title: String
+    /// The title as it is drawn, in more than one colour or weight. `title` stays what is read aloud.
+    public var titleParts: AttributedString?
     public var titleColor: Color
     /// More than one for names that differ only at their end, or where large text must not be cut off.
     public var titleLines: Int
@@ -179,7 +181,11 @@ public struct PocketIonListRow<Trailing: View>: View {
     public var subtitleDot: PocketIonAccentSlot?
     /// The words of that state, in its colour. `subtitle` is what comes after them.
     public var subtitleState: String?
+    /// A second line in pieces, each with its own colour. Takes the place of `subtitle`.
+    public var line: SheetRowLine?
     public var trailingValue: String?
+    /// How the value is read aloud: "5 hours ago" for "5h".
+    public var trailingValueSpoken: String?
     public var trailingValueStyle: PocketIonTypography.Style
     public var showsChevron: Bool
     /// The one that is picked: semibold, with a check at the right.
@@ -190,13 +196,18 @@ public struct PocketIonListRow<Trailing: View>: View {
     public var trailingInset: CGFloat
     private var timedTitle: TimedText?
     private var timedSubtitle: TimedText?
+    private var stateColor: Color?
+    private var isTrailingWide = false
+    private var isWorking = false
     private let trailing: Trailing
+    @State private var showsRing = false
 
     @Environment(\.pocketIonLargestText) private var largestText
 
     public init(
         leading: PocketIonRowLeading? = nil,
         title: String,
+        titleParts: AttributedString? = nil,
         titleColor: Color = AntigravityTheme.inkReading,
         titleLines: Int = 1,
         titleWeight: Font.Weight = .semibold,
@@ -206,7 +217,9 @@ public struct PocketIonListRow<Trailing: View>: View {
         subtitleLineLimit: Int = 1,
         subtitleDot: PocketIonAccentSlot? = nil,
         subtitleState: String? = nil,
+        line: SheetRowLine? = nil,
         trailingValue: String? = nil,
+        trailingValueSpoken: String? = nil,
         trailingValueStyle: PocketIonTypography.Style = .subhead,
         showsChevron: Bool = false,
         isSelected: Bool = false,
@@ -217,6 +230,7 @@ public struct PocketIonListRow<Trailing: View>: View {
     ) {
         self.leading = leading
         self.title = title
+        self.titleParts = titleParts
         self.titleColor = titleColor
         self.titleLines = titleLines
         self.titleWeight = titleWeight
@@ -226,7 +240,9 @@ public struct PocketIonListRow<Trailing: View>: View {
         self.subtitleLineLimit = subtitleLineLimit
         self.subtitleDot = subtitleDot
         self.subtitleState = subtitleState
+        self.line = line
         self.trailingValue = trailingValue
+        self.trailingValueSpoken = trailingValueSpoken
         self.trailingValueStyle = trailingValueStyle
         self.showsChevron = showsChevron
         self.isSelected = isSelected
@@ -245,6 +261,7 @@ public struct PocketIonListRow<Trailing: View>: View {
     }
 
     private var hasSubtitle: Bool {
+        if line != nil { return true }
         if let timedSubtitle { return !timedSubtitle.isEmpty }
         return !(subtitle ?? "").isEmpty || !(subtitleState ?? "").isEmpty
     }
@@ -256,6 +273,11 @@ public struct PocketIonListRow<Trailing: View>: View {
     /// In a sheet nothing is cut off at large text sizes: the lines wrap, and what stood at the right goes below.
     private var isStacked: Bool {
         isSheetRow && dynamicTypeSize.isAccessibilitySize
+    }
+
+    /// A title that would be cut beside the value gets the whole width, and the value goes below.
+    private var valueMayGoBelow: Bool {
+        isSheetRow && titleLines > 1 && trailingValue.map { !$0.isEmpty } == true
     }
 
     private var resolvedMinHeight: CGFloat {
@@ -287,17 +309,26 @@ public struct PocketIonListRow<Trailing: View>: View {
                     texts
                     trailingValueText
                     // A row that opens something has only a label here. A switch stays at the right.
-                    if showsChevron { trailing }
+                    if showsChevron || isTrailingWide { trailing }
                 }
                 HStack(spacing: PocketIonSpacing.s6) {
-                    if !showsChevron { trailing }
+                    if !showsChevron && !isTrailingWide { trailing }
                     accessories
                 }
                 .padding(.leading, PocketIonSpacing.rowTextToTrailingGap)
             } else {
-                texts
+                if valueMayGoBelow {
+                    PocketIonRowValueLayout {
+                        texts
+                        trailingValueText
+                        // Only measured: whether the whole title fits beside the value.
+                        texts(titleLimit: nil).hidden()
+                    }
+                } else {
+                    texts
+                }
                 HStack(spacing: showsChevron ? PocketIonSpacing.s14 : PocketIonSpacing.s6) {
-                    trailingValueText
+                    if !valueMayGoBelow { trailingValueText }
                     trailing
                     accessories
                 }
@@ -314,21 +345,33 @@ public struct PocketIonListRow<Trailing: View>: View {
     }
 
     private var texts: some View {
+        texts(titleLimit: isStacked ? nil : titleLines)
+    }
+
+    private func texts(titleLimit: Int?) -> some View {
         VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
             let titleStyle: PocketIonTypography.Style = isSelected || titleWeight != .regular ? .calloutSemibold : .callout
             Group {
-                if let timedTitle { timedTitle } else { Text(title) }
+                if let timedTitle {
+                    timedTitle
+                } else {
+                    text(title, drawn: cannotBePicked ? titleParts?.withoutColors : titleParts)
+                }
             }
             .pocketIonFont(
                 titleStyle,
                 maxPointSize: isSheetRow ? nil : titleStyle.largestPointSize(largestText, otherwise: 20)
             )
             .foregroundStyle(cannotBePicked ? AntigravityTheme.inkMuted : titleColor)
-            .lineLimit(isStacked ? nil : titleLines)
+            .lineLimit(titleLimit)
             .multilineTextAlignment(.leading)
             .truncationMode(.tail)
 
-            if hasSubtitle {
+            if let line {
+                PocketIonRowLineText(line: line)
+                    .lineLimit(isStacked ? nil : subtitleLineLimit)
+                    .multilineTextAlignment(.leading)
+            } else if hasSubtitle {
                 HStack(alignment: .firstTextBaseline, spacing: PocketIonSpacing.s6) {
                     if let subtitleDot {
                         PocketIonStatusDot(slot: subtitleDot, diameter: PocketIonSpec.Row.dot)
@@ -356,9 +399,18 @@ public struct PocketIonListRow<Trailing: View>: View {
     /// One text, so that it is cut off at its end or wraps as a whole.
     private var secondLine: Text {
         guard let subtitleState, !subtitleState.isEmpty else { return Text(subtitle ?? "") }
-        let state = Text(subtitleState).foregroundStyle(subtitleDot?.textColor ?? subtitleColor)
+        let state = Text(subtitleState).foregroundStyle(stateColor ?? subtitleDot?.textColor ?? subtitleColor)
         guard let subtitle, !subtitle.isEmpty else { return state }
         return Text("\(state) · \(subtitle)")
+    }
+
+    @ViewBuilder
+    private func text(_ text: String, drawn parts: AttributedString?) -> some View {
+        if let parts {
+            Text(parts).accessibilityLabel(text)
+        } else {
+            Text(text)
+        }
     }
 
     @ViewBuilder
@@ -369,18 +421,23 @@ public struct PocketIonListRow<Trailing: View>: View {
                     isSheetRow && trailingValueStyle == .subhead ? .footnote : trailingValueStyle,
                     maxPointSize: isSheetRow ? nil : 18
                 )
+                .monospacedDigit()
                 .foregroundStyle(cannotBePicked ? AntigravityTheme.inkMuted : AntigravityTheme.inkSecondary)
                 .lineLimit(1)
+                .accessibilityLabel(trailingValueSpoken ?? trailingValue)
         }
     }
 
     @ViewBuilder
     private var accessories: some View {
         if isSelected {
-            Image(systemName: "checkmark")
-                .font(.system(size: PocketIonMetrics.IconSize.row, weight: .semibold))
-                .foregroundStyle(AntigravityTheme.inkReading)
-                .accessibilityHidden(true)
+            PocketIonWorkingLabel(showsRing: showsRing, tint: AntigravityTheme.inkReading) {
+                Image(systemName: "checkmark")
+                    .font(.system(size: PocketIonMetrics.IconSize.row, weight: .semibold))
+                    .foregroundStyle(AntigravityTheme.inkReading)
+            }
+            .pocketIonWorking(isWorking, showsRing: $showsRing)
+            .accessibilityHidden(true)
         }
 
         if showsChevron {
@@ -435,13 +492,86 @@ public extension PocketIonListRow {
         row.timedSubtitle = text
         return row
     }
+
+    /// For a button at the right with words of its own: at large text sizes it goes below, so that it doesn't break the title.
+    func trailingBelowLargeText(_ isWide: Bool) -> Self {
+        var row = self
+        row.isTrailingWide = isWide
+        return row
+    }
+
+    /// The choice is on its way: the ring takes the place of the check.
+    func working(_ isWorking: Bool) -> Self {
+        var row = self
+        row.isWorking = isWorking
+        return row
+    }
+
+    /// The state the second line starts with, in its colour and without a dot. `nil` when it isn't known.
+    func state(_ text: String?, color: Color) -> Self {
+        var row = self
+        row.subtitleState = text
+        row.stateColor = color
+        return row
+    }
 }
 
 public extension ButtonStyle where Self == AntigravityTactileButtonStyle {
     /// A row or a box: it stays where it is under a finger. Unlike `.plain` it doesn't fade when it is disabled, so that
     /// the line that says why stays readable.
     static var pocketIonRow: AntigravityTactileButtonStyle {
-        .init(pressedScale: PocketIonSpec.Press.rowScale, pressedOpacity: PocketIonSpec.Press.rowOpacity)
+        .init(.row)
+    }
+}
+
+/// A second line in pieces with " · " between them. It is one text, so it is cut off at its end or wraps as a whole.
+public struct PocketIonRowLineText: View {
+    private static let quiet = PocketIonTypography.Style.footnote
+    private static let command = PocketIonTypography.Style.monoSmall
+
+    private let line: SheetRowLine
+
+    @ScaledMetric private var quietSize: CGFloat
+    @ScaledMetric private var commandSize: CGFloat
+
+    public init(line: SheetRowLine) {
+        self.line = line
+        self._quietSize = ScaledMetric(
+            wrappedValue: Self.quiet.basePointSize,
+            relativeTo: Self.quiet.relativeTextStyle
+        )
+        self._commandSize = ScaledMetric(
+            wrappedValue: Self.command.basePointSize,
+            relativeTo: Self.command.relativeTextStyle
+        )
+    }
+
+    public var body: some View {
+        Text(pieces)
+            .lineSpacing(PocketIonSpacing.s2)
+            .truncationMode(.tail)
+    }
+
+    private var pieces: AttributedString {
+        var all = AttributedString()
+        for (index, part) in line.parts.enumerated() {
+            if index > 0 { all += piece(SheetRowLine.separator, .quiet) }
+            all += piece(part.text, part.tone)
+        }
+        return all
+    }
+
+    private func piece(_ text: String, _ tone: SheetRowLine.Tone) -> AttributedString {
+        var piece = AttributedString(text)
+        piece.font = tone == .command
+            ? Self.command.font(scaledSize: commandSize)
+            : Self.quiet.font(scaledSize: quietSize)
+        piece.foregroundColor = switch tone {
+        case .quiet, .command: AntigravityTheme.inkSecondary
+        case .needsYou: PocketIonAccentSlot.amber.textColor
+        case .failed: PocketIonAccentSlot.coral.textColor
+        }
+        return piece
     }
 }
 
@@ -472,6 +602,7 @@ public extension PocketIonListRow where Trailing == EmptyView {
     init(
         leading: PocketIonRowLeading? = nil,
         title: String,
+        titleParts: AttributedString? = nil,
         titleColor: Color = AntigravityTheme.inkReading,
         titleLines: Int = 1,
         titleWeight: Font.Weight = .semibold,
@@ -481,7 +612,9 @@ public extension PocketIonListRow where Trailing == EmptyView {
         subtitleLineLimit: Int = 1,
         subtitleDot: PocketIonAccentSlot? = nil,
         subtitleState: String? = nil,
+        line: SheetRowLine? = nil,
         trailingValue: String? = nil,
+        trailingValueSpoken: String? = nil,
         trailingValueStyle: PocketIonTypography.Style = .subhead,
         showsChevron: Bool = false,
         isSelected: Bool = false,
@@ -492,6 +625,7 @@ public extension PocketIonListRow where Trailing == EmptyView {
         self.init(
             leading: leading,
             title: title,
+            titleParts: titleParts,
             titleColor: titleColor,
             titleLines: titleLines,
             titleWeight: titleWeight,
@@ -501,7 +635,9 @@ public extension PocketIonListRow where Trailing == EmptyView {
             subtitleLineLimit: subtitleLineLimit,
             subtitleDot: subtitleDot,
             subtitleState: subtitleState,
+            line: line,
             trailingValue: trailingValue,
+            trailingValueSpoken: trailingValueSpoken,
             trailingValueStyle: trailingValueStyle,
             showsChevron: showsChevron,
             isSelected: isSelected,
@@ -527,6 +663,10 @@ public enum PocketIonButtonRole: Sendable, Equatable {
     case destructive
     /// Ion Blue / Cobalt accent CTA (reserved strictly for brand/flow CTAs, never blue-flooded).
     case accent
+    /// Only its words, without a shape: what stands beside a button or at the end of a row (`Edit`, `Check status`).
+    case quiet
+    /// The same in coral (`Delete` beside `Retry`).
+    case quietDestructive
 }
 
 /// Height tiers from `v2-ds-standard` (`50 large · 44 regular · 36 compact` — compact only inside cards).
@@ -564,9 +704,11 @@ public enum PocketIonButtonSize: Sendable, Equatable {
 }
 
 /// Centralized PocketIon v2 Capsule CTA Button (`50 large · 44 regular · 36 compact`).
-/// Automatically applies Stage 1 tokens, tactile press spring, accessible touch target, and optional loading ring.
+/// Automatically applies Stage 1 tokens, tactile press spring and accessible touch target.
+/// While it works (`isLoading`) a ring takes the place of its words and it keeps its size; `workingLabel` is read aloud.
 public struct PocketIonCapsuleButton: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.isEnabled) private var isEnabled
 
     public var title: String
@@ -578,8 +720,11 @@ public struct PocketIonCapsuleButton: View {
     /// The room on both sides of the words, when it isn't the one of `size`.
     public var horizontalPadding: CGFloat?
     public var isLoading: Bool
+    public var workingLabel: String?
     public var accessibilityIdentifier: String?
     public var action: () -> Void
+
+    @State private var showsRing = false
 
     public init(
         _ title: String,
@@ -590,6 +735,7 @@ public struct PocketIonCapsuleButton: View {
         isFullWidth: Bool = false,
         horizontalPadding: CGFloat? = nil,
         isLoading: Bool = false,
+        workingLabel: String? = nil,
         accessibilityIdentifier: String? = nil,
         action: @escaping () -> Void
     ) {
@@ -601,61 +747,64 @@ public struct PocketIonCapsuleButton: View {
         self.isFullWidth = isFullWidth
         self.horizontalPadding = horizontalPadding
         self.isLoading = isLoading
+        self.workingLabel = workingLabel
         self.accessibilityIdentifier = accessibilityIdentifier
         self.action = action
     }
 
     public var body: some View {
         Button {
-            guard !isLoading else { return }
+            guard WorkingButton.takesTaps(isEnabled: isEnabled, isWorking: isLoading) else { return }
             switch role {
-            case .destructive:
+            case .destructive, .quietDestructive:
                 AntigravityHaptics.softImpact()
             case .prominent, .accent:
                 AntigravityHaptics.lightImpact()
-            case .secondary, .glass:
+            case .secondary, .glass, .quiet:
                 AntigravityHaptics.selection()
             }
             action()
         } label: {
-            HStack(spacing: PocketIonSpacing.s8) {
-                if isLoading {
-                    AntigravityRunningArcIndicatorView(
-                        isAnimated: true,
-                        size: PocketIonMetrics.Progress.inlineRingSize,
-                        tint: foregroundColor
-                    )
-                } else if let systemImage {
-                    Image(systemName: systemImage)
-                        .font(.system(size: size == .compact ? PocketIonMetrics.IconSize.inline : PocketIonMetrics.IconSize.badge, weight: .semibold))
-                        .foregroundStyle(leadingSlotColor ?? foregroundColor)
-                }
+            PocketIonWorkingLabel(showsRing: showsRing, tint: foregroundColor) {
+                HStack(spacing: PocketIonSpacing.s8) {
+                    if let systemImage {
+                        Image(systemName: systemImage)
+                            .font(.system(size: size == .compact ? PocketIonMetrics.IconSize.inline : PocketIonMetrics.IconSize.badge, weight: .semibold))
+                            .foregroundStyle(leadingSlotColor ?? foregroundColor)
+                    }
 
-                Text(title)
-                    .pocketIonFont(size.typographyStyle, maxPointSize: size == .compact ? 17 : 20)
-                    .foregroundStyle(foregroundColor)
-                    .lineLimit(1)
+                    Text(title)
+                        .pocketIonFont(size.typographyStyle, maxPointSize: size == .compact ? 17 : 20)
+                        .foregroundStyle(foregroundColor)
+                        .pocketIonButtonTitleLines()
+                }
             }
             .padding(.horizontal, horizontalPadding ?? size.horizontalPadding)
+            .padding(.vertical, dynamicTypeSize.isAccessibilitySize ? PocketIonSpacing.s8 : 0)
             .frame(maxWidth: isFullWidth ? .infinity : nil)
-            .frame(height: size.height)
+            .frame(minHeight: size.height)
             .background { buttonBackground }
-            .frame(minHeight: size == .compact ? size.height : PocketIonMetrics.minTouchTargetPt)
-            .contentShape(Capsule())
+            .contentShape(touchShape)
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.97, pressedOpacity: 0.86))
-        .allowsHitTesting(!isLoading)
-        .opacity(isEnabled ? 1.0 : 0.45)
+        .buttonStyle(AntigravityTactileButtonStyle())
+        .pocketIonWorking(isLoading, showsRing: $showsRing, saying: workingLabel, touchShape: touchShape)
+        // The title is transparent under the ring, and VoiceOver leaves out what is transparent.
+        .accessibilityLabel(title)
+        .pocketIonDisabledLook(isWorking: isLoading || showsRing)
         .modifier(OptionalAccessibilityIdentifierModifier(identifier: accessibilityIdentifier))
+    }
+
+    private var touchShape: some Shape {
+        Capsule().pocketIonTouchTarget(height: size.height)
     }
 
     private var foregroundColor: Color {
         switch role {
         case .prominent:
             return AntigravityTheme.monochromeCTAForeground
-        case .secondary, .glass:
+        case .secondary, .glass, .quiet:
             return AntigravityTheme.inkReading
-        case .destructive:
+        case .destructive, .quietDestructive:
             return PocketIonAccentSlot.coral.textColor
         case .accent:
             return AntigravityTheme.inkOnPrimaryCTA
@@ -719,6 +868,9 @@ public struct PocketIonCapsuleButton: View {
         case .accent:
             Capsule()
                 .fill(AntigravityTheme.accentPeriwinkle)
+
+        case .quiet, .quietDestructive:
+            EmptyView()
         }
     }
 }
@@ -860,7 +1012,7 @@ public struct PocketIonFilterPill: View {
             )
             .contentShape(Capsule())
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.95, pressedOpacity: 0.85))
+        .buttonStyle(AntigravityTactileButtonStyle())
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .modifier(OptionalAccessibilityIdentifierModifier(identifier: accessibilityIdentifier))
     }
@@ -1004,83 +1156,13 @@ public struct PocketIonCollapsedCodeFadePill: View {
             .background(Capsule().fill(AntigravityTheme.surfaceWell))
             .overlay(Capsule().strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1))
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.95, pressedOpacity: 0.85))
+        .buttonStyle(AntigravityTactileButtonStyle())
         .accessibilityLabel(title)
         .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
     }
 }
 
-// MARK: - 6. Offline Banner & State Cards (Board 049 & Board 109)
-
-/// Floating Liquid Glass offline / reconnecting banner matching Board 049 (`049_iOS_主机离线`):
-/// `PocketIonRadii.card`, leading `PocketIonRingSpinner`, `14pt` semibold title + `12pt` secondary subtitle,
-/// and compact secondary `Retry` pill.
-public struct PocketIonOfflineBanner: View {
-    public var title: String
-    public var subtitle: String
-    public var isReconnecting: Bool
-    public var retryTitle: String?
-    public var onRetry: (() -> Void)?
-
-    public init(
-        title: String,
-        subtitle: String,
-        isReconnecting: Bool = true,
-        retryTitle: String? = "Retry",
-        onRetry: (() -> Void)? = nil
-    ) {
-        self.title = title
-        self.subtitle = subtitle
-        self.isReconnecting = isReconnecting
-        self.retryTitle = retryTitle
-        self.onRetry = onRetry
-    }
-
-    public var body: some View {
-        let shape = RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
-        HStack(spacing: PocketIonSpacing.s10) {
-            if isReconnecting {
-                AntigravityRunningArcIndicatorView(
-                    isAnimated: true,
-                    size: PocketIonMetrics.Progress.inlineRingSize
-                )
-            } else {
-                Image(systemName: "wifi.slash")
-                    .font(.system(size: PocketIonMetrics.IconSize.badge, weight: .semibold))
-                    .foregroundStyle(PocketIonAccentSlot.amber.glyphColor)
-                    .accessibilityHidden(true)
-            }
-
-            VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
-                Text(title)
-                    .pocketIonFont(.chrome, maxPointSize: 17)
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                    .lineLimit(1)
-                Text(subtitle)
-                    .pocketIonFont(.caption1, maxPointSize: 15)
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .lineLimit(2)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            if let retryTitle, let onRetry {
-                PocketIonCapsuleButton(
-                    retryTitle,
-                    role: .secondary,
-                    size: .compact,
-                    accessibilityIdentifier: "btn-offline-banner-retry",
-                    action: onRetry
-                )
-            }
-        }
-        .padding(.leading, PocketIonSpacing.s14)
-        .padding(.trailing, PocketIonSpacing.s12)
-        .padding(.vertical, PocketIonSpacing.s10)
-        .antigravityLiquidGlass(in: shape, isInteractive: false)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("banner-host-offline")
-    }
-}
+// MARK: - 6. State Cards (Board 109)
 
 /// Centered error / empty state grouped card matching Board 109 (`109_iOS_Diff_加载_失败_空`):
 /// Solid card, `34×28pt` semantic badge, `subheadSemibold` title, `footnote` message, and optional CTA.
@@ -1099,6 +1181,8 @@ public struct PocketIonStateCard: View {
     public var actionTitle: String?
     public var actionSystemImage: String?
     public var actionRole: PocketIonButtonRole
+    /// It is tried again: the card stays, a ring takes the place of the button's words. Only `.plain` draws it.
+    public var isWorking: Bool
     public var actionIdentifier: String?
     public var onAction: (() -> Void)?
 
@@ -1111,6 +1195,7 @@ public struct PocketIonStateCard: View {
         actionTitle: String? = nil,
         actionSystemImage: String? = nil,
         actionRole: PocketIonButtonRole = .prominent,
+        isWorking: Bool = false,
         actionIdentifier: String? = nil,
         onAction: (() -> Void)? = nil
     ) {
@@ -1122,6 +1207,7 @@ public struct PocketIonStateCard: View {
         self.actionTitle = actionTitle
         self.actionSystemImage = actionSystemImage
         self.actionRole = actionRole
+        self.isWorking = isWorking
         self.actionIdentifier = actionIdentifier
         self.onAction = onAction
     }
@@ -1149,7 +1235,13 @@ public struct PocketIonStateCard: View {
             .multilineTextAlignment(.center)
 
             if let actionTitle, let onAction {
-                PocketIonSheetInkButton(title: actionTitle, size: .bar, identifier: actionIdentifier, action: onAction)
+                PocketIonSheetInkButton(
+                    title: actionTitle,
+                    size: .bar,
+                    isLoading: isWorking,
+                    identifier: actionIdentifier,
+                    action: onAction
+                )
             }
         }
         .frame(maxWidth: .infinity)
@@ -1167,10 +1259,12 @@ public struct PocketIonStateCard: View {
                     .foregroundStyle(AntigravityTheme.inkReading)
                     .multilineTextAlignment(.center)
 
-                Text(message)
-                    .pocketIonFont(.footnote, maxPointSize: 16)
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .multilineTextAlignment(.center)
+                if !message.isEmpty {
+                    Text(message)
+                        .pocketIonFont(.footnote, maxPointSize: 16)
+                        .foregroundStyle(AntigravityTheme.inkSecondary)
+                        .multilineTextAlignment(.center)
+                }
 
                 if let actionTitle, let onAction {
                     PocketIonCapsuleButton(

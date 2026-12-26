@@ -489,7 +489,6 @@ public struct V3DockedQuestionPanelView: View {
         let step = activeStep
         let isMultiStep = steps.count > 1
         let isLastStep = currentStepIndex >= steps.count - 1
-        let canAdvance = hasCurrentSelection && !isSubmitting
 
         VStack(alignment: .leading, spacing: PocketIonSpacing.s12) {
             // Title row: 17pt semibold question + optional muted "1 of N" counter
@@ -564,7 +563,7 @@ public struct V3DockedQuestionPanelView: View {
                     ) {
                         advanceOrSubmit(steps: steps)
                     }
-                    .disabled(!canAdvance)
+                    .disabled(!hasCurrentSelection)
                 }
                 .padding(.horizontal, PocketIonSpacing.s16)
             }
@@ -647,7 +646,7 @@ public struct V3DockedQuestionPanelView: View {
             .background(isSelected ? selectedWash : Color.clear, in: rowShape)
             .contentShape(rowShape)
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.985))
+        .buttonStyle(.pocketIonRow)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityIdentifier(option.testId)
     }
@@ -773,20 +772,12 @@ private struct ConditionalDockedGlassModifier: ViewModifier {
 
 // MARK: - Backward-Compatible Wrapper & ESDD Showcase (`StructuredQuestionCardView`)
 
-/// Backward-compatible entry point and ESDD verification showcase (`pocketion://verify/ask-question`)
-/// wrapping `V3DockedQuestionPanelView`.
-///
-/// - Pass `isDockedInline: true` (or use `V3DockedQuestionPanelView` directly) when docking above the
-///   chat composer in `CascadeChatViewController`.
-/// - Legacy `.askQuestion` sheet callers (`isPresentedAsNativeSheet: true`) render the same v3 panel
-///   cleanly without the deprecated icon badge, `"Question pending"` header, close button, or
-///   `"Something else…"` write-in row.
-/// - Standalone ESDD route (`StructuredQuestionCardView(store: store)`) renders the full
-///   `v2-ios-ask-question` chat scene with the docked glass panel directly above the live composer.
+/// The agent's question outside the chat: in a sheet when `sheetKind` is set, else the verification scene
+/// (`v2-ios-ask-question`) with the panel docked above a composer.
 public struct StructuredQuestionCardView: View {
     @Bindable public var store: AntigravitySessionStore
     public var stepIndex: Int?
-    public var isPresentedAsNativeSheet: Bool
+    public var sheetKind: PocketIonSheetKind?
     public var isDockedInline: Bool
     public var queueCountLabel: String?
     public var onSubmitted: (() -> Void)?
@@ -796,14 +787,14 @@ public struct StructuredQuestionCardView: View {
     public init(
         store: AntigravitySessionStore,
         stepIndex: Int? = nil,
-        isPresentedAsNativeSheet: Bool = false,
+        sheetKind: PocketIonSheetKind? = nil,
         isDockedInline: Bool = false,
         queueCountLabel: String? = nil,
         onSubmitted: (() -> Void)? = nil
     ) {
         self.store = store
         self.stepIndex = stepIndex
-        self.isPresentedAsNativeSheet = isPresentedAsNativeSheet
+        self.sheetKind = sheetKind
         self.isDockedInline = isDockedInline
         self.queueCountLabel = queueCountLabel
         self.onSubmitted = onSubmitted
@@ -820,19 +811,25 @@ public struct StructuredQuestionCardView: View {
                 usesDockedGlassSurface: true,
                 onSubmitted: onSubmitted
             )
-        } else if isPresentedAsNativeSheet {
-            VStack(spacing: 0) {
-                V3DockedQuestionPanelView(
-                    store: store,
-                    stepIndex: stepIndex,
-                    queueCountLabel: queueCountLabel,
-                    usesDockedGlassSurface: false,
-                    onSubmitted: onSubmitted
-                )
-                Spacer(minLength: 0)
+        } else if let sheetKind {
+            PocketIonModalSheet(
+                sheetKind,
+                header: sheetKind == .form
+                    ? .title(lang.t("New question", "新问题"), wayOut: .cancel)
+                    : .title(lang.t("Agent’s question", "Agent 的提问")),
+                onClose: { store.presentedSheet = nil }
+            ) {
+                PocketIonSheetSection {
+                    V3DockedQuestionPanelView(
+                        store: store,
+                        stepIndex: stepIndex,
+                        queueCountLabel: queueCountLabel,
+                        usesDockedGlassSurface: false,
+                        onSubmitted: onSubmitted
+                    )
+                }
             }
-            .padding(.top, PocketIonSpacing.s8)
-            .antigravityLiquidGlassSheetSurface(isNativeSheet: true)
+            .accessibilityIdentifier("sheet-agent-question")
         } else {
             v3AskQuestionShowcaseBody
         }
@@ -842,8 +839,6 @@ public struct StructuredQuestionCardView: View {
 
     private var v3AskQuestionShowcaseBody: some View {
         VStack(spacing: 0) {
-            showcaseNavBar
-
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: PocketIonSpacing.s16) {
                     HStack {
@@ -872,7 +867,7 @@ public struct StructuredQuestionCardView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(.horizontal, PocketIonSpacing.s16)
-                .padding(.top, PocketIonSpacing.s24)
+                .padding(.top, TopBarPolicy.contentTop())
                 .padding(.bottom, PocketIonSpacing.s16)
                 .antigravityReadableContentWidth()
             }
@@ -895,10 +890,13 @@ public struct StructuredQuestionCardView: View {
             .padding(.bottom, PocketIonSpacing.s10)
             .antigravityReadableContentWidth()
         }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            questionBar
+        }
         .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
     }
 
-    private var showcaseNavBar: some View {
+    private var questionBar: some View {
         let navTitle = store.isVerificationMode
             ? "Add rate limiter"
             : (store.activeSummary?.title ?? lang.t("Plan interview", "规划访谈"))
@@ -910,35 +908,29 @@ public struct StructuredQuestionCardView: View {
                 fallback: lang.t(AntigravityCloudDetector.noProjectDisplayName, "最近")
             )
 
-        return HStack(spacing: PocketIonSpacing.s10) {
+        return PocketIonPageBar(keepsButtonsBesideSystemBar: true) {
+            VStack(alignment: .leading, spacing: PocketIonSpec.Distance.lines) {
+                PocketIonPageBarName(navTitle)
+
+                Text("\(projectLabel) · main")
+                    .pocketIonPageBarDetailFont()
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                    .lineLimit(1)
+            }
+        } leading: {
             AntigravityBackButton(
-                diameter: 40,
-                iconSize: 15.5,
+                diameter: PocketIonMetrics.GlassControl.iconButtonSize,
                 accessibilityLabel: lang.t("Back", "返回"),
                 accessibilityIdentifier: "btn-back-from-question"
             ) {
                 store.presentedSheet = nil
                 store.currentRoute = .chatAndComposer
             }
-
-            VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
-                Text(navTitle)
-                    .pocketIonFont(.calloutSemibold, maxPointSize: 20)
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                    .lineLimit(1)
-
-                Text("\(projectLabel) · main")
-                    .pocketIonFont(.caption1, maxPointSize: 15)
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .lineLimit(1)
-            }
-
-            Spacer()
-
+        } trailing: {
             AntigravityGlassIconButton(
                 systemImage: "ellipsis",
-                diameter: 40,
-                iconSize: 15,
+                diameter: PocketIonMetrics.GlassControl.iconButtonSize,
+                iconSize: PocketIonMetrics.GlassControl.iconGlyphSize,
                 accessibilityLabel: lang.t("More", "更多"),
                 accessibilityIdentifier: "btn-question-more"
             ) {
@@ -946,8 +938,6 @@ public struct StructuredQuestionCardView: View {
                 store.currentRoute = .chatAndComposer
             }
         }
-        .padding(.horizontal, PocketIonSpacing.s12)
-        .padding(.vertical, PocketIonSpacing.s6)
     }
 
     private var showcaseComposerBar: some View {

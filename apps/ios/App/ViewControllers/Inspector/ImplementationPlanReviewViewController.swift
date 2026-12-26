@@ -4,8 +4,7 @@ import AntigravityData
 /// State `UE11_PLAN_REVIEW`: Native v2 Implementation Plan Review (`106_iOS_计划审阅`).
 ///
 /// Aligned 1:1 with Board 106 & upstream RPC capabilities ("Make Things Simple and Safe"):
-/// - Floating glass top bar (`44pt` Close/Back circle + centered `Implementation Plan` & conversation subtitle
-///   + `44pt` Share circle) over a soft top scroll fade gradient
+/// - The page's bar: Back or Close, the plan's title over its conversation, Share
 /// - Clean scrollable Markdown body (`v2 · 3m ago` + `AntigravityMarkdownView`) — no fake inline
 ///   selection comments (`SendPlanReviewComments` has no verified mobile RPC)
 /// - Floating bottom dock: `"Want changes? Reply in the conversation."` + full-width `50pt` monochrome
@@ -51,12 +50,12 @@ public struct ImplementationPlanReviewViewController: View {
 
     private var headerTitle: String {
         if store.isVerificationMode {
-            return lang.t("Implementation Plan", "实施计划")
+            return lang.t("Implementation plan", "实施计划")
         }
         if let plan = livePlanArtifact, !plan.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return plan.title
         }
-        return lang.t("Implementation Plan", "实施计划")
+        return lang.t("Implementation plan", "实施计划")
     }
 
     private var headerSubtitle: String {
@@ -97,8 +96,9 @@ public struct ImplementationPlanReviewViewController: View {
             AntigravityTheme.canvasObsidian.ignoresSafeArea()
 
             mainContent
-
-            floatingTopBar
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            planBar
         }
         .overlay(alignment: .bottom) {
             if isAwaitingLiveReview && (store.isVerificationMode || livePlanArtifact != nil) {
@@ -145,7 +145,7 @@ public struct ImplementationPlanReviewViewController: View {
                 variant: .assistant,
                 store: store,
                 horizontalPadding: PocketIonSpacing.s20,
-                topInset: 70,
+                topInset: TopBarPolicy.contentTop(),
                 bottomInset: 140,
                 headerFooterFingerprint: versionFingerprint(of: plan)
             ) {
@@ -165,21 +165,19 @@ public struct ImplementationPlanReviewViewController: View {
                         versionLine(for: livePlan)
 
                         if isLoadingLiveContent {
-                            HStack(spacing: PocketIonSpacing.s10) {
-                                PocketIonRingSpinner(isLoading: true, size: 16, respectsShowDelay: false)
-                                Text(lang.t("Loading plan content…", "正在加载计划内容…"))
-                                    .pocketIonFont(.footnote, maxPointSize: 16)
-                                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                            }
-                            .padding(.vertical, PocketIonSpacing.s12)
+                            PocketIonRingSpinner(isLoading: true, size: 16, respectsShowDelay: false)
+                                .padding(.vertical, PocketIonSpacing.s12)
+                                .accessibilityElement(children: .ignore)
+                                .accessibilityLabel(PocketIonWords.loading(lang.t("the plan", "计划"), lang))
                         } else {
                             PocketIonStateCard(
                                 systemImage: "doc.text.fill",
                                 slot: .neutral,
                                 title: lang.t("Plan content unavailable", "暂无法加载计划内容"),
-                                message: lang.t(
-                                    "This host did not return markdown content for this implementation plan.",
-                                    "当前主机未返回此实施计划的文档内容。"
+                                message: PocketIonComputerWords.fill(
+                                    lang.t("{name} didn’t send this plan’s text.", "{name} 没有返回这份计划的内容。"),
+                                    store.openConversationComputerName(lang),
+                                    lang
                                 )
                             )
                             .padding(.top, PocketIonSpacing.s8)
@@ -190,7 +188,7 @@ public struct ImplementationPlanReviewViewController: View {
                         }
                     }
                     .padding(.horizontal, PocketIonSpacing.s20)
-                    .padding(.top, 70)
+                    .padding(.top, TopBarPolicy.contentTop())
                     .padding(.bottom, isAwaitingLiveReview ? 140 : PocketIonSpacing.s32)
                 }
             } else {
@@ -201,7 +199,7 @@ public struct ImplementationPlanReviewViewController: View {
                     variant: .assistant,
                     store: store,
                     horizontalPadding: PocketIonSpacing.s20,
-                    topInset: 70,
+                    topInset: TopBarPolicy.contentTop(),
                     bottomInset: isAwaitingLiveReview ? 140 : PocketIonSpacing.s32,
                     showsHeader: true,
                     showsFooter: hasComments,
@@ -219,13 +217,10 @@ public struct ImplementationPlanReviewViewController: View {
                 )
             }
         } else if store.isLoadingTurnDiffs {
-            VStack(spacing: PocketIonSpacing.s12) {
-                PocketIonRingSpinner(isLoading: true, size: 22, respectsShowDelay: false)
-                Text(lang.t("Loading implementation plan…", "正在加载实施计划…"))
-                    .pocketIonFont(.footnote, maxPointSize: 16)
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            PocketIonRingSpinner(isLoading: true, size: 22, respectsShowDelay: false)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(PocketIonWords.loading(lang.t("the plan", "计划"), lang))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             VStack(spacing: 0) {
                 PocketIonStateCard(
@@ -233,12 +228,12 @@ public struct ImplementationPlanReviewViewController: View {
                     slot: .violet,
                     title: lang.t("No implementation plan yet", "当前对话暂无实施计划"),
                     message: lang.t(
-                        "When the agent writes an implementation plan for this conversation, it will appear here.",
-                        "当智能体为此对话生成实施计划时，将显示在这里。"
+                        "When the agent writes a plan for this conversation, it shows up here.",
+                        "Agent 为这个对话写好实施计划后会显示在这里。"
                     )
                 )
                 .padding(.horizontal, PocketIonSpacing.s16)
-                .padding(.top, 76)
+                .padding(.top, TopBarPolicy.contentTop())
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .accessibilityIdentifier("plan-empty-state")
@@ -279,71 +274,42 @@ public struct ImplementationPlanReviewViewController: View {
         }
     }
 
-    // MARK: - 1. Floating Top Bar (Board 106)
+    // MARK: - 1. Page Bar (Board 106)
 
-    private var floatingTopBar: some View {
-        AntigravityGlassEffectGroup(spacing: PocketIonSpacing.s8) {
-            HStack(spacing: PocketIonSpacing.s8) {
-                AntigravityGlassIconButton(
-                    systemImage: isEmbeddedInNavigationStack ? "chevron.left" : "xmark",
+    /// Also shown in the inspector's column, which has no system bar.
+    private var planBar: some View {
+        PocketIonPageBar(title: headerTitle, subtitle: headerSubtitle, keepsButtonsBesideSystemBar: true) {
+            if isEmbeddedInNavigationStack {
+                AntigravityBackButton(
                     diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                    iconSize: isEmbeddedInNavigationStack ? 18 : 16,
-                    iconWeight: .semibold,
-                    accessibilityLabel: isEmbeddedInNavigationStack ? lang.t("Back", "返回") : lang.t("Close", "关闭"),
+                    accessibilityLabel: lang.t("Back", "返回"),
                     accessibilityIdentifier: "btn-back-from-plan"
                 ) {
                     AntigravityHaptics.selection()
-                    if isEmbeddedInNavigationStack {
-                        dismiss()
-                    } else {
-                        store.currentRoute = .chatAndComposer
-                    }
+                    dismiss()
                 }
-
-                VStack(spacing: PocketIonSpacing.s2) {
-                    Text(headerTitle)
-                        .pocketIonFont(.calloutSemibold, maxPointSize: 19)
-                        .fontWeight(.bold)
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .lineLimit(1)
-
-                    if !headerSubtitle.isEmpty {
-                        Text(headerSubtitle)
-                            .pocketIonFont(.caption1, maxPointSize: 15)
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .lineLimit(1)
-                    }
-                }
-                .frame(maxWidth: .infinity)
-                .multilineTextAlignment(.center)
-
-                if !shareableMarkdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    ShareLink(item: shareableMarkdown) {
-                        Image(systemName: "square.and.arrow.up")
-                            .font(.system(size: 17, weight: .medium))
-                            .foregroundStyle(AntigravityTheme.inkReading)
-                            .frame(
-                                width: PocketIonMetrics.GlassControl.iconButtonSize,
-                                height: PocketIonMetrics.GlassControl.iconButtonSize
-                            )
-                            .antigravityLiquidGlass(in: Circle(), isInteractive: true)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(lang.t("Share", "分享"))
-                    .accessibilityIdentifier("btn-plan-share")
-                } else {
-                    Color.clear
-                        .frame(
-                            width: PocketIonMetrics.GlassControl.iconButtonSize,
-                            height: PocketIonMetrics.GlassControl.iconButtonSize
-                        )
+            } else {
+                AntigravityGlassIconButton(
+                    systemImage: "xmark",
+                    diameter: PocketIonMetrics.GlassControl.iconButtonSize,
+                    iconSize: PocketIonMetrics.GlassControl.iconGlyphSize,
+                    accessibilityLabel: PocketIonWords.close(lang),
+                    accessibilityIdentifier: "btn-back-from-plan"
+                ) {
+                    AntigravityHaptics.selection()
+                    store.currentRoute = .chatAndComposer
                 }
             }
-            .padding(.horizontal, PocketIonSpacing.s16)
-            .padding(.top, PocketIonSpacing.s10)
-            .padding(.bottom, PocketIonSpacing.s4)
+        } trailing: {
+            if !shareableMarkdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                ShareLink(item: shareableMarkdown) {
+                    PocketIonPageBarButtonFace(systemImage: "square.and.arrow.up")
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(lang.t("Share", "分享"))
+                .accessibilityIdentifier("btn-plan-share")
+            }
         }
-        .antigravityTopChromeBackdrop(fadeHeight: 14)
     }
 
     // MARK: - 2. Floating Bottom Approve Dock (Board 106)

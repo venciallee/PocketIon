@@ -628,11 +628,11 @@ class CoreModelParityTest {
         )
         assertNull(RemoteHostInstance.formatHostVersionBadge("", AppLanguage.ENGLISH))
         assertEquals(
-            "Antigravity Desktop version 2.38.0-2",
+            "Antigravity version 2.38.0-2",
             RemoteHostInstance.formatHostVersionAccessibilityLabel("2.38.0-2", AppLanguage.ENGLISH),
         )
         assertEquals(
-            "Antigravity 桌面端版本 2.38.0-2",
+            "Antigravity 版本 2.38.0-2",
             RemoteHostInstance.formatHostVersionAccessibilityLabel("v2.38.0-2", AppLanguage.ZH_HANS),
         )
     }
@@ -1142,6 +1142,12 @@ class CoreModelParityTest {
         )
         assertTrue(otherWt.isCheckedOutInAnotherWorktree)
         assertEquals("~/code/demo-wt/rate-limiter", otherWt.displayWorktreePath)
+        fun shownAs(path: String) = RepoBranchInfo("feat/a", worktreePath = path).displayWorktreePath
+        assertEquals("~/code/My App", shownAs("file:///Users/alex/code/My%20App"))
+        assertEquals("~/code/100%20", shownAs("/Users/alex/code/100%20"), "Only an address is encoded")
+        assertEquals("~", shownAs("/Users/alex"))
+        assertEquals("~", shownAs("file:///home/alex/"))
+        assertEquals("/srv/code/demo", shownAs("file:///srv/code/demo"))
 
         val snapshot = RepoBranchesSnapshot(
             repoUri = "file:///Users/dev/code/demo",

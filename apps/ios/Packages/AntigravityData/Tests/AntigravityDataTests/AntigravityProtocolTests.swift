@@ -2662,12 +2662,14 @@ final class AntigravityProtocolTests: XCTestCase {
         XCTAssertEqual(box.withLock { $0.remoteWrites.count }, 1)
         XCTAssertTrue(box.withLock { $0.remoteWrites[0].contains("\"preset\":2") })
 
-        // Write failure rolls back local preset and surfaces transparent permissionSyncError
+        // Write failure rolls back the local preset and says so, without the computer's own words
         box.withLock { $0.failWrites = true }
         let failedOk = await store.updateGlobalPermissionPreset(.requestReview, isRemote: false)
         XCTAssertFalse(failedOk)
         XCTAssertEqual(store.localPermissionPreset, .turbo)
-        XCTAssertNotNil(store.permissionSyncError)
+        let language = store.appearancePreferences.language
+        XCTAssertEqual(store.permissionSyncError, PocketIonWords.couldntSavePermissions(language))
+        XCTAssertEqual(store.compatibilityNoticeText, store.permissionSyncError)
 
         // Offline host rejects global write without silently mutating
         box.withLock { $0.failWrites = false }
@@ -2676,6 +2678,7 @@ final class AntigravityProtocolTests: XCTestCase {
         let offlineOk = await store.updateGlobalPermissionPreset(.auto, isRemote: false)
         XCTAssertFalse(offlineOk)
         XCTAssertEqual(store.localPermissionPreset, .turbo)
+        XCTAssertEqual(store.permissionSyncError, PocketIonWords.permissionsNeedComputer(language))
 
         // Restore online: draft override does NOT mutate global Settings; existing conversation writes UpdateConversationAnnotations
         store.isLiveBackendConnected = true

@@ -1,9 +1,7 @@
 package dev.antigravity.android.ui.chat
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,13 +41,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.antigravity.android.core.ui.components.AntigravityMaterialSheetContainer
-import dev.antigravity.android.core.ui.components.AntigravityThinSpinner
-import dev.antigravity.android.core.ui.motion.antigravityTactilePress
+import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
+import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.model.CascadeStep
@@ -67,7 +63,7 @@ internal val DockedQuestionPanelShape: RoundedCornerShape = RoundedCornerShape(2
 
 private val OptionRowShape: RoundedCornerShape = RoundedCornerShape(14.dp)
 private val CheckboxShape: RoundedCornerShape = RoundedCornerShape(6.dp)
-private val PillButtonShape: RoundedCornerShape = RoundedCornerShape(24.dp)
+internal val QuestionBackMinWidth = 104.dp
 
 private data class ModalQuestionStep(
     val index: Int,
@@ -193,39 +189,6 @@ internal fun DockedAgentQuestionPanel(
             isSubmitting = isSubmitting,
             failureMessage = failureMessage,
         )
-    }
-}
-
-/**
- * Simplified compatibility wrapper for callers still presenting a sheet-based question prompt.
- * Renders the exact same v3 Simple question body without `"Question pending"` header, icon badge,
- * close button, or `"Something else…"` input row. Default chat flows should dock
- * [DockedAgentQuestionPanel] directly above the live composer instead of opening a modal sheet.
- */
-@Composable
-internal fun AnswerQuestionBottomSheet(
-    step: CascadeStep,
-    requested: RequestedInteraction,
-    structuredSteps: List<StructuredQuestionStepItem>,
-    onSubmit: (InteractionDecision.AnswerQuestion) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    AntigravityMaterialSheetContainer(
-        onDismiss = onDismiss,
-        containerColor = dockedQuestionSurfaceColor(),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("answer-question-modal-sheet"),
-        ) {
-            AgentQuestionPanelContent(
-                step = step,
-                requested = requested,
-                structuredSteps = structuredSteps,
-                onSubmit = onSubmit,
-            )
-        }
     }
 }
 
@@ -443,19 +406,25 @@ private fun AgentQuestionPanelContent(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (isMultiStep && safeIndex > 0) {
-                    AgentQuestionSecondaryPillButton(
+                    PocketIonSecondaryButton(
                         text = tr("Back", "上一步"),
                         onClick = { currentStepIndex = (safeIndex - 1).coerceAtLeast(0) },
                         enabled = !isSubmitting,
-                        modifier = Modifier.testTag("q-btn-back"),
+                        containerColor = Color.Transparent,
+                        borderColor = colors.hairlineStrong,
+                        labelStyle = style.typography.titleMedium,
+                        modifier = Modifier
+                            .widthIn(min = QuestionBackMinWidth)
+                            .testTag("q-btn-back"),
                     )
                 }
 
-                AgentQuestionPrimaryPillButton(
+                PocketIonPrimaryButton(
                     text = if (isLastStep) tr("Submit", "提交") else tr("Next", "下一步"),
                     onClick = { handlePrimaryAction() },
-                    enabled = hasCurrentAnswer && !isSubmitting,
+                    enabled = hasCurrentAnswer,
                     isLoading = isSubmitting,
+                    labelStyle = style.typography.titleMedium,
                     modifier = Modifier
                         .weight(1f)
                         .testTag("q-btn-next"),
@@ -524,7 +493,6 @@ internal fun AgentQuestionOptionRow(
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
-    val rowInteraction = remember { MutableInteractionSource() }
     val selectedHighlight = if (colors.isDark) {
         Color.White.copy(alpha = 0.06f)
     } else {
@@ -549,14 +517,12 @@ internal fun AgentQuestionOptionRow(
 
     Surface(
         onClick = onClick,
-        interactionSource = rowInteraction,
         shape = OptionRowShape,
         color = if (isSelected) selectedHighlight else Color.Transparent,
         shadowElevation = 0.dp,
         modifier = modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = 48.dp)
-            .antigravityTactilePress(rowInteraction)
             .semantics {
                 selected = isSelected
                 role = if (isMultiSelect) Role.Checkbox else Role.RadioButton
@@ -652,101 +618,6 @@ internal fun AgentQuestionOptionRow(
                     )
                 }
             }
-        }
-    }
-}
-
-@Composable
-internal fun AgentQuestionPrimaryPillButton(
-    text: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    isLoading: Boolean = false,
-) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val interactionSource = remember { MutableInteractionSource() }
-    val containerColor = if (enabled) colors.monochromeCtaBackground else colors.surfaceWell
-    val contentColor = if (enabled) colors.monochromeCtaForeground else colors.inkMuted
-
-    Surface(
-        onClick = onClick,
-        enabled = enabled && !isLoading,
-        interactionSource = interactionSource,
-        shape = PillButtonShape,
-        color = containerColor,
-        contentColor = contentColor,
-        shadowElevation = 0.dp,
-        modifier = modifier
-            .height(48.dp)
-            .antigravityTactilePress(interactionSource),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-        ) {
-            if (isLoading) {
-                AntigravityThinSpinner(
-                    size = style.metrics.progressRingInlineSize,
-                    strokeWidth = style.metrics.progressRingStrokeWidth,
-                    tint = contentColor,
-                )
-            }
-            Text(
-                text = text,
-                style = style.typography.titleMedium,
-                color = contentColor,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
-
-@Composable
-internal fun AgentQuestionSecondaryPillButton(
-    text: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val interactionSource = remember { MutableInteractionSource() }
-    val borderColor = if (colors.isDark) Color.White.copy(alpha = 0.16f) else colors.cardBorder
-    val contentColor = if (enabled) colors.inkReading else colors.inkMuted
-
-    Surface(
-        onClick = onClick,
-        enabled = enabled,
-        interactionSource = interactionSource,
-        shape = PillButtonShape,
-        color = Color.Transparent,
-        contentColor = contentColor,
-        border = BorderStroke(1.dp, borderColor),
-        shadowElevation = 0.dp,
-        modifier = modifier
-            .height(48.dp)
-            .widthIn(min = 104.dp)
-            .antigravityTactilePress(interactionSource),
-    ) {
-        Box(
-            modifier = Modifier.padding(horizontal = 20.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = text,
-                style = style.typography.titleMedium,
-                color = contentColor,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-            )
         }
     }
 }

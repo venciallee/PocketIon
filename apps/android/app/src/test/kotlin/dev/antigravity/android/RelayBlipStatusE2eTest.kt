@@ -5,8 +5,10 @@ import android.graphics.Canvas
 import android.view.View
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -197,6 +199,10 @@ class RelayBlipStatusE2eTest {
             isTunnelUp = true
             composeRule.waitUntil(20_000L) { has("home-check-approval-spinner-$cid") }
             assertTrue(shows("Checking approval…"))
+            composeRule.onNodeWithTag("home-check-approval-spinner-$cid")
+                .assertIsNotEnabled()
+                .assertTextEquals("Check status")
+                .assert(hasStateDescription("Working"))
             composeRule.waitUntil(10_000L) { !capsuleSays("Reconnecting") && !has("host-switcher-loading-indicator") && !shows("Reconnecting") }
 
             firstCheck.complete(Unit)

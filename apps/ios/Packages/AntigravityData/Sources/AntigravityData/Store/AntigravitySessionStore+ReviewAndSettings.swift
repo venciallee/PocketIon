@@ -1,7 +1,10 @@
 import Foundation
+import os
 
 /// Embed & artifact resolution, Implementation Plan & Turn Diff review, Git VCS, customizations, preferences, and extension bridges.
 extension AntigravitySessionStore {
+    private static let permissionLogger = Logger(subsystem: "dev.antigravity.data", category: "Permissions")
+
     // MARK: - Embed & Artifact Resource Resolution (`<agent-embed>`, `file:///` Images & HTML Widgets)
 
     public func harvestEmbedResources(from steps: [CascadeStep]) {
@@ -329,13 +332,23 @@ extension AntigravitySessionStore {
         )
     }
 
-    private func applyUnreadBatchLocally(targets: [CascadeSummary], isUnread: Bool) {
+    internal func applyUnreadBatchLocally(targets: [CascadeSummary], isUnread: Bool) {
         let targetIds = Set(targets.map(\.cascadeId))
         guard !targetIds.isEmpty else { return }
         let now = Date()
+        for cid in targetIds {
+            recordPendingUnreadOverride(cascadeId: cid, isUnread: isUnread)
+            // It would mark the conversation as read again with the next list.
+            if isUnread { clearPendingMarkRead(cascadeId: cid) }
+        }
+        // A refreshed list can name a cloud conversation by its full id where the tap still had the short one.
+        let bareTargetIds = Set(targetIds.filter { $0.contains("/") }.map(AntigravityCloudDetector.bareCascadeIdentifier))
         for idx in summaries.indices {
             let cid = summaries[idx].cascadeId
-            guard targetIds.contains(cid) else { continue }
+            let isTarget = targetIds.contains(cid) || (cid.contains("/")
+                ? targetIds.contains(AntigravityCloudDetector.bareCascadeIdentifier(cid))
+                : bareTargetIds.contains(cid))
+            guard isTarget else { continue }
             let viewedAt: Date
             if isUnread {
                 let base = summaries[idx].updatedAt.timeIntervalSince1970 > 946_745_000
@@ -360,7 +373,6 @@ extension AntigravitySessionStore {
                     hasRunningSubagents: summaries[idx].hasRunningSubagents
                 )
             }
-            recordPendingUnreadOverride(cascadeId: cid, isUnread: isUnread)
         }
         let snapshot = summaries
         let storeRef = projectionStore
@@ -459,34 +471,47 @@ extension AntigravitySessionStore {
         }
         activeRoute = .cascadeChat(cid)
 
-        let storeRef = projectionStore
-        let clientRef = rpcClient
-        let isLive = isLiveBackendActive
         let entry = OutboxEntry(
             cascadeId: cid,
             kind: .planComments,
             messageText: "Sent \(commentsSnapshot.count) plan review comments"
         )
+        sendReviewComments(entry) { client in
+            try await client.sendPlanReviewComments(cascadeId: cid, comments: commentsSnapshot)
+        }
+    }
+
+    /// They stay in the outbox until the computer has them, and Retry sends the same ones.
+    private func sendReviewComments(
+        _ entry: OutboxEntry,
+        send: @escaping @Sendable (AntigravityRPCClient) async throws -> Void
+    ) {
+        let clientRef = rpcClient
+        let storeRef = projectionStore
+        let isLive = isLiveBackendActive
         Task { [weak self] in
             await storeRef.enqueueOutbox(entry)
-            if let clientRef {
-                do {
-                    try await clientRef.sendPlanReviewComments(cascadeId: cid, comments: commentsSnapshot)
-                    await self?.refreshHostCapabilitiesFromClient()
-                    await storeRef.removeOutboxEntry(id: entry.id)
-                } catch {
-                    if !isLive {
-                        await storeRef.removeOutboxEntry(id: entry.id)
-                        return
-                    }
-                    await self?.handleLiveCapabilityWriteError(
-                        error,
-                        capability: .turnDiff,
-                        fallbackActionLabel: "Sending plan review comments"
-                    )
-                }
-            } else {
+            guard let clientRef else {
                 await storeRef.removeOutboxEntry(id: entry.id)
+                return
+            }
+            do {
+                try await send(clientRef)
+                await self?.refreshHostCapabilitiesFromClient()
+                await storeRef.removeOutboxEntry(id: entry.id)
+            } catch {
+                guard isLive else {
+                    await storeRef.removeOutboxEntry(id: entry.id)
+                    return
+                }
+                guard let self else { return }
+                await self.handleLiveCapabilityWriteError(
+                    error,
+                    capability: .turnDiff,
+                    what: ("send your comments", "发送评论"),
+                    computer: self.conversationComputerName(of: entry.cascadeId),
+                    retry: { [weak self] in self?.sendReviewComments(entry, send: send) }
+                )
             }
         }
     }
@@ -555,31 +580,8 @@ extension AntigravitySessionStore {
 
         if sendImmediately {
             let cid = activeCascadeId
-            let clientRef = rpcClient
-            let storeRef = projectionStore
-            let isLive = isLiveBackendActive
-            let entry = OutboxEntry(cascadeId: cid, kind: .diffComments, messageText: comment.body)
-            Task { [weak self] in
-                await storeRef.enqueueOutbox(entry)
-                if let clientRef {
-                    do {
-                        try await clientRef.sendDiffReviewComments(cascadeId: cid, comments: [comment])
-                        await self?.refreshHostCapabilitiesFromClient()
-                        await storeRef.removeOutboxEntry(id: entry.id)
-                    } catch {
-                        if !isLive {
-                            await storeRef.removeOutboxEntry(id: entry.id)
-                            return
-                        }
-                        await self?.handleLiveCapabilityWriteError(
-                            error,
-                            capability: .turnDiff,
-                            fallbackActionLabel: "Sending diff review comment"
-                        )
-                    }
-                } else {
-                    await storeRef.removeOutboxEntry(id: entry.id)
-                }
+            sendReviewComments(OutboxEntry(cascadeId: cid, kind: .diffComments, messageText: comment.body)) { client in
+                try await client.sendDiffReviewComments(cascadeId: cid, comments: [comment])
             }
         }
     }
@@ -626,10 +628,17 @@ extension AntigravitySessionStore {
                 await self.handleLiveCapabilityWriteError(
                     error,
                     capability: .turnDiff,
-                    fallbackActionLabel: "Reverting diff hunk"
+                    what: ("revert this change", "还原这处更改"),
+                    computer: self.conversationComputerName(of: cid)
                 )
             }
         }
+    }
+
+    private func revertDiffFile(_ filePath: String) {
+        guard let idx = activeTurnDiffs.firstIndex(where: { $0.filePath == filePath }) else { return }
+        selectedDiffFileIndex = idx
+        revertCurrentDiffFile()
     }
 
     public func revertCurrentDiffFile() {
@@ -670,7 +679,9 @@ extension AntigravitySessionStore {
                 await self.handleLiveCapabilityWriteError(
                     error,
                     capability: .turnDiff,
-                    fallbackActionLabel: "Reverting diff file"
+                    what: ("revert \((removed.filePath as NSString).lastPathComponent)", "还原 \((removed.filePath as NSString).lastPathComponent)"),
+                    computer: self.conversationComputerName(of: cid),
+                    retry: { [weak self] in self?.revertDiffFile(removed.filePath) }
                 )
             }
         }
@@ -860,8 +871,42 @@ extension AntigravitySessionStore {
             isSyncingPermissions = false
         } catch {
             isSyncingPermissions = false
-            permissionSyncError = ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
+            permissionSyncError = PocketIonComputerFailureWords.couldnt(
+                appearancePreferences.language.t("load the permissions", "加载权限"),
+                error,
+                why: failureSentence(error, capability: .permissionPreset, computer: target.hostName),
+                language: appearancePreferences.language
+            )
+            Self.permissionLogger.error("Not loaded: \(ProtocolCompatibilityEngine.formatUserFacingRpcError(error))")
         }
+    }
+
+    /// Says that a choice wasn't saved. What the computer answered is for the log: nobody can do anything with "HTTP 500".
+    private func reportPermissionNotSaved(_ words: String?, answer: String?) -> String {
+        Self.permissionLogger.error("Not saved: \(answer ?? "no reason")")
+        let said = words ?? PocketIonWords.couldntSavePermissions(appearancePreferences.language)
+        permissionSyncError = said
+        return said
+    }
+
+    /// The same for an error. The reason is only told when it says what to do: sign in again, update Antigravity, or look
+    /// whether it worked. Kotlin has the same rule in `FailedWrite.withoutReason`.
+    private func reportPermissionNotSaved(
+        _ error: Error,
+        capability: HostCapability,
+        couldnt what: String,
+        computer: String?
+    ) async {
+        let why = failureSentence(error, capability: capability, computer: computer)
+        let words: String? = if ProtocolCompatibilityEngine.isMethodUnimplementedError(error) {
+            why
+        } else if SheetListFailure.from(error)?.kind == .signIn || PocketIonComputerFailureWords.isUnconfirmedWrite(error) {
+            PocketIonComputerFailureWords.couldnt(what, error, why: why, language: appearancePreferences.language)
+        } else {
+            nil
+        }
+        let said = reportPermissionNotSaved(words, answer: ProtocolCompatibilityEngine.formatUserFacingRpcError(error))
+        await handleLiveCapabilityWriteError(error, notice: said)
     }
 
     /// Updates global `This Computer` (`isRemote = false`) or `Remote` (`isRemote = true`) permission preset.
@@ -882,12 +927,10 @@ extension AntigravitySessionStore {
         }
         guard let target = resolveOnlineDesktopTargetForPermissions(instanceUuidOverride: instanceUuidOverride),
               (kmpEngine != nil || rpcClient != nil) else {
-            let offlineMsg = appearancePreferences.language.t(
-                "Paired Mac/PC is offline. Connect it to sync permission settings.",
-                "已配对的 Mac/PC 当前离线，连接后才能同步修改权限设置。"
-            )
-            permissionSyncError = offlineMsg
-            presentCompatibilityNotice(offlineMsg)
+            presentCompatibilityNotice(reportPermissionNotSaved(
+                PocketIonWords.permissionsNeedComputer(appearancePreferences.language),
+                answer: "offline"
+            ))
             return false
         }
 
@@ -915,16 +958,13 @@ extension AntigravitySessionStore {
 
         do {
             if let engine = kmpEngine, engine.supportsNativePermissionSync {
+                engine.setAppLanguage(appearancePreferences.language)
                 let res = try await engine.updateGlobalPermissionPreset(
                     resolved,
                     isRemote: isRemote,
                     instanceUuidOverride: target.instanceUuid
                 )
                 if !res.succeeded {
-                    let msg = res.errorMessage ?? appearancePreferences.language.t(
-                        "Failed to sync permission settings with Mac/PC.",
-                        "同步权限设置到 Mac/PC 失败。"
-                    )
                     if isRemote {
                         remotePermissionPreset = previousRemote
                         isUpdatingRemotePermission = false
@@ -933,8 +973,7 @@ extension AntigravitySessionStore {
                         appearancePreferences = previousAppearance
                         isUpdatingLocalPermission = false
                     }
-                    permissionSyncError = msg
-                    presentCompatibilityNotice(msg)
+                    presentCompatibilityNotice(reportPermissionNotSaved(res.errorMessage, answer: res.detail))
                     return false
                 }
             } else if let client = rpcClient {
@@ -980,12 +1019,11 @@ extension AntigravitySessionStore {
                 appearancePreferences = previousAppearance
                 isUpdatingLocalPermission = false
             }
-            let formatted = ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
-            permissionSyncError = formatted
-            await handleLiveCapabilityWriteError(
+            await reportPermissionNotSaved(
                 error,
                 capability: .permissionPreset,
-                fallbackActionLabel: "Syncing permission settings"
+                couldnt: appearancePreferences.language.t("save the permissions", "保存权限"),
+                computer: target.hostName
             )
             return false
         }
@@ -1058,6 +1096,7 @@ extension AntigravitySessionStore {
 
         do {
             if let engine = kmpEngine, engine.supportsNativePermissionSync {
+                engine.setAppLanguage(appearancePreferences.language)
                 let res = try await engine.updateConversationPermissionPreset(
                     cascadeId: cid,
                     preset: resolved,
@@ -1073,12 +1112,7 @@ extension AntigravitySessionStore {
                     if let summaryIdx {
                         summaries[summaryIdx].permissionPreset = previousSummaryPreset
                     }
-                    let msg = res.errorMessage ?? appearancePreferences.language.t(
-                        "Failed to update conversation permission preset.",
-                        "更新当前对话权限失败。"
-                    )
-                    permissionSyncError = msg
-                    presentCompatibilityNotice(msg)
+                    presentCompatibilityNotice(reportPermissionNotSaved(res.errorMessage, answer: res.detail))
                     return false
                 }
             } else if let client = rpcClient {
@@ -1110,11 +1144,11 @@ extension AntigravitySessionStore {
             if let summaryIdx {
                 summaries[summaryIdx].permissionPreset = previousSummaryPreset
             }
-            permissionSyncError = ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
-            await handleLiveCapabilityWriteError(
+            await reportPermissionNotSaved(
                 error,
                 capability: .conversationAnnotations,
-                fallbackActionLabel: "Updating conversation permission preset"
+                couldnt: appearancePreferences.language.t("update this conversation’s permissions", "更新当前对话的权限"),
+                computer: summaryIdx.flatMap { summaries[$0].originHostName }
             )
             return false
         }
@@ -1145,7 +1179,9 @@ extension AntigravitySessionStore {
                     await self.handleLiveCapabilityWriteError(
                         error,
                         capability: .permissionPreset,
-                        fallbackActionLabel: "Updating permission preset"
+                        what: ("update this conversation’s permissions", "更新当前对话的权限"),
+                        computer: self.conversationComputerName(of: cid),
+                        retry: { [weak self] in self?.setConversationPermissionPreset(preset, for: cid) }
                     )
                 }
             }
@@ -1504,8 +1540,14 @@ extension AntigravitySessionStore {
             if let artifactsAnswer { applyArtifacts(artifactsAnswer, steps: fallbackSteps) }
             turnDiffLoadFailure = DiffLoadFailure.from(
                 error,
-                unsupportedMessage: activeHostCapabilities.userFacingUnsupportedMessage(for: .turnDiff),
-                channel: activeHost.channel
+                unsupportedMessage: activeHostCapabilities.userFacingUnsupportedMessage(
+                    for: .turnDiff,
+                    language: appearancePreferences.language,
+                    computer: openConversationComputerName(appearancePreferences.language)
+                ),
+                computer: openConversationComputerName(appearancePreferences.language),
+                channel: activeHost.channel,
+                language: appearancePreferences.language
             )
             outcome = "failed kind=\(turnDiffLoadFailure?.kind.rawValue ?? "other") \(turnDiffLoadFailure?.detail ?? "")"
             if activeTurnDiffs.isEmpty {
@@ -1526,6 +1568,16 @@ extension AntigravitySessionStore {
                 await self?.loadLiveArtifactsAndDiffs(forceRefresh: true)
             }
         }
+    }
+
+    private func setDiffFileStaged(_ filePath: String, isStaged: Bool) {
+        guard let idx = activeTurnDiffs.firstIndex(where: { $0.filePath == filePath && $0.isStaged != isStaged }) else { return }
+        toggleStageDiffFile(at: idx)
+    }
+
+    private func discardDiffFile(_ filePath: String) {
+        guard let idx = activeTurnDiffs.firstIndex(where: { $0.filePath == filePath }) else { return }
+        discardDiffFile(at: idx)
     }
 
     public func toggleStageDiffFile(at index: Int? = nil) {
@@ -1551,10 +1603,13 @@ extension AntigravitySessionStore {
                 if let revertIdx = self.activeTurnDiffs.firstIndex(where: { $0.filePath == filePath }) {
                     self.activeTurnDiffs[revertIdx].isStaged = previousStaged
                 }
+                let fileName = (filePath as NSString).lastPathComponent
                 await self.handleLiveCapabilityWriteError(
                     error,
                     capability: .gitVcs,
-                    fallbackActionLabel: nowStaged ? "Staging file" : "Unstaging file"
+                    what: (nowStaged ? "stage \(fileName)" : "unstage \(fileName)", nowStaged ? "暂存 \(fileName)" : "取消暂存 \(fileName)"),
+                    computer: self.conversationComputerName(of: cid),
+                    retry: { [weak self] in self?.setDiffFileStaged(filePath, isStaged: nowStaged) }
                 )
             }
         }
@@ -1583,7 +1638,9 @@ extension AntigravitySessionStore {
                 await self.handleLiveCapabilityWriteError(
                     error,
                     capability: .gitVcs,
-                    fallbackActionLabel: "Discarding file changes"
+                    what: ("revert \((removed.filePath as NSString).lastPathComponent)", "还原 \((removed.filePath as NSString).lastPathComponent)"),
+                    computer: self.conversationComputerName(of: cid),
+                    retry: { [weak self] in self?.discardDiffFile(removed.filePath) }
                 )
             }
         }
@@ -1597,7 +1654,8 @@ extension AntigravitySessionStore {
         let branch = activeSummary?.branchName ?? "main"
         return await performLiveCapabilityWrite(
             capability: .gitVcs,
-            actionLabel: "Git commit",
+            what: ("commit the changes", "提交更改"),
+            computer: conversationComputerName(of: cid),
             offlineResult: {
                 GitCommitResult(
                     commitSha: String(UUID().uuidString.prefix(7)).lowercased(),
@@ -1627,7 +1685,8 @@ extension AntigravitySessionStore {
         let branch = activeSummary?.branchName ?? "main"
         return await performLiveCapabilityWrite(
             capability: .gitVcs,
-            actionLabel: "Git push",
+            what: ("push the branch", "推送分支"),
+            computer: conversationComputerName(of: cid),
             offlineResult: { true },
             remote: { client in
                 try await client.gitPushBranch(cascadeId: cid, branchName: branch)
@@ -1716,21 +1775,21 @@ extension AntigravitySessionStore {
         guard hasPairedBackend || isLiveBackendConnected else {
             return .offline(
                 hostName: nil,
-                message: "Connect to Antigravity Desktop to view installed plugins.",
+                message: PocketIonPluginWords.notPaired(appearancePreferences.language),
                 canProbe: false
             )
         }
         guard isDeviceNetworkReachable else {
             return .offline(
                 hostName: nil,
-                message: "No internet connection. Reconnect to view installed plugins.",
+                message: PocketIonPluginWords.noInternet(appearancePreferences.language),
                 canProbe: false
             )
         }
         if activeHost.channel == .cloudRelay && isCloudReauthRequired {
             return .offline(
                 hostName: nil,
-                message: "Google sign-in expired. Sign in again to view installed plugins.",
+                message: PocketIonPluginWords.signInExpired(appearancePreferences.language),
                 canProbe: false
             )
         }
@@ -1741,7 +1800,7 @@ extension AntigravitySessionStore {
             }
             return .offline(
                 hostName: fallbackHostName.isEmpty ? nil : fallbackHostName,
-                message: "Connect to Antigravity Desktop to view installed plugins.",
+                message: PocketIonPluginWords.notPaired(appearancePreferences.language),
                 canProbe: hasPairedBackend
             )
         }
@@ -1776,10 +1835,9 @@ extension AntigravitySessionStore {
             if isCustomizationsBackendConnecting {
                 return .connecting(hostName: fallbackHostName.isEmpty ? nil : fallbackHostName)
             }
-            let display = fallbackHostName.isEmpty ? "Antigravity Desktop" : fallbackHostName
             return .offline(
                 hostName: fallbackHostName.isEmpty ? nil : fallbackHostName,
-                message: "\(display) is currently offline. Bring Antigravity Desktop online to view installed plugins.",
+                message: PocketIonPluginWords.computerOffline(appearancePreferences.language),
                 canProbe: true
             )
         }
@@ -1811,10 +1869,9 @@ extension AntigravitySessionStore {
             if isCustomizationsBackendConnecting {
                 return .connecting(hostName: knownName.isEmpty ? nil : knownName)
             }
-            let display = knownName.isEmpty ? "Antigravity Desktop" : knownName
             return .offline(
                 hostName: knownName.isEmpty ? nil : knownName,
-                message: "\(display) is currently offline. Bring Antigravity Desktop online to inspect installed plugins.",
+                message: PocketIonPluginWords.computerOffline(appearancePreferences.language),
                 canProbe: true
             )
         }
@@ -1837,7 +1894,7 @@ extension AntigravitySessionStore {
             }
             return .offline(
                 hostName: displayName,
-                message: "\(displayName) is currently offline. Bring Antigravity Desktop online to inspect installed plugins.",
+                message: PocketIonPluginWords.computerOffline(appearancePreferences.language),
                 canProbe: true
             )
 
@@ -1875,7 +1932,7 @@ extension AntigravitySessionStore {
             }
             return .offline(
                 hostName: nil,
-                message: "No reachable Antigravity Desktop host is online. Bring Antigravity Desktop online to view installed plugins.",
+                message: PocketIonPluginWords.noComputerOnline(appearancePreferences.language),
                 canProbe: true
             )
         }
@@ -1943,7 +2000,7 @@ extension AntigravitySessionStore {
             customizationsLoadPhase = .disconnected
             customizationsHostName = "Cloud"
             customizationsScopeKey = scopeKey
-            customizationsErrorMessage = "Cloud workspaces do not expose local Desktop plugin inventory. Manage plugins in Antigravity Desktop → Plugins."
+            customizationsErrorMessage = PocketIonPluginWords.cloudProject(appearancePreferences.language)
             isRefreshingCustomizations = false
             return
         }
@@ -2047,7 +2104,7 @@ extension AntigravitySessionStore {
             } else {
                 customizations = .empty
                 customizationsLoadPhase = .disconnected
-                customizationsErrorMessage = "Connect to Antigravity Desktop to view installed plugins."
+                customizationsErrorMessage = PocketIonPluginWords.notPaired(appearancePreferences.language)
                 isRefreshingCustomizations = false
                 return
             }
@@ -2066,8 +2123,8 @@ extension AntigravitySessionStore {
             customizations = .empty
             customizationsLoadPhase = isUnimplemented ? .unsupported : .error
             customizationsErrorMessage = isUnimplemented
-                ? "Remote plugin inventory is not supported by \(targetHostName)."
-                : ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
+                ? PocketIonPluginWords.unsupported(appearancePreferences.language)
+                : failureSentence(error, capability: .customizationsCatalog, computer: targetHostName)
             isRefreshingCustomizations = false
             await refreshHostCapabilitiesFromClient()
         }
@@ -2141,17 +2198,6 @@ extension AntigravitySessionStore {
         guard !isVerificationMode, !isRefreshingSlashCommands else { return false }
         guard hasPairedBackend || isLiveBackendConnected else { return false }
         return (liveSlashCommands?.isEmpty != false && lastSlashCommandsFailedDate != nil) || lastSlashCommandsIncomplete
-    }
-
-    /// True when the `/` popup must stay open with a loading row, because a typed query has no match yet
-    /// and skills are still loading. See `SlashCommandCatalog.isAwaitingMatches`.
-    public func isAwaitingSlashMatches(draft: String, hasMatches: Bool, isRemoteAgent: Bool) -> Bool {
-        guard !isRemoteAgent, !isVerificationMode else { return false }
-        return SlashCommandCatalog.isAwaitingMatches(
-            draft: draft,
-            hasMatches: hasMatches,
-            isRefreshing: isRefreshingSlashCommands
-        )
     }
 
     /// Refreshes live Desktop slash commands from upstream `GetSlashCommands`, `GetAllSkills`,
@@ -2410,7 +2456,9 @@ extension AntigravitySessionStore {
                 await self.handleLiveCapabilityWriteError(
                     error,
                     capability: .customizationsCatalog,
-                    fallbackActionLabel: "Restarting MCP server"
+                    what: ("restart \(serverName)", "重启 \(serverName)"),
+                    computer: self.customizationsHostName,
+                    retry: { [weak self] in self?.restartMcpServer(serverName) }
                 )
             }
         }
@@ -2447,10 +2495,13 @@ extension AntigravitySessionStore {
                    let idx = self.customizations.plugins.firstIndex(where: { $0.id == pluginId }) {
                     self.customizations.plugins[idx] = prev
                 }
+                let name = previousPlugin?.name ?? pluginId
                 await self.handleLiveCapabilityWriteError(
                     error,
                     capability: .customizationsCatalog,
-                    fallbackActionLabel: "Updating plugin"
+                    what: (isEnabled ? "turn on \(name)" : "turn off \(name)", isEnabled ? "开启 \(name)" : "关闭 \(name)"),
+                    computer: self.customizationsHostName,
+                    retry: { [weak self] in self?.togglePlugin(pluginId, isEnabled: isEnabled) }
                 )
             }
         }
@@ -2482,7 +2533,9 @@ extension AntigravitySessionStore {
                 await self.handleLiveCapabilityWriteError(
                     error,
                     capability: .customizationsCatalog,
-                    fallbackActionLabel: "Installing plugin"
+                    what: ("install \(previousPlugin?.name ?? pluginId)", "安装 \(previousPlugin?.name ?? pluginId)"),
+                    computer: self.customizationsHostName,
+                    retry: { [weak self] in self?.installPlugin(pluginId) }
                 )
             }
         }

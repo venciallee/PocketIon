@@ -55,7 +55,7 @@ final class AutomationProjectMoveTests: XCTestCase {
         XCTAssertEqual(ProjectMoveMockURLProtocol.host.actions, [])
         XCTAssertEqual(
             store.automationsErrorText,
-            "Project \"gone\" was not found on this computer. Refresh and try again."
+            "Couldn’t save the automation · “gone” isn’t a project on demo-mac. Refresh, then retry."
         )
     }
 

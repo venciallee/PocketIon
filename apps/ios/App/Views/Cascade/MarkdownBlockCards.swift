@@ -525,7 +525,7 @@ internal struct MarkdownImageBlockView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.94))
+        .buttonStyle(.pocketIonRow)
         .accessibilityLabel(lang.t("Preview image \(captionText)", "预览图片 \(captionText)"))
     }
 
@@ -738,7 +738,7 @@ internal struct MarkdownImageBlockView: View {
             name: shortFileName.isEmpty ? lang.t("Picture", "图片") : shortFileName,
             reason: isOnHost
                 ? MarkdownHostNotice.reason(store: store, language: lang, refusal: refusal)
-                : lang.t("Couldn't load this picture", "无法加载这张图片"),
+                : PocketIonWords.couldnt(lang.t("load this picture", "加载这张图片"), lang),
             onRetry: isOnHost && store != nil ? { retryCount += 1 } : nil
         )
         .frame(width: stripSize?.width)
@@ -787,7 +787,7 @@ internal struct MarkdownCodeBlockCardView: View {
                     wrapsLines.toggle()
                 } label: {
                     Label(
-                        wrapsLines ? lang.t("Don't wrap lines", "不换行") : lang.t("Wrap lines", "自动换行"),
+                        wrapsLines ? lang.t("Don’t wrap lines", "不换行") : lang.t("Wrap lines", "自动换行"),
                         systemImage: wrapsLines ? "arrow.left.and.right" : "arrow.turn.down.left"
                     )
                 }

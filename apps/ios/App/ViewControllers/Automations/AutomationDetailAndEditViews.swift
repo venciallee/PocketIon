@@ -29,7 +29,7 @@ public struct AutomationDetailView: View {
     }
 
     private var resolvedItem: AutomationItem? {
-        // Never fall back to a different automation: "Run Now" and "Delete" act on what is shown here.
+        // Never fall back to a different automation: "Run now" and "Delete" act on what is shown here.
         if let automationId {
             return store.automations.first(where: { $0.id == automationId })
         }
@@ -78,7 +78,7 @@ public struct AutomationDetailView: View {
         let scope = item.allProjects
             ? lang.t("All projects", "所有项目")
             : (item.projectSlug.isEmpty || item.projectSlug.caseInsensitiveCompare("This computer") == .orderedSame
-                ? lang.t("This computer", "此电脑")
+                ? PocketIonWords.thisComputer(lang)
                 : item.projectSlug)
         return "\(model) · \(scope)"
     }
@@ -92,7 +92,11 @@ public struct AutomationDetailView: View {
         }
         let trimmed = item.nextRunText.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
-            return lang.t("Scheduled on connected host", "已按计划部署到当前主机")
+            return PocketIonComputerWords.fill(
+                lang.t("Scheduled on {name}", "已在 {name} 上排期"),
+                store.automationComputerName(item),
+                lang
+            )
         }
         let tz = item.timezoneLabel.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasTz = tz.isEmpty
@@ -140,12 +144,12 @@ public struct AutomationDetailView: View {
                         recentRunsSection(for: item)
                     }
                     .padding(.horizontal, PocketIonSpacing.s16)
-                    .padding(.top, PocketIonSpacing.s4)
+                    .padding(.top, TopBarPolicy.contentTop())
                     .padding(.bottom, PocketIonSpacing.s28)
                 }
                 .antigravitySoftTopScrollEdge()
                 .safeAreaInset(edge: .top, spacing: 0) {
-                    topNavBar(for: item)
+                    automationBar(for: item)
                 }
                 .toolbar {
                     if duoLayout.usesVerticalSystemBar {
@@ -153,7 +157,7 @@ public struct AutomationDetailView: View {
                             Button {
                                 openEdit(for: item)
                             } label: {
-                                Label(lang.t("Edit", "编辑"), systemImage: "pencil")
+                                Label(PocketIonWords.edit(lang), systemImage: "pencil")
                             }
                             .accessibilityIdentifier("toolbar-edit-automation")
                         }
@@ -163,7 +167,7 @@ public struct AutomationDetailView: View {
                             Button {
                                 store.triggerAutomationNow(item.id)
                             } label: {
-                                Label(lang.t("Run Now", "立即运行"), systemImage: "play")
+                                Label(PocketIonWords.runNow(lang), systemImage: "play")
                             }
                             .accessibilityIdentifier("toolbar-run-automation")
                         }
@@ -207,25 +211,15 @@ public struct AutomationDetailView: View {
                             navigateBack()
                         }
                     )
-                    .pocketIonModalSheetPresentation(preset: .largeOnly)
                 }
-                .alert(
-                    lang.t("Delete Task", "删除任务"),
-                    isPresented: $isShowingDeleteConfirm
+                .pocketIonAlert(
+                    .deleteAutomation(name: item.title, language: lang),
+                    isPresented: $isShowingDeleteConfirm,
+                    language: lang
                 ) {
-                    Button(lang.t("Delete", "删除"), role: .destructive) {
-                        isLeavingAfterDelete = true
-                        store.deleteAutomation(item.id)
-                        navigateBack()
-                    }
-                    Button(lang.t("Cancel", "取消"), role: .cancel) {}
-                } message: {
-                    Text(
-                        lang.t(
-                            "Are you sure you want to delete \"\(item.title)\"? Existing conversation history will remain intact.",
-                            "确定要删除“\(item.title)”吗？已有对话记录将保留。"
-                        )
-                    )
+                    isLeavingAfterDelete = true
+                    store.deleteAutomation(item.id)
+                    navigateBack()
                 }
             } else if isLeavingAfterDelete {
                 Color.clear
@@ -235,10 +229,10 @@ public struct AutomationDetailView: View {
                     PocketIonStateCard(
                         systemImage: "clock.badge.exclamationmark",
                         slot: .neutral,
-                        title: lang.t("Automation not found", "未找到该自动化任务"),
+                        title: lang.t("Automation not found", "未找到该自动化"),
                         message: lang.t(
                             "This automation may have been deleted on another device.",
-                            "该自动化任务可能已在其他设备上删除。"
+                            "该自动化可能已在其他设备上删除。"
                         )
                     )
                     .padding(.horizontal, PocketIonSpacing.s16)
@@ -246,14 +240,7 @@ public struct AutomationDetailView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .safeAreaInset(edge: .top, spacing: 0) {
-                    AntigravityFloatingBackBar(
-                        backAccessibilityLabel: lang.t("Back", "返回"),
-                        backAccessibilityIdentifier: "btn-back-automations",
-                        horizontalPadding: PocketIonSpacing.s16,
-                        onBack: navigateBack
-                    ) {
-                        EmptyView()
-                    }
+                    PocketIonPageBar(title: "") { backButton }
                 }
             }
         }
@@ -303,47 +290,44 @@ public struct AutomationDetailView: View {
             Button(role: .destructive) {
                 isShowingDeleteConfirm = true
             } label: {
-                Label(lang.t("Delete", "删除"), systemImage: "trash")
+                Label(PocketIonWords.delete(lang), systemImage: "trash")
             }
             .accessibilityIdentifier("toolbar-delete-automation")
         }
     }
 
-    private func topNavBar(for item: AutomationItem) -> some View {
-        AntigravityFloatingBackBar(
-            backAccessibilityLabel: lang.t("Back", "返回"),
-            backAccessibilityIdentifier: "btn-back-automations",
-            horizontalPadding: PocketIonSpacing.s16,
-            onBack: navigateBack
-        ) {
-            AntigravityGlassEffectGroup(spacing: PocketIonSpacing.s8) {
-                HStack(spacing: PocketIonSpacing.s8) {
-                    AntigravityGlassIconButton(
-                        systemImage: "pencil",
-                        diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                        iconSize: PocketIonMetrics.IconSize.badge,
-                        accessibilityLabel: lang.t("Edit", "编辑"),
-                        accessibilityIdentifier: "btn-edit-automation"
-                    ) {
-                        openEdit(for: item)
-                    }
+    private var backButton: some View {
+        AntigravityBackButton(
+            diameter: PocketIonMetrics.GlassControl.iconButtonSize,
+            accessibilityLabel: lang.t("Back", "返回"),
+            accessibilityIdentifier: "btn-back-automations",
+            action: navigateBack
+        )
+    }
 
-                    Menu {
-                        automationOverflowMenuActions(for: item)
-                    } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: PocketIonMetrics.IconSize.badge, weight: .semibold))
-                            .foregroundStyle(AntigravityTheme.inkReading)
-                            .frame(
-                                width: PocketIonMetrics.GlassControl.iconButtonSize,
-                                height: PocketIonMetrics.GlassControl.iconButtonSize
-                            )
-                            .antigravityLiquidGlass(in: Circle(), isInteractive: true)
-                            .contentShape(Circle())
-                    }
-                    .accessibilityLabel(lang.t("More", "更多操作"))
-                    .accessibilityIdentifier("btn-detail-overflow-automation")
+    /// The name can be long, so it stands below the bar with as many lines as it needs.
+    private func automationBar(for item: AutomationItem) -> some View {
+        PocketIonPageBar(title: "") {
+            backButton
+        } trailing: {
+            HStack(spacing: PocketIonSpec.Distance.inline) {
+                AntigravityGlassIconButton(
+                    systemImage: "pencil",
+                    diameter: PocketIonMetrics.GlassControl.iconButtonSize,
+                    iconSize: PocketIonMetrics.GlassControl.iconGlyphSize,
+                    accessibilityLabel: PocketIonWords.edit(lang),
+                    accessibilityIdentifier: "btn-edit-automation"
+                ) {
+                    openEdit(for: item)
                 }
+
+                Menu {
+                    automationOverflowMenuActions(for: item)
+                } label: {
+                    PocketIonPageBarButtonFace(systemImage: "ellipsis")
+                }
+                .accessibilityLabel(lang.t("More", "更多"))
+                .accessibilityIdentifier("btn-detail-overflow-automation")
             }
         }
     }
@@ -382,18 +366,16 @@ public struct AutomationDetailView: View {
             Spacer(minLength: PocketIonSpacing.s8)
 
             PocketIonCapsuleButton(
-                item.isRunningNow
-                    ? (isStarting ? lang.t("Starting…", "正在启动…") : lang.t("Running…", "运行中…"))
-                    : lang.t("Run Now", "立即运行"),
+                PocketIonWords.runNow(lang),
                 systemImage: "play",
                 role: .prominent,
                 size: .regular,
                 isLoading: item.isRunningNow,
+                workingLabel: isStarting ? lang.t("Starting…", "正在启动…") : lang.t("Running…", "运行中…"),
                 accessibilityIdentifier: "btn-automation-run-now"
             ) {
                 store.triggerAutomationNow(item.id)
             }
-            .disabled(item.isRunningNow)
         }
     }
 
@@ -404,9 +386,13 @@ public struct AutomationDetailView: View {
                 .accessibilityIdentifier("automation-detail-error")
         } else if item.isAwaitingRunReport {
             feedbackRow(
-                lang.t(
-                    "The host accepted this run but hasn't reported it yet. It will appear under Runs once it starts.",
-                    "主机已接受本次运行，但尚未上报记录。开始执行后会显示在下方运行记录中。"
+                PocketIonComputerWords.fill(
+                    lang.t(
+                        "{name} accepted this run but hasn’t reported it yet. It shows up under Runs once it starts.",
+                        "{name} 已接受本次运行，但还没有上报。开始后会显示在运行记录中。"
+                    ),
+                    store.automationComputerName(item),
+                    lang
                 ),
                 systemImage: "clock.fill",
                 slot: .amber
@@ -448,7 +434,7 @@ public struct AutomationDetailView: View {
                     title: displayScheduleTitle(for: item),
                     subtitle: item.section == .alwaysOn
                         ? lang.t("Trigger", "触发方式")
-                        : lang.t("Schedule", "定时计划"),
+                        : PocketIonWords.schedule(lang),
                     showsChevron: true
                 )
             }
@@ -462,7 +448,7 @@ public struct AutomationDetailView: View {
                 PocketIonListRow(
                     leading: .badge(systemName: "sparkles", slot: .neutral),
                     title: displayAgentTitle(for: item),
-                    subtitle: lang.t("Agent", "智能体"),
+                    subtitle: lang.t("Agent", "Agent"),
                     showsChevron: true
                 )
             }
@@ -478,7 +464,7 @@ public struct AutomationDetailView: View {
                 Button {
                     openEdit(for: item)
                 } label: {
-                    Text(lang.t("Edit", "编辑"))
+                    Text(PocketIonWords.edit(lang))
                         .pocketIonFont(.footnote, maxPointSize: 16)
                         .foregroundStyle(AntigravityTheme.inkSecondary)
                 }
@@ -528,7 +514,7 @@ public struct AutomationDetailView: View {
                     PocketIonListRow(
                         leading: .bareSymbol(systemName: "clock", color: AntigravityTheme.inkMuted),
                         title: lang.t("No runs yet", "暂无运行记录"),
-                        subtitle: lang.t("Tap Run Now or wait for the next trigger.", "点击“立即运行”或等待下次触发")
+                        subtitle: lang.t("Tap Run now or wait for the next trigger.", "点击“立即运行”或等待下次触发")
                     )
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("automation-recent-runs-empty")
@@ -549,7 +535,11 @@ public struct AutomationDetailView: View {
         let status = run.status.localizedTitle(for: lang)
         let header = TimedText([status], run.at, lang)
         let summaryText = (run.status == .starting && run.summaryText == "Waiting for host to record this run…")
-            ? lang.t("Waiting for host to record this run…", "已派发主机，等待运行记录落盘…")
+            ? PocketIonComputerWords.fill(
+                lang.t("Waiting for {name} to record this run…", "正在等待 {name} 记录这次运行…"),
+                store.automationComputerName(item),
+                lang
+            )
             : run.summaryText
         let targetCascadeId = run.cascadeId?.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasLinkedConversation = (targetCascadeId?.isEmpty == false)
@@ -571,11 +561,12 @@ public struct AutomationDetailView: View {
             leading: leading,
             title: status,
             subtitle: summaryText,
+            subtitleLineLimit: 3,
             showsChevron: run.status != .failed || hasLinkedConversation
         ) {
             if run.status == .failed && !hasLinkedConversation {
                 PocketIonCapsuleButton(
-                    lang.t("Retry", "重试"),
+                    PocketIonWords.retry(lang),
                     role: .glass,
                     size: .compact,
                     accessibilityIdentifier: "btn-retry-run-\(run.id)"
@@ -607,7 +598,7 @@ public struct AutomationDetailView: View {
                         Button {
                             store.retryAutomationRun(automationId: item.id, runId: run.id)
                         } label: {
-                            Label(lang.t("Retry", "重试"), systemImage: "arrow.clockwise")
+                            Label(PocketIonWords.retry(lang), systemImage: "arrow.clockwise")
                         }
                     } preview: {
                         CompactContextPreviewCard(
@@ -626,8 +617,7 @@ public struct AutomationDetailView: View {
     }
 }
 
-/// State `UE06C_AUTOMATION_EDIT`: Edit Automation floating Liquid Glass sheet (UE v2 Board `120` / `v2-ios-automation-edit.png`).
-/// Consumes `PocketIonTitledSheet`, `PocketIonSheetNestedCard`, and Stage 1 tokens (zero hardcoded hexes/radii/springs).
+/// Edit automation (`v2-ios-automation-edit`).
 public struct AutomationEditSheetView: View {
     @Bindable public var store: AntigravitySessionStore
     public var automationId: String?
@@ -711,8 +701,14 @@ public struct AutomationEditSheetView: View {
 
     private var runsIn: AgentsHostFilterScope { store.automationScope(of: original) }
 
-    private var canSave: Bool {
-        !isSaving && !isEventAutomation && !promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    private var isFormComplete: Bool {
+        !isEventAutomation && !promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var canSave: Bool { !isSaving && isFormComplete }
+    /// Something typed would be lost.
+    private var isDirty: Bool {
+        nameText != (original?.title ?? "") || promptText != (original?.prompt ?? "")
     }
 
     private static func isNoProject(_ slug: String) -> Bool {
@@ -747,131 +743,108 @@ public struct AutomationEditSheetView: View {
     }
 
     public var body: some View {
-        PocketIonTitledSheet(
-            title: lang.t("Edit Automation", "编辑自动化"),
-            isPresentedAsNativeSheet: true,
-            contentHorizontalPadding: PocketIonSpacing.s16,
-            contentSpacing: PocketIonSpacing.sectionGap,
-            isPage: true,
-            leading: {
-                PocketIonSheetNestedPillButton(
-                    lang.t("Cancel", "取消"),
-                    horizontalPadding: PocketIonSpacing.s16,
-                    height: 40,
-                    accessibilityIdentifier: "btn-cancel-automation-edit"
-                ) {
-                    closeSheet()
-                }
+        PocketIonModalSheet(
+            .form,
+            header: .title(PocketIonWords.editAutomation(lang), wayOut: .cancel),
+            action: .init(
+                lang.t("Save", "保存"),
+                isEnabled: isFormComplete,
+                isWorking: { isSaving },
+                workingLabel: lang.t("Saving…", "保存中…")
+            ) {
+                Task { await saveChanges() }
             },
-            trailing: {
-                PocketIonSheetNestedPillButton(
-                    isSaving ? lang.t("Saving…", "保存中…") : lang.t("Save", "保存"),
-                    foregroundColor: canSave ? AntigravityTheme.monochromeCTAForeground : AntigravityTheme.inkMuted,
-                    isProminent: canSave,
-                    horizontalPadding: PocketIonSpacing.s16,
-                    height: 40,
-                    accessibilityIdentifier: "btn-save-automation-edit"
-                ) {
-                    Task { await saveChanges() }
-                }
-                .disabled(!canSave)
-            },
-            content: {
-                if let saveError {
-                    AutomationSaveErrorBanner(
-                        message: saveError,
+            isDirty: isDirty,
+            identifiers: .init(cancel: "btn-cancel-automation-edit", action: "btn-save-automation-edit"),
+            onClose: {
+                store.presentedSheet = nil
+                onDismiss?()
+            }
+        ) {
+            if let saveError {
+                AutomationSaveErrorBanner(
+                    message: saveError,
+                    lang: lang,
+                    onSignIn: store.automationsNeedSignIn ? { isShowingSignIn = true } : nil
+                )
+            }
+
+            AutomationInstructionsSection(
+                lang: lang,
+                text: $promptText,
+                isFocused: $isInstructionsFocused,
+                accessibilityIdentifier: "field-automation-prompt"
+            )
+            .disabled(isEventAutomation)
+
+            if isEventAutomation {
+                eventSection
+            } else {
+                AutomationScheduleSection(
+                    lang: lang,
+                    schedule: $schedule,
+                    customLabel: original?.repeatsLabel ?? "",
+                    repeatIdentifier: "picker-automation-repeat",
+                    timeIdentifier: "picker-automation-time"
+                )
+            }
+
+            VStack(alignment: .leading, spacing: PocketIonPopupSpec.underTitle) {
+                PocketIonSheetSection(lang.t("Options", "选项")) {
+                    // The cloud picks the model itself, and an automation started by events has none to show.
+                    if !isCloudAutomation && !isEventAutomation { modelMenu }
+                    projectMenu
+                    AutomationNameRow(
                         lang: lang,
-                        onSignIn: store.automationsNeedSignIn ? { isShowingSignIn = true } : nil
+                        text: $nameText,
+                        accessibilityIdentifier: "field-automation-name"
                     )
                 }
-
-                AutomationInstructionsSection(
-                    lang: lang,
-                    text: $promptText,
-                    isFocused: $isInstructionsFocused,
-                    accessibilityIdentifier: "field-automation-prompt"
-                )
                 .disabled(isEventAutomation)
 
-                if isEventAutomation {
-                    eventSection
-                } else {
-                    AutomationScheduleSection(
-                        lang: lang,
-                        schedule: $schedule,
-                        customLabel: original?.repeatsLabel ?? "",
-                        repeatIdentifier: "picker-automation-repeat",
-                        timeIdentifier: "picker-automation-time"
-                    )
-                }
+                PocketIonPageNote(
+                    isEventAutomation
+                        ? AutomationFormText.eventNote(lang: lang)
+                        : AutomationFormText.runNote(host: store.automationHostName(of: runsIn), lang: lang)
+                )
+            }
 
-                PocketIonPageSection(lang.t("Options", "选项")) {
-                    PocketIonGroupedCard {
-                        // The cloud picks the model itself, and an automation started by events has none to show.
-                        if !isCloudAutomation && !isEventAutomation {
-                            modelMenu
-                            PocketIonInsetDivider()
-                        }
-                        projectMenu
-                        PocketIonInsetDivider()
-                        AutomationNameRow(
-                            lang: lang,
-                            text: $nameText,
-                            accessibilityIdentifier: "field-automation-name"
-                        )
-                    }
-                    .disabled(isEventAutomation)
-
-                    PocketIonPageNote(
-                        isEventAutomation
-                            ? AutomationFormText.eventNote(lang: lang)
-                            : AutomationFormText.runNote(host: store.automationHostName(of: runsIn), lang: lang)
-                    )
-                }
-
-                PocketIonCapsuleButton(
-                    lang.t("Delete Automation", "删除自动化任务"),
-                    role: .destructive,
-                    size: .regular,
-                    isFullWidth: true,
-                    accessibilityIdentifier: "btn-delete-automation"
-                ) {
-                    isShowingDeleteConfirm = true
-                }
-            },
-            footer: { EmptyView() }
-        )
+            PocketIonCapsuleButton(
+                lang.t("Delete automation", "删除自动化"),
+                role: .destructive,
+                size: .regular,
+                isFullWidth: true,
+                accessibilityIdentifier: "btn-delete-automation"
+            ) {
+                isShowingDeleteConfirm = true
+            }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("automation-edit-sheet")
-        .alert(lang.t("Delete Automation?", "删除自动化任务？"), isPresented: $isShowingDeleteConfirm) {
-            Button(lang.t("Delete", "删除"), role: .destructive) {
-                store.deleteAutomation(targetAutomationId)
-                if let onDeleted {
-                    onDeleted()
-                } else {
-                    closeSheet()
-                }
+        .pocketIonAlert(
+            .deleteAutomation(name: nameText, language: lang),
+            isPresented: $isShowingDeleteConfirm,
+            language: lang
+        ) {
+            store.deleteAutomation(targetAutomationId)
+            if let onDeleted {
+                onDeleted()
+            } else {
+                closeSheet()
             }
-            Button(lang.t("Cancel", "取消"), role: .cancel) {}
-        } message: {
-            Text(
-                lang.t(
-                    "This removes \"\(nameText)\". Existing run conversations remain intact.",
-                    "这将移除“\(nameText)”。已有运行记录对应的对话仍将保留。"
-                )
-            )
         }
         .automationSignInSheet(isPresented: $isShowingSignIn, store: store) { saveError = nil }
     }
 
     /// An automation started by events has no time to pick.
     private var eventSection: some View {
-        PocketIonPageSection(lang.t("Schedule", "时间安排")) {
+        PocketIonPageSection(PocketIonWords.schedule(lang)) {
             PocketIonGroupedCard {
                 PocketIonListRow(
                     leading: .badge(systemName: "bolt.fill", slot: .emerald),
-                    title: lang.t("Always on", "常驻运行"),
-                    subtitle: lang.t("Runs on matching host events", "在主机匹配事件发生时运行")
+                    title: PocketIonWords.alwaysOn(lang),
+                    subtitle: lang.t("Runs on matching events on your computer", "电脑上发生匹配事件时运行"),
+                    subtitleLineLimit: 3
                 )
             }
         }
@@ -954,7 +927,7 @@ public struct AutomationEditSheetView: View {
     private func saveChanges() async {
         guard canSave else { return }
         guard let existing = original else {
-            saveError = lang.t("This automation is no longer on the computer.", "电脑上已没有这个自动化任务。")
+            saveError = lang.t("This automation is no longer on the computer.", "电脑上已没有这个自动化。")
             return
         }
         isSaving = true
@@ -978,7 +951,7 @@ public struct AutomationEditSheetView: View {
         )
         // The verification scenes have no host to save to.
         guard didSave || store.isVerificationMode else {
-            saveError = store.automationsErrorText ?? lang.t("Failed to save automation.", "保存自动化任务失败。")
+            saveError = store.automationsErrorText ?? PocketIonWords.couldnt(lang.t("save the automation", "保存自动化"), lang)
             return
         }
         if let idx = store.automations.firstIndex(where: { $0.id == id }) {

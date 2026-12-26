@@ -154,24 +154,12 @@ public struct AntigravityLiquidGlassSheetSurfaceModifier: ViewModifier {
     }
 }
 
-/// Grouped section container designed to sit atop a Liquid Glass sheet (Board 002 / Board 091):
-/// crisp translucent/solid nested fill with hairline border and zero offscreen shadow overhead.
-public struct AntigravityGlassSheetCardModifier: ViewModifier {
-    public var cornerRadius: CGFloat
-
-    public init(cornerRadius: CGFloat = 20) {
-        self.cornerRadius = cornerRadius
-    }
-
-    public func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        content.pocketIonGlassNestedSurface(.sheetNestedGroup, in: shape)
-    }
-}
-
 /// Reusable circular Liquid Glass icon action button (`sidebar.left`, `ellipsis`, `xmark`, `checkmark`, `arrow.clockwise`)
 /// matching Board 002 & iOS 26 HIG floating chrome (`44×44pt` minimum touch target).
+/// While it works (`isLoading`) a ring takes the place of its glyph; `workingLabel` is read aloud.
 public struct AntigravityGlassIconButton: View {
+    @Environment(\.isEnabled) private var isEnabled
+
     public var systemImage: String
     public var diameter: CGFloat
     public var iconSize: CGFloat
@@ -179,9 +167,12 @@ public struct AntigravityGlassIconButton: View {
     public var iconTint: Color
     public var glassTint: Color?
     public var isLoading: Bool
+    public var workingLabel: String?
     public var accessibilityLabel: String
     public var accessibilityIdentifier: String
     public var action: () -> Void
+
+    @State private var showsRing = false
 
     public init(
         systemImage: String,
@@ -191,6 +182,7 @@ public struct AntigravityGlassIconButton: View {
         iconTint: Color = AntigravityTheme.inkReading,
         glassTint: Color? = nil,
         isLoading: Bool = false,
+        workingLabel: String? = nil,
         accessibilityLabel: String,
         accessibilityIdentifier: String,
         action: @escaping () -> Void
@@ -202,25 +194,21 @@ public struct AntigravityGlassIconButton: View {
         self.iconTint = iconTint
         self.glassTint = glassTint
         self.isLoading = isLoading
+        self.workingLabel = workingLabel
         self.accessibilityLabel = accessibilityLabel
         self.accessibilityIdentifier = accessibilityIdentifier
         self.action = action
     }
 
     public var body: some View {
-        Button(action: action) {
-            Group {
-                if isLoading {
-                    AntigravityRunningArcIndicatorView(
-                        isAnimated: true,
-                        size: PocketIonMetrics.Progress.inlineRingSize,
-                        tint: iconTint
-                    )
-                } else {
-                    Image(systemName: systemImage)
-                        .font(.system(size: iconSize, weight: iconWeight))
-                        .foregroundStyle(iconTint)
-                }
+        Button {
+            guard WorkingButton.takesTaps(isEnabled: isEnabled, isWorking: isLoading) else { return }
+            action()
+        } label: {
+            PocketIonWorkingLabel(showsRing: showsRing, tint: iconTint) {
+                Image(systemName: systemImage)
+                    .font(.system(size: iconSize, weight: iconWeight))
+                    .foregroundStyle(iconTint)
             }
             .frame(width: diameter, height: diameter)
             .antigravityLiquidGlass(in: Circle(), isInteractive: true, tint: glassTint)
@@ -230,62 +218,10 @@ public struct AntigravityGlassIconButton: View {
             )
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(AntigravityLiquidGlassPressButtonStyle())
+        .pocketIonWorking(isLoading, showsRing: $showsRing, saying: workingLabel, touchShape: Rectangle())
+        .pocketIonDisabledLook(isWorking: isLoading || showsRing)
         .accessibilityLabel(accessibilityLabel)
-        .accessibilityIdentifier(accessibilityIdentifier)
-    }
-}
-
-/// Reusable capsule Liquid Glass action pill button for top bars & sheet headers (`Done`, `Reset`, `< Model`)
-/// with native iOS 26 Liquid Glass optics and guaranteed `44pt` touch height.
-public struct AntigravityGlassCapsuleButton: View {
-    public var title: String
-    public var leadingSystemImage: String?
-    public var foregroundColor: Color
-    public var glassTint: Color?
-    public var height: CGFloat
-    public var accessibilityIdentifier: String
-    public var action: () -> Void
-
-    public init(
-        title: String,
-        leadingSystemImage: String? = nil,
-        foregroundColor: Color = AntigravityTheme.inkReading,
-        glassTint: Color? = nil,
-        height: CGFloat = PocketIonMetrics.GlassControl.diffPillHeight,
-        accessibilityIdentifier: String,
-        action: @escaping () -> Void
-    ) {
-        self.title = title
-        self.leadingSystemImage = leadingSystemImage
-        self.foregroundColor = foregroundColor
-        self.glassTint = glassTint
-        self.height = height
-        self.accessibilityIdentifier = accessibilityIdentifier
-        self.action = action
-    }
-
-    public var body: some View {
-        Button(action: action) {
-            HStack(spacing: PocketIonSpacing.xxs) {
-                if let leadingSystemImage {
-                    Image(systemName: leadingSystemImage)
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .flipsForRightToLeftLayoutDirection(true)
-                }
-                Text(title)
-                    .pocketIonFont(.subheadSemibold, maxPointSize: 17)
-                    .lineLimit(1)
-            }
-            .foregroundStyle(foregroundColor)
-            .padding(.leading, leadingSystemImage != nil ? 11 : PocketIonMetrics.GlassControl.pillHorizontalPadding)
-            .padding(.trailing, PocketIonMetrics.GlassControl.pillHorizontalPadding)
-            .frame(height: height)
-            .antigravityLiquidGlass(in: Capsule(), isInteractive: true, tint: glassTint)
-            .frame(minHeight: PocketIonMetrics.minTouchTargetPt)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
         .accessibilityIdentifier(accessibilityIdentifier)
     }
 }
@@ -633,14 +569,11 @@ private struct SearchFieldSurface: ViewModifier {
 /// underlying switches or cards never bleed through menu rows.
 public struct AntigravityLiquidGlassPopoverModifier: ViewModifier {
     @Environment(\.colorScheme) private var colorScheme
-    public var cornerRadius: CGFloat
 
-    public init(cornerRadius: CGFloat = 24) {
-        self.cornerRadius = cornerRadius
-    }
+    public init() {}
 
     public func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: PocketIonSpec.Corner.box, style: .continuous)
         let popoverTint: Color? = colorScheme == .dark
             ? AntigravityTheme.surfaceFloatingSheet.opacity(0.84)
             : Color.white.opacity(0.65)
@@ -677,15 +610,10 @@ public extension View {
         modifier(AntigravityLiquidGlassSheetSurfaceModifier(isPresentedAsNativeSheet: isNativeSheet))
     }
 
-    /// Grouped section surface harmonized for Liquid Glass sheets. Goes away with its last callers, the two boxes in
-    /// `AddContextSheetView` (UE PR 22): a box in a sheet is a `PocketIonSheetSection`.
-    func antigravityGlassSheetCard(cornerRadius: CGFloat = 20) -> some View {
-        modifier(AntigravityGlassSheetCardModifier(cornerRadius: cornerRadius))
-    }
-
     /// Applies floating Liquid Glass styling for anchored popovers and autocomplete menus.
-    func antigravityLiquidGlassPopover(cornerRadius: CGFloat = 24) -> some View {
-        modifier(AntigravityLiquidGlassPopoverModifier(cornerRadius: cornerRadius))
+    /// Everything that floats has the same corner.
+    func antigravityLiquidGlassPopover() -> some View {
+        modifier(AntigravityLiquidGlassPopoverModifier())
     }
 
     /// Applies native iOS 26 Liquid Glass (`glassEffect`) with a crisp zero-shadow frosted fallback

@@ -143,8 +143,12 @@ public data class AutomationSetupIssue(
     /** The project the computer did not set, `null` when the project is fine. */
     public val missingProject: String? = null,
     public val isNotEnabled: Boolean = false,
-    /** What the computer answered. An expired sign-in is reported by the list, which is read right after a create. */
+    /**
+     * What the computer answered, in English and in Chinese, with `{name}` for the computer. An expired sign-in is
+     * reported by the list, which is read right after a create.
+     */
     public val detail: String = "",
+    public val detailZh: String = detail,
 ) {
     /** What is still missing according to [items], `null` when nothing is. A list without the automation says nothing. */
     public fun stillOpenIn(items: List<AutomationItem>): AutomationSetupIssue? {

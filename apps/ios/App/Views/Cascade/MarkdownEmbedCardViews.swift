@@ -489,7 +489,7 @@ internal struct MarkdownAgentEmbedCardView: View {
         if didPageFail {
             MarkdownUnavailableRow(
                 name: name,
-                reason: lang.t("Couldn't load this page", "无法加载这个页面"),
+                reason: PocketIonWords.couldnt(lang.t("load this page", "加载这个页面"), lang),
                 onRetry: { didPageFail = false }
             )
         } else {
@@ -599,7 +599,7 @@ internal struct MarkdownAgentEmbedCardView: View {
             } label: {
                 openRow
             }
-            .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 1, pressedOpacity: 0.6))
+            .buttonStyle(.pocketIonRow)
         }
     }
 
@@ -738,7 +738,7 @@ internal struct InlineEmbedImageView: View {
                             .contentShape(shape)
                     }
                 }
-                .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.94))
+                .buttonStyle(.pocketIonRow)
                 .accessibilityLabel(lang.t("Preview image \(name)", "预览图片 \(name)"))
                 .onGeometryChange(for: CGFloat.self) { proxy in
                     proxy.size.height
@@ -749,7 +749,7 @@ internal struct InlineEmbedImageView: View {
             } else if didFail {
                 MarkdownUnavailableRow(
                     name: name,
-                    reason: lang.t("Couldn't open this picture", "无法打开这张图片"),
+                    reason: PocketIonWords.couldnt(lang.t("open this picture", "打开这张图片"), lang),
                     onRetry: nil
                 )
             } else {
@@ -934,7 +934,7 @@ internal struct InlineVideoPosterCardView: View {
                 .clipShape(shape)
                 .contentShape(shape)
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.94))
+        .buttonStyle(.pocketIonRow)
         .accessibilityLabel(lang.t("Play video \(title)", "播放视频 \(title)"))
         .accessibilityValue(durationText ?? "")
         .task(id: posterCacheKey) {

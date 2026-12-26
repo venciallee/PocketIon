@@ -6,13 +6,13 @@ import UIKit
 
 /// Full `/feedback` → GitHub Issue sheet (`v2-ds-feedback`):
 /// - Composer (Bug|Idea segmented, Title, Details, Also included switches + Preview, Never included lock row)
-/// - Preview subview (exact title + Markdown body)
-/// - Connect GitHub one-time Device Flow subview (auto-posts on approval)
+/// - Preview page (exact title + Markdown body)
+/// - Connect GitHub one-time Device Flow page (auto-posts on approval)
 /// - Auto-dismisses and notifies caller on completion (direct API post or browser fallback) so
 ///   the composer draft clears immediately and an app-level toast confirms submission.
 public struct FeedbackIssueSheetView: View {
-    private enum SheetStep: Equatable {
-        case compose
+    /// What opens inside the sheet, on top of the form.
+    private enum Page: Hashable {
         case preview
         case connectGitHub
     }
@@ -24,7 +24,7 @@ public struct FeedbackIssueSheetView: View {
 
     @Environment(\.openURL) private var openURL
     @State private var draft: FeedbackDraft
-    @State private var step: SheetStep = .compose
+    @State private var path: [Page] = []
     @State private var isSubmitting: Bool = false
     @State private var activeError: FeedbackGitHubError? = nil
     @State private var deviceFlowCode: FeedbackDeviceFlowCode? = nil
@@ -32,6 +32,9 @@ public struct FeedbackIssueSheetView: View {
     @State private var copiedNotice: String? = nil
     @State private var authTask: Task<Void, Never>? = nil
     @State private var countdownTask: Task<Void, Never>? = nil
+    /// GitHub has given a code and nobody has approved it yet. Going back then gives up on it.
+    @State private var isAwaitingApproval = false
+    private let initialTitle: String
 
     private var githubService: GitHubFeedbackService { GitHubFeedbackService.shared }
 
@@ -46,78 +49,34 @@ public struct FeedbackIssueSheetView: View {
         self.language = language
         self.onCompleted = onCompleted
         self.onClose = onClose
+        let title = initialTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.initialTitle = title
         self._draft = State(initialValue: FeedbackDraft(
             kind: .bug,
-            title: initialTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "",
+            title: title,
             details: "",
             includeVersions: true,
             includeLastError: environment.hasLastError
         ))
     }
 
-    private var headerTitle: String {
-        switch step {
-        case .compose:
-            return language.t("Report on GitHub", "在 GitHub 反馈问题")
-        case .preview:
-            return language.t("Issue preview", "Issue 预览")
-        case .connectGitHub:
-            return language.t("Connect GitHub", "连接 GitHub")
-        }
-    }
-
-    private var headerBar: some View {
-        PocketIonSheetHeaderBar(
-            title: headerTitle,
-            horizontalPadding: PocketIonSpacing.s16,
-            leading: {
-                if step == .preview || step == .connectGitHub {
-                    PocketIonSheetNestedPillButton(
-                        language.t("Back", "返回"),
-                        foregroundColor: AntigravityTheme.inkSecondary,
-                        height: 40,
-                        accessibilityIdentifier: "btn-feedback-back"
-                    ) {
-                        cancelAuthTasks()
-                        step = .compose
-                    }
-                } else {
-                    PocketIonSheetNestedPillButton(
-                        language.t("Close", "关闭"),
-                        foregroundColor: AntigravityTheme.inkSecondary,
-                        height: 40,
-                        accessibilityIdentifier: "btn-feedback-close"
-                    ) {
-                        cancelAuthTasks()
-                        onClose()
-                    }
-                }
-            },
-            trailing: {
-                EmptyView()
-            }
-        )
+    /// Something typed would be lost.
+    private var isDirty: Bool {
+        draft.title != initialTitle || !draft.details.isEmpty
     }
 
     public var body: some View {
-        VStack(spacing: 0) {
-            headerBar
-                .padding(.top, PocketIonSpacing.s14)
-                .padding(.bottom, PocketIonSpacing.s8)
-
-            Group {
-                switch step {
-                case .compose:
-                    composeView
-                case .preview:
-                    previewView
-                case .connectGitHub:
-                    connectGitHubView
-                }
+        PocketIonSheetStack(path: $path) {
+            composePage
+        } destination: { page in
+            switch page {
+            case .preview: previewPage
+            case .connectGitHub: connectGitHubPage
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .antigravityLiquidGlassSheetSurface(isNativeSheet: true)
+        .onChange(of: path) { _, path in
+            if isAwaitingApproval && !path.contains(.connectGitHub) { cancelAuthTasks() }
+        }
         .onDisappear {
             cancelAuthTasks()
         }
@@ -125,241 +84,212 @@ public struct FeedbackIssueSheetView: View {
         .accessibilityIdentifier("sheet-feedback-github")
     }
 
-    // MARK: - 1. Composer View
+    // MARK: - 1. The form
 
-    private var composeView: some View {
-        ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
-                Text(language.t(
-                    "Public issue · \(PocketIonAppMetadata.githubOwner)/\(PocketIonAppMetadata.githubRepo)",
-                    "公开 Issue · \(PocketIonAppMetadata.githubOwner)/\(PocketIonAppMetadata.githubRepo)"
-                ))
-                .pocketIonFont(.caption1, maxPointSize: 13)
-                .foregroundStyle(AntigravityTheme.inkSecondary)
-
-                // Kind segmented control (Bug | Idea)
-                Picker(language.t("Kind", "类型"), selection: $draft.kind) {
-                    ForEach(FeedbackKind.allCases) { kind in
-                        Text(kind.localizedLabel(for: language)).tag(kind)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .accessibilityIdentifier("picker-feedback-kind")
-
-                // Title (required)
-                VStack(alignment: .leading, spacing: PocketIonSpacing.s6) {
-                    Text(language.t("Title", "标题"))
-                        .pocketIonFont(.caption1, maxPointSize: 13)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                    TextField(
-                        language.t("Short summary of what happened", "用一句话概括遇到的问题或建议"),
-                        text: $draft.title
-                    )
-                    .pocketIonFont(.body, maxPointSize: 16)
-                    .padding(.horizontal, PocketIonSpacing.s12)
-                    .padding(.vertical, PocketIonSpacing.s10)
-                    .background(AntigravityTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: PocketIonRadii.iconBadge, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: PocketIonRadii.iconBadge, style: .continuous)
-                            .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
-                    )
-                    .accessibilityIdentifier("input-feedback-title")
-                }
-
-                // What happened (optional multiline)
-                VStack(alignment: .leading, spacing: PocketIonSpacing.s6) {
-                    Text(language.t("What happened", "详细说明（可选）"))
-                        .pocketIonFont(.caption1, maxPointSize: 13)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                    TextEditor(text: $draft.details)
-                        .pocketIonFont(.body, maxPointSize: 15)
-                        .scrollContentBackground(.hidden)
-                        .frame(minHeight: 96, maxHeight: 160)
-                        .padding(PocketIonSpacing.s10)
-                        .background(AntigravityTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: PocketIonRadii.iconBadge, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: PocketIonRadii.iconBadge, style: .continuous)
-                                .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
-                        )
-                        .accessibilityIdentifier("input-feedback-details")
-                }
-
-                // Also included + Preview
-                VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
-                    HStack {
-                        PocketIonSectionEyebrow(language.t("Also included", "同时附带"))
-                        Spacer()
-                        Button {
-                            AntigravityHaptics.selection()
-                            step = .preview
-                        } label: {
-                            HStack(spacing: 4) {
-                                Text(language.t("Preview", "预览正文"))
-                                Image(systemName: "chevron.right")
-                                    .font(.system(size: 11, weight: .semibold))
-                            }
-                            .pocketIonFont(.caption1, maxPointSize: 13)
-                            .fontWeight(.semibold)
-                            .foregroundStyle(PocketIonAccentSlot.ionBlue.textColor)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("btn-feedback-preview")
-                    }
-
-                    PocketIonGroupedCard {
-                        Toggle(isOn: $draft.includeVersions) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(language.t("Versions", "版本信息"))
-                                    .pocketIonFont(.subhead, maxPointSize: 15)
-                                    .fontWeight(.medium)
-                                    .foregroundStyle(AntigravityTheme.inkReading)
-                                Text(environment.versionsSummaryLine)
-                                    .pocketIonFont(.caption2, maxPointSize: 12)
-                                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                                    .lineLimit(2)
-                            }
-                        }
-                        .padding(.horizontal, PocketIonSpacing.s14)
-                        .padding(.vertical, PocketIonSpacing.s10)
-                        .accessibilityIdentifier("switch-feedback-versions")
-
-                        if let errorSummary = environment.lastErrorSummaryLine {
-                            PocketIonInsetDivider()
-                            Toggle(isOn: $draft.includeLastError) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(language.t("Last error", "最近一次错误"))
-                                        .pocketIonFont(.subhead, maxPointSize: 15)
-                                        .fontWeight(.medium)
-                                        .foregroundStyle(AntigravityTheme.inkReading)
-                                    Text(errorSummary)
-                                        .pocketIonFont(.mono, maxPointSize: 12)
-                                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                                        .lineLimit(1)
-                                }
-                            }
-                            .padding(.horizontal, PocketIonSpacing.s14)
-                            .padding(.vertical, PocketIonSpacing.s10)
-                            .accessibilityIdentifier("switch-feedback-last-error")
-                        }
-                    }
-
-                    // Never included lock row
-                    HStack(alignment: .top, spacing: PocketIonSpacing.s8) {
-                        Image(systemName: "lock.fill")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(PocketIonAccentSlot.emerald.glyphColor)
-                            .padding(.top, 2)
-                        Text(language.t(
-                            "Never included: conversations, prompts, code, file paths, host names, or screenshots.",
-                            "绝不附带：对话内容、提示词、代码、文件路径、主机名或截图。"
-                        ))
-                        .pocketIonFont(.caption1, maxPointSize: 13)
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .padding(.horizontal, PocketIonSpacing.s4)
-                }
-
-                // Error banner (if previous submit failed)
-                if let err = activeError {
-                    errorBanner(err)
-                }
-
-                if let copiedNotice {
-                    Text(copiedNotice)
-                        .pocketIonFont(.caption1, maxPointSize: 13)
-                        .foregroundStyle(PocketIonAccentSlot.emerald.textColor)
-                        .frame(maxWidth: .infinity, alignment: .center)
-                }
-
-                // Footer attribution + CTAs
-                VStack(spacing: PocketIonSpacing.s10) {
-                    Text(footerNoticeText)
-                        .pocketIonFont(.caption1, maxPointSize: 13)
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: .infinity)
-
-                    if activeError == .issuesDisabled {
-                        PocketIonCapsuleButton(
-                            language.t("Copy report", "复制反馈内容"),
-                            systemImage: "doc.on.doc",
-                            role: .prominent,
-                            size: .large,
-                            isFullWidth: true,
-                            accessibilityIdentifier: "btn-feedback-copy-report"
-                        ) {
-                            copyFullReport()
-                        }
-                    } else {
-                        PocketIonCapsuleButton(
-                            primaryCtaTitle,
-                            systemImage: primaryCtaSystemImage,
-                            role: .prominent,
-                            size: .large,
-                            isFullWidth: true,
-                            isLoading: isSubmitting,
-                            accessibilityIdentifier: "btn-feedback-submit"
-                        ) {
-                            handlePrimarySubmit()
-                        }
-                        .disabled(!draft.canSubmit || isSubmitting)
-                    }
-
-                    if activeError?.mayHavePosted == true {
-                        PocketIonCapsuleButton(
-                            language.t("Check on GitHub", "前往 GitHub 确认"),
-                            systemImage: "arrow.up.right",
-                            role: .secondary,
-                            size: .regular,
-                            isFullWidth: true,
-                            accessibilityIdentifier: "btn-feedback-check-github"
-                        ) {
-                            if let url = URL(string: PocketIonAppMetadata.feedbackURLString) {
-                                openURL(url)
-                            }
-                        }
-                    }
-
-                    if usesDirectBrowserSubmit {
-                        Button {
-                            AntigravityHaptics.selection()
-                            copyFullReport()
-                        } label: {
-                            Text(language.t("Copy report", "复制反馈内容"))
-                                .pocketIonFont(.footnote, maxPointSize: 14)
-                                .fontWeight(.medium)
-                                .foregroundStyle(AntigravityTheme.inkSecondary)
-                                .padding(.vertical, PocketIonSpacing.s6)
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(!draft.canSubmit)
-                        .accessibilityIdentifier("btn-feedback-copy-report")
-                    } else {
-                        Button {
-                            AntigravityHaptics.selection()
-                            openInBrowserFallback()
-                        } label: {
-                            Text(language.t("Open in browser instead", "改在浏览器中打开"))
-                                .pocketIonFont(.footnote, maxPointSize: 14)
-                                .fontWeight(.medium)
-                                .foregroundStyle(AntigravityTheme.inkSecondary)
-                                .padding(.vertical, PocketIonSpacing.s6)
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(!draft.canSubmit)
-                        .accessibilityIdentifier("btn-feedback-open-browser")
-                    }
-                }
-                .padding(.top, PocketIonSpacing.s4)
+    private var composePage: some View {
+        PocketIonModalSheet(
+            .form,
+            header: .title(language.t("Report on GitHub", "在 GitHub 反馈问题"), wayOut: .cancel),
+            isDirty: isDirty,
+            identifiers: .init(cancel: "btn-feedback-close"),
+            onClose: {
+                cancelAuthTasks()
+                onClose()
             }
-            .padding(.horizontal, PocketIonSpacing.s16)
-            .padding(.top, PocketIonSpacing.s4)
-            .padding(.bottom, PocketIonSpacing.s28)
+        ) {
+            Text(language.t(
+                "Public issue · \(PocketIonAppMetadata.githubOwner)/\(PocketIonAppMetadata.githubRepo)",
+                "公开 Issue · \(PocketIonAppMetadata.githubOwner)/\(PocketIonAppMetadata.githubRepo)"
+            ))
+            .pocketIonFont(.footnote)
+            .foregroundStyle(AntigravityTheme.inkSecondary)
+
+            // Kind segmented control (Bug | Idea)
+            Picker(language.t("Kind", "类型"), selection: $draft.kind) {
+                ForEach(FeedbackKind.allCases) { kind in
+                    Text(kind.localizedLabel(for: language)).tag(kind)
+                }
+            }
+            .pickerStyle(.segmented)
+            .accessibilityIdentifier("picker-feedback-kind")
+
+            PocketIonSheetSection(language.t("Title", "标题")) {
+                TextField(
+                    language.t("Short summary of what happened", "用一句话概括遇到的问题或建议"),
+                    text: $draft.title
+                )
+                .pocketIonFont(.callout)
+                .foregroundStyle(AntigravityTheme.inkReading)
+                .pocketIonSheetRow(lines: 1, hasIcon: false)
+                .accessibilityIdentifier("input-feedback-title")
+            }
+
+            PocketIonSheetSection(language.t("What happened", "详细说明（可选）")) {
+                TextEditor(text: $draft.details)
+                    .pocketIonFont(.callout)
+                    .foregroundStyle(AntigravityTheme.inkReading)
+                    .scrollContentBackground(.hidden)
+                    .frame(minHeight: 96, maxHeight: 160)
+                    // The editor has a margin of its own inside.
+                    .padding(.horizontal, -5)
+                    .pocketIonSheetRow(hasIcon: false)
+                    .accessibilityLabel(language.t("What happened", "详细说明（可选）"))
+                    .accessibilityIdentifier("input-feedback-details")
+            }
+
+            // Also included + Preview
+            VStack(alignment: .leading, spacing: PocketIonPopupSpec.underTitle) {
+                PocketIonSheetSection(language.t("Also included", "同时附带")) {
+                    Toggle(isOn: $draft.includeVersions) {
+                        included(language.t("Versions", "版本信息"), environment.versionsSummaryLine)
+                    }
+                    .pocketIonSheetRow(hasIcon: false)
+                    .accessibilityIdentifier("switch-feedback-versions")
+
+                    if let errorSummary = environment.lastErrorSummaryLine {
+                        Toggle(isOn: $draft.includeLastError) {
+                            included(language.t("Last error", "最近一次错误"), errorSummary, isMonospaced: true)
+                        }
+                        .pocketIonSheetRow(hasIcon: false)
+                        .accessibilityIdentifier("switch-feedback-last-error")
+                    }
+
+                    Button {
+                        AntigravityHaptics.selection()
+                        path = [.preview]
+                    } label: {
+                        PocketIonListRow(
+                            title: language.t("Preview", "预览正文"),
+                            titleWeight: .regular,
+                            showsChevron: true
+                        )
+                    }
+                    .buttonStyle(.pocketIonRow)
+                    .accessibilityIdentifier("btn-feedback-preview")
+                }
+
+                // Never included lock row
+                HStack(alignment: .top, spacing: PocketIonSpacing.s8) {
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(PocketIonAccentSlot.emerald.glyphColor)
+                        .padding(.top, 2)
+                    Text(language.t(
+                        "Never included: conversations, prompts, code, file paths, computer names, or screenshots.",
+                        "绝不附带：对话内容、提示词、代码、文件路径、电脑名称或截图。"
+                    ))
+                    .pocketIonFont(.caption1, maxPointSize: 13)
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, PocketIonSpec.Distance.inset)
+            }
+
+            // Error banner (if previous submit failed)
+            if let err = activeError {
+                errorBanner(err)
+            }
+
+            if let copiedNotice {
+                Text(copiedNotice)
+                    .pocketIonFont(.caption1, maxPointSize: 13)
+                    .foregroundStyle(PocketIonAccentSlot.emerald.textColor)
+                    .frame(maxWidth: .infinity, alignment: .center)
+            }
+
+            // Footer attribution + CTAs
+            VStack(spacing: PocketIonSpacing.s10) {
+                Text(footerNoticeText)
+                    .pocketIonFont(.caption1, maxPointSize: 13)
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
+
+                if activeError == .issuesDisabled {
+                    PocketIonCapsuleButton(
+                        language.t("Copy report", "复制反馈内容"),
+                        systemImage: "doc.on.doc",
+                        role: .prominent,
+                        size: .large,
+                        isFullWidth: true,
+                        accessibilityIdentifier: "btn-feedback-copy-report"
+                    ) {
+                        copyFullReport()
+                    }
+                } else {
+                    PocketIonCapsuleButton(
+                        primaryCtaTitle,
+                        systemImage: primaryCtaSystemImage,
+                        role: .prominent,
+                        size: .large,
+                        isFullWidth: true,
+                        isLoading: isSubmitting,
+                        workingLabel: language.t("Posting…", "正在提交…"),
+                        accessibilityIdentifier: "btn-feedback-submit"
+                    ) {
+                        handlePrimarySubmit()
+                    }
+                    .disabled(!draft.canSubmit)
+                }
+
+                if activeError?.mayHavePosted == true {
+                    PocketIonCapsuleButton(
+                        language.t("Check on GitHub", "前往 GitHub 确认"),
+                        systemImage: "arrow.up.right",
+                        role: .secondary,
+                        size: .regular,
+                        isFullWidth: true,
+                        accessibilityIdentifier: "btn-feedback-check-github"
+                    ) {
+                        if let url = URL(string: PocketIonAppMetadata.feedbackURLString) {
+                            openURL(url)
+                        }
+                    }
+                }
+
+                if usesDirectBrowserSubmit {
+                    Button {
+                        AntigravityHaptics.selection()
+                        copyFullReport()
+                    } label: {
+                        Text(language.t("Copy report", "复制反馈内容"))
+                            .pocketIonFont(.footnote, maxPointSize: 14)
+                            .fontWeight(.medium)
+                            .foregroundStyle(AntigravityTheme.inkSecondary)
+                            .padding(.vertical, PocketIonSpacing.s6)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!draft.canSubmit)
+                    .accessibilityIdentifier("btn-feedback-copy-report")
+                } else {
+                    Button {
+                        AntigravityHaptics.selection()
+                        openInBrowserFallback()
+                    } label: {
+                        Text(language.t("Open in browser instead", "改在浏览器中打开"))
+                            .pocketIonFont(.footnote, maxPointSize: 14)
+                            .fontWeight(.medium)
+                            .foregroundStyle(AntigravityTheme.inkSecondary)
+                            .padding(.vertical, PocketIonSpacing.s6)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!draft.canSubmit)
+                    .accessibilityIdentifier("btn-feedback-open-browser")
+                }
+            }
         }
-        .antigravitySoftVerticalScrollEdges()
+    }
+
+    private func included(_ title: String, _ summary: String, isMonospaced: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
+            Text(title)
+                .pocketIonFont(.callout)
+                .foregroundStyle(AntigravityTheme.inkReading)
+            Text(summary)
+                .pocketIonFont(isMonospaced ? .monoRegular : .footnote)
+                .foregroundStyle(AntigravityTheme.inkSecondary)
+                .lineLimit(2)
+        }
     }
 
     private var usesDirectBrowserSubmit: Bool {
@@ -382,15 +312,11 @@ public struct FeedbackIssueSheetView: View {
         )
     }
 
-    private var primaryCtaSystemImage: String? {
-        if isSubmitting { return nil }
-        return usesDirectBrowserSubmit ? "arrow.up.right" : "paperplane.fill"
+    private var primaryCtaSystemImage: String {
+        usesDirectBrowserSubmit ? "arrow.up.right" : "paperplane.fill"
     }
 
     private var primaryCtaTitle: String {
-        if isSubmitting {
-            return language.t("Posting…", "正在提交…")
-        }
         if usesDirectBrowserSubmit {
             return language.t("Open on GitHub", "前往 GitHub 提交")
         }
@@ -398,7 +324,7 @@ public struct FeedbackIssueSheetView: View {
             return language.t("Connect again", "重新连接 GitHub")
         }
         if activeError != nil {
-            return language.t("Try again", "重试提交")
+            return PocketIonWords.retry(language)
         }
         if githubService.isConnected {
             return language.t("Post issue", "提交 Issue")
@@ -429,178 +355,168 @@ public struct FeedbackIssueSheetView: View {
         .accessibilityIdentifier("banner-feedback-error")
     }
 
-    // MARK: - 2. Preview Subview
+    // MARK: - 2. Preview
 
-    private var previewView: some View {
+    private var previewPage: some View {
         let renderedTitle = FeedbackMarkdownBuilder.issueTitle(for: draft)
         let renderedBody = FeedbackMarkdownBuilder.issueBody(for: draft, environment: environment)
 
-        return ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
-                PocketIonGroupedCard {
-                    VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
-                        Text(renderedTitle)
-                            .pocketIonFont(.headline, maxPointSize: 17)
-                            .foregroundStyle(AntigravityTheme.inkReading)
-
-                        PocketIonInsetDivider()
-
-                        Text(renderedBody)
-                            .pocketIonFont(.mono, maxPointSize: 13)
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .padding(PocketIonSpacing.s14)
-                }
-
-                Text(language.t(
-                    "GitHub ignores API labels from non-maintainers, so PocketIon prefixes \(draft.kind.titlePrefix) onto the title instead.",
-                    "GitHub 会忽略非维护者通过 API 提交的标签，因此 PocketIon 会自动在标题前添加 \(draft.kind.titlePrefix) 前缀。"
-                ))
-                .pocketIonFont(.caption1, maxPointSize: 13)
-                .foregroundStyle(AntigravityTheme.inkMuted)
-
-                PocketIonCapsuleButton(
-                    primaryCtaTitle,
-                    systemImage: primaryCtaSystemImage,
-                    role: .prominent,
-                    size: .large,
-                    isFullWidth: true,
-                    isLoading: isSubmitting,
-                    accessibilityIdentifier: "btn-feedback-preview-submit"
-                ) {
-                    step = .compose
-                    handlePrimarySubmit()
-                }
-                .disabled(!draft.canSubmit || isSubmitting)
+        return PocketIonModalSheet(
+            .form,
+            header: .title(language.t("Issue preview", "Issue 预览"), wayOut: .back),
+            identifiers: .init(back: "btn-feedback-back")
+        ) {
+            PocketIonSheetSection {
+                Text(renderedTitle)
+                    .pocketIonFont(.calloutSemibold)
+                    .foregroundStyle(AntigravityTheme.inkReading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .pocketIonSheetRow(lines: 1, hasIcon: false)
+                Text(renderedBody)
+                    .pocketIonFont(.monoRegular)
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .pocketIonSheetRow(hasIcon: false)
             }
-            .padding(.horizontal, PocketIonSpacing.s16)
-            .padding(.top, PocketIonSpacing.s4)
-            .padding(.bottom, PocketIonSpacing.s28)
+
+            Text(language.t(
+                "GitHub ignores API labels from non-maintainers, so PocketIon prefixes \(draft.kind.titlePrefix) onto the title instead.",
+                "GitHub 会忽略非维护者通过 API 提交的标签，因此 PocketIon 会自动在标题前添加 \(draft.kind.titlePrefix) 前缀。"
+            ))
+            .pocketIonFont(.caption1, maxPointSize: 13)
+            .foregroundStyle(AntigravityTheme.inkMuted)
+
+            PocketIonCapsuleButton(
+                primaryCtaTitle,
+                systemImage: primaryCtaSystemImage,
+                role: .prominent,
+                size: .large,
+                isFullWidth: true,
+                isLoading: isSubmitting,
+                workingLabel: language.t("Posting…", "正在提交…"),
+                accessibilityIdentifier: "btn-feedback-preview-submit"
+            ) {
+                path = []
+                handlePrimarySubmit()
+            }
+            .disabled(!draft.canSubmit)
         }
-        .antigravitySoftVerticalScrollEdges()
         .accessibilityIdentifier("view-feedback-preview")
     }
 
-    // MARK: - 3. Connect GitHub Device Flow Subview
+    // MARK: - 3. Connect GitHub (Device Flow)
 
-    private var connectGitHubView: some View {
-        ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: PocketIonSpacing.s16) {
-                if let code = deviceFlowCode {
-                    // One-time code box
-                    HStack {
-                        Text(code.userCode)
-                            .font(.system(size: 26, weight: .bold, design: .monospaced))
-                            .foregroundStyle(AntigravityTheme.inkReading)
-                            .textSelection(.enabled)
-                        Spacer()
-                        Button {
-                            copyText(code.userCode, notice: language.t("Code copied", "验证码已复制"))
-                        } label: {
-                            Label(language.t("Copy", "复制"), systemImage: "doc.on.doc")
-                                .pocketIonFont(.caption1, maxPointSize: 14)
-                                .fontWeight(.semibold)
-                                .foregroundStyle(PocketIonAccentSlot.ionBlue.textColor)
-                                .padding(.horizontal, PocketIonSpacing.s10)
-                                .padding(.vertical, PocketIonSpacing.s6)
-                                .background(PocketIonAccentSlot.ionBlue.softCarrierFill, in: Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("btn-feedback-copy-device-code")
-                    }
-                    .padding(PocketIonSpacing.s16)
-                    .background(AntigravityTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
-                            .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
-                    )
-
-                    // 3 numbered steps
-                    let steps = [
-                        language.t("Tap “Open GitHub” below — your code is copied automatically.", "点击下方「打开 GitHub」，验证码会自动复制。"),
-                        language.t("Paste the code and approve PocketIon Feedback.", "粘贴验证码并确认授权 PocketIon Feedback。"),
-                        language.t("Return here — your issue will post automatically.", "返回此处后，Issue 将自动提交。")
-                    ]
-                    PocketIonGroupedCard {
-                        VStack(alignment: .leading, spacing: 0) {
-                            ForEach(Array(steps.enumerated()), id: \.offset) { idx, line in
-                                HStack(alignment: .top, spacing: PocketIonSpacing.s10) {
-                                    Text("\(idx + 1)")
-                                        .pocketIonFont(.caption1, maxPointSize: 13)
-                                        .fontWeight(.bold)
-                                        .foregroundStyle(PocketIonAccentSlot.ionBlue.textColor)
-                                        .frame(width: 22, height: 22)
-                                        .background(PocketIonAccentSlot.ionBlue.softCarrierFill, in: Circle())
-                                    Text(line)
-                                        .pocketIonFont(.footnote, maxPointSize: 14)
-                                        .foregroundStyle(AntigravityTheme.inkReading)
-                                }
-                                .padding(.horizontal, PocketIonSpacing.s14)
-                                .padding(.vertical, PocketIonSpacing.s10)
-                                if idx < steps.count - 1 {
-                                    PocketIonInsetDivider()
-                                }
-                            }
-                        }
-                    }
-
-                    // Green scope shield
-                    HStack(spacing: PocketIonSpacing.s8) {
-                        Image(systemName: "checkmark.shield.fill")
-                            .foregroundStyle(PocketIonAccentSlot.emerald.glyphColor)
-                        Text(language.t(
-                            "Only opens issues in \(PocketIonAppMetadata.githubOwner)/\(PocketIonAppMetadata.githubRepo)",
-                            "仅限在 \(PocketIonAppMetadata.githubOwner)/\(PocketIonAppMetadata.githubRepo) 中提交 Issue"
-                        ))
-                        .pocketIonFont(.caption1, maxPointSize: 13)
-                        .foregroundStyle(PocketIonAccentSlot.emerald.textColor)
-                    }
-                    .padding(PocketIonSpacing.s12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(PocketIonAccentSlot.emerald.softCarrierFill, in: RoundedRectangle(cornerRadius: PocketIonRadii.iconBadge, style: .continuous))
-
-                    // Live polling countdown
-                    HStack(spacing: PocketIonSpacing.s8) {
-                        ProgressView()
-                            .controlSize(.small)
-                        Text(language.t(
-                            "Waiting for approval · \(formatCountdown(remainingSeconds))",
-                            "等待授权确认 · \(formatCountdown(remainingSeconds))"
-                        ))
-                        .pocketIonFont(.caption1, maxPointSize: 13)
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                    }
-
-                    PocketIonCapsuleButton(
-                        language.t("Open GitHub", "打开 GitHub"),
-                        systemImage: "arrow.up.right",
-                        role: .prominent,
-                        size: .large,
-                        isFullWidth: true,
-                        accessibilityIdentifier: "btn-feedback-open-github-device"
-                    ) {
+    private var connectGitHubPage: some View {
+        PocketIonModalSheet(
+            .form,
+            header: .title(language.t("Connect GitHub", "连接 GitHub"), wayOut: .back),
+            identifiers: .init(back: "btn-feedback-back")
+        ) {
+            if let code = deviceFlowCode {
+                // One-time code box
+                HStack {
+                    Text(code.userCode)
+                        .font(.system(size: 26, weight: .bold, design: .monospaced))
+                        .foregroundStyle(AntigravityTheme.inkReading)
+                        .textSelection(.enabled)
+                    Spacer()
+                    Button {
                         copyText(code.userCode, notice: language.t("Code copied", "验证码已复制"))
-                        if let url = URL(string: code.verificationUri) {
-                            openURL(url)
-                        }
+                    } label: {
+                        Label(language.t("Copy", "复制"), systemImage: "doc.on.doc")
+                            .pocketIonFont(.caption1, maxPointSize: 14)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(PocketIonAccentSlot.ionBlue.textColor)
+                            .padding(.horizontal, PocketIonSpacing.s10)
+                            .padding(.vertical, PocketIonSpacing.s6)
+                            .background(PocketIonAccentSlot.ionBlue.softCarrierFill, in: Capsule())
                     }
-                } else {
-                    HStack(spacing: PocketIonSpacing.s10) {
-                        ProgressView()
-                        Text(language.t("Requesting one-time code from GitHub…", "正在向 GitHub 获取一次性验证码…"))
-                            .pocketIonFont(.footnote, maxPointSize: 15)
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                    }
-                    .padding(.vertical, PocketIonSpacing.s20)
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("btn-feedback-copy-device-code")
                 }
+                .padding(PocketIonSpacing.s16)
+                .background(AntigravityTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
+                        .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
+                )
+
+                // 3 numbered steps
+                let steps = [
+                    language.t("Tap “Open GitHub” below — your code is copied automatically.", "点击下方「打开 GitHub」，验证码会自动复制。"),
+                    language.t("Paste the code and approve PocketIon Feedback.", "粘贴验证码并确认授权 PocketIon Feedback。"),
+                    language.t("Return here — your issue will post automatically.", "返回此处后，Issue 将自动提交。")
+                ]
+                PocketIonSheetSection {
+                    ForEach(Array(steps.enumerated()), id: \.offset) { index, line in
+                        HStack(alignment: .firstTextBaseline, spacing: PocketIonSpacing.s10) {
+                            Text("\(index + 1).")
+                                .monospacedDigit()
+                                .foregroundStyle(AntigravityTheme.inkSecondary)
+                            Text(line)
+                                .foregroundStyle(AntigravityTheme.inkReading)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .pocketIonFont(.subhead)
+                        .pocketIonSheetRow(lines: 1, hasIcon: false)
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+
+                // Green scope shield
+                HStack(spacing: PocketIonSpacing.s8) {
+                    Image(systemName: "checkmark.shield.fill")
+                        .foregroundStyle(PocketIonAccentSlot.emerald.glyphColor)
+                    Text(language.t(
+                        "Only opens issues in \(PocketIonAppMetadata.githubOwner)/\(PocketIonAppMetadata.githubRepo)",
+                        "仅限在 \(PocketIonAppMetadata.githubOwner)/\(PocketIonAppMetadata.githubRepo) 中提交 Issue"
+                    ))
+                    .pocketIonFont(.caption1, maxPointSize: 13)
+                    .foregroundStyle(PocketIonAccentSlot.emerald.textColor)
+                }
+                .padding(PocketIonSpacing.s12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(PocketIonAccentSlot.emerald.softCarrierFill, in: RoundedRectangle(cornerRadius: PocketIonRadii.iconBadge, style: .continuous))
+
+                // Live polling countdown
+                HStack(spacing: PocketIonSpacing.s8) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text(language.t(
+                        "Waiting for approval · \(formatCountdown(remainingSeconds))",
+                        "等待授权确认 · \(formatCountdown(remainingSeconds))"
+                    ))
+                    .pocketIonFont(.caption1, maxPointSize: 13)
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                }
+
+                PocketIonCapsuleButton(
+                    language.t("Open GitHub", "打开 GitHub"),
+                    systemImage: "arrow.up.right",
+                    role: .prominent,
+                    size: .large,
+                    isFullWidth: true,
+                    accessibilityIdentifier: "btn-feedback-open-github-device"
+                ) {
+                    copyText(code.userCode, notice: language.t("Code copied", "验证码已复制"))
+                    if let url = URL(string: code.verificationUri) {
+                        openURL(url)
+                    }
+                }
+            } else {
+                HStack(spacing: PocketIonSpacing.s10) {
+                    ProgressView()
+                    Text(language.t("Requesting one-time code from GitHub…", "正在向 GitHub 获取一次性验证码…"))
+                        .pocketIonFont(.footnote, maxPointSize: 15)
+                        .foregroundStyle(AntigravityTheme.inkSecondary)
+                }
+                .padding(.vertical, PocketIonSpacing.s20)
             }
-            .padding(.horizontal, PocketIonSpacing.s16)
-            .padding(.top, PocketIonSpacing.s4)
-            .padding(.bottom, PocketIonSpacing.s28)
         }
-        .antigravitySoftVerticalScrollEdges()
         .accessibilityIdentifier("view-feedback-connect-github")
     }
 
@@ -646,7 +562,8 @@ public struct FeedbackIssueSheetView: View {
     private func beginGitHubDeviceFlow() {
         deviceFlowCode = nil
         activeError = nil
-        step = .connectGitHub
+        isAwaitingApproval = true
+        path = [.connectGitHub]
         authTask?.cancel()
         authTask = Task {
             do {
@@ -656,18 +573,21 @@ public struct FeedbackIssueSheetView: View {
                 startCountdown(seconds: code.expiresInSeconds)
                 _ = try await githubService.pollForAuthorization(deviceFlow: code)
                 countdownTask?.cancel()
-                step = .compose
+                isAwaitingApproval = false
+                path = []
                 submitIssueNow()
             } catch let err as FeedbackGitHubError {
                 countdownTask?.cancel()
                 activeError = err
-                step = .compose
+                isAwaitingApproval = false
+                path = []
             } catch is CancellationError {
                 countdownTask?.cancel()
             } catch {
                 countdownTask?.cancel()
                 activeError = .unknown(error.localizedDescription)
-                step = .compose
+                isAwaitingApproval = false
+                path = []
             }
         }
     }
@@ -689,6 +609,7 @@ public struct FeedbackIssueSheetView: View {
         authTask = nil
         countdownTask?.cancel()
         countdownTask = nil
+        isAwaitingApproval = false
     }
 
     private func openInBrowserFallback() {

@@ -285,6 +285,36 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
     case sheetFewLoads = "UE20_SHEET_FEW_LOADS"
     case sheetShort = "UE20_SHEET_SHORT"
     case sheetShortPinned = "UE20_SHEET_SHORT_PINNED"
+    case pickHome = "UE21_HOME"
+    case pickSearchNoMatches = "UE21_SEARCH_EMPTY"
+    case pickSearchNothing = "UE21_SEARCH_NOTHING"
+    case pickBranch = "UE21_BRANCH"
+    case pickBranchLoading = "UE21_BRANCH_LOADING"
+    case pickBranchFailed = "UE21_BRANCH_ERROR"
+    case pickBranchOffline = "UE21_BRANCH_OFFLINE"
+    case pickProject = "UE21_PROJECT"
+    case pickModel = "UE21_MODEL"
+    case pickModelLocked = "UE21_MODEL_LOCKED"
+    case activity = "UE22_ACTIVITY"
+    case activityOffline = "UE22_ACTIVITY_OFFLINE"
+    case activityFailed = "UE22_ACTIVITY_FAILED"
+    case swarmLoading = "UE22_SWARM_LOADING"
+    case folderMissing = "UE22_FOLDER_MISSING"
+    case location = "UE22_LOCATION"
+    case locationOffline = "UE22_LOCATION_OFFLINE"
+    case locationLong = "UE22_LOCATION_LONG"
+    case addContext = "UE22_CONTEXT"
+    case permissions = "UE22_PERMISSIONS"
+    case displayOptions = "UE22_DISPLAY_OPTIONS"
+    case compat = "UE22_COMPAT"
+    case sideQuestion = "UE22_SIDE_QUESTION"
+    case agentQuestion = "UE22_AGENT_QUESTION"
+    case newQuestion = "UE22_NEW_QUESTION"
+    case feedback = "UE22_FEEDBACK"
+    case commandOutput = "UE22_COMMAND_OUTPUT"
+    case fileChanges = "UE22_FILE_CHANGES"
+    case licences = "UE22_LICENCES"
+    case appUpdate = "UE22_APP_UPDATE"
     case modelUsage = "UE09B_MODEL_USAGE"
     case liveActivityLive = "UE13B_LIVE_ACTIVITY_LIVE"
     case widgets = "UE13D_WIDGETS"
@@ -296,11 +326,17 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
     case stepsRailDone = "UE07F_STEPS_RAIL_DONE"
     case stepsRailOpen = "UE07G_STEPS_RAIL_OPEN"
     case stepsRailWaiting = "UE07H_STEPS_RAIL_WAITING"
+    /// Which one is said by `--ui-popup`, see `PopupShowcaseScene`.
+    case popups = "UE23_POPUPS"
     case tableGroups = "UE07I_TABLE_GROUPS"
     case tableWide = "UE07J_TABLE_WIDE"
     case tableNames = "UE07K_TABLE_NAMES"
+    case partsButtons = "UE18_PARTS_BUTTONS"
+    case wordStates = "UE16_WORD_STATES"
     case topOfList = "UE07L_TOP_OF_LIST"
     case activitySwarm = "UE07M_ACTIVITY_SWARM"
+    case topBar = "UE18_TOP_BAR"
+    case artifactPage = "UE18B_ARTIFACT_PAGE"
 
     public static func resolve(_ raw: String) -> ShowcaseSceneCase? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -390,6 +426,44 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
             return .sheetShort
         case "ue20-short-pinned", "sheet-short-pinned":
             return .sheetShortPinned
+        case "ue21-home":
+            return .pickHome
+        case "ue21-search-empty":
+            return .pickSearchNoMatches
+        case "ue21-search-nothing":
+            return .pickSearchNothing
+        case "ue21-branch":
+            return .pickBranch
+        case "ue21-branch-loading":
+            return .pickBranchLoading
+        case "ue21-branch-error":
+            return .pickBranchFailed
+        case "ue21-branch-offline":
+            return .pickBranchOffline
+        case "ue21-project":
+            return .pickProject
+        case "ue21-model":
+            return .pickModel
+        case "ue21-model-locked":
+            return .pickModelLocked
+        case "ue22-activity":
+            return .activity
+        case "ue22-activity-offline":
+            return .activityOffline
+        case "ue22-location":
+            return .location
+        case "ue22-location-offline":
+            return .locationOffline
+        case "ue22-location-long":
+            return .locationLong
+        case "ue22-context":
+            return .addContext
+        case "ue22-permissions":
+            return .permissions
+        case "ue22-display-options":
+            return .displayOptions
+        case "ue22-compat":
+            return .compat
         case "ue09b", "model-usage", "usage":
             return .modelUsage
         case "ue13b", "live-activity-live", "dynamic-island":
@@ -412,16 +486,26 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
             return .stepsRailOpen
         case "ue07h", "steps-rail-waiting":
             return .stepsRailWaiting
+        case "ue23", "popups":
+            return .popups
         case "ue07i", "table-groups":
             return .tableGroups
         case "ue07j", "table-wide":
             return .tableWide
         case "ue07k", "table-names":
             return .tableNames
+        case "parts-buttons":
+            return .partsButtons
+        case "ue16", "word-states":
+            return .wordStates
         case "ue07l", "top-of-list":
             return .topOfList
         case "ue07m", "activity-swarm":
             return .activitySwarm
+        case "ue18", "top-bar":
+            return .topBar
+        case "ue18b", "artifact-page":
+            return .artifactPage
         default:
             return nil
         }
@@ -432,6 +516,7 @@ extension ShowcaseSceneCase {
     /// What a scene needs of the store besides its data.
     @MainActor
     func prepare(_ store: AntigravitySessionStore) {
+        setUpPickSheets(in: store)
         switch self {
         case .welcomeConnecting:
             store.isConnectingToBackend = true
