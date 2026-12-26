@@ -341,7 +341,7 @@ private fun titleLines(context: Context): Int =
     if (context.resources.configuration.fontScale > ONE_LINE_TITLE_FONT_SCALE) 1 else 2
 
 private val PILL_HEIGHT = 30.dp
-private const val PILL_MAX_GROWTH = 1f
+private const val PILL_MAX_GROWTH = 1.4f
 
 /** The button grows with the text, or its word is cut off. The limit leaves air around it in its row of 48 dp. */
 private fun pillHeight(context: Context): Dp =
