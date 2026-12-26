@@ -1261,7 +1261,7 @@ final class WatchCompanionTests: XCTestCase {
         XCTAssertTrue(cmdLineApproval.canAllowOnWatch)
         XCTAssertEqual(cmdLineApproval.hostName, "MacBook Pro")
 
-        // 2. Question (askQuestion) -> isWholeCommand == false, canAllowOnWatch == false
+        // 2. Question (askQuestion) -> no approval at all, so never an Allow
         let askStep = CascadeStep(
             cascadeId: "cas-whole-cmd-test",
             stepIndex: 5,
@@ -1272,10 +1272,9 @@ final class WatchCompanionTests: XCTestCase {
                 askQuestion: AskQuestionInteractionSpec(question: "Use Redis or in-memory cache?", options: ["Redis", "Memory"])
             )
         )
-        let askApproval = try XCTUnwrap(WatchCompanionProjector.project(from: makeWaitingStore(step: askStep)).activeApproval)
-        XCTAssertEqual(askApproval.commandLine, "Use Redis or in-memory cache?")
-        XCTAssertEqual(askApproval.isWholeCommand, false)
-        XCTAssertFalse(askApproval.canAllowOnWatch)
+        let asked = WatchCompanionProjector.project(from: makeWaitingStore(step: askStep))
+        XCTAssertNil(asked.activeApproval)
+        XCTAssertEqual(asked.sessions.first?.question?.text, "Use Redis or in-memory cache?")
 
         // 3a. Permission (permission) -> isWholeCommand == false
         let permStep = CascadeStep(
