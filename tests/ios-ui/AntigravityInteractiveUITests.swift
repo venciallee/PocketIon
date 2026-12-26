@@ -14,6 +14,7 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
     private var isStopped = false
     private var simulatedOffline = false
     private var isConversationListFailing = false
+    private var isRefusingMessages = false
     private var trajectoriesByCascadeId: [String: [[String: Any]]] = [:]
     private var summariesMap: [String: [String: Any]] = [:]
     private var createdCounter = 0
@@ -241,6 +242,12 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
     func setConversationListFailing(_ isFailing: Bool) {
         lock.lock()
         isConversationListFailing = isFailing
+        lock.unlock()
+    }
+
+    func setRefusingMessages(_ isRefusing: Bool) {
+        lock.lock()
+        isRefusingMessages = isRefusing
         lock.unlock()
     }
 
@@ -1009,9 +1016,13 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
         lock.lock()
         let isOffline = simulatedOffline
         let isListFailing = isConversationListFailing
+        let isRefusingMessages = isRefusingMessages
         lock.unlock()
         if isOffline {
             return (503, "application/json", Data("{\"error\":\"Antigravity Desktop is offline\"}".utf8))
+        }
+        if isRefusingMessages, path.hasSuffix("/SendUserCascadeMessage") {
+            return (400, "application/json", Data("{\"error\":\"The message was refused\"}".utf8))
         }
         if isListFailing, path.hasSuffix("/GetAllCascadeTrajectories") || path.hasSuffix("/JetboxSubscribeToSummaries") {
             return (500, "application/json", Data("{\"error\":\"The conversation list is not available\"}".utf8))

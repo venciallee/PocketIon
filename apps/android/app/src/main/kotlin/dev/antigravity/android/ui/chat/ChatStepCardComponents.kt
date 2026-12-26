@@ -1148,9 +1148,9 @@ internal fun UserInputStepView(
                 ""
             }
             val summaryText = if (trimmedReason.isEmpty()) {
-                tr("Send failed$retrySuffix", "发送失败$retrySuffix")
+                tr("Couldn’t send$retrySuffix", "发送失败$retrySuffix")
             } else {
-                tr("Send failed · $trimmedReason$retrySuffix", "发送失败 · $trimmedReason$retrySuffix")
+                tr("Couldn’t send · $trimmedReason$retrySuffix", "发送失败 · $trimmedReason$retrySuffix")
             }
             Column(
                 modifier = Modifier
