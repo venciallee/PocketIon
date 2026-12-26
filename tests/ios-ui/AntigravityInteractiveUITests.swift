@@ -5391,7 +5391,10 @@ final class AntigravityInteractiveUITests: XCTestCase {
         }
 
         for (page, scene, back) in [
+            ("Home", "agents-home", "btn-sidebar"),
+            ("Automations", "automations", "btn-sidebar"),
             ("One automation", "automation-detail", "btn-back-automations"),
+            ("Plugins", "rules-and-skills", "btn-back"),
             ("Plan", "plan-review", "btn-back-from-plan"),
             ("Changes", "turn-diff-review", "btn-back-from-diff"),
             ("Conversation", "chat-and-composer", "btn-back-sessions"),

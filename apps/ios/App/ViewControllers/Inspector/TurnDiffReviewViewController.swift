@@ -158,8 +158,13 @@ public struct TurnDiffReviewViewController: View {
             hunkHeader: "@@ -8,4 +8,6 @@ transfers:",
             rows: [
                 DiffCodeRowSpec(id: "8", lineNumber: 8, lineNumLabel: "8", text: "transfers:", emphasizedSpan: nil, kind: .context),
-                DiffCodeRowSpec(id: "9", lineNumber: 9, lineNumLabel: "9", text: "  bucket_ttl: 5m", emphasizedSpan: "5m", kind: .deletion),
-                DiffCodeRowSpec(id: "10", lineNumber: 10, lineNumLabel: "10", text: "  bucket_ttl: 10m", emphasizedSpan: "10m", kind: .addition)
+                DiffCodeRowSpec(id: "9-del", lineNumber: 9, lineNumLabel: "9", text: "  bucket_ttl: 5m", emphasizedSpan: "5m", kind: .deletion),
+                DiffCodeRowSpec(id: "10-del", lineNumber: 10, lineNumLabel: "10", text: "  burst: 20", emphasizedSpan: "20", kind: .deletion),
+                DiffCodeRowSpec(id: "9-add", lineNumber: 9, lineNumLabel: "9", text: "  bucket_ttl: 10m", emphasizedSpan: "10m", kind: .addition),
+                DiffCodeRowSpec(id: "10-add", lineNumber: 10, lineNumLabel: "10", text: "  burst: 40", emphasizedSpan: "40", kind: .addition),
+                DiffCodeRowSpec(id: "11", lineNumber: 11, lineNumLabel: "11", text: "  per_tenant: true", emphasizedSpan: nil, kind: .addition),
+                DiffCodeRowSpec(id: "12", lineNumber: 12, lineNumLabel: "12", text: "  retry_after: 1s", emphasizedSpan: nil, kind: .addition),
+                DiffCodeRowSpec(id: "13", lineNumber: 13, lineNumLabel: "13", text: "timeouts:", emphasizedSpan: nil, kind: .context)
             ]
         )
     ]

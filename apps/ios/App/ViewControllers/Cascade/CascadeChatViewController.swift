@@ -163,7 +163,7 @@ public struct CascadeChatViewController: View {
     @State private var isDeleteAlertPresented: Bool = false
     @State private var renameDraftTitle: String = ""
     @State private var isHostInfoPopoverPresented: Bool = false
-    @State private var topFloatingChromeHeight: CGFloat = 56
+    @State private var topFloatingChromeHeight: CGFloat = PocketIonSpec.Bar.height
     @State private var draftState: ChatDraftUIState
     @State private var pageNow = PageNow()
 
@@ -2792,7 +2792,7 @@ public struct CascadeChatViewController: View {
             (!isStaticESDDFixtureView && !isHeaderOffline && activePendingDraft == nil)
                 ? floatingPill.map { CascadeFloatingSyncPillModel(title: $0.title, accessibilityId: $0.accessibilityId) }
                 : nil
-        let effectiveTopInset = max(56, topFloatingChromeHeight)
+        let effectiveTopInset = max(PocketIonSpec.Bar.height, topFloatingChromeHeight)
 
         return ZStack(alignment: .top) {
             // Avoid wrapping the chat scroll view + docked composer in a `GeometryReader`
