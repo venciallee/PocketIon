@@ -43,6 +43,7 @@ import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.PairingScan
 import dev.antigravity.shared.model.PairingScan.Source.CAMERA
 import dev.antigravity.shared.model.RemoteControlPairingGuide
+import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.platform.NetworkReachabilityMonitoring
 import dev.antigravity.shared.platform.NetworkReachabilityStatus
 import kotlinx.coroutines.runBlocking
@@ -189,6 +190,7 @@ class PairingScannerTest {
         assertDp(20.dp, link.top - steps.last().bottom, "from the rows to the link")
         val close = bounds("btn-qr-close")
         assertTrue("Close is on the left", close.right < 64.dp)
+        assertDp(UeSpec.Bar.UNDER.dp, picture.top - close.bottom, "from the bar's button to the picture")
     }
 
     @Test

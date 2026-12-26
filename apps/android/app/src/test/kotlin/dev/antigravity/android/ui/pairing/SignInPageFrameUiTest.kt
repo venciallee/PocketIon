@@ -26,6 +26,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -51,7 +52,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpRect
@@ -59,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.graphics.Insets
 import androidx.core.view.WindowInsetsCompat
+import dev.antigravity.android.core.ui.components.PAGE_BAR_TITLE_TAG
 import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.shared.model.AppLanguage
@@ -566,6 +570,19 @@ class SignInPageFrameUiTest {
         val address = bounds("signin-address")
         assertTrue(composeRule.onNodeWithText("Sign in with Google").getUnclippedBoundsInRoot().bottom <= address.top + 1.dp)
         assertTrue(address.bottom <= bounds("signin-cover").top)
+    }
+
+    /** The largest text that keeps the title in the bar, on the narrowest phone. */
+    @Test
+    @Config(qualifiers = "w320dp-h640dp-mdpi")
+    fun theTitleGetsSmallerInTheBarAndIsNotCut() {
+        show(fontScale = 1.3f)
+        val title = mutableListOf<TextLayoutResult>()
+        composeRule.onNodeWithTag(PAGE_BAR_TITLE_TAG, useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(title) }
+        assertEquals("Sign in with Google", title.single().layoutInput.text.text)
+        assertFalse(title.single().isLineEllipsized(0))
+        assertTrue(bounds(PAGE_BAR_TITLE_TAG).right <= bounds("btn-relay-signin-menu").left)
     }
 
     // Motion

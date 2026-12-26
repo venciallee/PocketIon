@@ -18,7 +18,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
-import dev.antigravity.android.core.ui.components.PocketIonOutlinedChip
+import dev.antigravity.android.core.ui.components.PocketIonHostMark
+import dev.antigravity.android.core.ui.components.PocketIonHostPill
 import dev.antigravity.android.core.ui.components.PocketIonTopAppBar
 import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
 import dev.antigravity.android.core.ui.icons.LineGlyphs
@@ -61,11 +62,13 @@ fun TopBarShowcase(modifier: Modifier = Modifier) {
             navigationIcon = { BarButton(Icons.Rounded.Menu, "Open sidebar") },
             titleContent = {
                 Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    PocketIonOutlinedChip(
-                        label = "MacBook Pro",
-                        onClick = {},
-                        leadingDotSlot = PocketIonAccentSlot.EMERALD,
-                        showDropdownChevron = true,
+                    PocketIonHostPill(
+                        name = "MacBook Pro",
+                        word = null,
+                        mark = PocketIonHostMark.DOT,
+                        slot = PocketIonAccentSlot.EMERALD,
+                        switchLabel = "Switch host",
+                        animated = false,
                     )
                 }
             },
