@@ -118,7 +118,8 @@ final class LaunchPictureView: UIView {
         LaunchFrame.next { [weak self] in
             guard let self else { return }
             isDrawn = true
-            launch.firstPicture()
+            let framesPerSecond = window?.windowScene?.screen.maximumFramesPerSecond ?? 60
+            launch.firstPicture(frameLength: 1 / Double(framesPerSecond))
             startTurning()
         }
     }

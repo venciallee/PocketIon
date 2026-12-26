@@ -42,7 +42,7 @@ public enum LaunchMarkKind: Equatable, Sendable, CaseIterable {
     case icon
 }
 
-/// A mark on Home that an ion turns into. `x`, `y`: its middle, in Home's own space, before Home is scaled.
+/// A mark on Home that an ion turns into. `x`, `y`: its middle in the window, before Home is scaled.
 public struct LaunchMark: Equatable, Sendable {
     /// 0 is the computer's, then the rows from the top.
     public let order: Int

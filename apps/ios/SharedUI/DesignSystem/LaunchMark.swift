@@ -3,8 +3,6 @@ import SwiftUI
 
 /// Coordinate spaces of the launch.
 public enum LaunchSpace {
-    /// The first page, before it is scaled.
-    public static let page = "launch-page"
     /// The part of a list that can be seen. Marks outside of it get no ion.
     public static let viewport = "launch-viewport"
 }
@@ -74,13 +72,15 @@ private struct LaunchMarkModifier: ViewModifier {
         )
     }
 
+    /// In the window, and only asked for until go, while Home has its full size. A space with a name round all of the app
+    /// is not known inside a `NavigationStack`: SwiftUI takes the window's without a word.
     nonisolated private static func middle(in proxy: GeometryProxy) -> CGPoint? {
         let bounds = CGRect(origin: .zero, size: proxy.size)
         if let viewport = proxy.bounds(of: .named(LaunchSpace.viewport)),
            !viewport.contains(CGPoint(x: bounds.midX, y: bounds.midY)) {
             return nil
         }
-        let frame = proxy.frame(in: .named(LaunchSpace.page))
+        let frame = proxy.frame(in: .global)
         return CGPoint(x: frame.midX, y: frame.midY)
     }
 }
@@ -128,7 +128,7 @@ extension View {
 }
 
 /// Runs evenly from go to the end, on the clock of the ring. SwiftUI counts from the first frame it has ready, and at a
-/// cold start that one comes late: Home would lag behind its ring, and a mark come after its ion.
+/// cold start that one comes late: Home would lag behind its ring.
 nonisolated private struct LaunchClock: CustomAnimation {
     /// On the clock of Core Animation.
     let goAt: Double

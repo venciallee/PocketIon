@@ -45,7 +45,7 @@ struct LaunchMotionTests {
         rows: Int = 0
     ) -> LaunchMotion {
         let launch = clock.motion(isStaged: isStaged)
-        launch.measured(screen: screen, startRadius: 24.6, startLine: 6.6)
+        launch.measured(screen: screen, origin: .zero, startRadius: 24.6, startLine: 6.6)
         launch.start(page: page, startedInBackground: startedInBackground, reduceMotion: reduceMotion)
         launch.firstPicture()
         launch.report(LaunchMark(order: 0, x: 130, y: 78, kind: .icon), tint: green, owner: UUID())
@@ -265,13 +265,13 @@ struct LaunchMotionTests {
     }
 
     @Test
-    func theMiddleOfTheScreenIsMeasuredFromHomesOwnZero() throws {
+    func ionsFlyInTheWindowAndThePageGrowsInItsOwnSpace() throws {
         let launch = clock.motion()
-        // Home's zero is 59 below the top edge of the screen.
-        launch.measured(screen: CGRect(x: 0, y: -59, width: 390, height: 844), startRadius: 24.6, startLine: 6.6)
+        // The page begins 59 below the top edge of the screen.
+        launch.measured(screen: screen, origin: CGPoint(x: 0, y: 59), startRadius: 24.6, startLine: 6.6)
         launch.start(page: .home, startedInBackground: false, reduceMotion: false)
         launch.firstPicture()
-        launch.report(LaunchMark(order: 0, x: 41, y: 183, kind: .dot), tint: green, owner: UUID())
+        launch.report(LaunchMark(order: 0, x: 41, y: 242, kind: .dot), tint: green, owner: UUID())
         launch.dataReady()
         clock.move(to: 0.301)
         let flight = try #require(launch.flight)
@@ -280,15 +280,18 @@ struct LaunchMotionTests {
         #expect(flight.ions.first?.y == -180)
     }
 
-    /// The ring runs on Core Animation's clock. Home and its marks follow the same one, however late they are drawn first.
-    @Test
-    func homeAndItsMarksRunOnTheRingsClock() throws {
+    /// The ring runs on Core Animation's clock. Home and its marks follow the same one, however late they are drawn
+    /// first, and early by the two frames until they are seen.
+    @Test(arguments: [60.0, 120])
+    func homeAndItsMarksRunOnTheRingsClock(framesPerSecond: Double) throws {
         clock.move(to: 7)
-        let launch = started()
+        let launch = clock.motion()
+        launch.start(page: .home, startedInBackground: false, reduceMotion: false)
+        launch.firstPicture(frameLength: 1 / framesPerSecond)
         launch.dataReady()
         clock.move(to: 7.301)
         let flight = try #require(launch.flight)
-        #expect(abs(flight.goAt - 7.3) < 0.002)
+        #expect(abs(flight.goAt - (7.3 - 2 / framesPerSecond)) < 0.002)
         #expect(LaunchPlan.progress(at: flight.goAt - 1, goAt: flight.goAt) == 0)
         #expect(abs(LaunchPlan.progress(at: flight.goAt + 0.065, goAt: flight.goAt) - 0.065) < 0.000_1)
         #expect(LaunchPlan.progress(at: flight.goAt + 5, goAt: flight.goAt) == 1)
@@ -317,7 +320,7 @@ struct LaunchMotionTests {
         for (x, y) in edges {
             let clock = SetClock()
             let launch = clock.motion()
-            launch.measured(screen: screen, startRadius: 24.6, startLine: 6.6)
+            launch.measured(screen: screen, origin: .zero, startRadius: 24.6, startLine: 6.6)
             launch.start(page: .home, startedInBackground: false, reduceMotion: false)
             launch.firstPicture()
             for order in 0...3 {
@@ -430,7 +433,7 @@ struct LaunchMotionTests {
     @Test(arguments: End.allCases)
     private func heavyWorkWaitsUntilEverythingStandsStill(end: End) async {
         let launch = clock.motion()
-        launch.measured(screen: screen, startRadius: 24.6, startLine: 6.6)
+        launch.measured(screen: screen, origin: .zero, startRadius: 24.6, startLine: 6.6)
         launch.start(page: .home, startedInBackground: false, reduceMotion: false)
         var isIdle = false
         let idle = Task {

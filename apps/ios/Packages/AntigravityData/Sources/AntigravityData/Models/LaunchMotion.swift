@@ -32,9 +32,10 @@ public struct LaunchFlight: Equatable, Sendable {
 
     public let ring: LaunchRing
     public let go: Double
-    /// Go on the clock of `LaunchMotion`, for what is drawn by somebody with a time of their own.
+    /// Go for Home and its marks, on the clock of `LaunchMotion`: earlier by the time a picture of SwiftUI needs to the
+    /// screen. Core Animation's own don't have that way, and a mark would come after its ion.
     public let goAt: Double
-    /// The middle of the screen in Home's space. Home grows out of it.
+    /// The middle of the screen in the page's own space. The page grows out of it.
     public let middle: CGPoint
     public let ions: [Ion]
 
@@ -88,6 +89,9 @@ public final class LaunchMotion {
         let tint: LaunchTint
     }
 
+    /// The app draws a frame in one, the system puts it on the screen with the next.
+    private static let framesToScreen = 2.0
+
     @ObservationIgnored private let isStaged: Bool
     @ObservationIgnored private let now: Clock
     @ObservationIgnored private let alarm: Alarm
@@ -95,7 +99,10 @@ public final class LaunchMotion {
     @ObservationIgnored private var isDataReady = false
     @ObservationIgnored private var reduceMotion = false
     @ObservationIgnored private var picture = LaunchRing(startRadius: 0, startLine: 0, reach: 0, go: nil)
+    /// The middle of the screen, and where the page begins. Both in the window, like the marks.
     @ObservationIgnored private var middle = CGPoint.zero
+    @ObservationIgnored private var origin = CGPoint.zero
+    @ObservationIgnored private var frameLength = 0.0
     @ObservationIgnored private var reported: [UUID: Reported] = [:]
     @ObservationIgnored private var settlers: [CheckedContinuation<Void, Never>] = []
     @ObservationIgnored private var idlers: [CheckedContinuation<Void, Never>] = []
@@ -194,19 +201,21 @@ public final class LaunchMotion {
     }
 
     /// The first picture has been drawn, and time starts to count. That can take a while at a cold start: the ring
-    /// begins to turn now, not somewhere on its way.
-    public func firstPicture() {
+    /// begins to turn now, not somewhere on its way. `frameLength`: of this screen, in seconds.
+    public func firstPicture(frameLength: Double = 1.0 / 60) {
         guard startedAt != nil, go == nil, !isPictureDrawn else { return }
         isPictureDrawn = true
+        self.frameLength = frameLength
         startedAt = now()
         if isDataReady { readyAt = 0 }
         advance()
     }
 
-    /// The launch picture's own ring, and the screen it stands in the middle of. `screen` is in Home's space, whose
-    /// zero is below the status bar.
-    public func measured(screen: CGRect, startRadius: Double, startLine: Double) {
+    /// The launch picture's own ring, and the screen it stands in the middle of. `origin` is where the page begins on
+    /// it, below the status bar.
+    public func measured(screen: CGRect, origin: CGPoint, startRadius: Double, startLine: Double) {
         middle = CGPoint(x: screen.midX, y: screen.midY)
+        self.origin = origin
         picture = LaunchRing(
             startRadius: startRadius,
             startLine: startLine,
@@ -331,7 +340,13 @@ public final class LaunchMotion {
                   let landsAt = ring.landsAt(x: x, y: y) else { return nil }
             return LaunchFlight.Ion(owner: owner, mark: mark, tint: tint, landsAt: landsAt, x: x, y: y)
         }
-        return LaunchFlight(ring: ring, go: go, goAt: (startedAt ?? 0) + go, middle: middle, ions: ions)
+        return LaunchFlight(
+            ring: ring,
+            go: go,
+            goAt: (startedAt ?? 0) + go - Self.framesToScreen * frameLength,
+            middle: CGPoint(x: middle.x - origin.x, y: middle.y - origin.y),
+            ions: ions
+        )
     }
 
     /// All of it is gone at once.

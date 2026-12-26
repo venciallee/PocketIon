@@ -16,22 +16,35 @@ private struct LaunchedPageModifier: ViewModifier {
     let page: LaunchPage
     let isDataReady: Bool
 
+    nonisolated private struct Place: Equatable, Sendable {
+        let screen: CGRect
+        let origin: CGPoint
+    }
+
     func body(content: Content) -> some View {
         let flight = launch?.flight
+        // In the window, like the marks, and like them only until go: from then on the page is scaled.
+        let isMeasured = launch?.isWaiting == true
 
         content
-            .coordinateSpace(.named(LaunchSpace.page))
-            .onGeometryChange(for: CGRect.self) { proxy in
+            .onGeometryChange(for: Place?.self) { proxy in
+                guard isMeasured else { return nil }
+                let page = proxy.frame(in: .global)
                 let edges = proxy.safeAreaInsets
-                return CGRect(
-                    x: -edges.leading,
-                    y: -edges.top,
-                    width: proxy.size.width + edges.leading + edges.trailing,
-                    height: proxy.size.height + edges.top + edges.bottom
+                return Place(
+                    screen: CGRect(
+                        x: page.minX - edges.leading,
+                        y: page.minY - edges.top,
+                        width: page.width + edges.leading + edges.trailing,
+                        height: page.height + edges.top + edges.bottom
+                    ),
+                    origin: page.origin
                 )
-            } action: { screen in
+            } action: { place in
+                guard let place else { return }
                 launch?.measured(
-                    screen: screen,
+                    screen: place.screen,
+                    origin: place.origin,
                     startRadius: LaunchPicture.ringRadius,
                     startLine: LaunchPicture.ringLine
                 )
