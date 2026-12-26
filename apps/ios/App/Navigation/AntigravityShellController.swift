@@ -1612,9 +1612,9 @@ public struct AntigravityRootContainerView: View {
             SheetShowcaseScene(store: store) { SheetShowcaseShort(hasPinned: false) }
         case .sheetShortPinned:
             SheetShowcaseScene(store: store) { SheetShowcaseShort(hasPinned: true) }
-        case .activity, .activityOffline, .location, .locationOffline, .locationLong, .addContext, .permissions,
-             .displayOptions, .compat, .sideQuestion, .agentQuestion, .newQuestion, .feedback, .commandOutput,
-             .fileChanges:
+        case .activity, .activityOffline, .activityFailed, .swarmLoading, .folderMissing,
+             .location, .locationOffline, .locationLong, .addContext, .permissions, .displayOptions, .compat,
+             .sideQuestion, .agentQuestion, .newQuestion, .feedback, .commandOutput, .fileChanges:
             ConversationSheetShowcase(store: store, showcaseCase: showcaseCase)
         case .licences:
             OpenSourceLicensesView(store: store)

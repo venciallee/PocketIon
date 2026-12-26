@@ -219,16 +219,10 @@ struct SheetShowcaseShort: View {
     @State private var picked = 0
 
     var body: some View {
-        Group {
-            if hasPinned {
-                PocketIonModalSheet(.short, header: header) {
-                    rows
-                } pinned: {
-                    PocketIonSheetPinnedButton(lang.t("Compare", "比较")) {}
-                }
-            } else {
-                PocketIonModalSheet(.short, header: header) { rows }
-            }
+        PocketIonModalSheet(.short, header: header, showsPinned: hasPinned) {
+            rows
+        } pinned: {
+            PocketIonSheetPinnedButton(lang.t("Compare", "比较")) {}
         }
         .accessibilityIdentifier("sheet_showcase_short")
     }

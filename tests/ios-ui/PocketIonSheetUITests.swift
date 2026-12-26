@@ -152,10 +152,11 @@ extension AntigravityInteractiveUITests {
         SheetCase(
             showcase: "UE22_APP_UPDATE",
             root: "sheet-app-update",
-            kind: .short,
+            kind: .few,
             hasPinned: true,
             opener: "row-about-check-update"
         ),
+        folderMissing,
         SheetCase(
             showcase: "UE12_TURN_DIFF_REVIEW",
             argument: "--ui-verify",
@@ -182,6 +183,15 @@ extension AntigravityInteractiveUITests {
         wayOut: "btn-activity-close",
         row: "Run the race tests",
         rowStart: 78
+    )
+
+    private static let folderMissing = SheetCase(
+        showcase: "UE22_FOLDER_MISSING",
+        root: "folder-picker-page",
+        kind: .form,
+        wayOut: "btn-back-folder-picker",
+        hasPinned: true,
+        box: "btn-confirm-select-folder"
     )
 
     private static let location = SheetCase(
@@ -414,6 +424,59 @@ extension AntigravityInteractiveUITests {
             app.descendants(matching: .any)["sheet-skeleton"].firstMatch.waitForExistence(timeout: 4),
             "With nothing stored there is something to wait for"
         )
+    }
+
+    /// The tasks are on the phone, a swarm comes from the computer.
+    func testOnlyASwarmWaitsWithGreyBars() throws {
+        var failed = Self.activity
+        failed.showcase = "UE22_ACTIVITY_FAILED"
+        let (app, root) = try openSheet(failed)
+        let card = app.descendants(matching: .any)["activity-failed"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 4))
+        XCTAssertTrue(app.staticTexts["Couldn’t load background tasks"].exists)
+        let height = root.frame.height
+        app.buttons["btn-sheet-retry"].firstMatch.tap()
+        let bars = app.descendants(matching: .any)["sheet-skeleton"].firstMatch
+        XCTAssertFalse(waitUntilCondition(timeout: 2) { bars.exists }, "Retry shows its ring on the button")
+        XCTAssertTrue(card.exists, "What failed stays until the answer")
+        XCTAssertEqual(root.frame.height, height, accuracy: 1, "Retry must not move the sheet")
+
+        var swarm = Self.activity
+        swarm.showcase = "UE22_SWARM_LOADING"
+        let (swarmApp, _) = try openSheet(swarm)
+        let swarmBars = swarmApp.descendants(matching: .any)["sheet-skeleton"].firstMatch
+        XCTAssertTrue(swarmBars.waitForExistence(timeout: 4), "Nobody knows yet whether there is a swarm")
+        XCTAssertFalse(swarmApp.descendants(matching: .any)["activity-empty-state"].exists)
+        XCTAssertTrue(swarmApp.buttons["btn-swarm-refresh"].firstMatch.exists)
+    }
+
+    func testAFolderThatCannotBeReadLeavesThePath() throws {
+        let (app, _) = try openSheet(Self.folderMissing)
+        let failed = app.descendants(matching: .any)["folder-picker-error-state"].firstMatch
+        XCTAssertTrue(failed.waitForExistence(timeout: 4))
+        XCTAssertTrue(app.staticTexts["Couldn’t load folders. MacBook Pro answered with an error."].exists)
+        app.buttons["btn-sheet-last-row-retry"].firstMatch.tap()
+        XCTAssertTrue(failed.waitForExistence(timeout: 4), "It is still not there")
+
+        let pencil = app.buttons["btn-manual-path-toggle"].firstMatch
+        for button in [pencil, app.buttons["btn-new-folder"].firstMatch] {
+            XCTAssertGreaterThanOrEqual(button.frame.width.rounded(), 44)
+            XCTAssertGreaterThanOrEqual(button.frame.height.rounded(), 44)
+        }
+        pencil.tap()
+        let field = app.textFields["input-folder-picker-manual-path"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 4))
+        XCTAssertEqual(field.value as? String, "/Users/dev/gone", "The folder that failed, to put right")
+        let cancel = app.buttons["Cancel typing a path"].firstMatch
+        XCTAssertGreaterThanOrEqual(cancel.frame.width.rounded(), 44)
+        XCTAssertGreaterThanOrEqual(cancel.frame.height.rounded(), 44)
+
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: "/gone".count))
+        app.buttons["btn-folder-picker-go"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["folder-row-workspace"].firstMatch.waitForExistence(timeout: 4))
+        XCTAssertFalse(failed.exists)
+        XCTAssertFalse(field.exists, "The path stands above its folders again")
     }
 
     func testFinishedTasksCloseAndOpen() throws {

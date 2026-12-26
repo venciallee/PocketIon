@@ -6,9 +6,9 @@ import SwiftUI
 extension ShowcaseSceneCase {
     var isConversationSheet: Bool {
         switch self {
-        case .activity, .activityOffline, .location, .locationOffline, .locationLong, .addContext, .permissions,
-             .displayOptions, .compat, .sideQuestion, .agentQuestion, .newQuestion, .feedback, .commandOutput,
-             .fileChanges:
+        case .activity, .activityOffline, .activityFailed, .swarmLoading, .folderMissing,
+             .location, .locationOffline, .locationLong, .addContext, .permissions, .displayOptions, .compat,
+             .sideQuestion, .agentQuestion, .newQuestion, .feedback, .commandOutput, .fileChanges:
             true
         default:
             false
@@ -31,6 +31,10 @@ extension ShowcaseSceneCase {
                     SideQuestionMessage(isUser: false, text: "It lets short bursts through and still holds the average."),
                 ]
             )
+        }
+        if self == .activityFailed || self == .swarmLoading {
+            store.conversationOverview = ConversationOverviewSnapshot()
+            store.activeSteps = []
         }
         guard self == .activity || self == .activityOffline else { return }
         // One waits, one runs, five are over.
@@ -115,6 +119,18 @@ struct ConversationSheetShowcase: View {
             switch showcaseCase {
             case .activityOffline:
                 ConversationActivitySheetView(store: store, showcase: .offline)
+            case .activityFailed:
+                ConversationActivitySheetView(store: store, showcase: .failed)
+            case .swarmLoading:
+                ConversationActivitySheetView(store: store, initialTab: .swarm, showcase: .loading)
+            case .folderMissing:
+                RemoteFolderPickerPage(
+                    store: store,
+                    request: RemoteFolderRequest(
+                        hostId: nil, hostName: "MacBook Pro", path: "/Users/dev/gone", keepsTypedText: false
+                    ),
+                    onSelectFolder: { _ in }
+                )
             case .location:
                 location(.online, branch: "feat/transfer-rate-limiter")
             case .locationOffline:
