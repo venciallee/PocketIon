@@ -5,7 +5,7 @@ import XCTest
 ///
 /// An extension, so that `verification/ios-simulator-runner.py` can select these tests like the others of the class.
 extension AntigravityInteractiveUITests {
-    private struct SheetCase {
+    struct SheetCase {
         enum Kind {
             /// Opens half: more rows than fit.
             case list
@@ -19,6 +19,7 @@ extension AntigravityInteractiveUITests {
         let root: String
         let kind: Kind
         var wayOut = "btn-sheet-close"
+        var list = "sheet-list"
         /// The title of a row, and where it starts: 32 without an icon, 78 with one. In a button it has to be a row
         /// with a second line: a text that is alone in a button has the frame of the whole row.
         var row: String
@@ -33,6 +34,10 @@ extension AntigravityInteractiveUITests {
     private static let sheets = [
         artifacts,
         search,
+        globalSearch,
+        branches,
+        projects,
+        models,
         SheetCase(showcase: "ue20-few", root: "sheet_showcase_few", kind: .few, row: "ledger-svc-wt"),
         SheetCase(showcase: "ue20-short", root: "sheet_showcase_short", kind: .short, row: "feat/ratelimit"),
         SheetCase(
@@ -69,6 +74,42 @@ extension AntigravityInteractiveUITests {
         hasPinned: true
     )
 
+    static let globalSearch = SheetCase(
+        showcase: "ue01c",
+        root: "global-search-sheet",
+        kind: .list,
+        wayOut: "btn-close-global-search",
+        row: "Upgrade to Go 1.25"
+    )
+
+    static let branches = SheetCase(
+        showcase: "ue21-branch",
+        root: "home-branch-picker-sheet",
+        kind: .list,
+        wayOut: "btn-close-branch-picker",
+        list: "branch-picker-list",
+        row: "feat/rate-limiter-per-tenant",
+        hasPinned: true
+    )
+
+    static let projects = SheetCase(
+        showcase: "ue21-project",
+        root: "home-project-sheet",
+        kind: .list,
+        wayOut: "btn-close-project-picker",
+        row: "payments-gateway",
+        hasPinned: true
+    )
+
+    static let models = SheetCase(
+        showcase: "ue21-model",
+        root: "model-picker-sheet",
+        kind: .list,
+        wayOut: "btn-close-model",
+        row: "Orchestrator",
+        rowStart: 78
+    )
+
     func testSheetsHaveTheSameMarginsAndHeights() throws {
         var half: CGFloat?
         for sheet in Self.sheets {
@@ -90,12 +131,12 @@ extension AntigravityInteractiveUITests {
                 XCTAssertEqual(root.frame.minY, half ?? root.frame.minY, accuracy: 1, "\(sheet.showcase): as every list")
                 half = root.frame.minY
                 assertLowerEnd(in: app, of: root, sheet, at: 16)
-                scrollToFull(app, root, sheet.showcase)
+                scrollToFull(app, root, sheet)
                 if sheet.hasPinned { assertLowerEnd(in: app, of: root, sheet, at: Self.homeIndicator) }
             case .few:
                 XCTAssertGreaterThan(root.frame.minY, screen.height / 2 + 20, "\(sheet.showcase): as high as its rows")
                 assertLowerEnd(in: app, of: root, sheet, at: 16)
-                scrollToFull(app, root, sheet.showcase)
+                scrollToFull(app, root, sheet)
             case .short:
                 XCTAssertGreaterThan(root.frame.minY, screen.height * 0.15, "\(sheet.showcase): as tall as its content")
                 assertLowerEnd(in: app, of: root, sheet, at: 16)
@@ -206,7 +247,7 @@ extension AntigravityInteractiveUITests {
 
     func testSmallControlsInArtifactsAreBigEnoughToTouch() throws {
         let (app, root) = try openSheet(Self.artifacts)
-        scrollToFull(app, root, Self.artifacts.showcase)
+        scrollToFull(app, root, Self.artifacts)
         let tab = app.buttons["artifacts-filter-docs"].firstMatch
         XCTAssertTrue(tab.waitForExistence(timeout: 4))
         XCTAssertGreaterThanOrEqual(tab.frame.height.rounded(), 44)
@@ -242,7 +283,7 @@ extension AntigravityInteractiveUITests {
         XCTAssertTrue(offlineApp.staticTexts["MacBook Pro is offline"].waitForExistence(timeout: 4))
     }
 
-    private func openSheet(
+    func openSheet(
         _ sheet: SheetCase,
         extraArguments: [String] = []
     ) throws -> (app: XCUIApplication, root: XCUIElement) {
@@ -260,7 +301,7 @@ extension AntigravityInteractiveUITests {
 
     /// iOS 26 lays a sheet out as wide as the screen and draws it smaller while it isn't full, to keep it off the
     /// screen's edges. Frames come back as drawn.
-    private func drawnScale(of root: XCUIElement, in app: XCUIApplication) -> CGFloat {
+    func drawnScale(of root: XCUIElement, in app: XCUIApplication) -> CGFloat {
         root.frame.width / app.frame.width
     }
 
@@ -301,16 +342,16 @@ extension AntigravityInteractiveUITests {
         )
     }
 
-    private func scrollToFull(_ app: XCUIApplication, _ root: XCUIElement, _ name: String) {
-        app.descendants(matching: .any)["sheet-list"].firstMatch.swipeUp()
+    func scrollToFull(_ app: XCUIApplication, _ root: XCUIElement, _ sheet: SheetCase) {
+        app.descendants(matching: .any)[sheet.list].firstMatch.swipeUp()
         XCTAssertTrue(
             waitUntilCondition { root.frame.minY < app.frame.height * 0.15 },
-            "\(name): full after a scroll, not at \(root.frame.minY)"
+            "\(sheet.showcase): full after a scroll, not at \(root.frame.minY)"
         )
         waitUntilStill(root)
     }
 
-    private func waitUntilStill(_ root: XCUIElement) {
+    func waitUntilStill(_ root: XCUIElement) {
         var last = CGRect.null
         _ = waitUntilCondition(timeout: 5) {
             defer { last = root.frame }
@@ -318,7 +359,7 @@ extension AntigravityInteractiveUITests {
         }
     }
 
-    private func swipeDown(_ root: XCUIElement, in app: XCUIApplication) {
+    func swipeDown(_ root: XCUIElement, in app: XCUIApplication) {
         let top = app.coordinate(withNormalizedOffset: .zero)
             .withOffset(CGVector(dx: app.frame.midX, dy: root.frame.minY + 30))
         top.press(forDuration: 0.05, thenDragTo: top.withOffset(CGVector(dx: 0, dy: app.frame.height * 0.7)))

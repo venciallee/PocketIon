@@ -2116,6 +2116,8 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "Tapping btn-global-search must present the Liquid Glass Global Search sheet"
         )
         attachScreenshot(named: "01b_Live_Global_Search_Liquid_Glass")
+        // At half the field has the whole row. Full, Close joins it.
+        globalSearchInput.tap()
         let closeSearchButton = app.buttons["btn-close-global-search"].firstMatch
         XCTAssertTrue(
             closeSearchButton.waitForExistence(timeout: 5),
@@ -2382,8 +2384,8 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 4), "Rename must open its alert")
     }
 
-    /// Domain: Home project and host menus — one tap selects a row while the host keeps pushing updates.
-    /// Same bug as in the chat menu above, so again no retries.
+    /// Domain: Home's Project sheet and host menu — one tap selects a row while the host keeps pushing updates.
+    /// Same bug as in the chat menu above, so again no retries. In the sheet the rows keep their place while it is open.
     func testHomeMenuTapsSurviveLiveUpdates() throws {
         let server = try EmbeddedDesktopMockServer()
         defer { server.stop() }
@@ -2393,33 +2395,36 @@ final class AntigravityInteractiveUITests: XCTestCase {
         let hostPill = app.buttons["host-switcher-pill"].firstMatch
         XCTAssertTrue(projectSelector.waitForExistence(timeout: 15))
 
-        func openAndTapOnce(_ menu: XCUIElement, _ name: String, round: Int) -> XCUIElement {
-            menu.tap()
-            let row = app.buttons[name].firstMatch
-            XCTAssertTrue(row.waitForExistence(timeout: 5), "Round \(round): the menu with '\(name)' must open")
+        func openAndTapOnce(_ opener: XCUIElement, _ row: XCUIElement, _ name: String, round: Int) {
+            opener.tap()
+            XCTAssertTrue(row.waitForExistence(timeout: 5), "Round \(round): the list with '\(name)' must open")
             let pushesBefore = server.summaryPushCount()
             XCTAssertTrue(
                 waitUntilCondition(timeout: 4) { server.summaryPushCount() >= pushesBefore + 2 },
-                "The host must push while the menu is open, or this test proves nothing"
+                "The host must push while the list is open, or this test proves nothing"
             )
             XCTAssertTrue(row.isHittable, "Round \(round): '\(name)' cannot be tapped while updates arrive")
             row.tap()
-            return row
         }
 
         for round in 1...6 {
-            let name = round % 2 == 1 ? "No Project" : "sample_app_ai"
-            _ = openAndTapOnce(projectSelector, name, round: round)
+            let name = round % 2 == 1 ? "No project" : "sample_app_ai"
+            openAndTapOnce(projectSelector, homeProjectOption(name, in: app), name, round: round)
             XCTAssertTrue(
                 waitUntilCondition(timeout: 4) { projectSelector.label.contains(name) },
                 "Round \(round): the tap on '\(name)' was dropped (selector shows '\(projectSelector.label)')"
+            )
+            XCTAssertTrue(
+                waitForNonExistence(app.descendants(matching: .any)["home-project-sheet"].firstMatch, timeout: 4),
+                "Round \(round): the tap must close the sheet"
             )
         }
 
         // From here on, background checks turn the host to Syncing and back, which must not reach the open menu.
         XCTAssertTrue(waitUntilCondition(timeout: 15) { (hostPill.value as? String) == "Online" })
         for round in 1...6 {
-            let row = openAndTapOnce(hostPill, "All Hosts (Cloud & Local)", round: round)
+            let row = app.buttons["All Hosts (Cloud & Local)"].firstMatch
+            openAndTapOnce(hostPill, row, "All Hosts (Cloud & Local)", round: round)
             // The pill can show the same name for both choices. A tap that arrives closes the menu.
             XCTAssertTrue(waitForNonExistence(row, timeout: 4), "Round \(round): the tap on All Hosts was dropped")
         }
@@ -3170,19 +3175,14 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(homePermDone.waitForExistence(timeout: 5))
         homePermDone.tap()
 
-        // Switching to "No Project" must hide branch selector, then switching to local project `sample_app_ai` restores it & exposes Auto permission mode
+        // Switching to "No project" must hide branch selector, then switching to local project `sample_app_ai` restores it & exposes Auto permission mode
         let projectSelector = app.descendants(matching: .any)["home-project-selector"].firstMatch
         XCTAssertTrue(projectSelector.waitForExistence(timeout: 5))
-        projectSelector.tap()
-        let noProjectOption = app.buttons["No Project"].firstMatch
-        XCTAssertTrue(noProjectOption.waitForExistence(timeout: 5), "'No Project' must appear in Home project selector menu")
-        // The menu grows while the projects of the second computer arrive.
-        XCTAssertTrue(waitUntilResting(noProjectOption, for: 1), "Home project selector menu must come to rest")
-        noProjectOption.tap()
+        selectHomeProject("No project", selector: projectSelector, in: app)
         let homeBranchSelector = app.descendants(matching: .any)["home-branch-selector"].firstMatch
         XCTAssertTrue(
             waitForNonExistence(homeBranchSelector, timeout: 4),
-            "Selecting 'No Project' must hide home-branch-selector"
+            "Selecting 'No project' must hide home-branch-selector"
         )
 
         selectHomeProject("sample_app_ai", selector: projectSelector, in: app)
@@ -3237,12 +3237,11 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "Tapping composer-btn-model must open the v2 native Model bottom sheet"
         )
         attachScreenshot(named: "04a1_Live_Model_Sheet_Claude_Style")
+        XCTAssertEqual(app.buttons["btn-refresh-models"].firstMatch.label, "Refresh models")
 
         let viewUsageButton = app.buttons["btn-view-usage"].firstMatch
         XCTAssertTrue(viewUsageButton.waitForExistence(timeout: 5), "Model sheet must show View Usage trigger")
-        if !viewUsageButton.isHittable {
-            modelSheet.swipeUp()
-        }
+        scrollUntilHittable(viewUsageButton, in: app)
         viewUsageButton.tap()
         let usagePage = app.descendants(matching: .any)["model-usage-page"].firstMatch
         XCTAssertTrue(
@@ -3267,12 +3266,13 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(highEffortChip.waitForExistence(timeout: 5))
         highEffortChip.tap()
 
-        let modelDoneButton = app.buttons["btn-model-done"].firstMatch
-        XCTAssertTrue(modelDoneButton.waitForExistence(timeout: 5))
-        modelDoneButton.tap()
+        // The tap has applied it. There is no Done.
+        let closeModelButton = app.buttons["btn-close-model"].firstMatch
+        XCTAssertTrue(closeModelButton.waitForExistence(timeout: 5))
+        closeModelButton.tap()
         XCTAssertTrue(
             waitForNonExistence(modelSheet, timeout: 4),
-            "Tapping Done on the Model bottom sheet must dismiss it cleanly"
+            "Tapping Close on the Model sheet must dismiss it cleanly"
         )
 
         attachScreenshot(named: "04a_Live_Composer_Idle_Claude_Style")
@@ -3837,7 +3837,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         modelSlashRow.tap()
         let modelSheet = app.descendants(matching: .any)["model-picker-sheet"].firstMatch
         XCTAssertTrue(modelSheet.waitForExistence(timeout: 5), "Selecting /model must open Model Picker sheet")
-        app.buttons["btn-model-done"].firstMatch.tap()
+        app.buttons["btn-close-model"].firstMatch.tap()
         XCTAssertTrue(waitForNonExistence(modelSheet, timeout: 4))
 
         // 3. Composable `/` chaining + combined `@` mention selection (Rule, File, Conversation, Plugin) + chip removal + Send
@@ -4746,9 +4746,14 @@ final class AntigravityInteractiveUITests: XCTestCase {
         return element.exists && element.label == expected
     }
 
-    /// Picks a project in the Home project selector menu and waits until the selector shows it.
-    /// A tap that lands while the menu is still animating in can be dropped, which left Home on
-    /// the cloud project and hid the Desktop-only Add Context rows (Batch #37).
+    /// The row of a project in Home's Project sheet. Its identifier ends with the id, which the computer gives.
+    func homeProjectOption(_ name: String, in app: XCUIApplication) -> XCUIElement {
+        app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH 'home-project-option-' AND label BEGINSWITH %@", name)
+        ).firstMatch
+    }
+
+    /// Picks a project in Home's Project sheet and waits until the chip shows it.
     func selectHomeProject(
         _ name: String,
         selector projectSelector: XCUIElement,
@@ -4756,56 +4761,26 @@ final class AntigravityInteractiveUITests: XCTestCase {
         file: StaticString = #filePath,
         line: UInt = #line
     ) {
-        let attempts = 3
-        for attempt in 0..<attempts {
+        let sheet = app.descendants(matching: .any)["home-project-sheet"].firstMatch
+        let option = homeProjectOption(name, in: app)
+        for _ in 0..<3 where !option.exists {
+            if sheet.exists {
+                // The rows stay as they were when the sheet opened: a computer that answered later is in the next one.
+                swipeDown(sheet, in: app)
+                _ = waitForNonExistence(sheet, timeout: 4)
+            }
             projectSelector.tap()
-            let option = app.buttons[name].firstMatch
-            // The selector tap right after another menu closes is sometimes dropped (Batch #40), so
-            // only the last attempt fails the test when the menu row never shows.
-            guard option.waitForExistence(timeout: 5) else {
-                if attempt == attempts - 1 {
-                    XCTFail("Project \(name) must appear in Home project selector menu", file: file, line: line)
-                }
-                RunLoop.current.run(until: Date().addingTimeInterval(0.6))
-                continue
-            }
-            RunLoop.current.run(until: Date().addingTimeInterval(0.35))
-            // The menu row can exist before it is laid out or while the menu still animates in:
-            // its frame is infinite or its activation point is invalid, and `tap()` then fails the
-            // test outright (Batch scoped runs 50219208043 and 50227697967). Wait for a hit point,
-            // then fall back to tapping the row's frame centre, and otherwise reopen the menu.
-            let hitDeadline = Date().addingTimeInterval(2.5)
-            while Date() < hitDeadline && !option.isHittable {
-                RunLoop.current.run(until: Date().addingTimeInterval(0.2))
-            }
-            let rowFrame = option.frame
-            if option.isHittable {
-                option.tap()
-            } else if rowFrame.width > 0, rowFrame.height > 0, rowFrame.midX.isFinite, rowFrame.midY.isFinite {
-                app.coordinate(withNormalizedOffset: .zero)
-                    .withOffset(CGVector(dx: rowFrame.midX, dy: rowFrame.midY))
-                    .tap()
-            } else {
-                if attempt == attempts - 1 {
-                    XCTFail("Project \(name) row in the Home project selector never became tappable", file: file, line: line)
-                }
-                RunLoop.current.run(until: Date().addingTimeInterval(0.8))
-                continue
-            }
-            let deadline = Date().addingTimeInterval(3)
-            while Date() < deadline && !projectSelector.label.contains(name) {
-                RunLoop.current.run(until: Date().addingTimeInterval(0.2))
-            }
-            if projectSelector.label.contains(name) { break }
-            if attempt == attempts - 1 {
-                XCTFail(
-                    "Home project selector must switch to \(name) (still '\(projectSelector.label)')",
-                    file: file,
-                    line: line
-                )
-            }
+            _ = option.waitForExistence(timeout: 5)
         }
-        // Let the menu collapse and the composer settle so the next tap gets a valid hit point.
+        XCTAssertTrue(option.exists, "Project \(name) must be in Home's Project sheet", file: file, line: line)
+        waitUntilStill(sheet)
+        option.tap()
+        XCTAssertTrue(waitForNonExistence(sheet, timeout: 4), "One tap picks \(name)", file: file, line: line)
+        XCTAssertTrue(
+            waitUntilCondition { projectSelector.label.contains(name) },
+            "Home's chip must say \(name), not '\(projectSelector.label)'", file: file, line: line
+        )
+        // The composer settles after the sheet, so that the next tap gets a valid hit point.
         RunLoop.current.run(until: Date().addingTimeInterval(0.5))
     }
 
