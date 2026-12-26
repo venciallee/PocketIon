@@ -5828,8 +5828,6 @@ private struct HomeAutocompleteOverlay: View {
     let language: AppLanguage
     let onDismissKeyboard: () -> Void
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     private var activeHomeSlashCommands: [SlashCommandItem] {
         guard !store.isSlashPopupDismissedManually else { return [] }
         if draftState.isSlashPopupForced {

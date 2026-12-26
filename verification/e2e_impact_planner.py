@@ -105,6 +105,17 @@ ALL_XCUITESTS: list[str] = [
     "testRowThatCannotBePickedDoesNotTakeTheTap",
     "testSmallControlsInArtifactsAreBigEnoughToTouch",
     "testArtifactsSayWhyTheyDidNotLoad",
+    # AntigravityPopupUITests.swift, another one
+    "testDeletingAConversationAsksTheSameOnHomeAndInTheChat",
+    "testDeletingAnAutomationNamesIt",
+    "testPinningOffersUndoInTheToast",
+    "testABannerHasOneButtonAndAWayToCloseIt",
+    "testTheDiagnosticsAreInTheMenuOfTheVersionBanner",
+    "testSuggestionsStayOpenWhenNothingMatches",
+    "testEveryFullScreenViewHasCloseAtTheLeftAndShareAtTheRight",
+    "testAFullScreenTextClosesByASwipeOnlyFromItsTop",
+    "testATableOpenedFromTheChatClosesByASwipeOnlyFromItsTop",
+    "testCopyingAPictureSaysSoOverThePicture",
 ]
 
 # Opt-in PR smoke subset (`--ui-smoke`, set by the `ui-smoke` PR label):
@@ -1119,6 +1130,7 @@ UITEST_SUITE_FILES = (
     "tests/ios-ui/AntigravityDesignSizeUITests.swift",
     "tests/ios-ui/AntigravityBrandUITests.swift",
     "tests/ios-ui/PocketIonSheetUITests.swift",
+    "tests/ios-ui/AntigravityPopupUITests.swift",
 )
 _SWIFT_MEMBER = re.compile(
     r"^    (?:@\w+(?:\([^)]*\))?\s+)*(?:(?:private|fileprivate|internal|public|static|final|override|lazy)\s+)*"

@@ -36,10 +36,8 @@ struct DesktopCompatBannerView: View {
         switch assessment.action {
         case .recommendDesktopUpgrade: return .warning
         case .requireDesktopUpgrade: return assessment.activeProtocolError != nil ? .error : .warning
-        case .recommendMobileUpgrade: return .info
-        // Without a version nothing is known to be wrong.
-        case .verifyBothSides(let version, _): return version != nil ? .error : .offline
-        case .compatible: return .offline
+        // The computer was reached, so it isn't offline, and nobody knows yet which side is too old.
+        case .recommendMobileUpgrade, .verifyBothSides, .compatible: return .info
         }
     }
 

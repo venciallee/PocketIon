@@ -99,6 +99,40 @@ extension AntigravityInteractiveUITests {
         )
     }
 
+    // MARK: Banner
+
+    func testABannerHasOneButtonAndAWayToCloseIt() {
+        let app = launchPopup("banners")
+        let banner = app.descendants(matching: .any)["showcase-banner-warning"].firstMatch
+        XCTAssertTrue(banner.waitForExistence(timeout: 8))
+        let words = banner.staticTexts.firstMatch
+        XCTAssertTrue(
+            words.label.contains("runs an older version") && words.label.contains("Some actions may not work"),
+            "VoiceOver must read both lines in one go (\(words.label))"
+        )
+        let action = banner.buttons["How to update"].firstMatch
+        let close = banner.buttons["Close"].firstMatch
+        XCTAssertTrue(action.exists && close.exists)
+        XCTAssertEqual(banner.buttons.count, 2, "One button, and ×")
+        XCTAssertEqual(banner.frame.minX, 16, accuracy: 1)
+        XCTAssertEqual(action.frame.height, 36, accuracy: 1)
+        XCTAssertGreaterThanOrEqual(close.frame.width, 43.5)
+        XCTAssertGreaterThanOrEqual(close.frame.height, 43.5)
+        attachScreenshot(named: "Popup_Banners")
+    }
+
+    func testTheDiagnosticsAreInTheMenuOfTheVersionBanner() {
+        let app = launchPopup("banners")
+        let banner = app.descendants(matching: .any)["banner-desktop-version-compat"].firstMatch
+        XCTAssertTrue(banner.waitForExistence(timeout: 8))
+        XCTAssertEqual(banner.buttons["btn-compat-banner-action"].firstMatch.label, "Retry")
+        XCTAssertEqual(banner.buttons["btn-compat-banner-dismiss"].firstMatch.label, "Dismiss version notice")
+        XCTAssertFalse(app.buttons["Copy diagnostics"].exists, "A banner has one button")
+        settle()
+        banner.staticTexts.firstMatch.press(forDuration: 1.2)
+        XCTAssertTrue(app.buttons["Copy diagnostics"].firstMatch.waitForExistence(timeout: 5))
+    }
+
     // MARK: Suggestions
 
     func testSuggestionsStayOpenWhenNothingMatches() {
@@ -180,6 +214,29 @@ extension AntigravityInteractiveUITests {
             settle()
         }
         XCTAssertTrue(closed(in: app), "At the top of the text a swipe down closes the view")
+    }
+
+    /// Opened from the conversation it grows out of its card, and the system has a swipe of its own for that.
+    func testATableOpenedFromTheChatClosesByASwipeOnlyFromItsTop() {
+        let app = launchScene(["--ui-showcase", "table-names"])
+        let expand = app.buttons["markdown-table-expand"].firstMatch
+        XCTAssertTrue(expand.waitForExistence(timeout: 10))
+        XCTAssertTrue(waitUntilResting(expand))
+        expand.tap()
+        let close = app.buttons["markdown-table-close"].firstMatch
+        XCTAssertTrue(close.waitForExistence(timeout: 8))
+        let head = app.descendants(matching: .any)["markdown-table-full-name-0"].firstMatch
+        XCTAssertTrue(head.waitForExistence(timeout: 4), "The table must be drawn")
+        settle()
+
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5)))
+        settle()
+        XCTAssertTrue(close.exists, "Moving the table sideways must not close it")
+
+        drag(app, from: 0.35, to: 0.80)
+        XCTAssertTrue(waitForNonExistence(close, timeout: 6), "At its top a swipe down closes the table")
+        XCTAssertTrue(waitUntilCondition(timeout: 6) { expand.isHittable }, "It must lead back to the conversation")
     }
 
     func testCopyingAPictureSaysSoOverThePicture() {

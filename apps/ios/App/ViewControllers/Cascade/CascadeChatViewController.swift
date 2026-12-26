@@ -5714,8 +5714,6 @@ private struct CascadeAutocompleteOverlay: View {
     let topChromeHeight: CGFloat
     let lang: AppLanguage
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     private var activeChatSlashCommands: [SlashCommandItem] {
         guard !store.isSlashPopupDismissedManually else { return [] }
         if draftState.isSlashPopupForced {

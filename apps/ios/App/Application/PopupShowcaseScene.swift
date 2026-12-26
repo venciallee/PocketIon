@@ -152,6 +152,18 @@ struct PopupShowcaseScene: View {
                     action: lang.t("How to update", "查看升级步骤"),
                     isClosable: true
                 )
+                DesktopCompatBannerView(
+                    assessment: DesktopVersionCompatibilityEvaluator.evaluate(
+                        serverVersion: nil,
+                        recentProtocolError: "HTTP 501 UNIMPLEMENTED"
+                    ),
+                    hostName: "MacBook Pro",
+                    lang: lang,
+                    onOpenGuide: {},
+                    onRetry: {},
+                    onCopyDiagnostics: {},
+                    onDismiss: {}
+                )
                 banner(
                     "Couldn’t save the automation, sign in again", "无法保存自动化，请重新登录", tone: .error,
                     action: lang.t("Sign In", "重新登录")
