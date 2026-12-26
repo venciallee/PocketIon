@@ -66,6 +66,8 @@ public enum WatchTheme {
     // 3. Platter — rows, cards, commands (pressed: 16%)
     public static let platter = Color.white.opacity(0.11)
     public static let platterPressed = Color.white.opacity(0.16)
+    /// A button that can't be pressed now, and says why.
+    static let locked = Color.white.opacity(0.08)
     /// Behind the glyph of a computer or a file.
     public static let tile = Color.white.opacity(WatchKitTokenSpec.tileOpacity)
 
@@ -77,6 +79,11 @@ public enum WatchTheme {
     )
     public static let glassBorder = Color.white.opacity(0.13)
     public static let glassSpecular = Color.white.opacity(0.20)
+
+    /// The backdrop behind the control row: the ring around a dot is cut out of it.
+    static let backdropEdge = hex(0x1B1E26)
+    /// The dot of a state nobody knows yet.
+    static let greyDot = hex(0x808288)
 
     // 5. Backdrop — one gradient, pure black from the middle down (#1E2433 -> #0B0D12 -> #000000)
     public static let backdrop = RadialGradient(
@@ -192,6 +199,13 @@ public struct WatchFontModifier: ViewModifier {
 
     public func body(content: Content) -> some View {
         content.font(.system(size: scaledSize, weight: weight, design: design))
+    }
+}
+
+public extension Image {
+    /// A sign in the size the boards draw it. The 12 pt floor is for words.
+    func watchSign(_ size: CGFloat, weight: Font.Weight = .semibold) -> some View {
+        font(.system(size: size, weight: weight))
     }
 }
 
@@ -315,11 +329,8 @@ public struct WatchPrimaryDoubleTapModifier: ViewModifier {
 
     public func body(content: Content) -> some View {
         #if os(watchOS)
-        if enabled {
-            content.handGestureShortcut(.primaryAction)
-        } else {
-            content
-        }
+        // One view for both states: two would take the button away from under a finger that holds it.
+        content.handGestureShortcut(.primaryAction, isEnabled: enabled)
         #else
         content
         #endif

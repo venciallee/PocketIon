@@ -15,48 +15,17 @@ public enum WatchPillMetrics {
     static let touchOutset: CGFloat = -(44 - WatchMetrics.control) / 2
 }
 
-/// How the pill looks: glass, or white when it is the thing to do.
-public struct WatchPillLabel: View {
+/// The sentence, or its short form where the sentence has no room.
+struct WatchPillWords: View {
     private let title: String
     private let shortTitle: String?
-    private let systemName: String
-    private let isPrimary: Bool
 
-    public init(_ title: String, shortTitle: String? = nil, systemName: String, isPrimary: Bool = false) {
+    init(_ title: String, short shortTitle: String? = nil) {
         self.title = title
         self.shortTitle = shortTitle
-        self.systemName = systemName
-        self.isPrimary = isPrimary
     }
 
-    private var ink: Color { isPrimary ? WatchTheme.v2InkOnPrimaryCTA : WatchTheme.ink }
-
-    public var body: some View {
-        HStack(spacing: WatchMetrics.pair) {
-            words
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Image(systemName: systemName)
-                .font(.system(size: WatchPillMetrics.glyph, weight: .semibold))
-                .symbolRenderingMode(.monochrome)
-                .frame(width: WatchPillMetrics.sign, height: WatchPillMetrics.sign)
-        }
-        .foregroundStyle(ink)
-        .padding(.leading, WatchPillMetrics.leading)
-        .padding(.trailing, WatchPillMetrics.trailing)
-        .frame(maxWidth: .infinity)
-        .frame(height: WatchMetrics.control)
-        .background {
-            if isPrimary {
-                Capsule().fill(WatchTheme.ink)
-            } else {
-                WatchGlassCapsuleBackground()
-            }
-        }
-        .contentShape(Rectangle().inset(by: WatchPillMetrics.touchOutset))
-    }
-
-    @ViewBuilder
-    private var words: some View {
+    var body: some View {
         if let shortTitle {
             if WatchTypography.screenWidth < WatchPillMetrics.shortWordsBelow {
                 line(shortTitle)
@@ -76,6 +45,47 @@ public struct WatchPillLabel: View {
         Text(text)
             .watchFont(.act, weight: .semibold)
             .lineLimit(1)
+    }
+}
+
+/// How the pill looks: glass, or white when it is the thing to do.
+public struct WatchPillLabel: View {
+    private let title: String
+    private let shortTitle: String?
+    private let systemName: String
+    private let isPrimary: Bool
+
+    public init(_ title: String, shortTitle: String? = nil, systemName: String, isPrimary: Bool = false) {
+        self.title = title
+        self.shortTitle = shortTitle
+        self.systemName = systemName
+        self.isPrimary = isPrimary
+    }
+
+    private var ink: Color { isPrimary ? WatchTheme.v2InkOnPrimaryCTA : WatchTheme.ink }
+
+    public var body: some View {
+        HStack(spacing: WatchMetrics.pair) {
+            WatchPillWords(title, short: shortTitle)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Image(systemName: systemName)
+                .font(.system(size: WatchPillMetrics.glyph, weight: .semibold))
+                .symbolRenderingMode(.monochrome)
+                .frame(width: WatchPillMetrics.sign, height: WatchPillMetrics.sign)
+        }
+        .foregroundStyle(ink)
+        .padding(.leading, WatchPillMetrics.leading)
+        .padding(.trailing, WatchPillMetrics.trailing)
+        .frame(maxWidth: .infinity)
+        .frame(height: WatchMetrics.control)
+        .background {
+            if isPrimary {
+                Capsule().fill(WatchTheme.ink)
+            } else {
+                WatchGlassCapsuleBackground()
+            }
+        }
+        .contentShape(Rectangle().inset(by: WatchPillMetrics.touchOutset))
     }
 }
 

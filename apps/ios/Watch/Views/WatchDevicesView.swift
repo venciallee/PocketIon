@@ -1,229 +1,163 @@
-import SwiftUI
 import AntigravityData
+import SwiftUI
 
-/// Screen `W02_DEVICES`: Watch v4 Devices built on `WatchFrame`, `WatchRow`, `WatchCard`, and `WatchMark`.
+/// Screen `W02_DEVICES`: which computer Home shows. When the way there is broken, what to do about it.
 public struct WatchDevicesView: View {
-    @Bindable public var store: WatchAppStore
-    public var onBack: () -> Void
+    @Environment(PageNow.self) private var pageNow: PageNow?
+    @Environment(\.watchLanguage) private var language
+    public let store: WatchAppStore
+    public let onBack: () -> Void
 
     public init(store: WatchAppStore, onBack: @escaping () -> Void) {
         self.store = store
         self.onBack = onBack
     }
 
-    public var body: some View {
-        let link = store.homeLinkState
-
-        WatchFrame(title: "Devices") {
-            WatchGlassCircleButton(
-                systemName: "chevron.left",
-                accessibilityLabel: "Back",
-                accessibilityId: "watch.devices.back",
-                action: onBack
-            )
-        } bodyContent: {
-            VStack(alignment: .leading, spacing: WatchMetrics.sibling) {
-                if !store.isInitialSyncRunning && link.isPhoneLevelBreak {
-                    diagnosticCard(for: link)
-                        .padding(.horizontal, WatchMetrics.shapeEdge)
-                }
-
-                let concreteDevices = store.snapshot.concreteDevices
-                if concreteDevices.isEmpty {
-                    emptyDevicesCard
-                        .padding(.horizontal, WatchMetrics.shapeEdge)
-                } else {
-                    if link == .phoneUnreachable {
-                        WatchCachedText(words: "Last synced", snapshot: store.snapshot, separator: " ")
-                            .watchFont(.glance)
-                            .foregroundStyle(WatchTheme.soft)
-                            .padding(.horizontal, WatchMetrics.wordEdge)
-                            .accessibilityIdentifier("watch.devices.lastSynced")
-                    }
-
-                    LazyVStack(spacing: WatchMetrics.sibling) {
-                        if concreteDevices.count >= 2 {
-                            allHostsRow(concreteDevices: concreteDevices, link: link)
-                        }
-
-                        ForEach(concreteDevices) { device in
-                            deviceCard(device, link: link)
-                        }
-                    }
-                    .opacity(link == .phoneUnreachable ? 0.45 : (link == .phoneNoNetwork ? 0.70 : 1.0))
-                    .padding(.horizontal, WatchMetrics.shapeEdge)
-                }
-            }
-        }
+    private enum Size {
+        static let check: CGFloat = 14
+        static let titleGap: CGFloat = 10
+        static let away: Double = 0.45
+        static let offline: Double = 0.70
     }
 
-    // MARK: - Connection Diagnostic Card
+    private var link: WatchLinkState { store.homeLinkState }
 
-    private func diagnosticCard(for link: WatchLinkState) -> some View {
-        WatchMessageCard(
-            heading: link.devicesDiagnosticTitle ?? "iPhone not connected",
-            message: link.devicesDiagnosticBody ?? "",
-            iconSystemName: link.topChipSymbolName,
-            iconColor: WatchTheme.coral
-        )
+    public var body: some View {
+        WatchFrame(title: "PocketIon", controlRow: {
+            HStack(spacing: 0) {
+                WatchGlassCircleButton(
+                    systemName: "chevron.left",
+                    accessibilityLabel: PocketIonWords.back(language),
+                    accessibilityId: "watch.devices.back",
+                    action: onBack
+                )
+                Text(PocketIonWords.computers(language))
+                    .watchFont(.act, weight: .semibold)
+                    .foregroundStyle(WatchTheme.ink)
+                    .lineLimit(1)
+                    .padding(.leading, Size.titleGap)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("watch.devices.title")
+            }
+        }, bodyContent: {
+            VStack(spacing: WatchMetrics.sibling) {
+                let computers = store.snapshot.concreteDevices
+                if computers.isEmpty {
+                    WatchBeforeSyncCard(store: store, accessibilityId: "watch.devices.syncNow")
+                } else {
+                    if link.isPhoneLevelBreak { helpCard }
+                    rows(computers)
+                }
+            }
+            .padding(.horizontal, WatchMetrics.shapeEdge)
+        })
+    }
+
+    private func ago(_ style: PocketIonTime.Style) -> String? {
+        (pageNow ?? PageNow()).ago(store.snapshot.generatedAt, style, language)
+    }
+
+    private var helpCard: some View {
+        let help = link.helpWords(language) ?? ""
+        // How old the rows below are matters only when nothing newer can come.
+        let age = link == .phoneUnreachable ? ago(.line).map { PocketIonWords.lastSynced($0, language) } : nil
+        return WatchCard {
+            VStack(alignment: .leading, spacing: WatchMetrics.pair) {
+                HStack(spacing: 7) {
+                    if let symbol = link.topChipSymbolName {
+                        Image(systemName: symbol)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(WatchTheme.coral)
+                            .frame(width: 15, height: 15)
+                            .accessibilityHidden(true)
+                    }
+                    Text(link.shortWords(language) ?? "")
+                        .watchFont(.act, weight: .semibold)
+                        .foregroundStyle(WatchTheme.ink)
+                }
+                Text([help, age].compactMap { $0 }.joined(separator: language == .english ? " " : ""))
+                    .watchFont(.glance)
+                    .foregroundStyle(WatchTheme.soft)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .accessibilityElement(children: .combine)
         .accessibilityIdentifier("watch.devices.diagnosticCard")
     }
 
-    // MARK: - All Hosts Row (`watch.devices.row.all`)
+    private func rows(_ computers: [WatchDeviceSnapshot]) -> some View {
+        VStack(spacing: WatchMetrics.sibling) {
+            // Nothing to choose while no computer can be reached.
+            if computers.count > 1, !link.isPhoneLevelBreak { allRow(computers) }
+            ForEach(computers) { row($0) }
+        }
+        .opacity(link == .phoneUnreachable ? Size.away : (link == .phoneNoNetwork ? Size.offline : 1))
+    }
 
-    private func allHostsRow(concreteDevices: [WatchDeviceSnapshot], link: WatchLinkState) -> some View {
-        let onlineCount = concreteDevices.filter(\.isOnline).count
-        let totalCount = concreteDevices.count
-        let subtitle: String = {
-            if link == .phoneUnreachable {
-                return "Cached"
-            }
-            if link == .phoneNoNetwork {
-                return "Can’t reach"
-            }
-            return "\(onlineCount) of \(totalCount) online"
-        }()
-        let subtitleColor: Color = {
-            if link == .phoneUnreachable { return WatchTheme.soft }
-            if link == .phoneNoNetwork || onlineCount == 0 { return WatchTheme.coral }
-            return WatchTheme.soft
-        }()
-
+    private func allRow(_ computers: [WatchDeviceSnapshot]) -> some View {
+        let running = computers.reduce(0) { $0 + $1.runningCount }
         return WatchRow(
-            title: "All hosts",
-            action: {
-                store.selectAllHosts()
-            },
-            lead: {
-                WatchMark.tile(
-                    "square.stack.3d.up",
-                    tone: (link == .phoneNoNetwork || onlineCount == 0) ? .coral : .neutral
-                )
-            },
+            title: PocketIonWords.allComputers(language),
+            action: { store.selectAllHosts() },
+            lead: { WatchMark.tile(WatchDeviceKind.allHosts.sfSymbolName) },
             subtitle: {
-                WatchCachedText(
-                    words: subtitle,
-                    snapshot: store.snapshot,
-                    separator: " ",
-                    showsAge: link == .phoneUnreachable
-                )
-                .watchFont(.glance)
-                .foregroundStyle(subtitleColor)
+                if running > 0 { line(PocketIonWords.running(running, language), WatchTheme.soft) }
             },
-            trailing: {
-                if store.snapshot.isShowingAllHosts {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(WatchTheme.ink)
-                }
-            }
+            trailing: { check(store.snapshot.isShowingAllHosts) }
         )
-        .disabled(link.isPhoneLevelBreak)
+        .accessibilityAddTraits(store.snapshot.isShowingAllHosts ? .isSelected : [])
         .accessibilityIdentifier("watch.devices.row.all")
     }
 
-    // MARK: - Device Row (`WatchRow` + `WatchMark.tile`)
-
-    private func deviceCard(_ device: WatchDeviceSnapshot, link: WatchLinkState) -> some View {
-        let isIndividuallySelected = (!store.snapshot.isShowingAllHosts) && device.isSelected
+    private func row(_ device: WatchDeviceSnapshot) -> some View {
+        let isChosen = !store.snapshot.isShowingAllHosts && device.id == store.snapshot.activeDeviceId
+        let state = state(of: device)
         return WatchRow(
             title: device.name,
-            action: {
-                store.selectDevice(device)
-            },
-            lead: {
-                WatchMark.tile(
-                    deviceSymbolName(for: device),
-                    tone: deviceBadgeTone(for: device, link: link)
-                )
-            },
-            subtitle: {
-                WatchCachedText(
-                    words: deviceSubtitle(for: device, link: link),
-                    snapshot: store.snapshot,
-                    separator: " ",
-                    showsAge: link == .phoneUnreachable && device.kind != .cloud && device.isOnline
-                )
-                .watchFont(.glance)
-                .foregroundStyle(deviceSubtitleColor(for: device, link: link))
-            },
-            trailing: {
-                if isIndividuallySelected {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(WatchTheme.ink)
-                }
-            }
+            action: { store.selectDevice(device) },
+            lead: { WatchMark.tile(device.kind.sfSymbolName) },
+            subtitle: { line(state.words, state.color) },
+            trailing: { check(isChosen && !link.isPhoneLevelBreak) }
         )
         .disabled(link.isPhoneLevelBreak)
+        .accessibilityAddTraits(isChosen ? .isSelected : [])
         .accessibilityIdentifier("watch.devices.row.\(device.id)")
     }
 
-    private func deviceSymbolName(for device: WatchDeviceSnapshot) -> String {
-        switch device.kind {
-        case .allHosts: return "square.stack.3d.up"
-        case .cloud: return "cloud.fill"
-        case .laptop: return "laptopcomputer"
-        case .desktop: return "desktopcomputer"
+    private func state(of device: WatchDeviceSnapshot) -> (words: String, color: Color) {
+        let isCloud = device.kind == .cloud
+        switch link {
+        case .phoneNoNetwork:
+            return (PocketIonWords.cantReach(language), WatchTheme.coral)
+        case .phoneUnreachable where isCloud:
+            return (PocketIonWords.alwaysOn(language), WatchTheme.soft)
+        case .phoneUnreachable where device.isOnline:
+            return (ago(.line).map { PocketIonWords.onlineAgo($0, language) } ?? PocketIonWords.online(language), WatchTheme.soft)
+        case .phoneUnreachable:
+            return (PocketIonWords.offline(language), WatchTheme.soft)
+        case .ok, .hostOffline:
+            guard device.isOnline else { return (PocketIonWords.offline(language), WatchTheme.coral) }
+            let words = device.runningCount > 0
+                ? PocketIonWords.running(device.runningCount, language)
+                : (isCloud ? PocketIonWords.alwaysOn(language) : PocketIonWords.online(language))
+            return (words, isCloud ? WatchTheme.soft : WatchTheme.emerald)
         }
     }
 
-    private func deviceBadgeTone(for device: WatchDeviceSnapshot, link: WatchLinkState) -> WatchIconTone {
-        if link == .phoneUnreachable {
-            return .neutral
-        }
-        if link == .phoneNoNetwork || !device.isOnline {
-            return .coral
-        }
-        return (device.kind == .cloud || device.kind == .allHosts) ? .neutral : .emerald
+    private func line(_ words: String, _ color: Color) -> some View {
+        Text(words)
+            .watchFont(.glance)
+            .foregroundStyle(color)
+            .lineLimit(1)
     }
 
-    private func deviceSubtitle(for device: WatchDeviceSnapshot, link: WatchLinkState) -> String {
-        if link == .phoneUnreachable {
-            if device.kind == .cloud {
-                return "Always on"
-            }
-            return device.isOnline ? "Online" : device.subtitleText
+    @ViewBuilder
+    private func check(_ isShown: Bool) -> some View {
+        if isShown {
+            Image(systemName: "checkmark")
+                .font(.system(size: Size.check, weight: .semibold))
+                .foregroundStyle(WatchTheme.ink)
+                .accessibilityHidden(true)
         }
-        if link == .phoneNoNetwork {
-            return "Can’t reach"
-        }
-        if device.isOnline {
-            if device.kind == .allHosts {
-                return device.runningCount > 0 ? "\(device.runningCount) running" : "Online"
-            }
-            if device.kind == .cloud {
-                return device.runningCount > 0 ? device.subtitleText : "Always on"
-            }
-            return device.runningCount > 0 ? device.subtitleText : "Online"
-        }
-        return device.subtitleText
-    }
-
-    private func deviceSubtitleColor(for device: WatchDeviceSnapshot, link: WatchLinkState) -> Color {
-        if link == .phoneUnreachable {
-            return WatchTheme.soft
-        }
-        if link == .phoneNoNetwork || !device.isOnline {
-            return WatchTheme.coral
-        }
-        return (device.kind == .cloud || device.kind == .allHosts) ? WatchTheme.soft : WatchTheme.emerald
-    }
-
-    // MARK: - Empty Devices Card
-
-    private var emptyDevicesCard: some View {
-        WatchMessageCard(
-            heading: store.hasSyncedFromPhone ? "Sign in on iPhone" : "Waiting for iPhone",
-            message: store.hasSyncedFromPhone
-                ? "Open PocketIon on iPhone to sign in or pair."
-                : "Open PocketIon on iPhone to sync.",
-            buttonTitle: "Sync now",
-            buttonEnabled: !store.isInitialSyncRunning,
-            buttonDisabledOpacity: 0.35,
-            buttonAction: {
-                store.requestRefreshFromPhone(userInitiated: true)
-            }
-        )
     }
 }

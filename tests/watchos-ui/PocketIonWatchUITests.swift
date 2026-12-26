@@ -1,61 +1,10 @@
-import CoreGraphics
 import XCTest
 
 /// Real watchOS Interactive XCUITest E2E Suite covering all 8 Apple Watch companion screens (`W01`..`W08`),
-/// interactive journeys (`WTC-01`..`WTC-09`), wrist-unlock approval gating (`WTC-13`),
-/// and top-right Voice New Task dispatch (`WTC-14`) on Apple Watch Simulator (`PocketIonWatch.app`).
+/// interactive journeys (`WTC-01`..`WTC-09`) and wrist-unlock approval gating (`WTC-13`) on Apple Watch Simulator
+/// (`PocketIonWatch.app`). Speaking is in `PocketIonWatchVoiceTests`.
 @MainActor
-final class PocketIonWatchUITests: XCTestCase {
-    override func setUpWithError() throws {
-        continueAfterFailure = false
-    }
-
-    private func launchWatchApp(
-        verifyScene: String,
-        wristLocked: Bool = false,
-        voiceInterrupted: Bool = false,
-        approvalRisk: String? = nil,
-        approvalCase: String? = nil,
-        deepLink: String? = nil,
-        extraArguments: [String] = []
-    ) -> XCUIApplication {
-        let app = XCUIApplication()
-        var args = ["--watch-verify", verifyScene] + extraArguments
-        if wristLocked {
-            args.append("--watch-wrist-locked")
-            app.launchEnvironment["POCKETION_WATCH_WRIST_LOCKED"] = "1"
-        }
-        if voiceInterrupted {
-            args.append("--watch-voice-interrupted")
-            app.launchEnvironment["POCKETION_WATCH_VOICE_INTERRUPTED"] = "1"
-        }
-        if let approvalRisk {
-            args.append(contentsOf: ["--watch-approval-risk", approvalRisk])
-            app.launchEnvironment["POCKETION_WATCH_APPROVAL_RISK"] = approvalRisk
-        }
-        if let approvalCase {
-            args.append(contentsOf: ["--watch-approval-case", approvalCase])
-            app.launchEnvironment["POCKETION_WATCH_APPROVAL_CASE"] = approvalCase
-        }
-        if let deepLink {
-            args.append(contentsOf: ["--watch-deeplink", deepLink])
-            app.launchEnvironment["POCKETION_WATCH_DEEPLINK"] = deepLink
-        }
-        app.launchArguments = args
-        app.launchEnvironment["POCKETION_WATCH_VERIFY"] = verifyScene
-        app.launch()
-        return app
-    }
-
-    private func waitForTextAnywhere(
-        _ substring: String,
-        in app: XCUIApplication,
-        timeout: TimeInterval = 5
-    ) -> Bool {
-        let predicate = NSPredicate(format: "label CONTAINS[c] %@", substring)
-        return app.descendants(matching: .any).matching(predicate).firstMatch.waitForExistence(timeout: timeout)
-    }
-
+final class PocketIonWatchUITests: PocketIonWatchTestCase {
     /// The v2 changes screen title is the file count ("4 files changed"), not "Changes".
     private func changesHeadline(in app: XCUIApplication) -> XCUIElement {
         app.descendants(matching: .any)["watch.changes.headline"]
@@ -230,22 +179,22 @@ final class PocketIonWatchUITests: XCTestCase {
         return false
     }
 
-    /// A tap opens Devices only while Home shows the active name; after 3 s it just shows the name again.
+    /// A tap opens Computers only while Home shows the active name; after 3 s it just shows the name again.
     /// A slow simulator can miss that window, so this gets a second, quicker try.
     private func openDevicesFromHome(
         in app: XCUIApplication,
         file: StaticString = #filePath,
         line: UInt = #line
     ) {
-        let title = app.staticTexts["Devices"]
+        let title = app.staticTexts["watch.devices.title"]
         let button = app.buttons["watch.home.devicesButton"]
         button.tap()
         if !title.waitForExistence(timeout: 4) {
-            // The name has folded again by now: one tap shows it, the next one opens Devices.
+            // The name has folded again by now: one tap shows it, the next one opens Computers.
             button.tap()
             button.tap()
         }
-        XCTAssertTrue(title.waitForExistence(timeout: 6), "Expected Devices to open from Home", file: file, line: line)
+        XCTAssertTrue(title.waitForExistence(timeout: 6), "Expected Computers to open from Home", file: file, line: line)
     }
 
     // MARK: - WTC-01 & WTC-02: Sessions Home & Online Devices Switching
@@ -264,10 +213,10 @@ final class PocketIonWatchUITests: XCTestCase {
         let rateLimiterBtn = app.buttons["watch.home.session.cas-rate-limiter"]
         XCTAssertTrue(rateLimiterBtn.waitForExistence(timeout: 5))
         XCTAssertTrue(rateLimiterBtn.label.localizedCaseInsensitiveContains("Add rate limiter"))
-        XCTAssertTrue(rateLimiterBtn.label.localizedCaseInsensitiveContains("Approve command"))
+        XCTAssertTrue(rateLimiterBtn.label.contains("Needs approval"))
         XCTAssertFalse(app.buttons["watch.home.session.cas-dark-mode-settings"].exists)
 
-        // Tap 1 on top-left Devices button expands Name out; Tap 2 opens W02_DEVICES.
+        // Tap 1 on the computer brings its name out; tap 2 opens W02_DEVICES.
         let namesBeforeTap = shownHostNames(in: app)
         app.buttons["watch.home.devicesButton"].tap()
         XCTAssertTrue(
@@ -275,16 +224,17 @@ final class PocketIonWatchUITests: XCTestCase {
             "Expected Home to show MacBook Pro as the active device"
         )
         openDevicesFromHome(in: app)
+        XCTAssertEqual(app.staticTexts["watch.devices.title"].label, "Computers")
         XCTAssertTrue(app.buttons["watch.devices.back"].exists)
         XCTAssertTrue(app.buttons["watch.devices.row.all"].exists)
         XCTAssertTrue(app.buttons["watch.devices.row.macbook-pro"].exists)
         XCTAssertTrue(ensureVisible(app.buttons["watch.devices.row.cloud"], in: app, maxSwipes: 2))
         XCTAssertTrue(ensureVisible(app.buttons["watch.devices.row.office-imac"], in: app, maxSwipes: 3))
 
-        // Tapping offline host keeps Devices open and shows offline toast.
+        // Tapping an offline computer keeps the page open and says so.
         tapScrollingIfNeeded(app.buttons["watch.devices.row.office-imac"], in: app)
         XCTAssertTrue(waitForToast("Office iMac is offline", in: app))
-        XCTAssertTrue(app.staticTexts["Devices"].exists)
+        XCTAssertTrue(app.staticTexts["watch.devices.title"].exists)
         waitForToastToClear(in: app)
 
         // Select Cloud -> returns to W01_SESSIONS, expands Name out for Cloud, and filters list to Cloud.
@@ -298,7 +248,7 @@ final class PocketIonWatchUITests: XCTestCase {
         XCTAssertTrue(app.buttons["watch.home.session.cas-dark-mode-settings"].waitForExistence(timeout: 4))
         XCTAssertFalse(app.buttons["watch.home.session.cas-rate-limiter"].exists)
 
-        // Open Devices again and select All hosts.
+        // Open Computers again and select all of them.
         openDevicesFromHome(in: app)
         tapScrollingIfNeeded(app.buttons["watch.devices.row.all"], in: app)
         XCTAssertTrue(app.staticTexts["PocketIon"].waitForExistence(timeout: 6))
@@ -387,28 +337,7 @@ final class PocketIonWatchUITests: XCTestCase {
     private func pixel(
         ofMarkIn row: XCUIElement, at spot: CGPoint, of app: XCUIApplication
     ) throws -> (red: Int, green: Int, blue: Int) {
-        let picture = try XCTUnwrap(XCUIScreen.main.screenshot().image.cgImage)
-        let scale = CGFloat(picture.width) / app.frame.width
-        let place = CGPoint(x: row.frame.minX + 10 + spot.x, y: row.frame.midY - 12 + spot.y)
-        let pixel = try XCTUnwrap(picture.cropping(to: CGRect(
-            x: (place.x * scale).rounded(.down), y: (place.y * scale).rounded(.down), width: 1, height: 1
-        )))
-        var bytes = [UInt8](repeating: 0, count: 4)
-        let isDrawn = bytes.withUnsafeMutableBytes { buffer -> Bool in
-            guard let context = CGContext(
-                data: buffer.baseAddress,
-                width: 1,
-                height: 1,
-                bitsPerComponent: 8,
-                bytesPerRow: 4,
-                space: CGColorSpaceCreateDeviceRGB(),
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-            ) else { return false }
-            context.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
-            return true
-        }
-        XCTAssertTrue(isDrawn, "Could not read the screen")
-        return (Int(bytes[0]), Int(bytes[1]), Int(bytes[2]))
+        try pixel(at: CGPoint(x: row.frame.minX + 10 + spot.x, y: row.frame.midY - 12 + spot.y), of: app)
     }
 
     // MARK: - Long conversation: opens at the latest message, earlier ones load on scroll
@@ -457,8 +386,7 @@ final class PocketIonWatchUITests: XCTestCase {
         XCTAssertTrue(reply.waitForExistence(timeout: 8))
         let controlRow = app.otherElements["watch.frame.controlRow"].frame
         XCTAssertGreaterThanOrEqual(reply.frame.minY, controlRow.maxY, "The reply starts below the buttons")
-        XCTAssertLessThan(reply.frame.minY, controlRow.maxY + 40, "It is the first thing to read, with the cards below")
-        XCTAssertTrue(ensureVisible(app.buttons["watch.chat.diffPill"], in: app, maxSwipes: 3))
+        XCTAssertLessThan(reply.frame.minY, controlRow.maxY + 60, "Only the work before it is above")
     }
 
     func testLongChatShowsRetryWhenEarlierPageFails() {
@@ -479,49 +407,35 @@ final class PocketIonWatchUITests: XCTestCase {
         return app.staticTexts.matching(NSPredicate(format: format, prefix)).firstMatch
     }
 
-    // MARK: - WTC-03 & WTC-04: Chat Stream -> Artifact Walkthrough -> See Changes
+    // MARK: - WTC-03: Chat Stream. WTC-04: Artifact -> Open on iPhone, See Changes
 
-    func testWTC03_WTC04_ChatStreamAndArtifactWalkthrough() {
+    func testWTC03_ChatShowsItsFilesAndACardSaysWhereItOpens() {
         let app = launchWatchApp(verifyScene: "W03_CHAT_STREAM")
-
         XCTAssertTrue(app.staticTexts["Add rate limiter"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.buttons["watch.nav.back"].exists)
         XCTAssertTrue(app.buttons["watch.chat.voiceFab"].exists)
 
-        let artifactCard = app.buttons["watch.chat.artifactCard"]
-        XCTAssertTrue(ensureVisible(artifactCard, in: app, maxSwipes: 4))
-        XCTAssertTrue(ensureVisible(app.buttons["watch.chat.diffPill"], in: app, maxSwipes: 2))
+        let card = app.buttons.matching(identifier: "watch.chat.fileCard").firstMatch
+        XCTAssertTrue(ensureVisible(card, in: app, maxSwipes: 4))
+        let before = card.label
+        tapScrollingIfNeeded(card, in: app)
+        XCTAssertTrue(waitForLabel(of: card, toDifferFrom: before), "The card says where it opens")
+        XCTAssertTrue(card.label.contains("On iPhone or Mac"), card.label)
+        XCTAssertTrue(app.buttons["watch.chat.voiceFab"].exists, "No page opens on the Watch")
+    }
 
-        // Tap Walkthrough card -> W04_ARTIFACT_SUMMARY (<= 3 key points + single primary CTA)
-        tapScrollingIfNeeded(artifactCard, in: app)
-        XCTAssertTrue(app.staticTexts["Per-tenant token bucket"].waitForExistence(timeout: 6))
-        XCTAssertTrue(app.buttons["watch.artifact.openOnPhone"].exists)
-        XCTAssertTrue(app.buttons["watch.artifact.seeChanges"].exists)
+    func testWTC04_ArtifactOpensOnPhoneAndLeadsToChanges() {
+        let app = launchWatchApp(verifyScene: "W04_ARTIFACT_SUMMARY")
+        XCTAssertTrue(app.staticTexts["Per-tenant token bucket"].waitForExistence(timeout: 8))
+        let seeChanges = app.buttons["watch.artifact.seeChanges"]
+        XCTAssertTrue(seeChanges.exists)
 
-        // Trigger iPhone Handoff button -> shows toast confirmation.
-        // v2 puts "Open on iPhone" at the end of the scroll content. At rest it sits under the
-        // floating "See changes" dock, and a tap there opens Changes instead, so scroll it
-        // clear of the dock first.
-        let openOnPhone = app.buttons["watch.artifact.openOnPhone"]
-        var sawHandoffToast = false
-        for attempt in 1...2 {
-            guard openOnPhone.waitForExistence(timeout: 2) else {
-                print("[WATCH-UITEST] Open on iPhone is gone before tap \(attempt); changes screen shown: \(changesHeadline(in: app).exists)")
-                dumpHierarchy(of: app)
-                break
-            }
-            tapClearOfDock(openOnPhone, dock: app.buttons["watch.artifact.seeChanges"], in: app)
-            sawHandoffToast = waitForToast("Opened on iPhone", in: app)
-            if sawHandoffToast { break }
-            print("[WATCH-UITEST] Open on iPhone tap \(attempt) showed no toast; button exists \(openOnPhone.exists), changes screen shown: \(changesHeadline(in: app).exists)")
-            dumpHierarchy(of: app)
-        }
-        XCTAssertTrue(sawHandoffToast, "Expected the Opened on iPhone toast after tapping Open on iPhone")
-        XCTAssertTrue(app.buttons["watch.artifact.seeChanges"].exists)
+        // "Open on iPhone" is the end of the page. At rest it is under "See changes".
+        tapClearOfDock(app.buttons["watch.artifact.openOnPhone"], dock: seeChanges, in: app)
+        XCTAssertTrue(waitForToast("On iPhone or Mac", in: app))
 
-        // Tap See changes -> navigates to W05_CHANGED_FILES_COMPACT
         waitForToastToClear(in: app)
-        app.buttons["watch.artifact.seeChanges"].tap()
+        seeChanges.tap()
         XCTAssertTrue(changesHeadline(in: app).waitForExistence(timeout: 6))
         XCTAssertTrue(app.buttons["watch.changes.acceptAll"].waitForExistence(timeout: 5))
     }
@@ -581,49 +495,28 @@ final class PocketIonWatchUITests: XCTestCase {
         let phoneButton = app.buttons["watch.changes.handoffIPhone"]
         XCTAssertTrue(phoneButton.waitForExistence(timeout: 5))
         phoneButton.tap()
-        XCTAssertTrue(waitForToast("Opened on iPhone", in: app))
+        XCTAssertTrue(waitForToast("On iPhone or Mac", in: app))
     }
 
-    // MARK: - WTC-07: Voice Input Target Cycling, Stop & Send
+    // MARK: - WTC-08 & WTC-09: Approval Notification Allow / Deny
 
-    func testWTC07_VoiceInputTargetSwitchAndSend() {
-        let app = launchWatchApp(verifyScene: "W07_VOICE_INPUT")
-
-        XCTAssertTrue(app.buttons["watch.voice.close"].waitForExistence(timeout: 8))
-        let targetSelector = app.buttons["watch.voice.targetSelector"]
-        XCTAssertTrue(targetSelector.exists)
-        XCTAssertTrue(
-            app.staticTexts["watch.voice.transcript"].exists
-                || app.staticTexts["Double tap to send"].exists
-        )
-        XCTAssertTrue(app.buttons["watch.voice.stopButton"].exists)
-        let sendButton = app.buttons["watch.voice.sendButton"]
-        XCTAssertTrue(sendButton.exists)
-
-        // Cycle target session & send
-        targetSelector.tap()
-        app.buttons["watch.voice.stopButton"].tap()
-        sendButton.tap()
-
-        XCTAssertTrue(app.staticTexts["PocketIon"].waitForExistence(timeout: 6))
-    }
-
-    // MARK: - WTC-08 & WTC-09: Approval Notification Allow / Deny / Reply by Voice
-
-    func testWTC08_WTC09_ApprovalNotificationAllowDenyAndReplyByVoice() {
-        // Branch 1: Allow (Watch unlocked on wrist)
+    func testWTC08_WTC09_ApprovalNotificationAllowAndDeny() {
+        // Allow (Watch unlocked on wrist) returns to where you came from.
         let appAllow = launchWatchApp(verifyScene: "W08_APPROVAL_NOTIFICATION")
-        XCTAssertTrue(appAllow.staticTexts["watch.approval.title"].waitForExistence(timeout: 8))
+        let title = appAllow.staticTexts["watch.approval.title"]
+        XCTAssertTrue(title.waitForExistence(timeout: 8))
+        XCTAssertEqual(title.label, "Run on MacBook Pro?")
         XCTAssertTrue(appAllow.staticTexts["watch.approval.command"].exists)
         XCTAssertTrue(appAllow.buttons["watch.approval.deny"].exists)
+        XCTAssertFalse(appAllow.buttons["watch.approval.replyByVoice"].exists, "You speak in the conversation")
         tapScrollingIfNeeded(appAllow.buttons["watch.approval.allow"], in: appAllow)
         XCTAssertTrue(appAllow.staticTexts["PocketIon"].waitForExistence(timeout: 6))
 
-        // Branch 2: Reply by voice transitions straight into W07_VOICE_INPUT
-        let appReply = launchWatchApp(verifyScene: "W08_APPROVAL_NOTIFICATION")
-        XCTAssertTrue(appReply.staticTexts["watch.approval.title"].waitForExistence(timeout: 8))
-        tapScrollingIfNeeded(appReply.buttons["watch.approval.replyByVoice"], in: appReply)
-        XCTAssertTrue(appReply.buttons["watch.voice.sendButton"].waitForExistence(timeout: 6))
+        // Deny opens the conversation, where you can say why.
+        let appDeny = launchWatchApp(verifyScene: "W08_APPROVAL_NOTIFICATION")
+        XCTAssertTrue(appDeny.buttons["watch.approval.deny"].waitForExistence(timeout: 8))
+        appDeny.buttons["watch.approval.deny"].tap()
+        XCTAssertTrue(appDeny.buttons["watch.chat.voiceFab"].waitForExistence(timeout: 6))
     }
 
     // MARK: - WTC-13: Locked / Off-Wrist Apple Watch Blocks Approval Actions
@@ -633,7 +526,7 @@ final class PocketIonWatchUITests: XCTestCase {
         let appLockedApproval = launchWatchApp(verifyScene: "W08_APPROVAL_NOTIFICATION", wristLocked: true)
         XCTAssertTrue(appLockedApproval.staticTexts["watch.approval.title"].waitForExistence(timeout: 8))
         tapScrollingIfNeeded(appLockedApproval.buttons["watch.approval.allow"], in: appLockedApproval)
-        XCTAssertTrue(waitForToast("Unlock Watch on wrist to approve", in: appLockedApproval))
+        XCTAssertTrue(waitForToast("Unlock your Watch to allow", in: appLockedApproval))
         // Pending approval sheet stays open (not dismissed!)
         XCTAssertTrue(appLockedApproval.buttons["watch.approval.allow"].exists)
 
@@ -642,7 +535,7 @@ final class PocketIonWatchUITests: XCTestCase {
         let acceptAll = appLockedChanges.buttons["watch.changes.acceptAll"]
         XCTAssertTrue(acceptAll.waitForExistence(timeout: 8))
         acceptAll.tap()
-        XCTAssertTrue(waitForToast("Unlock Watch on wrist to approve", in: appLockedChanges))
+        XCTAssertTrue(waitForToast("Unlock your Watch to allow", in: appLockedChanges))
         // Still not reviewed: the CTA keeps its "Mark reviewed" label.
         XCTAssertTrue(
             acceptAll.label.localizedCaseInsensitiveContains("Mark reviewed"),
@@ -650,66 +543,9 @@ final class PocketIonWatchUITests: XCTestCase {
         )
     }
 
-    // MARK: - WTC-14: Top-Right Mic Button Creates New Voice Task
-
-    func testWTC14_HomeTopRightVoiceCreatesNewTask() {
-        let app = launchWatchApp(verifyScene: "W01_SESSIONS")
-        XCTAssertTrue(app.buttons["watch.home.voiceButton"].waitForExistence(timeout: 8))
-
-        // Top-right mic opens Voice Input targeting "To: New task"
-        app.buttons["watch.home.voiceButton"].tap()
-        let targetSelector = app.buttons["watch.voice.targetSelector"]
-        XCTAssertTrue(targetSelector.waitForExistence(timeout: 6))
-        XCTAssertTrue(
-            targetSelector.label.localizedCaseInsensitiveContains("New task")
-                || waitForTextAnywhere("New task", in: app, timeout: 5)
-        )
-
-        app.buttons["watch.voice.sendButton"].tap()
-        XCTAssertTrue(app.staticTexts["PocketIon"].waitForExistence(timeout: 6))
-        XCTAssertTrue(waitForTextAnywhere("Fix flaky webhook retries", in: app, timeout: 5))
-    }
-
-    // MARK: - WTC-15: Watch Face Complication Deep-Link Opens Launch-to-Listen New Voice Task
-
-    func testWTC15_ComplicationDeepLinkOpensVoiceNewTask() {
-        let app = launchWatchApp(
-            verifyScene: "W01_SESSIONS",
-            deepLink: "pocketion-watch://voice"
-        )
-
-        let targetSelector = app.buttons["watch.voice.targetSelector"]
-        XCTAssertTrue(targetSelector.waitForExistence(timeout: 8))
-        XCTAssertTrue(
-            targetSelector.label.localizedCaseInsensitiveContains("New task")
-                || waitForTextAnywhere("New task", in: app, timeout: 5)
-        )
-        XCTAssertTrue(app.buttons["watch.voice.muteButton"].exists)
-        XCTAssertTrue(app.buttons["watch.voice.speakerToggle"].exists)
-        XCTAssertTrue(app.buttons["watch.voice.sendButton"].exists)
-        XCTAssertTrue(waitForTextAnywhere("Listening", in: app, timeout: 4))
-    }
-
-    // MARK: - WTC-16: Voice Audio Interruption Shows Paused State & Explicit Resume Recovery
-
-    func testWTC16_VoiceAudioInterruptionShowsPausedAndResume() {
-        let app = launchWatchApp(
-            verifyScene: "W07_VOICE_INPUT",
-            voiceInterrupted: true
-        )
-
-        let resumeBtn = app.buttons["watch.voice.resumeButton"]
-        XCTAssertTrue(resumeBtn.waitForExistence(timeout: 8))
-        XCTAssertTrue(waitForTextAnywhere("Paused", in: app, timeout: 5))
-
-        resumeBtn.tap()
-        XCTAssertTrue(app.buttons["watch.voice.sendButton"].waitForExistence(timeout: 6))
-        XCTAssertTrue(waitForTextAnywhere("Listening", in: app, timeout: 5))
-    }
-
     // MARK: - WTC-17: Approval Whole-Command Visibility (`ViewThatFits`) & Post-Action Navigation
 
-    func testWTC17_ApprovalWholeCommandVisibilityAndNavigation() {
+    func testWTC17_ApprovalWholeCommandVisibilityAndNavigation() throws {
         // 1. 4-line command: fits on 46mm (shows Hold to allow), omitted on smaller 40-42mm watches
         let appFourLine = launchWatchApp(verifyScene: "W08_APPROVAL_NOTIFICATION", approvalCase: "four-line")
         XCTAssertTrue(appFourLine.staticTexts["watch.approval.title"].waitForExistence(timeout: 8))
@@ -719,6 +555,7 @@ final class PocketIonWatchUITests: XCTestCase {
         XCTAssertFalse(appFourLine.buttons["watch.approval.showDetails"].exists)
         XCTAssertFalse(appFourLine.buttons["watch.approval.alwaysAllow"].exists)
         XCTAssertFalse(appFourLine.buttons["watch.approval.voiceConfirm"].exists)
+        XCTAssertFalse(try isWhite(appFourLine.buttons["watch.approval.openOnPhone"], of: appFourLine))
 
         let isLargeWatch = appFourLine.frame.height >= 240
         if isLargeWatch {
@@ -740,6 +577,7 @@ final class PocketIonWatchUITests: XCTestCase {
         XCTAssertTrue(appLong.buttons["watch.approval.deny"].exists)
         XCTAssertTrue(appLong.buttons["watch.approval.openOnPhone"].exists)
         XCTAssertTrue(waitForTextAnywhere("Too long here.", in: appLong, timeout: 4))
+        XCTAssertTrue(try isWhite(appLong.buttons["watch.approval.openOnPhone"], of: appLong), "The iPhone is the way on")
 
         // 3. Non-command approval: NEVER shows Hold to allow; shows Deny and On iPhone
         let appNonCommand = launchWatchApp(verifyScene: "W08_APPROVAL_NOTIFICATION", approvalCase: "non-command")
@@ -758,6 +596,27 @@ final class PocketIonWatchUITests: XCTestCase {
         XCTAssertTrue(appAllow.buttons["watch.approval.allow"].waitForExistence(timeout: 8))
         appAllow.buttons["watch.approval.allow"].tap()
         XCTAssertTrue(appAllow.staticTexts["PocketIon"].waitForExistence(timeout: 6))
+    }
+
+    func testWTC17_RiskIsSaidAboveTheButtonsAndABrokenLinkLocksThem() {
+        let risk = launchWatchApp(verifyScene: "W01_SESSIONS", extraArguments: ["--watch-scene", "approve-risk"])
+        let danger = risk.staticTexts["watch.approval.danger"]
+        XCTAssertTrue(danger.waitForExistence(timeout: 8))
+        XCTAssertEqual(danger.label, "Deletes files")
+        let allow = risk.buttons["watch.approval.allow"]
+        XCTAssertTrue(allow.exists)
+        XCTAssertLessThanOrEqual(danger.frame.maxY, allow.frame.minY, "Nothing covers it")
+        XCTAssertLessThanOrEqual(allow.frame.maxY, risk.frame.height - 11, "The buttons stay on the glass")
+
+        let blocked = launchWatchApp(verifyScene: "W01_SESSIONS", extraArguments: ["--watch-scene", "approve-blocked"])
+        XCTAssertTrue(blocked.staticTexts["watch.approval.title"].waitForExistence(timeout: 8))
+        XCTAssertTrue(waitForTextAnywhere("Needs iPhone to approve", in: blocked, timeout: 4))
+        let locked = blocked.buttons["watch.approval.allow"]
+        XCTAssertTrue(locked.exists)
+        XCTAssertFalse(locked.isEnabled)
+        locked.press(forDuration: 1.2)
+        XCTAssertTrue(blocked.staticTexts["watch.approval.title"].exists, "Holding it does nothing")
+        XCTAssertFalse(blocked.buttons["watch.approval.deny"].exists)
     }
 
     // MARK: - WTC-18: Watch v4 Frame Layout & Snapshot Verification (Clock Band + Control Row Non-Overlap)
@@ -788,11 +647,8 @@ final class PocketIonWatchUITests: XCTestCase {
             add(screenshot)
 
             let controlFrame = controlRow.frame
-            XCTAssertGreaterThanOrEqual(
-                controlFrame.minY,
-                24,
-                "Scene \(scene) control row minY (\(controlFrame.minY)) overlaps top clock band"
-            )
+            // 32 high from 40 on. What can be touched reaches out further, above and below alike.
+            XCTAssertEqual(controlFrame.midY, 56, accuracy: 1, "Scene \(scene) control row must stand at 40")
 
             let pageTitleId = (scene == "W01_SESSIONS") ? "watch.home.title" : "watch.frame.pageTitle"
             let pageTitle = app.staticTexts[pageTitleId]
@@ -807,11 +663,14 @@ final class PocketIonWatchUITests: XCTestCase {
             )
             XCTAssertLessThanOrEqual(
                 pageTitle.frame.maxX,
-                app.frame.width - 44,
+                min(app.frame.width - 44, 16 + 112),
                 "Scene \(scene) page title maxX (\(pageTitle.frame.maxX)) overlaps system clock (width \(app.frame.width))"
             )
 
-            let body = app.descendants(matching: .any)["watch.frame.body"].firstMatch
+            // While you speak the page behind is gone, also for VoiceOver.
+            let body = scene == "W07_VOICE_INPUT"
+                ? app.staticTexts["watch.voice.whom"]
+                : app.descendants(matching: .any)["watch.frame.body"].firstMatch
             XCTAssertTrue(
                 body.waitForExistence(timeout: 6),
                 "Scene \(scene) must render WatchFrame body container"
@@ -825,6 +684,11 @@ final class PocketIonWatchUITests: XCTestCase {
                 controlFrame.maxY - 2,
                 "Scene \(scene) body content minY (\(body.frame.minY)) overlaps pinned control row maxY (\(controlFrame.maxY))"
             )
+            if scene != "W03_CHAT_STREAM", scene != "W07_VOICE_INPUT" {
+                // Rows begin at 88, a page of words a little higher.
+                let start: CGFloat = scene == "W08_APPROVAL_NOTIFICATION" ? 84.5 : 88
+                XCTAssertEqual(body.frame.minY, start, accuracy: 1, "Scene \(scene) content must begin at \(start)")
+            }
         }
     }
 }

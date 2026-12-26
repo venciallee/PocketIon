@@ -20,7 +20,10 @@ public struct PocketIonWatchApp: App {
                     switch newPhase {
                     case .active: store.handleWatchSceneDidBecomeActive()
                     case .background: store.handleWatchSceneDidEnterBackground()
-                    default: store.handleWatchSceneDidResignActive()
+                    default:
+                        // The wrist went down, or a call came in: keep what was said.
+                        store.voice.interrupt()
+                        store.handleWatchSceneDidResignActive()
                     }
                 }
                 .onOpenURL { url in
@@ -56,18 +59,13 @@ public struct WatchRootContainerView: View {
                     approval: approval,
                     linkState: store.linkState(for: approval),
                     snapshotGeneratedAt: store.snapshot.generatedAt,
+                    previewHoldProgress: store.sampleHoldProgress,
                     onDismiss: { store.activeApprovalSheet = nil },
                     onAllow: { store.approveCommand(approval) },
-                    onDeny: { store.denyCommand(approval) },
-                    onReplyByVoice: { store.replyByVoice(for: approval) }
+                    onDeny: { store.denyCommand(approval) }
                 )
                 .environment(\.watchOpenOnPhone) { @MainActor in
                     store.openOnPhone(cascadeId: approval.cascadeId, target: .chat)
-                }
-                .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
-            } else if store.isVoiceSheetPresented {
-                WatchVoiceInputView(store: store) {
-                    store.dismissVoiceInput()
                 }
                 .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
             } else {
@@ -127,10 +125,8 @@ public struct WatchRootContainerView: View {
             WatchMotion.adaptive(WatchMotion.move, reduceMotion: reduceMotion),
             value: store.activeApprovalSheet?.id
         )
-        .animation(
-            WatchMotion.adaptive(WatchMotion.move, reduceMotion: reduceMotion),
-            value: store.isVoiceSheetPresented
-        )
+        .environment(store.voice)
+        .environment(\.watchLanguage, store.language)
     }
 
     private func popNavigation() {
