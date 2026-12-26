@@ -57,6 +57,7 @@ import dev.antigravity.android.ui.AntigravityAppRoot
 import dev.antigravity.android.ui.chat.ComposerModelAssistChip
 import dev.antigravity.android.ui.chat.ComposerModelPillParts
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
+import dev.antigravity.shared.domain.HostShown
 import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AppAppearanceMode
 import dev.antigravity.shared.model.AppLanguage
@@ -3621,8 +3622,9 @@ class AndroidInteractiveE2eTest {
         }
 
         // Home switcher pill must truthfully show Offline when all paired hosts are offline
-        composeRule.onNodeWithTag("host-switcher-pill").assertIsDisplayed()
-        composeRule.onNodeWithText("All Hosts · Offline", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("host-switcher-pill").assertIsDisplayed().assert(hasStateDescription("Offline"))
+        composeRule.onNodeWithText("All Hosts", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("host-switcher-word", useUnmergedTree = true).assertIsDisplayed()
 
         // Navigate into Settings via Sidebar -> Offline alert banner + Hosts & Diagnostics subpage must show Host Offline + Reconnect button
         composeRule.onNodeWithTag("btn-sidebar").performClick()
@@ -5583,14 +5585,15 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("host-switcher-pill").assertIsDisplayed()
         composeRule.onNodeWithText("Cloud Only", useUnmergedTree = true).assertIsDisplayed()
 
-        // 2. Switching to local Mac scope truthfully shows "Mac Mini · Offline".
+        // 2. Switching to local Mac scope truthfully shows "Mac Mini" with the word "Offline".
         composeRule.runOnIdle {
             coordinator.selectHostScope(
                 dev.antigravity.shared.model.AgentsHostFilterScope.LocalHost(offlineMacUuid, "Mac Mini")
             )
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Mac Mini · Offline", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Mac Mini", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("host-switcher-pill").assert(hasStateDescription("Offline"))
 
         // 3. Settings keeps the selected desktop offline and shows cloud availability separately.
         //    + "Reconnect Local" (NOT scary "Host Offline"), while Your Devices lists Mac Mini as Offline.
@@ -7020,6 +7023,8 @@ class AndroidInteractiveE2eTest {
             preserveCloudOnline = false,
         )
         coordinator.isVerificationMode = false
+        // The computer was shown as offline before, so the ring stands for another try and not for the first one.
+        composeRule.waitUntil(5_000L) { coordinator.hostStatuses.value["all"]?.state == HostShown.OFFLINE }
 
         val connectThread = Thread {
             kotlinx.coroutines.runBlocking {
@@ -7058,7 +7063,7 @@ class AndroidInteractiveE2eTest {
             // Single inline spinner inside the top host switcher pill, zero duplicate 'Connecting to ...' banner
             composeRule.onNodeWithTag("host-switcher-pill")
                 .assertIsDisplayed()
-                .assert(hasStateDescription("Connecting"))
+                .assert(hasStateDescription("Reconnecting"))
             assertEquals(
                 1,
                 composeRule.onAllNodesWithTag("host-switcher-loading-indicator", useUnmergedTree = true)
@@ -7078,19 +7083,18 @@ class AndroidInteractiveE2eTest {
                 statusText = "Connected · MacBook Pro · 24ms",
                 isCloudOnline = false,
             )
-            composeRule.waitForIdle()
-            composeRule.onNodeWithTag("host-switcher-pill").assert(hasStateDescription("Syncing"))
+            fun waitForPill(state: String) = composeRule.waitUntil(5_000L) {
+                composeRule.onAllNodes(hasTestTag("host-switcher-pill") and hasStateDescription(state)).fetchSemanticsNodes().isNotEmpty()
+            }
+            waitForPill("Syncing")
             coordinator.hostSyncHealthTracker.recordSummaryVerified(macHost.instanceId)
-            composeRule.waitForIdle()
+            waitForPill("Online")
 
-            composeRule.onNodeWithTag("host-switcher-pill")
-                .assertIsDisplayed()
-                .assert(hasStateDescription("Online"))
-            assertEquals(
-                0,
+            composeRule.onNodeWithTag("host-switcher-pill").assertIsDisplayed()
+            composeRule.waitUntil(5_000L) {
                 composeRule.onAllNodesWithTag("host-switcher-loading-indicator", useUnmergedTree = true)
-                    .fetchSemanticsNodes().size,
-            )
+                    .fetchSemanticsNodes().isEmpty()
+            }
         } finally {
             releaseServer.countDown()
             coordinator.connectionStore.cancelPendingConnectionAttempt()
@@ -13427,6 +13431,9 @@ class AndroidInteractiveE2eTest {
                     preserveCloudOnline = false,
                 )
             }
+            composeRule.waitUntil(5_000L) {
+                composeRule.onAllNodesWithTag("host-switcher-word", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+            }
             composeRule.waitForIdle()
 
             val offlinePillBounds = composeRule.onNodeWithTag("host-switcher-pill")
@@ -13596,6 +13603,19 @@ class AndroidInteractiveE2eTest {
 
             composeRule.onNodeWithTag("home-running-item-cascade-home-pull-1").assertIsDisplayed()
             composeRule.onNodeWithText("Home pull synced task", substring = true, useUnmergedTree = true).assertIsDisplayed()
+
+            // 3. After 10 s of failed checks the computer is Delayed, and only then the menu offers Retry.
+            fun waitForPill(state: String) = composeRule.waitUntil(20_000L) {
+                composeRule.onAllNodes(hasTestTag("host-switcher-pill") and hasStateDescription(state)).fetchSemanticsNodes().isNotEmpty()
+            }
+            val hostId = checkNotNull(coordinator.connectionState.value.activeHost).instanceId
+            repeat(2) { coordinator.hostSyncHealthTracker.recordSyncFailure(hostId, reason = "test") }
+            waitForPill("Delayed")
+            composeRule.onNodeWithTag("host-switcher-pill").performClick()
+            val callsBeforeRetry = trajectoryCalls.get()
+            composeRule.onNodeWithTag("host-option-retry").assertIsDisplayed().performClick()
+            composeRule.waitUntil(10_000L) { trajectoryCalls.get() > callsBeforeRetry }
+            waitForPill("Online")
         } finally {
             serverRunning.set(false)
             runCatching { server.close() }

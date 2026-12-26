@@ -249,12 +249,13 @@ public enum CloudRelayCookieExtractor {
 /// Interactive Google Sign-In sheet (`WKWebView`) opening `https://antigravity.google.com/r/<id>`,
 /// automatically capturing the authenticated Google cookies and frontend `X-Goog-Api-Key`
 /// to establish native Connect-RPC over `devtools_jetski_boq_api_proto.ApiService`.
-/// Matches UE v2 Board `011_iOS_Google_登录_WebView_外壳` (`v2-ios-signin.png`).
+///
+/// It keeps the web view and what it says; how the page looks is in `SignInPageFrame`, what it shows is decided in
+/// `CloudRelaySignInPage`.
 public struct CloudRelaySignInSheet: View {
     public let targetRelayURLString: String
     public let clearExistingSession: Bool
     public let hostDisplayName: String?
-    public let isReauthFlow: Bool
     public var onAuthenticated: (
         _ cookieHeader: String,
         _ finalURLString: String?,
@@ -264,14 +265,14 @@ public struct CloudRelaySignInSheet: View {
     public var onDismiss: () -> Void
 
     @Environment(\.appLanguage) private var lang
-    @State private var currentURLDisplay: String = "accounts.google.com"
+    /// What the web view has said so far, `nil` until the sheet is there.
+    @State private var page: CloudRelaySignInPage? = nil
+    @State private var stage: CloudRelaySignInPage.Stage = .opening
+    @State private var stageTimer: Task<Void, Never>? = nil
     @State private var latestFullURLString: String? = nil
     @State private var isLoadingPage: Bool = true
-    @State private var hasVisitedGoogleAuthHost: Bool = false
-    @State private var detectedCookiesReady: Bool = false
+    @State private var loadProgress: Double = 0
     @State private var detectedRelayApiKey: String? = nil
-    @State private var loadErrorText: String? = nil
-    @State private var statusHintText: String? = nil
     @State private var reloadTrigger: Int = 0
     @State private var resetCookiesTrigger: Int = 0
     @State private var isRegisteredInteractiveSession: Bool = false
@@ -280,7 +281,6 @@ public struct CloudRelaySignInSheet: View {
         targetRelayURLString: String,
         clearExistingSession: Bool = false,
         hostDisplayName: String? = nil,
-        isReauthFlow: Bool = false,
         onAuthenticated: @escaping (
             _ cookieHeader: String,
             _ finalURLString: String?,
@@ -292,7 +292,6 @@ public struct CloudRelaySignInSheet: View {
         self.targetRelayURLString = targetRelayURLString
         self.clearExistingSession = clearExistingSession
         self.hostDisplayName = hostDisplayName
-        self.isReauthFlow = isReauthFlow
         self.onAuthenticated = onAuthenticated
         self.onDismiss = onDismiss
     }
@@ -314,27 +313,6 @@ public struct CloudRelaySignInSheet: View {
         return URL(string: SAPISIDHashGenerator.defaultOrigin)!
     }
 
-    /// Dynamic 3-stage sign-in progression (`1` loading -> `2` Google auth -> `3` relay key capture).
-    private var completedStepCount: Int {
-        if detectedCookiesReady {
-            return 3
-        }
-        let host = currentURLDisplay.lowercased()
-        let isRelayHost = host.contains("antigravity.google")
-        let isGoogleAuthHost = host.contains("accounts.google") || host.contains("myaccount.google")
-        if isRelayHost && hasVisitedGoogleAuthHost {
-            return 2
-        }
-        if isGoogleAuthHost || !isLoadingPage {
-            return 1
-        }
-        return 0
-    }
-
-    private var displayStepNumber: Int {
-        min(3, completedStepCount + 1)
-    }
-
     private var resolvedHostDisplayName: String {
         if let explicit = hostDisplayName?.trimmingCharacters(in: .whitespacesAndNewlines),
            !explicit.isEmpty {
@@ -353,237 +331,36 @@ public struct CloudRelaySignInSheet: View {
     }
 
     public var body: some View {
-        let browserShape = RoundedRectangle(cornerRadius: PocketIonRadii.groupInSheet, style: .continuous)
-
-        VStack(spacing: PocketIonSpacing.s14) {
-            // Board 011 Header: Glass Capsule Cancel (Left) · "Sign in with Google" (Center) · Conditional Continue (Right)
-            PocketIonSheetHeaderBar(
-                title: lang.t("Sign in with Google", "登录 Google"),
-                horizontalPadding: 0
-            ) {
-                PocketIonSheetNestedPillButton(
-                    lang.t("Cancel", "取消"),
-                    height: 40,
-                    accessibilityIdentifier: "btn-signin-cancel",
-                    action: onDismiss
-                )
-            } trailing: {
-                if detectedCookiesReady {
-                    PocketIonCapsuleButton(
-                        lang.t("Continue", "继续"),
-                        role: .prominent,
-                        size: .compact,
-                        accessibilityIdentifier: "btn-signin-continue"
-                    ) {
-                        Task {
-                            let liveHost = latestFullURLString.flatMap { URL(string: $0)?.host }
-                            let targetHost = liveHost ?? initialURL.host ?? "antigravity.google.com"
-                            if let cookie = await CloudRelayCookieExtractor.readGoogleCookieHeader(forHost: targetHost) {
-                                let parsed = latestFullURLString.flatMap {
-                                    RemoteHostInstance.parseRemoteControlTarget($0)
-                                }
-                                onAuthenticated(cookie, latestFullURLString, parsed?.authUser, detectedRelayApiKey)
-                            }
-                        }
-                    }
+        SignInPageFrame(
+            stage: stage,
+            address: (page ?? newPage()).address,
+            progress: loadProgress,
+            isLoading: isLoadingPage,
+            computer: resolvedHostDisplayName,
+            failureCode: page?.failure?.code,
+            actions: SignInPageActions(
+                close: onDismiss,
+                reload: {
+                    startLoading()
+                    reloadTrigger &+= 1
+                },
+                useAnotherAccount: {
+                    startLoading()
+                    resetCookiesTrigger &+= 1
+                },
+                continueSignIn: { Task { await continueSignIn() } },
+                retry: {
+                    startLoading()
+                    reloadTrigger &+= 1
+                    tell(.retry)
                 }
-            }
-
-            // Board 011 Dynamic 3-Segment Step Progress Bar + Host Context Caption
-            VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
-                PocketIonSegmentedProgressBar(
-                    completedCount: completedStepCount,
-                    totalCount: 3,
-                    completedSlot: .ionBlue,
-                    activeSlot: .ionBlue,
-                    isActivePulsing: !detectedCookiesReady && loadErrorText == nil
-                )
-
-                stepContextCaption
-                    .padding(.horizontal, PocketIonSpacing.s4)
-            }
-
-            // Actionable Network / VPN Error Banner (preserved resilience, v2 styled)
-            if let loadErrorText, !loadErrorText.isEmpty {
-                HStack(alignment: .center, spacing: PocketIonSpacing.s8) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
-                        .foregroundStyle(PocketIonAccentSlot.amber.textColor)
-                        .accessibilityHidden(true)
-
-                    Text(loadErrorText)
-                        .pocketIonFont(.caption1, maxPointSize: 15)
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    Spacer(minLength: PocketIonSpacing.s4)
-
-                    PocketIonCapsuleButton(
-                        lang.t("Retry", "重试"),
-                        role: .secondary,
-                        size: .compact,
-                        accessibilityIdentifier: "btn-signin-retry"
-                    ) {
-                        self.loadErrorText = nil
-                        self.isLoadingPage = true
-                        self.reloadTrigger &+= 1
-                    }
-                }
-                .padding(.horizontal, PocketIonSpacing.s12)
-                .padding(.vertical, PocketIonSpacing.s10)
-                .background(
-                    RoundedRectangle(cornerRadius: PocketIonSpacing.s16, style: .continuous)
-                        .fill(PocketIonAccentSlot.amber.softCarrierFill)
-                )
-            }
-
-            // Board 011 Rounded Embedded Browser Frame (r=22pt, integrated 36pt #ECEEF1 lock+domain bar + trailing recovery menu)
-            VStack(spacing: 0) {
-                ZStack {
-                    HStack(spacing: PocketIonSpacing.s6) {
-                        Image(systemName: "lock.fill")
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(PocketIonPalette.emeraldLightSwatch.swiftUIColor)
-                            .accessibilityHidden(true)
-
-                        Text(currentURLDisplay)
-                            .pocketIonFont(.mono, maxPointSize: 14)
-                            .foregroundStyle(PocketIonPalette.bodyLight.swiftUIColor)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
-                    .padding(.horizontal, 40)
-
-                    HStack {
-                        Spacer()
-                        Menu {
-                            Button {
-                                self.loadErrorText = nil
-                                self.isLoadingPage = true
-                                self.reloadTrigger &+= 1
-                            } label: {
-                                Label(lang.t("Reload Page", "刷新页面"), systemImage: "arrow.clockwise")
-                            }
-
-                            Button(role: .destructive) {
-                                self.loadErrorText = nil
-                                self.isLoadingPage = true
-                                self.resetCookiesTrigger &+= 1
-                            } label: {
-                                Label(lang.t("Reset Cookies", "重置 Cookie"), systemImage: "trash")
-                            }
-                        } label: {
-                            Image(systemName: "ellipsis")
-                                .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
-                                .foregroundStyle(PocketIonPalette.secondaryLight.swiftUIColor)
-                                .frame(width: 32, height: 32)
-                                .contentShape(Rectangle())
-                        }
-                        .accessibilityLabel(lang.t("More options", "更多选项"))
-                        .accessibilityIdentifier("btn-signin-more")
-                    }
-                    .padding(.trailing, PocketIonSpacing.s6)
-                }
-                .frame(height: 36)
-                .frame(maxWidth: .infinity)
-                .background(PocketIonPalette.bubbleLight.swiftUIColor)
-                .overlay(alignment: .bottom) {
-                    if isLoadingPage {
-                        Rectangle()
-                            .fill(PocketIonAccentSlot.ionBlue.swatchColor.opacity(0.75))
-                            .frame(height: 2)
-                            .transition(.opacity)
-                    } else {
-                        Rectangle()
-                            .fill(PocketIonPalette.hairlineLight.swiftUIColor)
-                            .frame(height: 1)
-                    }
-                }
-
-                #if canImport(WebKit) && canImport(UIKit)
-                CloudRelayWebViewRepresentable(
-                    initialURL: initialURL,
-                    clearExistingSession: clearExistingSession,
-                    appLanguage: lang,
-                    reloadTrigger: reloadTrigger,
-                    resetCookiesTrigger: resetCookiesTrigger,
-                    onStateChange: { hostStr, fullURLStr, loading, cookiesReady, apiKey, errorText, statusHint in
-                        if let hostStr {
-                            currentURLDisplay = hostStr
-                            let lowerHost = hostStr.lowercased()
-                            if lowerHost.contains("accounts.google") || lowerHost.contains("myaccount.google") {
-                                hasVisitedGoogleAuthHost = true
-                            }
-                        }
-                        if let fullURLStr {
-                            latestFullURLString = fullURLStr
-                        }
-                        isLoadingPage = loading
-                        detectedCookiesReady = cookiesReady
-                        if let apiKey, !apiKey.isEmpty {
-                            detectedRelayApiKey = apiKey
-                        }
-                        loadErrorText = errorText
-                        statusHintText = (statusHint?.isEmpty == false) ? statusHint : nil
-                    },
-                    onAutoCapturedSession: { cookieHeader, finalURL, authUser, apiKey in
-                        onAuthenticated(cookieHeader, finalURL, authUser, apiKey)
-                    }
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                #else
-                VStack(spacing: PocketIonSpacing.s12) {
-                    Spacer()
-                    Text(lang.t("WebKit Sign-In is available on iOS.", "WebKit 登录仅在 iOS 上可用。"))
-                        .pocketIonFont(.subhead, maxPointSize: 18)
-                        .foregroundStyle(PocketIonPalette.secondaryLight.swiftUIColor)
-                    Spacer()
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                #endif
-            }
-            .background(PocketIonPalette.codeLight.swiftUIColor)
-            .clipShape(browserShape)
-            .overlay(
-                browserShape
-                    .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
             )
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-            // Transient status pill when actively verifying/capturing without an active load failure
-            if CloudRelaySignInUXPolicy.shouldShowStatusProgressBar(
-                isLoading: isLoadingPage,
-                loadErrorText: loadErrorText,
-                statusHintText: statusHintText
-            ), let statusHintText {
-                HStack(spacing: PocketIonSpacing.s8) {
-                    PocketIonRingSpinner(
-                        isLoading: true,
-                        size: PocketIonMetrics.Progress.inlineRingSize,
-                        respectsShowDelay: false
-                    )
-                    Text(statusHintText)
-                        .pocketIonFont(.caption1, maxPointSize: 15)
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                        .lineLimit(1)
-                    Spacer(minLength: PocketIonSpacing.s4)
-                }
-                .padding(.horizontal, PocketIonSpacing.s14)
-                .padding(.vertical, PocketIonSpacing.s8)
-                .pocketIonGlassNestedSurface(.sheetNestedGroup, in: Capsule())
-            }
+        ) {
+            webPage
         }
-        .padding(.horizontal, PocketIonSpacing.s14)
-        .padding(.top, PocketIonSpacing.s10)
-        .padding(.bottom, PocketIonSpacing.s14)
-        .antigravityLiquidGlassSheetSurface(isNativeSheet: true)
-        .pocketIonModalSheetPresentation(
-            preset: .largeOnly,
-            dragIndicator: .visible,
-            disableDuoVerticalBar: true,
-            duoPlacement: .centered
-        )
+        .signInPagePresentation()
+        .onAppear { readStage() }
+        .onDisappear { stageTimer?.cancel() }
         .onAppear {
             CloudRelayCookieExtractor.markWebKitSessionActive()
             if !isRegisteredInteractiveSession {
@@ -601,30 +378,82 @@ public struct CloudRelaySignInSheet: View {
         }
     }
 
-    private var stepContextCaption: Text {
-        let host = resolvedHostDisplayName
-        let stepNum = displayStepNumber
-        if lang == .zhHans {
-            let verb = isReauthFlow ? "重新连接 " : "配对 "
-            let lead = Text("第 \(stepNum) 步（共 3 步）· \(verb)")
-                .font(PocketIonTypography.Style.footnote.fixedFont)
-                .foregroundColor(AntigravityTheme.inkSecondary)
-            let hostSegment = Text(host)
-                .font(PocketIonTypography.Style.footnoteSemibold.fixedFont)
-                .fontWeight(.bold)
-                .foregroundColor(AntigravityTheme.textBody)
-            return Text("\(lead)\(hostSegment)")
-        } else {
-            let verb = isReauthFlow ? "Reconnect " : "Pair "
-            let lead = Text("Step \(stepNum) of 3 · \(verb)")
-                .font(PocketIonTypography.Style.footnote.fixedFont)
-                .foregroundColor(AntigravityTheme.inkSecondary)
-            let hostSegment = Text(host)
-                .font(PocketIonTypography.Style.footnoteSemibold.fixedFont)
-                .fontWeight(.bold)
-                .foregroundColor(AntigravityTheme.textBody)
-            return Text("\(lead)\(hostSegment)")
+    // MARK: What it shows
+
+    private func newPage() -> CloudRelaySignInPage {
+        CloudRelaySignInPage(startHost: initialURL.host ?? "", now: ProcessInfo.processInfo.systemUptime)
+    }
+
+    private func tell(_ event: CloudRelaySignInPage.Event) {
+        page = (page ?? newPage()).on(event, now: ProcessInfo.processInfo.systemUptime)
+        readStage()
+    }
+
+    /// Shows what is due now, and comes back when that changes without an event.
+    private func readStage() {
+        stageTimer?.cancel()
+        let page = self.page ?? newPage()
+        self.page = page
+        let now = ProcessInfo.processInfo.systemUptime
+        stage = page.stage(now)
+        stageTimer = page.nextChange(after: now).map { next in
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(max(0, next - now)), clock: .suspending)
+                guard !Task.isCancelled else { return }
+                readStage()
+            }
         }
+    }
+
+    private func startLoading() {
+        isLoadingPage = true
+        loadProgress = 0
+    }
+
+    /// Goes on with the cookies that are there, when the page doesn't come through by itself.
+    private func continueSignIn() async {
+        let liveHost = latestFullURLString.flatMap { URL(string: $0)?.host }
+        let targetHost = liveHost ?? initialURL.host ?? "antigravity.google.com"
+        guard let cookie = await CloudRelayCookieExtractor.readGoogleCookieHeader(forHost: targetHost) else {
+            tell(.nothingToContinue)
+            return
+        }
+        let parsed = latestFullURLString.flatMap { RemoteHostInstance.parseRemoteControlTarget($0) }
+        onAuthenticated(cookie, latestFullURLString, parsed?.authUser, detectedRelayApiKey)
+    }
+
+    @ViewBuilder
+    private var webPage: some View {
+        #if canImport(WebKit) && canImport(UIKit)
+        CloudRelayWebViewRepresentable(
+            initialURL: initialURL,
+            clearExistingSession: clearExistingSession,
+            appLanguage: lang,
+            reloadTrigger: reloadTrigger,
+            resetCookiesTrigger: resetCookiesTrigger,
+            isCovered: stage.hasCover,
+            onStateChange: { _, fullURLStr, _, _, apiKey, _, _ in
+                if let fullURLStr {
+                    latestFullURLString = fullURLStr
+                }
+                if let apiKey, !apiKey.isEmpty {
+                    detectedRelayApiKey = apiKey
+                }
+            },
+            onPageEvent: tell,
+            onLoadProgress: { isLoading, progress in
+                isLoadingPage = isLoading
+                loadProgress = progress
+            },
+            onAutoCapturedSession: { cookieHeader, finalURL, authUser, apiKey in
+                onAuthenticated(cookieHeader, finalURL, authUser, apiKey)
+            }
+        )
+        #else
+        Text(lang.t("WebKit Sign-In is available on iOS.", "WebKit 登录仅在 iOS 上可用。"))
+            .pocketIonFont(.subhead)
+            .foregroundStyle(AntigravityTheme.inkSecondary)
+        #endif
     }
 }
 
@@ -635,14 +464,18 @@ private struct CloudRelayWebViewRepresentable: UIViewControllerRepresentable {
     let appLanguage: AppLanguage
     let reloadTrigger: Int
     let resetCookiesTrigger: Int
+    let isCovered: Bool
     let onStateChange: (String?, String?, Bool, Bool, String?, String?, String?) -> Void
+    let onPageEvent: (CloudRelaySignInPage.Event) -> Void
+    let onLoadProgress: (Bool, Double) -> Void
     let onAutoCapturedSession: (String, String?, String?, String?) -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(
             appLanguage: appLanguage,
             reloadTrigger: reloadTrigger,
-            resetCookiesTrigger: resetCookiesTrigger
+            resetCookiesTrigger: resetCookiesTrigger,
+            isCovered: isCovered
         )
     }
 
@@ -653,6 +486,8 @@ private struct CloudRelayWebViewRepresentable: UIViewControllerRepresentable {
             appLanguage: appLanguage
         )
         vc.onStateChange = onStateChange
+        vc.onPageEvent = onPageEvent
+        vc.onLoadProgress = onLoadProgress
         vc.onAutoCapturedSession = onAutoCapturedSession
         return vc
     }
@@ -670,6 +505,10 @@ private struct CloudRelayWebViewRepresentable: UIViewControllerRepresentable {
             context.coordinator.resetCookiesTrigger = resetCookiesTrigger
             uiViewController.clearCookiesAndReload()
         }
+        if context.coordinator.isCovered != isCovered {
+            context.coordinator.isCovered = isCovered
+            uiViewController.coverDidChange(isCovered: isCovered)
+        }
     }
 
     static func dismantleUIViewController(_ uiViewController: CloudRelayWebAuthViewController, coordinator: Coordinator) {
@@ -680,11 +519,13 @@ private struct CloudRelayWebViewRepresentable: UIViewControllerRepresentable {
         var appLanguage: AppLanguage
         var reloadTrigger: Int
         var resetCookiesTrigger: Int
+        var isCovered: Bool
 
-        init(appLanguage: AppLanguage, reloadTrigger: Int, resetCookiesTrigger: Int) {
+        init(appLanguage: AppLanguage, reloadTrigger: Int, resetCookiesTrigger: Int, isCovered: Bool) {
             self.appLanguage = appLanguage
             self.reloadTrigger = reloadTrigger
             self.resetCookiesTrigger = resetCookiesTrigger
+            self.isCovered = isCovered
         }
     }
 }
@@ -1042,9 +883,16 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
     private let clearExistingSession: Bool
     private var appLanguage: AppLanguage
     var onStateChange: ((String?, String?, Bool, Bool, String?, String?, String?) -> Void)?
+    /// What the web view does, for what the page shows. Nothing about signing in depends on it.
+    var onPageEvent: ((CloudRelaySignInPage.Event) -> Void)?
+    var onLoadProgress: ((_ isLoading: Bool, _ progress: Double) -> Void)?
     var onAutoCapturedSession: ((String, String?, String?, String?) -> Void)?
 
     private var webView: WKWebView!
+    private var loadObservations: [NSKeyValueObservation] = []
+    private var lastStartedNavigation: WKNavigation?
+    private var arrival = CloudRelaySignInArrival()
+    private var showsPageBackground = false
     private var didCompleteCapture = false
     private var hasCommittedPage = false
     private var hasAcquiredInteractiveSignInToken = false
@@ -1109,7 +957,7 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
         // Register interactive sign-in synchronously before WebKit starts navigating so any
         // concurrent cold-start/foreground headless renewal is cancelled immediately with zero race window.
         acquireInteractiveSignInTokenIfNeeded()
-        view.backgroundColor = AntigravityTheme.canvasObsidianUIColor
+        view.backgroundColor = AntigravityTheme.surfaceSheetUIColor
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
         let userContentController = WKUserContentController()
@@ -1134,6 +982,7 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
             "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
         view.addSubview(wv)
         self.webView = wv
+        hideEmptyPageBackground()
 
         Self.log("SignIn sheet open host=\(initialURL.host ?? "unknown") clearCookies=\(clearExistingSession)")
         if clearExistingSession {
@@ -1157,6 +1006,7 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
             isObservingCookieStore = true
         }
         startNetworkAndLifecycleObservers()
+        startObservingLoad()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -1171,6 +1021,96 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
         if isObservingCookieStore {
             webView.configuration.websiteDataStore.httpCookieStore.remove(self)
             isObservingCookieStore = false
+        }
+        loadObservations.forEach { $0.invalidate() }
+        loadObservations = []
+    }
+
+    // MARK: What the page shows
+
+    private func startObservingLoad() {
+        guard loadObservations.isEmpty else { return }
+        loadObservations = [
+            webView.observe(\.estimatedProgress, options: [.initial]) { [weak self] _, _ in
+                Task { @MainActor in self?.reportLoad() }
+            },
+            webView.observe(\.isLoading) { [weak self] _, _ in
+                Task { @MainActor in self?.reportLoad() }
+            },
+        ]
+    }
+
+    private func reportLoad() {
+        guard let webView, !loadObservations.isEmpty else { return }
+        onLoadProgress?(webView.isLoading, webView.estimatedProgress)
+    }
+
+    /// An empty web view is white. Until there is a page it has the colour of the sheet.
+    private func hideEmptyPageBackground() {
+        webView.isOpaque = false
+        webView.backgroundColor = AntigravityTheme.surfaceSheetUIColor
+        webView.scrollView.backgroundColor = AntigravityTheme.surfaceSheetUIColor
+        webView.underPageBackgroundColor = AntigravityTheme.surfaceSheetUIColor
+    }
+
+    /// The page has begun to arrive. It is shown when something of it is drawn. Should the web view never say so, the page
+    /// is shown when it has loaded, or after as long as a page may keep somebody waiting.
+    private func showWhenDrawn(_ page: CloudRelaySignInArrival.Page) {
+        webView.whenFirstContentIsDrawn { [weak self] result in
+            switch result {
+            case .success:
+                self?.showIfNew(page)
+            case .failure(let error):
+                // Another page has taken its place, or it can't be asked: then loading or the time below decides.
+                Self.log("First content unknown host=\(page.host ?? "unknown") error=\(error.localizedDescription)")
+            }
+        }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(PocketIonSpec.Motion.SignIn.stuck))
+            self?.showIfNew(page)
+        }
+    }
+
+    private func showIfNew(_ page: CloudRelaySignInArrival.Page) {
+        guard arrival.drawn(page) else { return }
+        show(page)
+    }
+
+    private func show(_ page: CloudRelaySignInArrival.Page?) {
+        guard let page else { return }
+        showPageBackgroundIfNeeded(host: page.host)
+        onPageEvent?(.committed(page.host))
+    }
+
+    /// Pages that say nothing about their background expect white, and the web view chooses again what is behind them.
+    private func showPageBackgroundIfNeeded(host: String?) {
+        guard !showsPageBackground, host?.isEmpty == false else { return }
+        showsPageBackground = true
+        webView.isOpaque = true
+        webView.backgroundColor = .white
+        webView.scrollView.backgroundColor = nil
+        webView.underPageBackgroundColor = nil
+    }
+
+    /// A cover takes the keyboard away with the page. When it goes VoiceOver goes on in the page.
+    func coverDidChange(isCovered: Bool) {
+        Task { @MainActor [weak self] in
+            guard let webView = self?.webView else { return }
+            if isCovered {
+                webView.endEditing(true)
+            } else {
+                UIAccessibility.post(notification: .screenChanged, argument: webView)
+            }
+        }
+    }
+
+    /// Only for what the page shows: signing in looks for the cookies when the page has loaded, as before.
+    private func lookForCookies(onRelayHost host: String?) {
+        guard let host, RemoteHostInstance.isAntigravityRelayHost(host) else { return }
+        Task { @MainActor [weak self] in
+            let cookieHeader = await CloudRelayCookieExtractor.readGoogleCookieHeader(forHost: host)
+            guard let self, self.webView.url?.host == host else { return }
+            self.onPageEvent?(.cookies(areThere: cookieHeader != nil))
         }
     }
 
@@ -1283,6 +1223,7 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
         didTerminateWebContent = false
         cancelPendingFallbackTimer()
         // Abort any stalled pre-VPN provisional socket immediately before issuing a fresh request.
+        arrival.dropped()
         webView?.stopLoading()
         if let current = webView?.url,
            let scheme = current.scheme?.lowercased(),
@@ -1319,7 +1260,9 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
             nil,
             CloudRelaySignInUXPolicy.localizedClearingCookiesHint(language: appLanguage)
         )
+        arrival.dropped()
         Task { @MainActor [weak self] in
+            self?.onPageEvent?(.reset)
             await CloudRelayCookieExtractor.clearGoogleCookies()
             guard let self else { return }
             Self.log("Cleared Google cookies for fresh sign-in")
@@ -1558,6 +1501,9 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
             nil,
             CloudRelaySignInUXPolicy.localizedLoadingHostHint(host: host, language: appLanguage)
         )
+        lastStartedNavigation = navigation
+        arrival.started()
+        onPageEvent?(.started(webView.url?.host))
     }
 
     func webView(_ webView: WKWebView, didReceiveServerRedirectForProvisionalNavigation navigation: WKNavigation!) {
@@ -1573,6 +1519,7 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
             nil,
             CloudRelaySignInUXPolicy.localizedLoadingHostHint(host: host, language: appLanguage)
         )
+        onPageEvent?(.started(webView.url?.host))
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
@@ -1581,6 +1528,8 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
         pendingAutoRetryTask = nil
         cancelProvisionalLoadTimeoutWatchdog()
         Self.log("WebView didCommit host=\(webView.url?.host ?? "unknown")")
+        showWhenDrawn(arrival.committed(host: webView.url?.host))
+        lookForCookies(onRelayHost: webView.url?.host)
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -1594,6 +1543,8 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
         lastLoadErrorText = nil
         didTerminateWebContent = false
         Self.log("WebView didFinish host=\(webView.url?.host ?? "unknown")")
+        show(arrival.loaded())
+        onPageEvent?(.loaded(webView.url?.host))
         Task { @MainActor [weak self] in
             guard let self else { return }
             let liveHost = self.webView.url?.host?.lowercased() ?? ""
@@ -1622,6 +1573,8 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
             lastLoadErrorText,
             nil
         )
+        arrival.dropped()
+        onPageEvent?(.failed(code: nil))
     }
 
     func webView(
@@ -1639,16 +1592,21 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        handleNavigationFailure(error)
+        handleNavigationFailure(error, of: navigation)
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        handleNavigationFailure(error)
+        handleNavigationFailure(error, of: navigation)
     }
 
-    private func handleNavigationFailure(_ error: Error) {
+    private func handleNavigationFailure(_ error: Error, of navigation: WKNavigation? = nil) {
         let nsError = error as NSError
         if CloudRelaySignInUXPolicy.shouldIgnoreNavigationError(domain: nsError.domain, code: nsError.code) {
+            // A load that a newer one has replaced says nothing about the newer one.
+            if let navigation, navigation === lastStartedNavigation {
+                show(arrival.stopped())
+                onPageEvent?(.stopped)
+            }
             return
         }
         cancelProvisionalLoadTimeoutWatchdog()
@@ -1675,6 +1633,8 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
             lastLoadErrorText,
             nil
         )
+        arrival.dropped()
+        onPageEvent?(.failed(code: String(nsError.code)))
     }
 
     func recordInterceptedRelaySignal(kind: String, apiKey: String?, authUser: String?) {
@@ -1823,6 +1783,7 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
             lastLoadErrorText,
             hint
         )
+        onPageEvent?(.cookies(areThere: hasCookies))
 
         guard autoFinishIfOnRelayHost && isOnAntigravityRelay, let cookieHeader else {
             return
@@ -1881,6 +1842,30 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
             }
             scheduleBoundedKeyInspectRetriesIfNeeded()
         }
+    }
+}
+
+private extension WKWebView {
+    /// Calls back when the page that has just been committed has drawn its first text or picture. Asked from a world of
+    /// its own: the page can't see it, and nothing in the page changes.
+    func whenFirstContentIsDrawn(_ done: @escaping @MainActor (Result<Any, any Error>) -> Void) {
+        // With a completion handler and not with `await`: that would keep a web view whose sheet is closed.
+        callAsyncJavaScript(
+            """
+            const isDrawn = () => performance.getEntriesByName('first-contentful-paint').length > 0;
+            if (isDrawn()) { return true; }
+            return await new Promise((resolve) => {
+              new PerformanceObserver((_, observer) => {
+                if (!isDrawn()) { return; }
+                observer.disconnect();
+                resolve(true);
+              }).observe({ entryTypes: ['paint'] });
+            });
+            """,
+            in: nil,
+            in: .world(name: "PocketIonFirstContent"),
+            completionHandler: done
+        )
     }
 }
 

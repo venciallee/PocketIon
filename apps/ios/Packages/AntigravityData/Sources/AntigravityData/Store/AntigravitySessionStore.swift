@@ -1152,6 +1152,9 @@ public final class AntigravitySessionStore {
     public var activeAuthUser: String = "0"
     public var userDisplayName: String? = nil
     public var lastScannedRelayURL: String = ""
+    /// Where a relay attempt goes, until the relay has answered. So long `activeHost` can be the computer of an attempt
+    /// before. `nil` for a direct connection. Only for the name that is shown (`connectingComputerName`).
+    public internal(set) var unansweredRelayLink: String?
 
     /// Whether at least one paired local Desktop host is currently online.
     public var hasAnyOnlineLocalHost: Bool {
@@ -1408,6 +1411,8 @@ public final class AntigravitySessionStore {
     /// so leaf Home status pills can re-render without broad store invalidations.
     public var syncHealthRevision: Int = 0
     internal var kmpDisplayStatusByHost: [String: HostBusinessSyncState] = [:]
+    @ObservationIgnored internal var hostStatusPresenter = HostStatusPresenter()
+    @ObservationIgnored internal var isFollowingHostStatus = false
 
     /// `true` when the summary push stream degraded after repeated weak-network failures and
     /// unary HTTP short-polling fallback is actively keeping conversations synchronized.
@@ -1823,6 +1828,8 @@ public final class AntigravitySessionStore {
     @ObservationIgnored internal var hostSwitchTask: Task<Void, Never>? = nil
     @ObservationIgnored internal var pendingTargetRecheckTask: Task<Void, Never>? = nil
     @ObservationIgnored internal var networkPathReconnectTask: Task<Void, Never>? = nil
+    /// Only for what is drawn: the network is back and the app tries again by itself. The raw state says nothing of it.
+    internal var isRetryingAfterLostNetwork = false
     @ObservationIgnored internal var deferredMenuHostSwitchTask: Task<Void, Never>? = nil
     @ObservationIgnored public internal(set) var hostSwitchGeneration: UInt64 = 0
     @ObservationIgnored internal var refreshJournal = DrawerRefreshJournal.shared
@@ -3307,6 +3314,7 @@ public final class AntigravitySessionStore {
                 }
                 updated.hostname = resolvedName
                 activeHost = updated
+                if isRelayResolvedSyncing { unansweredRelayLink = nil }
                 if let idx = hosts.firstIndex(where: { $0.instanceId == updated.instanceId || RemoteHostInstance.isRawUuidPlaceholder($0.hostname) || $0.hostname == "Antigravity Desktop" }) {
                     hosts[idx] = updated
                 }
