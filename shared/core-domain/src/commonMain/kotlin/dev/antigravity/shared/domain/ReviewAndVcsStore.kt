@@ -410,7 +410,8 @@ public class ReviewAndVcsStore(
                 return synthesized
             }
             if (!_state.value.belongsTo(cascadeId)) return emptyList()
-            recordCapabilityError(failure.detail)
+            // Who shows the diff says it from turnDiffLoadFailure, so it isn't a notice as well.
+            updateFor(cascadeId) { it.copy(lastCapabilityError = failure.detail) }
             _state.value.diffs
         } finally {
             updateFor(cascadeId) { it.copy(isLoadingTurnDiff = false) }
