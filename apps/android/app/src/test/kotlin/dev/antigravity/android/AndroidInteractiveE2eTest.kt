@@ -10557,7 +10557,7 @@ class AndroidInteractiveE2eTest {
 
             // 1. Offline OAuth consent callout & Connect CTA render in live mode
             composeRule.onNodeWithTag("banner-cloud-trigger-oauth-consent").assertIsDisplayed()
-            composeRule.onNodeWithText("run automations while you're offline", substring = true).assertIsDisplayed()
+            composeRule.onNodeWithText("run automations while you’re offline", substring = true).assertIsDisplayed()
             composeRule.onNodeWithTag("btn-cloud-trigger-oauth-connect").assertIsDisplayed()
 
             // 2. Clicking Connect scrubs one-time URI from memory and arms foreground return polling

@@ -21,6 +21,8 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
+import dev.antigravity.android.ui.automations.AutomationActionFeedback
+import dev.antigravity.android.ui.automations.automationHostLabel
 import dev.antigravity.android.ui.chat.DesktopCompatBanner
 import dev.antigravity.android.ui.pairing.SettingsAndCustomizationsScreen
 import dev.antigravity.android.ui.projects.LiveCustomizationsStateCard
@@ -29,7 +31,9 @@ import dev.antigravity.android.ui.review.DiffLoadFailureView
 import dev.antigravity.android.ui.review.DiffLoadingSkeleton
 import dev.antigravity.android.ui.review.DiffRefreshFailedBanner
 import dev.antigravity.android.ui.review.TurnDiffReviewScreen
+import dev.antigravity.android.ui.review.couldntBecause
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
+import dev.antigravity.shared.domain.ConnectionState
 import dev.antigravity.shared.domain.DiffLoadFailure
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.CascadeSummary
@@ -47,6 +51,7 @@ import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.runBlocking
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
@@ -223,6 +228,43 @@ class ComputerWordsUiTest {
             )
         }
         assertShown("你的电脑当前为 Antigravity 2.30.0")
+    }
+
+    @Test
+    fun `a run that waits for its report names the computer, in Chinese without a space`() {
+        show(AppLanguage.ZH_HANS) {
+            Column {
+                AutomationActionFeedback(error = null, isAwaitingRunReport = true, computerName = "Mac Studio")
+                AutomationActionFeedback(error = null, isAwaitingRunReport = true, computerName = "Desktop")
+            }
+        }
+        assertShown("Mac Studio 已接受本次运行，但还没有上报。开始后会显示在运行记录中。")
+        assertShown("你的电脑已接受本次运行，但还没有上报。开始后会显示在运行记录中。")
+    }
+
+    @Test
+    fun `a plan that could not be approved says why, without a code`() {
+        fun sentence(error: Throwable, language: AppLanguage) =
+            couldntBecause(language.t("approve the plan", "批准计划"), error, "Mac Studio", isCloudRelay = false, lang = language)
+
+        assertEquals(
+            "Couldn’t approve the plan · Mac Studio answered with an error.",
+            sentence(AntigravityRpcError.HttpError(500, "HTTP 500"), AppLanguage.ENGLISH),
+        )
+        assertEquals("无法批准计划 · Mac Studio 拒绝了访问", sentence(AntigravityRpcError.HttpError(403, "HTTP 403"), AppLanguage.ZH_HANS))
+    }
+
+    @Test
+    fun `automations of a computer without a name are on this computer, and in the cloud on Cloud`() {
+        fun label(state: ConnectionState, language: AppLanguage) =
+            automationHostLabel(state, pairedHosts = emptyList(), isVerificationMode = false, lang = language).name
+
+        val unnamed = ConnectionState(
+            activeHost = RemoteHostInstance(instanceId = "a", hostname = "Antigravity Desktop", endpointUrl = "https://relay.example.test/r/a"),
+        )
+        assertEquals("This computer", label(unnamed, AppLanguage.ENGLISH))
+        assertEquals("这台电脑", label(unnamed, AppLanguage.ZH_HANS))
+        assertEquals("云端", label(ConnectionState(isCloudOnline = true), AppLanguage.ZH_HANS))
     }
 
     @Test
