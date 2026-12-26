@@ -24,7 +24,7 @@ extension AntigravityInteractiveUITests {
             waitUntilStill(root)
 
             let box = root.descendants(matching: .any)["sheet-section-box"].firstMatch.frame
-            let text = root.staticTexts[sheet.row].firstMatch.frame
+            let text = root.staticTexts[try XCTUnwrap(sheet.row)].firstMatch.frame
             let lines = (top: root.frame.minY, box: box.minX, text: text.minX)
             let expected = first ?? lines
             first = expected
