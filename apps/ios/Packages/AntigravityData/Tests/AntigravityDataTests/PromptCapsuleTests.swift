@@ -100,7 +100,7 @@ struct EditFailedSendTests {
 
     @Test("Its words, its command and its chips are in the box again")
     func everythingComesBack() {
-        let file = ComposerAttachmentChip(kind: .fileMention, label: "@main.go")
+        let file = ComposerAttachmentChip(kind: .fileMention, label: "@main.go", targetUri: "file:///Users/dev/sample/main.go")
         let store = store(failed: "/automation Every morning", attachments: [file], in: cascadeId)
         store.composerDraftText = "Typed since"
 
@@ -114,7 +114,7 @@ struct EditFailedSendTests {
 
     @Test("A message of chips only leaves the text empty")
     func onlyChips() {
-        let file = ComposerAttachmentChip(kind: .fileMention, label: "@main.go")
+        let file = ComposerAttachmentChip(kind: .fileMention, label: "@main.go", targetUri: "file:///Users/dev/sample/main.go")
         let store = store(failed: AntigravitySessionStore.attachmentsOnlyPrompt([file]), attachments: [file], in: cascadeId)
 
         store.editFailedSend(for: cascadeId)

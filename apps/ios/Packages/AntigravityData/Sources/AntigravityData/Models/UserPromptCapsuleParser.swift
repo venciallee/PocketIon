@@ -349,6 +349,11 @@ public struct ParsedUserPrompt: Sendable, Equatable {
     public let segments: [UserPromptInlineSegment]
     public let remainingChips: [PromptCapsule]
 
+    public init(segments: [UserPromptInlineSegment], remainingChips: [PromptCapsule]) {
+        self.segments = segments
+        self.remainingChips = remainingChips
+    }
+
     public var hasInlineCapsules: Bool {
         segments.contains {
             if case .capsule = $0 { return true }
