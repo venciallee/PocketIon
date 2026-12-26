@@ -554,6 +554,7 @@ public class ReviewAndVcsStore(
         cascadeId: String,
         filePath: String,
     ) {
+        val fileName = filePath.substringAfterLast('/')
         val previousDiffs = _state.value.diffs
         _state.update { prev ->
             prev.copy(
@@ -567,7 +568,7 @@ public class ReviewAndVcsStore(
             client = client,
             capability = HostCapability.GIT_VCS,
             onUnsupported = ::recordCapabilityError,
-            failed = failedWrite(cascadeId) { lang -> lang.t("stage the file", "暂存文件") },
+            failed = failedWrite(cascadeId) { lang -> lang.t("stage $fileName", "暂存 $fileName") },
             rollback = { _state.update { it.copy(diffs = previousDiffs) } },
         ) { rpc ->
             rpc.gitStageFile(cascadeId = cascadeId, filePath = filePath)
@@ -579,6 +580,7 @@ public class ReviewAndVcsStore(
         cascadeId: String,
         filePath: String,
     ) {
+        val fileName = filePath.substringAfterLast('/')
         val previousDiffs = _state.value.diffs
         _state.update { prev ->
             prev.copy(
@@ -592,7 +594,7 @@ public class ReviewAndVcsStore(
             client = client,
             capability = HostCapability.GIT_VCS,
             onUnsupported = ::recordCapabilityError,
-            failed = failedWrite(cascadeId) { lang -> lang.t("unstage the file", "取消暂存文件") },
+            failed = failedWrite(cascadeId) { lang -> lang.t("unstage $fileName", "取消暂存 $fileName") },
             rollback = { _state.update { it.copy(diffs = previousDiffs) } },
         ) { rpc ->
             rpc.gitUnstageFile(cascadeId = cascadeId, filePath = filePath)

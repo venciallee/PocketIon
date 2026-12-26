@@ -71,6 +71,7 @@ import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.model.AutomationRunStatus
 import dev.antigravity.shared.model.ComputerWords
+import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.model.localizedTitle
 
 /*
@@ -356,7 +357,7 @@ internal fun AutomationAlwaysOnSection() {
         modifier = Modifier.testTag("label-automation-trigger"),
     ) {
         PocketIonListRow(
-            title = tr("Always on", "持续运行"),
+            title = UeWords.alwaysOn(LocalAppLanguage.current),
             titleWeight = FontWeight.Normal,
             subtitle = tr("Runs on matching events on your computer", "电脑上发生匹配事件时运行"),
             segmentPosition = PocketIonSegmentedPosition.SINGLE,
