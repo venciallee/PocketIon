@@ -3817,22 +3817,13 @@ public struct AgentsSidebarDrawerPanelView: View {
 
                     let trimmedDrawerSearchQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !hasAnyVisibleDrawerContent || areDrawerBarsShowing {
-                        PocketIonLoadingContent(
-                            isLoading: !hasAnyVisibleDrawerContent
+                        DrawerWithoutRowsView(
+                            store: store,
+                            canWait: !hasAnyVisibleDrawerContent
                                 && trimmedDrawerSearchQuery.isEmpty
-                                && !isPullRefreshing
-                                && store.isDrawerSyncing,
-                            wayOut: (PocketIonWords.retry(lang), { Task { await store.refreshFromDrawerPull() } }),
+                                && !isPullRefreshing,
                             isShowing: $areDrawerBarsShowing
                         ) {
-                            PocketIonSkeletonListCard(
-                                label: lang.t("conversations", "对话"),
-                                lines: 2,
-                                hasLead: false,
-                                isInBox: false,
-                                identifier: "sidebar-loading-state"
-                            )
-                        } content: {
                             if !hasAnyVisibleDrawerContent {
                                 drawerStateCard(searchedFor: trimmedDrawerSearchQuery)
                             }
@@ -4429,8 +4420,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                     searchQuery = ""
                 }
                 .accessibilityIdentifier("sidebar-empty-search-state")
-            } else if !isPullRefreshing, !store.isDrawerSyncing,
-                      isArchive || store.displayOptions.filterScopeLabel != "All conversations" {
+            } else if !isPullRefreshing, isArchive || store.displayOptions.filterScopeLabel != "All conversations" {
                 PocketIonStateCard(
                     systemImage: isArchive ? "archivebox" : "line.3.horizontal.decrease",
                     title: isArchive
@@ -5110,6 +5100,35 @@ public struct AgentsSidebarDrawerPanelView: View {
             withAnimation(AntigravityMotion.drawerClose()) {
                 store.isSidebarPresented = false
             }
+        }
+    }
+}
+
+/// The sidebar without a row: grey bars while a sync may still bring some, else why there are none.
+/// It reads `isDrawerSyncing` itself, so that a sync that starts or ends draws only this again and not the sidebar.
+private struct DrawerWithoutRowsView<StateCard: View>: View {
+    @Environment(\.appLanguage) private var lang
+
+    let store: AntigravitySessionStore
+    let canWait: Bool
+    @Binding var isShowing: Bool
+    @ViewBuilder let stateCard: () -> StateCard
+
+    var body: some View {
+        PocketIonLoadingContent(
+            isLoading: canWait && store.isDrawerSyncing,
+            wayOut: (PocketIonWords.retry(lang), { Task { await store.refreshFromDrawerPull() } }),
+            isShowing: $isShowing
+        ) {
+            PocketIonSkeletonListCard(
+                label: lang.t("conversations", "对话"),
+                lines: 2,
+                hasLead: false,
+                isInBox: false,
+                identifier: "sidebar-loading-state"
+            )
+        } content: {
+            stateCard()
         }
     }
 }
