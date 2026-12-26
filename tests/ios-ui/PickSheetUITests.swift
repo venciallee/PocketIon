@@ -206,6 +206,7 @@ extension AntigravityInteractiveUITests {
         let submit = app.buttons["btn-submit-create-project"].firstMatch
         XCTAssertTrue(submit.waitForExistence(timeout: 4), "New project opens in the same sheet")
         assertOneSheet(in: app, "New project")
+        XCTAssertEqual(app.navigationBars.buttons.count, 0, "One Back, the sheet's own")
 
         let browse = app.buttons["btn-browse-folder"].firstMatch
         XCTAssertTrue(browse.waitForExistence(timeout: 4))
@@ -253,6 +254,7 @@ extension AntigravityInteractiveUITests {
         XCTAssertTrue(app.buttons["btn-sheet-google-app"].firstMatch.exists)
         XCTAssertTrue(app.buttons["btn-sheet-refresh-models"].firstMatch.exists)
         assertOneSheet(in: app, "Locked model")
+        XCTAssertEqual(app.navigationBars.buttons.count, 0, "One Back, the sheet's own")
         app.buttons["btn-sheet-back"].firstMatch.tap()
         XCTAssertTrue(waitForNonExistence(locked, timeout: 4), "Back leads one page back")
 
@@ -261,7 +263,13 @@ extension AntigravityInteractiveUITests {
         usage.tap()
         XCTAssertTrue(app.buttons["btn-usage-back"].firstMatch.waitForExistence(timeout: 4))
         assertOneSheet(in: app, "Usage")
-        app.buttons["btn-usage-back"].firstMatch.tap()
+        XCTAssertEqual(app.navigationBars.buttons.count, 0, "One Back, the sheet's own")
+        let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: 0.5))
+        edge.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)))
+        XCTAssertTrue(
+            waitForNonExistence(app.buttons["btn-usage-back"].firstMatch, timeout: 4),
+            "A swipe from the edge is Back"
+        )
 
         let close = app.buttons["btn-close-model"].firstMatch
         XCTAssertTrue(close.waitForExistence(timeout: 4))
