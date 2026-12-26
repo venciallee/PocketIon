@@ -25,6 +25,7 @@ import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.core.ui.theme.wholeLines
+import dev.antigravity.android.ui.time.LocalPageClock
 import dev.antigravity.android.ui.time.LocalPageNow
 import dev.antigravity.android.ui.time.ProvidePageNow
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
@@ -61,7 +62,7 @@ internal fun ChatLocationSheet(
     val copied = rememberCopiedMark()
     val path = tr("Path", "路径")
     val branch = tr("Branch", "分支")
-    ProvidePageNow {
+    ProvidePageNow(clock = LocalPageClock.current) {
         PocketIonModalSheet(
             kind = SheetKind.Short,
             header = SheetHeader.Title(tr("Where it runs", "运行位置")),

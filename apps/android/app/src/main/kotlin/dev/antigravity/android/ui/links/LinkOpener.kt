@@ -24,20 +24,21 @@ internal class LinkOpener(private val handler: UriHandler) {
 
     /**
      * @param name for "Couldn’t open …".
+     * @param retry what Retry does, where opening the link again isn't all of it.
      * @return whether an app took it.
      */
-    fun open(url: String, name: String): Boolean {
+    fun open(url: String, name: String, retry: (() -> Unit)? = null): Boolean {
         val isOpen = handler.tryOpen(url)
-        failed = if (isOpen) null else Link(url, name)
+        failed = if (isOpen) null else Link(url, name, retry)
         return isOpen
     }
 
     /** "Couldn’t open pull request #418", with Retry. */
     fun lastRow(language: AppLanguage): SheetLastRow? = failed?.let { link ->
-        SheetLastRow.Failed(couldntOpen(link.name, language)) { open(link.url, link.name) }
+        SheetLastRow.Failed(couldntOpen(link.name, language)) { link.retry?.invoke() ?: open(link.url, link.name) }
     }
 
-    private data class Link(val url: String, val name: String)
+    private class Link(val url: String, val name: String, val retry: (() -> Unit)?)
 }
 
 @Composable

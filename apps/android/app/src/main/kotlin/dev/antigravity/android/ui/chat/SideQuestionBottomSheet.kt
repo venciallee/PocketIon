@@ -1,5 +1,6 @@
 package dev.antigravity.android.ui.chat
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -121,6 +122,7 @@ fun SideQuestionBottomSheet(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun Messages(messages: List<SideQuestionMessage>, onAddToChat: (SideQuestionMessage) -> Unit) {
     val end = remember { BringIntoViewRequester() }

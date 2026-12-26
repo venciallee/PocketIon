@@ -132,7 +132,7 @@ internal class FeedbackReport(
     fun openInBrowser() {
         val fallback = FeedbackMarkdownBuilder.browserFallbackUrl(draft, environment)
         if (fallback.bodyCopiedSeparately) clipboard.setText(AnnotatedString(fallback.fullBodyMarkdown))
-        if (!links.open(fallback.urlString, name = GITHUB)) return
+        if (!links.open(fallback.urlString, name = GITHUB, retry = ::openInBrowser)) return
         stop()
         onSent(FeedbackSubmissionOutcome.OpenedInBrowser(bodyCopiedSeparately = fallback.bodyCopiedSeparately))
     }
