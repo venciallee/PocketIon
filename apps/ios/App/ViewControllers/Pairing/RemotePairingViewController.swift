@@ -1384,18 +1384,19 @@ public struct RemotePairingViewController: View {
         let onlineDesktop = store.resolveOnlineDesktopTargetForPermissions()
         let isHostOnlineForSync = !isLivePaired || onlineDesktop != nil
         let isUpdating = store.isSyncingPermissions || (isRemoteTab ? store.isUpdatingRemotePermission : store.isUpdatingLocalPermission)
-        let syncedHostName = store.syncedPermissionHostName ?? onlineDesktop?.hostName ?? (store.activeHost.hostname.isEmpty ? PocketIonWords.theComputer(lang) : store.activeHost.hostname)
+        let syncedHostName = store.syncedPermissionHostName ?? onlineDesktop?.hostName ?? store.activeHost.hostname
 
         let topSubtitle: String = {
             if isLivePaired && !isHostOnlineForSync {
                 return lang.t("Paired computer offline · Connect to sync", "配对电脑离线 · 连接后可同步")
             }
             if isUpdating {
-                return lang.t("Syncing with \(syncedHostName)…", "正在与 \(syncedHostName) 同步…")
+                return PocketIonComputerWords.fill(lang.t("Syncing with {name}…", "正在与 {name} 同步…"), syncedHostName, lang)
             }
-            return lang.t(
-                "Synced with \(syncedHostName) · default for new conversations",
-                "已与 \(syncedHostName) 同步 · 新对话的默认权限策略"
+            return PocketIonComputerWords.fill(
+                lang.t("Synced with {name} · default for new conversations", "已与 {name} 同步 · 新对话的默认权限策略"),
+                syncedHostName,
+                lang
             )
         }()
 
@@ -1477,9 +1478,13 @@ public struct RemotePairingViewController: View {
         }
 
         Text(
-            lang.t(
-                "Auto runs only on your own computer. Changing this here also changes Antigravity on \(syncedHostName).",
-                "Auto 仅在你自己的电脑上可用。在此修改将同步更新 \(syncedHostName) 上的 Antigravity 权限设置。"
+            PocketIonComputerWords.fill(
+                lang.t(
+                    "Auto runs only on your own computer. Changing this here also changes Antigravity on {name}.",
+                    "Auto 仅在你自己的电脑上可用。在此修改将同步更新 {name} 上的 Antigravity 权限设置。"
+                ),
+                syncedHostName,
+                lang
             )
         )
         .pocketIonFont(.footnote, maxPointSize: 16)

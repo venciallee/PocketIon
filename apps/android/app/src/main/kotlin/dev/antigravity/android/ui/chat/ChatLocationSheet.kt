@@ -145,7 +145,7 @@ private fun ComputerRow(coordinator: AntigravityCoreCoordinator, location: ChatL
         ConversationPlace.State.OFFLINE -> PocketIonAccentSlot.CORAL
     }
     PocketIonListRow(
-        title = location.computer.ifBlank { UeWords.theComputer(language) },
+        title = location.computer.ifBlank { UeWords.thisComputer(language) },
         titleLines = Int.MAX_VALUE,
         subtitle = place.statusText(now.nowMs, now.utcOffsetSeconds, language),
         subtitleSpoken = place.statusText(now.nowMs, now.utcOffsetSeconds, language, UeTime.Style.VOICE),

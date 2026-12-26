@@ -106,7 +106,7 @@ public struct AddContextSheetView: View {
             kind: kind,
             workspaceUri: workspaceUri,
             instanceUuidOverride: instanceUuidOverride,
-            computer: computerName,
+            computer: rawComputerName,
             isOffline: !isComputerOnline,
             picks: $picks,
             onAdd: addPicks
@@ -276,11 +276,11 @@ public struct AddContextSheetView: View {
 
     // MARK: - The computer
 
-    private var computerName: String {
-        PocketIonComputerWords.label(
-            store.resolvedHostName(forInstanceUuid: instanceUuidOverride, fallback: store.activeHost.hostname),
-            lang
-        )
+    private var computerName: String { PocketIonComputerWords.label(rawComputerName, lang) }
+
+    /// As it came. A sentence with a computer in it puts its own words where there is no name.
+    private var rawComputerName: String {
+        store.resolvedHostName(forInstanceUuid: instanceUuidOverride, fallback: store.activeHost.hostname)
     }
 
     private var isComputerOnline: Bool {

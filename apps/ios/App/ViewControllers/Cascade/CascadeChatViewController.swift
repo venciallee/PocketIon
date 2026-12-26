@@ -4261,7 +4261,7 @@ public struct CascadeChatViewController: View {
             ]
             return known.lazy
                 .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
-                .first { !$0.isEmpty } ?? PocketIonWords.theComputer(lang)
+                .first { !$0.isEmpty } ?? PocketIonWords.thisComputer(lang)
         }()
         let path: String = {
             let known = [

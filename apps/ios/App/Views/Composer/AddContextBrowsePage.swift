@@ -104,7 +104,11 @@ struct AddContextBrowsePage: View {
         if found.unsupportedMessage != nil {
             return (
                 lang.t("This computer can’t search files yet", "这台电脑还不能搜索文件"),
-                lang.t("Update Antigravity on \(computer), then try again.", "请更新 \(computer) 上的 Antigravity 后再试。")
+                PocketIonComputerWords.fill(
+                    lang.t("Update Antigravity on {name}, then try again.", "请更新 {name} 上的 Antigravity 后再试。"),
+                    computer,
+                    lang
+                )
             )
         }
         if isSearching {
