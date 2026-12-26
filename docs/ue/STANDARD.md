@@ -187,6 +187,8 @@ iPhone `AntigravityBrandMark, on its tile AntigravityBrandVectorBadge` · Androi
 | Room for a row’s icon | 34 | 40 | `Row.slot` |
 | Row, one line | 52 | 56 | `Row.one` |
 | Row, two lines | 60 | 72 | `Row.two` |
+| A permission and what it allows | 70 | 72 | `Row.permission` |
+| Height of the tinted badge in that room | 28 | 40 | `Row.badge` |
 | A conversation in the sidebar | 44 | 48 | `Row.conversation` |
 | The dot in front of a row’s second line | 7 | 7 | `Row.dot` |
 
@@ -308,6 +310,7 @@ iPhone `AntigravityBrandMark, on its tile AntigravityBrandVectorBadge` · Androi
 | The list fades out above it over | 28 | 28 | `Sheet.pinnedFade` |
 | A grey section title while a list comes, its length | 92 | 92 | `Sheet.greyTitle` |
 | A list opens as high as its rows up to here, else half. Android: half, from Material | 440 | the system’s | `Sheet.fittedMax` |
+| Tabs over its list: one track, on Android filter chips | 36 | 32 | `Sheet.tabs` |
 
 Allowed distances: 2, 4, 6, 8, 12, 16, 20, 24, 32.
 
@@ -612,6 +615,23 @@ That is iPhone. Android has the ripple.
 | Delayed | 同步延迟 | Behind for 10 s, and the last check failed | Sync delayed, Degraded, Stale |
 | Connecting | 正在连接 | Read aloud while the ring turns for the first time | Loading |
 | Reconnecting | 正在重连 | It was there a moment ago, the app tries again | Connecting again |
+| Reconnect | 重新连接 | The button under a computer that can’t be reached | Connect again, Retry |
+| Needs review | 待审查 | An artifact that waits for you to read it, in amber | Draft ready, Review needed |
+| Needs you | 需要确认 | The title over what waits for you: on Home, in its sheet, in Background tasks | Waiting, Pending approvals · 待你处理 |
+| Update | 更新 | Before the name of what is behind: Update Antigravity, and under it the computer; Update PocketIon | Update PC, Upgrade · 更新电脑端 |
+| Versions | 版本 | The title over which Antigravity and which PocketIon go together, when nothing has to be updated | Version compatibility |
+| Update available | 发现新版本 | The title over what is new in a version of this app that can be had | Update Available, New version |
+| Enjoying PocketIon? | 喜欢 PocketIon 吗？ | The title over where this app can be rated | Rate us |
+| Cloud permissions | 云端权限 | The title over the permissions of a conversation in Cloud | Remote Permissions |
+| This conversation only. Default for new conversations: Settings › Permissions. | 只对当前对话生效。新对话的默认值在「设置 › 权限」。 | Under the permissions of one conversation | Applies to this conversation |
+| Default for new conversations. Syncs with Settings › Permissions. | 新对话的默认值，与「设置 › 权限」同步。 | Under the permissions new conversations start with | The default for this computer |
+| Default for new Cloud conversations. Syncs with Settings › Permissions. | 新云端对话的默认值，与「设置 › 权限」同步。 | The same for Cloud | Remote |
+| Auto is local-only: Cloud offers Request Review or Turbo. | 「自动」只在你自己的电脑上可用：云端提供「请求审核」或「极速」。 | After each of these three. In Chinese with the names that the rows have | Auto 仅限本机 |
+| Turbo skips command confirmations for this conversation only. The settings on your computer stay unchanged. | 「极速」只跳过当前对话的命令确认，电脑上的设置不变。 | In amber in place of the note, while Turbo is on for one conversation |  |
+| Turbo skips command confirmations everywhere on this computer. | 「极速」会跳过这台电脑上的所有命令确认。 | The same while Turbo is what new conversations start with |  |
+| Turbo skips command confirmations for new Cloud conversations. | 「极速」会跳过新云端对话的所有命令确认。 | The same for Cloud |  |
+| Couldn’t save the permissions on the computer. | 无法把权限保存到电脑上。 | The computer refused another permission. With Retry | What the computer wrote, Failed to sync |
+| Your computer is offline. Connect it to change the permissions. | 电脑已离线，连接后才能修改权限。 | Another permission was picked while the computer can’t be reached | Paired Mac/PC is offline |
 | No Network | 无网络 | The phone itself has no network. In place of the name | No internet, Offline |
 | Sign in needed | 需要重新登录 | The computer is there, but the sign-in for it has ended | Session expired, Unauthorized |
 | Show them all | 全部显示 | What a tap on “9 more” does, read aloud | Expand, Load more |
@@ -647,6 +667,9 @@ That is iPhone. Android has the ripple.
 | Sign in again on {what}, then retry. | 请在 {what} 上重新登录，然后重试。 | The computer rejected this phone. what: its name | Unauthorized, HTTP 401 |
 | Loading {what} | 正在加载{what} | Only read aloud, while grey bars show. what: artifacts · 产物 | Loading… |
 | No matches for “{what}” | 没有找到“{what}” | A search without results | No results |
+| Last seen {what} | {what}在线 | After Offline, when we know it. what: a time in a line with other words, 2h ago · 2 小时前 | Last online, Last active |
+| {what} copied | 已复制{what} | The toast after a tap that copies. what: Path · 路径 | Copied to clipboard |
+| Connecting to {what} | 正在连接 {what} | Under grey bars or a ring, after 2 s. what: the computer’s name | Loading, Please wait |
 | Couldn’t find {what} | 没有找到 {what} | The computer doesn’t know a skill any more, under the message that asked for it. what: its name | Unknown skill, Skill not found |
 | Remove {what} | 移除 {what} | The ✕ of a chip, only read aloud. what: /automation | Remove workflow, Tap to remove |
 | {what}, command | {what}，命令 | A chip, only read aloud. what: /automation | Workflow |
@@ -654,7 +677,6 @@ That is iPhone. Android has the ripple.
 | {what}, plugin | {what}，插件 | A chip, only read aloud. what: its name | Extension |
 | {what}, file | {what}，文件 | A chip, only read aloud. what: its name | Document |
 | {what}, folder | {what}，文件夹 | A chip, only read aloud. what: its name | Directory |
-| Connecting to {what} | 正在连接 {what} | Under grey bars or a ring, after 2 s. what: the computer’s name | Loading, Please wait |
 | Project, {what} | 项目，{what} | Only read aloud, for the project above the composer. what: its name, or No Project · 无项目 | The name alone |
 | Computer, {what} | 电脑，{what} | Only read aloud, for the computer above the composer. what: its name | The name alone |
 

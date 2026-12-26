@@ -13,7 +13,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.FirstBaseline
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
@@ -22,7 +21,6 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
-import androidx.compose.ui.test.getAlignmentLinePosition
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -39,8 +37,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
 import dev.antigravity.android.core.ui.components.TimedLine
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
+import dev.antigravity.android.ui.chat.ActivityTaskRow
 import dev.antigravity.android.ui.chat.CascadeStepItemView
-import dev.antigravity.android.ui.chat.RunningTaskSubtitle
 import dev.antigravity.android.ui.chat.TurnElapsedClockText
 import dev.antigravity.android.ui.home.AgentsHomeScreen
 import dev.antigravity.android.ui.home.AgentsSidebarDrawerContent
@@ -400,42 +398,42 @@ class PageTimeUiTest {
         assertEquals(readsAtRest, reads)
     }
 
+    private fun task(status: CortexStepStatus, startedAtMs: Long = 0L, finishedAtMs: Long = 0L) = ConversationActivityTask(
+        id = "c1", kind = ActivityTaskKind.SHELL, title = "Run the tests", status = status,
+        startedAtEpochMs = startedAtMs, finishedAtEpochMs = finishedAtMs,
+    )
+
+    private fun taskTime() = composeRule.onNodeWithTag("activity-task-time-c1", useUnmergedTree = true)
+
     @Test
-    fun aRunningTaskCountsFromItsStartOrSaysOnlyThatItRuns() {
-        var task by mutableStateOf(
-            ConversationActivityTask(
-                id = "c1", kind = ActivityTaskKind.SHELL, title = "swift test", status = CortexStepStatus.IN_PROGRESS,
-                startedAtEpochMs = startMs - 42_000,
-            ),
-        )
-        show { RunningTaskSubtitle(task, rememberPageSeconds(), AppLanguage.ENGLISH) }
-        val clock = composeRule.onNodeWithTag("activity-task-clock-c1")
-        composeRule.onNodeWithText("Shell · Running ·").assertIsDisplayed()
-        clock.assertTextEquals("0:42").assertContentDescriptionEquals("42 seconds")
+    fun aRunningTaskCountsSecondsFromItsStartOrHasNoTime() {
+        var task by mutableStateOf(task(CortexStepStatus.IN_PROGRESS, startedAtMs = startMs - 42_000))
+        show { ActivityTaskRow(task, isOffline = false, seconds = rememberPageSeconds(), onOpen = {}) }
+        taskTime().assertTextEquals("0:42").assertContentDescriptionEquals("42 seconds")
 
         composeRule.mainClock.advanceTimeBy(1_000)
-        clock.assertTextEquals("0:43")
+        taskTime().assertTextEquals("0:43")
 
         task = task.copy(startedAtEpochMs = 0L)
         composeRule.waitForIdle()
-        clock.assertDoesNotExist()
-        composeRule.onNodeWithText("Shell · Running").assertIsDisplayed()
+        taskTime().assertDoesNotExist()
+        composeRule.onNodeWithText("Run the tests", useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test
-    fun theClockStandsOnTheLineOfTheChineseWordsBesideIt() {
-        val task = ConversationActivityTask(
-            id = "c1", kind = ActivityTaskKind.SHELL, title = "swift test", status = CortexStepStatus.IN_PROGRESS,
-            startedAtEpochMs = startMs - 42_000,
-        )
-        show(AppLanguage.ZH_HANS) { RunningTaskSubtitle(task, rememberPageSeconds(), AppLanguage.ZH_HANS) }
-        fun baseline(node: SemanticsNodeInteraction): Float =
-            (node.getUnclippedBoundsInRoot().top + node.getAlignmentLinePosition(FirstBaseline)).value
-        assertEquals(
-            baseline(composeRule.onNodeWithText("Shell · 运行中 ·")),
-            baseline(composeRule.onNodeWithTag("activity-task-clock-c1")),
-            0.5f,
-        )
+    fun aFinishedTaskCountsMinutesSinceItsEnd() {
+        show { ActivityTaskRow(task(CortexStepStatus.DONE, finishedAtMs = startMs), isOffline = false, rememberPageSeconds()) {} }
+        taskTime().assertTextEquals("now")
+        composeRule.mainClock.advanceTimeBy(60_000)
+        taskTime().assertTextEquals("1m").assertContentDescriptionEquals("1 minute ago")
+    }
+
+    @Test
+    fun aTaskOfAComputerThatIsGoneHasNoTime() {
+        val running = task(CortexStepStatus.IN_PROGRESS, startedAtMs = startMs - 42_000)
+        show { ActivityTaskRow(running, isOffline = true, rememberPageSeconds()) {} }
+        taskTime().assertDoesNotExist()
+        composeRule.onNodeWithTag("activity-task-line-c1", useUnmergedTree = true).assertTextEquals("Not live")
     }
 
     @Test

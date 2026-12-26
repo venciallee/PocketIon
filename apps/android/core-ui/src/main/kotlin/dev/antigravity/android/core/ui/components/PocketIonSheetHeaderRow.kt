@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
@@ -36,7 +37,7 @@ import dev.antigravity.shared.model.UeWords
 
 /** From here a title gets a second line instead of being cut. */
 @Composable
-internal fun isLargeText(): Boolean = LocalDensity.current.fontScale >= LocalPocketIonStyle.current.typography.largeTextFrom
+fun isLargeText(): Boolean = LocalDensity.current.fontScale >= LocalPocketIonStyle.current.typography.largeTextFrom
 
 /**
  * The first line of a sheet, with the room above it and half of the room under it. The other half is the list's, so that
@@ -68,17 +69,44 @@ internal fun SheetHeaderRow(
             is SheetHeader.Title -> SheetTitle(header, tags, Modifier.weight(1f))
             is SheetHeader.Search -> SheetSearchField(header, tags, onFieldFocus, Modifier.weight(1f))
         }
-        if (action != null) {
-            PocketIonTextActionButton(
-                text = action.text,
-                onClick = action.onClick,
-                enabled = action.enabled,
-                size = PocketIonButtonSize.REGULAR_48,
-                horizontalPadding = spacing.s12,
-                // Its words end where the boxes do.
-                modifier = Modifier.overhangEnd(spacing.s12).testTag(tags.action),
-            )
+        if (action != null) SheetActionButton(action, tags.action)
+    }
+}
+
+@Composable
+private fun SheetActionButton(action: SheetAction, tag: String) {
+    val style = LocalPocketIonStyle.current
+    val beside = (PocketIonPopupSpec.headerHeight - style.iconSizes.androidBar) / 2
+    if (action.isWorking) {
+        Box(
+            modifier = Modifier
+                .overhangEnd(beside)
+                .size(PocketIonPopupSpec.headerHeight)
+                .semantics { contentDescription = action.text }
+                .testTag(tag),
+            contentAlignment = Alignment.Center,
+        ) {
+            AntigravityThinSpinner(size = style.iconSizes.toolbar, tint = style.colors.inkSecondary)
         }
+    } else if (action.icon == null) {
+        PocketIonTextActionButton(
+            text = action.text,
+            onClick = action.onClick,
+            enabled = action.enabled,
+            size = PocketIonButtonSize.REGULAR_48,
+            horizontalPadding = style.spacing.s12,
+            // Its words end where the boxes do.
+            modifier = Modifier.overhangEnd(style.spacing.s12).testTag(tag),
+        )
+    } else {
+        PocketIonTopBarIconButton(
+            icon = action.icon,
+            contentDescription = action.text,
+            onClick = action.onClick,
+            enabled = action.enabled,
+            iconSize = style.iconSizes.androidBar,
+            modifier = Modifier.overhangEnd(beside).testTag(tag),
+        )
     }
 }
 
@@ -135,16 +163,23 @@ private fun SheetSearchField(
                 RoundedCornerShape(PocketIonPopupSpec.fieldHeight / 2),
             )
             // The cross ends as far from the side as the glass starts.
-            .padding(start = spacing.s16, end = if (header.query.isEmpty()) spacing.s16 else spacing.s4),
+            .padding(
+                start = if (header.onBack == null) spacing.s16 else spacing.s4,
+                end = if (header.query.isEmpty()) spacing.s16 else spacing.s4,
+            ),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(spacing.s16),
+        horizontalArrangement = Arrangement.spacedBy(if (header.onBack == null) spacing.s16 else spacing.s4),
     ) {
-        Icon(
-            imageVector = LineGlyphs.Search,
-            contentDescription = null,
-            tint = colors.inkSecondary,
-            modifier = Modifier.size(style.iconSizes.androidBar),
-        )
+        if (header.onBack != null) {
+            AntigravityBackButton(onClick = header.onBack, modifier = Modifier.testTag(tags.back))
+        } else {
+            Icon(
+                imageVector = LineGlyphs.Search,
+                contentDescription = null,
+                tint = colors.inkSecondary,
+                modifier = Modifier.size(style.iconSizes.androidBar),
+            )
+        }
         BasicTextField(
             value = header.query,
             onValueChange = header.onQueryChange,

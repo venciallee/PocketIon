@@ -1,76 +1,58 @@
 package dev.antigravity.android.ui.chat
 
+import android.content.Context
 import android.net.Uri
-import androidx.activity.compose.BackHandler
+import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Terminal
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CheckboxDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import dev.antigravity.android.core.ui.components.AntigravityFileIcon
-import dev.antigravity.android.core.ui.components.AntigravityFileIconContainer
-import dev.antigravity.android.core.ui.components.AntigravityMaterialSearchBarPill
-import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
-import dev.antigravity.android.core.ui.components.PocketIonButtonSize
 import dev.antigravity.android.core.ui.components.PocketIonHostLabel
 import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
 import dev.antigravity.android.core.ui.components.PocketIonListRow
 import dev.antigravity.android.core.ui.components.PocketIonModalSheet
-import dev.antigravity.android.core.ui.components.PocketIonPageSection
-import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
-import dev.antigravity.android.core.ui.components.PocketIonRowRhythm
-import dev.antigravity.android.core.ui.components.PocketIonSegmentedGroup
-import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
-import dev.antigravity.android.core.ui.components.TimedLine
-import dev.antigravity.android.core.ui.components.pocketIonSegmentedShape
-import dev.antigravity.android.core.ui.icons.LineGlyphs
+import dev.antigravity.android.core.ui.components.SheetHeader
+import dev.antigravity.android.core.ui.components.SheetKind
+import dev.antigravity.android.core.ui.components.SheetLastRow
+import dev.antigravity.android.core.ui.components.SheetListScope
+import dev.antigravity.android.core.ui.components.isLargeText
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.icons.toAccentSlot
 import dev.antigravity.android.core.ui.icons.toMaterialIcon
@@ -80,29 +62,45 @@ import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.android.core.ui.theme.wholeLines
 import dev.antigravity.android.ui.home.AgentsHomeScreen
-import dev.antigravity.android.ui.time.LocalPageNow
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.ActionFeedback
+import dev.antigravity.shared.model.AgentPermissionPreset
+import dev.antigravity.shared.model.AgentsHostFilterScope
+import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.AppLanguage
+import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.ContextCandidateCategory
-import dev.antigravity.shared.model.ContextCandidateItem
 import dev.antigravity.shared.model.MentionContextEngine
 import dev.antigravity.shared.model.ProjectRuntimeTarget
 import dev.antigravity.shared.model.RemoteFolderPathUtils
-import dev.antigravity.shared.model.WorkspaceFileSearchItem
-import dev.antigravity.shared.model.WorkspaceFileSearchResult
+import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.model.localizedTitle
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
+private const val BROWSER_COMMAND = "/browser"
+private const val MENTION_TOKEN = "@"
+private const val DRIVE_TOKEN = "@drive:"
+private const val MAX_PHOTOS = 5
+private val TileHeight = 64.dp
+
+/** What was opened from the first page, in the same sheet. */
+private sealed interface AddContextPage {
+    data class Picker(val category: ContextCandidateCategory) : AddContextPage
+    data object Permission : AddContextPage
+}
+
 /**
- * Add Context (UE v5): two tiles for what is on the phone, `Workspace & tools` with the computer they come from, and the
- * permission new conversations start with. The sheet is as tall as its content. A row says what its tap does; one that
- * adds something carries a check once it has. Files and Folder open the picker below.
+ * What to put next to a message (`v2-and-add-context`): something from this phone, from the project, or a command, and what
+ * the agent may do on its own. A row says what its tap does. Files, folders and the permission open in the same sheet.
+ *
+ * @param actionScope outlives the sheet, so that closing it doesn't stop a permission on its way to the computer.
  */
 @Composable
 fun AddContextSheetScreen(
@@ -117,1399 +115,532 @@ fun AddContextSheetScreen(
     onTriggerActions: (() -> Unit)? = null,
     onActivateBrowserWorkflow: (() -> Unit)? = null,
     onOpenDriveSetup: (() -> Unit)? = null,
-    onOpenModelSheet: (() -> Unit)? = null,
-    onOpenPermissionsSheet: (() -> Unit)? = null,
+    onOpenSettings: () -> Unit = {},
+    actionScope: CoroutineScope? = null,
     modifier: Modifier = Modifier,
 ) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val spacing = style.spacing
-    val radii = style.radii
-    val lang = LocalAppLanguage.current
+    val language = LocalAppLanguage.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-
-    val workspaceState by coordinator.workspaceStore.state.collectAsStateWithLifecycle()
-    val connectionState by coordinator.connectionState.collectAsStateWithLifecycle()
-    val syncState by coordinator.syncState.collectAsStateWithLifecycle()
-    val settingsState by coordinator.settingsStore.state.collectAsStateWithLifecycle()
     val activeCascadeId by remember(coordinator) {
         coordinator.chatState.map { it.activeCascadeId }.distinctUntilChanged()
-    }.collectAsStateWithLifecycle(
-        initialValue = remember(coordinator) { coordinator.chatState.value.activeCascadeId },
+    }.collectAsStateWithLifecycle(initialValue = remember(coordinator) { coordinator.chatState.value.activeCascadeId })
+    val sync by coordinator.syncState.collectAsStateWithLifecycle()
+    val conversation = remember(sync.summaries, activeCascadeId) { sync.summaries.firstOrNull { it.cascadeId == activeCascadeId } }
+    val place = rememberAddContextPlace(coordinator, conversation, workspaceUriOverride, isCloudSessionOverride, instanceUuidOverride)
+    val permissionTarget = PermissionTarget(
+        isRemote = place.isCloud,
+        isGlobal = isNewConversationContext,
+        cascadeId = activeCascadeId.takeIf { it.isNotBlank() && !isNewConversationContext },
     )
-    val isBrowserWorkflowAttached by remember(coordinator) {
-        coordinator.chatState.map { it.composerWorkflowCommand?.trim() == "/browser" }.distinctUntilChanged()
-    }.collectAsStateWithLifecycle(
-        initialValue = remember(coordinator) { coordinator.chatState.value.composerWorkflowCommand?.trim() == "/browser" },
-    )
-
-    val activeSummary = remember(syncState.summaries, activeCascadeId) {
-        syncState.summaries.firstOrNull { it.cascadeId == activeCascadeId }
-    }
-    val selectedNamedProject = remember(workspaceState.selectedProjectId, workspaceState.projects) {
-        if (dev.antigravity.shared.model.AntigravityCloudDetector.isNoProjectSlug(workspaceState.selectedProjectId)) {
-            null
-        } else {
-            workspaceState.projects.firstOrNull { !it.isNoProject && it.id == workspaceState.selectedProjectId }
-        }
-    }
-    val activeWorkspaceUri = workspaceUriOverride?.takeIf { it.isNotBlank() }
-        ?: activeSummary?.workspaceUri?.takeIf { it.isNotBlank() }
-        ?: selectedNamedProject?.workspaceUri
-        ?: ""
-    val isCloudSession = isCloudSessionOverride
-        ?: activeSummary?.isCloud
-        ?: selectedNamedProject?.let { it.runtime == ProjectRuntimeTarget.CLOUD }
-        ?: (connectionState.selectedHostScope is dev.antigravity.shared.model.AgentsHostFilterScope.AntigravityCloud)
-    val resolvedInstanceUuid = instanceUuidOverride?.takeIf { it.isNotBlank() }
-        ?: activeSummary?.originInstanceUuid?.takeIf { it.isNotBlank() }
-        ?: selectedNamedProject?.originInstanceUuid?.takeIf { it.isNotBlank() }
-        ?: (connectionState.selectedHostScope as? dev.antigravity.shared.model.AgentsHostFilterScope.LocalHost)
-            ?.id
-            ?.takeIf { it.isNotBlank() }
-    val hostName = connectionState.knownHosts
-        .firstOrNull { it.instanceId == resolvedInstanceUuid }
-        ?.hostname
-        ?.takeIf { it.isNotBlank() }
-        ?: connectionState.activeHost?.hostname?.takeIf { it.isNotBlank() }
-        ?: lang.t("Desktop", "桌面设备")
-    val isHostOnline = coordinator.isVerificationMode || connectionState.isLocalHostOnline(
-        resolvedInstanceUuid ?: connectionState.activeHost?.instanceId.orEmpty(),
-        hostName,
-    )
-    val isGoogleDriveEnabled = remember(settingsState.customizations.plugins) {
-        MentionContextEngine.hasGoogleDrivePluginEnabled(settingsState.customizations.plugins)
-    }
-
-    val activePermissionPreset = remember(settingsState, activeCascadeId, activeSummary, isCloudSession, isNewConversationContext) {
-        if (isNewConversationContext) {
-            settingsState.permissionPresetFor(isRemote = isCloudSession)
-        } else {
-            val targetCascadeId = activeCascadeId.takeIf { it.isNotBlank() }
-            settingsState.effectivePermissionPresetFor(
-                cascadeId = targetCascadeId,
-                isRemote = isCloudSession,
-                summaryOverride = activeSummary?.permissionPreset,
-            )
-        }
-    }
-
-    var drilldownCategory by remember { mutableStateOf<ContextCandidateCategory?>(null) }
-    var searchQuery by remember { mutableStateOf("") }
-
-    LaunchedEffect(
-        isCloudSession,
-        connectionState.isConnected,
-        activeWorkspaceUri,
-        resolvedInstanceUuid,
-        syncState.workspaces,
-        workspaceState.projects,
-    ) {
-        if (coordinator.isVerificationMode || isCloudSession || !connectionState.isConnected) {
-            return@LaunchedEffect
-        }
-        val prewarmRoot = coordinator.resolveWorkspaceBrowseRootUri(
-            workspaceUri = activeWorkspaceUri,
-            instanceUuidOverride = resolvedInstanceUuid,
-        ).orEmpty()
-        if (prewarmRoot.isBlank()) {
-            return@LaunchedEffect
-        }
-        try {
-            coordinator.browseWorkspaceDirectoryForMention(
-                directoryPath = "",
-                workspaceRootUri = prewarmRoot,
-                isCloudSession = false,
-                instanceUuidOverride = resolvedInstanceUuid,
-                forceRefresh = false,
-            )
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Throwable) {
-        }
-    }
+    var page by remember { mutableStateOf<AddContextPage?>(null) }
+    val firstFolder = rememberFirstFolder(coordinator, place)
 
     fun addFromPhone(uris: List<Uri>, preferImageKind: Boolean) {
+        if (uris.isEmpty()) return
         scope.launch {
-            val store = coordinator.workspaceStore
-            val loaded = loadMediaAttachments(
-                context = context,
-                uris = uris,
-                existing = store.state.value.attachedComposerChips,
-                preferImageKind = preferImageKind,
-            )
-            loaded.chips.forEach(store::addComposerChip)
-            store.setComposerChips(rebalanceInlineImageChipsIfNeeded(store.state.value.attachedComposerChips))
-            if (loaded.failedNames.isNotEmpty()) {
-                coordinator.postActionFeedback(
-                    ActionFeedback.failedAttachments(id = UUID.randomUUID().toString(), names = loaded.failedNames),
-                )
-            }
+            coordinator.addFromPhone(context, uris, preferImageKind)
             onDismiss()
         }
     }
-
-    val photoPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 5),
-    ) { uris ->
-        if (uris.isEmpty()) return@rememberLauncherForActivityResult
-        addFromPhone(uris, preferImageKind = true)
+    val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(maxItems = MAX_PHOTOS)) {
+        addFromPhone(it, preferImageKind = true)
     }
-
-    val deviceFilePickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenMultipleDocuments(),
-    ) { uris ->
-        if (uris.isEmpty()) return@rememberLauncherForActivityResult
-        addFromPhone(uris, preferImageKind = false)
+    val phoneFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) {
+        addFromPhone(it, preferImageKind = false)
     }
+    val actions = AddContextActions(
+        coordinator = coordinator,
+        onDismiss = onDismiss,
+        onTriggerMentions = onTriggerMentions,
+        onTriggerActions = onTriggerActions,
+        onActivateBrowserWorkflow = onActivateBrowserWorkflow,
+        onOpenDriveSetup = onOpenDriveSetup,
+        onOpen = { page = it },
+    )
+    val rows = rememberAddContextRows(coordinator, place, actions)
+    val preset = rememberActivePreset(coordinator, permissionTarget, conversation)
 
-    val homeBackdrop: (@Composable androidx.compose.foundation.layout.BoxScope.() -> Unit)? = if (showHomeBackdrop) {
-        {
-            AgentsHomeScreen(
-                coordinator = coordinator,
-                onOpenSidebar = {},
-                onOpenConversation = {},
-                highlightAddContextButton = true,
-                showNeedsApprovalBanner = false,
-                showSearchAction = false,
-                showHostChevron = false,
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
-    } else {
-        null
-    }
-
-    if (drilldownCategory == null) {
-        val workspaceEntries = buildList {
-            if (coordinator.isVerificationMode || !isCloudSession) {
-                add(
-                    AddContextRowSpec(
-                        icon = SolidGlyphs.File,
-                        slot = PocketIonAccentSlot.VIOLET,
-                        title = tr("Files", "文件"),
-                        subtitle = tr("Browse workspace files", "浏览工作区文件"),
-                        testTag = "ctx-menu-files",
-                        onClick = {
-                            searchQuery = ""
-                            drilldownCategory = ContextCandidateCategory.FILES
-                        },
-                    ),
-                )
-                add(
-                    AddContextRowSpec(
-                        icon = SolidGlyphs.Folder,
-                        slot = PocketIonAccentSlot.NEUTRAL,
-                        title = tr("Folder", "文件夹"),
-                        subtitle = tr("Attach a workspace directory", "附加工作区目录"),
-                        testTag = "ctx-menu-folder",
-                        onClick = {
-                            searchQuery = ""
-                            drilldownCategory = ContextCandidateCategory.FOLDER
-                        },
-                    ),
-                )
-            }
-            add(
-                AddContextRowSpec(
-                    icon = SolidGlyphs.At,
-                    slot = PocketIonAccentSlot.ION_BLUE,
-                    title = tr("Mentions", "引用"),
-                    subtitle = if (isCloudSession) {
-                        tr("Rules & past conversations", "规则与历史对话")
-                    } else {
-                        tr("Rules, conversations & plugins", "规则、历史对话与插件")
-                    },
-                    testTag = "ctx-menu-mentions",
-                    onClick = {
-                        if (coordinator.isVerificationMode) {
-                            drilldownCategory = ContextCandidateCategory.MENTIONS
-                        } else {
-                            if (onTriggerMentions != null) {
-                                onTriggerMentions("@")
-                            } else {
-                                coordinator.chatStore.setDraftInputText(
-                                    MentionContextEngine.appendMentionTrigger(
-                                        coordinator.chatState.value.draftInputText,
-                                        token = "@",
-                                    ),
-                                )
-                            }
-                            onDismiss()
-                        }
-                    },
-                ),
-            )
-            add(
-                AddContextRowSpec(
-                    icon = Icons.Rounded.Terminal,
-                    slot = PocketIonAccentSlot.CYAN,
-                    title = tr("Actions", "快捷指令"),
-                    subtitle = if (isCloudSession) {
-                        tr("Commands & built-in skills", "指令与内置技能")
-                    } else {
-                        tr("Commands, skills & workflows", "指令、技能与工作流")
-                    },
-                    testTag = "ctx-menu-actions",
-                    onClick = {
-                        if (onTriggerActions != null) {
-                            onTriggerActions()
-                        } else {
-                            val prepared = MentionContextEngine.prepareSlashTriggerDraft(
-                                coordinator.chatState.value.draftInputText,
-                            )
-                            if (prepared != null) {
-                                coordinator.chatStore.setDraftInputText(prepared)
-                            }
-                        }
-                        onDismiss()
-                    },
-                ),
-            )
-            add(
-                AddContextRowSpec(
-                    icon = SolidGlyphs.Globe,
-                    slot = PocketIonAccentSlot.EMERALD,
-                    title = tr("Browser", "浏览器"),
-                    subtitle = tr("Adds /browser to your message", "在消息中添加 /browser"),
-                    testTag = "ctx-menu-browser",
-                    opensPage = false,
-                    isAdded = isBrowserWorkflowAttached,
-                    onClick = {
-                        if (onActivateBrowserWorkflow != null) {
-                            onActivateBrowserWorkflow()
-                        } else {
-                            coordinator.chatStore.setComposerWorkflowCommand("/browser")
-                        }
-                        onDismiss()
-                    },
-                ),
-            )
-            if (!isCloudSession && isGoogleDriveEnabled) {
-                add(
-                    AddContextRowSpec(
-                        icon = SolidGlyphs.Drive,
-                        slot = PocketIonAccentSlot.VIOLET,
-                        title = tr("Drive", "云端硬盘"),
-                        subtitle = tr("Search Google Drive with @drive:", "使用 @drive: 搜索云端硬盘文件"),
-                        testTag = "ctx-menu-drive",
-                        onClick = {
-                            if (coordinator.isVerificationMode) {
-                                if (onOpenDriveSetup != null) {
-                                    onOpenDriveSetup()
-                                    onDismiss()
-                                } else {
-                                    drilldownCategory = ContextCandidateCategory.DRIVE
-                                }
-                            } else {
-                                if (onTriggerMentions != null) {
-                                    onTriggerMentions("@drive:")
-                                } else {
-                                    coordinator.chatStore.setDraftInputText(
-                                        MentionContextEngine.appendMentionTrigger(
-                                            coordinator.chatState.value.draftInputText,
-                                            token = "@drive:",
-                                        ),
-                                    )
-                                }
-                                onDismiss()
-                            }
-                        },
-                    ),
-                )
-            }
-        }
-
+    val canvas = if (showHomeBackdrop) LocalPocketIonStyle.current.colors.canvasObsidian else Color.Transparent
+    Box(modifier = modifier.background(canvas)) {
+        if (showHomeBackdrop) AddContextBackdrop(coordinator)
         PocketIonModalSheet(
-            title = tr("Add Context", "添加上下文"),
+            kind = SheetKind.Short,
+            header = SheetHeader.Title(language.t("Add Context", "添加上下文")),
             onDismiss = onDismiss,
-            modifier = modifier.background(if (showHomeBackdrop) colors.canvasObsidian else Color.Transparent),
-            sheetModifier = Modifier.testTag("add-context-popover"),
-            showCloseButton = true,
-            closeTestTag = "btn-add-context-close",
-            backdrop = homeBackdrop,
-            contentPadding = PaddingValues(start = spacing.s16, end = spacing.s16, bottom = spacing.s24),
-            alignHeaderToContentEdge = true,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(spacing.sectionGap),
-            ) {
-                // What is on this phone
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(spacing.s10),
-                ) {
-                    AddContextMediaTile(
-                        icon = SolidGlyphs.Photo,
-                        slot = PocketIonAccentSlot.CORAL,
-                        title = tr("Photos", "相册"),
-                        onClick = {
-                            photoPickerLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                            )
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("ctx-menu-photos"),
-                    )
-                    AddContextMediaTile(
-                        icon = SolidGlyphs.File,
-                        slot = PocketIonAccentSlot.CYAN,
-                        title = tr("Device Files", "本地文件"),
-                        onClick = {
-                            deviceFilePickerLauncher.launch(arrayOf("image/*", "application/pdf", "*/*"))
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("ctx-menu-device-file"),
-                    )
-                }
-
-                if (isCloudSession) {
-                    AddContextToolRows(workspaceEntries)
-                } else {
-                    PocketIonPageSection(
-                        title = tr("Workspace & tools", "工作区与工具"),
-                        trailing = {
-                            PocketIonHostLabel(
-                                name = hostName,
-                                slot = if (isHostOnline) PocketIonAccentSlot.EMERALD else PocketIonAccentSlot.AMBER,
-                                modifier = Modifier.testTag("add-context-host"),
-                            )
-                        },
-                    ) {
-                        AddContextToolRows(workspaceEntries)
-                    }
-                }
-
-                PocketIonPageSection(
-                    title = if (isNewConversationContext) {
-                        tr("New conversations", "新会话默认")
-                    } else {
-                        tr("This conversation", "当前会话")
-                    },
-                ) {
-                    PocketIonSegmentedGroup {
-                        PocketIonListRow(
-                            title = tr("Permission", "权限"),
-                            titleWeight = FontWeight.Normal,
-                            trailingValue = activePermissionPreset.localizedTitle(lang),
-                            rhythm = PocketIonRowRhythm.ANDROID_M3,
-                            segmentPosition = PocketIonSegmentedPosition.SINGLE,
-                            containerColor = colors.surfacePopover,
-                            showChevron = true,
-                            onClick = {
-                                if (onOpenPermissionsSheet != null) {
-                                    onOpenPermissionsSheet()
-                                } else {
-                                    onDismiss()
-                                }
-                            },
-                            leadingContent = {
-                                PocketIonLeadingIconBox(
-                                    icon = activePermissionPreset.semanticIcon.toMaterialIcon(),
-                                    slot = activePermissionPreset.toAccentSlot(),
-                                )
-                            },
-                            modifier = Modifier.testTag("ctx-menu-permission"),
+            modifier = Modifier.testTag("add-context-popover"),
+            lastRow = firstFolder.lastRow(language),
+            page = page?.let { opened ->
+                {
+                    when (opened) {
+                        is AddContextPage.Picker -> AddContextPickerPage(
+                            coordinator = coordinator,
+                            place = place,
+                            category = opened.category,
+                            onBack = { page = null },
+                            onDismiss = onDismiss,
+                        )
+                        AddContextPage.Permission -> PermissionsPage(
+                            coordinator = coordinator,
+                            target = permissionTarget,
+                            actionScope = actionScope,
+                            onBack = { page = null },
+                            onDismiss = onDismiss,
+                            onOpenSettings = onOpenSettings,
                         )
                     }
                 }
-            }
-        }
-    } else {
-        // Multi-select workspace file/folder picker (LazyColumn with stable keys per SKILL.md Section 4)
-        var liveSearchResult by remember(drilldownCategory, activeWorkspaceUri) {
-            mutableStateOf(WorkspaceFileSearchResult.empty)
-        }
-        var isSearchingLiveFiles by remember(drilldownCategory, activeWorkspaceUri) {
-            mutableStateOf(false)
-        }
-        var searchRetryNonce by remember(drilldownCategory, activeWorkspaceUri) {
-            mutableStateOf(0)
-        }
-        var consumedRetryNonce by remember(drilldownCategory, activeWorkspaceUri) {
-            mutableStateOf(0)
-        }
-        var activeBrowseRootUri by remember(drilldownCategory, activeWorkspaceUri) {
-            mutableStateOf("")
-        }
-        var currentBrowsePath by remember(drilldownCategory, activeWorkspaceUri) {
-            mutableStateOf("")
-        }
-        var isUsingDirectoryBrowse by remember(drilldownCategory, activeWorkspaceUri) {
-            mutableStateOf(false)
-        }
-        var directoryEntries by remember(drilldownCategory, activeWorkspaceUri) {
-            mutableStateOf<List<WorkspaceFileSearchItem>>(emptyList())
-        }
-        var liveSelectedIds by remember(drilldownCategory) { mutableStateOf(emptySet<String>()) }
-        var liveSelectedCandidatesById by remember(drilldownCategory) {
-            mutableStateOf<Map<String, ContextCandidateItem>>(emptyMap())
-        }
-
-        val resolvedBrowseRootUri = remember(
-            activeBrowseRootUri,
-            activeWorkspaceUri,
-            resolvedInstanceUuid,
-            syncState.workspaces,
-            workspaceState.projects,
-        ) {
-            if (activeBrowseRootUri.isNotBlank()) {
-                activeBrowseRootUri
-            } else {
-                coordinator.resolveWorkspaceBrowseRootUri(
-                    workspaceUri = activeWorkspaceUri,
-                    instanceUuidOverride = resolvedInstanceUuid,
-                ).orEmpty()
-            }
-        }
-        val normalizedBrowseRootPath = remember(resolvedBrowseRootUri) {
-            if (resolvedBrowseRootUri.isBlank()) {
-                ""
-            } else {
-                RemoteFolderPathUtils.fileUriToPath(resolvedBrowseRootUri).trimEnd('/').ifEmpty { "/" }
-            }
-        }
-        val trimmedSearchQuery = searchQuery.trim()
-        val isBrowsingDirectory = !coordinator.isVerificationMode &&
-            trimmedSearchQuery.isEmpty() &&
-            isUsingDirectoryBrowse
-        val canNavigateUpDirectory = isBrowsingDirectory && (
-            activeBrowseRootUri.isNotBlank() ||
-                (currentBrowsePath.isNotBlank() && currentBrowsePath != normalizedBrowseRootPath)
-            )
-        val breadcrumbs = remember(
-            isBrowsingDirectory,
-            canNavigateUpDirectory,
-            activeBrowseRootUri,
-            normalizedBrowseRootPath,
-            currentBrowsePath,
-            lang,
-        ) {
-            if (!canNavigateUpDirectory) {
-                emptyList()
-            } else {
-                buildList {
-                    if (activeBrowseRootUri.isNotBlank()) {
-                        add(
-                            WorkspaceDirectoryBreadcrumb(
-                                id = "root-workspaces",
-                                label = if (lang == AppLanguage.ZH_HANS) "工作区" else "Workspaces",
-                                targetPath = "",
-                                clearsRoot = true,
-                            ),
-                        )
-                    }
-                    if (normalizedBrowseRootPath.isNotBlank()) {
-                        val rootName = RemoteFolderPathUtils.basename(normalizedBrowseRootPath).ifEmpty { "/" }
-                        add(
-                            WorkspaceDirectoryBreadcrumb(
-                                id = "root:$normalizedBrowseRootPath",
-                                label = rootName,
-                                targetPath = if (activeBrowseRootUri.isBlank()) "" else normalizedBrowseRootPath,
-                                clearsRoot = false,
-                            ),
-                        )
-                        val prefix = if (normalizedBrowseRootPath == "/") "/" else "$normalizedBrowseRootPath/"
-                        if (currentBrowsePath.startsWith(prefix)) {
-                            val relative = currentBrowsePath.removePrefix(prefix)
-                            var running = if (normalizedBrowseRootPath == "/") "" else normalizedBrowseRootPath
-                            for (segment in relative.split('/').filter { it.isNotEmpty() }) {
-                                running = "$running/$segment"
-                                add(
-                                    WorkspaceDirectoryBreadcrumb(
-                                        id = "dir:$running",
-                                        label = segment,
-                                        targetPath = running,
-                                        clearsRoot = false,
-                                    ),
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        val breadcrumbScrollState = rememberScrollState()
-        LaunchedEffect(currentBrowsePath, breadcrumbs.size) {
-            if (breadcrumbs.isNotEmpty()) {
-                breadcrumbScrollState.animateScrollTo(breadcrumbScrollState.maxValue)
-            }
-        }
-
-        val navigateIntoDirectory: (WorkspaceFileSearchItem) -> Unit = { item ->
-            val nextPath = RemoteFolderPathUtils.fileUriToPath(item.uri).trimEnd('/').ifEmpty { "/" }
-            if (resolvedBrowseRootUri.isBlank()) {
-                activeBrowseRootUri = item.uri
-            }
-            currentBrowsePath = nextPath
-            directoryEntries = emptyList()
-            liveSearchResult = WorkspaceFileSearchResult.empty
-        }
-        val navigateUpDirectory: () -> Unit = {
-            directoryEntries = emptyList()
-            liveSearchResult = WorkspaceFileSearchResult.empty
-            if (currentBrowsePath.isBlank() || currentBrowsePath == normalizedBrowseRootPath) {
-                activeBrowseRootUri = ""
-                currentBrowsePath = ""
-            } else {
-                val parent = RemoteFolderPathUtils.parentPath(currentBrowsePath).orEmpty()
-                currentBrowsePath = if (
-                    parent.isBlank() ||
-                    parent == normalizedBrowseRootPath ||
-                    (normalizedBrowseRootPath.isNotBlank() && !parent.startsWith(normalizedBrowseRootPath))
-                ) {
-                    if (activeBrowseRootUri.isBlank()) "" else normalizedBrowseRootPath
-                } else {
-                    parent
-                }
-            }
-        }
-        val handleBackAction: () -> Unit = {
-            if (canNavigateUpDirectory) {
-                navigateUpDirectory()
-            } else {
-                drilldownCategory = null
-            }
-        }
-
-        LaunchedEffect(
-            drilldownCategory,
-            searchQuery,
-            activeWorkspaceUri,
-            activeBrowseRootUri,
-            currentBrowsePath,
-            isCloudSession,
-            resolvedInstanceUuid,
-            searchRetryNonce,
-        ) {
-            if (coordinator.isVerificationMode || isCloudSession) {
-                isSearchingLiveFiles = false
-                return@LaunchedEffect
-            }
-            if (drilldownCategory != ContextCandidateCategory.FILES && drilldownCategory != ContextCandidateCategory.FOLDER) {
-                isSearchingLiveFiles = false
-                return@LaunchedEffect
-            }
-            isSearchingLiveFiles = true
-            val forceRefresh = searchRetryNonce != consumedRetryNonce
-            consumedRetryNonce = searchRetryNonce
-            val trimmed = searchQuery.trim()
-            val effectiveRoot = resolvedBrowseRootUri
-
-            if (trimmed.isEmpty()) {
-                val showDirectoryListing: (WorkspaceFileSearchResult) -> Unit = { listing ->
-                    isUsingDirectoryBrowse = true
-                    directoryEntries = listing.files
-                    liveSearchResult = listing
-                }
-                val browseRes = try {
-                    coordinator.browseWorkspaceDirectoryForMentionWithProgress(
-                        directoryPath = currentBrowsePath,
-                        workspaceRootUri = effectiveRoot.takeIf { it.isNotBlank() },
-                        isCloudSession = false,
-                        instanceUuidOverride = resolvedInstanceUuid,
-                        forceRefresh = forceRefresh,
-                        onCachedResult = showDirectoryListing,
-                    )
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (err: Throwable) {
-                    WorkspaceFileSearchResult(
-                        files = directoryEntries,
-                        errorMessage = dev.antigravity.shared.protocol.ProtocolCompatibilityEngine.formatUserFacingRpcError(err),
-                    )
-                }
-                if (browseRes != null) {
-                    showDirectoryListing(browseRes)
-                    isSearchingLiveFiles = false
-                    return@LaunchedEffect
-                }
-                // Host does not support ReadDir (or no local workspace root yet): fall back to flat SearchFiles
-                isUsingDirectoryBrowse = false
-                directoryEntries = emptyList()
-                liveSearchResult = try {
-                    coordinator.searchWorkspaceFilesForMentionWithProgress(
-                        query = "",
-                        workspaceUri = effectiveRoot.ifBlank { activeWorkspaceUri },
-                        isCloudSession = false,
-                        instanceUuidOverride = resolvedInstanceUuid,
-                        limit = 50,
-                        onPartialResult = { liveSearchResult = it },
-                    )
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (err: Throwable) {
-                    WorkspaceFileSearchResult(
-                        files = liveSearchResult.files,
-                        errorMessage = dev.antigravity.shared.protocol.ProtocolCompatibilityEngine.formatUserFacingRpcError(err),
-                    )
-                }
-                isSearchingLiveFiles = false
-                return@LaunchedEffect
-            }
-
-            liveSearchResult = try {
-                coordinator.searchWorkspaceFilesForMentionWithProgress(
-                    query = searchQuery,
-                    workspaceUri = effectiveRoot.ifBlank { activeWorkspaceUri },
-                    isCloudSession = false,
-                    instanceUuidOverride = resolvedInstanceUuid,
-                    limit = 50,
-                    previousFiles = liveSearchResult.files,
-                    typingDebounceMs = 180L,
-                    onPartialResult = { liveSearchResult = it },
-                )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (err: Throwable) {
-                WorkspaceFileSearchResult(
-                    files = liveSearchResult.files,
-                    errorMessage = dev.antigravity.shared.protocol.ProtocolCompatibilityEngine.formatUserFacingRpcError(err),
-                )
-            }
-            isSearchingLiveFiles = false
-        }
-
-        val toDirectoryCandidate: (WorkspaceFileSearchItem) -> ContextCandidateItem = { item ->
-            val normPath = item.path.trim()
-            val category = if (item.isDirectory) ContextCandidateCategory.FOLDER else ContextCandidateCategory.FILES
-            val title = item.displayName.ifBlank { normPath.substringAfterLast('/') }
-            val dirSubtitle = normPath.substringBeforeLast('/', "").ifBlank { normPath }
-            val wsBase = resolvedBrowseRootUri.ifBlank { activeWorkspaceUri }
-            val resolvedUri = item.uri.ifBlank {
-                if (normPath.startsWith("/")) {
-                    "file://$normPath"
-                } else if (wsBase.isNotBlank() && !wsBase.startsWith("cloud://")) {
-                    "file://${wsBase.removePrefix("file://").trimEnd('/')}/$normPath"
-                } else {
-                    "antigravity://file/$normPath"
-                }
-            }
-            ContextCandidateItem(
-                id = "file:$normPath",
-                category = category,
-                title = title,
-                subtitle = if (item.isRecent) "Recently opened · $dirSubtitle" else dirSubtitle,
-                chipLabel = "@$title",
-                targetUri = resolvedUri,
-                isRecent = item.isRecent,
-            )
-        }
-
-        val browseFolders = remember(isBrowsingDirectory, directoryEntries) {
-            if (isBrowsingDirectory) directoryEntries.filter { it.isDirectory } else emptyList()
-        }
-        val browseFiles = remember(isBrowsingDirectory, drilldownCategory, directoryEntries) {
-            if (isBrowsingDirectory && drilldownCategory == ContextCandidateCategory.FILES) {
-                directoryEntries.filterNot { it.isDirectory }
-            } else {
-                emptyList()
-            }
-        }
-        val currentFolderCandidate = remember(
-            isBrowsingDirectory,
-            drilldownCategory,
-            currentBrowsePath,
-            normalizedBrowseRootPath,
-        ) {
-            if (!isBrowsingDirectory || drilldownCategory != ContextCandidateCategory.FOLDER || currentBrowsePath.isBlank()) {
-                null
-            } else {
-                val prefix = if (normalizedBrowseRootPath == "/") "/" else "$normalizedBrowseRootPath/"
-                val relBase = if (normalizedBrowseRootPath.isNotBlank() && currentBrowsePath.startsWith(prefix)) {
-                    currentBrowsePath.removePrefix(prefix)
-                } else {
-                    RemoteFolderPathUtils.basename(currentBrowsePath)
-                }
-                if (relBase.isBlank()) {
-                    null
-                } else {
-                    val name = RemoteFolderPathUtils.basename(currentBrowsePath)
-                    toDirectoryCandidate(
-                        WorkspaceFileSearchItem(
-                            path = "$relBase/",
-                            displayName = "$name/",
-                            uri = RemoteFolderPathUtils.pathToFileUri(currentBrowsePath),
-                            isDirectory = true,
-                            isRecent = false,
-                        ),
-                    )
-                }
-            }
-        }
-
-        val effectiveCandidates = remember(
-            coordinator.isVerificationMode,
-            isBrowsingDirectory,
-            workspaceState.contextCandidates,
-            drilldownCategory,
-            searchQuery,
-            liveSearchResult,
-            syncState.summaries,
-            syncState.workspaces,
-            settingsState.customizations,
-            isCloudSession,
-            activeWorkspaceUri,
-            resolvedBrowseRootUri,
-        ) {
-            if (isBrowsingDirectory) {
-                emptyList()
-            } else if (coordinator.isVerificationMode) {
-                val q = searchQuery.trim().lowercase()
-                workspaceState.contextCandidates
-                    .distinctBy { it.id }
-                    .filter { item ->
-                        val catMatch = drilldownCategory == null || item.category == drilldownCategory
-                        val qMatch = q.isEmpty() || item.title.lowercase().contains(q) || item.subtitle.lowercase().contains(q)
-                        catMatch && qMatch
-                    }
-            } else {
-                coordinator.filteredMentionCandidates(
-                    query = searchQuery,
-                    isCloudSession = isCloudSession,
-                    workspaceUri = resolvedBrowseRootUri.ifBlank { activeWorkspaceUri },
-                    hostSearchFiles = liveSearchResult.files,
-                    activeCascadeId = activeCascadeId,
-                    maxPerSection = 50,
-                ).filter { item ->
-                    when (drilldownCategory) {
-                        null -> true
-                        ContextCandidateCategory.MENTIONS ->
-                            item.category == ContextCandidateCategory.MENTIONS ||
-                                item.category == ContextCandidateCategory.RULES ||
-                                item.category == ContextCandidateCategory.PLUGINS
-                        else -> item.category == drilldownCategory
-                    }
-                }
-            }
-        }
-        val hasPickerItems = if (isBrowsingDirectory) {
-            browseFolders.isNotEmpty() || browseFiles.isNotEmpty()
-        } else {
-            effectiveCandidates.isNotEmpty()
-        }
-        val selectedCount = if (coordinator.isVerificationMode) {
-            workspaceState.contextCandidates.count { it.isSelected }
-        } else {
-            liveSelectedIds.size
-        }
-
-        PocketIonModalSheet(
-            title = drilldownCategory?.localizedTitle(lang) ?: tr("Add context", "添加上下文"),
-            onDismiss = onDismiss,
-            modifier = modifier.background(if (showHomeBackdrop) colors.canvasObsidian else Color.Transparent),
-            sheetModifier = Modifier.testTag("add-context-picker-sheet"),
-            onClose = handleBackAction,
-            showCloseButton = true,
-            closeTestTag = "btn-add-context-back",
-            backdrop = homeBackdrop,
-            footer = {
-                PocketIonPrimaryButton(
-                    text = if (selectedCount > 0) {
-                        tr("Add to message ($selectedCount)", "添加到消息（$selectedCount）")
-                    } else {
-                        tr("Done", "完成")
-                    },
-                    onClick = {
-                        if (coordinator.isVerificationMode) {
-                            coordinator.workspaceStore.applySelectedContextToComposer()
-                        } else {
-                            liveSelectedIds
-                                .mapNotNull { liveSelectedCandidatesById[it] }
-                                .forEach { item ->
-                                    coordinator.workspaceStore.addComposerChip(
-                                        MentionContextEngine.toAttachmentChip(
-                                            candidate = item,
-                                            workspaceUri = resolvedBrowseRootUri.ifBlank { activeWorkspaceUri },
-                                        ),
-                                    )
-                                }
-                        }
-                        onDismiss()
-                    },
-                    size = PocketIonButtonSize.REGULAR_48,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("btn-add-context-apply"),
-                )
             },
         ) {
-            // Inside the sheet, which is a window of its own: Back goes up a folder, then to the list of kinds.
-            BackHandler(onBack = handleBackAction)
-
-            AntigravityMaterialSearchBarPill(
-                query = searchQuery,
-                onQueryChange = { searchQuery = it },
-                placeholder = tr("Search...", "搜索…"),
-                inputTestTag = "input-context-search",
-            )
-
-            if (breadcrumbs.isNotEmpty()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(breadcrumbScrollState)
-                        .testTag("ctx-dir-breadcrumbs"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(spacing.s6),
-                ) {
-                    breadcrumbs.forEachIndexed { idx, crumb ->
-                        if (idx > 0) {
-                            Icon(
-                                imageVector = LineGlyphs.ChevronRight,
-                                contentDescription = null,
-                                tint = colors.inkMuted,
-                                modifier = Modifier.size(style.iconSizes.badge),
-                            )
-                        }
-                        val isLast = idx == breadcrumbs.lastIndex
-                        Surface(
-                            shape = RoundedCornerShape(style.radii.chip),
-                            color = if (isLast) colors.monochromeCtaBackground else colors.surfaceWell,
-                            modifier = Modifier
-                                .defaultMinSize(minHeight = style.metrics.attachmentChipHeight)
-                                .clip(RoundedCornerShape(style.radii.chip))
-                                .clickable(enabled = !isLast) {
-                                    if (crumb.clearsRoot) {
-                                        activeBrowseRootUri = ""
-                                    }
-                                    currentBrowsePath = crumb.targetPath
-                                    directoryEntries = emptyList()
-                                    liveSearchResult = WorkspaceFileSearchResult.empty
-                                }
-                                .testTag("ctx-dir-breadcrumb-$idx"),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .height(style.metrics.attachmentChipHeight)
-                                    .padding(horizontal = spacing.s10),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = crumb.label,
-                                    style = style.typography.mono12.copy(
-                                        fontWeight = if (isLast) FontWeight.SemiBold else FontWeight.Normal,
-                                    ),
-                                    color = if (isLast) colors.monochromeCtaForeground else colors.inkSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (!liveSearchResult.unsupportedMessage.isNullOrBlank()) {
-                Text(
-                    text = liveSearchResult.unsupportedMessage!!,
-                    style = style.typography.secondary,
-                    color = colors.slotAmberText,
-                    modifier = Modifier
-                        .padding(horizontal = spacing.s4)
-                        .testTag("ctx-workspace-unsupported-banner"),
+            item(key = "phone") {
+                PhoneTiles(
+                    onPhotos = {
+                        photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    },
+                    onFiles = { phoneFiles.launch(arrayOf("image/*", "application/pdf", "*/*")) },
                 )
-            } else if (!liveSearchResult.errorMessage.isNullOrBlank()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(colors.slotCoralText.copy(alpha = 0.10f))
-                        .padding(horizontal = spacing.s12, vertical = spacing.s8)
-                        .testTag("ctx-workspace-error-banner"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(spacing.s8),
-                ) {
-                    Text(
-                        text = liveSearchResult.errorMessage!!,
-                        style = style.typography.secondary,
-                        color = colors.slotCoralText,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        text = tr("Retry", "重试"),
-                        style = style.typography.secondary.copy(fontWeight = FontWeight.SemiBold),
-                        color = colors.slotCoralText,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(colors.slotCoralText.copy(alpha = 0.14f))
-                            .clickable(
-                                enabled = !isSearchingLiveFiles,
-                                role = Role.Button,
-                                onClick = {
-                                    liveSearchResult = WorkspaceFileSearchResult(files = liveSearchResult.files)
-                                    searchRetryNonce += 1
-                                },
-                            )
-                            .padding(horizontal = spacing.s10, vertical = spacing.s4)
-                            .testTag("btn-ctx-workspace-retry"),
-                    )
-                }
             }
-
-            val toggleCandidateSelection: (ContextCandidateItem) -> Unit = { item ->
-                if (coordinator.isVerificationMode) {
-                    coordinator.workspaceStore.toggleContextCandidate(item.id)
-                } else if (item.id in liveSelectedIds) {
-                    liveSelectedIds = liveSelectedIds - item.id
-                    liveSelectedCandidatesById = liveSelectedCandidatesById - item.id
+            projectAndTools(place, rows, language)
+            section(
+                title = if (isNewConversationContext) {
+                    language.t("New conversations", "新对话")
                 } else {
-                    liveSelectedIds = liveSelectedIds + item.id
-                    liveSelectedCandidatesById = liveSelectedCandidatesById + (item.id to item)
-                }
-            }
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(280.dp),
+                    language.t("This conversation", "当前对话")
+                },
+                key = "conversation",
             ) {
-                if (!coordinator.isVerificationMode && isSearchingLiveFiles && !hasPickerItems) {
-                    Row(
-                        modifier = Modifier.align(Alignment.Center),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(spacing.s10),
-                    ) {
-                        PocketIonBrandRingSpinner(
-                            size = style.iconSizes.row,
-                            tint = colors.slotIonBlue,
-                        )
-                        Text(
-                            text = if (isBrowsingDirectory) {
-                                tr("Loading folder contents…", "正在加载目录内容…")
-                            } else if (drilldownCategory == ContextCandidateCategory.FOLDER) {
-                                tr("Searching workspace folders…", "正在搜索主机文件夹…")
-                            } else {
-                                tr("Searching workspace files…", "正在搜索主机文件…")
-                            },
-                            style = style.typography.bodyMedium,
-                            color = colors.inkSecondary,
-                        )
-                    }
-                } else if (!hasPickerItems) {
-                    Column(
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .padding(horizontal = spacing.s20)
-                            .testTag("ctx-workspace-empty-state"),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(spacing.s8),
-                    ) {
-                        Text(
-                            text = if (isBrowsingDirectory) {
-                                if (drilldownCategory == ContextCandidateCategory.FOLDER) {
-                                    tr("No subfolders in this directory", "此目录下没有子文件夹")
-                                } else {
-                                    tr("This folder is empty", "此文件夹为空")
-                                }
-                            } else if (drilldownCategory == ContextCandidateCategory.FOLDER) {
-                                tr("No matching folders found", "未找到匹配的文件夹")
-                            } else {
-                                tr("No matching files found", "未找到匹配的文件")
-                            },
-                            style = style.typography.titleMedium,
-                            color = colors.inkReading,
-                        )
-                        if (isBrowsingDirectory && drilldownCategory == ContextCandidateCategory.FOLDER && currentFolderCandidate != null) {
-                            val isCurrentSelected = currentFolderCandidate.id in liveSelectedIds
-                            Surface(
-                                shape = RoundedCornerShape(100.dp),
-                                color = if (isCurrentSelected) colors.surfaceSelectionTint else colors.surfaceWell,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(100.dp))
-                                    .clickable(role = Role.Button) {
-                                        toggleCandidateSelection(currentFolderCandidate)
-                                    }
-                                    .testTag("btn-ctx-select-current-folder"),
-                            ) {
-                                Text(
-                                    text = if (isCurrentSelected) {
-                                        tr("Selected current folder", "已选择当前文件夹")
-                                    } else {
-                                        tr("Select this folder", "选择当前文件夹")
-                                    },
-                                    style = style.typography.secondary.copy(fontWeight = FontWeight.SemiBold),
-                                    color = colors.inkReading,
-                                    modifier = Modifier.padding(horizontal = spacing.s14, vertical = spacing.s8),
-                                )
-                            }
-                        } else if (!isBrowsingDirectory) {
-                            Text(
-                                text = tr(
-                                    "Try another keyword or make sure $hostName is online.",
-                                    "请更换搜索关键词，或确认 $hostName 已在线连接。",
-                                ),
-                                style = style.typography.secondary,
-                                color = colors.inkSecondary,
-                            )
-                        }
-                    }
-                } else if (isBrowsingDirectory) {
-                    val totalRows = browseFolders.size + browseFiles.size
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(vertical = spacing.s2),
-                        verticalArrangement = Arrangement.spacedBy(spacing.androidSegmentedRowGap),
-                    ) {
-                        itemsIndexed(
-                            items = browseFolders,
-                            key = { _, dir -> "dir:${dir.path}" },
-                        ) { index, dirItem ->
-                            val position = PocketIonSegmentedPosition.forIndex(index, totalRows)
-                            val rowShape = pocketIonSegmentedShape(position)
-                            val cleanName = dirItem.displayName.trimEnd('/').ifBlank { dirItem.displayName }
-
-                            if (drilldownCategory == ContextCandidateCategory.FILES) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .defaultMinSize(minHeight = spacing.androidRowTwoLineHeight)
-                                        .clip(rowShape)
-                                        .background(colors.surfacePopover)
-                                        .clickable(role = Role.Button) { navigateIntoDirectory(dirItem) }
-                                        .padding(horizontal = spacing.s12, vertical = spacing.s8)
-                                        .testTag("ctx-dir-${dirItem.path}"),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(spacing.s12),
-                                ) {
-                                    AntigravityFileIcon(
-                                        path = cleanName,
-                                        isDirectory = true,
-                                        container = AntigravityFileIconContainer.ANDROID_ROW_BOX,
-                                    )
-                                    Text(
-                                        text = cleanName,
-                                        style = style.typography.mono14.copy(fontWeight = FontWeight.Medium),
-                                        color = colors.inkReading,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    Icon(
-                                        imageVector = LineGlyphs.ChevronRight,
-                                        contentDescription = null,
-                                        tint = colors.inkMuted,
-                                        modifier = Modifier.size(style.iconSizes.row),
-                                    )
-                                }
-                            } else {
-                                val item = toDirectoryCandidate(dirItem)
-                                val isChecked = item.id in liveSelectedIds
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .defaultMinSize(minHeight = spacing.androidRowTwoLineHeight)
-                                        .clip(rowShape)
-                                        .background(if (isChecked) colors.surfaceRowSelected else colors.surfacePopover)
-                                        .clickable(role = Role.Checkbox) { toggleCandidateSelection(item) }
-                                        .padding(start = spacing.s12, end = spacing.s4, top = spacing.s8, bottom = spacing.s8)
-                                        .testTag("context-candidate-${item.id}"),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(spacing.s12),
-                                ) {
-                                    Checkbox(
-                                        checked = isChecked,
-                                        onCheckedChange = { toggleCandidateSelection(item) },
-                                        colors = CheckboxDefaults.colors(
-                                            checkedColor = colors.monochromeCtaBackground,
-                                            checkmarkColor = colors.monochromeCtaForeground,
-                                            uncheckedColor = colors.inkSecondary,
-                                        ),
-                                    )
-                                    AntigravityFileIcon(
-                                        path = item.subtitle.ifBlank { item.title },
-                                        isDirectory = true,
-                                        container = AntigravityFileIconContainer.ANDROID_ROW_BOX,
-                                    )
-                                    Column(
-                                        modifier = Modifier.weight(1f),
-                                        verticalArrangement = Arrangement.spacedBy(spacing.s2),
-                                    ) {
-                                        Text(
-                                            text = item.title,
-                                            style = style.typography.mono14.copy(fontWeight = FontWeight.Medium),
-                                            color = colors.inkReading,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        if (item.subtitle.isNotBlank()) {
-                                            Text(
-                                                text = item.subtitle,
-                                                style = style.typography.secondary,
-                                                color = colors.inkSecondary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
-                                    }
-                                    IconButton(
-                                        onClick = { navigateIntoDirectory(dirItem) },
-                                        modifier = Modifier.testTag("btn-ctx-open-dir-${item.id}"),
-                                    ) {
-                                        Icon(
-                                            imageVector = LineGlyphs.ChevronRight,
-                                            contentDescription = tr("Open $cleanName", "打开 $cleanName"),
-                                            tint = colors.inkMuted,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        itemsIndexed(
-                            items = browseFiles,
-                            key = { _, file -> "file:${file.path}" },
-                        ) { index, fileItem ->
-                            val item = toDirectoryCandidate(fileItem)
-                            val isChecked = item.id in liveSelectedIds
-                            val position = PocketIonSegmentedPosition.forIndex(browseFolders.size + index, totalRows)
-                            val rowShape = pocketIonSegmentedShape(position)
-
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .defaultMinSize(minHeight = spacing.androidRowTwoLineHeight)
-                                    .clip(rowShape)
-                                    .background(if (isChecked) colors.surfaceRowSelected else colors.surfacePopover)
-                                    .clickable(role = Role.Checkbox) { toggleCandidateSelection(item) }
-                                    .padding(horizontal = spacing.s12, vertical = spacing.s8)
-                                    .testTag("context-candidate-${item.id}"),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(spacing.s12),
-                            ) {
-                                Checkbox(
-                                    checked = isChecked,
-                                    onCheckedChange = { toggleCandidateSelection(item) },
-                                    colors = CheckboxDefaults.colors(
-                                        checkedColor = colors.monochromeCtaBackground,
-                                        checkmarkColor = colors.monochromeCtaForeground,
-                                        uncheckedColor = colors.inkSecondary,
-                                    ),
-                                )
-                                AntigravityFileIcon(
-                                    path = item.title,
-                                    isDirectory = false,
-                                    container = AntigravityFileIconContainer.ANDROID_ROW_BOX,
-                                )
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(spacing.s2),
-                                ) {
-                                    Text(
-                                        text = item.title,
-                                        style = style.typography.mono14.copy(fontWeight = FontWeight.Medium),
-                                        color = colors.inkReading,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    if (item.subtitle.isNotBlank()) {
-                                        Text(
-                                            text = item.subtitle,
-                                            style = style.typography.secondary,
-                                            color = colors.inkSecondary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(vertical = spacing.s2),
-                        verticalArrangement = Arrangement.spacedBy(spacing.androidSegmentedRowGap),
-                    ) {
-                        itemsIndexed(
-                            items = effectiveCandidates,
-                            key = { _, item -> item.id },
-                        ) { index, item ->
-                            val isChecked = if (coordinator.isVerificationMode) {
-                                item.isSelected
-                            } else {
-                                item.id in liveSelectedIds
-                            }
-                            val position = PocketIonSegmentedPosition.forIndex(index, effectiveCandidates.size)
-                            val rowShape = pocketIonSegmentedShape(position)
-
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .defaultMinSize(minHeight = spacing.androidRowTwoLineHeight)
-                                    .clip(rowShape)
-                                    .background(if (isChecked) colors.surfaceRowSelected else colors.surfacePopover)
-                                    .clickable(role = Role.Checkbox) { toggleCandidateSelection(item) }
-                                    .padding(horizontal = spacing.s12, vertical = spacing.s8)
-                                    .testTag("context-candidate-${item.id}"),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(spacing.s12),
-                            ) {
-                                Checkbox(
-                                    checked = isChecked,
-                                    onCheckedChange = { toggleCandidateSelection(item) },
-                                    colors = CheckboxDefaults.colors(
-                                        checkedColor = colors.monochromeCtaBackground,
-                                        checkmarkColor = colors.monochromeCtaForeground,
-                                        uncheckedColor = colors.inkSecondary,
-                                    ),
-                                )
-                                if (item.category == ContextCandidateCategory.FILES || item.category == ContextCandidateCategory.FOLDER) {
-                                    AntigravityFileIcon(
-                                        path = item.subtitle.ifBlank { item.title },
-                                        isDirectory = item.category == ContextCandidateCategory.FOLDER,
-                                        container = AntigravityFileIconContainer.ANDROID_ROW_BOX,
-                                    )
-                                }
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(spacing.s2),
-                                ) {
-                                    Text(
-                                        text = item.title,
-                                        style = style.typography.mono14.copy(fontWeight = FontWeight.Medium),
-                                        color = colors.inkReading,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    ContextCandidateSubtitle(item)
-                                }
-                            }
-                        }
-                    }
-                }
+                item(key = "permission") { PermissionRow(preset) { page = AddContextPage.Permission } }
             }
         }
     }
 }
 
-/** The project and, for a conversation, how long ago it changed. */
 @Composable
-internal fun ContextCandidateSubtitle(item: ContextCandidateItem) {
-    val style = LocalPocketIonStyle.current
-    val now = LocalPageNow.current
-    val lang = LocalAppLanguage.current
-    val shown = now.after(item.subtitle, item.updatedAtEpochMs, lang)
-    if (shown.isBlank()) return
-    val spoken = now.spokenAfter(item.subtitle, item.updatedAtEpochMs, lang)
-    if (spoken == null) {
-        Text(
-            text = shown,
-            style = style.typography.secondary,
-            color = style.colors.inkSecondary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    } else {
-        TimedLine(
-            text = shown,
-            spoken = spoken,
-            style = style.typography.secondary,
-            color = style.colors.inkSecondary,
-        )
+private fun AddContextBackdrop(coordinator: AntigravityCoreCoordinator) {
+    AgentsHomeScreen(
+        coordinator = coordinator,
+        onOpenSidebar = {},
+        onOpenConversation = {},
+        highlightAddContextButton = true,
+        showNeedsApprovalBanner = false,
+        showSearchAction = false,
+        showHostChevron = false,
+        modifier = Modifier.fillMaxSize(),
+    )
+}
+
+// region Where it comes from
+
+@Composable
+private fun rememberAddContextPlace(
+    coordinator: AntigravityCoreCoordinator,
+    conversation: CascadeSummary?,
+    workspaceUriOverride: String?,
+    isCloudOverride: Boolean?,
+    instanceUuidOverride: String?,
+): AddContextPlace {
+    val workspace by coordinator.workspaceStore.state.collectAsStateWithLifecycle()
+    val connection by coordinator.connectionState.collectAsStateWithLifecycle()
+    val language = LocalAppLanguage.current
+    val project = remember(workspace.selectedProjectId, workspace.projects) {
+        workspace.projects.firstOrNull { !it.isNoProject && it.id == workspace.selectedProjectId }
+            ?.takeUnless { AntigravityCloudDetector.isNoProjectSlug(workspace.selectedProjectId) }
+    }
+    val workspaceUri = workspaceUriOverride?.takeIf { it.isNotBlank() }
+        ?: conversation?.workspaceUri?.takeIf { it.isNotBlank() }
+        ?: project?.workspaceUri.orEmpty()
+    val instanceUuid = instanceUuidOverride?.takeIf { it.isNotBlank() }
+        ?: conversation?.originInstanceUuid?.takeIf { it.isNotBlank() }
+        ?: project?.originInstanceUuid?.takeIf { it.isNotBlank() }
+        ?: (connection.selectedHostScope as? AgentsHostFilterScope.LocalHost)?.id?.takeIf { it.isNotBlank() }
+    val computer = connection.knownHosts.firstOrNull { it.instanceId == instanceUuid }?.hostname?.takeIf { it.isNotBlank() }
+        ?: connection.activeHost?.hostname?.takeIf { it.isNotBlank() }
+        ?: UeWords.theComputer(language)
+    return AddContextPlace(
+        workspaceUri = workspaceUri,
+        isCloud = isCloudOverride
+            ?: conversation?.isCloud
+            ?: project?.let { it.runtime == ProjectRuntimeTarget.CLOUD }
+            ?: (connection.selectedHostScope is AgentsHostFilterScope.AntigravityCloud),
+        instanceUuid = instanceUuid,
+        computer = computer,
+        isComputerOnline = coordinator.isVerificationMode ||
+            connection.isLocalHostOnline(instanceUuid ?: connection.activeHost?.instanceId.orEmpty(), computer),
+        project = workspace.projects.firstOrNull { it.workspaceUri == workspaceUri && !it.isNoProject }?.name
+            ?: workspaceUri.takeIf { it.isNotBlank() }?.let(RemoteFolderPathUtils::basename).orEmpty(),
+    )
+}
+
+/** The project's first folder is on its way before anybody taps Project files. */
+private class FirstFolder(val failure: Exception?, val retry: () -> Unit) {
+    fun lastRow(language: AppLanguage): SheetLastRow? = failure?.let {
+        SheetLastRow.Failed(UeWords.couldnt(language.t("load project files", "加载项目文件"), language), retry)
     }
 }
 
-private data class WorkspaceDirectoryBreadcrumb(
-    val id: String,
-    val label: String,
-    val targetPath: String,
-    val clearsRoot: Boolean,
-)
+@Composable
+private fun rememberFirstFolder(coordinator: AntigravityCoreCoordinator, place: AddContextPlace): FirstFolder {
+    val connection by coordinator.connectionState.collectAsStateWithLifecycle()
+    val sync by coordinator.syncState.collectAsStateWithLifecycle()
+    val workspace by coordinator.workspaceStore.state.collectAsStateWithLifecycle()
+    var failure by remember(place) { mutableStateOf<Exception?>(null) }
+    var tries by remember { mutableIntStateOf(0) }
+    LaunchedEffect(place, connection.isConnected, sync.workspaces, workspace.projects, tries) {
+        if (coordinator.isVerificationMode || place.isCloud || !connection.isConnected) return@LaunchedEffect
+        val root = coordinator.resolveWorkspaceBrowseRootUri(place.workspaceUri, place.instanceUuid)
+        if (root.isNullOrBlank()) return@LaunchedEffect
+        failure = try {
+            coordinator.browseWorkspaceDirectoryForMention(
+                directoryPath = "",
+                workspaceRootUri = root,
+                isCloudSession = false,
+                instanceUuidOverride = place.instanceUuid,
+                forceRefresh = false,
+            )
+            null
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            Log.w("AddContext", "The project's first folder didn't come", error)
+            error
+        }
+    }
+    return FirstFolder(failure) { tries += 1 }
+}
 
-private data class AddContextRowSpec(
+private suspend fun AntigravityCoreCoordinator.addFromPhone(context: Context, uris: List<Uri>, preferImageKind: Boolean) {
+    val store = workspaceStore
+    val loaded = loadMediaAttachments(
+        context = context,
+        uris = uris,
+        existing = store.state.value.attachedComposerChips,
+        preferImageKind = preferImageKind,
+    )
+    loaded.chips.forEach(store::addComposerChip)
+    store.setComposerChips(rebalanceInlineImageChipsIfNeeded(store.state.value.attachedComposerChips))
+    if (loaded.failedNames.isNotEmpty()) {
+        postActionFeedback(ActionFeedback.failedAttachments(id = UUID.randomUUID().toString(), names = loaded.failedNames))
+    }
+}
+
+// endregion
+
+// region Rows
+
+private data class AddContextRow(
     val icon: ImageVector,
     val slot: PocketIonAccentSlot,
     val title: String,
     val subtitle: String,
-    val testTag: String,
-    val opensPage: Boolean = true,
+    val tag: String,
+    /** Something opens. Without it the tap adds to the message, and a check says when it has. */
+    val opens: Boolean = true,
     val isAdded: Boolean = false,
     val onClick: () -> Unit,
 )
 
+/** What a tap does. Without a callback the message's own draft is changed. */
+private class AddContextActions(
+    private val coordinator: AntigravityCoreCoordinator,
+    private val onDismiss: () -> Unit,
+    private val onTriggerMentions: ((String) -> Unit)?,
+    private val onTriggerActions: (() -> Unit)?,
+    private val onActivateBrowserWorkflow: (() -> Unit)?,
+    private val onOpenDriveSetup: (() -> Unit)?,
+    private val onOpen: (AddContextPage) -> Unit,
+) {
+    fun browse(category: ContextCandidateCategory) = onOpen(AddContextPage.Picker(category))
+
+    /** The demo has its own list. Otherwise the message's `@` list opens over the composer. */
+    fun mention() = if (coordinator.isVerificationMode) browse(ContextCandidateCategory.MENTIONS) else trigger(MENTION_TOKEN)
+
+    fun searchDrive() = when {
+        !coordinator.isVerificationMode -> trigger(DRIVE_TOKEN)
+        onOpenDriveSetup != null -> {
+            // First this one goes: a route's own dismissal would take the page that opens back again.
+            onDismiss()
+            onOpenDriveSetup.invoke()
+        }
+        else -> browse(ContextCandidateCategory.DRIVE)
+    }
+
+    fun runCommand() {
+        if (onTriggerActions != null) {
+            onTriggerActions.invoke()
+        } else {
+            MentionContextEngine.prepareSlashTriggerDraft(coordinator.chatState.value.draftInputText)
+                ?.let(coordinator.chatStore::setDraftInputText)
+        }
+        onDismiss()
+    }
+
+    fun useBrowser() {
+        if (onActivateBrowserWorkflow != null) {
+            onActivateBrowserWorkflow.invoke()
+        } else {
+            coordinator.chatStore.setComposerWorkflowCommand(BROWSER_COMMAND)
+        }
+        onDismiss()
+    }
+
+    private fun trigger(token: String) {
+        if (onTriggerMentions != null) {
+            onTriggerMentions.invoke(token)
+        } else {
+            val draft = coordinator.chatState.value.draftInputText
+            coordinator.chatStore.setDraftInputText(MentionContextEngine.appendMentionTrigger(draft, token = token))
+        }
+        onDismiss()
+    }
+}
+
+/** Files, Folder and Drive need a computer, so a conversation in the cloud doesn't have them. */
 @Composable
-private fun AddContextToolRows(entries: List<AddContextRowSpec>) {
-    val style = LocalPocketIonStyle.current
-    val addedLabel = tr("Added", "已添加")
-    // The neutral tile has the colour of a sheet's card, so it needs the next step up to show.
-    val neutralTile = style.colors.tonalButtonBackground
-    PocketIonSegmentedGroup {
-        entries.forEachIndexed { index, entry ->
-            PocketIonListRow(
-                title = entry.title,
-                titleWeight = FontWeight.Normal,
-                subtitle = entry.subtitle,
-                segmentPosition = PocketIonSegmentedPosition.forIndex(index, entries.size),
-                containerColor = style.colors.surfacePopover,
-                showChevron = entry.opensPage,
-                showCheckmark = entry.isAdded,
-                onClick = entry.onClick,
-                leadingContent = {
-                    PocketIonLeadingIconBox(
-                        icon = entry.icon,
-                        slot = entry.slot,
-                        containerColor = neutralTile.takeIf { entry.slot == PocketIonAccentSlot.NEUTRAL },
-                    )
-                },
-                modifier = Modifier
-                    .semantics { if (entry.isAdded) stateDescription = addedLabel }
-                    .testTag(entry.testTag),
-            )
+private fun rememberAddContextRows(
+    coordinator: AntigravityCoreCoordinator,
+    place: AddContextPlace,
+    actions: AddContextActions,
+): List<AddContextRow> {
+    val language = LocalAppLanguage.current
+    val settings by coordinator.settingsStore.state.collectAsStateWithLifecycle()
+    val hasDrive = remember(settings.customizations.plugins) {
+        MentionContextEngine.hasGoogleDrivePluginEnabled(settings.customizations.plugins)
+    }
+    val isBrowserAdded by remember(coordinator) {
+        coordinator.chatState.map { it.composerWorkflowCommand?.trim() == BROWSER_COMMAND }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(
+        initialValue = remember(coordinator) { coordinator.chatState.value.composerWorkflowCommand?.trim() == BROWSER_COMMAND },
+    )
+    return buildList {
+        if (coordinator.isVerificationMode || !place.isCloud) {
+            add(filesRow(place, language) { actions.browse(ContextCandidateCategory.FILES) })
+            add(folderRow(language) { actions.browse(ContextCandidateCategory.FOLDER) })
+        }
+        add(conversationsRow(language, actions::mention))
+        add(commandsRow(place, language, actions::runCommand))
+        add(browserRow(language, isBrowserAdded, actions::useBrowser))
+        if (!place.isCloud && hasDrive) add(driveRow(language, actions::searchDrive))
+    }
+}
+
+private fun filesRow(place: AddContextPlace, language: AppLanguage, onClick: () -> Unit) = AddContextRow(
+    icon = SolidGlyphs.File,
+    slot = PocketIonAccentSlot.VIOLET,
+    title = language.t("Project files", "项目文件"),
+    subtitle = if (place.project.isBlank()) {
+        language.t("@ mention from a project", "从项目中 @ 引用")
+    } else {
+        language.t("@ mention from ${place.project}", "从 ${place.project} 中 @ 引用")
+    },
+    tag = "ctx-menu-files",
+    onClick = onClick,
+)
+
+private fun folderRow(language: AppLanguage, onClick: () -> Unit) = AddContextRow(
+    icon = SolidGlyphs.Folder,
+    slot = PocketIonAccentSlot.NEUTRAL,
+    title = language.t("Folder", "文件夹"),
+    subtitle = language.t("Whole directory", "整个目录"),
+    tag = "ctx-menu-folder",
+    onClick = onClick,
+)
+
+private fun conversationsRow(language: AppLanguage, onClick: () -> Unit) = AddContextRow(
+    icon = SolidGlyphs.Chat,
+    slot = PocketIonAccentSlot.ION_BLUE,
+    title = language.t("Conversations", "对话"),
+    subtitle = language.t("Reference another conversation", "引用另一个对话"),
+    tag = "ctx-menu-mentions",
+    onClick = onClick,
+)
+
+private fun commandsRow(place: AddContextPlace, language: AppLanguage, onClick: () -> Unit) = AddContextRow(
+    icon = Icons.Rounded.Terminal,
+    slot = PocketIonAccentSlot.CYAN,
+    title = language.t("Actions", "快捷指令"),
+    subtitle = if (place.isCloud) {
+        language.t("Commands & built-in skills", "指令与内置技能")
+    } else {
+        language.t("Commands, skills & workflows", "指令、技能与工作流")
+    },
+    tag = "ctx-menu-actions",
+    onClick = onClick,
+)
+
+private fun browserRow(language: AppLanguage, isAdded: Boolean, onClick: () -> Unit) = AddContextRow(
+    icon = SolidGlyphs.Globe,
+    slot = PocketIonAccentSlot.EMERALD,
+    title = language.t("Browser", "浏览器"),
+    subtitle = language.t("/browser · let the agent open a page", "/browser · 让 Agent 打开网页"),
+    tag = "ctx-menu-browser",
+    opens = false,
+    isAdded = isAdded,
+    onClick = onClick,
+)
+
+/** Only there once Drive is connected, so it says what a tap does and not "Connect". */
+private fun driveRow(language: AppLanguage, onClick: () -> Unit) = AddContextRow(
+    icon = SolidGlyphs.Drive,
+    slot = PocketIonAccentSlot.VIOLET,
+    title = language.t("Drive", "云端硬盘"),
+    subtitle = language.t("Search Google Drive with @drive:", "使用 @drive: 搜索云端硬盘文件"),
+    tag = "ctx-menu-drive",
+    onClick = onClick,
+)
+
+private fun SheetListScope.projectAndTools(place: AddContextPlace, rows: List<AddContextRow>, language: AppLanguage) {
+    section(
+        title = if (place.isCloud) null else language.t("Project & tools", "项目与工具"),
+        trailing = if (place.isCloud) {
+            null
+        } else {
+            {
+                PocketIonHostLabel(
+                    name = place.computer,
+                    slot = if (place.isComputerOnline) PocketIonAccentSlot.EMERALD else PocketIonAccentSlot.AMBER,
+                    modifier = Modifier.testTag("add-context-host"),
+                )
+            }
+        },
+        key = "tools",
+    ) {
+        items(rows, key = { it.tag }) { row -> AddContextListRow(row) }
+    }
+}
+
+@Composable
+private fun AddContextListRow(row: AddContextRow) {
+    val added = tr("Added", "已添加")
+    PocketIonListRow(
+        title = row.title,
+        subtitle = row.subtitle,
+        showChevron = row.opens,
+        showCheckmark = row.isAdded,
+        onClick = row.onClick,
+        leadingContent = { PocketIonLeadingIconBox(icon = row.icon, slot = row.slot) },
+        modifier = Modifier
+            .testTag(row.tag)
+            .semantics { if (row.isAdded) stateDescription = added },
+    )
+}
+
+@Composable
+private fun rememberActivePreset(
+    coordinator: AntigravityCoreCoordinator,
+    target: PermissionTarget,
+    conversation: CascadeSummary?,
+): AgentPermissionPreset {
+    val settings by coordinator.settingsStore.state.collectAsStateWithLifecycle()
+    if (target.isGlobal) return settings.permissionPresetFor(isRemote = target.isRemote)
+    return settings.effectivePermissionPresetFor(
+        cascadeId = target.cascadeId,
+        isRemote = target.isRemote,
+        summaryOverride = conversation?.permissionPreset,
+    )
+}
+
+@Composable
+private fun PermissionRow(preset: AgentPermissionPreset, onClick: () -> Unit) {
+    PocketIonListRow(
+        title = tr("Permission", "权限"),
+        trailingValue = preset.localizedTitle(LocalAppLanguage.current),
+        showChevron = true,
+        onClick = onClick,
+        leadingContent = { PocketIonLeadingIconBox(icon = preset.semanticIcon.toMaterialIcon(), slot = preset.toAccentSlot()) },
+        modifier = Modifier.testTag("ctx-menu-permission"),
+    )
+}
+
+// endregion
+
+// region From this phone
+
+/** Side by side. With large text one above the other, or half the width leaves a word a few letters a line. */
+@Composable
+private fun PhoneTiles(onPhotos: () -> Unit, onFiles: () -> Unit) {
+    val gap = Arrangement.spacedBy(LocalPocketIonStyle.current.spacing.s8)
+    if (isLargeText()) {
+        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = gap) {
+            PhotosTile(onPhotos, Modifier.fillMaxWidth())
+            FilesTile(onFiles, Modifier.fillMaxWidth())
+        }
+    } else {
+        Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = gap) {
+            PhotosTile(onPhotos, Modifier.weight(1f).fillMaxHeight())
+            FilesTile(onFiles, Modifier.weight(1f).fillMaxHeight())
         }
     }
 }
 
 @Composable
-private fun AddContextMediaTile(
+private fun PhotosTile(onClick: () -> Unit, modifier: Modifier) = PhoneTile(
+    icon = SolidGlyphs.Photo,
+    slot = PocketIonAccentSlot.CORAL,
+    title = tr("Photos", "照片"),
+    subtitle = tr("Library", "图库"),
+    onClick = onClick,
+    modifier = modifier.testTag("ctx-menu-photos"),
+)
+
+@Composable
+private fun FilesTile(onClick: () -> Unit, modifier: Modifier) = PhoneTile(
+    icon = SolidGlyphs.File,
+    slot = PocketIonAccentSlot.CYAN,
+    title = tr("Files", "文件"),
+    subtitle = tr("On this phone", "在此手机上"),
+    onClick = onClick,
+    modifier = modifier.testTag("ctx-menu-device-file"),
+)
+
+@Composable
+private fun PhoneTile(
     icon: ImageVector,
     slot: PocketIonAccentSlot,
     title: String,
+    subtitle: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val style = LocalPocketIonStyle.current
-    val colors = style.colors
     val spacing = style.spacing
+    val lines = if (isLargeText()) Int.MAX_VALUE else 1
     val interactionSource = remember { MutableInteractionSource() }
-
     Surface(
         onClick = onClick,
         interactionSource = interactionSource,
         shape = RoundedCornerShape(style.radii.card),
-        color = colors.surfacePopover,
-        shadowElevation = 0.dp,
+        color = style.colors.surfacePopover,
         modifier = modifier
-            .defaultMinSize(minHeight = spacing.androidRowSingleLineHeight)
+            .heightIn(min = TileHeight)
             .antigravityTactilePress(
                 interactionSource = interactionSource,
                 pressedScale = AntigravityMotion.ModelSwitch.PRESS_SCALE,
             ),
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = spacing.s16, vertical = spacing.s8),
+            modifier = Modifier.padding(horizontal = spacing.s12, vertical = spacing.s8),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(spacing.s12),
         ) {
             PocketIonLeadingIconBox(icon = icon, slot = slot)
-            Text(
-                text = title,
-                style = style.typography.bodyLarge,
-                color = colors.inkReading,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = style.typography.rowTitle.copy(fontWeight = FontWeight.SemiBold).wholeLines(),
+                    color = style.colors.inkReading,
+                    maxLines = lines,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = subtitle,
+                    style = style.typography.bodySmall.wholeLines(),
+                    color = style.colors.inkSecondary,
+                    maxLines = lines,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }
+
+// endregion

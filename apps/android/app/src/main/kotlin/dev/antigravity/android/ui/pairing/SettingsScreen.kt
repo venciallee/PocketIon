@@ -1,5 +1,6 @@
 package dev.antigravity.android.ui.pairing
 
+import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -100,8 +101,6 @@ import dev.antigravity.android.core.ui.components.PocketIonButtonSize
 import dev.antigravity.android.core.ui.components.PocketIonDestructiveButton
 import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
 import dev.antigravity.android.core.ui.components.PocketIonListRow
-import dev.antigravity.android.core.ui.components.PocketIonModalSheet
-import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedGroup
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
@@ -118,6 +117,7 @@ import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.ui.hostStatusSlot
 import dev.antigravity.android.ui.hostStatusText
 import dev.antigravity.android.ui.hostStatusWord
+import dev.antigravity.android.ui.links.openOrTell
 import dev.antigravity.android.ui.rememberShownHostStatus
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
@@ -131,6 +131,9 @@ import dev.antigravity.shared.domain.canRemoveOfflineHost
 import dev.antigravity.shared.domain.HostShown
 import dev.antigravity.shared.domain.HostStatusReason
 import dev.antigravity.shared.domain.HostStatusShown
+import dev.antigravity.shared.model.ActionFeedback
+import dev.antigravity.shared.model.ActionFeedbackKind
+import dev.antigravity.shared.model.ActionFeedbackTone
 import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.AppAppearanceMode
@@ -138,7 +141,6 @@ import dev.antigravity.shared.model.AppAppearancePreferences
 import dev.antigravity.shared.model.AppDistributionChannel
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.MessageDeliveryStrategy
-import dev.antigravity.shared.model.PocketIonAppMetadata
 import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.RemoteHostInstance
 import dev.antigravity.shared.model.UeWords
@@ -739,7 +741,7 @@ fun SettingsAndCustomizationsScreen(
                                 onClick = {
                                     if (distributionChannel == AppDistributionChannel.ANDROID_GOOGLE_PLAY) {
                                         openPlayStoreListing(context) { url ->
-                                            runCatching { uriHandler.openUri(url) }
+                                            uriHandler.openOrTell(url, name = "Google Play", coordinator)
                                         }
                                     } else {
                                         showRateFallbackSheet = true
@@ -1422,7 +1424,6 @@ fun SettingsAndCustomizationsScreen(
         }
         }
 
-        // Bottom Sheet: Rate Fallback for Sideload APK builds
         if (showVersionsGuideSheet && activeSubpage == AndroidSettingsSubpage.NONE) {
             val modalAssessment = DesktopVersionCompatibilityEvaluator.evaluate(
                 serverVersion = activeHost?.version,
@@ -1436,49 +1437,13 @@ fun SettingsAndCustomizationsScreen(
                 appVersion = BuildConfig.VERSION_NAME,
                 lang = lang,
                 onRetryCheck = {
-                    scope.launch {
-                        runCatching { coordinator.refreshWorkspacesAndSummaries(userInitiated = true) }
-                    }
+                    scope.launch { coordinator.checkVersionsAgain() }
                 },
                 onDismiss = { showVersionsGuideSheet = false },
             )
         }
         if (showRateFallbackSheet && activeSubpage == AndroidSettingsSubpage.NONE) {
-            PocketIonModalSheet(
-                title = tr("Enjoying PocketIon?", "喜欢 PocketIon 吗？"),
-                subtitle = tr(
-                    "Installed outside Google Play. Star PocketIon on GitHub or open the Play listing.",
-                    "当前安装包来自开源渠道（非 Google Play）。欢迎前往 GitHub 点亮 Star，或打开 Google Play 页面。",
-                ),
-                onDismiss = { showRateFallbackSheet = false },
-                closeTestTag = "btn-close-rate-sheet",
-            ) {
-                PocketIonPrimaryButton(
-                    text = tr("Star PocketIon on GitHub", "前往 GitHub 点亮 Star"),
-                    leadingIcon = SolidGlyphs.Star,
-                    onClick = {
-                        showRateFallbackSheet = false
-                        runCatching { uriHandler.openUri(PocketIonAppMetadata.GITHUB_REPO_URL) }
-                    },
-                    size = PocketIonButtonSize.REGULAR_48,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("btn-about-rate-github"),
-                )
-                PocketIonSecondaryButton(
-                    text = tr("Open Google Play Listing", "打开 Google Play 商店"),
-                    onClick = {
-                        showRateFallbackSheet = false
-                        openPlayStoreListing(context) { url ->
-                            runCatching { uriHandler.openUri(url) }
-                        }
-                    },
-                    size = PocketIonButtonSize.REGULAR_48,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("btn-about-rate-play"),
-                )
-            }
+            RatePocketIonSheet(onDismiss = { showRateFallbackSheet = false })
         }
 
         if (showFeedbackSheet) {
@@ -1510,7 +1475,7 @@ fun SettingsAndCustomizationsScreen(
                                     issueNumber = outcome.issue.number,
                                 ),
                             ) {
-                                runCatching { uriHandler.openUri(outcome.issue.htmlUrl) }
+                                uriHandler.openOrTell(outcome.issue.htmlUrl, name = "#${outcome.issue.number}", coordinator)
                             }
                         }
                         is dev.antigravity.shared.model.FeedbackSubmissionOutcome.OpenedInBrowser -> {
@@ -1527,6 +1492,28 @@ fun SettingsAndCustomizationsScreen(
                 onDismiss = { showFeedbackSheet = false },
             )
         }
+    }
+}
+
+/** The sheet is closed by the time the computer answers, so a toast says that it didn't. */
+private suspend fun AntigravityCoreCoordinator.checkVersionsAgain() {
+    if (isVerificationMode) return
+    try {
+        refreshWorkspacesAndSummaries(userInitiated = true)
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Exception) {
+        Log.w("Settings", "The versions couldn't be checked again", error)
+        fun words(language: AppLanguage) = UeWords.couldnt(language.t("check the versions", "检查版本"), language)
+        postActionFeedback(
+            ActionFeedback(
+                id = "versions-check-failed",
+                kind = ActionFeedbackKind.SYNC,
+                textEn = words(AppLanguage.ENGLISH),
+                textZh = words(AppLanguage.ZH_HANS),
+                tone = ActionFeedbackTone.ERROR,
+            ),
+        )
     }
 }
 

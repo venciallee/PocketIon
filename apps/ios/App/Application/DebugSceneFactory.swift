@@ -285,6 +285,26 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
     case sheetFewLoads = "UE20_SHEET_FEW_LOADS"
     case sheetShort = "UE20_SHEET_SHORT"
     case sheetShortPinned = "UE20_SHEET_SHORT_PINNED"
+    case activity = "UE22_ACTIVITY"
+    case activityOffline = "UE22_ACTIVITY_OFFLINE"
+    case activityFailed = "UE22_ACTIVITY_FAILED"
+    case swarmLoading = "UE22_SWARM_LOADING"
+    case folderMissing = "UE22_FOLDER_MISSING"
+    case location = "UE22_LOCATION"
+    case locationOffline = "UE22_LOCATION_OFFLINE"
+    case locationLong = "UE22_LOCATION_LONG"
+    case addContext = "UE22_CONTEXT"
+    case permissions = "UE22_PERMISSIONS"
+    case displayOptions = "UE22_DISPLAY_OPTIONS"
+    case compat = "UE22_COMPAT"
+    case sideQuestion = "UE22_SIDE_QUESTION"
+    case agentQuestion = "UE22_AGENT_QUESTION"
+    case newQuestion = "UE22_NEW_QUESTION"
+    case feedback = "UE22_FEEDBACK"
+    case commandOutput = "UE22_COMMAND_OUTPUT"
+    case fileChanges = "UE22_FILE_CHANGES"
+    case licences = "UE22_LICENCES"
+    case appUpdate = "UE22_APP_UPDATE"
     case modelUsage = "UE09B_MODEL_USAGE"
     case liveActivityLive = "UE13B_LIVE_ACTIVITY_LIVE"
     case widgets = "UE13D_WIDGETS"
@@ -390,6 +410,24 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
             return .sheetShort
         case "ue20-short-pinned", "sheet-short-pinned":
             return .sheetShortPinned
+        case "ue22-activity":
+            return .activity
+        case "ue22-activity-offline":
+            return .activityOffline
+        case "ue22-location":
+            return .location
+        case "ue22-location-offline":
+            return .locationOffline
+        case "ue22-location-long":
+            return .locationLong
+        case "ue22-context":
+            return .addContext
+        case "ue22-permissions":
+            return .permissions
+        case "ue22-display-options":
+            return .displayOptions
+        case "ue22-compat":
+            return .compat
         case "ue09b", "model-usage", "usage":
             return .modelUsage
         case "ue13b", "live-activity-live", "dynamic-island":

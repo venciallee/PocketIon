@@ -508,9 +508,6 @@ public enum PocketIonSpacing {
     public static let rowTextToTrailingGap: CGFloat = s12
     /// From the edge of the screen to everything that starts a page: bars, titles, cards, messages, the composer.
     public static let pageMargin: CGFloat = PocketIonSpec.Distance.edge
-    /// From the top of a full-height sheet to its `44` header row, clear of the grabber. The `40` capsules in it
-    /// start `2` lower (UE `v2-ios-automation-new`).
-    public static let pageSheetHeaderTop: CGFloat = 24
     /// Trailing inset of a row, the same as its leading one: both sides of a box match.
     public static let rowTrailingInset: CGFloat = PocketIonSpec.Distance.inset
     /// The same for the rows of a page or a sheet (UE `v2-ds-pages`).

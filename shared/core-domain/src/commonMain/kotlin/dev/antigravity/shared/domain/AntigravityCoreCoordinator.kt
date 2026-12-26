@@ -43,6 +43,7 @@ import dev.antigravity.shared.model.MarkReadOutcome
 import dev.antigravity.shared.model.MessageDeliveryStrategy
 import dev.antigravity.shared.model.MessageFeedbackKind
 import dev.antigravity.shared.model.MissingSkill
+import dev.antigravity.shared.model.NewProjectDraft
 import dev.antigravity.shared.model.NotificationTransitionPolicy
 import dev.antigravity.shared.model.PendingDraftConversation
 import dev.antigravity.shared.model.PermissionPresetWriteResult
@@ -69,6 +70,7 @@ import dev.antigravity.shared.model.StepWriteSemantics
 import dev.antigravity.shared.model.SwarmBoardPayload
 import dev.antigravity.shared.model.SyncedPermissionSettingsSnapshot
 import dev.antigravity.shared.model.ThinkingEffortLevel
+import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.model.UnsentQueuedTombstone
 import dev.antigravity.shared.model.WaitingInteractionPreviewFormatter
 import dev.antigravity.shared.platform.InMemoryPreferencesStore
@@ -13897,6 +13899,49 @@ public class AntigravityCoreCoordinator(
                 } catch (e: Throwable) {
                     reportCapabilityError(e.message ?: "Failed to update unread state")
                 }
+            }
+        }
+    }
+
+    /**
+     * Stops an agent, or else a background task, of a conversation. It doesn't belong to the page it was tapped on:
+     * going back at once must not call the request off. What the computer refuses runs again in the list, and is told.
+     */
+    public fun stopBackgroundTask(cascadeId: String, backgroundTaskId: String?, subagentId: String?) {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                val client = if (isVerificationMode) null else awaitActiveClientIfConnecting()
+                if (client == null && !isVerificationMode) {
+                    val language = settingsStore.state.value.appearance.language
+                    reportCapabilityError(UeWords.isOffline(UeWords.theComputer(language), language))
+                    return@launch
+                }
+                when {
+                    !subagentId.isNullOrBlank() -> orchestrationStore.stopSubagent(client, cascadeId, subagentId)
+                    !backgroundTaskId.isNullOrBlank() -> orchestrationStore.cancelBackgroundTask(client, cascadeId, backgroundTaskId)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                reportCapabilityError(e.message ?: "Failed to stop the task")
+            }
+        }
+    }
+
+    /**
+     * Shows the project at once and creates it on the computer. The sheet it was asked in is closed by then, so it doesn't
+     * belong to it: a project the computer refuses is taken back, and that is told.
+     */
+    public fun createProject(draft: NewProjectDraft) {
+        workspaceStore.updateNewProjectDraft { draft }
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                val client = if (isVerificationMode) null else awaitActiveClientIfConnecting()
+                workspaceStore.createProject(client = client, draft = draft)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                reportCapabilityError(e.message ?: "Failed to create the project")
             }
         }
     }

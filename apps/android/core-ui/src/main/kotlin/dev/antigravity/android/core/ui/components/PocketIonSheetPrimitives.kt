@@ -4,10 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.defaultMinSize
@@ -29,10 +26,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.motion.antigravityTactilePress
-import dev.antigravity.android.core.ui.theme.LocalAntigravityColors
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
 
@@ -149,125 +144,8 @@ fun PocketIonGroupCaption(
     }
 }
 
-/** The sheet from before the one with a [SheetKind], which is the one to call. It goes in 21 to 23. */
-@Composable
-fun PocketIonModalSheet(
-    title: String,
-    onDismiss: () -> Unit,
-    modifier: Modifier = Modifier,
-    sheetModifier: Modifier = Modifier,
-    subtitle: String? = null,
-    trailingActionText: String? = null,
-    trailingActionDestructive: Boolean = false,
-    onTrailingActionClick: (() -> Unit)? = null,
-    showCloseButton: Boolean = true,
-    /** The header's button, where it goes one step back instead of closing. */
-    onClose: () -> Unit = onDismiss,
-    showDragHandle: Boolean = true,
-    enableBackHandler: Boolean = true,
-    /** Something was typed or changed: a swipe or a tap outside doesn't throw it away. */
-    isDirty: Boolean = false,
-    closeTestTag: String? = null,
-    containerColor: Color = LocalAntigravityColors.current.surfaceSheetContainer,
-    contentPadding: PaddingValues = PaddingValues(
-        start = LocalPocketIonStyle.current.spacing.s12,
-        end = LocalPocketIonStyle.current.spacing.s12,
-        bottom = LocalPocketIonStyle.current.spacing.s24,
-    ),
-    backdrop: (@Composable BoxScope.() -> Unit)? = null,
-    headerTrailingContent: (@Composable RowScope.() -> Unit)? = null,
-    alignHeaderToContentEdge: Boolean = false,
-    footer: (@Composable ColumnScope.() -> Unit)? = null,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    val style = LocalPocketIonStyle.current
-    val spacing = style.spacing
-
-    AntigravityMaterialSheetContainer(
-        onDismiss = onDismiss,
-        modifier = modifier,
-        sheetModifier = sheetModifier,
-        enableBackHandler = enableBackHandler,
-        isDirty = isDirty,
-        showDragHandle = showDragHandle,
-        containerColor = containerColor,
-        backdrop = backdrop,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(contentPadding),
-            verticalArrangement = Arrangement.spacedBy(spacing.s14),
-        ) {
-            PocketIonSheetHeader(
-                title = title,
-                subtitle = subtitle,
-                trailingActionText = trailingActionText,
-                trailingActionDestructive = trailingActionDestructive,
-                onTrailingActionClick = onTrailingActionClick,
-                showCloseButton = showCloseButton,
-                onClose = onClose,
-                closeTestTag = closeTestTag,
-                trailingContent = headerTrailingContent,
-                alignToContentEdge = alignHeaderToContentEdge,
-            )
-
-            content()
-
-            if (footer != null) {
-                footer()
-            }
-        }
-    }
-}
-
 /**
- * Reusable floating popup menu surface (Board 057 Running Send Menu, overflow & sort menus)
- * rendered on [AntigravityMaterialElevatedPopupSurface] with optional section caption header.
- */
-@Composable
-fun PocketIonFloatingMenu(
-    modifier: Modifier = Modifier,
-    headerTitle: String? = null,
-    cornerRadius: Dp = LocalPocketIonStyle.current.radii.lg16,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val spacing = style.spacing
-
-    AntigravityMaterialElevatedPopupSurface(
-        modifier = modifier,
-        cornerRadius = cornerRadius,
-        containerColor = colors.surfaceMenu,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = spacing.s8),
-        ) {
-            if (!headerTitle.isNullOrBlank()) {
-                Text(
-                    text = headerTitle,
-                    style = style.typography.secondary,
-                    color = colors.inkSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(
-                        start = spacing.s16,
-                        end = spacing.s16,
-                        top = spacing.s4,
-                        bottom = spacing.s8,
-                    ),
-                )
-            }
-            content()
-        }
-    }
-}
-
-/**
- * Standardized `56dp` row inside [PocketIonFloatingMenu] (Board 057: leading `22dp` icon, title +
+ * Standardized `56dp` row of a floating menu (Board 057: leading `22dp` icon, title +
  * optional subtitle, active selection highlight, trailing checkmark, or destructive coral styling).
  */
 @Composable

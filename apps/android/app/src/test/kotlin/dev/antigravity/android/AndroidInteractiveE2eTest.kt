@@ -27,6 +27,7 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyChild
 import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.hasTestTag
@@ -59,6 +60,7 @@ import dev.antigravity.android.ui.chat.ComposerModelAssistChip
 import dev.antigravity.android.ui.chat.ComposerModelPillParts
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.HostShown
+import dev.antigravity.shared.model.AgentDisplayOptions
 import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AppAppearanceMode
 import dev.antigravity.shared.model.AppLanguage
@@ -157,9 +159,12 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("display-options-sheet").assertIsDisplayed()
         composeRule.onNodeWithTag("option-group-by").assertIsDisplayed()
         composeRule.onNodeWithTag("option-sort-by").assertIsDisplayed()
+        composeRule.onNodeWithText("Done").assertDoesNotExist()
         val beforeAutoPin = coordinator.workspaceStore.state.value.displayOptions.autoPinOnMessage
         composeRule.onNodeWithTag("switch-auto-pin").performClick()
         assertEquals(!beforeAutoPin, coordinator.workspaceStore.state.value.displayOptions.autoPinOnMessage)
+        composeRule.onNodeWithTag("sheet-reset-btn").performClick()
+        assertEquals(AgentDisplayOptions(), coordinator.workspaceStore.state.value.displayOptions)
 
         composeRule.onNodeWithTag("btn-mark-all-read").performClick()
         assertEquals(0, coordinator.syncState.value.summaries.count { it.isUnread })
@@ -680,9 +685,7 @@ class AndroidInteractiveE2eTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("sheet-single-file-diff").assertIsDisplayed()
         composeRule.onNodeWithTag("btn-single-file-open-full-review").assertDoesNotExist()
-        composeRule.onNodeWithTag("btn-single-file-done").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("sheet-single-file-diff").assertDoesNotExist()
+        closeWithBack("sheet-single-file-diff")
         composeRule.onNodeWithTag("diff-file-header-1").assertIsDisplayed()
     }
 
@@ -761,14 +764,18 @@ class AndroidInteractiveE2eTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("sheet-list").performScrollToNode(hasTestTag("btn-overview-open-diff-review"))
         composeRule.onNodeWithTag("btn-overview-open-diff-review").assertIsDisplayed()
-        // Android's sheets have no close button. From full, Back goes to half first.
+        closeWithBack("sheet-conversation-overview")
+    }
+
+    /** Android's sheets have no close button. From full, Back goes to half first. */
+    private fun closeWithBack(sheetTag: String) {
         repeat(2) {
-            if (composeRule.onAllNodesWithTag("sheet-conversation-overview").fetchSemanticsNodes().isNotEmpty()) {
+            if (composeRule.onAllNodesWithTag(sheetTag).fetchSemanticsNodes().isNotEmpty()) {
                 Espresso.pressBack()
                 composeRule.waitForIdle()
             }
         }
-        assertEquals(0, composeRule.onAllNodesWithTag("sheet-conversation-overview").fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag(sheetTag).assertDoesNotExist()
     }
 
     @Test
@@ -865,14 +872,14 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("option-group-by").assertIsDisplayed()
 
         // Selecting 'Title' in Sort segmented control updates displayOptions immediately
-        composeRule.onNodeWithText("Title", useUnmergedTree = true).performClick()
+        composeRule.onNodeWithTag("option-sort-by-title").performClick()
         assertEquals(
             ConversationSortField.TITLE,
             coordinator.workspaceStore.state.value.displayOptions.sortBy,
         )
 
-        // Selecting 'Host' in Group segmented control updates grouping immediately
-        composeRule.onNodeWithText("Host", useUnmergedTree = true).performClick()
+        // Selecting 'Computer' in Group segmented control updates grouping immediately
+        composeRule.onNodeWithTag("option-group-by-host").performClick()
         assertEquals(
             DisplayGroupBy.HOST,
             coordinator.workspaceStore.state.value.displayOptions.groupBy,
@@ -1250,8 +1257,7 @@ class AndroidInteractiveE2eTest {
         // Tapping Rate PocketIon on Settings page 1 opens rate fallback sheet and dismisses cleanly
         composeRule.onNodeWithTag("row-settings-rate").performScrollTo().performClick()
         composeRule.onNodeWithTag("btn-about-rate-github").assertIsDisplayed()
-        composeRule.onNodeWithTag("btn-close-rate-sheet").performClick()
-        composeRule.onNodeWithTag("btn-about-rate-github").assertDoesNotExist()
+        closeWithBack("sheet-rate-pocketion")
 
         // Open About PocketIon subpage (Help & support, Privacy policy, Features, Check for Updates)
         composeRule.onNodeWithTag("row-settings-about").performScrollTo().performClick()
@@ -1277,7 +1283,7 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("screen-about-licenses").assertIsDisplayed()
         composeRule.onNodeWithTag("row-license-mermaid").performScrollTo().performClick()
         composeRule.onNodeWithTag("btn-license-homepage").assertIsDisplayed()
-        composeRule.onNodeWithTag("btn-close-license-detail").performClick()
+        closeWithBack("sheet-license")
         composeRule.onNodeWithTag("btn-licenses-back").performClick()
         composeRule.onNodeWithTag("screen-about-pocketion").assertIsDisplayed()
 
@@ -3389,8 +3395,10 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("ctx-menu-permission").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("permissions-preset-popover").assertIsDisplayed()
-        composeRule.onNodeWithText("Remote permissions", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("Default for new Cloud conversations.", substring = true, useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Cloud permissions", useUnmergedTree = true).assertIsDisplayed()
+        // The cloud starts with Turbo here, so what that means stands where the note is otherwise.
+        composeRule.onNodeWithText("Turbo skips command confirmations for new Cloud conversations.", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Default for new Cloud conversations.", substring = true, useUnmergedTree = true).assertDoesNotExist()
         assertEquals(0, composeRule.onAllNodesWithTag("preset-option-auto").fetchSemanticsNodes().size)
         composeRule.onNodeWithTag("preset-option-request_review").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000L) {
@@ -3406,6 +3414,12 @@ class AndroidInteractiveE2eTest {
             AgentPermissionPreset.AUTO,
             coordinator.settingsStore.state.value.effectivePermissionPresetFor(cascadeId = null, isRemote = false),
         )
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("btn-add-context").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("ctx-menu-permission").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Default for new Cloud conversations.", substring = true, useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test
@@ -3513,7 +3527,7 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithText("Compatible", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("row-settings-versions").performClick()
         composeRule.onNodeWithTag("sheet-desktop-version-compat").assertIsDisplayed()
-        composeRule.onNodeWithText("Versions are compatible", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("No update needed", substring = true, useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test
@@ -4183,7 +4197,6 @@ class AndroidInteractiveE2eTest {
         coordinator.chatStore.setDraftInputText("")
         composeRule.waitForIdle()
         assertEquals(0, composeRule.onAllNodesWithTag("composer-queued-messages-strip").fetchSemanticsNodes().size)
-        assertEquals(0, composeRule.onAllNodesWithTag("queued-messages-sheet").fetchSemanticsNodes().size)
         composeRule.onNodeWithText("预期", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Sends after this turn", substring = true, useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Send now", substring = true, useUnmergedTree = true).assertIsDisplayed()
@@ -4207,7 +4220,6 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithText("预期", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("第二条排队消息", useUnmergedTree = true).assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithText("+1", useUnmergedTree = true).fetchSemanticsNodes().size)
-        assertEquals(0, composeRule.onAllNodesWithTag("queued-messages-sheet").fetchSemanticsNodes().size)
 
         // 6. In-place editing preserves slot/order; Send now steers queued items with NEXT_INVOCATION while preserving draft
         coordinator.beginEditingQueuedMessage(queuedB.id)
@@ -5730,8 +5742,7 @@ class AndroidInteractiveE2eTest {
         composeRule.waitForIdle()
         assertEquals(0, composeRule.onAllNodesWithTag("ctx-menu-model").fetchSemanticsNodes().size)
         composeRule.onNodeWithTag("ctx-menu-permission").assertIsDisplayed()
-        composeRule.onNodeWithTag("btn-add-context-close").performClick()
-        composeRule.waitForIdle()
+        closeWithBack("add-context-popover")
 
         composeRule.onNodeWithTag("composer-text-input").performClick()
         composeRule.waitForIdle()
@@ -5876,18 +5887,16 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("chat-header-divider")
             .assertIsDisplayed()
             .assert(hasStateDescription("local"))
-        // Tapping header subtitle opens the floating Where-This-Runs popover with full untruncated hostname, and re-tapping dismisses it.
+        // Tapping header subtitle opens Where it runs with the whole name of the computer, and Back closes it.
         composeRule.onNodeWithTag("btn-chat-header-host-info").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("chat-host-info-popover").assertIsDisplayed()
         composeRule.onNodeWithTag("chat-host-popover-hostname")
             .assertIsDisplayed()
-            .assertTextEquals("devstation-mac-mini-long-relay-slug")
+            .assertTextContains("devstation-mac-mini-long-relay-slug")
         composeRule.onNodeWithText("Online · This computer").assertIsDisplayed()
         composeRule.onNodeWithText("Cloud Relay", substring = true).assertDoesNotExist()
-        composeRule.onNodeWithTag("btn-chat-header-host-info").performClick()
-        composeRule.waitForIdle()
-        assertEquals(0, composeRule.onAllNodesWithTag("chat-host-info-popover").fetchSemanticsNodes().size)
+        closeWithBack("chat-host-info-popover")
 
         // 2. Switch to Cloud session of the exact same project name -> subtitle & divider switch to "cloud" with compact cloud icon badge
         coordinator.chatStore.setActiveCascade(cloudCid)
@@ -5925,6 +5934,10 @@ class AndroidInteractiveE2eTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("chat-env-badge", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("chat-host-info-popover").assertIsDisplayed()
+        // What is said about a computer waits a moment, so that a short loss isn't shown. The sheet follows it.
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithTag("btn-host-popover-reconnect").fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.onNodeWithTag("btn-host-popover-reconnect").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         assertEquals(1, reconnectClicks)
@@ -6805,13 +6818,26 @@ class AndroidInteractiveE2eTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("remote-folder-picker-dialog").assertIsDisplayed()
 
+        // Back goes to the form, not out of the sheet.
+        Espresso.pressBack()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("remote-folder-picker-dialog").assertDoesNotExist()
+        composeRule.onNodeWithTag("sheet-new-project").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-browse-folder").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
         // 2. Starts at /Users/dev with non-hidden folders visible and hidden .config hidden by default
+        val folders = hasTestTag("sheet-list") and hasAnyAncestor(hasTestTag("remote-folder-picker-dialog"))
+        // Grey rows stay for half a second once they were seen.
+        composeRule.waitUntil(5_000) { composeRule.onAllNodes(folders).fetchSemanticsNodes().size == 1 }
+        composeRule.onNode(folders).performScrollToNode(hasTestTag("folder-row-workspace"))
         composeRule.onNodeWithTag("folder-row-workspace").assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithTag("folder-row-.config").fetchSemanticsNodes().size)
 
-        // 3. Drill into /Users/dev/workspace
+        // 3. Drill into /Users/dev/workspace, whose rows start at the top, with the way back above them
         composeRule.onNodeWithTag("folder-row-workspace").performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("folder-picker-breadcrumbs").assertIsDisplayed()
         composeRule.onNodeWithTag("folder-row-ledger-svc").assertIsDisplayed()
 
         // 4. Create a new subfolder inside /Users/dev/workspace and enter it automatically
@@ -7742,8 +7768,10 @@ class AndroidInteractiveE2eTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("permissions-preset-popover").assertIsDisplayed()
         composeRule.onNodeWithTag("preset-option-request_review").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("permissions-preset-popover").assertDoesNotExist()
+        // It closes once the choice is saved.
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithTag("permissions-preset-popover").fetchSemanticsNodes().isEmpty()
+        }
 
         composeRule.onNodeWithTag("home-composer-input").performTextReplacement("/voice")
         composeRule.waitForIdle()
@@ -7798,7 +7826,9 @@ class AndroidInteractiveE2eTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("permissions-preset-popover").assertIsDisplayed()
         composeRule.onNodeWithTag("preset-option-request_review").performClick()
-        composeRule.waitForIdle()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithTag("permissions-preset-popover").fetchSemanticsNodes().isEmpty()
+        }
 
         // 7. PendingDraft conversation executes client actions (`/mode` + Send) instead of materializing/sending to LLM
         val summaryCountBeforeDraft = coordinator.syncState.value.summaries.size
@@ -9376,7 +9406,6 @@ class AndroidInteractiveE2eTest {
             //    (question + choices + Submit). Removed: modal sheet, "Question pending" header,
             //    badge, close button, and "Something else…" row (composer is the free answer).
             composeRule.onNodeWithTag("chat-waiting-approval-strip").assertDoesNotExist()
-            composeRule.onNodeWithTag("answer-question-modal-sheet").assertDoesNotExist()
             composeRule.onNodeWithTag("q-input-something-else").assertDoesNotExist()
             assertEquals(0, composeRule.onAllNodesWithText("Question pending", substring = true, useUnmergedTree = true).fetchSemanticsNodes().size)
             assertEquals(0, composeRule.onAllNodesWithText("Something else", substring = true, useUnmergedTree = true).fetchSemanticsNodes().size)
@@ -9394,7 +9423,6 @@ class AndroidInteractiveE2eTest {
             }
             composeRule.waitForIdle()
 
-            composeRule.onNodeWithTag("answer-question-modal-sheet").assertDoesNotExist()
             val dispatched = coordinator.chatState.value.lastDispatchedInteraction?.askQuestion
             assertEquals(listOf("opt_dry_run"), dispatched?.selectedOptions)
             assertEquals(
@@ -10678,8 +10706,7 @@ class AndroidInteractiveE2eTest {
             composeRule.onNodeWithTag("sheet-running-demo-running-2").assertIsDisplayed()
             composeRule.runOnIdle { coordinator.conversationSyncStore.updateSummaries { it.take(1) } }
             composeRule.waitForIdle()
-            composeRule.onNodeWithTag("btn-close-running-sheet").performClick()
-            composeRule.waitForIdle()
+            closeWithBack("home-running-sheet")
             composeRule.onNodeWithText("0 need you", substring = true).assertDoesNotExist()
             composeRule.onNodeWithTag("home-running-count")
                 .assertIsDisplayed()
@@ -10768,9 +10795,7 @@ class AndroidInteractiveE2eTest {
             composeRule.onNodeWithTag("home-unread-sheet").assertIsDisplayed()
             composeRule.onNodeWithTag("sheet-unread-demo-unread-1").assertIsDisplayed()
             assertEquals(1, composeRule.onAllNodesWithText("Mark all read").fetchSemanticsNodes().size)
-            composeRule.onNodeWithTag("btn-close-unread-sheet").performClick()
-            composeRule.waitForIdle()
-            composeRule.onNodeWithTag("home-unread-sheet").assertDoesNotExist()
+            closeWithBack("home-unread-sheet")
 
             // Mark all read collapses Unread immediately and exposes Undo toast.
             composeRule.onNodeWithTag("btn-mark-all-read-home").performClick()
@@ -10842,9 +10867,7 @@ class AndroidInteractiveE2eTest {
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("home-pending-approvals-sheet").assertIsDisplayed()
             composeRule.onNodeWithText("gh pr merge 42 --squash --delete-branch", substring = true).assertDoesNotExist()
-            composeRule.onNodeWithTag("btn-close-approvals-sheet").performClick()
-            composeRule.waitForIdle()
-            composeRule.onNodeWithTag("home-pending-approvals-sheet").assertDoesNotExist()
+            closeWithBack("home-pending-approvals-sheet")
 
             coordinator.chatStore.setActiveCascade("cas-dark-mode-cloud")
 
@@ -12141,7 +12164,6 @@ class AndroidInteractiveE2eTest {
 
             // 1. UE v3 Simple: queued messages render directly in chat as dimmed bubbles (NO queue sheet,
             //    NO tray panel, NO "Queued · 3" header, NO "Next" label, NO drag reorder).
-            assertEquals(0, composeRule.onAllNodesWithTag("queued-messages-sheet").fetchSemanticsNodes().size)
             assertEquals(0, composeRule.onAllNodesWithTag("composer-queued-messages-strip").fetchSemanticsNodes().size)
             composeRule.onNodeWithText("Use 1000/s instead — staging is smaller.", useUnmergedTree = true).assertIsDisplayed()
             composeRule.onNodeWithText("Sends after this turn", substring = true, useUnmergedTree = true).assertIsDisplayed()
@@ -12933,13 +12955,13 @@ class AndroidInteractiveE2eTest {
             composeRule.onNodeWithText("2.4s · 20 lines", useUnmergedTree = true).assertDoesNotExist()
             composeRule.onNodeWithText("Expand command", useUnmergedTree = true).assertDoesNotExist()
 
-            // Full screen opens read-only Command Detail sheet (wrapped command, output, Copy, Close; no Wrap toggle)
+            // Full screen opens read-only Command Detail sheet (wrapped command, output, Copy; Back closes it)
             composeRule.onNodeWithText("Full screen", useUnmergedTree = true).performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("command-detail-code-well").assertIsDisplayed()
             composeRule.onNodeWithTag("btn-command-detail-copy").assertIsDisplayed()
-            composeRule.onNodeWithTag("btn-command-detail-close").performClick()
-            composeRule.waitForIdle()
+            composeRule.onNodeWithText("Done").assertDoesNotExist()
+            closeWithBack("approval-command-detail-sheet")
 
             composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag("tools-$cid-34"))
             composeRule.onNodeWithTag("tools-$cid-34").performClick()

@@ -1,25 +1,49 @@
 package dev.antigravity.android.core.ui.components
 
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.coerceAtMost
 import androidx.compose.ui.unit.dp
+import dev.antigravity.android.core.ui.icons.LineGlyphs
+import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
+import dev.antigravity.android.core.ui.theme.tr
 
 @DslMarker
 annotation class SheetListDsl
@@ -34,20 +58,43 @@ class SheetListScope internal constructor() {
      * `segmentPosition`. A section without rows isn't shown.
      *
      * @param key when two sections can have the same title, or the title changes while the list is open.
+     * @param isOpen only with [onToggle]: closed, the title alone stays.
+     * @param onToggle the whole line of the title opens and closes the section, and a chevron at its end says so.
+     * @param movesRows rows that come and go while somebody looks do it visibly.
+     * @param isOneText the rows are the lines of one text: nothing between them.
      */
     fun section(
         title: String? = null,
         trailing: (@Composable () -> Unit)? = null,
         key: String? = null,
+        isOpen: Boolean = true,
+        onToggle: (() -> Unit)? = null,
+        toggleTag: String? = null,
+        movesRows: Boolean = false,
+        isOneText: Boolean = false,
         rows: SheetSectionScope.() -> Unit,
     ) {
         val groups = SheetSectionScope().apply(rows).groups
-        if (groups.any { it.count > 0 }) blocks += SheetBlock.Section(key ?: title, title, trailing, groups)
+        if (groups.none { it.count > 0 }) return
+        val toggle = onToggle?.let { SheetToggle(isOpen, it, toggleTag) }
+        blocks += SheetBlock.Section(
+            key = key ?: title,
+            title = title,
+            trailing = trailing,
+            toggle = toggle,
+            groups = if (isOpen || toggle == null) groups else emptyList(),
+            movesRows = movesRows || toggle != null,
+            isOneText = isOneText,
+        )
     }
 
-    /** One thing without a box: a note, a picture, a field. */
-    fun item(key: String? = null, content: @Composable () -> Unit) {
-        blocks += SheetBlock.Loose(key) {
+    /**
+     * One thing without a box: a note, a picture, a field.
+     *
+     * @param belongsAbove a note or a button for the box before it: 8 under it instead of 20.
+     */
+    fun item(key: String? = null, belongsAbove: Boolean = false, content: @Composable () -> Unit) {
+        blocks += SheetBlock.Loose(key, belongsAbove) {
             Box(modifier = Modifier.fillMaxWidth().padding(horizontal = PocketIonPopupSpec.edge)) { content() }
         }
     }
@@ -73,31 +120,31 @@ class SheetListScope internal constructor() {
 
     /** Every row is an item of the list, so a long section costs what is on screen. */
     internal fun emitTo(list: LazyListScope, boxTag: String) {
+        // Everything under a row that leaves has to move with it, so one section decides for the whole list.
+        val moves = blocks.any { it is SheetBlock.Section && it.movesRows }
         val used = mutableSetOf<String>()
         blocks.forEachIndexed { index, block ->
             val wanted = block.key ?: "block-$index"
             val key = if (used.add(wanted)) wanted else "$wanted-$index".also(used::add)
-            val above = if (index == 0) 0.dp else PocketIonPopupSpec.section
+            val above = when {
+                index == 0 -> 0.dp
+                block is SheetBlock.Loose && block.belongsAbove -> PocketIonPopupSpec.underTitle
+                else -> PocketIonPopupSpec.section
+            }
             when (block) {
                 is SheetBlock.Loose -> list.item(key = key, contentType = "loose") {
-                    Box(modifier = Modifier.padding(top = above)) { block.content() }
+                    Box(modifier = movement(moves).padding(top = above)) { block.content() }
                 }
-                is SheetBlock.Section -> list.emitSection(key, block, above, boxTag)
+                is SheetBlock.Section -> list.emitSection(key, block, above, boxTag, moves)
             }
         }
     }
 
-    private fun LazyListScope.emitSection(key: String, section: SheetBlock.Section, above: Dp, boxTag: String) {
+    private fun LazyListScope.emitSection(key: String, section: SheetBlock.Section, above: Dp, boxTag: String, moves: Boolean) {
         val title = section.title
         if (title != null) {
             item(key = "$key/title", contentType = "title") {
-                PocketIonPageSectionHeader(
-                    title = title,
-                    trailing = section.trailing,
-                    modifier = Modifier
-                        .padding(top = above, bottom = PocketIonPopupSpec.underTitle)
-                        .padding(horizontal = PocketIonPopupSpec.edge),
-                )
+                SheetSectionTitle(title, section.trailing, section.toggle, above, movement(moves))
             }
         }
         val total = section.groups.sumOf { it.count }
@@ -113,15 +160,94 @@ class SheetListScope internal constructor() {
                 SheetBoxRow(
                     position = PocketIonSegmentedPosition.forIndex(position, total),
                     above = when {
+                        position > 0 && section.isOneText -> 0.dp
                         position > 0 -> LocalPocketIonStyle.current.spacing.androidSegmentedRowGap
                         title == null -> above
                         else -> 0.dp
                     },
                     tag = boxTag,
+                    modifier = movement(moves),
+                    innerRadius = if (section.isOneText) 0.dp else LocalPocketIonStyle.current.radii.xs4,
                 ) { group.row(index) }
             }
             before += group.count
         }
+    }
+}
+
+/** How a row makes room, comes and goes when a section over it opens or closes. */
+@Composable
+private fun LazyItemScope.movement(moves: Boolean): Modifier {
+    if (!moves) return Modifier
+    if (LocalPocketIonStyle.current.reducedMotion) {
+        val fade = tween<Float>(PocketIonPopupSpec.contentFade)
+        return Modifier.animateItem(fadeInSpec = fade, placementSpec = null, fadeOutSpec = fade)
+    }
+    return Modifier.animateItem(
+        fadeInSpec = AntigravityMotion.Springs.defaultEffects(),
+        placementSpec = AntigravityMotion.Springs.defaultSpatial(),
+        fadeOutSpec = AntigravityMotion.Springs.fastEffects(),
+    )
+}
+
+/** @param above the room to the section before; it is a part of what can be touched when the title is a button. */
+@Composable
+private fun SheetSectionTitle(
+    title: String,
+    trailing: (@Composable () -> Unit)?,
+    toggle: SheetToggle?,
+    above: Dp,
+    modifier: Modifier,
+) {
+    if (toggle == null) {
+        PocketIonPageSectionHeader(
+            title = title,
+            trailing = trailing,
+            modifier = modifier
+                .padding(top = above, bottom = PocketIonPopupSpec.underTitle)
+                .padding(horizontal = PocketIonPopupSpec.edge),
+        )
+        return
+    }
+    val openState = if (toggle.isOpen) tr("Expanded", "已展开") else tr("Collapsed", "已收起")
+    val interactions = remember { MutableInteractionSource() }
+    val press = (PocketIonPopupSpec.section - PocketIonPopupSpec.underTitle).coerceAtMost(above)
+    Box(
+        // 20 over the words, 20 of words and 8 under them: 48 to touch.
+        modifier = modifier
+            .clickable(interactionSource = interactions, indication = null, role = Role.Button, onClick = toggle.onToggle)
+            .semantics { stateDescription = openState }
+            .then(if (toggle.tag != null) Modifier.testTag(toggle.tag) else Modifier)
+            .padding(top = press)
+            .padding(horizontal = PocketIonPopupSpec.edge),
+    ) {
+        PocketIonPageSectionHeader(
+            title = title,
+            trailing = {
+                trailing?.invoke()
+                SheetSectionChevron(toggle.isOpen)
+            },
+            modifier = Modifier
+                .clip(RoundedCornerShape(LocalPocketIonStyle.current.radii.sm8))
+                .indication(interactions, ripple())
+                .padding(top = above - press, bottom = PocketIonPopupSpec.underTitle),
+        )
+    }
+}
+
+/** Down while the section is open, else to where the line ends. It turns; with Reduce Motion one fades into the other. */
+@Composable
+private fun SheetSectionChevron(isOpen: Boolean) {
+    val style = LocalPocketIonStyle.current
+    val shape = Modifier.size(style.iconSizes.toolbar)
+    val closed = if (LocalLayoutDirection.current == LayoutDirection.Rtl) 90f else -90f
+    if (style.reducedMotion) {
+        Crossfade(isOpen, animationSpec = tween(PocketIonPopupSpec.contentFade), label = "sheet-section-chevron") { opened ->
+            Icon(LineGlyphs.ChevronDown, null, shape.rotate(if (opened) 0f else closed), style.colors.inkSecondary)
+        }
+    } else {
+        val turn by animateFloatAsState(if (isOpen) 0f else closed, AntigravityMotion.Disclosure.chevronSpec(), label = "sheet-section-chevron")
+        Icon(LineGlyphs.ChevronDown, null, shape.graphicsLayer { rotationZ = turn }, style.colors.inkSecondary)
     }
 }
 
@@ -150,31 +276,48 @@ private fun <T> keysOf(items: List<T>, key: (T) -> Any): (Int) -> Any {
     return keys::get
 }
 
+internal class SheetToggle(val isOpen: Boolean, val onToggle: () -> Unit, val tag: String?)
+
 internal class SheetRows(val count: Int, val key: ((Int) -> Any)?, val row: @Composable (Int) -> Unit)
 
 private sealed interface SheetBlock {
     val key: String?
 
-    class Loose(override val key: String?, val content: @Composable () -> Unit) : SheetBlock
+    class Loose(
+        override val key: String?,
+        /** It belongs to the box before it. */
+        val belongsAbove: Boolean = false,
+        val content: @Composable () -> Unit,
+    ) : SheetBlock
 
     class Section(
         override val key: String?,
         val title: String?,
         val trailing: (@Composable () -> Unit)?,
+        val toggle: SheetToggle?,
         val groups: List<SheetRows>,
+        val movesRows: Boolean,
+        val isOneText: Boolean,
     ) : SheetBlock
 }
 
 /** One row's piece of the box. */
 @Composable
-internal fun SheetBoxRow(position: PocketIonSegmentedPosition, above: Dp, tag: String, content: @Composable () -> Unit) {
+internal fun SheetBoxRow(
+    position: PocketIonSegmentedPosition,
+    above: Dp,
+    tag: String,
+    modifier: Modifier = Modifier,
+    innerRadius: Dp = LocalPocketIonStyle.current.radii.xs4,
+    content: @Composable () -> Unit,
+) {
     Box(
-        modifier = Modifier
+        modifier = modifier
             .padding(top = above)
             .padding(horizontal = PocketIonPopupSpec.edge)
             .fillMaxWidth()
             .testTag(tag)
-            .clip(pocketIonSegmentedShape(position))
+            .clip(pocketIonSegmentedShape(position, innerRadius = innerRadius))
             .background(LocalPocketIonStyle.current.colors.surfacePopover),
     ) { content() }
 }

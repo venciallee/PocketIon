@@ -65,8 +65,7 @@ class ConversationActivityModelsTest {
         assertEquals("Fetch product metadata", snapshot.tasks.last().title)
         assertEquals("4s", snapshot.tasks.last().durationText(AppLanguage.ENGLISH))
         assertEquals("4 秒", snapshot.tasks.last().durationText(AppLanguage.ZH_HANS))
-        assertEquals("Shell · Running", snapshot.tasks[1].subtitleLine(AppLanguage.ENGLISH))
-        assertEquals("Shell · 运行中", snapshot.tasks[1].subtitleLine(AppLanguage.ZH_HANS))
+        assertEquals("子 Agent", snapshot.tasks.first().detailNavigationTitle(AppLanguage.ZH_HANS))
         assertFalse(snapshot.tasks.first().canStop)
     }
 

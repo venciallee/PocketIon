@@ -46,9 +46,13 @@ import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.ui.icons.LineGlyphs
@@ -58,6 +62,7 @@ import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.core.ui.theme.wholeLines
+import dev.antigravity.shared.model.SheetRowLine
 import dev.antigravity.shared.model.UeSpec
 
 /**
@@ -282,6 +287,9 @@ fun PocketIonListRow(
     titleLines: Int = 1,
     /** The state's dot in front of [subtitle], which then begins with the state. */
     subtitleDot: Color? = null,
+    /** The second line in pieces, each in the colour of what it says. It takes the place of [subtitle]. */
+    line: SheetRowLine? = null,
+    lineTag: String? = null,
     trailingValue: String? = null,
     /** Only for a value that asks for something; a plain fact stays grey. */
     trailingValueColor: Color? = null,
@@ -314,7 +322,7 @@ fun PocketIonListRow(
     // The boards draw 24 over 20. A page keeps the closer lines it has.
     fun lineStyle(text: TextStyle): TextStyle = if (isOnSheet) text.wholeLines() else text
 
-    val hasSubtitle = subtitleContent != null || !subtitle.isNullOrBlank()
+    val hasSubtitle = subtitleContent != null || line != null || !subtitle.isNullOrBlank()
     // M3 list item: two and three line rows breathe 12dp above and below, with no gap between the lines.
     val isRoomy = hasSubtitle && rhythm == PocketIonRowRhythm.ANDROID_M3
     val verticalPadding = if (isRoomy) spacing.s12 else spacing.s8
@@ -434,6 +442,15 @@ fun PocketIonListRow(
             }
             if (subtitleContent != null) {
                 subtitleContent()
+            } else if (line != null) {
+                Text(
+                    text = line.annotated(),
+                    style = lineStyle(style.typography.rowSubtitle),
+                    color = colors.inkSecondary,
+                    maxLines = if (isLargeText()) Int.MAX_VALUE else 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = if (lineTag != null) Modifier.testTag(lineTag) else Modifier,
+                )
             } else if (hasSubtitle) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -500,6 +517,37 @@ fun PocketIonListRow(
                     PocketIonRowChevron()
                 }
             }
+        }
+    }
+}
+
+/** How something stands, in a sheet's page: a [SheetRowLine] that isn't in a row. */
+@Composable
+fun SheetRowLineText(line: SheetRowLine, modifier: Modifier = Modifier) {
+    val style = LocalPocketIonStyle.current
+    Text(
+        text = line.annotated(),
+        style = style.typography.rowSubtitle.wholeLines(),
+        color = style.colors.inkSecondary,
+        modifier = modifier,
+    )
+}
+
+/** One text, so that it is read as one and cut only at its end. */
+@Composable
+private fun SheetRowLine.annotated(): AnnotatedString {
+    val style = LocalPocketIonStyle.current
+    val command = style.typography.mono12.toSpanStyle()
+    return buildAnnotatedString {
+        parts.forEachIndexed { index, part ->
+            if (index > 0) append(SheetRowLine.SEPARATOR)
+            val look = when (part.tone) {
+                SheetRowLine.Tone.QUIET -> SpanStyle()
+                SheetRowLine.Tone.COMMAND -> command
+                SheetRowLine.Tone.NEEDS_YOU -> SpanStyle(color = PocketIonAccentSlot.AMBER.textColor(style.colors))
+                SheetRowLine.Tone.FAILED -> SpanStyle(color = PocketIonAccentSlot.CORAL.textColor(style.colors))
+            }
+            withStyle(look) { append(part.text) }
         }
     }
 }

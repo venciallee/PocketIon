@@ -13,7 +13,7 @@ public fun PrimaryTab.localizedTitle(language: AppLanguage): String = when (this
 public fun AgentsQuickFilter.localizedTitle(language: AppLanguage): String = when (this) {
     AgentsQuickFilter.ALL -> language.t("All", "全部")
     AgentsQuickFilter.RUNNING -> language.t("Running", "运行中")
-    AgentsQuickFilter.NEEDS_YOU -> language.t("Needs you", "待处理")
+    AgentsQuickFilter.NEEDS_YOU -> UeWords.needsYou(language)
     AgentsQuickFilter.UNREAD -> language.t("Unread", "未读")
 }
 

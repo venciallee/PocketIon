@@ -28,6 +28,10 @@ public object UeSpec {
         public const val ONE: Int = 56
         /** Row, two lines */
         public const val TWO: Int = 72
+        /** A permission and what it allows */
+        public const val PERMISSION: Int = 72
+        /** Height of the tinted badge in that room */
+        public const val BADGE: Int = 40
         /** A conversation in the sidebar */
         public const val CONVERSATION: Int = 48
         /** The dot in front of a row’s second line */
@@ -222,6 +226,8 @@ public object UeSpec {
         public const val PINNED_FADE: Int = 28
         /** A grey section title while a list comes, its length */
         public const val GREY_TITLE: Int = 92
+        /** Tabs over its list: one track, on Android filter chips */
+        public const val TABS: Int = 32
     }
 
     /** The only distances there are. */
@@ -655,6 +661,40 @@ public object UeWords {
     public fun connecting(language: AppLanguage): String = language.t("Connecting", "正在连接")
     /** It was there a moment ago, the app tries again. Not: Connecting again */
     public fun reconnecting(language: AppLanguage): String = language.t("Reconnecting", "正在重连")
+    /** The button under a computer that can’t be reached. Not: Connect again, Retry */
+    public fun reconnect(language: AppLanguage): String = language.t("Reconnect", "重新连接")
+    /** An artifact that waits for you to read it, in amber. Not: Draft ready, Review needed */
+    public fun needsReview(language: AppLanguage): String = language.t("Needs review", "待审查")
+    /** The title over what waits for you: on Home, in its sheet, in Background tasks. Not: Waiting, Pending approvals · 待你处理 */
+    public fun needsYou(language: AppLanguage): String = language.t("Needs you", "需要确认")
+    /** Before the name of what is behind: Update Antigravity, and under it the computer; Update PocketIon. Not: Update PC, Upgrade · 更新电脑端 */
+    public fun update(language: AppLanguage): String = language.t("Update", "更新")
+    /** The title over which Antigravity and which PocketIon go together, when nothing has to be updated. Not: Version compatibility */
+    public fun versions(language: AppLanguage): String = language.t("Versions", "版本")
+    /** The title over what is new in a version of this app that can be had. Not: Update Available, New version */
+    public fun updateAvailable(language: AppLanguage): String = language.t("Update available", "发现新版本")
+    /** The title over where this app can be rated. Not: Rate us */
+    public fun enjoying(language: AppLanguage): String = language.t("Enjoying PocketIon?", "喜欢 PocketIon 吗？")
+    /** The title over the permissions of a conversation in Cloud. Not: Remote Permissions */
+    public fun cloudPermissions(language: AppLanguage): String = language.t("Cloud permissions", "云端权限")
+    /** Under the permissions of one conversation. Not: Applies to this conversation */
+    public fun permissionHere(language: AppLanguage): String = language.t("This conversation only. Default for new conversations: Settings › Permissions.", "只对当前对话生效。新对话的默认值在「设置 › 权限」。")
+    /** Under the permissions new conversations start with. Not: The default for this computer */
+    public fun permissionDefault(language: AppLanguage): String = language.t("Default for new conversations. Syncs with Settings › Permissions.", "新对话的默认值，与「设置 › 权限」同步。")
+    /** The same for Cloud. Not: Remote */
+    public fun permissionCloudDefault(language: AppLanguage): String = language.t("Default for new Cloud conversations. Syncs with Settings › Permissions.", "新云端对话的默认值，与「设置 › 权限」同步。")
+    /** After each of these three. In Chinese with the names that the rows have. Not: Auto 仅限本机 */
+    public fun autoIsLocal(language: AppLanguage): String = language.t("Auto is local-only: Cloud offers Request Review or Turbo.", "「自动」只在你自己的电脑上可用：云端提供「请求审核」或「极速」。")
+    /** In amber in place of the note, while Turbo is on for one conversation. Not:  */
+    public fun turboHere(language: AppLanguage): String = language.t("Turbo skips command confirmations for this conversation only. The settings on your computer stay unchanged.", "「极速」只跳过当前对话的命令确认，电脑上的设置不变。")
+    /** The same while Turbo is what new conversations start with. Not:  */
+    public fun turboDefault(language: AppLanguage): String = language.t("Turbo skips command confirmations everywhere on this computer.", "「极速」会跳过这台电脑上的所有命令确认。")
+    /** The same for Cloud. Not:  */
+    public fun turboCloudDefault(language: AppLanguage): String = language.t("Turbo skips command confirmations for new Cloud conversations.", "「极速」会跳过新云端对话的所有命令确认。")
+    /** The computer refused another permission. With Retry. Not: What the computer wrote, Failed to sync */
+    public fun couldntSavePermissions(language: AppLanguage): String = language.t("Couldn’t save the permissions on the computer.", "无法把权限保存到电脑上。")
+    /** Another permission was picked while the computer can’t be reached. Not: Paired Mac/PC is offline */
+    public fun permissionsNeedComputer(language: AppLanguage): String = language.t("Your computer is offline. Connect it to change the permissions.", "电脑已离线，连接后才能修改权限。")
     /** The phone itself has no network. In place of the name. Not: No internet, Offline */
     public fun noNetwork(language: AppLanguage): String = language.t("No Network", "无网络")
     /** The computer is there, but the sign-in for it has ended. Not: Session expired, Unauthorized */
@@ -734,6 +774,12 @@ public object UeWords {
     public fun loading(what: String, language: AppLanguage): String = language.t("Loading ${what}", "正在加载${what}")
     /** A search without results. Not: No results */
     public fun noMatches(what: String, language: AppLanguage): String = language.t("No matches for “${what}”", "没有找到“${what}”")
+    /** After Offline, when we know it. what: a time in a line with other words, 2h ago · 2 小时前. Not: Last online, Last active */
+    public fun lastSeen(what: String, language: AppLanguage): String = language.t("Last seen ${what}", "${what}在线")
+    /** The toast after a tap that copies. what: Path · 路径. Not: Copied to clipboard */
+    public fun copied(what: String, language: AppLanguage): String = language.t("${what} copied", "已复制${what}")
+    /** Under grey bars or a ring, after 2 s. what: the computer’s name. Not: Loading, Please wait */
+    public fun connectingTo(what: String, language: AppLanguage): String = language.t("Connecting to ${what}", "正在连接 ${what}")
     /** The computer doesn’t know a skill any more, under the message that asked for it. what: its name. Not: Unknown skill, Skill not found */
     public fun couldntFind(what: String, language: AppLanguage): String = language.t("Couldn’t find ${what}", "没有找到 ${what}")
     /** The ✕ of a chip, only read aloud. what: /automation. Not: Remove workflow, Tap to remove */
@@ -748,8 +794,6 @@ public object UeWords {
     public fun file(what: String, language: AppLanguage): String = language.t("${what}, file", "${what}，文件")
     /** A chip, only read aloud. what: its name. Not: Directory */
     public fun folder(what: String, language: AppLanguage): String = language.t("${what}, folder", "${what}，文件夹")
-    /** Under grey bars or a ring, after 2 s. what: the computer’s name. Not: Loading, Please wait */
-    public fun connectingTo(what: String, language: AppLanguage): String = language.t("Connecting to ${what}", "正在连接 ${what}")
     /** Only read aloud, for the project above the composer. what: its name, or No Project · 无项目. Not: The name alone */
     public fun targetProject(what: String, language: AppLanguage): String = language.t("Project, ${what}", "项目，${what}")
     /** Only read aloud, for the computer above the composer. what: its name. Not: The name alone */

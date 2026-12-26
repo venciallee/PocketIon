@@ -33,7 +33,36 @@ public data class SheetListFailure(
         Kind.NO_ANSWER -> UeWords.didntAnswer(sheetComputerName(computer, language), language)
     }
 
-    public companion object
+    public companion object {
+        /**
+         * Where only the words of an error came through (`WorkspaceFileSearchResult.errorMessage`). `null`: none came.
+         * What the computer said may name any file, so "HTTP 500: open /srv/app-403" is decided by its code, and a path in
+         * a sentence of the app counts for nothing.
+         */
+        public fun from(message: String?, needsGoogleSignIn: Boolean = false): SheetListFailure? {
+            val detail = message?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+            if (needsGoogleSignIn) return SheetListFailure(Kind.SIGN_IN, detail, isHostRefusal = false)
+            val code = httpCode.find(detail)?.groupValues?.get(1)?.toIntOrNull()
+            val words = detail.split(' ').filterNot { '/' in it }.joinToString(" ").lowercase()
+            val kind = when {
+                code != null -> when (code) {
+                    401, 403 -> Kind.SIGN_IN
+                    in noAnswerCodes -> Kind.NO_ANSWER
+                    else -> Kind.OTHER
+                }
+                words.startsWith("unauthorized") -> Kind.SIGN_IN
+                noAnswerWords.any { it in words } -> Kind.NO_ANSWER
+                else -> Kind.OTHER
+            }
+            return SheetListFailure(kind, detail)
+        }
+
+        /** -1: the connection broke. */
+        public val noAnswerCodes: Set<Int> = setOf(-1, 408, 502, 503, 504)
+
+        private val httpCode = Regex("^http (?:error )?(-?\\d+)\\b", RegexOption.IGNORE_CASE)
+        private val noAnswerWords = listOf("timed out", "offline", "disconnected", "connection")
+    }
 }
 
 private fun sheetComputerName(computer: String, language: AppLanguage): String =

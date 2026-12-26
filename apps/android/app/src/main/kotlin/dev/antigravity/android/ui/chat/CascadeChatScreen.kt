@@ -130,12 +130,9 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupProperties
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.rememberScrollState
 import dev.antigravity.android.core.platform.AndroidPowerStateProvider
@@ -1583,6 +1580,10 @@ fun CascadeChatScreen(
             }
         }.orEmpty()
     }
+    // The header is a way to Reconnect then.
+    val isHeaderOfflineTappable = !coordinator.isVerificationMode &&
+        connectionState.hasPairedBackend &&
+        !isActiveSessionHostOnline
     val isHeaderHostOffline = !coordinator.isVerificationMode &&
         connectionState.hasPairedBackend &&
         (!connectionState.isDeviceNetworkReachable || !isActiveSessionHostOnline)
@@ -1719,23 +1720,12 @@ fun CascadeChatScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        val isHeaderOfflineTappable = !coordinator.isVerificationMode &&
-                            connectionState.hasPairedBackend &&
-                            !isActiveSessionHostOnline
                         val envBadgeDescription = if (resolvedIsCloud) {
                             tr("Cloud environment", "云端环境")
                         } else {
                             tr("Local environment", "本地环境")
                         }
                         val envBadgeState = if (resolvedIsCloud) "cloud" else "local"
-                        val fullHostNameForPopover = if (resolvedIsCloud) {
-                            tr("Antigravity Cloud", "Antigravity 云端")
-                        } else {
-                            matchedHostForPopover?.hostname?.takeIf { it.isNotBlank() }
-                                ?: cleanHostLabel
-                        }
-                        val popoverYOffsetPx = with(LocalDensity.current) { 28.dp.roundToPx() }
-                        val popoverXOffsetPx = with(LocalDensity.current) { 8.dp.roundToPx() }
                         val chevronRotation by animateFloatAsState(
                             targetValue = if (isHostInfoPopoverVisible) 180f else 0f,
                             animationSpec = AntigravityMotion.Disclosure.chevronSpec(style.reducedMotion),
@@ -1827,61 +1817,12 @@ fun CascadeChatScreen(
 
                                 Icon(
                                     imageVector = ChatGlyphs.ChevronDown,
-                                    contentDescription = tr("Session location details", "会话运行位置详情"),
+                                    contentDescription = tr("Where it runs", "运行位置"),
                                     tint = colors.inkSecondary,
                                     modifier = Modifier
                                         .size(14.dp)
                                         .rotate(chevronRotation),
                                 )
-                            }
-
-                            // Where this conversation runs
-                            if (isHostInfoPopoverVisible) {
-                                Popup(
-                                    alignment = Alignment.TopStart,
-                                    offset = IntOffset(popoverXOffsetPx, popoverYOffsetPx),
-                                    onDismissRequest = { isHostInfoPopoverVisible = false },
-                                    properties = PopupProperties(
-                                        focusable = true,
-                                        dismissOnBackPress = true,
-                                        dismissOnClickOutside = true,
-                                    ),
-                                ) {
-                                    val hostSlot = when {
-                                        isHeaderOfflineTappable -> PocketIonAccentSlot.CORAL
-                                        resolvedIsCloud -> PocketIonAccentSlot.ION_BLUE
-                                        else -> PocketIonAccentSlot.EMERALD
-                                    }
-                                    val statusSubtitle = when {
-                                        isHeaderOfflineTappable -> if (connectionState.isConnecting) {
-                                            tr("Connecting to host…", "正在连接主机…")
-                                        } else {
-                                            tr("Host offline", "主机已离线")
-                                        }
-                                        resolvedIsCloud -> tr("Online · Managed Cloud VM", "在线 · 云端托管环境")
-                                        else -> tr("Online · This computer", "在线 · 此电脑")
-                                    }
-
-                                    ChatLocationPopover(
-                                        location = ChatLocation(
-                                            hostName = fullHostNameForPopover,
-                                            hostStatus = statusSubtitle,
-                                            hostSlot = hostSlot,
-                                            isCloud = resolvedIsCloud,
-                                            projectLabel = displayHeaderProject,
-                                            workspacePath = workspacePathForPopover,
-                                            branchLabel = branchForPopover,
-                                        ),
-                                        onReconnect = if (isHeaderOfflineTappable) {
-                                            {
-                                                isHostInfoPopoverVisible = false
-                                                onRetryLoadSteps()
-                                            }
-                                        } else {
-                                            null
-                                        },
-                                    )
-                                }
                             }
                         }
                         }
@@ -5697,14 +5638,7 @@ fun CascadeChatScreen(
                                         onRetryLoadSteps()
                                     },
                                     onStopSubagent = { subagentId ->
-                                        scope.launch {
-                                            val client = coordinator.connectionStore.activeClient()
-                                            coordinator.orchestrationStore.stopSubagent(
-                                                client = client,
-                                                cascadeId = activeCascadeId,
-                                                subagentId = subagentId,
-                                            )
-                                        }
+                                        coordinator.stopBackgroundTask(activeCascadeId, backgroundTaskId = null, subagentId = subagentId)
                                     },
                                     isTerminalError = (step.isErrorMessageStep || step.showsStepError) &&
                                         terminalErrorStepIndex == step.stepIndex,
@@ -6844,6 +6778,34 @@ fun CascadeChatScreen(
                 ),
             )
         }
+    }
+
+    // Nothing runs anywhere until it was sent.
+    if (isHostInfoPopoverVisible && unsentPage == null) {
+        val computerId = activeSummary?.originInstanceUuid?.takeIf { it.isNotBlank() }
+            ?: matchedHostForPopover?.takeIf { it.hostname.equals(computerName, ignoreCase = true) }?.instanceId
+        val scopeOfComputer = if (resolvedIsCloud) {
+            AgentsHostFilterScope.AntigravityCloud
+        } else {
+            AgentsHostFilterScope.LocalHost(computerId.orEmpty(), computerName)
+        }
+        ChatLocationSheet(
+            coordinator = coordinator,
+            location = ChatLocation(
+                computer = computerName,
+                computerId = computerId,
+                state = shownHostStatus(scopeOfComputer).place,
+                isCloud = resolvedIsCloud,
+                project = displayHeaderProject,
+                path = workspacePathForPopover,
+                branch = branchForPopover,
+            ),
+            onReconnect = {
+                isHostInfoPopoverVisible = false
+                onRetryLoadSteps()
+            },
+            onDismiss = { isHostInfoPopoverVisible = false },
+        )
     }
 
     approvalCommandDetailPreview?.let { preview ->

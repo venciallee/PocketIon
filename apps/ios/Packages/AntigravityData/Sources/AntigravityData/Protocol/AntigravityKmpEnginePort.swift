@@ -763,6 +763,9 @@ public protocol AntigravityKmpEnginePort: Sendable {
         forceRefresh: Bool
     ) async -> SwarmBoardPayload?
 
+    /// Why the last `refreshSwarmBoard` of this conversation didn't get an answer. `nil`: it got one, with a swarm or without.
+    func swarmBoardFailure(cascadeId: String) async -> SheetListFailure?
+
     /// Zero-network L1 projection when activating a conversation's cached Swarm board.
     func activateSwarmForConversation(cascadeId: String) async
 
@@ -1704,6 +1707,10 @@ public extension AntigravityKmpEnginePort {
     }
 
     func refreshSwarmBoard(cascadeId: String, forceRefresh: Bool) async -> SwarmBoardPayload? {
+        nil
+    }
+
+    func swarmBoardFailure(cascadeId: String) async -> SheetListFailure? {
         nil
     }
 

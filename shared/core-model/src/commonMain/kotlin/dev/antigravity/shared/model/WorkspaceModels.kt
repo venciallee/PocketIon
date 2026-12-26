@@ -1943,7 +1943,10 @@ public data class SyncedPermissionSettingsSnapshot(
 @Serializable
 public data class PermissionPresetWriteResult(
     public val succeeded: Boolean,
+    /** What the computer said, or the store's own sentence when [isOffline]. */
     public val errorMessage: String? = null,
+    /** It was never asked: the computer can't be reached. */
+    public val isOffline: Boolean = false,
 )
 
 public object AgentPermissionPresetSerializer : ResilientEnumSerializer<AgentPermissionPreset>(

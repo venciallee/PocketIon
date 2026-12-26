@@ -50,7 +50,6 @@ public struct AgentsHomeViewController: View {
     @Environment(LaunchMotion.self) private var launch: LaunchMotion?
     private let initialShowGlobalSearch: Bool
     @State private var homeListOrder: [String] = []
-    @State private var listContentHeight: CGFloat = 0
     @State private var activeHomeSheet: HomeModalSheet?
     @State private var conversationDialog: HomeConversationDialog?
     @State private var pendingOpenConversationId: String? = nil
@@ -619,24 +618,13 @@ public struct AgentsHomeViewController: View {
                 )
 
             case .displayOptions:
-                DisplayOptionsSheetView(
-                    store: store,
-                    isPresentedAsNativeSheet: true,
-                    onDismiss: { activeHomeSheet = nil }
-                )
-                .pocketIonModalSheetPresentation(preset: .custom([.fraction(0.72), .large]))
+                DisplayOptionsSheetView(store: store, onDismiss: { activeHomeSheet = nil })
 
             case .newProject:
-                CreateProjectSheetView(
-                    store: store,
-                    isPresentedAsNativeSheet: true,
-                    onDismiss: { activeHomeSheet = nil }
-                )
-                .pocketIonModalSheetPresentation(preset: .largeOnly)
+                CreateProjectSheetView(store: store, onDismiss: { activeHomeSheet = nil })
 
             case .contextMenu:
                 ConversationContextPreviewMenu(store: store, onDismiss: { activeHomeSheet = nil })
-                    .pocketIonModalSheetPresentation(preset: .mediumLarge)
 
             case .googleSignIn:
                 let targetURL = store.lastScannedRelayURL.isEmpty
@@ -968,16 +956,23 @@ public struct AgentsHomeViewController: View {
         }.count
     }
 
-    /// The solid button of Needs you, on Home and at full width in its sheet. Absent when nothing can
-    /// be approved or the computer is offline.
+    /// Not when nothing can be approved, or the computer is offline.
+    private func showsApproveButton(live: [CascadeSummary]) -> Bool {
+        (approvableCount(in: live) >= 1 && isCurrentHostOnline) || presentation.isBatchOnScreen
+    }
+
+    /// The solid button of Needs you, on Home and at full width in its sheet.
     @ViewBuilder
     private func homeApproveButton(live: [CascadeSummary], isWide: Bool) -> some View {
-        let approvable = approvableCount(in: live)
-        if (approvable >= 1 && isCurrentHostOnline) || presentation.isBatchOnScreen {
+        if showsApproveButton(live: live) {
             HomeApproveButton(
                 progress: presentation.progress,
                 isBatchOnScreen: presentation.isBatchOnScreen,
-                idleLabel: HomeListActionLabel.approve(approvable: approvable, total: live.count, language: lang),
+                idleLabel: HomeListActionLabel.approve(
+                    approvable: approvableCount(in: live),
+                    total: live.count,
+                    language: lang
+                ),
                 isEnabled: !presentation.isBatchInFlight,
                 isWide: isWide,
                 language: lang,
@@ -997,7 +992,7 @@ public struct AgentsHomeViewController: View {
     ) -> some View {
         let visibleItems = Array(summaries.prefix(rowLimit))
         let overflowCount = summaries.count - visibleItems.count
-        let title = lang.t("Needs you", "待你处理")
+        let title = PocketIonWords.needsYou(lang)
 
         return VStack(alignment: .leading, spacing: HomeListMetrics.blockGap) {
             HomeListHead(
@@ -1419,7 +1414,6 @@ public struct AgentsHomeViewController: View {
         return Button {
             AntigravityHaptics.selection()
             dismissHomeKeyboard()
-            listContentHeight = 0
             homeListOrder = order.map(\.cascadeId)
             activeHomeSheet = targetSheet
         } label: {
@@ -1458,7 +1452,7 @@ public struct AgentsHomeViewController: View {
         let rows = source.sorted { (ranks[$0.cascadeId] ?? Int.max) < (ranks[$1.cascadeId] ?? Int.max) }
         let ids = rows.map(\.cascadeId)
         let title: String = switch section {
-        case .waiting: lang.t("Needs you", "待你处理")
+        case .waiting: PocketIonWords.needsYou(lang)
         case .unread: lang.t("Unread", "未读")
         case .running: lang.t("Running", "运行中")
         }
@@ -1472,72 +1466,30 @@ public struct AgentsHomeViewController: View {
         case .unread: "home-unread-sheet"
         case .running: "home-running-sheet"
         }
-        let showsApprove = section == .waiting
-            && ((isCurrentHostOnline && approvableCount(in: live) >= 1) || presentation.isBatchOnScreen)
-        // Header 14 + 44 + 10; footer 44 + 16.
-        let headerChromeHeight: CGFloat = 68
-        let footerChromeHeight: CGFloat = showsApprove ? 60 : 0
-        let estimatedContentHeight = listContentHeight > 0
-            ? listContentHeight
-            : CGFloat(max(rows.count, 1)) * HomeListMetrics.rowHeight + (showsApprove ? 18 : 20)
-        let preferredSheetHeight = estimatedContentHeight + headerChromeHeight + footerChromeHeight
 
-        return VStack(spacing: 0) {
-            PocketIonSheetHeaderBar(
-                title: "\(title) · \(live.count)",
-                closeAccessibilityLabel: lang.t("Close", "关闭"),
-                closeAccessibilityIdentifier: closeId,
-                horizontalPadding: PocketIonSpacing.s16,
-                onClose: { activeHomeSheet = nil }
-            )
-            .padding(.top, PocketIonSpacing.s14)
-            .padding(.bottom, PocketIonSpacing.s10)
+        let header = PocketIonSheetHeader.title("\(title) · \(live.count)")
+        let identifiers = PocketIonSheetIdentifiers(close: closeId)
+        let close = { activeHomeSheet = nil }
 
-            ScrollView(.vertical, showsIndicators: true) {
-                PocketIonSheetNestedCard {
-                    LazyVStack(spacing: 0) {
-                        ForEach(rows, id: \.cascadeId) { summary in
-                            Group {
-                                switch section {
-                                case .waiting:
-                                    homeNeedsYouRow(summary, isFirst: false, isAnimated: !store.isVerificationMode)
-                                case .unread:
-                                    homeUnreadRow(summary, inSheet: true)
-                                case .running:
-                                    homeRunningRow(summary, isAnimated: !store.isVerificationMode)
-                                }
-                            }
-                            .transition(homeListTransition)
-                            if summary.cascadeId != ids.last {
-                                homeRowDivider.transition(homeListTransition)
-                            }
-                        }
-                    }
-                    .animation(
-                        reduceMotion || store.isVerificationMode
-                            ? nil
-                            : HomeListMotion.fold(afterLeave: presentation.isLeaving),
-                        value: ids
-                    )
+        return Group {
+            if section == .waiting {
+                PocketIonModalSheet(
+                    .list,
+                    header: header,
+                    identifiers: identifiers,
+                    onClose: close,
+                    showsPinned: showsApproveButton(live: live)
+                ) {
+                    homeListRows(rows, section: section)
+                } pinned: {
+                    homeApproveButton(live: live, isWide: true)
                 }
-                .padding(.horizontal, PocketIonSpacing.s16)
-                .padding(.top, PocketIonSpacing.s4)
-                .padding(.bottom, showsApprove ? PocketIonSpacing.s14 : PocketIonSpacing.s16)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                    if height > 0 && abs(height - listContentHeight) > 1 { listContentHeight = height }
+            } else {
+                PocketIonModalSheet(.list, header: header, identifiers: identifiers, onClose: close) {
+                    homeListRows(rows, section: section)
                 }
-            }
-            .antigravitySoftVerticalScrollEdges()
-
-            if showsApprove {
-                homeApproveButton(live: live, isWide: true)
-                    .padding(.horizontal, PocketIonSpacing.s16)
-                    .padding(.bottom, PocketIonSpacing.s16)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .antigravityLiquidGlassSheetSurface(isNativeSheet: true)
-        .accessibilityElement(children: .contain)
         .accessibilityIdentifier(sheetId)
         .modifier(HomeConversationDialogs(store: store, dialog: $conversationDialog))
         .onChange(of: ids, initial: true) { _, new in
@@ -1545,7 +1497,34 @@ public struct AgentsHomeViewController: View {
             else if new != homeListOrder { homeListOrder = new }
         }
         .pageNow()
-        .pocketIonModalSheetPresentation(preset: .custom([.height(preferredSheetHeight), .large]))
+    }
+
+    private func homeListRows(_ rows: [CascadeSummary], section: HomeListSection) -> some View {
+        let ids = rows.map(\.cascadeId)
+        return PocketIonSheetSection {
+            ForEach(rows, id: \.cascadeId) { summary in
+                Group {
+                    switch section {
+                    case .waiting:
+                        homeNeedsYouRow(summary, isFirst: false, isAnimated: !store.isVerificationMode)
+                    case .unread:
+                        homeUnreadRow(summary, inSheet: true)
+                    case .running:
+                        homeRunningRow(summary, isAnimated: !store.isVerificationMode)
+                    }
+                }
+                .transition(homeListTransition)
+                if summary.cascadeId != ids.last {
+                    homeRowDivider.transition(homeListTransition)
+                }
+            }
+        }
+        .animation(
+            reduceMotion || store.isVerificationMode
+                ? nil
+                : HomeListMotion.fold(afterLeave: presentation.isLeaving),
+            value: ids
+        )
     }
 
     // MARK: - Isolated Home Composer & Autocomplete Subviews (kept out of root `body`)
@@ -4024,7 +4003,7 @@ public struct AgentsSidebarDrawerPanelView: View {
         .ignoresSafeArea(.keyboard, edges: .bottom)
 
         .alert(
-            lang.t("Rename Conversation", "重命名会话"),
+            lang.t("Rename Conversation", "重命名对话"),
             isPresented: Binding(
                 get: { renameTargetRow != nil },
                 set: { presented in
@@ -4035,7 +4014,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                 }
             )
         ) {
-            TextField(lang.t("Conversation name", "会话名称"), text: $renameDraftTitle)
+            TextField(lang.t("Conversation name", "对话名称"), text: $renameDraftTitle)
             Button(lang.t("Cancel", "取消"), role: .cancel) {
                 renameTargetRow = nil
                 renameDraftTitle = ""
@@ -4053,7 +4032,7 @@ public struct AgentsSidebarDrawerPanelView: View {
             .disabled(renameDraftTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
         .alert(
-            lang.t("Delete Conversation?", "删除此会话？"),
+            lang.t("Delete Conversation?", "删除此对话？"),
             isPresented: Binding(
                 get: { deleteTargetRow != nil },
                 set: { presented in
@@ -4864,7 +4843,7 @@ public struct AgentsSidebarDrawerPanelView: View {
         if row.isNotLive {
             metaParts.append(contentsOf: [PocketIonConversationState.notConnected.word(lang)].compactMap { $0 })
         } else if row.hasPendingInteraction || row.status == .waiting || row.status == .blocked {
-            metaParts.append(lang.t("Needs you", "待你处理"))
+            metaParts.append(PocketIonWords.needsYou(lang))
         } else if row.isBackgroundWorking {
             let bgCount = max(row.backgroundTaskCount, 1)
             metaParts.append(
@@ -6085,21 +6064,6 @@ private struct HomeComposerDockSection: View {
                     store.homeDraftText = updated
                 }
                 draftState.isMentionPopupDismissed = false
-            },
-            onRequestOpenActions: {
-                draftState.isMentionPopupDismissed = true
-                if store.isSlashPopupDismissedManually {
-                    store.isSlashPopupDismissedManually = false
-                }
-                if let prepared = MentionAutocompleteEngine.prepareSlashTriggerDraft(forDraft: draftState.draftText) {
-                    draftState.draftText = prepared
-                    if store.homeDraftText != prepared {
-                        store.homeDraftText = prepared
-                    }
-                    draftState.isSlashPopupForced = false
-                } else {
-                    draftState.isSlashPopupForced = true
-                }
             },
             onSubmitDraft: { promptText in
                 draftSyncTask?.cancel()

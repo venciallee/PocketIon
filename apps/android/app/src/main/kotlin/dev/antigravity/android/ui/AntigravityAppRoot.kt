@@ -1381,6 +1381,7 @@ private fun AntigravityAppShell(
                                     ),
                                 )
                             },
+                            onOpenSettings = { navigateTo(AppRoute.Settings) },
                             onOpenReSignIn = openReSignIn,
                             onExitDemoMode = {
                                 scope.launch {
@@ -1571,12 +1572,8 @@ private fun AntigravityAppShell(
                                                 ),
                                             )
                                         },
-                                        onOpenModelSheet = {
-                                            activeChatOverlay = ChatOverlaySheet.MODEL_AND_MODE
-                                        },
-                                        onOpenPermissionsSheet = {
-                                            activeChatOverlay = ChatOverlaySheet.PERMISSIONS_PRESET
-                                        },
+                                        onOpenSettings = { navigateTo(AppRoute.Settings) },
+                                        actionScope = scope,
                                     )
                                 }
 
@@ -1712,10 +1709,8 @@ private fun AntigravityAppShell(
                                     ),
                                 )
                             },
-                            onOpenModelSheet = { navigateTo(AppRoute.ModelAndMode) },
-                            onOpenPermissionsSheet = {
-                                navigateTo(AppRoute.PermissionsPreset(isRemote = isSelectedHomeProjectCloud))
-                            },
+                            onOpenSettings = { navigateTo(AppRoute.Settings) },
+                            actionScope = scope,
                         )
                     }
 

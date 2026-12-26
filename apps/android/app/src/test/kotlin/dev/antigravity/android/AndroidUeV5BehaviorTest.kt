@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
+import androidx.test.espresso.Espresso
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.ui.AndroidShowcaseScene
 import dev.antigravity.android.ui.AntigravityAppRoot
@@ -216,9 +217,9 @@ class AndroidUeV5BehaviorTest {
             val row = bounds(tag)
             return Color(screen.getPixel((x.value * scale).toInt(), ((row.top + row.bottom).value / 2 * scale).toInt()))
         }
-        // Left of the rows is the sheet itself; 3 dp inside the page margin is a row's own fill.
-        assertEquals(Color(0xFF17181A), colorAt(PageMargin / 2, "input-new-automation-name"))
-        assertEquals(Color(0xFF17181A), colorAt(PageMargin + 3.dp, "picker-automation-repeat"))
+        // Left of the rows is the sheet itself, in the colour of every sheet; 3 dp inside the page margin is a row's own fill.
+        assertEquals(Color(0xFF141517), colorAt(PageMargin / 2, "input-new-automation-name"))
+        assertEquals(Color(0xFF141517), colorAt(PageMargin + 3.dp, "picker-automation-repeat"))
         assertEquals(Color(0xFF222326), colorAt(PageMargin + 3.dp, "picker-automation-model"))
         assertEquals(Color(0xFF222326), colorAt(PageMargin + 3.dp, "input-new-automation-name"))
     }
@@ -491,6 +492,32 @@ class AndroidUeV5BehaviorTest {
     }
 
     @Test
+    fun `a name that is being typed outlives the row and the sheet it was asked in`() {
+        val coordinator = open(
+            verify = EsddVerifySceneCase.AGENTS_HOME,
+            coordinator = homeRows(12, CortexStepStatus.IN_PROGRESS),
+        )
+        composeRule.onNodeWithTag("home-running-overflow").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sheet-running-cas-12").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("chat-menu-rename").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("rename-dialog-input").performTextReplacement("Outbox")
+
+        showHomeRows(coordinator, 12, CortexStepStatus.DONE)
+        composeRule.onNodeWithTag("sheet-running-cas-12").assertDoesNotExist()
+        composeRule.onNodeWithTag("home-running-sheet").assertExists()
+        composeRule.onNodeWithTag("rename-dialog-input").assertTextContains("Outbox")
+
+        composeRule.onNodeWithTag("rename-dialog-save").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("home-running-sheet").assertDoesNotExist()
+        val renamed = coordinator.conversationSyncStore.state.value.summaries.first { it.cascadeId == "cas-12" }
+        assertEquals("Outbox", coordinator.displayTitleForSummary(renamed))
+    }
+
+    @Test
     fun `a toast waits until the sheet over it is closed, and its Undo works`() {
         val coordinator = open(
             verify = EsddVerifySceneCase.AGENTS_HOME,
@@ -509,8 +536,9 @@ class AndroidUeV5BehaviorTest {
         composeRule.onNodeWithTag("home-unread-sheet").assertIsDisplayed()
         composeRule.onNodeWithTag("action-feedback-snackbar").assertDoesNotExist()
 
-        composeRule.onNodeWithTag("btn-close-unread-sheet").performClick()
+        Espresso.pressBack()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("home-unread-sheet").assertDoesNotExist()
         composeRule.onNodeWithTag("action-feedback-snackbar").assertIsDisplayed()
         composeRule.onNodeWithTag("action-feedback-snackbar-action").performClick()
         composeRule.waitForIdle()
@@ -536,8 +564,9 @@ class AndroidUeV5BehaviorTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("banner-compatibility-notice").assertDoesNotExist()
 
-        composeRule.onNodeWithTag("btn-close-unread-sheet").performClick()
+        Espresso.pressBack()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("home-unread-sheet").assertDoesNotExist()
         composeRule.onNodeWithTag("banner-compatibility-notice").assertIsDisplayed()
     }
 
@@ -554,8 +583,7 @@ class AndroidUeV5BehaviorTest {
         composeRule.onNodeWithText("LOCAL", substring = true).assertDoesNotExist()
         composeRule.onNodeWithTag("btn-host-popover-copy-path").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("btn-host-popover-copy-path")
-            .assert(hasStateDescription("Copied"))
+        composeRule.onNodeWithTag("btn-host-popover-copy-path").assertTextContains("Path copied")
     }
 
     // endregion
