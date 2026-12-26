@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
@@ -68,17 +69,37 @@ internal fun SheetHeaderRow(
             is SheetHeader.Title -> SheetTitle(header, tags, Modifier.weight(1f))
             is SheetHeader.Search -> SheetSearchField(header, tags, onFieldFocus, Modifier.weight(1f))
         }
-        if (action != null) {
-            PocketIonTextActionButton(
-                text = action.text,
-                onClick = action.onClick,
-                enabled = action.enabled,
-                size = PocketIonButtonSize.REGULAR_48,
-                horizontalPadding = spacing.s12,
-                // Its words end where the boxes do.
-                modifier = Modifier.overhangEnd(spacing.s12).testTag(tags.action),
-            )
-        }
+        if (action != null) SheetActionButton(action, tags.action)
+    }
+}
+
+/** A word or a glyph that ends where the boxes do. While it works it shows the ring of every button and keeps its size. */
+@Composable
+private fun SheetActionButton(action: SheetAction, tag: String) {
+    val style = LocalPocketIonStyle.current
+    if (action.icon == null) {
+        PocketIonTextActionButton(
+            text = action.text,
+            onClick = action.onClick,
+            enabled = action.enabled,
+            isLoading = action.isLoading,
+            workingLabel = action.workingLabel,
+            size = PocketIonButtonSize.REGULAR_48,
+            horizontalPadding = style.spacing.s12,
+            modifier = Modifier.overhangEnd(style.spacing.s12).testTag(tag),
+        )
+    } else {
+        PocketIonTopBarIconButton(
+            icon = action.icon,
+            contentDescription = action.text,
+            onClick = action.onClick,
+            enabled = action.enabled,
+            isLoading = action.isLoading,
+            workingLabel = action.workingLabel,
+            modifier = Modifier
+                .overhangEnd((PocketIonPopupSpec.headerHeight - style.iconSizes.androidBar) / 2)
+                .testTag(tag),
+        )
     }
 }
 
@@ -135,16 +156,23 @@ private fun SheetSearchField(
                 RoundedCornerShape(PocketIonPopupSpec.fieldHeight / 2),
             )
             // The cross ends as far from the side as the glass starts.
-            .padding(start = spacing.s16, end = if (header.query.isEmpty()) spacing.s16 else spacing.s4),
+            .padding(
+                start = if (header.onBack == null) spacing.s16 else spacing.s4,
+                end = if (header.query.isEmpty()) spacing.s16 else spacing.s4,
+            ),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(spacing.s16),
+        horizontalArrangement = Arrangement.spacedBy(if (header.onBack == null) spacing.s16 else spacing.s4),
     ) {
-        Icon(
-            imageVector = LineGlyphs.Search,
-            contentDescription = null,
-            tint = colors.inkSecondary,
-            modifier = Modifier.size(style.iconSizes.androidBar),
-        )
+        if (header.onBack != null) {
+            AntigravityBackButton(onClick = header.onBack, modifier = Modifier.testTag(tags.back))
+        } else {
+            Icon(
+                imageVector = LineGlyphs.Search,
+                contentDescription = null,
+                tint = colors.inkSecondary,
+                modifier = Modifier.size(style.iconSizes.androidBar),
+            )
+        }
         BasicTextField(
             value = header.query,
             onValueChange = header.onQueryChange,

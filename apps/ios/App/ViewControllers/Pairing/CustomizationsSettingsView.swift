@@ -63,11 +63,13 @@ public struct CustomizationsSettingsView: View {
     public init(
         store: AntigravitySessionStore,
         scope: CustomizationsPresentationScope,
+        initialSearchQuery: String = "",
         onBack: (() -> Void)? = nil
     ) {
         self.store = store
         self.scope = scope
         self.onBack = onBack
+        _searchQuery = State(initialValue: initialSearchQuery)
     }
 
     public init(
@@ -101,7 +103,7 @@ public struct CustomizationsSettingsView: View {
     private var projectScopeName: String {
         switch scope {
         case .global:
-            return activeHostLabel ?? lang.t("Workspace", "工作区")
+            return PocketIonComputerWords.label(activeHostLabel, lang)
         case .project(_, let projectName, _, _, _):
             return projectName.isEmpty ? lang.t("No project", "无项目") : projectName
         }
@@ -153,7 +155,6 @@ public struct CustomizationsSettingsView: View {
     }
 
     private var isShowingLiveStateCard: Bool {
-        guard !store.isVerificationMode else { return false }
         switch store.customizationsLoadPhase {
         case .idle, .loading:
             return catalog.isEmpty
@@ -234,36 +235,33 @@ public struct CustomizationsSettingsView: View {
             searchDebounceTask?.cancel()
             searchDebounceTask = nil
         }
-        .pocketIonConfirmDialog(
-            isPresented: Binding(
-                get: { pendingEnablePlugin != nil },
-                set: { presented in
-                    if !presented {
-                        pendingEnablePlugin = nil
-                    }
-                }
-            ),
-            title: lang.t(
+        .alert(
+            lang.t(
                 "Enable \(pendingEnablePlugin?.name ?? "Plugin")?",
                 "启用 \(pendingEnablePlugin?.name ?? "插件")？"
             ),
-            message: lang.t(
-                "Enabling this plugin grants the agent new tools and capabilities on the connected host.",
-                "启用此插件将为已连接主机上的代理授予新工具与能力。"
+            isPresented: Binding(
+                get: { pendingEnablePlugin != nil },
+                set: { if !$0 { pendingEnablePlugin = nil } }
             ),
-            confirmTitle: lang.t("Enable Plugin", "启用插件"),
-            confirmRole: .prominent,
-            cancelTitle: lang.t("Cancel", "取消"),
-            onConfirm: {
-                if let plugin = pendingEnablePlugin {
-                    store.togglePlugin(plugin.id, isEnabled: true)
-                }
-                pendingEnablePlugin = nil
-            },
-            onCancel: {
-                pendingEnablePlugin = nil
+            presenting: pendingEnablePlugin
+        ) { plugin in
+            Button(lang.t("Enable plugin", "启用插件")) {
+                store.togglePlugin(plugin.id, isEnabled: true)
             }
-        )
+            .accessibilityIdentifier("btn-dialog-confirm")
+            Button(PocketIonWords.cancel(lang), role: .cancel) {}
+                .accessibilityIdentifier("btn-dialog-cancel")
+        } message: { _ in
+            Text(PocketIonComputerWords.fill(
+                lang.t(
+                    "Enabling this plugin gives the agent new tools on {name}.",
+                    "启用后，Agent 会在 {name} 上获得新工具。"
+                ),
+                activeHostLabel,
+                lang
+            ))
+        }
     }
 
     // MARK: - Page Bar (UE v2-ds-pages)
@@ -425,38 +423,26 @@ public struct CustomizationsSettingsView: View {
         switch store.customizationsLoadPhase {
         case .idle, .loading:
             PocketIonGroupedCard {
-                VStack(spacing: PocketIonSpacing.s12) {
-                    PocketIonRingSpinner(
-                        isLoading: true,
-                        size: PocketIonMetrics.Progress.heroRingSize,
-                        tint: AntigravityTheme.brandRingStroke
-                    )
-                    Text(
-                        activeHostLabel.map { host in
-                            lang.t("Loading installed plugins from \(host)…", "正在从 \(host) 读取已安装插件…")
-                        } ?? lang.t("Loading installed plugins…", "正在读取已安装插件…")
-                    )
-                    .pocketIonFont(.footnote, maxPointSize: 16)
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .multilineTextAlignment(.center)
-                }
+                PocketIonRingSpinner(
+                    isLoading: true,
+                    size: PocketIonMetrics.Progress.heroRingSize,
+                    tint: AntigravityTheme.brandRingStroke
+                )
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, PocketIonSpacing.s32)
                 .padding(.horizontal, PocketIonSpacing.s16)
             }
-            .accessibilityElement(children: .contain)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(PocketIonWords.loading(lang.t("plugins", "插件"), lang))
             .accessibilityIdentifier("customizations-loading-card")
 
         case .disconnected:
             PocketIonStateCard(
                 systemImage: "wifi.slash",
                 slot: .amber,
-                title: lang.t("Desktop Host Unavailable", "桌面端主机不可用"),
-                message: store.customizationsErrorMessage ?? lang.t(
-                    "Connect to Antigravity Desktop to view installed plugins.",
-                    "连接 Antigravity 桌面端后即可查看已安装的插件。"
-                ),
-                actionTitle: lang.t("Retry", "重试"),
+                title: PocketIonPluginWords.disconnectedTitle(store.customizationsHostName, lang),
+                message: store.customizationsErrorMessage ?? PocketIonPluginWords.notPaired(lang),
+                actionTitle: PocketIonWords.retry(lang),
                 actionRole: .secondary
             ) {
                 Task { await store.refreshCustomizations(scope: scope, probeIfOffline: true) }
@@ -467,12 +453,9 @@ public struct CustomizationsSettingsView: View {
             PocketIonStateCard(
                 systemImage: "puzzlepiece.extension.fill",
                 slot: .neutral,
-                title: lang.t("Not Supported by This Host", "当前主机暂不支持"),
-                message: store.customizationsErrorMessage ?? lang.t(
-                    "This Antigravity Desktop host does not expose remote plugin inventory.",
-                    "当前连接的 Antigravity 桌面端主机暂不支持远程查询插件列表。"
-                ),
-                actionTitle: lang.t("Retry", "重试"),
+                title: PocketIonPluginWords.unsupportedTitle(store.customizationsHostName, lang),
+                message: store.customizationsErrorMessage ?? PocketIonPluginWords.unsupported(lang),
+                actionTitle: PocketIonWords.retry(lang),
                 actionRole: .secondary
             ) {
                 Task { await store.refreshCustomizations(scope: scope, probeIfOffline: true) }
@@ -483,12 +466,10 @@ public struct CustomizationsSettingsView: View {
             PocketIonStateCard(
                 systemImage: "exclamationmark.triangle.fill",
                 slot: .coral,
-                title: lang.t("Failed to Load Plugins", "加载插件失败"),
-                message: store.customizationsErrorMessage ?? lang.t(
-                    "Unable to fetch installed plugins from Antigravity Desktop.",
-                    "无法从 Antigravity 桌面端读取已安装的插件。"
-                ),
-                actionTitle: lang.t("Retry", "重试"),
+                title: PocketIonWords.couldnt(lang.t("load plugins", "加载插件"), lang),
+                message: store.customizationsErrorMessage
+                    ?? PocketIonComputerWords.didntAnswer(store.customizationsHostName, lang),
+                actionTitle: PocketIonWords.retry(lang),
                 actionRole: .secondary
             ) {
                 Task { await store.refreshCustomizations(scope: scope, probeIfOffline: true) }
@@ -500,16 +481,12 @@ public struct CustomizationsSettingsView: View {
                 systemImage: "puzzlepiece.extension.fill",
                 slot: .neutral,
                 title: isGlobalMode
-                    ? lang.t("No Plugins Installed", "暂未安装任何插件")
-                    : lang.t("No Rules or Plugins Found", "未发现规则或插件"),
-                message: activeHostLabel.map { host in
-                    lang.t(
-                        "No installed plugins were reported by \(host). Install plugins in Antigravity Desktop → Plugins.",
-                        "\(host) 未返回已安装的插件。请在 Antigravity 桌面端 → 插件中安装。"
-                    )
-                } ?? lang.t(
-                    "Install plugins in Antigravity Desktop → Plugins.",
-                    "请在 Antigravity 桌面端 → 插件中安装。"
+                    ? lang.t("No plugins installed", "暂未安装任何插件")
+                    : lang.t("No rules or plugins found", "未发现规则或插件"),
+                message: PocketIonComputerWords.fill(
+                    lang.t("Install plugins in Antigravity on {name}.", "请在 {name} 上的 Antigravity 中安装插件。"),
+                    activeHostLabel,
+                    lang
                 )
             )
             .accessibilityIdentifier("customizations-empty-card")
@@ -520,11 +497,8 @@ public struct CustomizationsSettingsView: View {
         PocketIonStateCard(
             systemImage: "magnifyingglass",
             slot: .neutral,
-            title: lang.t("No Matching Plugins", "没有匹配的插件"),
-            message: lang.t(
-                "No installed plugins match \"\(searchQuery)\".",
-                "没有已安装插件匹配“\(searchQuery)”。"
-            )
+            title: PocketIonWords.noMatches(searchQuery.trimmingCharacters(in: .whitespacesAndNewlines), lang),
+            message: ""
         )
         .accessibilityIdentifier("customizations-empty-card")
     }
@@ -598,7 +572,7 @@ public struct CustomizationsSettingsView: View {
                 case .skills: return lang.t("Skills \(catalog.skills.count)", "技能 \(catalog.skills.count)")
                 case .rules: return lang.t("Rules \(catalog.rules.count)", "规则 \(catalog.rules.count)")
                 case .plugins: return lang.t("Plugins \(catalog.plugins.count)", "插件 \(catalog.plugins.count)")
-                case .agents: return lang.t("Agents \(catalog.customAgents.count)", "智能体 \(catalog.customAgents.count)")
+                case .agents: return lang.t("Agents \(catalog.customAgents.count)", "Agent \(catalog.customAgents.count)")
                 }
             },
             accessibilityId: { tab in
@@ -620,8 +594,8 @@ public struct CustomizationsSettingsView: View {
                 tabEmptyCard(
                     icon: "exclamationmark.triangle",
                     message: lang.t(
-                        "Couldn't get the latest skills. Refresh to try again.",
-                        "没能获取最新技能，请刷新重试。"
+                        "Couldn’t get the latest skills. Refresh to retry.",
+                        "无法获取最新技能，请刷新重试。"
                     )
                 )
             } else if catalog.skills.isEmpty && store.isRefreshingCustomizations {
@@ -693,7 +667,11 @@ public struct CustomizationsSettingsView: View {
             if catalog.customAgents.isEmpty {
                 tabEmptyCard(
                     icon: "cpu",
-                    message: lang.t("No custom agents configured on this host.", "当前主机暂未配置自定义智能体。")
+                    message: PocketIonComputerWords.fill(
+                        lang.t("No custom agents on {name}", "{name} 还没有自定义 Agent"),
+                        activeHostLabel,
+                        lang
+                    )
                 )
             } else {
                 customAgentsCard(catalog.customAgents)
@@ -702,7 +680,7 @@ public struct CustomizationsSettingsView: View {
     }
 
     private func customAgentsCompactSection(_ agents: [String]) -> some View {
-        PocketIonPageSection(lang.t("Custom agents", "自定义智能体")) {
+        PocketIonPageSection(lang.t("Custom agents", "自定义 Agent")) {
             customAgentsCard(agents)
         }
     }
@@ -824,7 +802,7 @@ public struct CustomizationsSettingsView: View {
         if plugin.agentCount > 0 {
             parts.append(lang.t(
                 "\(plugin.agentCount) \(plugin.agentCount == 1 ? "agent" : "agents")",
-                "\(plugin.agentCount) 个智能体"
+                "\(plugin.agentCount) 个 Agent"
             ))
         }
         if plugin.hasHooks {
@@ -840,7 +818,7 @@ public struct CustomizationsSettingsView: View {
         case "global": localizedScope = lang.t("Global", "全局")
         case "plugin": localizedScope = lang.t("Plugin", "插件")
         case "built-in", "builtin": localizedScope = lang.t("Built-in", "内置")
-        case "workspace", "project": localizedScope = lang.t(scope, "工作区")
+        case "workspace", "project": localizedScope = lang.t("Project", "项目")
         default: localizedScope = scope
         }
         return Text(localizedScope)
@@ -861,7 +839,7 @@ public struct CustomizationsSettingsView: View {
         if catalog.supportsPluginToggle {
             return lang.t(
                 "Turning a plugin off is instant. Turning one on gives the agent new tools, so it asks for confirmation first.",
-                "关闭插件立即生效；开启插件会为代理授予新工具，因此会先请求确认。"
+                "关闭插件立即生效；开启插件会让 Agent 获得新工具，因此会先请求确认。"
             )
         }
         guard !isShowingLiveStateCard else { return nil }
@@ -871,9 +849,13 @@ public struct CustomizationsSettingsView: View {
                 "请在电脑上的 Antigravity 中添加或更改插件。"
             )
         }
-        return lang.t(
-            "These come from \(host). Add plugins or change them in Antigravity on that computer.",
-            "这些内容来自 \(host)。请在该电脑上的 Antigravity 中添加或更改插件。"
+        return PocketIonComputerWords.fill(
+            lang.t(
+                "These come from {name}. Add plugins or change them in Antigravity on that computer.",
+                "这些内容来自 {name}。请在该电脑上的 Antigravity 中添加或更改插件。"
+            ),
+            host,
+            lang
         )
     }
 }

@@ -106,9 +106,8 @@ private fun ConversationSample(number: Int, place: ConversationBarPlace) {
             ConversationBarTitle(
                 name = "Add a rate limiter to the transfers endpoint",
                 place = place,
-                isPopoverOpen = false,
+                isSheetOpen = false,
                 onPlaceClick = {},
-                popover = {},
             )
         },
         modifier = sample(number),

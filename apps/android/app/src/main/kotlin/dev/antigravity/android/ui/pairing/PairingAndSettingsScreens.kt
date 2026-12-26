@@ -50,13 +50,15 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.antigravity.android.core.ui.components.AntigravityMaterialSheetContainer
 import dev.antigravity.android.core.ui.components.PocketIonBrandTile
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
+import dev.antigravity.android.core.ui.components.PocketIonModalSheet
 import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
 import dev.antigravity.android.core.ui.components.PocketIonStatusPill
 import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
+import dev.antigravity.android.core.ui.components.SheetHeader
+import dev.antigravity.android.core.ui.components.SheetKind
 import dev.antigravity.android.core.ui.components.TurningBrandRing
 import dev.antigravity.android.core.ui.components.UsualRingUnderStillMark
 import dev.antigravity.android.core.ui.icons.LineGlyphs
@@ -334,127 +336,111 @@ fun WelcomeAndPairingScreen(
             }
         }
 
-        // Edge-to-Edge M3 "Connect to Remote Host" Bottom Sheet (Boards 013 & 014)
+        // Connecting a computer (Boards 013 & 014)
         if (showConnectSheet) {
-            AntigravityMaterialSheetContainer(
+            PocketIonModalSheet(
+                kind = SheetKind.Short,
+                header = SheetHeader.Title(tr("Connect to Remote Host", "连接远程主机")),
                 onDismiss = { showConnectSheet = false },
-                sheetModifier = Modifier.testTag("sheet-connect-remote-host"),
+                modifier = Modifier.testTag("sheet-connect-remote-host"),
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(
-                            start = spacing.s20,
-                            end = spacing.s20,
-                            bottom = spacing.s24,
-                        ),
-                    verticalArrangement = Arrangement.spacedBy(spacing.s14),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Text(
-                        text = tr("Connect to Remote Host", "连接远程主机"),
-                        style = style.typography.titleLarge.copy(
-                            fontSize = 21.sp,
-                            fontWeight = FontWeight.Bold,
-                        ),
-                        color = colors.inkReading,
-                        textAlign = TextAlign.Center,
-                    )
-
-                    val whatToDo = if (resolvedExpired) {
-                        tr(
-                            "Sign in with Google again, or scan a new QR code.",
-                            "请重新登录 Google，或扫描新的配对二维码。",
-                        )
-                    } else {
-                        RemoteControlPairingGuide.welcome(LocalAppLanguage.current)
-                    }
-                    Text(
-                        text = whatToDo,
-                        style = style.typography.bodyMedium.copy(
-                            fontSize = 14.5.sp,
-                            lineHeight = 21.sp,
-                        ),
-                        color = colors.inkSecondary,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier
-                            .padding(horizontal = spacing.s8)
-                            .semantics { contentDescription = RemoteControlPairingGuide.spoken(whatToDo) },
-                    )
-
-                    // Board 014: Collapsible coral error card inside the sheet for expired or error states
-                    if (resolvedExpired || !errorText.isNullOrBlank()) {
-                        WelcomeCollapsibleErrorCard(
-                            title = errorBannerTitle,
-                            technicalDetail = errorTechnicalDetail,
-                            expanded = isErrorExpanded,
-                            onToggleExpand = { isErrorExpanded = !isErrorExpanded },
-                            onRetryConnection = onRetryConnection,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-
-                    if (resolvedExpired) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(spacing.s10),
-                        ) {
-                            PocketIonPrimaryButton(
-                                text = tr("Sign in with Google", "使用 Google 登录"),
-                                onClick = {
-                                    showConnectSheet = false
-                                    onCloudRelaySignIn()
-                                },
-                                size = PocketIonButtonSize.MEDIUM_56,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("btn-welcome-google-signin"),
+                item(key = "connect") {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(spacing.s14),
+                    ) {
+                        val whatToDo = if (resolvedExpired) {
+                            tr(
+                                "Sign in with Google again, or scan a new QR code.",
+                                "请重新登录 Google，或扫描新的配对二维码。",
                             )
+                        } else {
+                            RemoteControlPairingGuide.welcome(LocalAppLanguage.current)
+                        }
+                        Text(
+                            text = whatToDo,
+                            style = style.typography.bodyMedium.copy(
+                                fontSize = 14.5.sp,
+                                lineHeight = 21.sp,
+                            ),
+                            color = colors.inkSecondary,
+                            modifier = Modifier.semantics { contentDescription = RemoteControlPairingGuide.spoken(whatToDo) },
+                        )
 
-                            PocketIonSecondaryButton(
-                                text = tr("Pair via QR Code", "扫描二维码配对"),
-                                onClick = {
-                                    showConnectSheet = false
-                                    onScanQr()
-                                },
-                                size = PocketIonButtonSize.MEDIUM_56,
-                                leadingIcon = Icons.Rounded.QrCodeScanner,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("btn-welcome-scan-qr"),
+                        // Board 014: Collapsible coral error card inside the sheet for expired or error states
+                        if (resolvedExpired || !errorText.isNullOrBlank()) {
+                            WelcomeCollapsibleErrorCard(
+                                title = errorBannerTitle,
+                                technicalDetail = errorTechnicalDetail,
+                                expanded = isErrorExpanded,
+                                onToggleExpand = { isErrorExpanded = !isErrorExpanded },
+                                onRetryConnection = onRetryConnection,
+                                modifier = Modifier.fillMaxWidth(),
                             )
                         }
-                    } else {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(spacing.s6),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            PocketIonPrimaryButton(
-                                text = tr("Pair via QR Code", "扫描二维码配对"),
-                                onClick = {
-                                    showConnectSheet = false
-                                    onScanQr()
-                                },
-                                size = PocketIonButtonSize.MEDIUM_56,
-                                leadingIcon = Icons.Rounded.QrCodeScanner,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("btn-welcome-scan-qr"),
-                            )
 
-                            PocketIonTextActionButton(
-                                text = tr("Try Offline Demo", "体验离线演示模式"),
-                                onClick = {
-                                    showConnectSheet = false
-                                    onContinueDemo()
-                                },
-                                size = PocketIonButtonSize.SMALL_40,
-                                tint = colors.inkReading,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("btn-welcome-demo"),
-                            )
+                        if (resolvedExpired) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(spacing.s10),
+                            ) {
+                                PocketIonPrimaryButton(
+                                    text = tr("Sign in with Google", "使用 Google 登录"),
+                                    onClick = {
+                                        showConnectSheet = false
+                                        onCloudRelaySignIn()
+                                    },
+                                    size = PocketIonButtonSize.MEDIUM_56,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("btn-welcome-google-signin"),
+                                )
+
+                                PocketIonSecondaryButton(
+                                    text = tr("Pair via QR Code", "扫描二维码配对"),
+                                    onClick = {
+                                        showConnectSheet = false
+                                        onScanQr()
+                                    },
+                                    size = PocketIonButtonSize.MEDIUM_56,
+                                    leadingIcon = Icons.Rounded.QrCodeScanner,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("btn-welcome-scan-qr"),
+                                )
+                            }
+                        } else {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(spacing.s6),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                PocketIonPrimaryButton(
+                                    text = tr("Pair via QR Code", "扫描二维码配对"),
+                                    onClick = {
+                                        showConnectSheet = false
+                                        onScanQr()
+                                    },
+                                    size = PocketIonButtonSize.MEDIUM_56,
+                                    leadingIcon = Icons.Rounded.QrCodeScanner,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("btn-welcome-scan-qr"),
+                                )
+
+                                PocketIonTextActionButton(
+                                    text = tr("Try Offline Demo", "体验离线演示模式"),
+                                    onClick = {
+                                        showConnectSheet = false
+                                        onContinueDemo()
+                                    },
+                                    size = PocketIonButtonSize.SMALL_40,
+                                    tint = colors.inkReading,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("btn-welcome-demo"),
+                                )
+                            }
                         }
                     }
                 }

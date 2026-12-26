@@ -83,8 +83,8 @@ private fun DraftProjectPill(
 ) {
     val colors = LocalPocketIonStyle.current.colors
     val hasProject = !AntigravityCloudDetector.isNoProjectSlug(draft.projectId)
-    val noProject = tr("No Project", "无项目")
     val language = LocalAppLanguage.current
+    val noProject = UeWords.noProject(language)
     val title = if (hasProject) AntigravityCloudDetector.stripProjectScopePrefix(draft.projectName) else noProject
     var isOpen by remember { mutableStateOf(false) }
     Box {

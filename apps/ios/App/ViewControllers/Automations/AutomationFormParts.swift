@@ -1,7 +1,7 @@
 import SwiftUI
 import AntigravityData
 
-/// The parts New and Edit Automation share (UE `v2-ios-automation-new` / `v2-ios-automation-edit`):
+/// The parts New and Edit automation share (UE `v2-ios-automation-new` / `v2-ios-automation-edit`):
 /// Instructions first, then Schedule, then Options, with one note at the end.
 
 /// The one field that is needed. The section title names it, so the field itself carries no label.
@@ -60,7 +60,7 @@ struct AutomationScheduleSection: View {
     private static let minutesPerHour = 60
 
     var body: some View {
-        PocketIonPageSection(lang.t("Schedule", "时间安排")) {
+        PocketIonPageSection(PocketIonWords.schedule(lang)) {
             PocketIonGroupedCard {
                 VStack(alignment: .leading, spacing: PocketIonSpacing.s12) {
                     HStack(spacing: PocketIonSpacing.s8) {
@@ -241,42 +241,27 @@ struct AutomationNameRow: View {
                 .accessibilityLabel(lang.t("Name", "名称"))
                 .accessibilityIdentifier(accessibilityIdentifier)
         }
-        .padding(.horizontal, PocketIonSpacing.s16)
-        .frame(minHeight: PocketIonSpacing.streamCardMinHeight)
+        .pocketIonSheetRow(lines: 1)
     }
 }
 
-/// Shows what went wrong when an automation could not be saved, with Sign In when that is what it needs.
+/// Shows what went wrong when an automation could not be saved, with a button to sign in when that is what it needs.
 struct AutomationSaveErrorBanner: View {
     let message: String
     let lang: AppLanguage
     var onSignIn: (() -> Void)? = nil
 
     var body: some View {
-        let slot = PocketIonAccentSlot.coral
-        let shape = RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
-        HStack(spacing: PocketIonSpacing.s10) {
-            Image(systemName: onSignIn == nil ? "exclamationmark.triangle.fill" : "person.crop.circle.badge.exclamationmark")
-                .foregroundStyle(slot.glyphColor)
-            Text(message)
-                .pocketIonFont(.footnote, maxPointSize: 15)
-                .foregroundStyle(AntigravityTheme.inkReading)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: PocketIonSpacing.s4)
-            if let onSignIn {
-                PocketIonCapsuleButton(
-                    lang.t("Sign In", "重新登录"),
-                    role: .prominent,
-                    size: .compact,
-                    action: onSignIn
-                )
-            }
-        }
-        .padding(PocketIonSpacing.s12)
-        .background(shape.fill(slot.softCarrierFill))
-        .overlay(shape.strokeBorder(slot.swatchColor.opacity(0.30), lineWidth: 1))
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("banner-automation-save-error")
+        PocketIonStatusBanner(
+            title: message,
+            tone: .error,
+            language: lang,
+            accessibilityIdentifier: "banner-automation-save-error",
+            actionTitle: onSignIn == nil ? nil : lang.t("Sign in", "重新登录"),
+            actionIdentifier: "btn-automation-save-error-sign-in",
+            onAction: onSignIn
+        )
+        .transition(.opacity.animation(PocketIonRise.animation))
     }
 }
 
@@ -298,9 +283,13 @@ enum AutomationFormText {
         guard let host else {
             return lang.t("Runs in the cloud, each time in a new conversation. ", "在云端运行，每次都会开启新对话。") + approvals
         }
-        return lang.t(
-            "Runs on \(host) with your files and tools, each time in a new conversation. ",
-            "在 \(host) 上使用你的文件与工具运行，每次都会开启新对话。"
+        return PocketIonComputerWords.fill(
+            lang.t(
+                "Runs on {name} with your files and tools, each time in a new conversation. ",
+                "在 {name} 上使用你的文件与工具运行，每次都会开启新对话。"
+            ),
+            host,
+            lang
         ) + approvals
     }
 

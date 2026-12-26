@@ -1,38 +1,17 @@
 package dev.antigravity.android.ui.review
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -48,47 +27,51 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.core.ui.components.AntigravityFileIcon
 import dev.antigravity.android.core.ui.components.AntigravityFileIconContainer
-import dev.antigravity.android.core.ui.components.AntigravityMaterialSheetContainer
 import dev.antigravity.android.core.ui.components.LocalEmbedResourceMoreLoader
 import dev.antigravity.android.core.ui.components.LocalEmbedResourceResolver
 import dev.antigravity.android.core.ui.components.MarkdownAgentEmbedCard
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
+import dev.antigravity.android.core.ui.components.PocketIonModalSheet
 import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
-import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
-import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
+import dev.antigravity.android.core.ui.components.PocketIonSheetPage
+import dev.antigravity.android.core.ui.components.SheetAction
+import dev.antigravity.android.core.ui.components.SheetHeader
+import dev.antigravity.android.core.ui.components.SheetKind
+import dev.antigravity.android.core.ui.components.SheetListScope
+import dev.antigravity.android.core.ui.components.SheetTab
+import dev.antigravity.android.core.ui.components.SheetTags
+import dev.antigravity.android.core.ui.components.tabs
 import dev.antigravity.android.core.ui.icons.LineGlyphs
-import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.theme.AntigravityExtendedColors
+import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.android.ui.chat.CopiedMark
+import dev.antigravity.android.ui.chat.rememberCopiedMark
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.DiffLoadFailure
 import dev.antigravity.shared.markdown.MarkdownEmbedKind
+import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.CodeActionPayload
+import dev.antigravity.shared.model.ComputerWords
 import dev.antigravity.shared.model.DiffLine
 import dev.antigravity.shared.model.EmbedResourceSource
 import dev.antigravity.shared.model.FilePatchDiff
 import dev.antigravity.shared.model.ResolvedEmbedResource
+import dev.antigravity.shared.model.UeWords
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -99,12 +82,8 @@ private enum class SingleFileDisplayMode {
 }
 
 /**
- * Board 115 (`v2-and-file-diff.png`) Single-File Diff & Full Content modal bottom sheet:
- * - Material 3 partial-height bottom sheet (`r28` top corners, drag handle, `surfaceSheetContainer`)
- * - Compact header (`40×40dp r12` MIT file icon + filename + `directory/ · +A −D` + Copy + `Done`)
- * - Monochrome inverted `Diff` / `File` mode pills (`30dp` height)
- * - Edge-to-edge `LazyColumn` code well (`surfaceCodeBlock`) with 2dp left accent stripes
- * - Optional one-tap footer escalation to `TurnDiffReviewScreen`.
+ * What changed in one file, or the whole file (`v2-and-file-diff`): its name and folder in the title, Copy beside it,
+ * and under the lines the way to all changed files.
  */
 @Composable
 fun SingleFileDiffSheet(
@@ -116,34 +95,100 @@ fun SingleFileDiffSheet(
     onOpenFullReview: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
-    AntigravityMaterialSheetContainer(onDismiss = onDismiss) {
-        SingleFileDiffContent(
-            coordinator = coordinator,
-            filePath = filePath,
-            stepIndex = stepIndex,
-            onDismiss = onDismiss,
-            onOpenFullReview = onOpenFullReview,
-            modifier = modifier.fillMaxHeight(SHEET_HEIGHT_FRACTION),
-        )
+    val file = rememberOpenedFile(coordinator, filePath, stepIndex)
+    val language = LocalAppLanguage.current
+    val copied = rememberCopiedMark()
+    val openReview = coordinator.reviewOf(file, onOpenFullReview?.let { open -> { onDismiss(); open() } })
+    PocketIonModalSheet(
+        kind = SheetKind.Form,
+        header = SheetHeader.Title(title = file.name, subtitle = file.folder.ifEmpty { null }),
+        onDismiss = onDismiss,
+        modifier = modifier.testTag("sheet-single-file-diff"),
+        action = file.copyAction(copied, language),
+        tags = SingleFileTags,
+        pinned = openReview?.takeIf { file.changedFiles > 1 }?.let { open -> { ReviewAllFilesButton(file.changedFiles, open) } },
+    ) { openedFile(coordinator, file, copied, language, openReview) }
+}
+
+/** The same as a page of the sheet it was opened from. */
+@Composable
+internal fun SingleFileDiffPage(
+    coordinator: AntigravityCoreCoordinator,
+    filePath: String,
+    onBack: () -> Unit,
+    onOpenFullReview: () -> Unit,
+) {
+    val file = rememberOpenedFile(coordinator, filePath, stepIndex = null)
+    val language = LocalAppLanguage.current
+    val copied = rememberCopiedMark()
+    val openReview = coordinator.reviewOf(file) { onBack(); onOpenFullReview() }
+    PocketIonSheetPage(
+        header = SheetHeader.Title(title = file.name, subtitle = file.folder.ifEmpty { null }, onBack = onBack),
+        modifier = Modifier.testTag("sheet-single-file-diff"),
+        action = file.copyAction(copied, language),
+        tags = SingleFileTags,
+        pinned = openReview?.takeIf { file.changedFiles > 1 }?.let { open -> { ReviewAllFilesButton(file.changedFiles, open) } },
+    ) { openedFile(coordinator, file, copied, language, openReview) }
+}
+
+private val SingleFileTags = SheetTags(action = "btn-single-file-copy", title = "single-file-diff-title")
+
+/** One file as the sheet shows it. */
+private class OpenedFile(
+    val path: String,
+    val name: String,
+    val folder: String,
+    val hasPath: Boolean,
+    val cascadeId: String,
+    val embedKind: MarkdownEmbedKind,
+    val mode: SingleFileDisplayMode,
+    val hasBothModes: Boolean,
+    val diffLines: List<DiffLine>,
+    /** Unchanged lines left out before a hunk, by the hunk's own line. */
+    val hiddenLines: Map<Int, Int>,
+    val textLines: List<String>,
+    val firstLine: Int,
+    val additions: Int,
+    val deletions: Int,
+    /** "L1–120", when only a part of the file was read. */
+    val readLines: String?,
+    val hasPreview: Boolean,
+    val description: String,
+    val changedFiles: Int,
+    val isLoading: Boolean,
+    val failure: DiffLoadFailure?,
+    /** Which computer was asked, `null` when it isn't known. */
+    val computerName: String?,
+    val toCopy: String,
+    val onShow: (SingleFileDisplayMode) -> Unit,
+    val onRetry: () -> Unit,
+)
+
+/** Opens all changed files at this one, `null` when there is only this one. */
+private fun AntigravityCoreCoordinator.reviewOf(file: OpenedFile, onOpen: (() -> Unit)?): (() -> Unit)? {
+    if (onOpen == null || file.changedFiles == 0 || (file.hasPath && file.changedFiles < 2)) return null
+    return {
+        reviewStore.hydrateFromStepsIfEmpty(chatState.value.activeSteps)
+        if (file.hasPath) reviewStore.selectDiffFileByPath(FilePatchDiff.cleanDisplayFilePath(file.path))
+        onOpen()
     }
 }
 
-private const val SHEET_HEIGHT_FRACTION = 0.94f
+private fun OpenedFile.copyAction(copied: CopiedMark, language: AppLanguage): SheetAction? {
+    if (toCopy.isEmpty()) return null
+    val isCopied = copied.key == COPIED_FILE
+    return SheetAction(
+        text = if (isCopied) language.t("Copied", "已复制") else language.t("Copy", "复制"),
+        icon = if (isCopied) LineGlyphs.Tick else LineGlyphs.Copy,
+        onClick = { copied.copy(COPIED_FILE, toCopy) },
+    )
+}
 
-/** What [SingleFileDiffSheet] shows, without a sheet around it: another sheet shows it as its page. */
+private const val COPIED_FILE = "file"
+private const val COPIED_PATH = "path"
+
 @Composable
-internal fun SingleFileDiffContent(
-    coordinator: AntigravityCoreCoordinator,
-    filePath: String,
-    stepIndex: Int?,
-    onDismiss: () -> Unit,
-    onOpenFullReview: (() -> Unit)?,
-    modifier: Modifier = Modifier,
-) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val spacing = style.spacing
-    val context = LocalContext.current
+private fun rememberOpenedFile(coordinator: AntigravityCoreCoordinator, filePath: String, stepIndex: Int?): OpenedFile {
     val scope = rememberCoroutineScope()
     val chatSlice by remember(coordinator) {
         coordinator.chatState
@@ -156,6 +201,7 @@ internal fun SingleFileDiffContent(
     )
     val activeCascadeId = chatSlice.first
     val activeSteps = chatSlice.second
+    val computerName = rememberConversationComputerName(coordinator, activeCascadeId)
     val reviewState by coordinator.reviewStore.state.collectAsStateWithLifecycle()
 
     val matchedStep = remember(activeSteps, filePath, stepIndex) {
@@ -261,7 +307,6 @@ internal fun SingleFileDiffContent(
     var isLoadingRemote by remember(filePath) { mutableStateOf(false) }
     var hasFinishedInitialLoad by remember(filePath) { mutableStateOf(false) }
     var loadFailure by remember(filePath) { mutableStateOf<DiffLoadFailure?>(null) }
-    var didCopy by remember(filePath) { mutableStateOf(false) }
 
     val resolvedTextContent = remember(matchedCodeAction, matchedViewFile, remoteResource) {
         matchedCodeAction?.fileContent?.takeIf { it.isNotEmpty() }
@@ -401,16 +446,6 @@ internal fun SingleFileDiffContent(
     val isLoading = isLoadingRemote || reviewState.isLoadingTurnDiff ||
         (!hasFinishedInitialLoad && !coordinator.isVerificationMode)
 
-    fun copyToClipboard(payload: String) {
-        val mgr = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-        mgr?.setPrimaryClip(ClipData.newPlainText(fileName, payload))
-        didCopy = true
-        scope.launch {
-            delay(1500L)
-            didCopy = false
-        }
-    }
-
     val copyablePayload = remember(effectiveMode, resolvedDiffLines, resolvedTextContent, displayPath) {
         when {
             effectiveMode == SingleFileDisplayMode.DIFF && resolvedDiffLines.isNotEmpty() ->
@@ -427,411 +462,203 @@ internal fun SingleFileDiffContent(
         }
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("sheet-single-file-diff")
-            .navigationBarsPadding(),
-    ) {
-        // Board 115 Header Row: 40×40 r12 MIT icon + filename & dir/counts + Copy + Done
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = spacing.s14, vertical = spacing.s4),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(spacing.s10),
-        ) {
-            AntigravityFileIcon(
-                path = displayPath,
-                container = AntigravityFileIconContainer.ANDROID_ROW_BOX,
-            )
+    return OpenedFile(
+        path = effectiveFilePath,
+        name = fileName,
+        folder = directoryPrefix,
+        hasPath = hasValidFilePath,
+        cascadeId = activeCascadeId,
+        embedKind = embedKind,
+        mode = effectiveMode,
+        hasBothModes = canToggleDiffAndContent,
+        diffLines = resolvedDiffLines,
+        hiddenLines = remember(resolvedDiffLines) { FilePatchDiff.hiddenLineCountsByHunkLineId(resolvedDiffLines) },
+        textLines = remember(resolvedTextContent) {
+            resolvedTextContent?.takeIf { it.isNotEmpty() }?.replace("\r\n", "\n")?.split('\n').orEmpty()
+        },
+        firstLine = (matchedViewFile?.startLine ?: 1).coerceAtLeast(1),
+        additions = additionsCount,
+        deletions = deletionsCount,
+        readLines = matchedViewFile?.takeIf { !isBinaryMediaFile }?.let { "L${it.startLine}–${it.endLine}" },
+        hasPreview = resolvedRichResource != null && hasValidFilePath,
+        description = matchedCodeAction?.takeIf { it.hasMeaningfulDescription }?.description.orEmpty(),
+        changedFiles = effectiveDiffs.size,
+        isLoading = isLoading,
+        failure = loadFailure,
+        computerName = computerName,
+        toCopy = copyablePayload,
+        onShow = { displayMode = it },
+        onRetry = { scope.launch { loadIfNeeded(true) } },
+    )
+}
 
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(spacing.s2),
-            ) {
-                Text(
-                    text = fileName,
-                    style = style.typography.mono14.copy(fontWeight = FontWeight.SemiBold),
-                    color = colors.inkReading,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.testTag("single-file-diff-title"),
-                )
-                if (directoryPrefix.isNotEmpty() || additionsCount > 0 || deletionsCount > 0 || (matchedViewFile != null && !isBinaryMediaFile)) {
-                    Text(
-                        text = buildAnnotatedString {
-                            if (directoryPrefix.isNotEmpty()) {
-                                withStyle(SpanStyle(color = colors.inkSecondary)) {
-                                    append(directoryPrefix)
-                                }
-                            }
-                            if (additionsCount > 0 || deletionsCount > 0) {
-                                if (directoryPrefix.isNotEmpty()) {
-                                    withStyle(SpanStyle(color = colors.inkSecondary)) {
-                                        append(" · ")
-                                    }
-                                }
-                                if (additionsCount > 0) {
-                                    withStyle(SpanStyle(color = colors.diffAdditionText)) {
-                                        append("+$additionsCount")
-                                    }
-                                }
-                                if (additionsCount > 0 && deletionsCount > 0) {
-                                    append(" ")
-                                }
-                                if (deletionsCount > 0) {
-                                    withStyle(SpanStyle(color = colors.diffDeletionText)) {
-                                        append("−$deletionsCount")
-                                    }
-                                }
-                            } else if (matchedViewFile != null && !isBinaryMediaFile) {
-                                if (directoryPrefix.isNotEmpty()) {
-                                    withStyle(SpanStyle(color = colors.inkSecondary)) {
-                                        append(" · ")
-                                    }
-                                }
-                                withStyle(SpanStyle(color = colors.inkSecondary)) {
-                                    append("L${matchedViewFile.startLine}–${matchedViewFile.endLine}")
-                                }
-                            }
-                        },
-                        style = style.typography.mono12,
-                        maxLines = 1,
-                        overflow = TextOverflow.StartEllipsis,
-                    )
-                }
-            }
-
-            if (copyablePayload.isNotEmpty()) {
-                PocketIonTopBarIconButton(
-                    icon = if (didCopy) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                    contentDescription = tr("Copy", "复制"),
-                    onClick = { copyToClipboard(copyablePayload) },
-                    tint = if (didCopy) colors.slotEmeraldText else colors.inkSecondary,
-                    iconSize = style.iconSizes.row,
-                    modifier = Modifier.testTag("btn-single-file-copy"),
-                )
-            }
-
-            PocketIonTextActionButton(
-                text = tr("Done", "完成"),
-                onClick = onDismiss,
-                size = PocketIonButtonSize.SMALL_40,
-                tint = colors.inkReading,
-                modifier = Modifier.testTag("btn-single-file-done"),
-            )
-        }
-
-        // Board 115 Mode Pills (`Diff` | `File`)
-        if (canToggleDiffAndContent) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = spacing.s14, vertical = spacing.s8),
-                horizontalArrangement = Arrangement.spacedBy(spacing.s4),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                SingleFileModePill(
-                    label = tr("Diff", "变更"),
-                    selected = effectiveMode == SingleFileDisplayMode.DIFF,
-                    onClick = { displayMode = SingleFileDisplayMode.DIFF },
-                )
-                SingleFileModePill(
-                    label = tr("File", "全文"),
-                    selected = effectiveMode == SingleFileDisplayMode.CONTENT,
-                    onClick = { displayMode = SingleFileDisplayMode.CONTENT },
-                )
-            }
-        } else {
-            Spacer(modifier = Modifier.height(spacing.s8))
-        }
-
-        HorizontalDivider(
-            thickness = style.metrics.dividerThickness,
-            color = colors.cardBorder,
+private fun SheetListScope.openedFile(
+    coordinator: AntigravityCoreCoordinator,
+    file: OpenedFile,
+    copied: CopiedMark,
+    language: AppLanguage,
+    onOpenReview: (() -> Unit)?,
+) {
+    if (file.hasBothModes) {
+        tabs(
+            tabs = listOf(
+                SheetTab(SingleFileDisplayMode.DIFF, "btn-single-file-mode-diff") { language.t("Diff", "变更") },
+                SheetTab(SingleFileDisplayMode.CONTENT, "btn-single-file-mode-content") { language.t("File", "全文") },
+            ),
+            selected = file.mode,
+            onSelect = file.onShow,
+            tag = "single-file-mode",
         )
-
-        // Edge-to-edge LazyColumn code / diff well (eliminates eager Column jank on large files)
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .background(colors.surfaceCodeBlock),
-        ) {
-            when {
-                effectiveMode == SingleFileDisplayMode.DIFF && resolvedDiffLines.isNotEmpty() -> {
-                    val hiddenLineCounts = remember(resolvedDiffLines) {
-                        FilePatchDiff.hiddenLineCountsByHunkLineId(resolvedDiffLines)
-                    }
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(vertical = spacing.s6),
-                    ) {
-                        items(
-                            items = resolvedDiffLines,
-                            key = { line -> line.id },
-                            contentType = { line -> line.kind },
-                        ) { line ->
-                            if (line.kind == DiffLine.Kind.HUNK_HEADER) {
-                                DiffHunkGapRow(
-                                    header = line.text,
-                                    hiddenLineCount = hiddenLineCounts[line.id],
-                                )
-                            } else {
-                                UnifiedDiffCodeRow(line = line)
-                            }
-                        }
-                    }
-                }
-
-                effectiveMode == SingleFileDisplayMode.CONTENT && !resolvedTextContent.isNullOrEmpty() -> {
-                    val contentLines = remember(resolvedTextContent) {
-                        resolvedTextContent.replace("\r\n", "\n").split('\n')
-                    }
-                    val startLine = (matchedViewFile?.startLine ?: 1).coerceAtLeast(1)
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(vertical = spacing.s6),
-                    ) {
-                        itemsIndexed(
-                            items = contentLines,
-                            key = { idx, _ -> idx },
-                        ) { idx, lineText ->
-                            SingleFilePlainCodeRow(
-                                lineNumber = startLine + idx,
-                                text = lineText,
-                            )
-                        }
-                    }
-                }
-
-                resolvedRichResource != null && hasValidFilePath -> {
-                    val embedResolver = remember(coordinator, activeCascadeId) {
-                        val fn: suspend (String) -> ResolvedEmbedResource? = { uri ->
-                            coordinator.resolveEmbedResource(uri = uri, cascadeId = activeCascadeId)
-                        }
-                        fn
-                    }
-                    val embedMoreLoader = remember(coordinator, activeCascadeId) {
-                        val fn: suspend (ResolvedEmbedResource) -> ResolvedEmbedResource? = { current ->
-                            coordinator.loadMoreEmbedResource(current = current, cascadeId = activeCascadeId)
-                        }
-                        fn
-                    }
-                    CompositionLocalProvider(
-                        LocalEmbedResourceResolver provides embedResolver,
-                        LocalEmbedResourceMoreLoader provides embedMoreLoader,
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(colors.surfaceSheetContainer)
-                                .verticalScroll(rememberScrollState())
-                                .padding(spacing.s16)
-                                .testTag("single-file-rich-preview"),
-                        ) {
-                            MarkdownAgentEmbedCard(
-                                src = effectiveFilePath,
-                                explicitTitle = fileName,
-                                kind = embedKind,
-                                isStreamingIncomplete = false,
-                            )
-                        }
-                    }
-                }
-
-                isLoading -> {
-                    DiffLoadingSkeleton(
-                        label = tr("Loading file changes…", "正在加载文件变更…"),
-                        rowCount = 3,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(colors.surfaceSheetContainer)
-                            .testTag("single-file-loading-skeleton"),
-                    )
-                }
-
-                loadFailure != null -> loadFailure?.let { failure ->
-                    DiffLoadFailureView(
-                        failure = failure,
-                        title = if (failure.kind == DiffLoadFailure.Kind.OTHER) {
-                            tr("Couldn't load this file's changes", "无法获取这个文件的变更")
-                        } else {
-                            null
-                        },
-                        onRetry = { scope.launch { loadIfNeeded(true) } },
-                        modifier = Modifier.background(colors.surfaceSheetContainer),
-                    )
-                }
-
-                else -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(colors.surfaceSheetContainer)
-                            .padding(horizontal = spacing.s28),
-                        verticalArrangement = Arrangement.Center,
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        AntigravityFileIcon(
-                            path = displayPath,
-                            container = AntigravityFileIconContainer.ANDROID_ROW_BOX,
-                        )
-                        Spacer(modifier = Modifier.height(spacing.s10))
-                        Text(
-                            text = fileName,
-                            style = style.typography.mono14.copy(fontWeight = FontWeight.SemiBold),
-                            color = colors.inkReading,
-                        )
-                        val desc = matchedCodeAction?.takeIf { it.hasMeaningfulDescription }?.description.orEmpty()
-                        if (desc.isNotBlank()) {
-                            Spacer(modifier = Modifier.height(spacing.s6))
-                            Text(
-                                text = desc,
-                                style = style.typography.secondary,
-                                color = colors.inkSecondary,
-                                textAlign = TextAlign.Center,
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(spacing.s8))
-                        Text(
-                            text = if (isBinaryMediaFile) {
-                                tr(
-                                    "Preview unavailable for this file from this host.",
-                                    "当前主机暂未返回此文件的预览内容。",
-                                )
-                            } else {
-                                tr(
-                                    "Line-by-line patch content was not included by this host for this step.",
-                                    "当前主机未返回此步骤的逐行变更内容。",
-                                )
-                            },
-                            style = style.typography.secondary,
-                            color = colors.inkMuted,
-                            textAlign = TextAlign.Center,
-                        )
-                        if (isBinaryMediaFile && hasValidFilePath && !coordinator.isVerificationMode) {
-                            Spacer(modifier = Modifier.height(spacing.s14))
-                            PocketIonPrimaryButton(
-                                text = tr("Retry", "重试"),
-                                onClick = { scope.launch { loadIfNeeded(true) } },
-                                size = PocketIonButtonSize.SMALL_40,
-                            )
-                        }
-                        if (hasValidFilePath) {
-                            Spacer(modifier = Modifier.height(spacing.s14))
-                            PocketIonSecondaryButton(
-                                text = if (didCopy) {
-                                    tr("Copied path", "已复制路径")
-                                } else {
-                                    tr("Copy file path", "复制文件路径")
-                                },
-                                onClick = { copyToClipboard(displayPath) },
-                                size = PocketIonButtonSize.SMALL_40,
-                            )
-                        } else if (effectiveDiffs.isNotEmpty() && onOpenFullReview != null) {
-                            Spacer(modifier = Modifier.height(spacing.s14))
-                            PocketIonSecondaryButton(
-                                text = tr("Review changed files", "查看变更文件"),
-                                onClick = {
-                                    onDismiss()
-                                    onOpenFullReview()
-                                },
-                                size = PocketIonButtonSize.SMALL_40,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        if (effectiveDiffs.size > 1 && onOpenFullReview != null) {
-            HorizontalDivider(
-                thickness = style.metrics.dividerThickness,
-                color = colors.cardBorder,
+    }
+    when {
+        file.mode == SingleFileDisplayMode.DIFF && file.diffLines.isNotEmpty() -> changes(file, language)
+        file.mode == SingleFileDisplayMode.CONTENT && file.textLines.isNotEmpty() -> wholeFile(file, language)
+        file.hasPreview -> item(key = "preview") { FilePreview(coordinator, file) }
+        file.isLoading -> item(key = "loading") {
+            DiffLoadingSkeleton(
+                contentDescription = UeWords.loading(language.t("file changes", "文件变更"), language),
+                rowCount = 3,
+                modifier = Modifier.testTag("single-file-loading-skeleton"),
             )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(colors.surfaceElevated)
-                    .clickable {
-                        coordinator.reviewStore.hydrateFromStepsIfEmpty(coordinator.chatState.value.activeSteps)
-                        coordinator.reviewStore.selectDiffFileByPath(displayPath)
-                        onDismiss()
-                        onOpenFullReview()
-                    }
-                    .defaultMinSize(minHeight = style.metrics.minTouchTarget)
-                    .padding(horizontal = spacing.s16, vertical = spacing.s12)
-                    .testTag("btn-single-file-open-full-review"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = tr(
-                        "Review all ${effectiveDiffs.size} changed files",
-                        "审查全部 ${effectiveDiffs.size} 个变更文件",
-                    ),
-                    style = style.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                    color = colors.inkReading,
-                )
-                Icon(
-                    imageVector = LineGlyphs.ChevronRight,
-                    contentDescription = null,
-                    tint = colors.inkSecondary,
-                    modifier = Modifier.size(style.iconSizes.row),
-                )
+        }
+        file.failure != null -> item(key = "failure") {
+            DiffLoadFailureView(
+                failure = file.failure,
+                computerName = file.computerName,
+                title = if (file.failure.kind == DiffLoadFailure.Kind.OTHER) {
+                    UeWords.couldnt(language.t("load this file’s changes", "加载这个文件的变更"), language)
+                } else {
+                    null
+                },
+                onRetry = file.onRetry,
+            )
+        }
+        else -> item(key = "nothing") {
+            NothingToShow(file, copied, canRetry = !coordinator.isVerificationMode, onOpenReview = onOpenReview)
+        }
+    }
+}
+
+private fun SheetListScope.changes(file: OpenedFile, language: AppLanguage) {
+    section(title = language.t("Changes", "变更"), trailing = { FileTotals(file) }, isOneText = true) {
+        items(file.diffLines, key = { it.id }) { line ->
+            if (line.kind == DiffLine.Kind.HUNK_HEADER) {
+                DiffHunkGapRow(header = line.text, hiddenLineCount = file.hiddenLines[line.id])
+            } else {
+                UnifiedDiffCodeRow(line = line)
             }
         }
     }
 }
 
+private fun SheetListScope.wholeFile(file: OpenedFile, language: AppLanguage) {
+    section(title = language.t("Whole file", "全文"), trailing = { FileTotals(file) }, isOneText = true) {
+        items(file.textLines.withIndex().toList(), key = { it.index }) { (index, line) ->
+            SingleFilePlainCodeRow(lineNumber = file.firstLine + index, text = line)
+        }
+    }
+}
+
+/** How much changed, or which lines were read. */
 @Composable
-private fun SingleFileModePill(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
+private fun FileTotals(file: OpenedFile) {
     val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val spacing = style.spacing
+    val tag = Modifier.testTag("single-file-totals")
+    if (file.additions > 0 || file.deletions > 0) {
+        ChangedLinesText(additions = file.additions, deletions = file.deletions, modifier = tag)
+    } else if (file.readLines != null) {
+        Text(text = file.readLines, style = style.typography.mono12, color = style.colors.inkSecondary, modifier = tag)
+    }
+}
 
-    val bgColor by animateColorAsState(
-        targetValue = if (selected) colors.monochromeCtaBackground else Color.Transparent,
-        animationSpec = AntigravityMotion.Springs.fastEffects(reducedMotion = style.reducedMotion),
-        label = "singleFileModePillBg",
-    )
-    val fgColor by animateColorAsState(
-        targetValue = if (selected) colors.monochromeCtaForeground else colors.inkSecondary,
-        animationSpec = AntigravityMotion.Springs.fastEffects(reducedMotion = style.reducedMotion),
-        label = "singleFileModePillFg",
-    )
-
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(style.radii.attachmentChip),
-        color = bgColor,
-        modifier = Modifier
-            .semantics {
-                role = Role.Tab
-                this.selected = selected
-            },
+@Composable
+private fun FilePreview(coordinator: AntigravityCoreCoordinator, file: OpenedFile) {
+    val resolver = remember(coordinator, file.cascadeId) {
+        val resolve: suspend (String) -> ResolvedEmbedResource? = { uri ->
+            coordinator.resolveEmbedResource(uri = uri, cascadeId = file.cascadeId)
+        }
+        resolve
+    }
+    val moreLoader = remember(coordinator, file.cascadeId) {
+        val loadMore: suspend (ResolvedEmbedResource) -> ResolvedEmbedResource? = { current ->
+            coordinator.loadMoreEmbedResource(current = current, cascadeId = file.cascadeId)
+        }
+        loadMore
+    }
+    CompositionLocalProvider(
+        LocalEmbedResourceResolver provides resolver,
+        LocalEmbedResourceMoreLoader provides moreLoader,
     ) {
-        Box(
-            modifier = Modifier
-                .height(style.metrics.attachmentChipHeight)
-                .padding(horizontal = spacing.s14),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = label,
-                style = style.typography.eyebrow,
-                color = fgColor,
-                maxLines = 1,
-                softWrap = false,
+        Box(modifier = Modifier.fillMaxWidth().testTag("single-file-rich-preview")) {
+            MarkdownAgentEmbedCard(
+                src = file.path,
+                explicitTitle = file.name,
+                kind = file.embedKind,
+                isStreamingIncomplete = false,
             )
         }
     }
+}
+
+@Composable
+private fun NothingToShow(file: OpenedFile, copied: CopiedMark, canRetry: Boolean, onOpenReview: (() -> Unit)?) {
+    val style = LocalPocketIonStyle.current
+    val language = LocalAppLanguage.current
+    val isMedia = file.embedKind.isBinaryRichPreview
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(vertical = style.spacing.s28),
+        verticalArrangement = Arrangement.spacedBy(style.spacing.s12),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        AntigravityFileIcon(path = file.path, container = AntigravityFileIconContainer.ANDROID_ROW_BOX)
+        if (file.description.isNotBlank()) {
+            Text(
+                text = file.description,
+                style = style.typography.bodyMedium,
+                color = style.colors.inkReading,
+                textAlign = TextAlign.Center,
+            )
+        }
+        Text(
+            text = ComputerWords.fill(
+                if (isMedia) {
+                    tr("{name} didn’t send a preview of this file.", "{name} 没有返回此文件的预览。")
+                } else {
+                    tr("{name} didn’t send the line changes for this step.", "{name} 没有返回此步骤的逐行变更。")
+                },
+                file.computerName,
+                language,
+            ),
+            style = style.typography.bodyMedium,
+            color = style.colors.inkSecondary,
+            textAlign = TextAlign.Center,
+        )
+        if (isMedia && file.hasPath && canRetry) {
+            PocketIonPrimaryButton(text = UeWords.retry(language), onClick = file.onRetry, size = PocketIonButtonSize.SMALL_40)
+        }
+        if (file.hasPath) {
+            PocketIonSecondaryButton(
+                text = if (copied.key == COPIED_PATH) tr("Copied path", "已复制路径") else tr("Copy file path", "复制文件路径"),
+                onClick = { copied.copy(COPIED_PATH, FilePatchDiff.cleanDisplayFilePath(file.path)) },
+                size = PocketIonButtonSize.SMALL_40,
+            )
+        } else if (onOpenReview != null && file.changedFiles == 1) {
+            PocketIonSecondaryButton(
+                text = tr("Review changed files", "查看变更文件"),
+                onClick = onOpenReview,
+                size = PocketIonButtonSize.SMALL_40,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ReviewAllFilesButton(count: Int, onOpen: () -> Unit) {
+    PocketIonSecondaryButton(
+        text = tr("Review all $count changed files", "审查全部 $count 个变更文件"),
+        onClick = onOpen,
+        modifier = Modifier.fillMaxWidth().testTag("btn-single-file-open-full-review"),
+    )
 }
 
 /**
@@ -926,6 +753,7 @@ private fun SingleFilePlainCodeRow(
         modifier = Modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = spacing.s24)
+            .background(colors.surfaceCodeBlock)
             .padding(end = spacing.s12, top = spacing.s4, bottom = spacing.s4),
         verticalAlignment = Alignment.Top,
     ) {

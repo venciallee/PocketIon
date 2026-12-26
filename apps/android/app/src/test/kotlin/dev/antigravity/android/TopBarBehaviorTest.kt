@@ -49,10 +49,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpRect
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntRect
-import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import androidx.compose.ui.unit.width
@@ -66,7 +62,6 @@ import dev.antigravity.android.ui.AntigravityAppRoot
 import dev.antigravity.android.ui.chat.CHAT_TOP_STATUS_SLOT_KEY
 import dev.antigravity.android.ui.chat.ConversationBarPlace
 import dev.antigravity.android.ui.chat.ConversationBarTitle
-import dev.antigravity.android.ui.chat.UnderLine
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.EmbedResourceSource
 import dev.antigravity.shared.model.EsddVerifySceneCase
@@ -462,7 +457,7 @@ class TopBarBehaviorTest {
                 branch = "feat/rate-limit",
             ),
         )
-        show { ConversationBarTitle(name = LONG, place = place, isPopoverOpen = false, onPlaceClick = {}, popover = {}) }
+        show { ConversationBarTitle(name = LONG, place = place, isSheetOpen = false, onPlaceClick = {}) }
         composeRule.onNodeWithTag("btn-chat-header-host-info")
             .assertContentDescriptionContains("ledger-svc, feat/rate-limit, MacBook Pro")
             .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
@@ -480,9 +475,8 @@ class TopBarBehaviorTest {
                 ConversationBarTitle(
                     name = LONG.repeat(3),
                     place = place,
-                    isPopoverOpen = false,
+                    isSheetOpen = false,
                     onPlaceClick = {},
-                    popover = {},
                 )
             },
             modifier = Modifier.testTag(BAR),
@@ -497,16 +491,6 @@ class TopBarBehaviorTest {
         val arrow = composeRule.onNodeWithContentDescription("Where it runs", useUnmergedTree = true).getUnclippedBoundsInRoot()
         assertNear(14.dp, arrow.width, "arrow")
         assertTrue("$arrow is before $before", arrow.right <= before)
-    }
-
-    @Test
-    fun `where it runs opens under the line whatever its height`() {
-        val position = UnderLine(start = 24, gap = 12)
-        val anchor = IntRect(left = 100, top = 200, right = 600, bottom = 290)
-        val popover = IntSize(400, 500)
-        val window = IntSize(1236, 2745)
-        assertEquals(IntOffset(124, 302), position.calculatePosition(anchor, window, LayoutDirection.Ltr, popover))
-        assertEquals(IntOffset(176, 302), position.calculatePosition(anchor, window, LayoutDirection.Rtl, popover))
     }
 
     @Test

@@ -81,18 +81,9 @@ extension AntigravitySessionStore {
         projects.filter { !$0.isNoProject && !$0.name.isEmpty && projectMatchesHostScope($0, scope: scope) }
     }
 
-    /// The name the note says, `nil` for the cloud.
+    /// The name the note says, `nil` for the cloud and empty when it isn't known.
     func automationHostName(of scope: AgentsHostFilterScope) -> String? {
         guard case .localHost(_, let name) = scope else { return nil }
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? appearancePreferences.language.t("your computer", "你的电脑") : trimmed
-    }
-
-    /// The computer with `originInstanceUuid`, or `nil` when it isn't one of the known ones.
-    func automationHostName(originInstanceUuid: String) -> String? {
-        let relayName = availableRelayInstances.first { $0.uuid == originInstanceUuid }?.name
-        let pairedName = pairedLocalHosts.first { $0.instanceId == originInstanceUuid }?.hostname
-        let activeName = activeHost.instanceId == originInstanceUuid ? activeHost.hostname : nil
-        return [relayName, pairedName, activeName].compactMap { $0 }.first { !$0.isEmpty }
+        return name
     }
 }

@@ -5,7 +5,7 @@ package dev.antigravity.shared.model
  * and dynamic status strings, enabling real-time in-app language switching across Android and iOS.
  */
 public fun PrimaryTab.localizedTitle(language: AppLanguage): String = when (this) {
-    PrimaryTab.AGENTS -> language.t("Agents", "代理")
+    PrimaryTab.AGENTS -> language.t("Agents", "Agent")
     PrimaryTab.AUTOMATIONS -> language.t("Automations", "自动化")
     PrimaryTab.SETTINGS -> language.t("Settings", "设置")
 }
@@ -13,7 +13,7 @@ public fun PrimaryTab.localizedTitle(language: AppLanguage): String = when (this
 public fun AgentsQuickFilter.localizedTitle(language: AppLanguage): String = when (this) {
     AgentsQuickFilter.ALL -> language.t("All", "全部")
     AgentsQuickFilter.RUNNING -> language.t("Running", "运行中")
-    AgentsQuickFilter.NEEDS_YOU -> language.t("Needs you", "待处理")
+    AgentsQuickFilter.NEEDS_YOU -> UeWords.needsYou(language)
     AgentsQuickFilter.UNREAD -> language.t("Unread", "未读")
 }
 
@@ -30,14 +30,14 @@ public fun ConversationSortField.localizedTitle(language: AppLanguage): String =
 }
 
 public fun ProjectRuntimeTarget.localizedTitle(language: AppLanguage): String = when (this) {
-    ProjectRuntimeTarget.MAC_BOOK_PRO -> language.t("Desktop", "桌面设备")
-    ProjectRuntimeTarget.CLOUD -> language.t("Cloud", "云端")
+    ProjectRuntimeTarget.MAC_BOOK_PRO -> UeWords.thisComputer(language)
+    ProjectRuntimeTarget.CLOUD -> UeWords.cloud(language)
 }
 
 public fun ProjectRuntimeTarget.localizedDescription(language: AppLanguage): String = when (this) {
     ProjectRuntimeTarget.MAC_BOOK_PRO -> language.t(
-        "Runs locally on your paired desktop device with direct filesystem access.",
-        "在已配对的桌面设备上本地运行，可直接访问本地文件系统。",
+        "Runs on your paired computer with direct access to its files.",
+        "在已配对的电脑上运行，可直接访问其中的文件。",
     )
     ProjectRuntimeTarget.CLOUD -> language.t(
         "Runs in its own cloud VM and keeps working while your computer sleeps.",
@@ -85,12 +85,12 @@ public fun AgentPermissionPreset.localizedTitle(language: AppLanguage): String =
 public fun AgentPermissionPreset.localizedSummaryDescription(language: AppLanguage): String = when (this) {
     AgentPermissionPreset.REQUEST_REVIEW,
     AgentPermissionPreset.DEFAULT_POLICY,
-    -> language.t("Runs in sandbox; asks before sensitive operations.", "沙盒内自动运行，敏感操作前征求确认。")
+    -> language.t("Runs in sandbox; asks before sensitive operations.", "沙箱内自动运行，敏感操作前征求确认。")
     AgentPermissionPreset.AUTO -> language.t("Automatically decide if commands run.", "自动判断是否直接执行命令。")
     AgentPermissionPreset.TURBO -> language.t("Run all commands without restrictions.", "无限制自动执行所有命令。")
     AgentPermissionPreset.INHERIT_GLOBAL -> language.t(
-        "Follow your global workstation or remote agent preset.",
-        "沿用全局工作站或云端代理权限策略。",
+        "Follows the permissions set on your computer or in Cloud.",
+        "沿用电脑或云端的全局权限设置。",
     )
 }
 
@@ -103,7 +103,7 @@ public fun AgentPermissionPreset.localizedDescription(language: AppLanguage): St
     )
     AgentPermissionPreset.AUTO -> language.t(
         "Sandboxed by default; safe outside-sandbox commands auto-evaluated",
-        "默认沙盒运行，沙盒外安全命令自动评估放行",
+        "默认沙箱运行，沙箱外安全命令自动评估放行",
     )
     AgentPermissionPreset.TURBO -> language.t(
         "Maximum autonomy — execute commands and edits without stopping",
@@ -127,7 +127,7 @@ public fun InterfaceLayoutMode.localizedTitle(language: AppLanguage): String = w
 }
 
 public fun AutomationSectionKind.localizedTitle(language: AppLanguage): String = when (this) {
-    AutomationSectionKind.SCHEDULED -> language.t("SCHEDULED", "定时任务")
+    AutomationSectionKind.SCHEDULED -> language.t("SCHEDULED", "定时")
     AutomationSectionKind.ALWAYS_ON -> language.t("ALWAYS ON", "常驻运行")
     AutomationSectionKind.PAUSED -> language.t("PAUSED", "已暂停")
 }
@@ -153,13 +153,13 @@ public fun ContextCandidateCategory.localizedTitle(language: AppLanguage): Strin
 
 public fun DiffCompareMode.localizedTitle(language: AppLanguage): String = when (this) {
     DiffCompareMode.TURN -> language.t("This Turn", "本轮变更")
-    DiffCompareMode.WORKING_TREE -> language.t("Working Tree", "工作区")
+    DiffCompareMode.WORKING_TREE -> language.t("Working Tree", "工作树")
     DiffCompareMode.STAGED -> language.t("Staged", "已暂存")
     DiffCompareMode.BRANCH_BASE -> language.t("vs Base Branch", "对比基准分支")
 }
 
 public fun RemoteConnectionChannel.localizedTitle(language: AppLanguage): String = when (this) {
-    RemoteConnectionChannel.CLOUD_RELAY -> language.t("Remote Control", "远程控制")
+    RemoteConnectionChannel.CLOUD_RELAY -> "Remote Control"
     RemoteConnectionChannel.DIRECT_HOST -> language.t("Local Network", "局域网")
 }
 
@@ -181,13 +181,13 @@ public object AppLocalizationFormatter {
         return when {
             trimmed.equals("Not Connected", ignoreCase = true) -> "未连接"
             trimmed.equals("Connected", ignoreCase = true) -> "已连接"
-            trimmed.equals("Connecting...", ignoreCase = true) || trimmed.equals("Connecting…", ignoreCase = true) -> "连接中…"
-            trimmed.equals("Reconnecting...", ignoreCase = true) || trimmed.equals("Reconnecting…", ignoreCase = true) -> "重连中…"
+            trimmed.equals("Connecting...", ignoreCase = true) || trimmed.equals("Connecting…", ignoreCase = true) -> "${UeWords.connecting(language)}…"
+            trimmed.equals("Reconnecting...", ignoreCase = true) || trimmed.equals("Reconnecting…", ignoreCase = true) -> "正在重连…"
             trimmed.equals("Offline", ignoreCase = true) -> "离线"
-            trimmed.equals("Cloud Online · Local hosts offline", ignoreCase = true) -> "云端在线 · 本地主机离线"
+            trimmed.equals("Cloud Online · Local hosts offline", ignoreCase = true) -> "云端在线 · 本地电脑离线"
             trimmed.startsWith("Offline · ") -> "离线 · ${trimmed.removePrefix("Offline · ")}"
             trimmed.startsWith("Connected · ") -> "已连接 · ${trimmed.removePrefix("Connected · ")}"
-            trimmed.startsWith("Connecting · ") -> "连接中 · ${trimmed.removePrefix("Connecting · ")}"
+            trimmed.startsWith("Connecting · ") -> "${UeWords.connecting(language)} · ${trimmed.removePrefix("Connecting · ")}"
             trimmed.endsWith(" · Offline") -> "${trimmed.removeSuffix(" · Offline")} · 离线"
             else -> raw
         }

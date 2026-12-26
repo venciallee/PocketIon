@@ -12,13 +12,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -37,7 +35,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -46,7 +43,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -55,9 +51,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.ui.icons.ReplyGlyphs
+import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.shared.model.ComputerWords
 import dev.antigravity.shared.model.EmbedSignInException
+import dev.antigravity.shared.model.UeWords
 
 /*
  * What a reply holds besides its words (`v2-ds-chat-render`, Android): one plain surface, one caption line, one Expand
@@ -86,18 +85,19 @@ val LocalEmbedHost = compositionLocalOf<EmbedHost?> { null }
 @Composable
 internal fun embedHostReason(refusal: EmbedSignInException? = null): String {
     val host = LocalEmbedHost.current
-    val name = host?.name?.takeIf { it.isNotBlank() }
+    val language = LocalAppLanguage.current
+    val name = ComputerWords.name(host?.name)?.let { ComputerWords.label(it, language) }
     return when {
         host?.isPhoneOnline == false -> tr("This phone is offline", "手机当前没有网络")
-        refusal != null -> when {
-            !refusal.isHostRefusal -> tr("Google sign-in expired", "Google 登录已过期")
-            name != null -> tr("$name rejected access", "$name 拒绝了访问")
-            else -> tr("The host rejected access", "主机拒绝了访问")
+        refusal != null -> if (refusal.isHostRefusal) {
+            ComputerWords.refusedAccess(host?.name, language)
+        } else {
+            UeWords.googleSignInExpired(language)
         }
         host == null -> tr("On your computer", "在你的电脑上")
-        name == null -> tr("On your computer, which can't be reached", "在你的电脑上，目前连接不上")
+        name == null -> tr("On your computer, which can’t be reached", "在你的电脑上，目前连接不上")
         !host.isOnline -> tr("On $name, which is offline", "在 $name 上，它目前离线")
-        else -> tr("Couldn't load it from $name", "无法从 $name 加载")
+        else -> tr("Couldn’t load it from $name", "无法从 $name 加载")
     }
 }
 
@@ -232,6 +232,8 @@ internal fun ReplyRow(
     onClick: (() -> Unit)? = null,
     onHold: (() -> Unit)? = null,
     holdLabel: String? = null,
+    /** Set when [detail] says why the file isn't here: a reason is never cut. */
+    wrapsDetail: Boolean = false,
     trailing: (@Composable RowScope.() -> Unit)? = null,
     icon: @Composable () -> Unit,
 ) {
@@ -264,7 +266,7 @@ internal fun ReplyRow(
                 text = detail,
                 style = style.reply.note,
                 color = colors.inkMuted,
-                maxLines = 1,
+                maxLines = if (wrapsDetail) Int.MAX_VALUE else 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
@@ -426,29 +428,5 @@ internal fun ReplyActionMenu(actions: List<ReplyHoldAction>, onDismiss: () -> Un
                 modifier = if (action.tag != null) Modifier.testTag(action.tag) else Modifier,
             )
         }
-    }
-}
-
-@Composable
-internal fun ReplyBarButton(
-    icon: ImageVector,
-    label: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    iconSize: Dp = LocalPocketIonStyle.current.iconSizes.androidBar,
-) {
-    Box(
-        modifier = modifier
-            .size(ReplyContentMetrics.TouchTarget)
-            .clip(CircleShape)
-            .clickable(role = Role.Button, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = label,
-            tint = LocalPocketIonStyle.current.colors.inkReading,
-            modifier = Modifier.size(iconSize),
-        )
     }
 }

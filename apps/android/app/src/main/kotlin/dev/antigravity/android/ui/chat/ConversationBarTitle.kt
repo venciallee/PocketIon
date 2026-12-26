@@ -20,7 +20,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -43,13 +42,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntRect
-import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.PopupPositionProvider
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
@@ -82,15 +76,14 @@ internal data class ConversationBarPlace(
  * Takes only what the two lines show, so a reply that is being written doesn't compose them again.
  *
  * @param place null until the conversation was sent. Then nothing stands under the name.
- * @param popover what a tap on the second line opens, anchored to it. See [rememberUnderPlaceLine].
+ * @param isSheetOpen the sheet "Where it runs" is open. A tap on the second line opens it.
  */
 @Composable
 internal fun ConversationBarTitle(
     name: String,
     place: ConversationBarPlace?,
-    isPopoverOpen: Boolean,
+    isSheetOpen: Boolean,
     onPlaceClick: () -> Unit,
-    popover: @Composable () -> Unit,
 ) {
     val style = LocalPocketIonStyle.current
     val isUnderBar =
@@ -113,19 +106,18 @@ internal fun ConversationBarTitle(
         if (place != null) {
             // Its highlight reaches out on both sides; the words stand under the name.
             Box(modifier = Modifier.offset(x = -HighlightReach)) {
-                PlaceLine(place = place, isUnderBar = isUnderBar, isPopoverOpen = isPopoverOpen, onClick = onPlaceClick)
-                if (isPopoverOpen) popover()
+                PlaceLine(place = place, isUnderBar = isUnderBar, isSheetOpen = isSheetOpen, onClick = onPlaceClick)
             }
         }
     }
 }
 
 @Composable
-private fun PlaceLine(place: ConversationBarPlace, isUnderBar: Boolean, isPopoverOpen: Boolean, onClick: () -> Unit) {
+private fun PlaceLine(place: ConversationBarPlace, isUnderBar: Boolean, isSheetOpen: Boolean, onClick: () -> Unit) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val chevronRotation by animateFloatAsState(
-        targetValue = if (isPopoverOpen) 180f else 0f,
+        targetValue = if (isSheetOpen) 180f else 0f,
         animationSpec = AntigravityMotion.Disclosure.chevronSpec(style.reducedMotion),
         label = "chat-subtitle-chevron",
     )
@@ -133,7 +125,7 @@ private fun PlaceLine(place: ConversationBarPlace, isUnderBar: Boolean, isPopove
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(style.radii.md12))
-            .background(if (isPopoverOpen) openHighlight else Color.Transparent)
+            .background(if (isSheetOpen) openHighlight else Color.Transparent)
             .clickable(onClick = onClick)
             .padding(horizontal = HighlightReach, vertical = style.spacing.s2)
             .semantics(mergeDescendants = true) {
@@ -266,31 +258,6 @@ private fun SharedLine(gap: Dp, first: @Composable () -> Unit, second: @Composab
     }
 }
 
-/** Puts a popover directly under the second line, at every text size, and in line with its first word. */
-@Composable
-internal fun rememberUnderPlaceLine(): PopupPositionProvider {
-    val density = LocalDensity.current
-    return remember(density) {
-        with(density) { UnderLine(start = HighlightReach.roundToPx(), gap = PopoverGap.roundToPx()) }
-    }
-}
-
-internal data class UnderLine(val start: Int, val gap: Int) : PopupPositionProvider {
-    override fun calculatePosition(
-        anchorBounds: IntRect,
-        windowSize: IntSize,
-        layoutDirection: LayoutDirection,
-        popupContentSize: IntSize,
-    ): IntOffset = IntOffset(
-        x = when (layoutDirection) {
-            LayoutDirection.Ltr -> anchorBounds.left + start
-            LayoutDirection.Rtl -> anchorBounds.right - start - popupContentSize.width
-        },
-        y = anchorBounds.bottom + gap,
-    )
-}
-
 private const val BRANCH_GLYPH = "branch"
 private const val NO_BREAK = "\u00A0"
 private val HighlightReach = 8.dp
-private val PopoverGap = 4.dp

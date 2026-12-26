@@ -445,7 +445,7 @@ class ReplyMediaEmulatorE2eTest {
             "<agent-embed src=\"file:///w/$name\"></agent-embed>"
         }
         inReply("emulator-refused", reply) {
-            waitFor("401 and 403 are a refusal") { count("MacBook Pro rejected access") == 2 }
+            waitFor("401 and 403 are a refusal") { count("MacBook Pro refused access") == 2 }
             files.forEach { (name, status) ->
                 composeRule.onNodeWithText(name).assertIsDisplayed()
                 assertTrue("$status was the computer's answer", "ReadFile /w/$name -> $status" in computer.log)
@@ -454,7 +454,7 @@ class ReplyMediaEmulatorE2eTest {
             answerEveryFileWith { 500 }
             retry(files.size)
             waitFor("500 is an ordinary failure, not a refusal") {
-                count("Couldn't load it from MacBook Pro") == 2 && count("MacBook Pro rejected access") == 0
+                count("Couldn’t load it from MacBook Pro") == 2 && count("MacBook Pro refused access") == 0
             }
 
             computer.failures.clear()
@@ -545,12 +545,12 @@ class ReplyMediaEmulatorE2eTest {
                     }
                 }
                 reported {
-                    waitFor("The file says that the sign-in expired", 40_000) { count("Google sign-in expired") == 1 }
+                    waitFor("The file says that the sign-in expired", 40_000) { count("Your Google sign-in has expired. Sign in again, then retry.") == 1 }
                     assertTrue("A 401 to a request for Google said so", computer.log.any { "google" in it && it.endsWith("-> 401") })
                     val asked = computer.log.size
                     composeRule.onNodeWithTag("reply-retry").performClick()
                     waitFor("Retry asks again and says the same", 40_000) {
-                        count("Google sign-in expired") == 1 && computer.log.size > asked
+                        count("Your Google sign-in has expired. Sign in again, then retry.") == 1 && computer.log.size > asked
                     }
                 }
             }

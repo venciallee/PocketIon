@@ -2,8 +2,6 @@ package dev.antigravity.shared.model
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
 
 class SlashCommandCatalogTest {
 
@@ -53,20 +51,5 @@ class SlashCommandCatalogTest {
             listOf("/plan", "/global", "/plugin", "/builtin", "/prompt"),
             SlashCommandCatalog.reusableInOtherWorkspace(commands).map { it.command },
         )
-    }
-
-    @Test
-    fun loadingRowKeepsThePopupOpenOnlyForATypedQueryWithoutMatches() {
-        fun awaiting(draft: String, hasMatches: Boolean = false, isRefreshing: Boolean = true) =
-            SlashCommandCatalog.isAwaitingMatches(draft = draft, hasMatches = hasMatches, isRefreshing = isRefreshing)
-
-        assertTrue(awaiting("/my-skill"))
-        assertTrue(awaiting("please run /my-skill"))
-        assertFalse(awaiting("/my-skill", hasMatches = true))
-        assertFalse(awaiting("/my-skill", isRefreshing = false))
-        assertFalse(awaiting("/"))
-        assertFalse(awaiting("/Users/dev"))
-        assertFalse(awaiting("/my-skill "))
-        assertFalse(awaiting("hello"))
     }
 }

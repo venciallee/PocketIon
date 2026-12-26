@@ -686,7 +686,7 @@ public struct DiffLine: Codable, Sendable, Equatable, Identifiable {
 /// "no changed files". Mirrors KMP `DiffLoadFailure`.
 public struct DiffLoadFailure: Sendable, Equatable {
     public enum Kind: String, Sendable, Equatable {
-        /// HTTP 401/403: the host rejected this session.
+        /// HTTP 401/403: the computer refused access. `detail` is what it said about it, empty when it only sent a code.
         case auth
         /// The host does not implement `GetTurnDiff`; retrying will not help.
         case unsupported
@@ -704,31 +704,43 @@ public struct DiffLoadFailure: Sendable, Equatable {
         self.listFailure = listFailure
     }
 
+    /// `computer`: its name, or nil when it isn't certain which one was asked.
     /// `channel`: how the computer is reached. Through the relay a rejected sign-in is the Google one.
     public static func from(
         _ error: Error,
         unsupportedMessage: String,
-        channel: RemoteConnectionChannel? = nil
+        computer: String? = nil,
+        channel: RemoteConnectionChannel? = nil,
+        language: AppLanguage = .english
     ) -> DiffLoadFailure {
-        var failure = classify(error, unsupportedMessage: unsupportedMessage)
+        var failure = classify(error, unsupportedMessage: unsupportedMessage, computer: computer, language: language)
         if !SheetListFailure.isCancellation(error) {
             failure.listFailure = SheetListFailure.from(error, channel: channel)
         }
         return failure
     }
 
-    private static func classify(_ error: Error, unsupportedMessage: String) -> DiffLoadFailure {
-        let description = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
-        if case AntigravityRPCError.unauthorized = error {
-            return DiffLoadFailure(kind: .auth, detail: description.isEmpty ? "Unauthorized (401/403)" : description)
+    private static func classify(
+        _ error: Error,
+        unsupportedMessage: String,
+        computer: String?,
+        language: AppLanguage
+    ) -> DiffLoadFailure {
+        let isAuth: Bool = switch error {
+        case AntigravityRPCError.unauthorized: true
+        case AntigravityRPCError.httpError(let code, _): code == 401 || code == 403
+        default: false
         }
-        if case let AntigravityRPCError.httpError(code, _) = error, code == 401 || code == 403 {
-            return DiffLoadFailure(kind: .auth, detail: description.isEmpty ? "Unauthorized (401/403)" : description)
+        if isAuth {
+            return DiffLoadFailure(kind: .auth, detail: PocketIonComputerFailureWords.computersOwnWords(error) ?? "")
         }
         if ProtocolCompatibilityEngine.isMethodUnimplementedError(error) {
             return DiffLoadFailure(kind: .unsupported, detail: unsupportedMessage)
         }
-        return DiffLoadFailure(kind: .other, detail: description.isEmpty ? "Failed to load turn diff" : description)
+        return DiffLoadFailure(
+            kind: .other,
+            detail: PocketIonComputerFailureWords.sentence(error, computer: computer, language: language)
+        )
     }
 }
 

@@ -275,7 +275,7 @@ class LaunchIntoHomeUiTest {
 
     private fun assertHomeIsWhole() {
         nodes("welcome-pairing-screen").assertCountEquals(0)
-        composeRule.onAllNodesWithText("No Project").assertCountEquals(0)
+        composeRule.onAllNodesWithText("No project").assertCountEquals(0)
         composeRule.onAllNodes(hasText("SampleApp") and hasAnyAncestor(hasTestTag("home-project-picker")), useUnmergedTree = true)
             .assertCountEquals(1)
         composeRule.onAllNodes(hasText("feat/launch") and hasAnyAncestor(hasTestTag("home-branch-picker")), useUnmergedTree = true)

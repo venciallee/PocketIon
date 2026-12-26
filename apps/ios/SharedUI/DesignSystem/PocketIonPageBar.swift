@@ -269,15 +269,17 @@ public extension View {
 /// `AntigravityGlassIconButton`.
 public struct PocketIonPageBarButtonFace: View {
     private let systemImage: String
+    private let tint: Color
 
-    public init(systemImage: String) {
+    public init(systemImage: String, tint: Color = AntigravityTheme.inkReading) {
         self.systemImage = systemImage
+        self.tint = tint
     }
 
     public var body: some View {
         Image(systemName: systemImage)
             .font(.system(size: PocketIonMetrics.GlassControl.iconGlyphSize, weight: .semibold))
-            .foregroundStyle(AntigravityTheme.inkReading)
+            .foregroundStyle(tint)
             .frame(
                 width: PocketIonMetrics.GlassControl.iconButtonSize,
                 height: PocketIonMetrics.GlassControl.iconButtonSize

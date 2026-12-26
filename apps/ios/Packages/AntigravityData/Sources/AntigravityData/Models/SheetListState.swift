@@ -25,20 +25,23 @@ public struct SheetListFailure: Sendable, Equatable {
 
     /// The sentence under the title.
     public func message(computer: String, language: AppLanguage) -> String {
-        let name = SheetListState.name(of: computer, language)
         switch kind {
         case .signIn where !isHostRefusal:
             return PocketIonWords.googleSignInExpired(language)
         case .signIn:
-            // Not at the start of the sentence, so without its capital.
-            let nameless = PocketIonWords.theComputer(language)
-            let inside = name == nameless ? nameless.prefix(1).lowercased() + nameless.dropFirst() : name
-            return PocketIonWords.signInAgain(inside, language)
+            return PocketIonComputerWords.signInAgain(computer, language)
         case .other:
-            return PocketIonWords.answeredWithError(name, language)
+            return PocketIonComputerWords.answeredWithError(computer, language)
         case .noAnswer:
-            return PocketIonWords.didntAnswer(name, language)
+            return PocketIonComputerWords.didntAnswer(computer, language)
         }
+    }
+
+    /// The reason in a line that has said what went wrong. That the computer is offline says more than that it didn't
+    /// answer.
+    public func why(computer: String, isOffline: Bool, language: AppLanguage) -> String {
+        guard isOffline, kind != .signIn else { return message(computer: computer, language: language) }
+        return PocketIonComputerWords.isOffline(computer, language)
     }
 
     /// `nil` for a computer that is too old to have this list. A cancelled request is no failure either: leave what is
@@ -62,12 +65,42 @@ public struct SheetListFailure: Sendable, Equatable {
         }
     }
 
+    /// Where only the words of an error came through (`WorkspaceFileSearchResult.errorMessage`). `nil`: none came.
+    /// What the computer said may name any file, so "HTTP 500: open /srv/app-403" is decided by its code, and a path in a
+    /// sentence of the app counts for nothing.
+    public static func from(message: String?, needsGoogleSignIn: Bool = false) -> SheetListFailure? {
+        let detail = message?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !detail.isEmpty else { return nil }
+        if needsGoogleSignIn { return SheetListFailure(kind: .signIn, detail: detail, isHostRefusal: false) }
+        if let match = detail.prefixMatch(of: #/http (?:error )?(-?\d+)\b/#.ignoresCase()), let code = Int(match.1) {
+            return SheetListFailure(kind: kind(ofCode: code), detail: detail)
+        }
+        let words = detail.split(separator: " ").filter { !$0.contains("/") }.joined(separator: " ").lowercased()
+        let kind: Kind = if words.hasPrefix("unauthorized") {
+            .signIn
+        } else if noAnswerWords.contains(where: { words.contains($0) }) {
+            .noAnswer
+        } else {
+            .other
+        }
+        return SheetListFailure(kind: kind, detail: detail)
+    }
+
+    private static func kind(ofCode code: Int) -> Kind {
+        switch code {
+        case 401, 403: .signIn
+        case _ where noAnswerCodes.contains(code): .noAnswer
+        default: .other
+        }
+    }
+
     public static func isCancellation(_ error: any Error) -> Bool {
         error is CancellationError || (error as? URLError)?.code == .cancelled
     }
 
     /// -1: the connection broke.
     private static let noAnswerCodes: Set<Int> = [-1, 408, 502, 503, 504]
+    private static let noAnswerWords = ["timed out", "offline", "disconnected", "connection"]
 }
 
 /// What a sheet with a list shows, the same for every list (`v2-ds-sheets`). Kotlin has the same rules in
@@ -120,18 +153,18 @@ public struct SheetListState: Sendable, Equatable {
         language: AppLanguage,
         isPhoneOffline: Bool = false
     ) -> SheetListState {
-        let name = name(of: computer, language)
+        let offlineNote = PocketIonComputerWords.isOffline(computer, language)
         let asksForSignIn = failure?.kind == .signIn && !isPhoneOffline
         let saysOffline = (isOffline || isPhoneOffline) && !asksForSignIn
         guard hasRows else {
             let title = PocketIonWords.couldnt(what, language)
             if isLoading { return SheetListState(body: .loading) }
             if saysOffline {
-                return SheetListState(body: .failed(title: title, message: PocketIonWords.isOffline(name, language)))
+                return SheetListState(body: .failed(title: title, message: offlineNote))
             }
             if let failure {
                 return SheetListState(
-                    body: .failed(title: title, message: failure.message(computer: name, language: language))
+                    body: .failed(title: title, message: failure.message(computer: computer, language: language))
                 )
             }
             return SheetListState(body: .empty)
@@ -140,21 +173,16 @@ public struct SheetListState: Sendable, Equatable {
         let lastRow: LastRow? = if failure != nil && isLoading {
             .loading
         } else if saysOffline {
-            .note(PocketIonWords.isOffline(name, language))
+            .note(offlineNote)
         } else if let failure {
             .failed(
                 asksForSignIn
-                    ? failure.message(computer: name, language: language)
+                    ? failure.message(computer: computer, language: language)
                     : PocketIonWords.couldnt(what, language)
             )
         } else {
             nil
         }
         return SheetListState(body: .content, lastRow: lastRow)
-    }
-
-    static func name(of computer: String, _ language: AppLanguage) -> String {
-        let name = computer.trimmingCharacters(in: .whitespacesAndNewlines)
-        return name.isEmpty ? PocketIonWords.theComputer(language) : name
     }
 }

@@ -9,6 +9,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextReplacement
+import dev.antigravity.android.core.ui.components.PocketIonModalSheet
+import dev.antigravity.android.core.ui.components.SheetHeader
+import dev.antigravity.android.core.ui.components.SheetKind
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.ui.automations.AutomationLiveHost
 import kotlinx.coroutines.CompletableDeferred
@@ -48,17 +51,24 @@ class RemoteFolderPickerPathCheckTest {
     private fun typeAPath() {
         composeRule.setContent {
             AntigravityTheme {
-                RemoteFolderPickerDialog(
-                    coordinator = host.coordinator,
-                    targetHostId = AutomationLiveHost.HOST_UUID,
-                    targetHostName = "demo-mac-studio",
-                    initialPath = "/demo",
-                    onSelectFolder = { chosen += it },
+                PocketIonModalSheet(
+                    kind = SheetKind.Form,
+                    header = SheetHeader.Title("New project"),
                     onDismiss = {},
-                )
+                    page = {
+                        RemoteFolderPickerPage(
+                            coordinator = host.coordinator,
+                            hostId = AutomationLiveHost.HOST_UUID,
+                            hostName = "demo-mac-studio",
+                            initialPath = "/demo",
+                            onSelectFolder = { chosen += it },
+                            onBack = {},
+                        )
+                    },
+                ) {}
             }
         }
-        composeRule.waitUntil(WAIT_MS) { has("folder-picker-empty-state") }
+        composeRule.waitUntil(WAIT_MS) { has("row-parent-folder") }
         composeRule.onNodeWithTag("btn-manual-path-toggle").performClick()
         composeRule.onNodeWithTag(PATH_FIELD).performTextReplacement("/demo/project")
         host.gate = answer

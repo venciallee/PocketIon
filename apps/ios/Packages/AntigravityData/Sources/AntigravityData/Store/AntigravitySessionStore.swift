@@ -266,7 +266,8 @@ public final class AntigravitySessionStore {
     public var repoBranchesByKey: [String: RepoBranchesSnapshot] = [:]
     public var loadingRepoBranchKeys: Set<String> = []
     public var refreshingRepoBranchKeys: Set<String> = []
-    public var repoBranchErrorByKey: [String: String] = [:]
+    /// Why the last load of a repository's branches brought nothing. Stays until the next load has ended.
+    public var repoBranchFailureByKey: [String: SheetListFailure] = [:]
     public var homeBranchSelectionByProjectId: [String: HomeBranchSelection] = [:]
     @ObservationIgnored internal var pendingWorktreeBaseBranchByCascadeId: [String: String] = [:]
     @ObservationIgnored internal var inFlightRepoBranchTasks: [String: Task<RepoBranchesSnapshot?, Never>] = [:]
@@ -346,7 +347,9 @@ public final class AntigravitySessionStore {
     public var isAwaitingCloudTriggerOAuthReturn: Bool = false
     public var pendingCloudTriggerOAuthOptionId: String? = nil
     public var isRenewingTriggerCredentials: Bool = false
+    /// What didn't work while an account was connected or credentials were refreshed.
     public var cloudTriggerAuthNotice: String? = nil
+    /// Stopping halfway is no error.
     public var cloudTriggerAuthNoticeIsError: Bool = false
     @ObservationIgnored internal var cloudTriggerOAuthPollTask: Task<Void, Never>? = nil
     public var contextCandidates: [ContextCandidateItem]
@@ -585,6 +588,8 @@ public final class AntigravitySessionStore {
     public var availableAgents: [String]
     public var isRefreshingModels: Bool = false
     public var hasLiveModelCatalog: Bool = false
+    /// Why the last refresh of the models brought nothing. Stays until the next one has ended; the models stay too.
+    public var modelCatalogFailure: SheetListFailure? = nil
     public var accountPlanDisplayName: String? = nil
     public var isStarterOrFreeTier: Bool = false
     public var upgradeSubscriptionUri: String? = nil
@@ -909,7 +914,8 @@ public final class AntigravitySessionStore {
     public var conversationOverview: ConversationOverviewSnapshot = ConversationOverviewSnapshot()
     public var liveSwarmBoardByCascadeId: [String: SwarmBoardPayload] = [:]
     public var isRefreshingSwarmBoard: Bool = false
-    public var lastSwarmBoardError: String? = nil
+    /// Of the open conversation. It stays until the next answer.
+    public var swarmBoardFailure: SheetListFailure?
     public var resolvedPullRequestsByKey: [String: GitHubPullRequestInfo] = [:]
     internal var externallyOpenedPullRequestKeys: Set<String> = []
     public var latestAppUpdateResult: AppUpdateCheckResult? = nil
@@ -1458,10 +1464,12 @@ public final class AntigravitySessionStore {
             if let text = compatibilityNoticeText,
                !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 compatibilityNoticeRevision &+= 1
+            } else if oldValue != nil {
+                dismissActionFeedback(id: noticeFeedbackId(compatibilityNoticeRevision))
             }
         }
     }
-    public private(set) var compatibilityNoticeRevision: UInt64 = 0
+    internal private(set) var compatibilityNoticeRevision: UInt64 = 0
     public var lastRecordedErrorCode: String? = nil
     public var lastRecordedErrorTimestamp: Date? = nil
     public var isCloudReauthRequired: Bool = false
@@ -1593,12 +1601,11 @@ public final class AntigravitySessionStore {
         let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         compatibilityNoticeText = trimmed
+        guard !isVerificationMode else { return }
+        postActionFeedback(.notice(id: noticeFeedbackId(compatibilityNoticeRevision), message: trimmed))
     }
 
-    public func dismissCompatibilityNotice(matchingRevision: UInt64? = nil) {
-        if let matchingRevision, compatibilityNoticeRevision != matchingRevision {
-            return
-        }
+    public func dismissCompatibilityNotice() {
         compatibilityNoticeText = nil
     }
 
@@ -1649,11 +1656,8 @@ public final class AntigravitySessionStore {
         !isVerificationMode && (hasPairedBackend || isLiveBackendConnected)
     }
 
-    internal func handleLiveCapabilityWriteError(
-        _ error: Error,
-        capability: HostCapability,
-        fallbackActionLabel: String
-    ) async {
+    /// What a failed write tells about the computer: what it can't do, and whether it is there at all.
+    internal func noteFailedWrite(_ error: Error) async {
         await refreshHostCapabilitiesFromClient()
         if ProtocolCompatibilityEngine.isInstanceNotRegisteredError(error) {
             markLocalHostOffline(
@@ -1662,23 +1666,114 @@ public final class AntigravitySessionStore {
                 error: error
             )
         }
+    }
+
+    /// Why a call failed, for the screen: that the computer needs a newer Antigravity, or what went wrong.
+    /// `computer` is the name of the one that was asked, `nil` when that isn't certain, and `instanceUuid` its id when it
+    /// may be another one than the connected computer. Kotlin twin: `failureSentence`.
+    public func failureSentence(
+        _ error: Error,
+        capability: HostCapability,
+        computer: String? = nil,
+        instanceUuid: String? = nil
+    ) -> String {
         if ProtocolCompatibilityEngine.isMethodUnimplementedError(error) {
-            presentCompatibilityNotice(activeHostCapabilities.userFacingUnsupportedMessage(for: capability))
-        } else {
-            let formatted = ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
-            presentCompatibilityNotice("\(fallbackActionLabel) failed: \(formatted)")
+            return unsupportedSentence(for: capability, computer: computer, instanceUuid: instanceUuid)
         }
+        return PocketIonComputerFailureWords.sentence(
+            error,
+            computer: computer,
+            language: appearancePreferences.language,
+            isCloudRelay: activeHost.channel == .cloudRelay
+        )
+    }
+
+    /// The same when it is known that the computer needs a newer Antigravity.
+    public func unsupportedSentence(for capability: HostCapability, computer: String?, instanceUuid: String?) -> String {
+        capabilities(ofComputer: computer, instanceUuid: instanceUuid)
+            .userFacingUnsupportedMessage(for: capability, language: appearancePreferences.language, computer: computer)
+    }
+
+    /// Only the profile of the computer that was asked can say which version it has. Of another one it would be wrong.
+    private func capabilities(ofComputer computer: String?, instanceUuid: String?) -> HostCapabilityProfile {
+        let id = instanceUuid ?? ""
+        let isOther = id.isEmpty
+            ? computer != nil && PocketIonComputerWords.name(computer) != PocketIonComputerWords.name(activeHost.hostname)
+            : id != activeHost.instanceId
+        guard isOther else { return activeHostCapabilities }
+        return hostCapabilitiesByKey[id] ?? HostCapabilityProfile(
+            hostKey: id,
+            reportedVersion: hosts.first { $0.instanceId == id }?.version
+        )
+    }
+
+    /// A toast that says what couldn't be done and why, about the connected computer.
+    internal func handleLiveCapabilityWriteError(
+        _ error: Error,
+        capability: HostCapability,
+        what: (en: String, zh: String),
+        retry: (@MainActor () -> Void)? = nil
+    ) async {
+        await handleLiveCapabilityWriteError(
+            error,
+            capability: capability,
+            what: what,
+            computer: activeHost.hostname,
+            retry: retry
+        )
+    }
+
+    /// A toast that says what couldn't be done and why. A computer that is too old gets a notice: trying again won't help.
+    /// - Parameters:
+    ///   - what: the words after "Couldn’t" and "无法".
+    ///   - computer: the one that was asked, `nil` when that isn't certain.
+    ///   - retry: does the same again. `nil` only where what failed is on the screen with its own button.
+    internal func handleLiveCapabilityWriteError(
+        _ error: Error,
+        capability: HostCapability,
+        what: (en: String, zh: String),
+        computer: String?,
+        retry: (@MainActor () -> Void)? = nil
+    ) async {
+        await noteFailedWrite(error)
+        if ProtocolCompatibilityEngine.isMethodUnimplementedError(error) {
+            let language = appearancePreferences.language
+            presentCompatibilityNotice(PocketIonComputerFailureWords.couldnt(
+                language.t(what.en, what.zh),
+                error,
+                why: unsupportedSentence(for: capability, computer: computer, instanceUuid: nil),
+                language: language
+            ))
+            return
+        }
+        guard !isVerificationMode else { return }
+        let reason = resolveActionFailureReason(error, namesTheAnswer: true, computer: computer)
+        postActionFeedback(
+            .failed(
+                en: PocketIonComputerFailureWords.couldnt(what.en, error, why: reason.en, language: .english),
+                zh: PocketIonComputerFailureWords.couldnt(what.zh, error, why: reason.zh, language: .zhHans),
+                retryActionId: retry == nil ? nil : "retry_write"
+            ),
+            onAction: retry
+        )
+    }
+
+    /// The same as a notice, for a sentence that is already known.
+    internal func handleLiveCapabilityWriteError(_ error: Error, notice: String) async {
+        await noteFailedWrite(error)
+        presentCompatibilityNotice(notice)
     }
 
     /// Standardized live-backend write transaction template eliminating ad-hoc `try?` fake successes.
     /// - Executes `optimistic()` immediately on `@MainActor`.
     /// - In offline/ESDD verification mode (`!isLiveBackendActive`), returns `offlineResult()` without network I/O.
-    /// - Against a live host, dispatches `remote(client)`; on error, runs `rollback()` and posts an honest
-    ///   compatibility or failure notice via `handleLiveCapabilityWriteError`.
+    /// - Against a live host, dispatches `remote(client)`; on error, runs `rollback()` and says what failed
+    ///   (`handleLiveCapabilityWriteError`). `computer` is the one that is asked, `nil` when that isn't certain.
     @discardableResult
     public func performLiveCapabilityWrite<ResultValue: Sendable>(
         capability: HostCapability,
-        actionLabel: String,
+        what: (en: String, zh: String),
+        computer: String? = nil,
         optimistic: () -> Void = {},
         offlineResult: () -> ResultValue? = { nil },
         remote: @escaping @Sendable (AntigravityRPCClient) async throws -> ResultValue,
@@ -1701,7 +1796,8 @@ public final class AntigravitySessionStore {
             await handleLiveCapabilityWriteError(
                 error,
                 capability: capability,
-                fallbackActionLabel: actionLabel
+                what: what,
+                computer: computer
             )
             return nil
         }
@@ -1714,6 +1810,11 @@ public final class AntigravitySessionStore {
     internal static let userDisplayNameDefaultsKey = "antigravity.userDisplayName.v1"
     internal struct PendingPinOverride: Sendable {
         let isPinned: Bool
+        let expiresAt: Date
+    }
+
+    internal struct PendingArchiveOverride: Sendable {
+        let isArchived: Bool
         let expiresAt: Date
     }
 
@@ -1748,9 +1849,14 @@ public final class AntigravitySessionStore {
     @ObservationIgnored internal var actionFeedbackDismissTask: Task<Void, Never>? = nil
     @ObservationIgnored internal var pendingActionFeedbackTasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored internal var actionFeedbackPendingDelayNanoseconds: UInt64 = ActionFeedback.pendingSpinnerDelayMilliseconds * 1_000_000
-    @ObservationIgnored internal var actionFeedbackAutoDismissEnabled: Bool = true
+    @ObservationIgnored public var actionFeedbackAutoDismissEnabled: Bool = true
+    /// Observed, because the toast shows its Close button with it.
+    public internal(set) var isScreenReaderOn: Bool = false
+    /// Observed, because a toast that waits for a sheet to close isn't drawn.
+    public internal(set) var isActionFeedbackHeld: Bool = false
     @ObservationIgnored internal var lastProactiveCloudRenewalCheckAt: Date = .distantPast
     internal var pendingPinOverrideByCascadeId: [String: PendingPinOverride] = [:]
+    internal var pendingArchiveOverrideByCascadeId: [String: PendingArchiveOverride] = [:]
     internal var pendingUnreadOverrideByCascadeId: [String: PendingUnreadOverride] = [:]
     internal var pendingMarkReadByCascadeId: [String: PendingMarkReadRecord] = [:]
     @ObservationIgnored public var onMarkReadNotificationClear: (@MainActor (String) -> Void)? = nil
@@ -2939,7 +3045,7 @@ public final class AntigravitySessionStore {
         return pending.contains { $0.step.stepIndex == step.stepIndex }
     }
 
-    /// Returns `true` when a user step is eligible for the Revert ("Confirm Undo") action.
+    /// Returns `true` when a user step is eligible for Revert.
     /// Blocks unconfirmed optimistic turns so tapping Undo immediately after sending never hits
     /// `GetRevertPreview` / `RevertToCascadeStep` with an out-of-bounds local `stepIndex`.
     public func isStepRevertible(
@@ -4442,8 +4548,10 @@ public final class AntigravitySessionStore {
                             now: now
                         )
                         merged.isArchived = self.resolveMergedArchiveState(
+                            cascadeId: preferredCid,
                             existingArchived: existing.isArchived,
-                            incoming: incoming
+                            incoming: incoming,
+                            now: now
                         )
                         merged.permissionPreset = self.resolveMergedPermissionPreset(
                             existingPreset: existing.permissionPreset,
@@ -5224,11 +5332,49 @@ public final class AntigravitySessionStore {
         return incoming.hasAuthoritativeAnnotations ? incoming.isPinned : existingPinned
     }
 
+    internal func recordPendingArchiveOverride(
+        cascadeId: String,
+        isArchived: Bool,
+        ttl: TimeInterval = 15.0
+    ) {
+        guard !cascadeId.isEmpty else { return }
+        pendingArchiveOverrideByCascadeId[cascadeId] = PendingArchiveOverride(
+            isArchived: isArchived,
+            expiresAt: Date().addingTimeInterval(ttl)
+        )
+    }
+
+    internal func clearPendingArchiveOverride(cascadeId: String) {
+        guard !cascadeId.isEmpty else { return }
+        pendingArchiveOverrideByCascadeId = pendingArchiveOverrideByCascadeId.filter { key, _ in
+            !AntigravityCloudDetector.matchesCascadeIdentifier(key, cascadeId)
+        }
+    }
+
+    internal func migratePendingArchiveOverride(from oldId: String, to newId: String) {
+        guard !oldId.isEmpty, !newId.isEmpty, oldId != newId else { return }
+        if let existing = pendingArchiveOverrideByCascadeId.removeValue(forKey: oldId) {
+            pendingArchiveOverrideByCascadeId[newId] = existing
+        }
+    }
+
+    /// Right after Archive or Undo a list can still be on its way that the computer made before it knew.
     internal func resolveMergedArchiveState(
+        cascadeId: String,
         existingArchived: Bool,
-        incoming: CascadeSummary
+        incoming: CascadeSummary,
+        now: Date = Date()
     ) -> Bool {
-        incoming.hasAuthoritativeAnnotations ? incoming.isArchived : (existingArchived || incoming.isArchived)
+        if let (key, override) = pendingArchiveOverrideByCascadeId.first(where: {
+            AntigravityCloudDetector.matchesCascadeIdentifier($0.key, cascadeId)
+        }) {
+            let isSettled = incoming.hasAuthoritativeAnnotations && incoming.isArchived == override.isArchived
+            if override.expiresAt > now, !isSettled {
+                return override.isArchived
+            }
+            pendingArchiveOverrideByCascadeId.removeValue(forKey: key)
+        }
+        return incoming.hasAuthoritativeAnnotations ? incoming.isArchived : (existingArchived || incoming.isArchived)
     }
 
     internal func recordPendingUnreadOverride(
@@ -5505,7 +5651,10 @@ public final class AntigravitySessionStore {
                     await handleLiveCapabilityWriteError(
                         error,
                         capability: .conversationAnnotations,
-                        fallbackActionLabel: "Marking conversation read"
+                        what: ("mark as read", "标为已读"),
+                        retry: { [weak self] in
+                            Task { await self?.markRead(trimmed, instanceUuidOverride: instanceUuidOverride, emitErrors: true) }
+                        }
                     )
                 }
                 return false
@@ -5686,7 +5835,8 @@ public final class AntigravitySessionStore {
             await handleLiveCapabilityWriteError(
                 error,
                 capability: .conversationAnnotations,
-                fallbackActionLabel: "Auto-pinning conversation"
+                what: ("pin the conversation", "置顶对话"),
+                retry: { [weak self] in self?.pinCascade(cascadeId) }
             )
         }
     }

@@ -50,12 +50,12 @@ public struct ImplementationPlanReviewViewController: View {
 
     private var headerTitle: String {
         if store.isVerificationMode {
-            return lang.t("Implementation Plan", "实施计划")
+            return lang.t("Implementation plan", "实施计划")
         }
         if let plan = livePlanArtifact, !plan.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return plan.title
         }
-        return lang.t("Implementation Plan", "实施计划")
+        return lang.t("Implementation plan", "实施计划")
     }
 
     private var headerSubtitle: String {
@@ -165,21 +165,19 @@ public struct ImplementationPlanReviewViewController: View {
                         versionLine(for: livePlan)
 
                         if isLoadingLiveContent {
-                            HStack(spacing: PocketIonSpacing.s10) {
-                                PocketIonRingSpinner(isLoading: true, size: 16, respectsShowDelay: false)
-                                Text(lang.t("Loading plan content…", "正在加载计划内容…"))
-                                    .pocketIonFont(.footnote, maxPointSize: 16)
-                                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                            }
-                            .padding(.vertical, PocketIonSpacing.s12)
+                            PocketIonRingSpinner(isLoading: true, size: 16, respectsShowDelay: false)
+                                .padding(.vertical, PocketIonSpacing.s12)
+                                .accessibilityElement(children: .ignore)
+                                .accessibilityLabel(PocketIonWords.loading(lang.t("the plan", "计划"), lang))
                         } else {
                             PocketIonStateCard(
                                 systemImage: "doc.text.fill",
                                 slot: .neutral,
                                 title: lang.t("Plan content unavailable", "暂无法加载计划内容"),
-                                message: lang.t(
-                                    "This host did not return markdown content for this implementation plan.",
-                                    "当前主机未返回此实施计划的文档内容。"
+                                message: PocketIonComputerWords.fill(
+                                    lang.t("{name} didn’t send this plan’s text.", "{name} 没有返回这份计划的内容。"),
+                                    store.openConversationComputerName(lang),
+                                    lang
                                 )
                             )
                             .padding(.top, PocketIonSpacing.s8)
@@ -219,13 +217,10 @@ public struct ImplementationPlanReviewViewController: View {
                 )
             }
         } else if store.isLoadingTurnDiffs {
-            VStack(spacing: PocketIonSpacing.s12) {
-                PocketIonRingSpinner(isLoading: true, size: 22, respectsShowDelay: false)
-                Text(lang.t("Loading implementation plan…", "正在加载实施计划…"))
-                    .pocketIonFont(.footnote, maxPointSize: 16)
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            PocketIonRingSpinner(isLoading: true, size: 22, respectsShowDelay: false)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(PocketIonWords.loading(lang.t("the plan", "计划"), lang))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             VStack(spacing: 0) {
                 PocketIonStateCard(
@@ -233,8 +228,8 @@ public struct ImplementationPlanReviewViewController: View {
                     slot: .violet,
                     title: lang.t("No implementation plan yet", "当前对话暂无实施计划"),
                     message: lang.t(
-                        "When the agent writes an implementation plan for this conversation, it will appear here.",
-                        "当智能体为此对话生成实施计划时，将显示在这里。"
+                        "When the agent writes a plan for this conversation, it shows up here.",
+                        "Agent 为这个对话写好实施计划后会显示在这里。"
                     )
                 )
                 .padding(.horizontal, PocketIonSpacing.s16)

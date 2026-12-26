@@ -46,14 +46,29 @@ extension ShowcaseSceneCase {
 
 struct SheetShowcaseScene<Sheet: View>: View {
     let store: AntigravitySessionStore
+    var isOverHome = false
+    /// For a sheet that closes itself through the store.
+    var route: AntigravityModalSheet?
     @ViewBuilder let sheet: () -> Sheet
 
     @State private var isPresented = false
 
     var body: some View {
-        CascadeChatViewController(store: store)
-            .sheet(isPresented: $isPresented, content: sheet)
-            .task { isPresented = true }
+        Group {
+            if isOverHome {
+                AgentsHomeViewController(store: store)
+            } else {
+                CascadeChatViewController(store: store)
+            }
+        }
+        .sheet(isPresented: $isPresented, content: sheet)
+        .task {
+            if let route { store.presentedSheet = route }
+            isPresented = true
+        }
+        .onChange(of: store.presentedSheet) { _, new in
+            if route != nil, new == nil { isPresented = false }
+        }
     }
 }
 
@@ -213,16 +228,10 @@ struct SheetShowcaseShort: View {
     @State private var picked = 0
 
     var body: some View {
-        Group {
-            if hasPinned {
-                PocketIonModalSheet(.short, header: header) {
-                    rows
-                } pinned: {
-                    PocketIonSheetPinnedButton(lang.t("Compare", "比较")) {}
-                }
-            } else {
-                PocketIonModalSheet(.short, header: header) { rows }
-            }
+        PocketIonModalSheet(.short, header: header, showsPinned: hasPinned) {
+            rows
+        } pinned: {
+            PocketIonSheetPinnedButton(lang.t("Compare", "比较")) {}
         }
         .accessibilityIdentifier("sheet_showcase_short")
     }

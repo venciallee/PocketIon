@@ -26,7 +26,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Help
@@ -52,11 +51,10 @@ import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material.icons.rounded.WrapText
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -86,17 +84,16 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.BuildConfig
 import dev.antigravity.android.core.ui.components.AntigravityBackButton
 import dev.antigravity.android.core.ui.components.AntigravityThinSpinner
+import dev.antigravity.android.core.ui.components.LocalPocketIonToast
 import dev.antigravity.android.core.ui.components.PocketIonBrandTile
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
 import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
 import dev.antigravity.android.core.ui.components.PocketIonListRow
-import dev.antigravity.android.core.ui.components.PocketIonModalSheet
-import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedGroup
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
 import dev.antigravity.android.core.ui.components.PocketIonStatusPill
-import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
+import dev.antigravity.android.core.ui.components.PocketIonToast
 import dev.antigravity.android.core.ui.components.PocketIonTopAppBar
 import dev.antigravity.android.core.ui.components.pocketIonSegmentedShape
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
@@ -104,7 +101,9 @@ import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.android.ui.links.openOrTell
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
+import dev.antigravity.shared.model.ActionFeedbackKind
 import dev.antigravity.shared.model.AppDistributionChannel
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.AppUpdateCheckResult
@@ -116,6 +115,7 @@ import dev.antigravity.shared.model.PocketIonFeatureCatalog
 import dev.antigravity.shared.model.PocketIonLicenseCatalog
 import dev.antigravity.shared.model.TopBarPolicy
 import dev.antigravity.shared.model.UeSpec
+import dev.antigravity.shared.model.UeWords
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -225,6 +225,12 @@ private enum class AboutActiveSheet {
     UPDATE_AVAILABLE,
 }
 
+private fun PocketIonToast.showUpdateCheckFailed(onRetry: () -> Unit): String = showError(
+    textEn = UeWords.couldnt("check for updates", AppLanguage.ENGLISH) + ". Check your connection.",
+    textZh = UeWords.couldnt("检查更新", AppLanguage.ZH_HANS) + "，请检查网络连接。",
+    onRetry = onRetry,
+)
+
 /**
  * PocketIon v2 Android "About" screen (Board `140_Android_关于.html`):
  * - Standard 64dp TopAppBar (`About` / `关于`)
@@ -248,7 +254,7 @@ fun AboutPocketIonScreen(
     val uriHandler = LocalUriHandler.current
     val clipboardManager = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
-    val snackbarHostState = remember { SnackbarHostState() }
+    val toast = LocalPocketIonToast.current
 
     val latestUpdate by coordinator.latestAppUpdateResult.collectAsStateWithLifecycle()
     val distributionChannel = remember(context) { detectAndroidDistributionChannel(context) }
@@ -267,18 +273,54 @@ fun AboutPocketIonScreen(
         "Version ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · Android $androidRelease",
         "版本 ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · Android $androidRelease",
     )
-    val versionCopiedMessage = tr(
-        "Copied PocketIon v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
-        "已复制：PocketIon v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
-    )
-    val checkFailedMessage = tr(
-        "Unable to check for updates. Check your connection.",
-        "检查更新失败，请检查网络连接后重试",
-    )
+    val versionName = "PocketIon v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
     val lang = LocalAppLanguage.current
+    val privacyPolicy = tr("the privacy policy", "隐私政策")
+    fun openLink(url: String, name: String) = uriHandler.openOrTell(url, name, coordinator)
+
+    // Its Retry checks from this page, so it goes with the page.
+    var failedCheckToast by remember { mutableStateOf<String?>(null) }
+    DisposableEffect(toast) {
+        onDispose { failedCheckToast?.let(toast::dismiss) }
+    }
+
+    fun checkForUpdate() {
+        if (isCheckingUpdate) return
+        didPerformManualCheck = true
+        isCheckingUpdate = true
+        scope.launch {
+            try {
+                val result = coordinator.checkForAppUpdate(
+                    currentVersion = BuildConfig.VERSION_NAME,
+                    channel = distributionChannel,
+                    forceRefresh = true,
+                )
+                when (result.status) {
+                    AppUpdateStatus.UPDATE_AVAILABLE -> {
+                        sheetUpdateResult = result
+                        activeSheet = AboutActiveSheet.UPDATE_AVAILABLE
+                    }
+                    AppUpdateStatus.UP_TO_DATE -> toast.showDone(
+                        textEn = "PocketIon v${result.currentVersion} is up to date",
+                        textZh = "当前已是最新版本 v${result.currentVersion}",
+                    )
+                    AppUpdateStatus.FAILED -> {
+                        failedCheckToast = toast.showUpdateCheckFailed(onRetry = ::checkForUpdate)
+                    }
+                }
+            } catch (c: CancellationException) {
+                throw c
+            } catch (_: Throwable) {
+                failedCheckToast = toast.showUpdateCheckFailed(onRetry = ::checkForUpdate)
+            } finally {
+                isCheckingUpdate = false
+            }
+        }
+    }
 
     if (showFeaturesSubpage) {
         AboutFeaturesScreen(
+            openLink = ::openLink,
             onBack = { showFeaturesSubpage = false },
             modifier = modifier,
         )
@@ -287,6 +329,7 @@ fun AboutPocketIonScreen(
 
     if (showLicensesSubpage) {
         OpenSourceLicensesScreen(
+            openLink = ::openLink,
             onBack = { showLicensesSubpage = false },
             modifier = modifier,
         )
@@ -308,7 +351,6 @@ fun AboutPocketIonScreen(
                 .testTag("screen-about-pocketion"),
             containerColor = colors.canvasObsidian,
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
-            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             topBar = {
                 PocketIonTopAppBar(
                     title = tr("About", "关于"),
@@ -370,13 +412,12 @@ fun AboutPocketIonScreen(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(radii.sm8))
                                         .clickable {
-                                            clipboardManager.setText(
-                                                AnnotatedString("PocketIon v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"),
+                                            clipboardManager.setText(AnnotatedString(versionName))
+                                            toast.showDone(
+                                                textEn = "Copied $versionName",
+                                                textZh = "已复制：$versionName",
+                                                kind = ActionFeedbackKind.COPY_ID,
                                             )
-                                            scope.launch {
-                                                snackbarHostState.currentSnackbarData?.dismiss()
-                                                snackbarHostState.showSnackbar(versionCopiedMessage)
-                                            }
                                         }
                                         .padding(horizontal = spacing.s10, vertical = spacing.s4)
                                         .testTag("btn-about-copy-version"),
@@ -413,7 +454,7 @@ fun AboutPocketIonScreen(
                                         )
                                     },
                                     onClick = {
-                                        runCatching { uriHandler.openUri(PocketIonAppMetadata.PRIVACY_POLICY_URL) }
+                                        openLink(PocketIonAppMetadata.PRIVACY_POLICY_URL, privacyPolicy)
                                     },
                                     modifier = Modifier.testTag("btn-privacy-policy"),
                                 )
@@ -429,7 +470,7 @@ fun AboutPocketIonScreen(
                                         )
                                     },
                                     onClick = {
-                                        runCatching { uriHandler.openUri(PocketIonAppMetadata.GITHUB_REPO_URL) }
+                                        openLink(PocketIonAppMetadata.GITHUB_REPO_URL, "GitHub")
                                     },
                                     modifier = Modifier.testTag("btn-github-repo"),
                                 )
@@ -444,7 +485,7 @@ fun AboutPocketIonScreen(
                                         )
                                     },
                                     onClick = {
-                                        runCatching { uriHandler.openUri(PocketIonAppMetadata.SUPPORT_URL) }
+                                        openLink(PocketIonAppMetadata.SUPPORT_URL, "GitHub")
                                     },
                                     modifier = Modifier.testTag("row-about-support"),
                                 )
@@ -453,7 +494,7 @@ fun AboutPocketIonScreen(
                             // 3. App Updates & Features (preserves channel-aware update flow & E2E tags)
                             PocketIonSegmentedGroup {
                                 PocketIonListRow(
-                                    title = tr("Check for Updates", "版本更新"),
+                                    title = tr("Check for updates", "版本更新"),
                                     segmentPosition = PocketIonSegmentedPosition.TOP,
                                     showChevron = !isCheckingUpdate,
                                     leadingContent = {
@@ -467,44 +508,8 @@ fun AboutPocketIonScreen(
                                         if (cached?.isUpdateAvailable == true && !isCheckingUpdate) {
                                             sheetUpdateResult = cached
                                             activeSheet = AboutActiveSheet.UPDATE_AVAILABLE
-                                        } else if (!isCheckingUpdate) {
-                                            didPerformManualCheck = true
-                                            isCheckingUpdate = true
-                                            scope.launch {
-                                                try {
-                                                    val result = coordinator.checkForAppUpdate(
-                                                        currentVersion = BuildConfig.VERSION_NAME,
-                                                        channel = distributionChannel,
-                                                        forceRefresh = true,
-                                                    )
-                                                    when (result.status) {
-                                                        AppUpdateStatus.UPDATE_AVAILABLE -> {
-                                                            sheetUpdateResult = result
-                                                            activeSheet = AboutActiveSheet.UPDATE_AVAILABLE
-                                                        }
-                                                        AppUpdateStatus.UP_TO_DATE -> {
-                                                            val msg = if (lang == AppLanguage.ZH_HANS) {
-                                                                "当前已是最新版本 v${result.currentVersion}"
-                                                            } else {
-                                                                "PocketIon v${result.currentVersion} is up to date"
-                                                            }
-                                                            snackbarHostState.currentSnackbarData?.dismiss()
-                                                            snackbarHostState.showSnackbar(msg)
-                                                        }
-                                                        AppUpdateStatus.FAILED -> {
-                                                            snackbarHostState.currentSnackbarData?.dismiss()
-                                                            snackbarHostState.showSnackbar(checkFailedMessage)
-                                                        }
-                                                    }
-                                                } catch (c: CancellationException) {
-                                                    throw c
-                                                } catch (_: Throwable) {
-                                                    snackbarHostState.currentSnackbarData?.dismiss()
-                                                    snackbarHostState.showSnackbar(checkFailedMessage)
-                                                } finally {
-                                                    isCheckingUpdate = false
-                                                }
-                                            }
+                                        } else {
+                                            checkForUpdate()
                                         }
                                     },
                                     trailingContent = {
@@ -558,7 +563,7 @@ fun AboutPocketIonScreen(
                                     modifier = Modifier.testTag("row-about-check-update"),
                                 )
                                 PocketIonListRow(
-                                    title = tr("Features & What's New", "功能介绍"),
+                                    title = tr("Features & what’s new", "功能介绍"),
                                     segmentPosition = PocketIonSegmentedPosition.BOTTOM,
                                     showChevron = true,
                                     leadingContent = {
@@ -605,93 +610,13 @@ fun AboutPocketIonScreen(
             }
         }
 
-        // Bottom Sheet: Update Available
         if (activeSheet == AboutActiveSheet.UPDATE_AVAILABLE) {
-            val result = sheetUpdateResult ?: latestUpdate
-            if (result != null) {
-                val datePart = result.releaseDate?.let { " · $it" }.orEmpty()
-                val isPlayChannel = distributionChannel == AppDistributionChannel.ANDROID_GOOGLE_PLAY
-                val targetUrl = result.downloadUrl
-                    ?: result.releasePageUrl
-                    ?: PocketIonAppMetadata.GITHUB_RELEASES_URL
-
-                PocketIonModalSheet(
-                    title = tr(
-                        "Update Available · v${result.latestVersion.orEmpty()}",
-                        "发现新版本 v${result.latestVersion.orEmpty()}",
-                    ),
-                    subtitle = tr(
-                        "Current v${result.currentVersion}$datePart",
-                        "当前版本 v${result.currentVersion}$datePart",
-                    ),
+            (sheetUpdateResult ?: latestUpdate)?.let { result ->
+                UpdateAvailableSheet(
+                    result = result,
+                    channel = distributionChannel,
                     onDismiss = { activeSheet = AboutActiveSheet.NONE },
-                ) {
-                    if (result.releaseHighlights.isNotEmpty()) {
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(radii.card),
-                            color = colors.surfacePopover,
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(spacing.s14),
-                                verticalArrangement = Arrangement.spacedBy(spacing.s6),
-                            ) {
-                                Text(
-                                    text = tr("Release highlights", "本次更新内容"),
-                                    style = style.typography.eyebrow,
-                                    color = colors.inkSecondary,
-                                )
-                                result.releaseHighlights.forEach { bullet ->
-                                    Row(horizontalArrangement = Arrangement.spacedBy(spacing.s8)) {
-                                        Text(
-                                            text = "•",
-                                            style = style.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
-                                            color = colors.slotIonBlueText,
-                                        )
-                                        Text(
-                                            text = bullet,
-                                            style = style.typography.bodyMedium,
-                                            color = colors.inkBody,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    PocketIonPrimaryButton(
-                        text = if (isPlayChannel) {
-                            tr("Update on Google Play", "前往 Google Play 更新")
-                        } else if (targetUrl.endsWith(".apk", ignoreCase = true)) {
-                            tr("Download Signed APK", "下载新版签名 APK")
-                        } else {
-                            tr("Open Release on GitHub", "前往 GitHub 查看新版")
-                        },
-                        onClick = {
-                            activeSheet = AboutActiveSheet.NONE
-                            if (isPlayChannel) {
-                                openPlayStoreListing(context) { url ->
-                                    runCatching { uriHandler.openUri(url) }
-                                }
-                            } else {
-                                runCatching { uriHandler.openUri(targetUrl) }
-                            }
-                        },
-                        size = PocketIonButtonSize.REGULAR_48,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("btn-about-open-update"),
-                    )
-
-                    PocketIonTextActionButton(
-                        text = tr("Later", "暂不更新"),
-                        onClick = { activeSheet = AboutActiveSheet.NONE },
-                        tint = colors.inkSecondary,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("btn-about-dismiss-update"),
-                    )
-                }
+                )
             }
         }
     }
@@ -704,6 +629,7 @@ fun AboutPocketIonScreen(
 @Composable
 fun AboutFeaturesScreen(
     onBack: () -> Unit,
+    openLink: (url: String, name: String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val style = LocalPocketIonStyle.current
@@ -711,7 +637,6 @@ fun AboutFeaturesScreen(
     val spacing = style.spacing
     val radii = style.radii
     val lang = LocalAppLanguage.current
-    val uriHandler = LocalUriHandler.current
 
     BackHandler(onBack = onBack)
 
@@ -723,7 +648,7 @@ fun AboutFeaturesScreen(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             PocketIonTopAppBar(
-                title = tr("Features & What's New", "功能介绍"),
+                title = tr("Features & what’s new", "功能介绍"),
                 navigationIcon = {
                     AntigravityBackButton(
                         onClick = onBack,
@@ -844,10 +769,10 @@ fun AboutFeaturesScreen(
 
             // 3. Full Release Notes Link
             PocketIonSecondaryButton(
-                text = tr("View Full Release Notes on GitHub", "在 GitHub 查看完整更新日志"),
+                text = tr("View full release notes on GitHub", "在 GitHub 查看完整更新日志"),
                 leadingIcon = Icons.Rounded.OpenInNew,
                 onClick = {
-                    runCatching { uriHandler.openUri(PocketIonAppMetadata.GITHUB_RELEASES_URL) }
+                    openLink(PocketIonAppMetadata.GITHUB_RELEASES_URL, "GitHub")
                 },
                 size = PocketIonButtonSize.REGULAR_48,
                 modifier = Modifier
@@ -883,14 +808,13 @@ private fun featureSlotForKey(key: String): PocketIonAccentSlot = when (key) {
 @Composable
 fun OpenSourceLicensesScreen(
     onBack: () -> Unit,
+    openLink: (url: String, name: String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val spacing = style.spacing
-    val radii = style.radii
     val lang = LocalAppLanguage.current
-    val uriHandler = LocalUriHandler.current
 
     val sections = remember { PocketIonLicenseCatalog.sectionsFor(OpenSourceLicensePlatform.ANDROID) }
     var selectedNotice by remember { mutableStateOf<OpenSourceLicenseNotice?>(null) }
@@ -975,10 +899,10 @@ fun OpenSourceLicensesScreen(
                 }
 
                 PocketIonSecondaryButton(
-                    text = tr("View Full NOTICE on GitHub", "在 GitHub 查看完整 NOTICE"),
+                    text = tr("View full NOTICE on GitHub", "在 GitHub 查看完整 NOTICE"),
                     leadingIcon = Icons.Rounded.OpenInNew,
                     onClick = {
-                        runCatching { uriHandler.openUri(PocketIonAppMetadata.GITHUB_NOTICE_URL) }
+                        openLink(PocketIonAppMetadata.GITHUB_NOTICE_URL, "GitHub")
                     },
                     size = PocketIonButtonSize.REGULAR_48,
                     modifier = Modifier
@@ -988,106 +912,7 @@ fun OpenSourceLicensesScreen(
             }
         }
 
-        val activeNotice = selectedNotice
-        if (activeNotice != null) {
-            val metadataLine = activeNotice.version
-                ?.takeIf { it.isNotBlank() }
-                ?.let { "$it · ${activeNotice.licenseKind.spdxId}" }
-                ?: activeNotice.licenseKind.spdxId
-            val bundledNote = activeNotice.localizedBundledNotices(lang)
-
-            PocketIonModalSheet(
-                title = activeNotice.name,
-                subtitle = metadataLine,
-                onDismiss = { selectedNotice = null },
-                closeTestTag = "btn-close-license-detail",
-                footer = {
-                    PocketIonSecondaryButton(
-                        text = tr("Open Project Website", "访问项目主页"),
-                        leadingIcon = Icons.Rounded.OpenInNew,
-                        onClick = {
-                            runCatching { uriHandler.openUri(activeNotice.homepageUrl) }
-                        },
-                        size = PocketIonButtonSize.REGULAR_48,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("btn-license-homepage"),
-                    )
-                },
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 420.dp)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(spacing.s12),
-                ) {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(radii.card),
-                        color = colors.surfacePopover,
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(spacing.s14),
-                            verticalArrangement = Arrangement.spacedBy(spacing.s6),
-                        ) {
-                            Text(
-                                text = activeNotice.localizedSummary(lang),
-                                style = style.typography.bodyMedium,
-                                color = colors.inkReading,
-                            )
-                            Text(
-                                text = activeNotice.copyrightHolder,
-                                style = style.typography.secondary,
-                                color = colors.inkSecondary,
-                            )
-                        }
-                    }
-
-                    if (!bundledNote.isNullOrBlank()) {
-                        Text(
-                            text = tr("Bundled sub-packages", "内置子依赖声明"),
-                            style = style.typography.eyebrow,
-                            color = colors.inkSecondary,
-                            modifier = Modifier.padding(horizontal = spacing.s4),
-                        )
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(radii.card),
-                            color = colors.surfacePopover,
-                        ) {
-                            Text(
-                                text = bundledNote,
-                                style = style.typography.secondary,
-                                color = colors.inkSecondary,
-                                modifier = Modifier.padding(spacing.s14),
-                            )
-                        }
-                    }
-
-                    Text(
-                        text = tr("License text", "许可证全文"),
-                        style = style.typography.eyebrow,
-                        color = colors.inkSecondary,
-                        modifier = Modifier.padding(horizontal = spacing.s4),
-                    )
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(radii.card),
-                        color = colors.surfacePopover,
-                    ) {
-                        SelectionContainer {
-                            Text(
-                                text = activeNotice.fullLicenseText(),
-                                style = style.typography.mono12,
-                                color = colors.inkSecondary,
-                                modifier = Modifier.padding(spacing.s14),
-                            )
-                        }
-                    }
-                }
-            }
-        }
+        selectedNotice?.let { notice -> LicenseSheet(notice = notice, onDismiss = { selectedNotice = null }) }
     }
 }
 

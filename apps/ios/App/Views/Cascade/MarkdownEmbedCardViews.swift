@@ -489,7 +489,7 @@ internal struct MarkdownAgentEmbedCardView: View {
         if didPageFail {
             MarkdownUnavailableRow(
                 name: name,
-                reason: lang.t("Couldn't load this page", "无法加载这个页面"),
+                reason: PocketIonWords.couldnt(lang.t("load this page", "加载这个页面"), lang),
                 onRetry: { didPageFail = false }
             )
         } else {
@@ -749,7 +749,7 @@ internal struct InlineEmbedImageView: View {
             } else if didFail {
                 MarkdownUnavailableRow(
                     name: name,
-                    reason: lang.t("Couldn't open this picture", "无法打开这张图片"),
+                    reason: PocketIonWords.couldnt(lang.t("open this picture", "打开这张图片"), lang),
                     onRetry: nil
                 )
             } else {

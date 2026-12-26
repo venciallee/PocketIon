@@ -51,20 +51,6 @@ public object SlashCommandCatalog {
      */
     public fun coldStartBase(): List<SlashCommandItem> = SlashCommandItem.allCommands
 
-    /**
-     * True when the `/` popup must stay open with a loading row: the user typed a query with no match
-     * yet, and discovery may still deliver one.
-     */
-    public fun isAwaitingMatches(
-        draft: String,
-        hasMatches: Boolean,
-        isRefreshing: Boolean,
-    ): Boolean {
-        if (hasMatches || !isRefreshing) return false
-        val context = SlashCommandItem.activeSlashContext(draft) ?: return false
-        return context.query.isNotEmpty()
-    }
-
     private fun isWorkspaceScoped(item: SlashCommandItem): Boolean {
         val scope = item.scopeLabel?.trim().orEmpty()
         if (scope.equals("Workspace", ignoreCase = true)) return true

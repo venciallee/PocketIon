@@ -4,6 +4,7 @@ import dev.antigravity.shared.model.SheetListState.Body
 import dev.antigravity.shared.model.SheetListState.LastRow
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 
 /** The same cases as `SheetListStateTests.swift`. */
 class SheetListStateTest {
@@ -95,18 +96,63 @@ class SheetListStateTest {
         val other = SheetListFailure(SheetListFailure.Kind.OTHER, "HTTP 500: internal")
         assertEquals("MacBook Pro answered with an error.", other.message("MacBook Pro", AppLanguage.ENGLISH))
         assertEquals("MacBook Pro 返回了错误。", other.message("MacBook Pro", AppLanguage.ZH_HANS))
-        assertEquals("The computer answered with an error.", other.message("", AppLanguage.ENGLISH))
+        assertEquals("Your computer answered with an error.", other.message("", AppLanguage.ENGLISH))
+    }
+
+    @Test
+    fun theReasonAfterWhatWentWrong() {
+        assertEquals("MacBook Pro didn’t answer.", noAnswer.why("MacBook Pro", isOffline = false, AppLanguage.ENGLISH))
+        assertEquals("MacBook Pro is offline", noAnswer.why("MacBook Pro", isOffline = true, AppLanguage.ENGLISH))
+        assertEquals("Your computer is offline", noAnswer.why("", isOffline = true, AppLanguage.ENGLISH))
+        assertEquals(
+            signIn.message("MacBook Pro", AppLanguage.ENGLISH),
+            signIn.why("MacBook Pro", isOffline = true, AppLanguage.ENGLISH),
+            "Signing in again is what helps",
+        )
     }
 
     @Test
     fun aComputerWithoutAName() {
-        assertEquals("The computer didn’t answer.", noAnswer.message(" ", AppLanguage.ENGLISH))
-        assertEquals("Sign in again on the computer, then retry.", signIn.message(" ", AppLanguage.ENGLISH))
-        assertEquals("请在 电脑 上重新登录，然后重试。", signIn.message("", AppLanguage.ZH_HANS))
-        assertEquals(LastRow.Note("The computer is offline"), state(hasRows = true, isOffline = true, computer = "").lastRow)
+        assertEquals("Your computer didn’t answer.", noAnswer.message(" ", AppLanguage.ENGLISH))
+        assertEquals("Sign in again on your computer, then retry.", signIn.message(" ", AppLanguage.ENGLISH))
+        assertEquals("请在你的电脑上重新登录，然后重试。", signIn.message("", AppLanguage.ZH_HANS))
+        assertEquals(LastRow.Note("Your computer is offline"), state(hasRows = true, isOffline = true, computer = "").lastRow)
         assertEquals(
-            "Sign in again on the computer, then retry.",
+            "Sign in again on your computer, then retry.",
             (state(failure = signIn, computer = "").body as Body.Failed).message,
         )
+    }
+
+    /** A folder that couldn't be read comes back as words only. A rejected sign-in must not end as an empty folder. */
+    @Test
+    fun aFailureThatIsOnlyWords() {
+        fun kind(words: String) = SheetListFailure.from(words)?.kind
+        assertNull(SheetListFailure.from(null))
+        assertNull(SheetListFailure.from("  \n"))
+        listOf("Unauthorized", "Unauthorized (401/403)", "HTTP 401", "http error 403: forbidden").forEach {
+            assertEquals(SheetListFailure.Kind.SIGN_IN, kind(it), it)
+        }
+        listOf(
+            "The request timed out.",
+            "Request timed out (504). Tap Retry to try again.",
+            "Host is offline",
+            "The network connection was lost.",
+            "HTTP 503",
+            "HTTP -1: reset",
+        ).forEach { assertEquals(SheetListFailure.Kind.NO_ANSWER, kind(it), it) }
+        val google = SheetListFailure.from("Session expired", needsGoogleSignIn = true)
+        assertEquals(googleSignIn.message("MacBook Pro", AppLanguage.ENGLISH), google?.message("MacBook Pro", AppLanguage.ENGLISH))
+    }
+
+    @Test
+    fun whatAPathIsCalledSaysNothingAboutTheFailure() {
+        listOf(
+            "HTTP 500: internal",
+            "HTTP 500: open /Users/dev/app-403: permission denied",
+            "HTTP 404: no such folder: /srv/connection-pool/401",
+            "Couldn’t read /Users/dev/app-403",
+            "No folder /srv/offline-maps",
+        ).forEach { assertEquals(SheetListFailure.Kind.OTHER, SheetListFailure.from(it)?.kind, it) }
+        assertEquals(SheetListFailure.Kind.SIGN_IN, SheetListFailure.from("HTTP 403: /srv/connection-pool")?.kind)
     }
 }

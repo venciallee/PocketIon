@@ -1,9 +1,16 @@
 package dev.antigravity.android.ui.review
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
@@ -11,12 +18,15 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onChildren
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.test.espresso.Espresso
@@ -52,10 +62,12 @@ class ArtifactsSheetStatesTest {
     @After
     fun close() = host.close()
 
-    private fun open(language: AppLanguage = AppLanguage.ENGLISH) {
+    private fun open(language: AppLanguage = AppLanguage.ENGLISH, fontScale: Float = 1f) {
         composeRule.setContent {
-            AntigravityTheme(darkTheme = true, language = language) {
-                ArtifactsSheet(coordinator = host.coordinator, onDismiss = {})
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+                AntigravityTheme(darkTheme = true, language = language) {
+                    ArtifactsSheet(coordinator = host.coordinator, onDismiss = {})
+                }
             }
         }
     }
@@ -227,6 +239,32 @@ class ArtifactsSheetStatesTest {
     }
 
     @Test
+    fun `with a stored list there are never grey rows, not even at first`() {
+        host.storeSampleArtifacts()
+        composeRule.mainClock.autoAdvance = false
+        open()
+        repeat(40) {
+            composeRule.mainClock.advanceTimeByFrame()
+            assertEquals("frame $it", false, exists("sheet-skeleton"))
+        }
+        composeRule.mainClock.autoAdvance = true
+    }
+
+    @Test
+    fun `with large text the filters lose their numbers, not their names, and can be scrolled`() {
+        host.storeSampleArtifacts()
+        host.failsWith = HttpStatusCode.GatewayTimeout
+        open(fontScale = 2f)
+        composeRule.waitForIdle()
+        fun words(tag: String) = composeRule.onNodeWithTag(tag, useUnmergedTree = true)
+            .onChildren().filterToOne(SemanticsMatcher.keyIsDefined(SemanticsProperties.Text))
+        words("artifacts-filter-artifacts").assertTextEquals("Docs")
+        words("artifacts-filter-changes").assertTextEquals("Code")
+        composeRule.onNodeWithTag("artifacts-filter-changes").assertContentDescriptionEquals("Code 3")
+        composeRule.onNodeWithTag("artifacts-filter-changes").performScrollTo().performClick().assertIsSelected()
+    }
+
+    @Test
     fun `a conversation that made nothing says so`() {
         host.answers["GetArtifactSnapshots"] = NO_ARTIFACTS
         open()
@@ -271,21 +309,23 @@ class ArtifactsSheetStatesTest {
     }
 
     @Test
-    fun `a document and a file open in the same sheet, and Back returns to the list`() {
+    fun `a document opens full screen and a file in the same sheet, and Back returns to the list`() {
         host.storeSampleArtifacts()
         host.failsWith = HttpStatusCode.GatewayTimeout
         open()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Move transfers to the outbox").performClick()
         composeRule.waitForIdle()
-        assertEquals("the list is still there", false, exists("sheet-list"))
+        composeRule.onNodeWithTag("sheet-rich-artifact-viewer").assertIsDisplayed()
         Espresso.pressBack()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sheet-rich-artifact-viewer").assertDoesNotExist()
 
         composeRule.onNodeWithTag("sheet-list").performScrollToNode(hasText("TransferLedger.kt", substring = true))
         composeRule.onNode(hasText("TransferLedger.kt", substring = true)).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("sheet-single-file-diff").assertIsDisplayed()
+        assertEquals("the list is still there", false, exists("sheet-list"))
         Espresso.pressBack()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("sheet-list").assertIsDisplayed()

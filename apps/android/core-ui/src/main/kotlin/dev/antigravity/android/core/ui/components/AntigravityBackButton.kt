@@ -126,6 +126,7 @@ const val PAGE_BAR_SUBTITLE_TAG = "page-bar-subtitle"
  *
  * @param titleOverflow how [title] and [subtitle] are cut in the bar: in the middle for a file's name, whose end says
  * what it is. Under the bar they have more than one line, and those can only be cut at the end.
+ * @param titleColor another ink than the page's only over something that is dark in either theme.
  * @param titleContent takes the place of [title] and [subtitle]: the computer on Home, the two lines of a conversation.
  * @param titleStaysInBar only for a [titleContent] that is a control and not a title.
  */
@@ -140,6 +141,8 @@ fun PocketIonTopAppBar(
     subtitleContent: (@Composable () -> Unit)? = null,
     titleTag: String = PAGE_BAR_TITLE_TAG,
     titleOverflow: TextOverflow = TextOverflow.Ellipsis,
+    titleColor: Color = LocalPocketIonStyle.current.colors.inkReading,
+    subtitleColor: Color = LocalPocketIonStyle.current.colors.inkSecondary,
     titleContent: (@Composable () -> Unit)? = null,
     titleStaysInBar: Boolean = false,
     actions: (@Composable RowScope.() -> Unit)? = null,
@@ -159,6 +162,8 @@ fun PocketIonTopAppBar(
                     subtitleContent = subtitleContent,
                     titleTag = titleTag,
                     overflow = if (isUnderBar) TextOverflow.Ellipsis else titleOverflow,
+                    titleColor = titleColor,
+                    subtitleColor = subtitleColor,
                     isUnderBar = isUnderBar,
                 )
             }
@@ -222,6 +227,8 @@ private fun TitleAndSubtitle(
     subtitleContent: (@Composable () -> Unit)?,
     titleTag: String,
     overflow: TextOverflow,
+    titleColor: Color,
+    subtitleColor: Color,
     isUnderBar: Boolean,
 ) {
     val style = LocalPocketIonStyle.current
@@ -231,7 +238,7 @@ private fun TitleAndSubtitle(
             Text(
                 text = title,
                 style = titleStyle,
-                color = style.colors.inkReading,
+                color = titleColor,
                 autoSize = if (isUnderBar) null else ShrinkToFit(titleStyle.fontSize),
                 maxLines = if (isUnderBar) UeSpec.Bar.TITLE_LINES else 1,
                 overflow = overflow,
@@ -246,7 +253,7 @@ private fun TitleAndSubtitle(
             Text(
                 text = subtitle,
                 style = style.typography.bodyMedium.wholeLines(),
-                color = style.colors.inkSecondary,
+                color = subtitleColor,
                 maxLines = if (isUnderBar) UeSpec.Bar.SUBTITLE_LINES else 1,
                 overflow = overflow,
                 modifier = Modifier.testTag(PAGE_BAR_SUBTITLE_TAG),

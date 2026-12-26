@@ -1,7 +1,38 @@
 import SwiftUI
 import AntigravityData
 
-/// State `UE05_CREATE_PROJECT` (Board 024): New Project modal sheet.
+/// New project as a sheet of its own. The folder opens inside it. Home's Project sheet has the same two pages.
+public struct CreateProjectSheetView: View {
+    @Bindable public var store: AntigravitySessionStore
+    public var onDismiss: (() -> Void)?
+
+    @State private var path: [RemoteFolderRequest] = []
+    @State private var pickedFolder: String?
+
+    public init(store: AntigravitySessionStore, onDismiss: (() -> Void)? = nil) {
+        self.store = store
+        self.onDismiss = onDismiss
+    }
+
+    public var body: some View {
+        PocketIonSheetStack(path: $path) {
+            NewProjectPage(
+                store: store,
+                wayOut: .cancel,
+                pickedFolder: $pickedFolder,
+                onChooseFolder: { path.append($0) },
+                onDismiss: { onDismiss?() }
+            )
+        } destination: { request in
+            RemoteFolderPickerPage(store: store, request: request) { folder in
+                pickedFolder = folder
+                path.removeLast()
+            }
+        }
+    }
+}
+
+/// State `UE05_CREATE_PROJECT` (Board 024): the New project form, a page of a sheet.
 ///
 /// Device targeting rules:
 /// - 0 online desktop hosts -> never shows a fake hostname; selects Cloud if available,
@@ -14,11 +45,14 @@ import AntigravityData
 /// - Desktop mode: Remote folder picker (`ReadDir` / `StatUri` / `CreateDirectory`) + manual path + Name.
 ///   Unsupported Desktop `Clone from GitHub` & `New worktree` options are hidden.
 /// - Cloud mode: Optional GitHub repository or Google Drive folder resource + Name.
-public struct CreateProjectSheetView: View {
+struct NewProjectPage: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Bindable public var store: AntigravitySessionStore
-    public var isPresentedAsNativeSheet: Bool
-    public var onDismiss: (() -> Void)?
+    @Bindable var store: AntigravitySessionStore
+    let wayOut: PocketIonSheetWayOut
+    /// Set by the folder page when it goes back.
+    @Binding var pickedFolder: String?
+    let onChooseFolder: (RemoteFolderRequest) -> Void
+    let onDismiss: () -> Void
 
     private var lang: AppLanguage { store.appearancePreferences.language }
 
@@ -38,7 +72,6 @@ public struct CreateProjectSheetView: View {
     @State private var projectName: String
     @State private var lastAutoFilledName: String = ""
     @State private var localFolderPath: String = ""
-    @State private var showFolderPicker: Bool = false
     @State private var driveFolderURL: String = ""
 
     private let verificationRepositories: [GitHubRepoRowModel] = [
@@ -126,13 +159,25 @@ public struct CreateProjectSheetView: View {
         return !effectiveSubmittedName.isEmpty
     }
 
-    public init(
+    /// Something typed that closing would lose.
+    private var isDirty: Bool {
+        let name = projectName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (!name.isEmpty && name != lastAutoFilledName)
+            || !localFolderPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !driveFolderURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    init(
         store: AntigravitySessionStore,
-        isPresentedAsNativeSheet: Bool = false,
-        onDismiss: (() -> Void)? = nil
+        wayOut: PocketIonSheetWayOut,
+        pickedFolder: Binding<String?>,
+        onChooseFolder: @escaping (RemoteFolderRequest) -> Void,
+        onDismiss: @escaping () -> Void
     ) {
         self.store = store
-        self.isPresentedAsNativeSheet = isPresentedAsNativeSheet
+        self.wayOut = wayOut
+        self._pickedFolder = pickedFolder
+        self.onChooseFolder = onChooseFolder
         self.onDismiss = onDismiss
         let resolution = store.resolveNewProjectTargets()
         let initialRuntime = resolution.defaultRuntime ?? .cloud
@@ -149,77 +194,18 @@ public struct CreateProjectSheetView: View {
         }
     }
 
-    public var body: some View {
-        Group {
-            if isPresentedAsNativeSheet {
-                VStack(spacing: 0) {
-                    sheetHead
-                        .padding(.top, PocketIonSpacing.s14)
-                        .padding(.bottom, PocketIonSpacing.s10)
-
-                    ScrollView(.vertical, showsIndicators: false) {
-                        formContent
-                            .padding(.horizontal, PocketIonSpacing.s16)
-                            .padding(.top, PocketIonSpacing.s4)
-                            .padding(.bottom, PocketIonSpacing.s24)
-                    }
-                    .antigravitySoftVerticalScrollEdges()
-
-                    pinnedSubmitBar
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .antigravityLiquidGlassSheetSurface(isNativeSheet: true)
-            } else {
-                ZStack(alignment: .bottom) {
-                    AntigravityTheme.canvasObsidian
-                        .overlay(AntigravityTheme.sheetScrimOverlay)
-                        .ignoresSafeArea()
-
-                    VStack(spacing: 0) {
-                        Capsule()
-                            .fill(AntigravityTheme.sheetHandle)
-                            .frame(width: 36, height: 5)
-                            .padding(.top, PocketIonSpacing.s10)
-
-                        sheetHead
-                            .padding(.top, PocketIonSpacing.s6)
-                            .padding(.bottom, PocketIonSpacing.s8)
-
-                        ScrollView(.vertical, showsIndicators: false) {
-                            formContent
-                                .padding(.horizontal, PocketIonSpacing.s16)
-                                .padding(.top, PocketIonSpacing.s4)
-                                .padding(.bottom, PocketIonSpacing.s20)
-                        }
-
-                        pinnedSubmitBar
-                    }
-                    .frame(maxWidth: .infinity)
-                    .background(
-                        UnevenRoundedRectangle(
-                            topLeadingRadius: PocketIonRadii.sheet,
-                            bottomLeadingRadius: 0,
-                            bottomTrailingRadius: 0,
-                            topTrailingRadius: PocketIonRadii.sheet,
-                            style: .continuous
-                        )
-                        .fill(AntigravityTheme.surfaceSheet)
-                    )
-                    .overlay(
-                        UnevenRoundedRectangle(
-                            topLeadingRadius: PocketIonRadii.sheet,
-                            bottomLeadingRadius: 0,
-                            bottomTrailingRadius: 0,
-                            topTrailingRadius: PocketIonRadii.sheet,
-                            style: .continuous
-                        )
-                        .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
-                    )
-                    .padding(.top, PocketIonSpacing.s14)
-                }
-                .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
-            }
+    var body: some View {
+        PocketIonModalSheet(
+            .form,
+            header: .title(PocketIonWords.newProject(lang), wayOut: wayOut),
+            action: .init(lang.t("Create", "创建"), isEnabled: canSubmit) { submitProject() },
+            isDirty: isDirty,
+            identifiers: .init(cancel: "btn-cancel-project", action: "btn-submit-create-project"),
+            onClose: onDismiss
+        ) {
+            formContent
         }
+        .accessibilityIdentifier("create-project-page")
         .onChange(of: targetResolution) { _, updated in
             reconcileSelection(with: updated)
         }
@@ -233,28 +219,31 @@ public struct CreateProjectSheetView: View {
                 }
             }
         }
-        .sheet(isPresented: $showFolderPicker) {
-            RemoteFolderPickerSheetView(
-                store: store,
-                targetHostId: selectedOnlineHost?.instanceId,
-                targetHostName: selectedOnlineHost?.displayName ?? lang.t("Desktop", "桌面设备"),
-                initialPath: localFolderPath,
-                onSelectFolder: { pickedPath in
-                    localFolderPath = pickedPath
-                    let derived = RemoteFolderPathUtils.basename(of: pickedPath)
-                    let currentTrimmed = projectName.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !derived.isEmpty && derived != "/" && (currentTrimmed.isEmpty || currentTrimmed == lastAutoFilledName) {
-                        projectName = derived
-                        lastAutoFilledName = derived
-                    }
-                    showFolderPicker = false
-                },
-                onDismiss: {
-                    showFolderPicker = false
-                }
-            )
-            .pocketIonModalSheetPresentation(preset: .largeOnly)
+        .onChange(of: pickedFolder) { _, picked in
+            if let picked { take(folder: picked) }
         }
+    }
+
+    private func chooseFolder() {
+        onChooseFolder(
+            RemoteFolderRequest(
+                hostId: selectedOnlineHost?.instanceId,
+                hostName: selectedOnlineHost?.displayName ?? "",
+                path: localFolderPath,
+                keepsTypedText: isDirty
+            )
+        )
+    }
+
+    private func take(folder: String) {
+        localFolderPath = folder
+        let derived = RemoteFolderPathUtils.basename(of: folder)
+        let currentTrimmed = projectName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !derived.isEmpty && derived != "/" && (currentTrimmed.isEmpty || currentTrimmed == lastAutoFilledName) {
+            projectName = derived
+            lastAutoFilledName = derived
+        }
+        pickedFolder = nil
     }
 
     private var formContent: some View {
@@ -295,29 +284,7 @@ public struct CreateProjectSheetView: View {
         }
     }
 
-    // MARK: - 1. Header Bar (Board 024: neutral 40pt Cancel pill + centered "New project")
-
-    private var sheetHead: some View {
-        PocketIonSheetHeaderBar(
-            title: lang.t("New project", "新建项目"),
-            horizontalPadding: PocketIonSpacing.s16,
-            leading: {
-                PocketIonSheetNestedPillButton(
-                    lang.t("Cancel", "取消"),
-                    foregroundColor: AntigravityTheme.inkReading,
-                    height: 40,
-                    accessibilityIdentifier: "btn-cancel-project"
-                ) {
-                    onDismiss?()
-                }
-            },
-            trailing: {
-                EmptyView()
-            }
-        )
-    }
-
-    // MARK: - 2. Runs on (Board 024: 2-segment pill or honest Cloud-only / Offline state)
+    // MARK: - Where it runs
 
     private var runsOnSection: some View {
         let resolution = targetResolution
@@ -329,22 +296,17 @@ public struct CreateProjectSheetView: View {
             if !resolution.hasAnyAvailableTarget {
                 offlineUnavailableCard
             } else if resolution.onlineHosts.isEmpty {
-                PocketIonSheetNestedCard {
+                PocketIonSheetSection {
                     PocketIonListRow(
                         leading: .badge(systemName: "cloud.fill", slot: .ionBlue),
-                        title: lang.t("Cloud", "云端"),
-                        subtitle: lang.t("No desktop devices online", "当前无在线桌面设备")
-                    ) {
-                        PocketIonStatusChip(
-                            lang.t("Online", "在线"),
-                            slot: .emerald,
-                            showsDot: true
-                        )
-                    }
+                        title: PocketIonWords.cloud(lang),
+                        subtitle: lang.t("Online · No computer online", "在线 · 没有在线的电脑"),
+                        subtitleDot: .emerald
+                    )
                 }
                 .accessibilityIdentifier("seg-runs-on-cloud")
             } else {
-                let desktopLabel = selectedOnlineHost?.displayName ?? lang.t("Desktop", "桌面设备")
+                let desktopLabel = PocketIonComputerWords.label(selectedOnlineHost?.displayName, lang)
                 HStack(spacing: PocketIonSpacing.s2) {
                     runtimeSegmentButton(
                         title: desktopLabel,
@@ -361,7 +323,7 @@ public struct CreateProjectSheetView: View {
 
                     if resolution.isCloudAvailable {
                         runtimeSegmentButton(
-                            title: lang.t("Cloud", "云端"),
+                            title: PocketIonWords.cloud(lang),
                             isSelected: activeTarget == .cloud,
                             accessibilityId: "seg-runs-on-cloud"
                         ) {
@@ -415,29 +377,31 @@ public struct CreateProjectSheetView: View {
     }
 
     private var offlineUnavailableCard: some View {
-        PocketIonSheetNestedCard {
+        PocketIonSheetSection {
             PocketIonListRow(
                 leading: .badge(systemName: "wifi.slash", slot: .coral),
-                title: lang.t("No online devices or Cloud", "暂无在线设备或云端连接"),
+                title: lang.t("No computer or Cloud online", "没有在线的电脑或云端"),
+                titleLines: 2,
                 subtitle: lang.t(
-                    "Connect a desktop device or sign in to Cloud first.",
-                    "请先连接桌面设备或登录云端。"
-                )
+                    "Connect a computer or sign in to Cloud first.",
+                    "请先连接电脑或登录云端。"
+                ),
+                subtitleLineLimit: 2
             )
         }
         .accessibilityIdentifier("banner-no-online-targets")
     }
 
-    // MARK: - 3A. Desktop Source (Board 024 honest RPC set: Remote Folder Picker + optional Device Switcher + manual path)
+    // MARK: - A folder on the computer
 
     private var desktopSourceSection: some View {
-        let hostName = selectedOnlineHost?.displayName ?? lang.t("Desktop", "桌面设备")
+        let hostName = selectedOnlineHost?.displayName
         let trimmedFolder = localFolderPath.trimmingCharacters(in: .whitespacesAndNewlines)
 
         return VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
             PocketIonSectionEyebrow(lang.t("Source", "来源"))
 
-            PocketIonSheetNestedCard {
+            PocketIonSheetSection {
                 if targetResolution.canSwitchLocalHosts {
                     Menu {
                         ForEach(targetResolution.onlineHosts) { host in
@@ -447,9 +411,9 @@ public struct CreateProjectSheetView: View {
                                 runsOn = .macBookPro
                             } label: {
                                 if host.instanceId == selectedOnlineHost?.instanceId {
-                                    Label(host.displayName, systemImage: "checkmark")
+                                    Label(PocketIonComputerWords.label(host.displayName, lang), systemImage: "checkmark")
                                 } else {
-                                    Text(host.displayName)
+                                    Text(PocketIonComputerWords.label(host.displayName, lang))
                                 }
                             }
                             .accessibilityIdentifier("host-option-\(host.instanceId)")
@@ -457,8 +421,8 @@ public struct CreateProjectSheetView: View {
                     } label: {
                         PocketIonListRow(
                             leading: .badge(systemName: "laptopcomputer", slot: .neutral),
-                            title: lang.t("Device", "设备"),
-                            trailingValue: hostName
+                            title: lang.t("Computer", "电脑"),
+                            trailingValue: PocketIonComputerWords.label(hostName, lang)
                         ) {
                             Image(systemName: "chevron.up.chevron.down")
                                 .font(.system(size: PocketIonMetrics.IconSize.inline - 2, weight: .semibold))
@@ -468,20 +432,19 @@ public struct CreateProjectSheetView: View {
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("btn-switch-desktop-host")
 
-                    PocketIonInsetDivider()
                 }
 
                 Button {
                     AntigravityHaptics.selection()
-                    showFolderPicker = true
+                    chooseFolder()
                 } label: {
                     PocketIonListRow(
                         leading: .badge(systemName: "folder.fill", slot: .neutral),
                         title: trimmedFolder.isEmpty
-                            ? lang.t("Folder on \(hostName)", "\(hostName) 上的文件夹")
+                            ? PocketIonComputerWords.fill(lang.t("Folder on {name}", "{name} 上的文件夹"), hostName, lang)
                             : RemoteFolderPathUtils.basename(of: trimmedFolder),
                         subtitle: trimmedFolder.isEmpty
-                            ? lang.t("Browse directories or create new", "浏览远程目录或新建文件夹")
+                            ? lang.t("Browse folders or create one", "浏览或新建文件夹")
                             : trimmedFolder,
                         subtitleIsMonospaced: !trimmedFolder.isEmpty,
                         showsChevron: true
@@ -490,11 +453,13 @@ public struct CreateProjectSheetView: View {
                 .buttonStyle(.pocketIonRow)
                 .accessibilityIdentifier("btn-browse-folder")
 
-                PocketIonInsetDivider()
-
                 HStack(spacing: PocketIonSpacing.s8) {
                     TextField(
-                        lang.t("/path/to/folder on \(hostName)", "\(hostName) 上的目录绝对路径"),
+                        PocketIonComputerWords.fill(
+                            lang.t("/path/to/folder on {name}", "{name} 上的文件夹完整路径"),
+                            hostName,
+                            lang
+                        ),
                         text: $localFolderPath
                     )
                     .pocketIonFont(.subhead, maxPointSize: 18)
@@ -517,17 +482,16 @@ public struct CreateProjectSheetView: View {
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel(lang.t("Clear folder path", "清除目录路径"))
+                        .accessibilityLabel(lang.t("Clear folder path", "清除文件夹路径"))
                         .accessibilityIdentifier("btn-clear-local-folder-path")
                     }
                 }
-                .padding(.horizontal, PocketIonSpacing.s16)
-                .frame(minHeight: PocketIonSpacing.listRowHeightSingle)
+                .pocketIonSheetRow(lines: 1, hasIcon: false)
             }
         }
     }
 
-    // MARK: - 3B. Cloud Source (Board 024 nested card: GitHub / Google Drive optional)
+    // MARK: - What Cloud starts from
 
     private var cloudSourceSection: some View {
         VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
@@ -548,7 +512,7 @@ public struct CreateProjectSheetView: View {
                 }
             }
 
-            PocketIonSheetNestedCard {
+            PocketIonSheetSection {
                 Button {
                     AntigravityHaptics.selection()
                     withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
@@ -572,8 +536,6 @@ public struct CreateProjectSheetView: View {
                 }
                 .buttonStyle(.pocketIonRow)
                 .accessibilityIdentifier("source-card-github")
-
-                PocketIonInsetDivider()
 
                 Button {
                     AntigravityHaptics.selection()
@@ -610,7 +572,7 @@ public struct CreateProjectSheetView: View {
     @ViewBuilder
     private var cloudGitHubPicker: some View {
         if repositories.isEmpty {
-            PocketIonSheetNestedCard {
+            PocketIonSheetSection {
                 PocketIonListRow(
                     leading: .bareSymbol(systemName: "arrow.triangle.branch", color: AntigravityTheme.inkSecondary),
                     title: lang.t("No GitHub repos connected", "暂未连接 GitHub 仓库")
@@ -640,21 +602,22 @@ public struct CreateProjectSheetView: View {
                 .pocketIonGlassNestedSurface(.sheetNestedControl, in: Capsule())
                 .accessibilityIdentifier("repo-search-input")
 
-                let normalizedRepoQuery = repoSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                let repoQuery = repoSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+                let normalizedRepoQuery = repoQuery.lowercased()
                 let visibleRepos = repositories.filter { repo in
                     normalizedRepoQuery.isEmpty || repo.fullName.lowercased().contains(normalizedRepoQuery)
                 }
 
-                PocketIonSheetNestedCard {
-                    LazyVStack(spacing: 0) {
+                PocketIonSheetSection {
+                    Group {
                         if visibleRepos.isEmpty {
-                            Text(lang.t("No matching repositories", "没有匹配的仓库"))
+                            Text(PocketIonWords.noMatches(repoQuery, lang))
                                 .pocketIonFont(.footnote, maxPointSize: 16)
                                 .foregroundStyle(AntigravityTheme.inkSecondary)
-                                .padding(.horizontal, PocketIonSpacing.s16)
-                                .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .pocketIonSheetRow(lines: 1, hasIcon: false)
                         } else {
-                            ForEach(Array(visibleRepos.enumerated()), id: \.element.id) { index, repo in
+                            ForEach(visibleRepos) { repo in
                                 let isSelected = (selectedRepoId == repo.id)
                                 Button {
                                     AntigravityHaptics.selection()
@@ -682,10 +645,6 @@ public struct CreateProjectSheetView: View {
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityIdentifier(repo.accessibilityId)
-
-                                if index < visibleRepos.count - 1 {
-                                    PocketIonInsetDivider(leadingInset: PocketIonSpacing.s16)
-                                }
                             }
                         }
                     }
@@ -695,7 +654,7 @@ public struct CreateProjectSheetView: View {
     }
 
     private var cloudDriveURLField: some View {
-        PocketIonSheetNestedCard(cornerRadius: PocketIonRadii.card) {
+        PocketIonSheetSection {
             TextField(
                 lang.t("Google Drive folder link", "粘贴 Google Drive 文件夹链接"),
                 text: $driveFolderURL
@@ -705,16 +664,15 @@ public struct CreateProjectSheetView: View {
             .tint(AntigravityTheme.inkReading)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled(true)
-            .padding(.horizontal, PocketIonSpacing.s16)
-            .frame(minHeight: 48)
             .accessibilityIdentifier("input-drive-url")
+            .pocketIonSheetRow(lines: 1, hasIcon: false)
         }
     }
 
-    // MARK: - 4. Stacked Name Solid Card (Board 024: 13pt label + 16pt field)
+    // MARK: - Name
 
     private var projectNameStackedCard: some View {
-        PocketIonGroupedCard {
+        PocketIonSheetSection {
             VStack(alignment: .leading, spacing: PocketIonSpacing.s4) {
                 Text(lang.t("Name", "名称"))
                     .pocketIonFont(.footnote, maxPointSize: 16)
@@ -733,32 +691,8 @@ public struct CreateProjectSheetView: View {
                 .autocorrectionDisabled(true)
                 .accessibilityIdentifier("input-project-name")
             }
-            .padding(.horizontal, PocketIonSpacing.s16)
-            .padding(.vertical, PocketIonSpacing.s10)
+            .pocketIonSheetRow(hasIcon: false)
         }
-        .overlay(
-            RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
-                .strokeBorder(AntigravityTheme.hairlineStrong, lineWidth: 1)
-                .allowsHitTesting(false)
-        )
-    }
-
-    // MARK: - 5. Pinned Bottom Monochrome CTA (Board 024: 50pt inverted monochrome capsule)
-
-    private var pinnedSubmitBar: some View {
-        PocketIonCapsuleButton(
-            lang.t("Create Project", "创建项目"),
-            role: .prominent,
-            size: .large,
-            isFullWidth: true,
-            accessibilityIdentifier: "btn-submit-create-project"
-        ) {
-            submitProject()
-        }
-        .disabled(!canSubmit)
-        .padding(.horizontal, PocketIonSpacing.s16)
-        .padding(.top, PocketIonSpacing.s12)
-        .padding(.bottom, PocketIonSpacing.s16)
     }
 
     private func submitProject() {
@@ -784,6 +718,6 @@ public struct CreateProjectSheetView: View {
                 driveResourceLinks: driveLinks
             )
         }
-        onDismiss?()
+        onDismiss()
     }
 }

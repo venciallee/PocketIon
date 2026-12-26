@@ -5,6 +5,7 @@ import dev.antigravity.shared.model.ActionFeedbackKind
 import dev.antigravity.shared.model.ActionFeedbackTone
 import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.CortexStepStatus
+import dev.antigravity.shared.model.FilePatchDiff
 import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.platform.InMemorySecretStore
 import dev.antigravity.shared.platform.SavedBackendCredentials
@@ -19,6 +20,8 @@ import io.ktor.http.headersOf
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlin.test.Test
@@ -111,7 +114,6 @@ class ActionFeedbackCoordinatorTest {
         assertTrue(coordinator.syncState.value.summaries.first { it.cascadeId == target.cascadeId }.isPinned)
         assertEquals("Pinned to the top", coordinator.currentActionFeedback.value?.textEn)
         assertEquals("已置顶", coordinator.currentActionFeedback.value?.textZh)
-        assertNull(coordinator.capabilityNotice.value)
 
         coordinator.toggleConversationPinned(target.cascadeId)
         assertFalse(coordinator.syncState.value.summaries.first { it.cascadeId == target.cascadeId }.isPinned)
@@ -168,7 +170,6 @@ class ActionFeedbackCoordinatorTest {
             assertEquals(ActionFeedbackKind.PIN, coordinator.currentActionFeedback.value?.kind)
             assertEquals("Pinned to the top", coordinator.currentActionFeedback.value?.textEn)
             assertEquals("已置顶", coordinator.currentActionFeedback.value?.textZh)
-            assertNull(coordinator.capabilityNotice.value)
         }
     }
 
@@ -214,13 +215,13 @@ class ActionFeedbackCoordinatorTest {
             }
             assertTrue(rolledBack, "Expected failed pin to roll back and post error toast")
             assertFalse(coordinator.syncState.value.summaries.first { it.cascadeId == cascadeId }.isPinned)
-            assertNull(coordinator.capabilityNotice.value)
             val feedback = coordinator.currentActionFeedback.value
+            assertEquals(ActionFeedbackKind.PIN, feedback?.kind)
             assertTrue(
-                feedback?.textEn?.startsWith("Couldn't pin \u00B7 ") == true,
-                "Expected failure toast text starting with 'Couldn't pin · ', got ${feedback?.textEn}",
+                feedback?.textEn?.startsWith("Couldn’t pin \u00B7 ") == true,
+                "Expected failure toast text starting with 'Couldn’t pin · ', got ${feedback?.textEn}",
             )
-            assertEquals("Try again", feedback?.action?.labelEn)
+            assertEquals("Retry", feedback?.action?.labelEn)
         }
     }
 
@@ -261,6 +262,278 @@ class ActionFeedbackCoordinatorTest {
         assertEquals("Pinned to the top", second?.textEn)
     }
 
+    private fun verificationCoordinator(): AntigravityCoreCoordinator =
+        AntigravityCoreCoordinator.createEsddVerificationCoordinator().also { it.actionFeedbackAutoDismissEnabled = false }
+
+    private fun AntigravityCoreCoordinator.listed(cascadeId: String): CascadeSummary? =
+        syncState.value.summaries.firstOrNull { it.cascadeId == cascadeId }
+
+    @Test
+    fun pinHasUndoAndUndoStillUnpinsAfterTheListHasRefreshed() {
+        val coordinator = verificationCoordinator()
+        val target = coordinator.syncState.value.summaries.first { !it.isPinned }
+
+        coordinator.toggleConversationPinned(target.cascadeId)
+        assertEquals("Undo", coordinator.currentActionFeedback.value?.action?.labelEn)
+
+        // A list from before the pin arrives. Undo unpins, it doesn't toggle.
+        coordinator.conversationSyncStore.setPinned(target.cascadeId, isPinned = false, recordOverride = false)
+        coordinator.invokeCurrentActionFeedbackAction()
+
+        assertFalse(coordinator.listed(target.cascadeId)!!.isPinned)
+        assertEquals("Unpinned", coordinator.currentActionFeedback.value?.textEn)
+        assertNull(coordinator.currentActionFeedback.value?.action)
+    }
+
+    @Test
+    fun markAsReadHasUndoAndMarkAsUnreadSaysNothing() {
+        val coordinator = verificationCoordinator()
+        val target = coordinator.syncState.value.summaries.first()
+        coordinator.conversationSyncStore.setUnread(target.cascadeId, isUnread = true)
+
+        coordinator.toggleConversationUnread(target.cascadeId)
+        assertFalse(coordinator.listed(target.cascadeId)!!.isUnread)
+        assertEquals("Marked as read", coordinator.currentActionFeedback.value?.textEn)
+        assertEquals("已标为已读", coordinator.currentActionFeedback.value?.textZh)
+        assertEquals("Undo", coordinator.currentActionFeedback.value?.action?.labelEn)
+
+        coordinator.invokeCurrentActionFeedbackAction()
+        assertTrue(coordinator.listed(target.cascadeId)!!.isUnread)
+        assertNull(coordinator.currentActionFeedback.value)
+    }
+
+    @Test
+    fun undoOfArchiveBringsBackAConversationTheRefreshedListLeftOut() {
+        val coordinator = verificationCoordinator()
+        val target = coordinator.syncState.value.summaries.first { !it.isArchived }
+        coordinator.conversationSyncStore.setPinned(target.cascadeId, isPinned = true)
+
+        coordinator.setConversationArchived(target.cascadeId, isArchived = true)
+        coordinator.conversationSyncStore.updateSummaries { list -> list.filterNot { it.cascadeId == target.cascadeId } }
+        assertNull(coordinator.listed(target.cascadeId))
+
+        coordinator.invokeCurrentActionFeedbackAction()
+
+        val restored = coordinator.listed(target.cascadeId)
+        assertEquals(target.title, restored?.title)
+        assertEquals(false, restored?.isArchived)
+        assertEquals(true, restored?.isPinned)
+        assertEquals("Moved back to the list", coordinator.currentActionFeedback.value?.textEn)
+    }
+
+    @Test
+    fun aListFromBeforeUndoDoesNotArchiveAgain() {
+        val coordinator = verificationCoordinator()
+        val target = coordinator.syncState.value.summaries.first { !it.isArchived }
+        coordinator.setConversationArchived(target.cascadeId, isArchived = true)
+        coordinator.invokeCurrentActionFeedbackAction()
+
+        val store = coordinator.conversationSyncStore
+        val late = target.copy(isArchived = true, hasAuthoritativeAnnotations = true)
+        assertFalse(store.mergeIncomingSummary(coordinator.listed(target.cascadeId), late).isArchived)
+
+        // Once the computer has said the same, it decides again.
+        store.mergeIncomingSummary(coordinator.listed(target.cascadeId), late.copy(isArchived = false))
+        assertTrue(store.mergeIncomingSummary(coordinator.listed(target.cascadeId), late).isArchived)
+    }
+
+    @Test
+    fun undoOfArchiveReachesTheComputerAfterTheListHasRefreshed() = runTest {
+        withContext(Dispatchers.Default) {
+            val proxied = MutableStateFlow(0)
+            val engine = MockEngine { request ->
+                val path = request.url.encodedPath
+                when {
+                    path.endsWith("/ListInstances") -> respond(
+                        content = """[[["uuid-online",["demo-mac","2.42.0",1],1,[1794406100,0]]],5]""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+                    )
+                    path.endsWith("/ProxyCommand") -> {
+                        proxied.update { it + 1 }
+                        respond(
+                            content = """["e30=",[["content-type","application/json"]]]""",
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+                        )
+                    }
+                    else -> respond(content = "{}", status = HttpStatusCode.OK)
+                }
+            }
+            val cascadeId = "cas-live-archive-undo"
+            val coordinator = createLiveCoordinatorWithMockEngine(engine = engine, cascadeId = cascadeId)
+
+            coordinator.setConversationArchived(cascadeId, isArchived = true)
+            assertTrue(waitUntil { coordinator.currentActionFeedback.value?.textEn == "Archived" })
+            coordinator.conversationSyncStore.updateSummaries { list -> list.filterNot { it.cascadeId == cascadeId } }
+            val before = proxied.value
+
+            coordinator.invokeCurrentActionFeedbackAction()
+
+            assertTrue(waitUntil { coordinator.currentActionFeedback.value?.textEn == "Moved back to the list" })
+            assertTrue(proxied.value > before, "Undo has to tell the computer")
+            assertEquals(false, coordinator.listed(cascadeId)?.isArchived)
+        }
+    }
+
+    @Test
+    fun withAScreenReaderAToastWithAButtonStays() = runTest {
+        withContext(Dispatchers.Default) {
+            val coordinator = verificationCoordinator()
+            coordinator.actionFeedbackAutoDismissEnabled = true
+            val withButton = ActionFeedback.markedRead("read").copy(autoDismissMs = 40L)
+
+            coordinator.setScreenReaderOn(true)
+            coordinator.postActionFeedback(withButton)
+            delay(200L)
+            assertEquals("read", coordinator.currentActionFeedback.value?.id)
+
+            // One without a button goes by itself all the same.
+            coordinator.postActionFeedback(ActionFeedback.idCopied("copy").copy(autoDismissMs = 40L))
+            assertTrue(waitUntil { coordinator.currentActionFeedback.value == null })
+
+            // Switched off while the toast shows: its time starts now.
+            coordinator.postActionFeedback(withButton)
+            coordinator.setScreenReaderOn(false)
+            assertTrue(waitUntil { coordinator.currentActionFeedback.value == null })
+        }
+    }
+
+    @Test
+    fun aNoticeIsAToastAndItsErrorGoesWithIt() = runTest {
+        withContext(Dispatchers.Default) {
+            val computer = RefusingComputer()
+            val coordinator = createLiveCoordinatorWithMockEngine(engine = computer.engine, cascadeId = "cas-notice")
+            computer.refuses = HttpStatusCode.InternalServerError
+            val client = coordinator.connectionStore.activeClient()
+            suspend fun failToStage() {
+                coordinator.reviewStore.stageFile(client = client, cascadeId = "cas-notice", filePath = "a.go")
+                assertEquals(ActionFeedbackKind.NOTICE, coordinator.currentActionFeedback.value?.kind)
+                assertTrue(coordinator.reviewStore.state.value.lastCapabilityError != null)
+            }
+
+            failToStage()
+            val toast = coordinator.currentActionFeedback.value
+            assertEquals(ActionFeedback.AUTO_DISMISS_NOTICE_MS, toast?.autoDismissMs)
+            coordinator.dismissActionFeedback(id = toast?.id)
+            assertNull(coordinator.reviewStore.state.value.lastCapabilityError)
+
+            // The other way round.
+            failToStage()
+            coordinator.dismissCapabilityError()
+            assertNull(coordinator.currentActionFeedback.value)
+            assertNull(coordinator.reviewStore.state.value.lastCapabilityError)
+
+            // Another toast in its place ends it too, and is itself left alone.
+            failToStage()
+            coordinator.notifyConversationIdCopied("cas-notice")
+            assertNull(coordinator.reviewStore.state.value.lastCapabilityError)
+            coordinator.dismissCapabilityError()
+            assertEquals(ActionFeedbackKind.COPY_ID, coordinator.currentActionFeedback.value?.kind)
+
+            // The next notice doesn't take its own error away.
+            failToStage()
+            failToStage()
+        }
+    }
+
+    /** Answers everything until [refuses] is set, and then no command any more. */
+    private class RefusingComputer {
+        @kotlin.concurrent.Volatile
+        var refuses: HttpStatusCode? = null
+        val engine = MockEngine { request ->
+            val path = request.url.encodedPath
+            val refusal = refuses
+            val json = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+            when {
+                path.endsWith("/ListInstances") -> respond(
+                    content = """[[["uuid-online",["demo-mac","2.42.0",1],1,[1794406100,0]]],5]""",
+                    status = HttpStatusCode.OK,
+                    headers = json,
+                )
+                path.endsWith("/ProxyCommand") && refusal != null -> respond(content = "refused", status = refusal)
+                path.endsWith("/ProxyCommand") ->
+                    respond(content = """["e30=",[["content-type","application/json"]]]""", status = HttpStatusCode.OK, headers = json)
+                else -> respond(content = "{}", status = HttpStatusCode.OK)
+            }
+        }
+    }
+
+    private fun AntigravityCoreCoordinator.showOneChangedFile() = reviewStore.seedFixture(
+        artifacts = emptyList(),
+        planChanges = emptyList(),
+        planComments = emptyList(),
+        diffs = listOf(FilePatchDiff(filePath = CHANGED_FILE, additions = 2, deletions = 1, lines = emptyList())),
+    )
+
+    /** Asks for [CHANGED_FILE] back while the computer answers with [refusal]. */
+    private suspend fun revertThatFails(refusal: HttpStatusCode): Pair<AntigravityCoreCoordinator, RefusingComputer> {
+        val computer = RefusingComputer()
+        val coordinator = createLiveCoordinatorWithMockEngine(engine = computer.engine, cascadeId = "cas-revert")
+        coordinator.showOneChangedFile()
+        computer.refuses = refusal
+        coordinator.revertFileChanges(cascadeId = "cas-revert", filePath = CHANGED_FILE)
+        assertTrue(waitUntil(timeoutMs = 10_000L) { coordinator.currentActionFeedback.value != null }, "Nobody said that it failed")
+        assertEquals(1, coordinator.reviewStore.state.value.diffs.size, "The file is still changed")
+        return coordinator to computer
+    }
+
+    @Test
+    fun aFileThatIsNotRevertedSaysWhyOnceAndRetries() = runTest {
+        withContext(Dispatchers.Default) {
+            val (coordinator, computer) = revertThatFails(HttpStatusCode.BadRequest)
+            val toast = coordinator.currentActionFeedback.value
+            assertEquals("Couldn’t revert limiter.go \u00B7 demo-mac answered with an error.", toast?.textEn)
+            assertEquals("Retry", toast?.action?.labelEn)
+            assertNull(coordinator.reviewStore.state.value.lastCapabilityError)
+
+            computer.refuses = null
+            coordinator.invokeCurrentActionFeedbackAction()
+
+            assertTrue(waitUntil(timeoutMs = 10_000L) { coordinator.reviewStore.state.value.diffs.isEmpty() }, "Retry reverts it")
+            assertNull(coordinator.currentActionFeedback.value)
+        }
+    }
+
+    @Test
+    fun aFileThatNeedsASignInSaysSo() = runTest {
+        withContext(Dispatchers.Default) {
+            val (coordinator, _) = revertThatFails(HttpStatusCode.Unauthorized)
+            assertEquals("Couldn’t revert limiter.go \u00B7 Google sign-in expired", coordinator.currentActionFeedback.value?.textEn)
+        }
+    }
+
+    /** Paired, but nobody to ask. */
+    private fun offlineCoordinator(cascadeId: String, isUnread: Boolean): AntigravityCoreCoordinator {
+        val coordinator = AntigravityCoreCoordinator(
+            autoPreloadConversations = false,
+            enableForegroundHeartbeatLoop = false,
+            enablePostConnectHydration = false,
+        )
+        coordinator.actionFeedbackAutoDismissEnabled = false
+        val host = EsddVerificationFixtures.macHost.copy(isOnline = false)
+        coordinator.connectionStore.seedVerificationConnection(activeHost = host, knownHosts = listOf(host))
+        coordinator.conversationSyncStore.upsertSummary(
+            EsddVerificationFixtures.summaries.first().copy(cascadeId = cascadeId, isUnread = isUnread),
+        )
+        return coordinator
+    }
+
+    @Test
+    fun markAsReadWithoutTheComputerIsPutBackAndSaysWhy() = runTest {
+        withContext(Dispatchers.Default) {
+            val coordinator = offlineCoordinator("cas-offline-read", isUnread = true)
+
+            coordinator.toggleConversationUnread("cas-offline-read")
+
+            assertTrue(waitUntil { coordinator.currentActionFeedback.value?.tone == ActionFeedbackTone.ERROR })
+            val toast = coordinator.currentActionFeedback.value
+            assertEquals("Couldn’t mark as read \u00B7 ${EsddVerificationFixtures.macHost.hostname} is offline", toast?.textEn)
+            assertEquals("Retry", toast?.action?.labelEn)
+            assertTrue(coordinator.listed("cas-offline-read")!!.isUnread)
+        }
+    }
+
     @Test
     fun aHeldToastWaitsAndThenHasItsWholeTime() = runTest {
         withContext(Dispatchers.Default) {
@@ -283,5 +556,9 @@ class ActionFeedbackCoordinatorTest {
             coordinator.invokeCurrentActionFeedbackAction()
             assertEquals(1, undone, "Undo works after the sheet too")
         }
+    }
+
+    private companion object {
+        const val CHANGED_FILE = "/work/pocketion/internal/limiter.go"
     }
 }

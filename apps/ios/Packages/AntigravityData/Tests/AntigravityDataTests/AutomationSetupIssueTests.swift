@@ -30,7 +30,7 @@ final class AutomationSetupIssueTests: XCTestCase {
         XCTAssertEqual(issue.title, "Drink Water")
         XCTAssertTrue(issue.isNotEnabled)
         XCTAssertNil(issue.missingProject)
-        XCTAssertTrue(issue.detail.contains("sidecar is busy"), issue.detail)
+        XCTAssertEqual(issue.detail, "sidecar is busy", "What the computer said, without the code")
         XCTAssertEqual(computer.actions.filter { $0 == "SIDECAR_ACTION_CREATE" }.count, 1)
     }
 
@@ -70,8 +70,14 @@ final class AutomationSetupIssueTests: XCTestCase {
         XCTAssertEqual(store.automations.first?.projectSlug, "This Computer")
         XCTAssertEqual(store.automationSetupIssue?.missingProject, "gone")
         XCTAssertEqual(
-            store.automationSetupIssue?.detail,
-            "Project \"gone\" was not found on this computer. Refresh and try again."
+            store.automationSetupIssue?.message(in: .english, computer: "demo-mac"),
+            "“Drink Water” was created, but demo-mac couldn’t link it to gone. Edit it to pick the project again.\n"
+                + "“gone” isn’t a project on demo-mac. Refresh, then retry."
+        )
+        XCTAssertEqual(
+            store.automationSetupIssue?.message(in: .zhHans, computer: nil),
+            "“Drink Water”已创建，但你的电脑无法把它关联到“gone”。请编辑它，重新选择项目。\n"
+                + "你的电脑上没有项目“gone”。请刷新，然后重试。"
         )
         XCTAssertFalse(computer.actions.contains("SIDECAR_ACTION_SET_PROJECT"))
     }
@@ -192,22 +198,29 @@ final class AutomationSetupIssueTests: XCTestCase {
     }
 
     func testTheNoticeNamesWhatIsMissingAndHowToGetIt() {
-        let notOn = AutomationSetupIssue(automationId: "a", title: "Drink Water", isNotEnabled: true, detail: "HTTP 500: busy")
+        let notOn = AutomationSetupIssue(automationId: "a", title: "Drink Water", isNotEnabled: true, detail: "sidecar is busy")
         XCTAssertEqual(
-            notOn.message(in: .english),
-            "“Drink Water” was created, but your computer couldn't turn it on, so it won't run yet. Tap Resume to try again.\nHTTP 500: busy"
+            notOn.message(in: .english, computer: nil),
+            "“Drink Water” was created, but your computer couldn’t turn it on, so it won’t run yet. Tap Resume to retry.\nsidecar is busy"
         )
         XCTAssertEqual(
-            notOn.message(in: .zhHans),
-            "“Drink Water”已创建，但你的电脑没能启用它，所以它还不会运行。点“恢复”再试一次。\nHTTP 500: busy"
+            notOn.message(in: .zhHans, computer: "demo-mac"),
+            "“Drink Water”已创建，但 demo-mac 无法启用它，所以它还不会运行。点“恢复”重试。\nsidecar is busy"
         )
         XCTAssertEqual(
-            AutomationSetupIssue(automationId: "a", title: "Drink Water", missingProject: "ledger-svc").message(in: .english),
-            "“Drink Water” was created, but your computer couldn't link it to ledger-svc. Edit it to pick the project again."
+            AutomationSetupIssue(automationId: "a", title: "Drink Water", missingProject: "ledger-svc")
+                .message(in: .english, computer: nil),
+            "“Drink Water” was created, but your computer couldn’t link it to ledger-svc. Edit it to pick the project again."
         )
         let neither = AutomationSetupIssue(automationId: "a", title: "T", missingProject: "All projects", isNotEnabled: true)
-        XCTAssertTrue(neither.message(in: .english).contains("link it to all projects or turn it on"))
-        XCTAssertTrue(neither.message(in: .zhHans).contains("关联到“所有项目”，也没能启用它"))
+        XCTAssertTrue(neither.message(in: .english, computer: nil).contains("link it to all projects or turn it on"))
+        XCTAssertTrue(neither.message(in: .zhHans, computer: nil).contains("关联到“所有项目”，也无法启用它"))
+    }
+
+    /// What people typed may look like a place for a name.
+    func testATitleIsNeverFilledIn() {
+        let issue = AutomationSetupIssue(automationId: "a", title: "Mail {name}", missingProject: "web")
+        XCTAssertTrue(issue.message(in: .english, computer: "demo-mac").hasPrefix("“Mail {name}” was created, but demo-mac"))
     }
 
     func testTheIssueIsNotSavedWithTheAutomation() throws {

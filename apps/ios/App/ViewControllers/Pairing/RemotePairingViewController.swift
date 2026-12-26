@@ -508,7 +508,6 @@ public struct RemotePairingViewController: View {
                 )
             case .rateFallback:
                 rateFallbackSheet
-                    .pocketIonModalSheetPresentation(preset: .compactLarge)
             case .feedbackIssue:
                 FeedbackIssueSheetView(
                     initialTitle: nil,
@@ -530,7 +529,6 @@ public struct RemotePairingViewController: View {
                     },
                     onClose: { activeModalSheet = nil }
                 )
-                .pocketIonModalSheetPresentation(preset: .largeOnly)
             case .versionsGuide:
                 DesktopCompatUpdateGuideSheet(
                     assessment: store.desktopVersionCompatibility,
@@ -539,7 +537,8 @@ public struct RemotePairingViewController: View {
                     lang: lang,
                     onRetryCheck: {
                         Task { await store.refreshHostCapabilitiesFromClient() }
-                    }
+                    },
+                    onCopied: { store.postActionFeedback(.copied()) }
                 )
             }
         }
@@ -962,16 +961,17 @@ public struct RemotePairingViewController: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("qr-viewfinder")
-        .alert(
-            pendingDeleteHost.map { lang.t("Remove \"\($0.name)\"?", "移除「\($0.name)」？") } ?? "",
-            isPresented: Binding(
-                get: { pendingDeleteHost != nil },
-                set: { if !$0 { pendingDeleteHost = nil } }
-            ),
-            presenting: pendingDeleteHost
-        ) { target in
-            Button(lang.t("Remove", "移除"), role: .destructive) {
-                pendingDeleteHost = nil
+        .pocketIonAlert(
+            $pendingDeleteHost,
+            language: lang,
+            words: {
+                .removeComputer(
+                    name: $0.name,
+                    isPaired: store.directHost(instanceId: $0.uuid) != nil,
+                    language: lang
+                )
+            },
+            onConfirm: { target in
                 if store.isVerificationMode {
                     deletedVerificationHostIds.insert(target.uuid)
                 }
@@ -979,22 +979,7 @@ public struct RemotePairingViewController: View {
                     await store.deleteOfflineHost(instanceUuid: target.uuid)
                 }
             }
-            Button(lang.t("Cancel", "取消"), role: .cancel) {
-                pendingDeleteHost = nil
-            }
-        } message: { target in
-            Text(
-                store.directHost(instanceId: target.uuid) != nil
-                    ? lang.t(
-                        "Removes this computer and its cached conversations from this device. To add it back, scan its QR code again.",
-                        "将从这台设备上移除该电脑及其缓存的会话。如需重新添加，请再次扫描它的二维码。"
-                    )
-                    : lang.t(
-                        "Removes this offline computer from your account's Remote Control list. It will reappear automatically if you turn Remote Control back on.",
-                        "将从账号的远程控制列表中移除这台离线电脑。如果之后在该电脑重新开启远程控制，它会自动重新出现。"
-                    )
-            )
-        }
+        )
 
         // 3. Actions Grouped Card: Scan New QR + Connection Diagnostics
         PocketIonGroupedCard {
@@ -1356,18 +1341,19 @@ public struct RemotePairingViewController: View {
         let onlineDesktop = store.resolveOnlineDesktopTargetForPermissions()
         let isHostOnlineForSync = !isLivePaired || onlineDesktop != nil
         let isUpdating = store.isSyncingPermissions || (isRemoteTab ? store.isUpdatingRemotePermission : store.isUpdatingLocalPermission)
-        let syncedHostName = store.syncedPermissionHostName ?? onlineDesktop?.hostName ?? (store.activeHost.hostname.isEmpty ? lang.t("Desktop", "桌面端") : store.activeHost.hostname)
+        let syncedHostName = store.syncedPermissionHostName ?? onlineDesktop?.hostName ?? store.activeHost.hostname
 
         let topSubtitle: String = {
             if isLivePaired && !isHostOnlineForSync {
-                return lang.t("Paired Mac/PC offline · Connect to sync", "配对电脑离线 · 连接后可同步")
+                return lang.t("Paired computer offline · Connect to sync", "配对电脑离线 · 连接后可同步")
             }
             if isUpdating {
-                return lang.t("Syncing with \(syncedHostName)…", "正在与 \(syncedHostName) 同步…")
+                return PocketIonComputerWords.fill(lang.t("Syncing with {name}…", "正在与 {name} 同步…"), syncedHostName, lang)
             }
-            return lang.t(
-                "Synced with \(syncedHostName) · default for new conversations",
-                "已与 \(syncedHostName) 同步 · 新对话的默认权限策略"
+            return PocketIonComputerWords.fill(
+                lang.t("Synced with {name} · default for new conversations", "已与 {name} 同步 · 新对话的默认权限策略"),
+                syncedHostName,
+                lang
             )
         }()
 
@@ -1382,7 +1368,7 @@ public struct RemotePairingViewController: View {
             cornerRadius: 19,
             label: { tab in
                 tab == .local
-                    ? lang.t("This Mac/PC", "本机电脑")
+                    ? lang.t("This computer", "这台电脑")
                     : lang.t("Cloud", "云端")
             },
             accessibilityId: { tab in
@@ -1396,9 +1382,6 @@ public struct RemotePairingViewController: View {
         PocketIonGroupedCard {
             ForEach(Array(presets.enumerated()), id: \.element.id) { idx, preset in
                 let isSelected = (selectedPreset == preset)
-                let nextIsSelected = (idx + 1 < presets.count) && (selectedPreset == presets[idx + 1])
-                let isDefault = (preset == defaultPreset)
-                let slot = permissionAccentSlot(for: preset)
 
                 Button {
                     AntigravityHaptics.selection()
@@ -1406,33 +1389,14 @@ public struct RemotePairingViewController: View {
                         _ = await store.updateGlobalPermissionPreset(preset, isRemote: isRemoteTab)
                     }
                 } label: {
-                    PocketIonListRow(
-                        leading: .badge(systemName: preset.semanticIcon.sfSymbolName, slot: slot),
-                        title: preset.localizedTitle(for: lang),
-                        subtitle: preset.localizedSummaryDescription(for: lang)
-                    ) {
-                        HStack(spacing: PocketIonSpacing.s8) {
-                            if isDefault && !isSelected {
-                                PocketIonStatusChip(lang.t("Default", "默认"), slot: .neutral)
-                            }
-                            if isSelected {
-                                Image(systemName: "checkmark")
-                                    .font(.system(size: PocketIonMetrics.IconSize.inline + 1, weight: .semibold))
-                                    .foregroundStyle(AntigravityTheme.inkReading)
-                            }
-                        }
-                    }
-                    .pocketIonSelectableRowBackground(
-                        isSelected: isSelected,
-                        tintSlot: preset == .turbo ? .amber : nil
-                    )
+                    PermissionPresetRow(preset: preset, isSelected: isSelected, isDefault: preset == defaultPreset)
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier(PocketIonAccessibilityID.Settings.permissionPreset(preset.rawValue, isRemote: isRemoteTab))
                 .accessibilityAddTraits(isSelected ? [.isSelected] : [])
 
                 if idx < presets.count - 1 {
-                    PocketIonInsetDivider(isHidden: isSelected || nextIsSelected)
+                    PocketIonInsetDivider()
                 }
             }
         }
@@ -1471,22 +1435,17 @@ public struct RemotePairingViewController: View {
         }
 
         Text(
-            lang.t(
-                "Auto runs only on your own Mac/PC. Changing this here also changes Antigravity on \(syncedHostName).",
-                "Auto 仅在你的本地 Mac/PC 上可用。在此修改将同步更新 \(syncedHostName) 上的 Antigravity 权限设置。"
+            PocketIonComputerWords.fill(
+                lang.t(
+                    "Auto runs only on your own computer. Changing this here also changes Antigravity on {name}.",
+                    "Auto 仅在你自己的电脑上可用。在此修改将同步更新 {name} 上的 Antigravity 权限设置。"
+                ),
+                syncedHostName,
+                lang
             )
         )
         .pocketIonFont(.footnote, maxPointSize: 16)
         .foregroundStyle(AntigravityTheme.inkSecondary)
-    }
-
-    private func permissionAccentSlot(for preset: AgentPermissionPreset) -> PocketIonAccentSlot {
-        switch preset {
-        case .requestReview, .defaultPolicy: return .emerald
-        case .auto: return .ionBlue
-        case .turbo: return .amber
-        case .inheritGlobal: return .neutral
-        }
     }
 
     // MARK: - Board 126: Appearance (`v2-ios-settings-appearance.png`)
@@ -1959,28 +1918,26 @@ public struct RemotePairingViewController: View {
     }
 
     private var rateFallbackSheet: some View {
-        PocketIonTitledSheet(
-            title: lang.t("Rate PocketIon", "喜欢 PocketIon 吗？"),
-            onClose: { activeModalSheet = nil }
-        ) {
+        PocketIonModalSheet(.short, header: .title(PocketIonWords.enjoying(lang))) {
             VStack(spacing: PocketIonSpacing.s14) {
                 AntigravityBrandAppIconView(size: 56, cornerRadius: 14)
+                    .accessibilityHidden(true)
 
                 Text(lang.t(
                     "PocketIon is currently in pre-release / TestFlight. You can support the open-source project with a Star on GitHub or try the system rating prompt.",
                     "PocketIon 目前处于预览 / TestFlight 阶段。欢迎在 GitHub 点亮 Star 支持开源项目，或唤起系统内评分窗口。"
                 ))
-                .pocketIonFont(.footnote, maxPointSize: 16)
+                .pocketIonFont(.footnote)
                 .foregroundStyle(AntigravityTheme.inkSecondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
-
-                PocketIonCapsuleButton(
+            }
+            .frame(maxWidth: .infinity)
+        } pinned: {
+            VStack(spacing: PocketIonSpec.Distance.underTitle) {
+                PocketIonSheetPinnedButton(
                     lang.t("Star PocketIon on GitHub", "前往 GitHub 点亮 Star"),
-                    systemImage: "star.fill",
-                    role: .prominent,
-                    size: .large,
-                    isFullWidth: true,
+                    isFilled: true,
                     accessibilityIdentifier: "btn-about-rate-github"
                 ) {
                     activeModalSheet = nil
@@ -1988,12 +1945,8 @@ public struct RemotePairingViewController: View {
                         openURL(url)
                     }
                 }
-
-                PocketIonCapsuleButton(
-                    lang.t("In-App Rating Prompt", "唤起系统评分"),
-                    role: .secondary,
-                    size: .regular,
-                    isFullWidth: true,
+                PocketIonSheetPinnedButton(
+                    lang.t("In-app rating prompt", "唤起系统评分"),
                     accessibilityIdentifier: "btn-about-rate-storekit"
                 ) {
                     activeModalSheet = nil
@@ -2001,6 +1954,7 @@ public struct RemotePairingViewController: View {
                 }
             }
         }
+        .accessibilityIdentifier("sheet-rate-pocketion")
     }
 
     @ViewBuilder

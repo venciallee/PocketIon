@@ -3,13 +3,11 @@ package dev.antigravity.android.ui.review
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -39,11 +37,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.core.ui.components.LocalEmbedResourceResolver
+import dev.antigravity.android.core.ui.components.LocalPocketIonToast
 import dev.antigravity.android.core.ui.components.PocketIonBannerTone
 import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
@@ -51,8 +52,10 @@ import dev.antigravity.android.core.ui.components.PocketIonMarkdownDocumentLazyL
 import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonStateCard
 import dev.antigravity.android.core.ui.components.PocketIonStatusBanner
+import dev.antigravity.android.core.ui.components.PocketIonToast
 import dev.antigravity.android.core.ui.components.PocketIonTopAppBar
 import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
+import dev.antigravity.android.core.ui.components.shareText
 import dev.antigravity.android.core.ui.components.spokenAs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
@@ -62,9 +65,12 @@ import dev.antigravity.android.ui.time.LocalPageNow
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.ArtifactKind
+import dev.antigravity.shared.model.ComputerWords
 import dev.antigravity.shared.model.FilePatchDiff
 import dev.antigravity.shared.model.InteractionDecision
+import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.TopBarPolicy
+import dev.antigravity.shared.model.UeWords
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -143,6 +149,8 @@ fun ImplementationPlanReviewScreen(
         }
     }
 
+    val computerName = rememberConversationComputerName(coordinator, activeCascadeId)
+
     var isLoadingPlan by remember(activeCascadeId) { mutableStateOf(false) }
     var isApprovingHere by remember(activeCascadeId) { mutableStateOf(false) }
     // The approval outlives this screen, so coming back must not offer to send it a second time.
@@ -209,11 +217,12 @@ fun ImplementationPlanReviewScreen(
     }
     val planUpdatedAtMs = (if (isVerify) reviewState.selectedArtifact else livePlanArtifact)?.updatedAtEpochMs
 
+    val toast = LocalPocketIonToast.current
     val sharePlan: () -> Unit = {
         if (effectiveMarkdown.isNotBlank()) {
-            shareArtifactPlainText(
+            toast.shareArtifactPlainText(
                 context = context,
-                subject = livePlanArtifact?.title ?: lang.t("Implementation Plan", "实施计划"),
+                subject = livePlanArtifact?.title ?: lang.t("Implementation plan", "实施计划"),
                 body = effectiveMarkdown,
             )
         }
@@ -221,7 +230,7 @@ fun ImplementationPlanReviewScreen(
 
     val copyPlanText: (String, String) -> Unit = { text, notice ->
         val mgr = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-        mgr?.setPrimaryClip(ClipData.newPlainText("Implementation Plan", text))
+        mgr?.setPrimaryClip(ClipData.newPlainText("Implementation plan", text))
         copiedNotice = notice
     }
 
@@ -232,12 +241,12 @@ fun ImplementationPlanReviewScreen(
         containerColor = colors.canvasObsidian,
         topBar = {
             PocketIonTopAppBar(
-                title = tr("Implementation Plan", "实施计划"),
+                title = tr("Implementation plan", "实施计划"),
                 modifier = Modifier.statusBarsPadding(),
                 navigationIcon = {
                     PocketIonTopBarIconButton(
                         icon = Icons.Rounded.Close,
-                        contentDescription = tr("Close", "关闭"),
+                        contentDescription = UeWords.close(lang),
                         onClick = onBack,
                         modifier = Modifier.testTag("btn-back-from-plan"),
                     )
@@ -377,8 +386,14 @@ fun ImplementationPlanReviewScreen(
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (t: Throwable) {
-                                    approvalError = t.message?.takeIf { it.isNotBlank() }
-                                        ?: lang.t("Failed to approve plan. Please try again.", "批准计划失败，请重试。")
+                                    approvalError = couldntBecause(
+                                        what = lang.t("approve the plan", "批准计划"),
+                                        error = t,
+                                        computerName = computerName,
+                                        isCloudRelay = coordinator.connectionState.value.activeHost?.channel ==
+                                            RemoteConnectionChannel.CLOUD_RELAY,
+                                        lang = lang,
+                                    )
                                 } finally {
                                     isApprovingHere = false
                                 }
@@ -404,23 +419,16 @@ fun ImplementationPlanReviewScreen(
                 contentAlignment = Alignment.Center,
             ) {
                 if (isLoadingPlan) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(spacing.s12),
-                    ) {
-                        PocketIonBrandRingSpinner(size = style.metrics.progressRingHeroSize)
-                        Text(
-                            text = tr("Loading implementation plan…", "正在加载实施计划…"),
-                            style = style.typography.bodyMedium,
-                            color = colors.inkSecondary,
-                        )
-                    }
+                    PocketIonBrandRingSpinner(
+                        size = style.metrics.progressRingHeroSize,
+                        modifier = Modifier.semantics { contentDescription = UeWords.loading(lang.t("the plan", "计划"), lang) },
+                    )
                 } else {
                     PocketIonStateCard(
                         title = tr("No implementation plan yet", "当前对话暂无实施计划"),
                         subtitle = tr(
-                            "When the agent writes an implementation plan for this conversation, it will appear here.",
-                            "当代理为此对话生成实施计划时，将显示在这里。",
+                            "When the agent writes a plan for this conversation, it shows up here.",
+                            "Agent 为这个对话写好实施计划后会显示在这里。",
                         ),
                         icon = Icons.Rounded.Description,
                         iconSlot = PocketIonAccentSlot.VIOLET,
@@ -505,23 +513,17 @@ fun ImplementationPlanReviewScreen(
                 )
 
                 if (isLoadingPlan) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(spacing.s10),
-                    ) {
-                        PocketIonBrandRingSpinner(size = style.metrics.progressRingInlineSize)
-                        Text(
-                            text = tr("Loading plan content…", "正在加载计划内容…"),
-                            style = style.typography.bodyMedium,
-                            color = colors.inkSecondary,
-                        )
-                    }
+                    PocketIonBrandRingSpinner(
+                        size = style.metrics.progressRingInlineSize,
+                        modifier = Modifier.semantics { contentDescription = UeWords.loading(lang.t("the plan", "计划"), lang) },
+                    )
                 } else {
                     PocketIonStateCard(
                         title = tr("Plan content unavailable", "暂无法加载计划内容"),
-                        subtitle = tr(
-                            "Plan content is unavailable on this host.",
-                            "当前主机暂无法加载此计划内容。",
+                        subtitle = ComputerWords.fill(
+                            tr("{name} didn’t send this plan’s text.", "{name} 没有返回这份计划的内容。"),
+                            computerName,
+                            lang,
                         ),
                         icon = Icons.Rounded.Description,
                         iconSlot = PocketIonAccentSlot.NEUTRAL,
@@ -532,21 +534,10 @@ fun ImplementationPlanReviewScreen(
     }
 }
 
-internal fun shareArtifactPlainText(
-    context: Context,
-    subject: String,
-    body: String,
-) {
-    val intent = Intent(Intent.ACTION_SEND).apply {
-        type = "text/plain"
-        putExtra(Intent.EXTRA_SUBJECT, subject)
-        putExtra(Intent.EXTRA_TEXT, body)
+internal fun PocketIonToast.shareArtifactPlainText(context: Context, subject: String, body: String) =
+    attempt(whatEn = "share this artifact", whatZh = "分享此产物") {
+        shareText(context, body, chooserTitle = subject, subject = subject)
     }
-    val chooser = Intent.createChooser(intent, subject).apply {
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    }
-    runCatching { context.startActivity(chooser) }
-}
 
 /** `v2 · 5m ago`, or only `v2` when nobody knows when it changed. */
 @Composable

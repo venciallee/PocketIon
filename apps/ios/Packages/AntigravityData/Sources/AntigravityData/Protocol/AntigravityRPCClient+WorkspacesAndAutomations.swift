@@ -2109,10 +2109,8 @@ extension AntigravityRPCClient {
             && !AntigravityCloudDetector.isNoProjectSlug(projectSlug)
     }
 
-    private static func projectNotFound(_ projectSlug: String) -> AntigravityRPCError {
-        .interactionRejectedDetail(
-            "Project \"\(projectSlug)\" was not found on this computer. Refresh and try again."
-        )
+    private static func projectNotFound(_ projectSlug: String) -> ProjectNotOnComputerError {
+        ProjectNotOnComputerError(project: projectSlug)
     }
 
     /// Asks for one more change to a sidecar and returns why that failed, `nil` when it was done.
@@ -2147,18 +2145,23 @@ extension AntigravityRPCClient {
         projectFailure: Error?,
         enableFailure: Error?
     ) -> AutomationSetupIssue? {
-        var details: [String] = []
-        for failure in [projectFailure, enableFailure].compactMap({ $0 }) {
-            let detail = ProtocolCompatibilityEngine.formatUserFacingRpcError(failure)
-            if !details.contains(detail) { details.append(detail) }
+        let failures = [projectFailure, enableFailure].compactMap { $0 }
+        guard !failures.isEmpty else { return nil }
+        func details(_ language: AppLanguage) -> String {
+            var lines: [String] = []
+            for failure in failures {
+                let line = PocketIonComputerFailureWords.sentence(failure, computer: PocketIonComputerWords.place, language: language)
+                if !lines.contains(line) { lines.append(line) }
+            }
+            return lines.joined(separator: "\n")
         }
-        guard !details.isEmpty else { return nil }
         return AutomationSetupIssue(
             automationId: automationId,
             title: title,
             missingProject: projectFailure == nil ? nil : projectSlug,
             isNotEnabled: enableFailure != nil,
-            detail: details.joined(separator: "\n")
+            detail: details(.english),
+            detailZh: details(.zhHans)
         )
     }
 

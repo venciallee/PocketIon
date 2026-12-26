@@ -1,6 +1,7 @@
 package dev.antigravity.shared.domain
 
 import dev.antigravity.shared.model.AntigravityCloudDetector
+import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.ArtifactSnapshot
 import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.CortexStepType
@@ -15,6 +16,7 @@ import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.SheetListFailure
 import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
 import dev.antigravity.shared.protocol.AntigravityRpcError
+import dev.antigravity.shared.protocol.ComputerFailureWords
 import dev.antigravity.shared.protocol.HostCapability
 import dev.antigravity.shared.protocol.ProtocolCompatibilityEngine
 import dev.antigravity.shared.protocol.currentTimeMillis
@@ -71,7 +73,7 @@ public data class DiffLoadFailure(
     public val listFailure: SheetListFailure? = null,
 ) {
     public enum class Kind {
-        /** HTTP 401/403: the host rejected this session. */
+        /** HTTP 401/403: the computer refused access. [detail] is what it said about it, empty when it only sent a code. */
         AUTH,
 
         /** The host does not implement `GetTurnDiff`; retrying will not help. */
@@ -80,19 +82,23 @@ public data class DiffLoadFailure(
     }
 
     public companion object {
-        /** @param channel how the computer is reached. Through the relay a rejected sign-in is the Google one. */
+        /**
+         * @param channel how the computer is reached. Through the relay a rejected sign-in is the Google one.
+         * @param computer its name, or `null` when it isn't certain which one was asked.
+         */
         public fun from(
             error: Throwable,
             unsupportedMessage: String,
             channel: RemoteConnectionChannel? = null,
+            computer: String? = null,
+            language: AppLanguage = AppLanguage.ENGLISH,
         ): DiffLoadFailure {
             val listFailure = SheetListFailure.from(error, channel)
-            val said = error.message?.takeIf { it.isNotBlank() }
             return when {
                 listFailure == null -> DiffLoadFailure(Kind.UNSUPPORTED, unsupportedMessage)
                 listFailure.kind == SheetListFailure.Kind.SIGN_IN ->
-                    DiffLoadFailure(Kind.AUTH, said ?: "Unauthorized (401/403)", listFailure)
-                else -> DiffLoadFailure(Kind.OTHER, said ?: "Failed to load turn diff", listFailure)
+                    DiffLoadFailure(Kind.AUTH, ComputerFailureWords.computersOwnWords(error).orEmpty(), listFailure)
+                else -> DiffLoadFailure(Kind.OTHER, ComputerFailureWords.sentence(error, computer, language), listFailure)
             }
         }
     }
@@ -112,14 +118,11 @@ public fun SheetListFailure.Companion.from(
     val kind = when {
         error is AntigravityRpcError.Unauthorized || code == 401 || code == 403 -> SheetListFailure.Kind.SIGN_IN
         ProtocolCompatibilityEngine.isMethodUnimplementedError(error) -> return null
-        error !is AntigravityRpcError || code in noAnswerCodes -> SheetListFailure.Kind.NO_ANSWER
+        error !is AntigravityRpcError || code in SheetListFailure.noAnswerCodes -> SheetListFailure.Kind.NO_ANSWER
         else -> SheetListFailure.Kind.OTHER
     }
     return SheetListFailure(kind, detail, isHostRefusal = channel != RemoteConnectionChannel.CLOUD_RELAY)
 }
-
-/** -1: the connection broke. */
-private val noAnswerCodes = setOf(-1, 408, 502, 503, 504)
 
 /**
  * Shared KMP domain store managing Implementation Plan Review (`UE11`), Turn Diff Review (`UE12`),
@@ -127,8 +130,12 @@ private val noAnswerCodes = setOf(-1, 408, 502, 503, 504)
  */
 public class ReviewAndVcsStore(
     private val onCapabilityError: (String) -> Unit = {},
+    /** The language of the app, read when a failure is put into words. */
+    private val language: () -> AppLanguage = { AppLanguage.ENGLISH },
     /** Why there is nobody to ask. `null` without a paired computer: then nothing went wrong. */
     private val failureWithoutClient: () -> SheetListFailure? = { null },
+    /** The name of the computer a conversation runs on, `null` when it isn't known. */
+    private val computerName: (cascadeId: String) -> String? = { null },
 ) {
     private val _state = MutableStateFlow(ReviewAndVcsState())
     public val state: StateFlow<ReviewAndVcsState> = _state.asStateFlow()
@@ -265,6 +272,7 @@ public class ReviewAndVcsStore(
             client = client,
             capability = HostCapability.TURN_DIFF,
             onUnsupported = ::recordCapabilityError,
+            failed = failedWrite(cascadeId) { lang -> lang.t("send your comments", "发送评论") },
             rollback = {
                 _state.update {
                     it.copy(
@@ -383,11 +391,11 @@ public class ReviewAndVcsStore(
             throw c
         } catch (e: Throwable) {
             val unsupportedMessage = if (ProtocolCompatibilityEngine.isMethodUnimplementedError(e)) {
-                client.capabilityProfile().userFacingUnsupportedMessage(HostCapability.TURN_DIFF)
+                client.capabilityProfile().userFacingUnsupportedMessage(HostCapability.TURN_DIFF, language(), computerName(cascadeId))
             } else {
                 ""
             }
-            val failure = DiffLoadFailure.from(e, unsupportedMessage, client.channel)
+            val failure = DiffLoadFailure.from(e, unsupportedMessage, client.channel, computerName(cascadeId), language())
             updateFor(cascadeId) { it.copy(turnDiffLoadFailure = failure) }
             val synthesized = if (fallbackSteps.isNotEmpty()) {
                 FilePatchDiff.synthesizeFromSteps(fallbackSteps)
@@ -410,7 +418,8 @@ public class ReviewAndVcsStore(
                 return synthesized
             }
             if (!_state.value.belongsTo(cascadeId)) return emptyList()
-            recordCapabilityError(failure.detail)
+            // Who shows the diff says it from turnDiffLoadFailure, so it isn't a notice as well.
+            updateFor(cascadeId) { it.copy(lastCapabilityError = failure.detail) }
             _state.value.diffs
         } finally {
             updateFor(cascadeId) { it.copy(isLoadingTurnDiff = false) }
@@ -479,6 +488,7 @@ public class ReviewAndVcsStore(
             client = client,
             capability = HostCapability.TURN_DIFF,
             onUnsupported = ::recordCapabilityError,
+            failed = failedWrite(cascadeId) { lang -> lang.t("send your comments", "发送评论") },
             rollback = { _state.update { it.copy(diffLineComments = previous) } },
         ) { rpc ->
             rpc.sendDiffReviewComments(cascadeId = cascadeId, comments = toSend)
@@ -524,6 +534,7 @@ public class ReviewAndVcsStore(
             client = client,
             capability = HostCapability.TURN_DIFF,
             onUnsupported = ::recordCapabilityError,
+            failed = failedWrite(cascadeId) { lang -> lang.t("revert this change", "还原这处更改") },
             rollback = {
                 _state.update {
                     it.copy(diffs = previousDiffs, selectedDiffFileIndex = previousIndex)
@@ -556,6 +567,7 @@ public class ReviewAndVcsStore(
             client = client,
             capability = HostCapability.GIT_VCS,
             onUnsupported = ::recordCapabilityError,
+            failed = failedWrite(cascadeId) { lang -> lang.t("stage the file", "暂存文件") },
             rollback = { _state.update { it.copy(diffs = previousDiffs) } },
         ) { rpc ->
             rpc.gitStageFile(cascadeId = cascadeId, filePath = filePath)
@@ -580,17 +592,19 @@ public class ReviewAndVcsStore(
             client = client,
             capability = HostCapability.GIT_VCS,
             onUnsupported = ::recordCapabilityError,
+            failed = failedWrite(cascadeId) { lang -> lang.t("unstage the file", "取消暂存文件") },
             rollback = { _state.update { it.copy(diffs = previousDiffs) } },
         ) { rpc ->
             rpc.gitUnstageFile(cascadeId = cascadeId, filePath = filePath)
         }
     }
 
+    /** @return why the computer didn't do it, or `null`. It isn't reported here: who asked for it says it, with Retry. */
     public suspend fun discardFile(
         client: AntigravityKmpRpcClient?,
         cascadeId: String,
         filePath: String,
-    ) {
+    ): Throwable? {
         val previousDiffs = _state.value.diffs
         val previousIndex = _state.value.selectedDiffFileIndex
         _state.update { prev ->
@@ -602,17 +616,14 @@ public class ReviewAndVcsStore(
                 lastCapabilityError = null,
             )
         }
-        performLiveCapabilityWrite(
-            client = client,
-            capability = HostCapability.GIT_VCS,
-            onUnsupported = ::recordCapabilityError,
-            rollback = {
-                _state.update {
-                    it.copy(diffs = previousDiffs, selectedDiffFileIndex = previousIndex)
-                }
-            },
-        ) { rpc ->
-            rpc.gitDiscardFile(cascadeId = cascadeId, filePath = filePath)
+        return try {
+            client?.gitDiscardFile(cascadeId = cascadeId, filePath = filePath)
+            null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            _state.update { it.copy(diffs = previousDiffs, selectedDiffFileIndex = previousIndex) }
+            e
         }
     }
 
@@ -644,6 +655,7 @@ public class ReviewAndVcsStore(
             client = client,
             capability = HostCapability.GIT_VCS,
             onUnsupported = ::recordCapabilityError,
+            failed = failedWrite(cascadeId) { lang -> lang.t("commit the changes", "提交更改") },
             rollback = {
                 _state.update {
                     it.copy(lastCommitResult = previousResult, diffs = previousDiffs)
@@ -675,6 +687,7 @@ public class ReviewAndVcsStore(
             client = client,
             capability = HostCapability.GIT_VCS,
             onUnsupported = ::recordCapabilityError,
+            failed = failedWrite(cascadeId) { lang -> lang.t("push the branch", "推送分支") },
             rollback = { _state.update { it.copy(lastCommitResult = previousResult) } },
         ) { rpc ->
             rpc.gitPushBranch(cascadeId = cascadeId, branchName = branchName)
@@ -684,6 +697,11 @@ public class ReviewAndVcsStore(
 
     public fun clearCapabilityError() {
         _state.update { it.copy(lastCapabilityError = null) }
+    }
+
+    private fun failedWrite(cascadeId: String, couldnt: (AppLanguage) -> String): FailedWrite {
+        val lang = language()
+        return FailedWrite(couldnt(lang), computerName(cascadeId), lang)
     }
 
     private fun recordCapabilityError(message: String) {
