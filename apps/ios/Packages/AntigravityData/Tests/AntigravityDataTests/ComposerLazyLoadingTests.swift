@@ -336,20 +336,6 @@ final class ComposerLazyLoadingTests: XCTestCase {
         )
     }
 
-    func testLoadingRowKeepsThePopupOpenOnlyForATypedQueryWithoutMatches() {
-        func awaiting(_ draft: String, hasMatches: Bool = false, isRefreshing: Bool = true) -> Bool {
-            SlashCommandCatalog.isAwaitingMatches(draft: draft, hasMatches: hasMatches, isRefreshing: isRefreshing)
-        }
-        XCTAssertTrue(awaiting("/my-skill"))
-        XCTAssertTrue(awaiting("please run /my-skill"))
-        XCTAssertFalse(awaiting("/my-skill", hasMatches: true))
-        XCTAssertFalse(awaiting("/my-skill", isRefreshing: false))
-        XCTAssertFalse(awaiting("/"))
-        XCTAssertFalse(awaiting("/Users/dev"))
-        XCTAssertFalse(awaiting("/my-skill "))
-        XCTAssertFalse(awaiting("hello"))
-    }
-
     func testTheListOfCommandsStaysAsLongAsACommandIsBeingTyped() {
         XCTAssertEqual(SlashCommandItem.typedQuery(in: "/"), "")
         XCTAssertEqual(SlashCommandItem.typedQuery(in: "/zzz"), "zzz", "Nothing matches it, and the list says so")
@@ -376,14 +362,12 @@ final class ComposerLazyLoadingTests: XCTestCase {
         await waitUntil("the partial result is shown") { store.liveSlashCommands?.count == 4 }
         XCTAssertEqual(store.liveSlashCommands?.map(\.command), ["/a", "/b", "/c", "/new"])
         XCTAssertTrue(store.isRefreshingSlashCommands)
-        XCTAssertTrue(store.isAwaitingSlashMatches(draft: "/zzz", hasMatches: false, isRemoteAgent: false))
         XCTAssertEqual(store.cachedSlashCommandsByHostId["host-a"]?.count, 3, "Only a finished catalog is cached")
 
         await engine.openGate()
         await refresh.value
         XCTAssertEqual(store.liveSlashCommands?.map(\.command), ["/a", "/new"])
         XCTAssertFalse(store.isRefreshingSlashCommands)
-        XCTAssertFalse(store.isAwaitingSlashMatches(draft: "/zzz", hasMatches: false, isRemoteAgent: false))
         let fetches = await engine.slashFetches
         XCTAssertEqual(fetches.map(\.force), [false, true], "The caller's force choice reaches the engine")
     }

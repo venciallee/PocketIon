@@ -2952,7 +2952,7 @@ public final class AntigravitySessionStore {
         return pending.contains { $0.step.stepIndex == step.stepIndex }
     }
 
-    /// Returns `true` when a user step is eligible for the Revert ("Confirm Undo") action.
+    /// Returns `true` when a user step is eligible for Revert.
     /// Blocks unconfirmed optimistic turns so tapping Undo immediately after sending never hits
     /// `GetRevertPreview` / `RevertToCascadeStep` with an out-of-bounds local `stepIndex`.
     public func isStepRevertible(

@@ -2152,17 +2152,6 @@ extension AntigravitySessionStore {
         return (liveSlashCommands?.isEmpty != false && lastSlashCommandsFailedDate != nil) || lastSlashCommandsIncomplete
     }
 
-    /// True when the `/` popup must stay open with a loading row, because a typed query has no match yet
-    /// and skills are still loading. See `SlashCommandCatalog.isAwaitingMatches`.
-    public func isAwaitingSlashMatches(draft: String, hasMatches: Bool, isRemoteAgent: Bool) -> Bool {
-        guard !isRemoteAgent, !isVerificationMode else { return false }
-        return SlashCommandCatalog.isAwaitingMatches(
-            draft: draft,
-            hasMatches: hasMatches,
-            isRefreshing: isRefreshingSlashCommands
-        )
-    }
-
     /// Refreshes live Desktop slash commands from upstream `GetSlashCommands`, `GetAllSkills`,
     /// `GetAllWorkflows`, and `ListMcpPrompts` (throttled per host/workspace unless `force == true`).
     ///
