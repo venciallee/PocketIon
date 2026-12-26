@@ -36,7 +36,7 @@ extension AntigravitySessionStore {
             _ = executeImmediateSlashClientAction(item)
             return
         }
-        composerDraftText = SlashCommandItem.applySelection(item, toDraft: composerDraftText)
+        composerDraftText = pickCommand(item, forDraft: composerDraftText, onHome: false)
         isSlashPopupDismissedManually = true
     }
 
@@ -150,18 +150,7 @@ extension AntigravitySessionStore {
         let workflowPrefix = composerWorkflowCommand?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !trimmed.isEmpty || !composerAttachments.isEmpty || !workflowPrefix.isEmpty else { return false }
 
-        let combinedText: String = {
-            if workflowPrefix.isEmpty {
-                return trimmed
-            }
-            if trimmed.isEmpty {
-                return workflowPrefix
-            }
-            if trimmed.lowercased().hasPrefix(workflowPrefix.lowercased()) {
-                return trimmed
-            }
-            return "\(workflowPrefix) \(trimmed)"
-        }()
+        let combinedText = PromptCapsule.messageOf(workflowPrefix, text: trimmed)
 
         if workflowPrefix.isEmpty {
             if let clientCmd = SlashCommandItem.matchImmediateClientAction(for: trimmed) {
@@ -1043,7 +1032,7 @@ extension AntigravitySessionStore {
                             if returnsWhenRefused { self.putBackInComposer(failedRecord) }
                             if let sumIdx = self.summaries.firstIndex(where: { $0.cascadeId == targetCascadeId }) {
                                 self.summaries[sumIdx].status = .error
-                                self.summaries[sumIdx].statusSubtitle = "Send failed · Tap to retry"
+                                self.summaries[sumIdx].statusSubtitle = Self.failedSendSubtitle(for: formatted)
                                 self.scheduleDebouncedHostProjectionPersist(for: self.summaries[sumIdx])
                             }
                         }
@@ -1502,7 +1491,7 @@ extension AntigravitySessionStore {
                         if returnsWhenRefused { self.putBackInComposer(failedRecord) }
                         if let sumIdx = self.summaries.firstIndex(where: { $0.cascadeId == targetCascadeId }) {
                             self.summaries[sumIdx].status = .error
-                            self.summaries[sumIdx].statusSubtitle = "Send failed · Tap to retry"
+                            self.summaries[sumIdx].statusSubtitle = Self.failedSendSubtitle(for: formatted)
                             self.scheduleDebouncedHostProjectionPersist(for: self.summaries[sumIdx])
                         }
                     }
@@ -2298,7 +2287,7 @@ extension AntigravitySessionStore {
             }
             if let sumIdx = summaries.firstIndex(where: { $0.cascadeId == targetCascadeId }) {
                 summaries[sumIdx].status = .error
-                summaries[sumIdx].statusSubtitle = "Send failed · Tap to retry"
+                summaries[sumIdx].statusSubtitle = Self.failedSendSubtitle(for: reason)
                 scheduleDebouncedHostProjectionPersist(for: summaries[sumIdx])
             }
         }
@@ -3048,7 +3037,7 @@ extension AntigravitySessionStore {
                 lastFailedSendByCascadeId[cid] = failed
                 if let sumIdx = summaries.firstIndex(where: { $0.cascadeId == cid }) {
                     summaries[sumIdx].status = .error
-                    summaries[sumIdx].statusSubtitle = "Send failed · Tap to retry"
+                    summaries[sumIdx].statusSubtitle = Self.failedSendSubtitle(for: failed.errorMessage)
                 }
                 if activeCascadeId == cid && (stepLoadErrorText == nil || stepLoadErrorText?.isEmpty == true) {
                     stepLoadErrorText = Self.formatSendBannerMessage(failed.errorMessage)
@@ -4931,10 +4920,13 @@ extension AntigravitySessionStore {
         let savedDraft = preEditQueuedComposerDraft
         let savedAttachments = preEditQueuedComposerAttachments
         let savedWorkflow = preEditQueuedComposerWorkflowCommand
+        let savedPickedCommands = preEditQueuedPickedCommands
         preEditQueuedComposerDraft = nil
         preEditQueuedComposerAttachments = nil
         preEditQueuedComposerWorkflowCommand = nil
+        preEditQueuedPickedCommands = []
         if restoreComposer {
+            setPickedCommands(savedPickedCommands, onHome: false)
             withSuppressedDraftPersistence {
                 composerDraftText = savedDraft ?? ""
                 composerAttachments = savedAttachments ?? []
@@ -5030,8 +5022,10 @@ extension AntigravitySessionStore {
             preEditQueuedComposerDraft = composerDraftText
             preEditQueuedComposerAttachments = composerAttachments
             preEditQueuedComposerWorkflowCommand = composerWorkflowCommand
+            preEditQueuedPickedCommands = Array(pickedCommands(onHome: false))
         }
         editingQueuedMessageId = id
+        setPickedCommands([], onHome: false)
         withSuppressedDraftPersistence {
             composerDraftText = item.text
             composerAttachments = item.attachments
@@ -5047,7 +5041,10 @@ extension AntigravitySessionStore {
         attachments: [ComposerAttachmentChip]? = nil
     ) {
         guard let id = editingQueuedMessageId else { return }
-        let resolvedText = (newText ?? composerDraftText).trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedText = PromptCapsule.messageOf(
+            composerWorkflowCommand,
+            text: (newText ?? composerDraftText).trimmingCharacters(in: .whitespacesAndNewlines)
+        )
         let resolvedAttachments = attachments ?? composerAttachments
         finishEditingQueuedMessageState(restoreComposer: true)
 
@@ -5167,12 +5164,7 @@ extension AntigravitySessionStore {
         }
         let tombstone = unsentQueuedMessages.remove(at: targetIdx)
         unsentQueuedTombstoneDismissTasks.removeValue(forKey: tombstone.id)?.cancel()
-        let existingTrimmed = composerDraftText.trimmingCharacters(in: .whitespacesAndNewlines)
-        if existingTrimmed.isEmpty {
-            composerDraftText = tombstone.text
-        } else if !tombstone.text.isEmpty {
-            composerDraftText = "\(composerDraftText)\n\(tombstone.text)"
-        }
+        composerDraftText = UnsentQueuedMessageTombstone.merge(tombstone.text, intoDraft: composerDraftText)
         for att in tombstone.attachments where !composerAttachments.contains(where: { $0.id == att.id }) {
             composerAttachments.append(att)
         }

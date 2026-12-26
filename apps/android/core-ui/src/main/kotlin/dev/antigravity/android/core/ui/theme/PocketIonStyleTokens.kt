@@ -571,7 +571,7 @@ data class PocketIonGlassTokens(
                 controlBottomFill = Color.White.copy(alpha = 0.04f),
                 controlBorder = Color.White.copy(alpha = 0.13f),
                 controlSpecularTop = Color.White.copy(alpha = 0.20f),
-                nestedChipFill = Color.White.copy(alpha = 0.10f),
+                nestedChipFill = Color(UeSpec.Palette.INK_DARK).copy(alpha = 0.10f),
                 nestedChipBorder = Color.White.copy(alpha = 0.14f),
                 sheetScrimColor = Color.Black.copy(alpha = 0.35f),
                 drawerScrimColor = Color.Black.copy(alpha = 0.32f),

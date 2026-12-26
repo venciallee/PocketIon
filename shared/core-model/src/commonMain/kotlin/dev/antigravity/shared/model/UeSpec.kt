@@ -102,6 +102,23 @@ public object UeSpec {
         public const val INSET: Int = 4
     }
 
+    public object Chip {
+        /** Before the glyph of what you add to a message. The chip is as high as Button.chip */
+        public const val BEFORE: Int = 10
+        /** Between glyph, name and ✕, and after the ✕ */
+        public const val BETWEEN: Int = 6
+        /** Its glyph, the only thing with a colour */
+        public const val GLYPH: Int = 16
+        /** Its ✕. The touch is 44, 48 on Android */
+        public const val REMOVE: Int = 13
+        /** The room the ✕ stands in the middle of */
+        public const val REMOVE_ROOM: Int = 20
+        /** The glyph in a sent message, in the line of the text. It grows with it */
+        public const val IN_MESSAGE: Int = 15
+        /** From that glyph to the name */
+        public const val IN_MESSAGE_GAP: Int = 3
+    }
+
     public object Top {
         /** Room on top of a conversation, the same in every state */
         public const val PLACE: Int = 44
@@ -218,6 +235,10 @@ public object UeSpec {
         public const val LARGE_TEXT: Int = 150
         /** Grey rows while a list comes */
         public const val SKELETON_ROWS: Int = 5
+        /** A long name on a chip is shortened in the middle and keeps at least this many characters */
+        public const val CHIP_NAME: Int = 12
+        /** Lines of chips above the text, and half of the next one, which shows that there are more. The rest scrolls */
+        public const val CHIP_LINES: Int = 3
     }
 
     /** 0xAARRGGBB */
@@ -648,6 +669,8 @@ public object UeWords {
     public fun googleSignInExpired(language: AppLanguage): String = language.t("Your Google sign-in has expired. Sign in again, then retry.", "Google 登录已过期。请重新登录，然后重试。")
     /** Only read aloud, for a row that can’t be picked. Its second line says why. Not: Disabled */
     public fun notAvailable(language: AppLanguage): String = language.t("Not available", "不可用")
+    /** Puts a message back into the box. Not: Modify, Re-edit */
+    public fun edit(language: AppLanguage): String = language.t("Edit", "编辑")
     /** Only read aloud, for the button that empties a search field. Not: Reset */
     public fun clearSearch(language: AppLanguage): String = language.t("Clear search", "清除搜索内容")
     /** On top of a conversation, the button that gets more. Not: Load earlier messages */
@@ -711,6 +734,20 @@ public object UeWords {
     public fun loading(what: String, language: AppLanguage): String = language.t("Loading ${what}", "正在加载${what}")
     /** A search without results. Not: No results */
     public fun noMatches(what: String, language: AppLanguage): String = language.t("No matches for “${what}”", "没有找到“${what}”")
+    /** The computer doesn’t know a skill any more, under the message that asked for it. what: its name. Not: Unknown skill, Skill not found */
+    public fun couldntFind(what: String, language: AppLanguage): String = language.t("Couldn’t find ${what}", "没有找到 ${what}")
+    /** The ✕ of a chip, only read aloud. what: /automation. Not: Remove workflow, Tap to remove */
+    public fun removeWhat(what: String, language: AppLanguage): String = language.t("Remove ${what}", "移除 ${what}")
+    /** A chip, only read aloud. what: /automation. Not: Workflow */
+    public fun command(what: String, language: AppLanguage): String = language.t("${what}, command", "${what}，命令")
+    /** A chip, only read aloud. what: its name. Not: Workflow */
+    public fun skill(what: String, language: AppLanguage): String = language.t("${what}, skill", "${what}，技能")
+    /** A chip, only read aloud. what: its name. Not: Extension */
+    public fun plugin(what: String, language: AppLanguage): String = language.t("${what}, plugin", "${what}，插件")
+    /** A chip, only read aloud. what: its name. Not: Document */
+    public fun file(what: String, language: AppLanguage): String = language.t("${what}, file", "${what}，文件")
+    /** A chip, only read aloud. what: its name. Not: Directory */
+    public fun folder(what: String, language: AppLanguage): String = language.t("${what}, folder", "${what}，文件夹")
     /** Under grey bars or a ring, after 2 s. what: the computer’s name. Not: Loading, Please wait */
     public fun connectingTo(what: String, language: AppLanguage): String = language.t("Connecting to ${what}", "正在连接 ${what}")
     /** Only read aloud, for the project above the composer. what: its name, or No Project · 无项目. Not: The name alone */

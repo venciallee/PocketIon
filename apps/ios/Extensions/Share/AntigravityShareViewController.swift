@@ -230,13 +230,11 @@ public struct AntigravityShareSheetView: View {
                 }
             }
 
-            // Shared pictures and files (`30pt` glass-on-glass chips w/ MIT Material file icon)
+            // Shared pictures and files (quiet chips with the icon of the file)
             if !sharedFileNames.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: PocketIonSpacing.s8) {
-                        ForEach(Array(sharedFileNames.enumerated()), id: \.offset) { _, name in
-                            PocketIonAttachmentChip(label: name, filePath: name, isMonospaced: true)
-                        }
+                ComposerChipLines(count: sharedFileNames.count) {
+                    ForEach(Array(sharedFileNames.enumerated()), id: \.offset) { _, name in
+                        PocketIonAttachmentChip(label: name, filePath: name)
                     }
                 }
             }

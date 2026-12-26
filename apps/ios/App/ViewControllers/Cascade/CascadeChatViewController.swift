@@ -1950,6 +1950,7 @@ public struct CascadeChatViewController: View {
         .antigravityReadableContentWidth()
         .environment(\.antigravityDuoLayoutProfile, duoLayout)
         .environment(pageNow)
+        .knowsCommands(of: store)
     }
 
     @ViewBuilder
@@ -2003,7 +2004,8 @@ public struct CascadeChatViewController: View {
                 isLatestAssistantReply: isLatestAssistantReply,
                 onRequestRevert: {
                     pendingRevertStep = step
-                }
+                },
+                onEditFailedSend: { editFailedSend(for: step.cascadeId) }
             )
             Group {
                 if ChatMessageContextPreviewFormatter.isConversationalContextMenuStepType(step.type) {
@@ -2118,7 +2120,8 @@ public struct CascadeChatViewController: View {
                                         contextChips: step.attachedMentions,
                                         userInputItems: step.userInputItems,
                                         attachmentCount: step.attachedMedia.count,
-                                        isChinese: lang == .zhHans
+                                        isChinese: lang == .zhHans,
+                                        known: store.knownCommands
                                     )
                                 )
                             } else {
@@ -3239,19 +3242,22 @@ public struct CascadeChatViewController: View {
                 let shouldHideDuplicateApprovalBanner = hasInlineDockedApprovalFailure
                     && (store.stepLoadErrorText?.hasPrefix("Approval failed:") == true)
                 if !allDisplayItems.isEmpty, !hasInlineFailedBubble, !shouldHideDuplicateApprovalBanner, let errText = store.stepLoadErrorText {
+                    let missingSkill = MissingSkill.name(in: store.activeFailedSend?.errorMessage)
                     HStack(alignment: .center, spacing: 8) {
                         Circle()
                             .fill(AntigravityTheme.statusError)
                             .frame(width: 7, height: 7)
-                        Text(errText)
+                        Text(missingSkill.map { PocketIonWords.couldntFind($0, lang) } ?? errText)
                             .font(.system(size: 12.5, weight: .medium))
                             .foregroundStyle(AntigravityTheme.statusError)
                             .lineLimit(4)
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 4)
                         HStack(spacing: 10) {
-                            Button(lang.t("Retry", "重试")) {
-                                if store.activeFailedSend != nil {
+                            Button(missingSkill == nil ? lang.t("Retry", "重试") : PocketIonWords.edit(lang)) {
+                                if missingSkill != nil {
+                                    editFailedSend(for: store.activeCascadeId)
+                                } else if store.activeFailedSend != nil {
                                     store.retryLastFailedSend()
                                 } else {
                                     store.stepLoadErrorText = nil
@@ -3266,7 +3272,7 @@ public struct CascadeChatViewController: View {
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(AntigravityTheme.accentPeriwinkle)
                             .buttonStyle(.plain)
-                            .accessibilityIdentifier("chat-inline-error-retry")
+                            .accessibilityIdentifier(missingSkill == nil ? "chat-inline-error-retry" : "chat-inline-error-edit")
 
                             Button(lang.t("Dismiss", "关闭")) {
                                 if store.activeFailedSend != nil {
@@ -3512,6 +3518,13 @@ public struct CascadeChatViewController: View {
         guard phase == .retryableError || phase == .offlineCachedOnly else { return }
         store.clearHistoryPagingFailureBoundary(for: store.activeCascadeId)
         dispatchExplicitEarlierHistoryReveal(cascadeId: store.activeCascadeId)
+    }
+
+    /// The store gets what was typed a moment later than this page, so it gets it now.
+    private func editFailedSend(for cascadeId: String) {
+        if store.composerDraftText != draftState.draftText { store.composerDraftText = draftState.draftText }
+        store.editFailedSend(for: cascadeId)
+        draftState.draftText = store.composerDraftText
     }
 
     @MainActor
@@ -3901,7 +3914,9 @@ public struct CascadeChatViewController: View {
             // The floating top loading pill owns the loading indicator; never render an inline duplicate.
             EmptyView()
         } else if let failed = store.activeFailedSend {
-            let trimmedReason = failed.errorMessage.trimmingCharacters(in: .whitespacesAndNewlines)
+            let missingSkill = MissingSkill.name(in: failed.errorMessage)
+            let trimmedReason = missingSkill.map { PocketIonWords.couldntFind($0, lang) }
+                ?? failed.errorMessage.trimmingCharacters(in: .whitespacesAndNewlines)
             let retrySuffix = failed.attemptCount > 0
                 ? lang.t(" (retried \(failed.attemptCount)×)", "（已重试 \(failed.attemptCount) 次）")
                 : ""
@@ -3936,12 +3951,16 @@ public struct CascadeChatViewController: View {
                 }
                 HStack(spacing: 10) {
                     Button {
-                        store.retryLastFailedSend(for: failed.cascadeId)
+                        if missingSkill == nil {
+                            store.retryLastFailedSend(for: failed.cascadeId)
+                        } else {
+                            editFailedSend(for: failed.cascadeId)
+                        }
                     } label: {
                         HStack(spacing: 5) {
-                            Image(systemName: "arrow.clockwise")
+                            Image(systemName: missingSkill == nil ? "arrow.clockwise" : "pencil")
                                 .font(.system(size: 11.5, weight: .semibold))
-                            Text(lang.t("Retry Send", "重试发送"))
+                            Text(missingSkill == nil ? lang.t("Retry Send", "重试发送") : PocketIonWords.edit(lang))
                                 .font(.system(size: 13.5, weight: .semibold))
                         }
                         .foregroundStyle(.white)
@@ -3950,7 +3969,7 @@ public struct CascadeChatViewController: View {
                         .background(Capsule().fill(AntigravityTheme.statusError))
                     }
                     .buttonStyle(.plain)
-                    .accessibilityIdentifier("btn-empty-failed-retry")
+                    .accessibilityIdentifier(missingSkill == nil ? "btn-empty-failed-retry" : "btn-empty-failed-edit")
 
                     Button {
                         store.dismissFailedSend(for: failed.cascadeId)
@@ -5431,7 +5450,7 @@ private struct CascadeAutocompleteOverlay: View {
             _ = store.executeImmediateSlashClientAction(cmd)
             return
         }
-        let updated = SlashCommandItem.applySelection(cmd, toDraft: draftState.draftText)
+        let updated = store.pickCommand(cmd, forDraft: draftState.draftText, onHome: false)
         draftState.draftText = updated
         store.composerDraftText = updated
     }

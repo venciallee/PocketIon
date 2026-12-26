@@ -86,6 +86,7 @@ internal fun ComposerTextArea(
     isLit: Boolean,
     voiceController: VoiceDictationController,
     draftText: String,
+    isUnderChips: Boolean = false,
     field: @Composable (minHeight: Dp) -> Unit,
 ) {
     val style = LocalPocketIonStyle.current
@@ -96,7 +97,7 @@ internal fun ComposerTextArea(
         animationSpec = tween(durationMillis = if (isLit) LIGHT_UP_MS else GO_OUT_MS),
         label = "composer-dictation-handoff",
     )
-    PocketIonComposerTextLine(isExpanded = isExpanded) {
+    PocketIonComposerTextLine(isExpanded = isExpanded, isUnderChips = isUnderChips && !isVoiceActive) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()

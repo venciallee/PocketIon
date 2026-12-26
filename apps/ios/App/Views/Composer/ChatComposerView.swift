@@ -156,6 +156,11 @@ public struct ChatComposerView: View {
         externalDraftText?.wrappedValue ?? draftMessageText
     }
 
+    /// What was picked from the list stands in front of the text as chips.
+    private var box: ComposerBoxText {
+        store.boxText(of: currentDraftText, onHome: isHomeComposer)
+    }
+
     private func trySelectHighlightedAutocomplete() -> Bool {
         if let onSelectHighlightedAutocomplete, onSelectHighlightedAutocomplete() {
             return true
@@ -402,6 +407,7 @@ public struct ChatComposerView: View {
         !attachedChipLabels.isEmpty
             || !store.composerAttachments.isEmpty
             || isImportingMedia
+            || !box.picked.isEmpty
             || !(store.composerWorkflowCommand?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
     }
 
@@ -957,7 +963,7 @@ public struct ChatComposerView: View {
         let isVoiceActive: Bool
         let attachmentCount: Int
         let isImportingMedia: Bool
-        let workflow: String?
+        let commands: [String]
         let errors: [String]
         let draft: String
     }
@@ -974,7 +980,7 @@ public struct ChatComposerView: View {
             isVoiceActive: isVoiceActive,
             attachmentCount: max(store.composerAttachments.count, attachedChipLabels.count),
             isImportingMedia: isImportingMedia,
-            workflow: store.composerWorkflowCommand,
+            commands: commands,
             errors: errorLines,
             draft: currentDraftText
         )
@@ -1031,19 +1037,10 @@ public struct ChatComposerView: View {
                     )
                     .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
                 }
-            }
-            .padding(.horizontal, PocketIonMetrics.Composer.textInset)
-
-            // Its files go on to the edge of the box.
-            if (!store.composerAttachments.isEmpty || !attachedChipLabels.isEmpty || isImportingMedia) && !isVoiceActive {
-                attachmentStrip
-            }
-
-            Group {
-                if !isVoiceActive,
-                   let rawWorkflow = store.composerWorkflowCommand?.trimmingCharacters(in: .whitespacesAndNewlines),
-                   !rawWorkflow.isEmpty {
-                    workflowPill(rawWorkflow)
+                if hasAttachmentsOrWorkflow && !isVoiceActive {
+                    addedThings
+                        // The line of the text has room of its own above it.
+                        .padding(.bottom, errorLines.isEmpty ? -PocketIonSpacing.s4 : 0)
                 }
                 composerErrors
                     .padding(.top, expanded ? 0 : PocketIonMetrics.Composer.topPadding)
@@ -1060,98 +1057,77 @@ public struct ChatComposerView: View {
         }
     }
 
-    private var attachmentStrip: some View {
+    /// The commands in front of the message, first the one that was picked from the menu of the `+`.
+    private var commands: [String] {
+        let picked = box.picked
+        guard let first = PromptCapsule.ofCommand(store.composerWorkflowCommand)?.rawToken else { return picked }
+        return [first] + picked.filter { $0.lowercased() != first.lowercased() }
+    }
+
+    private func removeCommand(_ command: String) {
+        let draft = box.draftWithout(command)
+        if PromptCapsule.ofCommand(store.composerWorkflowCommand)?.rawToken == command {
+            store.composerWorkflowCommand = nil
+        }
+        setCurrentDraftText(draft)
+    }
+
+    /// The commands of the message and everything that was added to it.
+    private var addedThings: some View {
         let legacyLabels = attachedChipLabels.filter { label in
             !store.composerAttachments.contains(where: { $0.label == label })
         }
-        return ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: PocketIonSpacing.s8) {
-                ForEach(store.composerAttachments) { chip in
-                    attachmentChipView(for: chip)
-                        .transition(
-                            reduceMotion
-                                ? .opacity
-                                : .scale(scale: chip.isPastedText ? 0.92 : 0.86).combined(with: .opacity)
-                        )
-                }
-                ForEach(legacyLabels, id: \.self) { label in
-                    attachmentChipView(for: label)
-                        .transition(
-                            reduceMotion
-                                ? .opacity
-                                : .scale(scale: 0.86).combined(with: .opacity)
-                        )
-                }
-                if isImportingMedia {
-                    HStack(spacing: PocketIonSpacing.s6) {
-                        PocketIonRingSpinner(size: 13)
-                        Text(lang.t("Adding photo…", "正在添加图片…"))
-                            .pocketIonFont(.footnote, maxPointSize: 15)
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
+        let shown = commands
+        let count = shown.count + store.composerAttachments.count + legacyLabels.count + (isImportingMedia ? 1 : 0)
+        return ComposerChipLines(count: count) {
+            ForEach(shown, id: \.self) { command in
+                if let capsule = PromptCapsule.ofCommand(command, known: store.knownCommands) {
+                    PromptCapsulePillView(capsule: capsule, identifier: "composer-workflow-chip") {
+                        withAnimation(AntigravityMotion.composerChipInsert(reduceMotion: reduceMotion)) {
+                            removeCommand(command)
+                        }
                     }
-                    .padding(.horizontal, PocketIonSpacing.s12)
-                    .frame(height: PocketIonMetrics.AttachmentChip.height)
-                    .pocketIonGlassNestedSurface(.composerNestedChip, in: Capsule())
+                    .transition(chipTransition)
                 }
             }
+            ForEach(store.composerAttachments) { chip in
+                attachmentChipView(for: chip)
+                    .transition(chipTransition)
+            }
+            ForEach(legacyLabels, id: \.self) { label in
+                attachmentChipView(for: label)
+                    .transition(chipTransition)
+            }
+            if isImportingMedia {
+                importingPhotoChip
+            }
         }
-        .contentMargins(.horizontal, PocketIonMetrics.Composer.textInset, for: .scrollContent)
         .contentShape(Rectangle())
         .onTapGesture {
             focusComposerInput()
         }
         .animation(
-            reduceMotion
-                ? AntigravityMotion.reduceMotionCrossfade()
-                : .spring(response: 0.35, dampingFraction: 0.86),
-            value: store.composerAttachments.map(\.id)
+            AntigravityMotion.composerChipInsert(reduceMotion: reduceMotion),
+            value: shown + store.composerAttachments.map(\.id) + attachedChipLabels
         )
-        .animation(AntigravityMotion.composerChipInsert(reduceMotion: reduceMotion), value: attachedChipLabels)
     }
 
-    private func workflowPill(_ rawWorkflow: String) -> some View {
-        let workflowName = rawWorkflow.hasPrefix("/") ? String(rawWorkflow.dropFirst()) : rawWorkflow
-        let workflowDisplay = "/\(workflowName)"
-        let workflowIcon: String = {
-            switch workflowName.lowercased() {
-            case "automation": return "clock.fill"
-            case "browser": return "globe"
-            default: return "sparkles"
-            }
-        }()
-        return HStack(spacing: PocketIonSpacing.s6) {
-            Button {
-                withAnimation(AntigravityMotion.composerChipInsert(reduceMotion: reduceMotion)) {
-                    store.composerWorkflowCommand = nil
-                }
-            } label: {
-                HStack(spacing: PocketIonSpacing.s6) {
-                    Image(systemName: workflowIcon)
-                        .font(.system(size: PocketIonMetrics.IconSize.inline - 0.5, weight: .semibold))
-                        .foregroundStyle(PromptCapsuleColors.slashForeground)
-                    Text(workflowDisplay)
-                        .pocketIonFont(.monoSmall, maxPointSize: 15)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(PromptCapsuleColors.slashForeground)
-                    Image(systemName: "xmark")
-                        .font(.system(size: PocketIonMetrics.AttachmentChip.removeGlyphSize, weight: .bold))
-                        .foregroundStyle(PromptCapsuleColors.slashForeground.opacity(0.75))
-                }
-                .padding(.horizontal, PocketIonSpacing.s10)
-                .frame(height: PocketIonMetrics.AttachmentChip.height)
-                .background(PromptCapsuleColors.slashFill, in: Capsule())
-                .overlay(
-                    Capsule()
-                        .strokeBorder(PromptCapsuleColors.slashBorder, lineWidth: 1)
-                )
-                .contentShape(Capsule())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(lang.t("Workflow \(workflowName). Tap to remove.", "工作流 \(workflowName)，点击移除"))
-            .accessibilityIdentifier("composer-workflow-chip")
+    /// A chip only fades with Reduce Motion.
+    private var chipTransition: AnyTransition {
+        reduceMotion ? .opacity : .scale(scale: 0.86).combined(with: .opacity)
+    }
 
-            Spacer(minLength: 0)
+    private var importingPhotoChip: some View {
+        HStack(spacing: PocketIonSpec.Chip.between) {
+            PocketIonRingSpinner(size: PocketIonSpec.Chip.glyph)
+            Text(lang.t("Adding photo…", "正在添加图片…"))
+                .pocketIonFont(.subhead)
+                .fontWeight(.medium)
+                .foregroundStyle(AntigravityTheme.inkReading)
         }
+        .padding(.horizontal, PocketIonSpec.Chip.before)
+        .frame(minHeight: PocketIonSpec.Button.chip)
+        .pocketIonGlassNestedSurface(.composerNestedChip, in: Capsule())
     }
 
     @ViewBuilder
@@ -1177,7 +1153,7 @@ public struct ChatComposerView: View {
     /// The one text field, in every state: it keeps the keyboard, so it must never leave the view tree.
     private func composerInputLine(expanded: Bool, isVoiceActive: Bool) -> some View {
         ZStack(alignment: .leading) {
-            if isTextLarge && currentDraftText.isEmpty && !isVoiceActive {
+            if isTextLarge && box.text.isEmpty && !isVoiceActive {
                 largePlaceholder
                     .padding(.vertical, PocketIonSpacing.s4)
             }
@@ -1192,6 +1168,14 @@ public struct ChatComposerView: View {
                 .opacity(isVoiceActive ? 0.0 : 1.0)
                 .allowsHitTesting(!isVoiceActive)
                 .accessibilityIdentifier(PocketIonAccessibilityID.Composer.textInput)
+                #if canImport(UIKit)
+                // After the identifier: only the field may have it, or a test finds this view first.
+                .background(
+                    TypedTokenColor(text: box.text, known: store.knownCommands)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                )
+                #endif
 
             if isVoiceActive {
                 voiceLiveTranscriptRow
@@ -1230,36 +1214,39 @@ public struct ChatComposerView: View {
         TextField(
             resolvedPlaceholder,
             text: Binding(
-                get: { currentDraftText },
+                get: { box.text },
                 set: { newValue in
+                    let box = box
                     if MentionAutocompleteEngine.isAutocompleteReturnInsertion(
-                        previous: currentDraftText,
+                        previous: box.text,
                         updated: newValue
                     ), trySelectHighlightedAutocomplete() {
                         return
                     }
+                    // A command that is typed in front of the text by hand is no chip, even when it was one before.
+                    store.setPickedCommands(box.picked, onHome: isHomeComposer)
                     if !voiceManager.isVoiceSessionUIActive,
                        let extraction = LongText.extractLongPaste(
-                           previous: currentDraftText,
+                           previous: box.text,
                            updated: newValue,
                            columns: LongText.defaultColumns,
                            limit: LongTextDeviceThreshold.lineLimit
                        ) {
                         addPastedTextCard(extraction.card.text)
-                        let targetRemaining = extraction.remainingText
-                        if targetRemaining == currentDraftText {
-                            setCurrentDraftText(targetRemaining + "\u{200B}")
+                        let remaining = box.draft(extraction.remainingText)
+                        if remaining == currentDraftText {
+                            setCurrentDraftText(remaining + "\u{200B}")
                             Task { @MainActor in
-                                if currentDraftText == targetRemaining + "\u{200B}" {
-                                    setCurrentDraftText(targetRemaining)
+                                if currentDraftText == remaining + "\u{200B}" {
+                                    setCurrentDraftText(remaining)
                                 }
                             }
                         } else {
-                            setCurrentDraftText(targetRemaining)
+                            setCurrentDraftText(remaining)
                         }
                         return
                     }
-                    setCurrentDraftText(newValue)
+                    setCurrentDraftText(box.draft(newValue))
                 }
             ),
             prompt: Text(isTextLarge ? "" : resolvedPlaceholder).foregroundStyle(AntigravityTheme.inkMuted),
@@ -1529,11 +1516,9 @@ public struct ChatComposerView: View {
             attachedChipLabels = store.composerAttachments.map(\.label)
         }
         guard !fullText.isEmpty else { return }
-        let existing = currentDraftText
-        let merged = existing.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? fullText
-            : "\(fullText)\n\n\(existing)"
-        setCurrentDraftText(merged)
+        let box = box
+        let hasText = box.text.contains { !$0.isWhitespace }
+        setCurrentDraftText(box.draft(hasText ? "\(fullText)\n\n\(box.text)" : fullText))
         focusComposerInput()
     }
 
@@ -1612,7 +1597,7 @@ public struct ChatComposerView: View {
             }
             .buttonStyle(.plain)
             .offset(x: 4, y: -4)
-            .accessibilityLabel(lang.t("Remove \(chip.label)", "移除 \(chip.label)"))
+            .accessibilityLabel(PocketIonWords.removeWhat(chip.label, lang))
             .accessibilityIdentifier("composer-pasted-text-remove-\(chip.id)")
         }
         .padding(.top, 4)
@@ -1670,10 +1655,10 @@ public struct ChatComposerView: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("composer-image-chip-\(label)")
         } else {
-            textAttachmentChipButton(label: label, chip: chip, isMedia: chip?.inlineBase64Data != nil)
+            textAttachmentChip(label: label, chip: chip)
         }
         #else
-        textAttachmentChipButton(label: label, chip: chip, isMedia: chip?.inlineBase64Data != nil)
+        textAttachmentChip(label: label, chip: chip)
         #endif
     }
 
@@ -1689,41 +1674,17 @@ public struct ChatComposerView: View {
         imagePreviewPresentation = ImagePreviewPresentation(items: items, initialIndex: startIndex)
     }
 
-    private func textAttachmentChipButton(
-        label: String,
-        chip: ComposerAttachmentChip?,
-        isMedia: Bool
-    ) -> some View {
-        let parsedCapsule = chip.map { UserPromptCapsuleParser.fromComposerChip($0) }
-            ?? UserPromptCapsuleParser.classifyChip(label)
-        let removeChip: () -> Void = {
+    private func textAttachmentChip(label: String, chip: ComposerAttachmentChip?) -> some View {
+        PromptCapsulePillView(
+            capsule: chip.map { UserPromptCapsuleParser.fromComposerChip($0) }
+                ?? UserPromptCapsuleParser.classifyChip(label),
+            identifier: label.contains("ratelimit") ? "composer-chip-ratelimit" : "composer-chip-\(label)"
+        ) {
             withAnimation(AntigravityMotion.composerChipInsert(reduceMotion: reduceMotion)) {
                 attachedChipLabels.removeAll { $0 == label }
                 store.composerAttachments.removeAll { $0.label == label }
             }
         }
-        return Group {
-            if isMedia {
-                PocketIonAttachmentChip(
-                    label: parsedCapsule.label,
-                    systemImage: "paperclip",
-                    isMonospaced: false,
-                    removeAccessibilityLabel: lang.t("Remove \(parsedCapsule.label)", "移除 \(parsedCapsule.label)"),
-                    onRemove: removeChip
-                )
-            } else {
-                Button(action: removeChip) {
-                    PromptCapsulePillView(capsule: parsedCapsule, showRemoveIcon: true)
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .accessibilityLabel(label)
-        .accessibilityIdentifier(
-            label.contains("ratelimit")
-                ? "composer-chip-ratelimit"
-                : "composer-chip-\(label)"
-        )
     }
 
     // MARK: - The Two Buttons of the Row
@@ -2020,8 +1981,7 @@ public struct ChatComposerView: View {
             handleImmediateClientAction(cmd)
             return
         }
-        let updated = SlashCommandItem.applySelection(cmd, toDraft: currentDraftText)
-        setCurrentDraftText(updated)
+        setCurrentDraftText(store.pickCommand(cmd, forDraft: currentDraftText, onHome: isHomeComposer))
     }
 
     private func handleImmediateClientAction(_ cmd: SlashCommandItem, rawDraft: String? = nil) {
@@ -2092,6 +2052,12 @@ public struct ChatComposerView: View {
         if !isHomeComposer {
             dismissComposerKeyboard()
         }
+    }
+
+    /// For a place that takes only words: the command goes in front of them and leaves the box.
+    private func takeMessageWithCommand(_ text: String) -> String {
+        defer { store.composerWorkflowCommand = nil }
+        return PromptCapsule.messageOf(store.composerWorkflowCommand, text: text)
     }
 
     private func submitMessage(
@@ -2168,13 +2134,13 @@ public struct ChatComposerView: View {
         }()
         let didDispatch: Bool
         if isSendNowAction, let onSendNow {
-            onSendNow(trimmed)
+            onSendNow(takeMessageWithCommand(trimmed))
             didDispatch = true
         } else if resolvedIsWaitingForQuestion, let onSubmitQuestionAnswer {
-            onSubmitQuestionAnswer(trimmed)
+            onSubmitQuestionAnswer(takeMessageWithCommand(trimmed))
             didDispatch = true
         } else if resolvedIsWaitingForApproval, let onSubmitApprovalFeedback {
-            onSubmitApprovalFeedback(trimmed)
+            onSubmitApprovalFeedback(takeMessageWithCommand(trimmed))
             didDispatch = true
         } else if let onSubmitDraft {
             onSubmitDraft(trimmed)

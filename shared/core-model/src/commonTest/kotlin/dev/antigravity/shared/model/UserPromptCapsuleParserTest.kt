@@ -58,7 +58,7 @@ class UserPromptCapsuleParserTest {
             parsed.segments,
         )
         assertTrue(parsed.remainingChips.isEmpty(), "Inline conversation mention must not duplicate bottom chip")
-        assertEquals("介绍下是啥 @修复点击展开闪烁问题", parsed.accessibilityText)
+        assertEquals("介绍下是啥 @修复点击展开闪烁问题", parsed.copyText)
     }
 
     @Test
@@ -182,6 +182,7 @@ class UserPromptCapsuleParserTest {
         val capsules = parsed.segments.filterIsInstance<UserPromptInlineSegment.Capsule>().map { it.capsule }
         assertEquals(listOf(PromptCapsuleKind.FOLDER, PromptCapsuleKind.FILE, PromptCapsuleKind.SKILL), capsules.map { it.kind })
         assertEquals(listOf("sample-folder", "Main.kt #L10-25", "go-testing"), capsules.map { it.label })
-        assertEquals("Check @sample-folder and @Main.kt #L10-25 using @go-testing", parsed.accessibilityText)
+        assertEquals("Check sample-folder and Main.kt #L10-25 using go-testing", parsed.accessibilityText)
+        assertEquals("Check @sample-folder and @Main.kt #L10-25 using /go-testing", parsed.copyText)
     }
 }

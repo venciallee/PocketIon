@@ -130,23 +130,29 @@ fun PocketIonComposerChrome(
     }
 }
 
-/** The text: between the two buttons with one line, 16 from the sides above them with two. */
+/** The text: between the two buttons with one line, 16 from the sides above them with two, 8 under the chips. */
 @Composable
 fun PocketIonComposerTextLine(
     isExpanded: Boolean,
     modifier: Modifier = Modifier,
+    isUnderChips: Boolean = false,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val style = LocalPocketIonStyle.current
     val metrics = style.metrics
     val besideButton = metrics.composerInset + metrics.composerButton + metrics.composerGap
+    val top by animateDpAsState(
+        targetValue = if (isUnderChips) UeSpec.Distance.INLINE.dp else style.spacing.s14,
+        animationSpec = AntigravityMotion.Composer.textPlaceSpec(style.reducedMotion),
+        label = "composer-text-top",
+    )
     Box(
         modifier = modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = if (isExpanded) 0.dp else metrics.composerHeight)
             .padding(horizontal = if (isExpanded) metrics.composerTextInset else besideButton)
             .padding(
-                top = if (isExpanded) style.spacing.s14 else style.spacing.s4,
+                top = if (isExpanded) top else style.spacing.s4,
                 bottom = style.spacing.s4,
             ),
         contentAlignment = if (isExpanded) Alignment.TopStart else Alignment.CenterStart,

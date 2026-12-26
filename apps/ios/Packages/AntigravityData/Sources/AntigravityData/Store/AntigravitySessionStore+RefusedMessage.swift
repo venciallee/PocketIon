@@ -15,15 +15,21 @@ extension AntigravitySessionStore {
 
     internal func putBackInComposer(_ refused: FailedSendSnapshot) {
         guard !refused.isDeliveryOutcomeUnknown else { return }
+        let known = knownCommands.including(MissingSkill.name(in: refused.errorMessage))
+        let box = ComposerBoxText(picked: [], text: "").restoring(refused.composerText, known: known)
+        // A chip is followed by a blank, also when nothing comes after it.
+        let draft = box.text.isEmpty ? box.draft : refused.composerText
         guard isComposerOpen(for: refused.cascadeId) else {
             // Only the open conversation has files in its composer. Words without their files would be another message.
             if refused.attachments.isEmpty, savedDraft(forCascadeId: refused.cascadeId).isEmpty {
-                saveDraft(refused.composerText, forCascadeId: refused.cascadeId)
+                setPickedCommands(box.picked, forCascadeId: refused.cascadeId)
+                saveDraft(draft, forCascadeId: refused.cascadeId)
             }
             return
         }
         guard typedInComposer.isEmpty, composerAttachments.isEmpty, !hasWorkflowInComposer, !isEditingQueuedMessage else { return }
-        composerDraftText = refused.composerText
+        setPickedCommands(box.picked, onHome: false)
+        composerDraftText = draft
         composerAttachments = refused.attachments
     }
 

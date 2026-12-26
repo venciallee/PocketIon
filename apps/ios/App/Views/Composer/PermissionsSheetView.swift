@@ -776,6 +776,16 @@ public struct SlashCommandMenuOverlayView: View {
         .background((showHomeBackdrop ? AntigravityTheme.canvasObsidian : Color.clear).ignoresSafeArea())
     }
 
+    private func useAsDraft(_ command: String) {
+        let isOnHome = store.activeRoute == .tabRoot
+        store.setPickedCommands([command], onHome: isOnHome)
+        if isOnHome {
+            store.homeDraftText = "\(command) "
+        } else {
+            store.composerDraftText = "\(command) "
+        }
+    }
+
     private var slashMenuCardContent: some View {
         VStack(alignment: .leading, spacing: PocketIonSpacing.s6) {
             Text(lang.t("Actions", "快捷指令"))
@@ -790,10 +800,8 @@ public struct SlashCommandMenuOverlayView: View {
                     AntigravityHaptics.selection()
                     if let onSelectCommand {
                         onSelectCommand(item.cmd)
-                    } else if store.activeRoute == .tabRoot {
-                        store.homeDraftText = "\(item.cmd) "
                     } else {
-                        store.composerDraftText = "\(item.cmd) "
+                        useAsDraft(item.cmd)
                     }
                     onDismiss?()
                 } label: {
@@ -838,10 +846,8 @@ public struct SlashCommandMenuOverlayView: View {
                         AntigravityHaptics.selection()
                         if let onSelectCommand {
                             onSelectCommand(item.cmd)
-                        } else if store.activeRoute == .tabRoot {
-                            store.homeDraftText = "\(item.cmd) "
                         } else {
-                            store.composerDraftText = "\(item.cmd) "
+                            useAsDraft(item.cmd)
                         }
                         onDismiss?()
                     } label: {

@@ -5878,7 +5878,7 @@ private struct HomeAutocompleteOverlay: View {
             _ = store.executeImmediateSlashClientAction(cmd)
             return
         }
-        let updated = SlashCommandItem.applySelection(cmd, toDraft: draftState.draftText)
+        let updated = store.pickCommand(cmd, forDraft: draftState.draftText, onHome: true)
         draftState.draftText = updated
         if store.homeDraftText != updated {
             store.homeDraftText = updated
@@ -6109,14 +6109,10 @@ private struct HomeComposerDockSection: View {
                     store.homeDraftText = ""
                 }
                 let attachments = store.composerAttachments
-                let workflowPrefix = store.composerWorkflowCommand?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                let trimmedPrompt = promptText.trimmingCharacters(in: .whitespacesAndNewlines)
-                let combinedPrompt: String = {
-                    if workflowPrefix.isEmpty { return trimmedPrompt }
-                    if trimmedPrompt.isEmpty { return workflowPrefix }
-                    if trimmedPrompt.lowercased().hasPrefix(workflowPrefix.lowercased()) { return trimmedPrompt }
-                    return "\(workflowPrefix) \(trimmedPrompt)"
-                }()
+                let combinedPrompt = PromptCapsule.messageOf(
+                    store.composerWorkflowCommand,
+                    text: promptText.trimmingCharacters(in: .whitespacesAndNewlines)
+                )
                 store.composerWorkflowCommand = nil
                 let cleanTitle = String(combinedPrompt.prefix(48))
                 let fallbackTitle = attachments.first?.label ?? language.t("New Conversation", "新建对话")

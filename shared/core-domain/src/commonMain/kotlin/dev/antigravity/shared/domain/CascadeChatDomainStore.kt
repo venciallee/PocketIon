@@ -302,6 +302,7 @@ public data class CascadeChatState(
     public val draftsByCascadeId: Map<String, String> = emptyMap(),
     public val pendingDraftConversation: PendingDraftConversation? = null,
     public val composerWorkflowCommand: String? = null,
+    public val pickedCommandsByDraft: Map<String, Set<String>> = emptyMap(),
     public val lastFailedSendByCascadeId: Map<String, FailedSendRequest> = emptyMap(),
     public val retryingOutboxByCascadeId: Map<String, OutboxRetryStatus> = emptyMap(),
     public val lastMigratedCascadeIds: Map<String, String> = emptyMap(),
@@ -414,6 +415,16 @@ public data class CascadeChatState(
     public fun draftForCascade(cascadeId: String): String {
         val key = AntigravityCloudDetector.bareCascadeIdentifier(cascadeId)
         return if (key.isEmpty()) "" else draftsByCascadeId[key].orEmpty()
+    }
+
+    /** The commands that were picked from a list for the draft of [cascadeId], blank for Home: chips in front of its text. */
+    public fun pickedCommands(cascadeId: String): Set<String> =
+        pickedCommandsByDraft[AntigravityCloudDetector.bareCascadeIdentifier(cascadeId)].orEmpty()
+
+    internal fun withPickedCommands(cascadeId: String, commands: Set<String>): CascadeChatState {
+        val key = AntigravityCloudDetector.bareCascadeIdentifier(cascadeId)
+        val others = pickedCommandsByDraft - key
+        return copy(pickedCommandsByDraft = if (commands.isEmpty()) others else others + (key to commands))
     }
 
     public companion object {
@@ -2089,6 +2100,12 @@ public class CascadeChatDomainStore(
         persistDrafts(homeDraft = homeDraft, conversationDrafts = conversationDrafts)
     }
 
+    /** The [commands] at the start of the draft of [cascadeId], blank for Home, are chips. None when it is typed by hand. */
+    public fun setPickedCommands(cascadeId: String, commands: Collection<String>) {
+        val picked = commands.mapTo(mutableSetOf()) { it.lowercase() }
+        _state.update { if (it.pickedCommands(cascadeId) == picked) it else it.withPickedCommands(cascadeId, picked) }
+    }
+
     public fun setComposerWorkflowCommand(command: String?) {
         val normalized = command?.trim()?.takeIf { it.isNotEmpty() }
         _state.update { it.copy(composerWorkflowCommand = normalized) }
@@ -2130,7 +2147,7 @@ public class CascadeChatDomainStore(
                 prev.copy(
                     pendingDraftConversation = null,
                     composerWorkflowCommand = null,
-                    draftInputText = "",
+                    draftInputText = if (prev.pendingDraftConversation == null) prev.draftInputText else "",
                     isLoadingSteps = false,
                     isSyncingLatestSteps = false,
                     stepLoadErrorText = null,
@@ -4902,6 +4919,7 @@ public class CascadeChatDomainStore(
         resolveClient: (suspend () -> AntigravityKmpRpcClient?)? = null,
         isDeviceNetworkReachableProvider: (() -> Boolean)? = null,
         onBeforeNetworkDispatch: (suspend () -> Unit)? = null,
+        findMissingSkill: (suspend () -> String?)? = null,
         retryOf: FailedSendRequest? = null,
     ): SendMessageOutcome {
         val trimmed = message.trim()
@@ -5322,6 +5340,7 @@ public class CascadeChatDomainStore(
             var didAllocateServerCascade = false
             var directCloudAtomicSent = false
             try {
+            findMissingSkill?.invoke()?.let { throw MissingSkillException(it) }
             if (targetCascadeId.isEmpty() || effectiveIsOptimisticDraft) {
                 val draftKey = targetCascadeId.takeIf { it.isNotEmpty() && (isOptimisticLocalDraftId(it) || effectiveIsOptimisticDraft) }
                 var ownedStartDeferred: CompletableDeferred<String?>? = null
@@ -5660,7 +5679,8 @@ public class CascadeChatDomainStore(
                 return@coroutineScope SendMessageOutcome(targetCascadeId, dispatchedLive = true, queuedInOutbox = false)
             }
             val isInstanceUnregistered = ProtocolCompatibilityEngine.isInstanceNotRegisteredError(e)
-            val isConfirmedLocalPreExecutionOffline = isInstanceUnregistered || isRefusedBeforeSending(e)
+            val isConfirmedLocalPreExecutionOffline = isInstanceUnregistered || isRefusedBeforeSending(e) ||
+                e is MissingSkillException
             // P0-D: If the phone transitioned offline AFTER the request was already dispatched online
             // (`attemptingOnlineNow == true`), current offline status CANNOT prove the remote host
             // did not receive/execute the write. Treat post-dispatch network loss as Unknown rather
@@ -5817,6 +5837,7 @@ public class CascadeChatDomainStore(
         isDeviceNetworkReachable: Boolean = true,
         isVerificationMode: Boolean = this.isVerificationMode,
         onInFlightSendReadyForStream: ((String) -> Unit)? = null,
+        findMissingSkill: (suspend (FailedSendRequest) -> String?)? = null,
     ): SendMessageOutcome? {
         val targetCascadeId = cascadeId.ifBlank { _state.value.activeCascadeId }
         val failed = _state.value.lastFailedSendByCascadeId[targetCascadeId] ?: return null
@@ -5838,6 +5859,7 @@ public class CascadeChatDomainStore(
                 isDeviceNetworkReachable = isDeviceNetworkReachable,
                 isVerificationMode = isVerificationMode,
                 onInFlightSendReadyForStream = onInFlightSendReadyForStream,
+                findMissingSkill = findMissingSkill,
             )
         } finally {
             retriesInProgress.update { it - targetCascadeId }
@@ -5851,6 +5873,7 @@ public class CascadeChatDomainStore(
         isDeviceNetworkReachable: Boolean,
         isVerificationMode: Boolean,
         onInFlightSendReadyForStream: ((String) -> Unit)?,
+        findMissingSkill: (suspend (FailedSendRequest) -> String?)?,
     ): SendMessageOutcome {
         // Reconcile ambiguous UNKNOWN sends before re-dispatching so we never duplicate an instruction
         // that Desktop already received and executed before the response dropped.
@@ -5907,6 +5930,7 @@ public class CascadeChatDomainStore(
             preserveDraftInput = true,
             onInFlightSendReadyForStream = onInFlightSendReadyForStream,
             clientMessageId = failed.clientMessageId,
+            findMissingSkill = findMissingSkill?.let { find -> { find(failed) } },
             retryOf = if (isKnownAbsent) failed.copy(deliveryStateCode = SendDeliveryState.FAILED.wireValue) else failed,
         )
     }
@@ -6472,6 +6496,7 @@ public class CascadeChatDomainStore(
         onEntryReplayed: ((cascadeId: String, isCloud: Boolean) -> Unit)? = null,
         onEntryFailedPermanently: (suspend (FailedSendRequest) -> Unit)? = null,
         knownSlashCommands: List<SlashCommandItem> = emptyList(),
+        findMissingSkill: (suspend (DurableOutboxEntry) -> String?)? = null,
     ): Int {
         val pending = projectionStorage.loadPendingOutbox()
         if (pending.isEmpty()) {
@@ -6775,6 +6800,7 @@ public class CascadeChatDomainStore(
             try {
                 val activeClient = requireNotNull(client) { "A reachable target needs a client" }
                 if (needsStartCascade) {
+                    findMissingSkill?.invoke(entry)?.let { throw MissingSkillException(it) }
                     try {
                         didCallStartCascade = true
                         val atomicCreatedId = if (entry.isCloud) {
@@ -6951,6 +6977,7 @@ public class CascadeChatDomainStore(
                         )
                     }
                     if (!alreadyCommittedOnServer) {
+                        if (!needsStartCascade) findMissingSkill?.invoke(entry)?.let { throw MissingSkillException(it) }
                         // Recorded before sending: if the app is killed now, the next start checks before it resends.
                         persistedEntry = persistedEntry.copy(
                             wasDispatchedOnline = true,
@@ -7713,7 +7740,7 @@ public class CascadeChatDomainStore(
         e: Throwable,
         isDeviceNetworkReachable: Boolean,
     ): Boolean {
-        if (!isDeviceNetworkReachable) return false
+        if (!isDeviceNetworkReachable || e is MissingSkillException) return false
         if (e is AntigravityRpcError.HttpError && e.isNotSent) return false
         if (isAmbiguousMidFlightTunnelDrop(e)) return true
         if (ProtocolCompatibilityEngine.isInstanceNotRegisteredError(e)) return false
@@ -7749,6 +7776,7 @@ public class CascadeChatDomainStore(
         e: Throwable,
         isDeviceNetworkReachable: Boolean,
     ): Boolean {
+        if (e is MissingSkillException) return false
         if (!isDeviceNetworkReachable) return true
         if (isAmbiguousMidFlightTunnelDrop(e)) return false
         return when (e) {
