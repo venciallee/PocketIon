@@ -5,12 +5,14 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import dev.antigravity.shared.domain.ConnectionState
 import dev.antigravity.shared.model.LaunchMark
 import dev.antigravity.shared.model.LaunchMarkKind
 import dev.antigravity.shared.model.LaunchPage
 import dev.antigravity.shared.model.LaunchPoint
 import dev.antigravity.shared.model.LaunchShow
 import dev.antigravity.shared.model.UeSpec
+import dev.antigravity.shared.protocol.ConnectionLifecyclePhase
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -287,6 +289,19 @@ class LaunchMotionTest {
     }
 
     // ---------------------------------------------------------------- the ions
+
+    @Test
+    fun `a computer is still to be tried until its first try or until there is none`() {
+        val before = ConnectionState()
+        assertTrue(before.isComputerStillToBeTried(isStoreRead = false))
+        assertFalse("there is none", before.isComputerStillToBeTried(isStoreRead = true))
+        val stored = ConnectionState(hasPairedBackend = true)
+        assertTrue(stored.isComputerStillToBeTried(isStoreRead = true))
+        assertFalse("nobody can be asked", stored.copy(isDeviceNetworkReachable = false).isComputerStillToBeTried(isStoreRead = true))
+        listOf(ConnectionLifecyclePhase.Connecting, ConnectionLifecyclePhase.OfflineBackoff(0, 1.0)).forEach { phase ->
+            assertFalse("$phase", stored.copy(lifecyclePhase = phase).isComputerStillToBeTried(isStoreRead = true))
+        }
+    }
 
     @Test
     fun `no rows, one ion`() {

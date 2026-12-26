@@ -15,8 +15,10 @@ import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.requireDensity
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.toSize
+import dev.antigravity.shared.domain.ConnectionState
 import dev.antigravity.shared.model.LaunchMark
 import dev.antigravity.shared.model.LaunchMarkKind
+import dev.antigravity.shared.protocol.ConnectionLifecyclePhase
 
 /**
  * A mark of Home that an ion of the launch turns into, in its [color]. It says where it is, and it is hidden until its ion
@@ -28,6 +30,13 @@ internal fun Modifier.launchMark(color: Color, order: Int?, kind: LaunchMarkKind
     val motion = LocalLaunchMotion.current
     return if (motion == null || order == null) this else then(LaunchMarkElement(motion, color, order, kind))
 }
+
+/**
+ * A computer that this start has not tried yet is neither online nor offline: it is tried as soon as the stored ones are
+ * read, which can take until the sign-in is read too. [isStoreRead]: from then on, without a computer, there is none to try.
+ */
+internal fun ConnectionState.isComputerStillToBeTried(isStoreRead: Boolean): Boolean =
+    lifecyclePhase == ConnectionLifecyclePhase.Disconnected && isDeviceNetworkReachable && (hasPairedBackend || !isStoreRead)
 
 private data class LaunchMarkElement(
     val motion: LaunchMotion,

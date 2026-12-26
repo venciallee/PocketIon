@@ -12,6 +12,7 @@ import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertCountEquals
@@ -46,6 +47,8 @@ import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.RemoteHostInstance
 import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.platform.InMemorySecretStore
+import dev.antigravity.shared.platform.LiveCookieProvider
+import dev.antigravity.shared.platform.NetworkReachabilityStatus
 import dev.antigravity.shared.platform.SavedBackendCredentials
 import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
 import io.ktor.client.HttpClient
@@ -84,6 +87,9 @@ class LaunchIntoHomeUiTest {
     private val hostId = "00000000-0000-0000-0000-000000000010"
     private val background = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val answer = CompletableDeferred<Unit>()
+
+    /** The stored sign-in is read when this is done. Null: at once. */
+    private var signIn: CompletableDeferred<Unit>? = null
     private lateinit var coordinator: AntigravityCoreCoordinator
     private lateinit var motion: LaunchMotion
     private var shownMotion by mutableStateOf<LaunchMotion?>(null)
@@ -166,6 +172,11 @@ class LaunchIntoHomeUiTest {
             autoPreloadConversations = false,
             enableForegroundHeartbeatLoop = false,
             enablePostConnectHydration = false,
+            liveCookieProvider = signIn?.let { read ->
+                object : LiveCookieProvider {
+                    override suspend fun readCookieHeader(targetOrigin: String): String? = null.also { read.await() }
+                }
+            },
             clientFactory = { h, csrf, cookie, authUser, uuid, key, tls ->
                 AntigravityKmpRpcClient(
                     host = h, csrfToken = csrf, sessionCookie = cookie, authUser = authUser, resolvedInstanceUuid = uuid,
@@ -279,7 +290,7 @@ class LaunchIntoHomeUiTest {
         for (y in top until bottom) for (x in 16 until 72) if (after.getPixel(x, y) != without.getPixel(x, y)) different++
         assertEquals("marks from $top to $bottom", 0, different)
         val dot = composeRule.onNodeWithTag("home-unread-item-unread-1").getUnclippedBoundsInRoot()
-        val emerald = AntigravityDesignTokens.extendedColors(darkTheme = false).slotEmerald.toArgb()
+        val emerald = colours.slotEmerald.toArgb()
         val y = ((dot.top + dot.bottom) / 2).value.toInt()
         assertTrue("the dot of the first unread row", (16 until 72).any { x -> after.getPixel(x, y) == emerald })
     }
@@ -336,11 +347,13 @@ class LaunchIntoHomeUiTest {
     private fun computerMarkWidth(): Float =
         composeRule.onNodeWithTag("host-switcher-loading-indicator", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.width
 
-    private fun ionsNow(): Int {
-        var ions = 0
-        composeRule.runOnUiThread { motion.forEachIon(motion.drawnMs) { _, _, _ -> ions++ } }
-        return ions
+    private fun ionColoursNow(): List<Color> = buildList {
+        composeRule.runOnUiThread { motion.forEachIon(motion.drawnMs) { color, _, _ -> add(color) } }
     }
+
+    private fun ionsNow(): Int = ionColoursNow().size
+
+    private val colours = AntigravityDesignTokens.extendedColors(darkTheme = false)
 
     @Test
     fun theComputerAndTheFirstThreeRowsHaveIonsAndLand() {
@@ -349,10 +362,56 @@ class LaunchIntoHomeUiTest {
         frame(8)
         assertEquals("the computer's turns while it waits", 1, ionsNow())
         waitForGo()
-        assertEquals(4, ionsNow())
+        assertEquals(
+            "the ring of a computer that is tried, two that ask, one that is unread",
+            listOf(colours.brandRingStroke, colours.slotAmber, colours.slotAmber, colours.slotEmerald),
+            ionColoursNow(),
+        )
         assertEquals("the real mark is hidden until its ion is there", 0f, computerMarkWidth())
         runToEnd()
         assertEquals("as large as it always is", UeSpec.Computer.MARK.toFloat(), computerMarkWidth())
+        assertMarksAreAllThere()
+    }
+
+    /** Reading the sign-in can take longer than reading the lists. Nobody has asked the computer by then. */
+    @Test
+    fun aComputerThatIsStillToBeTriedHasTheColourOfItsRingFromTheStart() {
+        val read = CompletableDeferred<Unit>()
+        signIn = read
+        open()
+        val seen = mutableSetOf<Color>()
+        fun watch(frames: Int) = repeat(frames) {
+            frame()
+            seen += ionColoursNow()
+        }
+        runBlocking { coordinator.hydrateOfflineCache() }
+        watch(12)
+        assertEquals("Home is there with its lists, its computer isn't read yet", LaunchPage.HOME, motion.page)
+        assertFalse(coordinator.connectionState.value.hasPairedBackend)
+        assertEquals(setOf(colours.brandRingStroke), seen)
+        background.launch { runCatching { coordinator.restoreSavedSession(startSummaryStream = false) } }
+        runBlocking { withTimeout(20_000) { coordinator.isLaunchDataReady.first { it } } }
+        watch(12)
+        assertTrue(coordinator.connectionState.value.hasPairedBackend)
+        assertFalse("the sign-in is still being read", coordinator.connectionState.value.isConnecting)
+        read.complete(Unit)
+        runBlocking { withTimeout(20_000) { coordinator.connectionState.first { it.isConnecting } } }
+        while (motion.isCovering) watch(1)
+        assertEquals(LaunchShow.OPEN, motion.show)
+        seen += ionColoursNow().first()
+        assertEquals("neither green nor coral on the way", setOf(colours.brandRingStroke), seen)
+    }
+
+    @Test
+    fun withoutANetworkTheComputersIonIsCoralAndNothingWaits() {
+        open()
+        coordinator.connectionStore.onNetworkStatusChanged(NetworkReachabilityStatus.Unsatisfied)
+        readStore()
+        waitForGo()
+        assertEquals(300f, requireNotNull(motion.go), 17f)
+        assertEquals(colours.slotCoral, ionColoursNow().first())
+        assertHomeIsWhole()
+        runToEnd()
         assertMarksAreAllThere()
     }
 

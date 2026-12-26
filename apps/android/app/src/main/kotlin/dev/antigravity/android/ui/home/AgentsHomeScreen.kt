@@ -200,6 +200,7 @@ import dev.antigravity.android.ui.connectionLostText
 import dev.antigravity.android.ui.hostStatusText
 import dev.antigravity.android.ui.text
 import dev.antigravity.android.ui.launch.LocalLaunchMotion
+import dev.antigravity.android.ui.launch.isComputerStillToBeTried
 import dev.antigravity.android.ui.launch.launchMark
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
@@ -394,6 +395,7 @@ fun AgentsHomeScreen(
     val readWave = remember(hostScope) { HomeReadWave() }
     val failedApprovalReasons = remember(hostScope) { mutableStateMapOf<String, String>() }
     val launchMotion = LocalLaunchMotion.current
+    val isStoreRead by coordinator.isLaunchDataReady.collectAsStateWithLifecycle()
     val homeMotion = when {
         coordinator.isVerificationMode -> HomeMotion.NONE
         style.reducedMotion -> HomeMotion.FADE
@@ -1503,7 +1505,9 @@ fun AgentsHomeScreen(
                                 cloud = hostScope == AgentsHostFilterScope.AntigravityCloud ||
                                     (hostScope == AgentsHostFilterScope.AllHosts && showsCloudOnly),
                             )
-                            val isHostRing = shownStatus.hostPillMark == PocketIonHostMark.RING
+                            // The ion doesn't go through the colours of a computer that nobody has asked yet.
+                            val isRingAtLaunch = shownStatus.hostPillMark == PocketIonHostMark.RING ||
+                                connectionState.isComputerStillToBeTried(isStoreRead)
                             PocketIonHostPill(
                                 name = if (shownStatus.reason == HostStatusReason.NO_NETWORK) UeWords.noNetwork(lang) else hostName,
                                 spokenName = hostName,
@@ -1511,9 +1515,9 @@ fun AgentsHomeScreen(
                                 mark = shownStatus.hostPillMark,
                                 slot = hostSlot,
                                 markModifier = Modifier.launchMark(
-                                    color = if (isHostRing) colors.brandRingStroke else hostSlot.fillColor(colors),
+                                    color = if (isRingAtLaunch) colors.brandRingStroke else hostSlot.fillColor(colors),
                                     order = 0,
-                                    kind = if (isHostRing) LaunchMarkKind.ICON else LaunchMarkKind.DOT,
+                                    kind = if (isRingAtLaunch) LaunchMarkKind.ICON else LaunchMarkKind.DOT,
                                 ),
                                 steadyWords = steadyHostPillWords(lang),
                                 switchLabel = if (showHostChevron) tr("Switch host", "切换主机") else null,
