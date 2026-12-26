@@ -250,8 +250,13 @@ class AlertWordsUiTest(private val language: AppLanguage) {
             composeRule.onAllNodesWithTag("action-feedback-snackbar-action").fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.onNode(isDialog()).assertDoesNotExist()
-        val what = if (language.isChinese) "还原文件" else "revert the file"
-        composeRule.onNode(hasText("${UeWords.couldnt(what, language)} · ", substring = true)).assertIsDisplayed()
+        val computer = checkNotNull(host.coordinator.connectionStore.state.value.activeHost).hostname
+        val said = if (language.isChinese) {
+            "无法还原 limiter.go · $computer 返回了错误。"
+        } else {
+            "Couldn’t revert limiter.go · $computer answered with an error."
+        }
+        composeRule.onNode(hasText(said)).assertIsDisplayed()
         composeRule.onNodeWithTag("action-feedback-snackbar-action").assertTextEquals(UeWords.retry(language))
         assertEquals(1, host.coordinator.reviewStore.state.value.diffs.size)
     }

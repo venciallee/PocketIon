@@ -1222,10 +1222,7 @@ internal suspend fun openWithOtherApp(
     val viewIntent = Intent(Intent.ACTION_VIEW)
         .setDataAndType(uri, mimeType)
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    val chooser = Intent.createChooser(viewIntent, chooserTitle)
-    val activity = context.findActivity()
-    if (activity == null) chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    (activity ?: context).startActivity(chooser)
+    context.startFromPage(Intent.createChooser(viewIntent, chooserTitle))
     OpenWithResult.OPENED
 } catch (cancelled: CancellationException) {
     throw cancelled
@@ -1282,6 +1279,16 @@ internal tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
     else -> null
+}
+
+/** Retry in a toast can come after a rotation, when the activity of the page is gone. */
+internal fun Context.startFromPage(intent: Intent) {
+    val activity = findActivity()
+    if (activity != null && !activity.isDestroyed) {
+        activity.startActivity(intent)
+    } else {
+        (activity?.applicationContext ?: this).startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
 }
 
 private const val CODE_PREVIEW_LINES_PER_BLOCK = 60

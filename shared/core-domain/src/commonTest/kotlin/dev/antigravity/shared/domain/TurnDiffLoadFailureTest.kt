@@ -146,18 +146,19 @@ class TurnDiffLoadFailureTest {
     }
 
     @Test
-    fun aFileThatCouldNotBeRevertedIsBackInTheListWithTheReason() = runTest {
+    fun aFileThatCouldNotBeRevertedIsBackInTheListAndTheOneWhoAskedHearsWhy() = runTest {
         withContext(Dispatchers.Default) {
             val notices = mutableListOf<String>()
             val store = ReviewAndVcsStore(onCapabilityError = { notices += it }, computerName = { "MacBook Pro" })
             store.refreshTurnDiff(clientResponding(HttpStatusCode.GatewayTimeout), "cas-diff-fail", fallbackSteps = listOf(editStep()))
             val path = store.state.value.diffs.single().filePath
 
-            assertFalse(store.discardFile(clientResponding(HttpStatusCode.InternalServerError), "cas-diff-fail", path))
+            val refusal = store.discardFile(clientResponding(HttpStatusCode.InternalServerError), "cas-diff-fail", path)
+            assertEquals(HttpStatusCode.InternalServerError.value, (refusal as? AntigravityRpcError.HttpError)?.statusCode)
             assertEquals(listOf(path), store.state.value.diffs.map { it.filePath })
-            assertEquals("Couldn’t revert the file · host error", notices.single())
+            assertTrue(notices.isEmpty(), "The toast with Retry says it, so nothing says it twice")
 
-            assertTrue(store.discardFile(clientResponding(HttpStatusCode.OK, body = "{}"), "cas-diff-fail", path))
+            assertNull(store.discardFile(clientResponding(HttpStatusCode.OK, body = "{}"), "cas-diff-fail", path))
             assertTrue(store.state.value.diffs.isEmpty())
         }
     }

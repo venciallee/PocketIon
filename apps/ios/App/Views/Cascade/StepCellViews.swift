@@ -190,7 +190,7 @@ public struct UserPromptContextBubbleView: View {
             base
         } else {
             base
-                .pocketIonAlert(.revertConversation(lang), isPresented: $isConfirmingRevert, language: lang) {
+                .pocketIonAlert(.revertConversation(lang, files: []), isPresented: $isConfirmingRevert, language: lang) {
                     guard let stepIndex else { return }
                     store?.revertConversationToStep(
                         stepIndex - 1,
@@ -248,16 +248,7 @@ public struct UserPromptContextBubbleView: View {
                         }
                     #endif
                 }
-                .sheet(
-                    isPresented: Binding(
-                        get: { attachedArtifactURI != nil },
-                        set: { if !$0 { attachedArtifactURI = nil } }
-                    )
-                ) {
-                    if let uri = attachedArtifactURI {
-                        RemoteArtifactPreviewSheet(uri: uri, store: store)
-                    }
-                }
+                .remoteArtifactCover(uri: $attachedArtifactURI, store: store)
         }
     }
 
@@ -3264,16 +3255,7 @@ public struct CascadeStepCellView: View {
             base
         } else {
             base
-                .sheet(
-                    isPresented: Binding(
-                        get: { previewArtifactURI != nil },
-                        set: { if !$0 { previewArtifactURI = nil } }
-                    )
-                ) {
-                    if let uri = previewArtifactURI {
-                        RemoteArtifactPreviewSheet(uri: uri, store: store)
-                    }
-                }
+                .remoteArtifactCover(uri: $previewArtifactURI, store: store)
         }
     }
 

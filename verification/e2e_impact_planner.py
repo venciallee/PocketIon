@@ -148,8 +148,9 @@ ALL_XCUITESTS: list[str] = [
     "testDeletingAnAutomationNamesIt",
     "testPinningOffersUndoInTheToast",
     "testSuggestionsAndToastKeepClearOfAHighComposer",
+    "testAToastOnHomeKeepsClearOfTheComposer",
     "testABannerHasOneButtonAndAWayToCloseIt",
-    "testTheDiagnosticsAreInTheMenuOfTheVersionBanner",
+    "testATapOnTheVersionBannerLeadsToTheDiagnostics",
     "testSuggestionsStayOpenWhenNothingMatches",
     "testEveryFullScreenViewHasCloseAtTheLeftAndShareAtTheRight",
     "testAFullScreenTextClosesByASwipeOnlyFromItsTop",
@@ -170,6 +171,7 @@ ALL_XCUITESTS: list[str] = [
     "testNewProjectAndItsFolderOpenInsideTheProjectSheet",
     "testModelIsChosenWithOneTapAndGoesOnInsideItsSheet",
     "testARefreshOfTheModelsThatFailsSaysWhy",
+    "testAPictureOpenedFromALinkShowsTheToastOverIt",
     # AntigravityTopOfListUITests.swift, an extension of the same class
     "testEarlierMessagesTakeTheSameRoomInEveryState",
     "testEarlierMessagesSayWhatTheyDoAndWhatCanBeDoneIsAButton",

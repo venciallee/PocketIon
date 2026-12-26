@@ -6,7 +6,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import dev.antigravity.android.core.ui.components.LocalPocketIonToast
-import dev.antigravity.android.core.ui.components.PocketIonSnackbarHost
+import dev.antigravity.android.ui.AppToastHost
 import dev.antigravity.android.ui.rememberPocketIonToast
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 
@@ -16,7 +16,7 @@ internal fun AppToastTestHost(coordinator: AntigravityCoreCoordinator, content: 
     CompositionLocalProvider(LocalPocketIonToast provides rememberPocketIonToast(coordinator)) {
         Box {
             content()
-            PocketIonSnackbarHost(Modifier.align(Alignment.BottomCenter))
+            AppToastHost(Modifier.align(Alignment.BottomCenter))
         }
     }
 }

@@ -54,6 +54,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -104,6 +105,7 @@ import dev.antigravity.android.ui.links.openOrTell
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.ActionFeedbackKind
 import dev.antigravity.shared.model.AppDistributionChannel
+import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.AppUpdateCheckResult
 import dev.antigravity.shared.model.AppUpdateStatus
 import dev.antigravity.shared.model.OpenSourceLicenseNotice
@@ -112,6 +114,7 @@ import dev.antigravity.shared.model.PocketIonAppMetadata
 import dev.antigravity.shared.model.PocketIonFeatureCatalog
 import dev.antigravity.shared.model.PocketIonLicenseCatalog
 import dev.antigravity.shared.model.UeSpec
+import dev.antigravity.shared.model.UeWords
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -221,9 +224,9 @@ private enum class AboutActiveSheet {
     UPDATE_AVAILABLE,
 }
 
-private fun PocketIonToast.showUpdateCheckFailed(onRetry: () -> Unit) = showError(
-    textEn = "Couldn’t check for updates. Check your connection.",
-    textZh = "无法检查更新，请检查网络连接。",
+private fun PocketIonToast.showUpdateCheckFailed(onRetry: () -> Unit): String = showError(
+    textEn = UeWords.couldnt("check for updates", AppLanguage.ENGLISH) + ". Check your connection.",
+    textZh = UeWords.couldnt("检查更新", AppLanguage.ZH_HANS) + "，请检查网络连接。",
     onRetry = onRetry,
 )
 
@@ -274,11 +277,17 @@ fun AboutPocketIonScreen(
     val privacyPolicy = tr("the privacy policy", "隐私政策")
     fun openLink(url: String, name: String) = uriHandler.openOrTell(url, name, coordinator)
 
+    // Its Retry checks from this page, so it goes with the page.
+    var failedCheckToast by remember { mutableStateOf<String?>(null) }
+    DisposableEffect(toast) {
+        onDispose { failedCheckToast?.let(toast::dismiss) }
+    }
+
     fun checkForUpdate() {
         if (isCheckingUpdate) return
         didPerformManualCheck = true
         isCheckingUpdate = true
-        toast.scope.launch {
+        scope.launch {
             try {
                 val result = coordinator.checkForAppUpdate(
                     currentVersion = BuildConfig.VERSION_NAME,
@@ -294,12 +303,14 @@ fun AboutPocketIonScreen(
                         textEn = "PocketIon v${result.currentVersion} is up to date",
                         textZh = "当前已是最新版本 v${result.currentVersion}",
                     )
-                    AppUpdateStatus.FAILED -> toast.showUpdateCheckFailed(onRetry = ::checkForUpdate)
+                    AppUpdateStatus.FAILED -> {
+                        failedCheckToast = toast.showUpdateCheckFailed(onRetry = ::checkForUpdate)
+                    }
                 }
             } catch (c: CancellationException) {
                 throw c
             } catch (_: Throwable) {
-                toast.showUpdateCheckFailed(onRetry = ::checkForUpdate)
+                failedCheckToast = toast.showUpdateCheckFailed(onRetry = ::checkForUpdate)
             } finally {
                 isCheckingUpdate = false
             }

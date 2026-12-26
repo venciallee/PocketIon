@@ -47,6 +47,7 @@ public struct AgentsHomeViewController: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(LaunchMotion.self) private var launch: LaunchMotion?
+    @Environment(PocketIonToastGround.self) private var toastGround: PocketIonToastGround?
     private let initialShowGlobalSearch: Bool
     @State private var homeListOrder: [String] = []
     @State private var activeHomeSheet: HomeModalSheet?
@@ -480,6 +481,10 @@ public struct AgentsHomeViewController: View {
             .padding(.top, PocketIonSpacing.s2)
             .padding(.bottom, PocketIonSpacing.s8)
             .antigravityReadableContentWidth()
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { newHeight in
+                guard let toastGround, abs(toastGround.home - newHeight) > 1 else { return }
+                toastGround.home = newHeight
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // Also behind the keyboard: its top corners are round and show what is under them.

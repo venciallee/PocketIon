@@ -471,36 +471,47 @@ extension AntigravitySessionStore {
         }
         activeRoute = .cascadeChat(cid)
 
-        let storeRef = projectionStore
-        let clientRef = rpcClient
-        let isLive = isLiveBackendActive
         let entry = OutboxEntry(
             cascadeId: cid,
             kind: .planComments,
             messageText: "Sent \(commentsSnapshot.count) plan review comments"
         )
+        sendReviewComments(entry) { client in
+            try await client.sendPlanReviewComments(cascadeId: cid, comments: commentsSnapshot)
+        }
+    }
+
+    /// They stay in the outbox until the computer has them, and Retry sends the same ones.
+    private func sendReviewComments(
+        _ entry: OutboxEntry,
+        send: @escaping @Sendable (AntigravityRPCClient) async throws -> Void
+    ) {
+        let clientRef = rpcClient
+        let storeRef = projectionStore
+        let isLive = isLiveBackendActive
         Task { [weak self] in
             await storeRef.enqueueOutbox(entry)
-            if let clientRef {
-                do {
-                    try await clientRef.sendPlanReviewComments(cascadeId: cid, comments: commentsSnapshot)
-                    await self?.refreshHostCapabilitiesFromClient()
-                    await storeRef.removeOutboxEntry(id: entry.id)
-                } catch {
-                    if !isLive {
-                        await storeRef.removeOutboxEntry(id: entry.id)
-                        return
-                    }
-                    guard let self else { return }
-                    await self.handleLiveCapabilityWriteError(
-                        error,
-                        capability: .turnDiff,
-                        couldnt: self.appearancePreferences.language.t("send your comments", "发送评论"),
-                        computer: self.conversationComputerName(of: cid)
-                    )
-                }
-            } else {
+            guard let clientRef else {
                 await storeRef.removeOutboxEntry(id: entry.id)
+                return
+            }
+            do {
+                try await send(clientRef)
+                await self?.refreshHostCapabilitiesFromClient()
+                await storeRef.removeOutboxEntry(id: entry.id)
+            } catch {
+                guard isLive else {
+                    await storeRef.removeOutboxEntry(id: entry.id)
+                    return
+                }
+                guard let self else { return }
+                await self.handleLiveCapabilityWriteError(
+                    error,
+                    capability: .turnDiff,
+                    what: ("send your comments", "发送评论"),
+                    computer: self.conversationComputerName(of: entry.cascadeId),
+                    retry: { [weak self] in self?.sendReviewComments(entry, send: send) }
+                )
             }
         }
     }
@@ -569,33 +580,8 @@ extension AntigravitySessionStore {
 
         if sendImmediately {
             let cid = activeCascadeId
-            let clientRef = rpcClient
-            let storeRef = projectionStore
-            let isLive = isLiveBackendActive
-            let entry = OutboxEntry(cascadeId: cid, kind: .diffComments, messageText: comment.body)
-            Task { [weak self] in
-                await storeRef.enqueueOutbox(entry)
-                if let clientRef {
-                    do {
-                        try await clientRef.sendDiffReviewComments(cascadeId: cid, comments: [comment])
-                        await self?.refreshHostCapabilitiesFromClient()
-                        await storeRef.removeOutboxEntry(id: entry.id)
-                    } catch {
-                        if !isLive {
-                            await storeRef.removeOutboxEntry(id: entry.id)
-                            return
-                        }
-                        guard let self else { return }
-                        await self.handleLiveCapabilityWriteError(
-                            error,
-                            capability: .turnDiff,
-                            couldnt: self.appearancePreferences.language.t("send your comment", "发送评论"),
-                            computer: self.conversationComputerName(of: cid)
-                        )
-                    }
-                } else {
-                    await storeRef.removeOutboxEntry(id: entry.id)
-                }
+            sendReviewComments(OutboxEntry(cascadeId: cid, kind: .diffComments, messageText: comment.body)) { client in
+                try await client.sendDiffReviewComments(cascadeId: cid, comments: [comment])
             }
         }
     }
@@ -642,11 +628,17 @@ extension AntigravitySessionStore {
                 await self.handleLiveCapabilityWriteError(
                     error,
                     capability: .turnDiff,
-                    couldnt: self.appearancePreferences.language.t("revert this change", "还原这处更改"),
+                    what: ("revert this change", "还原这处更改"),
                     computer: self.conversationComputerName(of: cid)
                 )
             }
         }
+    }
+
+    private func revertDiffFile(_ filePath: String) {
+        guard let idx = activeTurnDiffs.firstIndex(where: { $0.filePath == filePath }) else { return }
+        selectedDiffFileIndex = idx
+        revertCurrentDiffFile()
     }
 
     public func revertCurrentDiffFile() {
@@ -687,8 +679,9 @@ extension AntigravitySessionStore {
                 await self.handleLiveCapabilityWriteError(
                     error,
                     capability: .turnDiff,
-                    couldnt: self.appearancePreferences.language.t("revert the file", "还原文件"),
-                    computer: self.conversationComputerName(of: cid)
+                    what: ("revert \((removed.filePath as NSString).lastPathComponent)", "还原 \((removed.filePath as NSString).lastPathComponent)"),
+                    computer: self.conversationComputerName(of: cid),
+                    retry: { [weak self] in self?.revertDiffFile(removed.filePath) }
                 )
             }
         }
@@ -1186,8 +1179,9 @@ extension AntigravitySessionStore {
                     await self.handleLiveCapabilityWriteError(
                         error,
                         capability: .permissionPreset,
-                        couldnt: self.appearancePreferences.language.t("update this conversation’s permissions", "更新当前对话的权限"),
-                        computer: self.conversationComputerName(of: cid)
+                        what: ("update this conversation’s permissions", "更新当前对话的权限"),
+                        computer: self.conversationComputerName(of: cid),
+                        retry: { [weak self] in self?.setConversationPermissionPreset(preset, for: cid) }
                     )
                 }
             }
@@ -1576,6 +1570,16 @@ extension AntigravitySessionStore {
         }
     }
 
+    private func setDiffFileStaged(_ filePath: String, isStaged: Bool) {
+        guard let idx = activeTurnDiffs.firstIndex(where: { $0.filePath == filePath && $0.isStaged != isStaged }) else { return }
+        toggleStageDiffFile(at: idx)
+    }
+
+    private func discardDiffFile(_ filePath: String) {
+        guard let idx = activeTurnDiffs.firstIndex(where: { $0.filePath == filePath }) else { return }
+        discardDiffFile(at: idx)
+    }
+
     public func toggleStageDiffFile(at index: Int? = nil) {
         let idx = index ?? selectedDiffFileIndex
         guard activeTurnDiffs.indices.contains(idx) else { return }
@@ -1599,13 +1603,13 @@ extension AntigravitySessionStore {
                 if let revertIdx = self.activeTurnDiffs.firstIndex(where: { $0.filePath == filePath }) {
                     self.activeTurnDiffs[revertIdx].isStaged = previousStaged
                 }
+                let fileName = (filePath as NSString).lastPathComponent
                 await self.handleLiveCapabilityWriteError(
                     error,
                     capability: .gitVcs,
-                    couldnt: nowStaged
-                        ? self.appearancePreferences.language.t("stage the file", "暂存文件")
-                        : self.appearancePreferences.language.t("unstage the file", "取消暂存文件"),
-                    computer: self.conversationComputerName(of: cid)
+                    what: (nowStaged ? "stage \(fileName)" : "unstage \(fileName)", nowStaged ? "暂存 \(fileName)" : "取消暂存 \(fileName)"),
+                    computer: self.conversationComputerName(of: cid),
+                    retry: { [weak self] in self?.setDiffFileStaged(filePath, isStaged: nowStaged) }
                 )
             }
         }
@@ -1634,8 +1638,9 @@ extension AntigravitySessionStore {
                 await self.handleLiveCapabilityWriteError(
                     error,
                     capability: .gitVcs,
-                    couldnt: self.appearancePreferences.language.t("discard the changes", "丢弃更改"),
-                    computer: self.conversationComputerName(of: cid)
+                    what: ("revert \((removed.filePath as NSString).lastPathComponent)", "还原 \((removed.filePath as NSString).lastPathComponent)"),
+                    computer: self.conversationComputerName(of: cid),
+                    retry: { [weak self] in self?.discardDiffFile(removed.filePath) }
                 )
             }
         }
@@ -1649,7 +1654,7 @@ extension AntigravitySessionStore {
         let branch = activeSummary?.branchName ?? "main"
         return await performLiveCapabilityWrite(
             capability: .gitVcs,
-            couldnt: appearancePreferences.language.t("commit the changes", "提交更改"),
+            what: ("commit the changes", "提交更改"),
             computer: conversationComputerName(of: cid),
             offlineResult: {
                 GitCommitResult(
@@ -1680,7 +1685,7 @@ extension AntigravitySessionStore {
         let branch = activeSummary?.branchName ?? "main"
         return await performLiveCapabilityWrite(
             capability: .gitVcs,
-            couldnt: appearancePreferences.language.t("push the branch", "推送分支"),
+            what: ("push the branch", "推送分支"),
             computer: conversationComputerName(of: cid),
             offlineResult: { true },
             remote: { client in
@@ -2451,8 +2456,9 @@ extension AntigravitySessionStore {
                 await self.handleLiveCapabilityWriteError(
                     error,
                     capability: .customizationsCatalog,
-                    couldnt: self.appearancePreferences.language.t("restart the MCP server", "重启 MCP 服务器"),
-                    computer: self.customizationsHostName
+                    what: ("restart \(serverName)", "重启 \(serverName)"),
+                    computer: self.customizationsHostName,
+                    retry: { [weak self] in self?.restartMcpServer(serverName) }
                 )
             }
         }
@@ -2489,11 +2495,13 @@ extension AntigravitySessionStore {
                    let idx = self.customizations.plugins.firstIndex(where: { $0.id == pluginId }) {
                     self.customizations.plugins[idx] = prev
                 }
+                let name = previousPlugin?.name ?? pluginId
                 await self.handleLiveCapabilityWriteError(
                     error,
                     capability: .customizationsCatalog,
-                    couldnt: self.appearancePreferences.language.t("change this plugin", "更改这个插件"),
-                    computer: self.customizationsHostName
+                    what: (isEnabled ? "turn on \(name)" : "turn off \(name)", isEnabled ? "开启 \(name)" : "关闭 \(name)"),
+                    computer: self.customizationsHostName,
+                    retry: { [weak self] in self?.togglePlugin(pluginId, isEnabled: isEnabled) }
                 )
             }
         }
@@ -2525,8 +2533,9 @@ extension AntigravitySessionStore {
                 await self.handleLiveCapabilityWriteError(
                     error,
                     capability: .customizationsCatalog,
-                    couldnt: self.appearancePreferences.language.t("install the plugin", "安装插件"),
-                    computer: self.customizationsHostName
+                    what: ("install \(previousPlugin?.name ?? pluginId)", "安装 \(previousPlugin?.name ?? pluginId)"),
+                    computer: self.customizationsHostName,
+                    retry: { [weak self] in self?.installPlugin(pluginId) }
                 )
             }
         }

@@ -101,6 +101,7 @@ import dev.antigravity.shared.model.AutomationSectionKind
 import dev.antigravity.shared.model.CloudTriggerAuthState
 import dev.antigravity.shared.model.ComputerWords
 import dev.antigravity.shared.model.TriggerCredentialExpiryStatus
+import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeTime
 import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
@@ -108,6 +109,7 @@ import dev.antigravity.shared.protocol.currentTimeMillis
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -376,7 +378,7 @@ fun AutomationsScreen(
                         val unavailableHosts = workspaceState.unavailableAutomationHostNames
                         val signInHosts = workspaceState.signInRequiredAutomationHostNames
                         val loadErr = workspaceState.automationsLoadError
-                            ?: workspaceState.lastCapabilityError
+                            ?: workspaceState.anyAutomationActionError
                             ?: signInHosts.takeIf { it.isNotEmpty() }?.let { hosts ->
                                 ComputerWords.fillAll(
                                     tr(
@@ -429,6 +431,7 @@ fun AutomationsScreen(
                         } else if (!authNotice.isNullOrEmpty()) {
                             CloudTriggerAuthNoticeBanner(
                                 notice = authNotice,
+                                isError = workspaceState.cloudTriggerAuthNoticeIsError,
                                 onDismiss = { coordinator.clearCloudTriggerAuthNotice() },
                             )
                         }
@@ -514,7 +517,7 @@ fun AutomationsScreen(
                             offlineHosts = workspaceState.offlineAutomationHostNames,
                             // With an error, the banner above already offers a retry.
                             offersRetry = !workspaceState.hasLoadedAutomations &&
-                                workspaceState.automationsLoadError == null && workspaceState.lastCapabilityError == null,
+                                workspaceState.automationsLoadError == null && workspaceState.anyAutomationActionError == null,
                             onRetry = {
                                 scope.launch(start = CoroutineStart.UNDISPATCHED) {
                                     coordinator.refreshAutomations(silent = false)
@@ -747,12 +750,18 @@ private fun CloudTriggerCredentialExpiryBanner(
     )
 }
 
-/** What didn't work while an account was connected or credentials were refreshed. */
+/** How connecting an account or refreshing credentials ended. What isn't an error, like stopping halfway, leaves by itself. */
 @Composable
-private fun CloudTriggerAuthNoticeBanner(notice: String, onDismiss: () -> Unit) {
+internal fun CloudTriggerAuthNoticeBanner(notice: String, isError: Boolean, onDismiss: () -> Unit) {
+    if (!isError) {
+        LaunchedEffect(notice) {
+            delay(UeSpec.Toast.NOTICE)
+            onDismiss()
+        }
+    }
     PocketIonStatusBanner(
         title = localizedCloudTriggerNotice(notice),
-        tone = PocketIonBannerTone.ERROR,
+        tone = if (isError) PocketIonBannerTone.ERROR else PocketIonBannerTone.WARNING,
         onDismiss = onDismiss,
         dismissTestTag = "btn-cloud-trigger-auth-notice-dismiss",
         modifier = Modifier.testTag("banner-cloud-trigger-auth-notice"),
@@ -1360,6 +1369,7 @@ fun AutomationDetailScreen(
                         } catch (_: Throwable) {
                             // Rollback & error surfaced via coordinator.workspaceStore
                         }
+                        coordinator.presentAutomationActionError(automation.id)
                     }
                     onBack()
                 },

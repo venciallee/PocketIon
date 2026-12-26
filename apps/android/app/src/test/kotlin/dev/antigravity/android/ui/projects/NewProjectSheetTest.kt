@@ -16,6 +16,7 @@ import dev.antigravity.android.core.ui.components.SheetHeader
 import dev.antigravity.android.core.ui.components.SheetKind
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.ui.automations.AutomationLiveHost
+import dev.antigravity.shared.model.ActionFeedbackKind
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
@@ -103,7 +104,7 @@ class NewProjectSheetTest {
         composeRule.waitUntil("the computer has no project", WAIT_MS) {
             host.coordinator.workspaceStore.state.value.projects.any { it.name == NAME && it.localProjectId != null }
         }
-        assertNull(host.coordinator.capabilityErrorBanner.value)
+        assertNull(host.coordinator.currentActionFeedback.value)
     }
 
     @Test
@@ -111,7 +112,9 @@ class NewProjectSheetTest {
         host.failingMethods["CreateProject"] = HttpStatusCode.InternalServerError
         create()
         host.gate?.complete(Unit)
-        composeRule.waitUntil("nobody is told", WAIT_MS) { host.coordinator.capabilityErrorBanner.value != null }
+        composeRule.waitUntil("nobody is told", WAIT_MS) {
+            host.coordinator.currentActionFeedback.value?.kind == ActionFeedbackKind.NOTICE
+        }
         assertFalse("it stays in the list", NAME in projects())
     }
 

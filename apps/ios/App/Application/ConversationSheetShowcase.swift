@@ -155,7 +155,8 @@ struct ConversationSheetShowcase: View {
                         serverVersion: "2.31.2", range: .current, dismissKey: nil
                     ),
                     hostName: "MacBook Pro", appVersion: "1.0", lang: store.appearancePreferences.language,
-                    onRetryCheck: {}
+                    onRetryCheck: {},
+                    onCopied: {}
                 )
             case .sideQuestion:
                 SideQuestionSheetView(store: store)

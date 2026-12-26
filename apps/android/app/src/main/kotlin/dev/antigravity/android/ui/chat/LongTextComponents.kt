@@ -30,7 +30,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -67,8 +66,6 @@ import dev.antigravity.shared.model.LongTextCard
 import dev.antigravity.shared.model.LongTextLayout
 import dev.antigravity.shared.model.UeWords
 import kotlin.math.max
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 /**
  * Computes the device's long-text line limit once from portrait full screen height
@@ -343,11 +340,9 @@ fun LongTextViewerOverlay(
     val colors = style.colors
     val lang = LocalAppLanguage.current
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val toast = LocalPocketIonToast.current
 
     val card = presentation.card
-    var didCopy by remember(presentation.sourceId) { mutableStateOf(false) }
 
     val chunks = remember(card.text, card.layout) {
         when (card.layout) {
@@ -362,11 +357,6 @@ fun LongTextViewerOverlay(
     fun copyExactText() {
         val mgr = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         mgr?.setPrimaryClip(ClipData.newPlainText(card.title, card.text))
-        didCopy = true
-        scope.launch {
-            delay(1500L)
-            didCopy = false
-        }
     }
 
     fun shareExactText() = toast.attempt(whatEn = "share this text", whatZh = "分享这段文本") {
@@ -396,8 +386,7 @@ fun LongTextViewerOverlay(
                 )
             }
             PocketIonFrameCopyButton(
-                didCopy = didCopy,
-                onClick = ::copyExactText,
+                onCopy = ::copyExactText,
                 modifier = Modifier.testTag("btn-long-text-copy"),
             )
         },

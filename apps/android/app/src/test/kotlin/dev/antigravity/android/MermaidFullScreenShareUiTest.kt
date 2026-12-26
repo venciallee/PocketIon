@@ -26,6 +26,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -42,6 +43,9 @@ class MermaidFullScreenShareUiTest {
 
     private val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
     private val source = "flowchart LR\n  A[Read the limits] --> B[Take a token] --> C[Answer]"
+
+    @Before
+    fun attachProvider() = attachArtifactPreviewProvider()
 
     @Test
     fun theDiagramIsSharedAsAPictureAndItsSourceIsCopied() {
@@ -126,6 +130,7 @@ class MermaidFullScreenShareUiTest {
     private fun nextActivity(): Intent {
         var started: Intent? = null
         composeRule.waitUntil(5_000) {
+            composeRule.waitForIdle()
             started = shadowOf(composeRule.activity).nextStartedActivity
             started != null
         }

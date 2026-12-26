@@ -127,7 +127,6 @@ import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.shared.model.MissingSkill
 import dev.antigravity.shared.model.PromptCapsule
 import dev.antigravity.shared.model.PromptCapsuleKind
-import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeWords
 import kotlin.math.roundToInt
 import dev.antigravity.android.core.ui.components.AntigravityFileIcon
@@ -316,6 +315,7 @@ internal fun CascadeStepItemView(
                             {
                                 openFullScreen(
                                     CommandOutputFullScreenPreview(
+                                        sentence = cmdSentence.text,
                                         commandLine = executedCmd.commandLine,
                                         output = executedCmd.outputPreview.orEmpty(),
                                         exitCode = executedCmd.exitCode,
@@ -1708,6 +1708,8 @@ internal fun StepsRailWaitingRow(
 }
 
 internal data class CommandOutputFullScreenPreview(
+    /** What the step says of itself, "Ran the load test". */
+    val sentence: String = "",
     val commandLine: String,
     val output: String,
     val exitCode: Int?,
@@ -2514,6 +2516,7 @@ internal fun EvidenceStepVirtualizedRow(
                         if (onOpenFullScreenCommand != null) {
                             onOpenFullScreenCommand(
                                 CommandOutputFullScreenPreview(
+                                    sentence = sentence.text,
                                     commandLine = cmd.commandLine,
                                     output = cmd.outputPreview.orEmpty(),
                                     exitCode = cmd.exitCode,

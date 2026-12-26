@@ -180,7 +180,8 @@ class AutomationFailureReportingTest {
     @Test
     fun anActionErrorBelongsToItsAutomationOnly() = runTest {
         withContext(Dispatchers.Default) {
-            val store = WorkspaceAndAutomationStore()
+            val toasts = mutableListOf<String>()
+            val store = WorkspaceAndAutomationStore(onCapabilityError = toasts::add)
             store.seedAutomation("auto-a")
 
             store.runAutomationNow(client = rejectingClient(), automationId = "auto-a", followUpPollDelaysMs = listOf(1L))
@@ -188,6 +189,11 @@ class AutomationFailureReportingTest {
             assertTrue(!store.state.value.automationActionError("auto-a").isNullOrBlank())
             assertEquals(null, store.state.value.automationActionError("auto-b"))
             assertEquals(null, store.state.value.automationsLoadError)
+            assertEquals(emptyList<String>(), toasts, "The page says it, so no toast as well")
+
+            // What another toast has said doesn't take it from the page.
+            store.clearToldCapabilityError()
+            assertTrue(!store.state.value.anyAutomationActionError.isNullOrBlank())
         }
     }
 

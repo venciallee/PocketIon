@@ -165,7 +165,6 @@ struct WordStatesShowcase: View {
                         lang: lang,
                         onOpenGuide: {},
                         onRetry: {},
-                        onCopyDiagnostics: {},
                         onDismiss: {}
                     )
                 }
@@ -182,7 +181,8 @@ struct WordStatesShowcase: View {
                     hostName: computer,
                     appVersion: "0.0.1",
                     lang: lang,
-                    onRetryCheck: {}
+                    onRetryCheck: {},
+                    onCopied: {}
                 )
             }
         }

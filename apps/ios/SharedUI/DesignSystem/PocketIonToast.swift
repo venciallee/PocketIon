@@ -196,11 +196,13 @@ public struct PocketIonToast: View {
     }
 }
 
-/// How high the composer and what stands on it are. The chat says it, and the toast over the pages keeps clear of them.
+/// How high the composer and what stands on it are, on each page that has one. The page says it, and the toast over the
+/// pages keeps clear of them.
 @MainActor
 @Observable
 public final class PocketIonToastGround {
-    public var height: CGFloat = 0
+    public var home: CGFloat = 0
+    public var chat: CGFloat = 0
 
     public init() {}
 }
@@ -215,6 +217,10 @@ public struct PocketIonToastLayer: View {
 
     /// Over a page without a composer, and over a full-screen view.
     public static let restingBottomPadding: CGFloat = 18
+
+    public static func bottomPadding(above composer: CGFloat) -> CGFloat {
+        max(restingBottomPadding, composer + PocketIonSpec.Distance.inline)
+    }
 
     public init(store: AntigravitySessionStore, bottomPadding: CGFloat = PocketIonToastLayer.restingBottomPadding) {
         self.store = store

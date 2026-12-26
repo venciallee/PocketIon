@@ -175,7 +175,7 @@ public struct PocketIonFullScreenFrame<Extra: View, BottomBar: View, Content: Vi
                 AntigravityGlassIconButton(
                     systemImage: isPushed ? "chevron.left" : "xmark",
                     diameter: PocketIonSpec.Button.bar,
-                    iconSize: 17,
+                    iconSize: PocketIonSpec.Icon.bar,
                     iconTint: ink,
                     accessibilityLabel: isPushed ? lang.t("Back", "返回") : PocketIonWords.close(lang),
                     accessibilityIdentifier: closeIdentifier,
@@ -210,7 +210,7 @@ public struct PocketIonFullScreenFrame<Extra: View, BottomBar: View, Content: Vi
             AntigravityGlassIconButton(
                 systemImage: "square.and.arrow.up",
                 diameter: PocketIonSpec.Button.bar,
-                iconSize: 17,
+                iconSize: PocketIonSpec.Icon.bar,
                 iconTint: ink,
                 accessibilityLabel: lang.t("Share", "分享"),
                 accessibilityIdentifier: shareIdentifier,

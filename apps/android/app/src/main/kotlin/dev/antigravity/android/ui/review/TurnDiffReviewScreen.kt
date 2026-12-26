@@ -3,7 +3,6 @@ package dev.antigravity.android.ui.review
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.util.Log
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -84,7 +83,6 @@ import dev.antigravity.android.core.ui.components.PocketIonGroupedCard
 import dev.antigravity.android.core.ui.components.PocketIonMenuItem
 import dev.antigravity.android.core.ui.components.PocketIonStatusBanner
 import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
-import dev.antigravity.android.core.ui.components.PocketIonToast
 import dev.antigravity.android.core.ui.components.PocketIonTopAppBar
 import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
 import dev.antigravity.android.core.ui.icons.LineGlyphs
@@ -97,19 +95,16 @@ import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.ActionFeedbackKind
 import dev.antigravity.shared.model.AlertWords
 import dev.antigravity.shared.model.AntigravityCloudDetector
-import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.ArtifactKind
 import dev.antigravity.shared.model.ArtifactSnapshot
 import dev.antigravity.shared.model.DiffLine
 import dev.antigravity.shared.model.FilePatchDiff
 import dev.antigravity.shared.model.JupyterCellKind
 import dev.antigravity.shared.model.JupyterNotebookDocument
-import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.protocol.CapabilitySupportState
 import dev.antigravity.shared.protocol.HostCapability
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -594,60 +589,10 @@ fun TurnDiffReviewScreen(
                 confirmTestTag = "btn-revert-confirm",
                 onConfirm = {
                     revertTarget = null
-                    toast.revertFile(coordinator, activeCascadeId, target.filePath, computerName, lang)
+                    coordinator.revertFileChanges(cascadeId = activeCascadeId, filePath = target.filePath)
                 },
             )
         }
-    }
-}
-
-/** Reverts a file. The toast says that it is done, or why the computer didn't do it, with Retry. */
-private fun PocketIonToast.revertFile(
-    coordinator: AntigravityCoreCoordinator,
-    cascadeId: String,
-    filePath: String,
-    computerName: String,
-    lang: AppLanguage,
-) {
-    scope.launch {
-        val refusal = coordinator.discardFileChanges(cascadeId, filePath, computerName, lang)
-        if (refusal == null) {
-            val path = FilePatchDiff.cleanDisplayFilePath(filePath)
-            showDone(textEn = "Reverted $path", textZh = "已还原 $path")
-        } else {
-            Log.w("TurnDiffReview", "Reverting a file failed: $refusal")
-            showError(
-                textEn = refusal,
-                textZh = refusal,
-                onRetry = { revertFile(coordinator, cascadeId, filePath, computerName, lang) },
-            )
-        }
-    }
-}
-
-/** Why the computer didn't do it, or `null` when it did. */
-private suspend fun AntigravityCoreCoordinator.discardFileChanges(
-    cascadeId: String,
-    filePath: String,
-    computerName: String,
-    lang: AppLanguage,
-): String? {
-    val what = lang.t("revert the file", "还原文件")
-    return try {
-        val client = connectionStore.activeClient() ?: return UeWords.couldnt(what, lang)
-        val isReverted = reviewStore.discardFile(client = client, cascadeId = cascadeId, filePath = filePath)
-        // The store doesn't throw a refusal, it has it in its state.
-        if (isReverted) null else reviewStore.state.value.lastCapabilityError ?: UeWords.couldnt(what, lang)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Throwable) {
-        couldntBecause(
-            what = what,
-            error = e,
-            computerName = computerName,
-            isCloudRelay = connectionState.value.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY,
-            lang = lang,
-        )
     }
 }
 
@@ -1039,13 +984,11 @@ fun RichArtifactViewerSheet(
     val spacing = style.spacing
     val context = LocalContext.current
     val lang = LocalAppLanguage.current
-    val scope = rememberCoroutineScope()
     val toast = LocalPocketIonToast.current
     val embedResolver = LocalEmbedResourceResolver.current
 
     var showRawNotebook by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
-    var didCopy by remember(artifact.artifactPath) { mutableStateOf(false) }
     var resolvedResource by remember(artifact.artifactPath) {
         mutableStateOf<dev.antigravity.shared.model.ResolvedEmbedResource?>(null)
     }
@@ -1081,11 +1024,6 @@ fun RichArtifactViewerSheet(
     fun copyPayload(text: String) {
         val mgr = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         mgr?.setPrimaryClip(ClipData.newPlainText(artifact.title, text))
-        didCopy = true
-        scope.launch {
-            delay(1500L)
-            didCopy = false
-        }
     }
 
     val subtitle = conversationTitle?.takeIf { it.isNotBlank() } ?: cleanPath
@@ -1115,6 +1053,7 @@ fun RichArtifactViewerSheet(
                             onClick = {
                                 showOverflowMenu = false
                                 copyPayload(cleanPath)
+                                toast.showCopied()
                             },
                         )
                     }
@@ -1123,6 +1062,7 @@ fun RichArtifactViewerSheet(
                         onClick = {
                             showOverflowMenu = false
                             copyPayload(effectiveTextPayload)
+                            toast.showCopied()
                         },
                     )
                 }
@@ -1130,8 +1070,7 @@ fun RichArtifactViewerSheet(
         },
         bottomBar = {
             PocketIonFrameCopyButton(
-                didCopy = didCopy,
-                onClick = { copyPayload(effectiveTextPayload) },
+                onCopy = { copyPayload(effectiveTextPayload) },
                 modifier = Modifier.testTag("btn-artifact-viewer-copy"),
             )
         },

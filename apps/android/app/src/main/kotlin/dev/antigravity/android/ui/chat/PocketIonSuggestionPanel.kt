@@ -26,6 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -46,6 +47,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
@@ -57,8 +59,10 @@ import dev.antigravity.android.core.ui.components.TimedLine
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
+import dev.antigravity.android.core.ui.theme.isAccessibilityTextSize
 import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeWords
+import kotlinx.coroutines.delay
 
 /** A pull this far down closes the suggestions. */
 private val CloseAfterPull = 44.dp
@@ -99,6 +103,8 @@ internal fun PocketIonSuggestionPanel(
     hintTag: String,
     tag: String,
     maxHeight: Dp,
+    /** How many [rows] there are, for TalkBack. */
+    rowCount: Int,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     trailing: SuggestionTrailing? = null,
@@ -122,7 +128,7 @@ internal fun PocketIonSuggestionPanel(
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.fillMaxWidth().closesWhenPulled(onDismiss)) {
-                HintLine(hint = hint, tag = hintTag, trailing = trailing)
+                HintLine(hint = hint, tag = hintTag, rowCount = if (emptyLine == null) rowCount else 0, trailing = trailing)
                 notice?.let { NoticeLine(it) }
                 emptyLine?.let { EmptyLine(it) }
             }
@@ -200,8 +206,9 @@ private fun rememberCloseOnPull(listState: LazyListState, onDismiss: () -> Unit)
 }
 
 @Composable
-private fun HintLine(hint: String, tag: String, trailing: SuggestionTrailing?) {
+private fun HintLine(hint: String, tag: String, rowCount: Int, trailing: SuggestionTrailing?) {
     val style = LocalPocketIonStyle.current
+    val count = rememberSpokenCount(rowCount)
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -219,9 +226,14 @@ private fun HintLine(hint: String, tag: String, trailing: SuggestionTrailing?) {
             text = hint,
             style = style.typography.bodyMedium,
             color = style.colors.inkMuted,
-            maxLines = 1,
+            maxLines = suggestionLines(),
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .weight(1f)
+                .semantics {
+                    liveRegion = LiveRegionMode.Polite
+                    count?.let { stateDescription = it }
+                },
         )
         when (trailing) {
             is SuggestionTrailing.Working -> Box(modifier = Modifier.testTag(trailing.tag)) {
@@ -232,6 +244,26 @@ private fun HintLine(hint: String, tag: String, trailing: SuggestionTrailing?) {
         }
     }
 }
+
+/** "5 suggestions", once the typing pauses, so TalkBack doesn't talk over every letter. */
+@Composable
+private fun rememberSpokenCount(rowCount: Int): String? {
+    val language = LocalAppLanguage.current
+    var spoken by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(rowCount, language) {
+        delay(UeSpec.Wait.HOLD)
+        spoken = when (rowCount) {
+            0 -> null
+            1 -> language.t("1 suggestion", "1 条建议")
+            else -> language.t("$rowCount suggestions", "$rowCount 条建议")
+        }
+    }
+    return spoken
+}
+
+/** Large text wraps, or most of it would be cut. */
+@Composable
+private fun suggestionLines(): Int = if (isAccessibilityTextSize()) Int.MAX_VALUE else 1
 
 @Composable
 private fun RetryText(tag: String, onClick: () -> Unit) {
@@ -266,7 +298,7 @@ private fun NoticeLine(notice: SuggestionNotice) {
     ) {
         Box(
             modifier = Modifier
-                .size(7.dp)
+                .size(UeSpec.Row.DOT.dp)
                 .clip(CircleShape)
                 .background(colors.slotAmber),
         )
@@ -303,8 +335,8 @@ private fun EmptyLine(line: SuggestionEmptyLine) {
 }
 
 /**
- * One suggestion: a tile, a title with one quiet line below it, and what kind of thing it is at the end.
- * TalkBack reads it as one button: title, kind, line.
+ * One suggestion: a tile, a title with one quiet line below it, and what kind of thing it is at the end, with large text
+ * below. TalkBack reads it as one button: title, kind, line.
  */
 @Composable
 internal fun PocketIonSuggestionRow(
@@ -328,6 +360,11 @@ internal fun PocketIonSuggestionRow(
     val colors = style.colors
     val wash = colors.inkReading.copy(alpha = if (colors.isDark) 0.08f else 0.06f)
     val spoken = listOf(title.text, badge, kind, spokenLine ?: line).filterNot { it.isNullOrBlank() }.joinToString(", ")
+    val lines = suggestionLines()
+    val isKindBelow = isAccessibilityTextSize()
+    val kindText: @Composable () -> Unit = {
+        Text(text = kind, style = style.typography.secondary, color = kindColor, maxLines = lines)
+    }
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -337,7 +374,7 @@ internal fun PocketIonSuggestionRow(
             .semantics(mergeDescendants = true) { contentDescription = spoken }
             .padding(horizontal = UeSpec.Distance.INSET.dp, vertical = style.spacing.s8),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(style.spacing.s12),
+        horizontalArrangement = Arrangement.spacedBy(UeSpec.Distance.ICON_GAP.dp),
     ) {
         Box(
             modifier = Modifier
@@ -357,25 +394,32 @@ internal fun PocketIonSuggestionRow(
                     text = title,
                     style = style.typography.titleMedium.let { if (isMono) it.copy(fontFamily = FontFamily.Monospace) else it },
                     color = colors.inkReading,
-                    maxLines = 1,
+                    maxLines = lines,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
                 )
                 badge?.let { SuggestionBadge(it) }
             }
             if (spokenLine != null) {
-                TimedLine(text = line, spoken = spokenLine, style = style.typography.bodyMedium, color = colors.inkSecondary)
+                TimedLine(
+                    text = line,
+                    spoken = spokenLine,
+                    style = style.typography.bodyMedium,
+                    color = colors.inkSecondary,
+                    maxLines = lines,
+                )
             } else if (line.isNotBlank()) {
                 Text(
                     text = line,
                     style = style.typography.bodyMedium,
                     color = colors.inkSecondary,
-                    maxLines = 1,
+                    maxLines = lines,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            if (isKindBelow) kindText()
         }
-        Text(text = kind, style = style.typography.secondary, color = kindColor, maxLines = 1)
+        if (!isKindBelow) kindText()
     }
 }
 

@@ -67,14 +67,35 @@ public struct AlertWords: Sendable, Equatable {
         )
     }
 
-    public static func revertConversation(_ language: AppLanguage) -> AlertWords {
-        AlertWords(
+    /// - Parameter files: whose changes are lost too, with or without their folders. Empty: not known which. `nil`: none.
+    ///   Android has a switch for them in its dialog, so its sentence leaves them out.
+    public static func revertConversation(_ language: AppLanguage, files: [String]?) -> AlertWords {
+        let lost = switch files.map({ $0.compactMap { $0.split(separator: "/").last.map(String.init) } }) {
+        case nil: language.t("This message and everything after it", "此消息及之后的内容")
+        case []?: language.t("This message, everything after it and the file changes made since", "此消息、之后的内容和文件更改")
+        case let names? where names.count == 1:
+            language.t(
+                "This message, everything after it and the changes to \(names[0])",
+                "此消息、之后的内容以及对 \(names[0]) 的更改"
+            )
+        case let names?:
+            language.t(
+                "This message, everything after it and the changes to \(names[0]) and \(names.count - 1) more",
+                "此消息、之后的内容以及对 \(names[0]) 等 \(names.count) 个文件的更改"
+            )
+        }
+        return AlertWords(
             title: language.t("Revert conversation to this message?", "回退对话到此消息？"),
             message: language.t(
-                "This message and everything after it will be removed, and its text goes back to the composer.",
-                "此消息及之后的内容将被移除，它的文字会回到输入框。"
+                "\(lost) will be removed, and its text goes back to the composer.",
+                "\(lost)将被移除，它的文字会回到输入框。"
             ),
             action: language.t("Revert", "回退")
         )
+    }
+
+    /// On the second button of `revertConversation`: the files stay as they are now.
+    public static func revertConversationOnly(_ language: AppLanguage) -> String {
+        language.t("Conversation only", "仅回退对话")
     }
 }

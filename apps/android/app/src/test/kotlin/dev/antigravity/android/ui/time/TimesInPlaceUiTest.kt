@@ -124,10 +124,12 @@ class TimesInPlaceUiTest {
     fun aCommandSaysHowLongItTook() {
         var command by mutableStateOf(
             CommandOutputFullScreenPreview(
-                commandLine = "go test ./...", output = "ok", exitCode = 0, durationMs = 42_000, hostLabel = null, isRunning = false,
+                sentence = "Ran the tests", commandLine = "go test ./...", output = "ok", exitCode = 0, durationMs = 42_000,
+                hostLabel = null, isRunning = false,
             ),
         )
         show { ApprovalCommandDetailBottomSheet(ApprovalCommandDetailPreview.fromCommandOutput(command), onDismiss = {}) }
+        composeRule.onNodeWithText("Ran the tests").assertIsDisplayed()
         composeRule.onNodeWithText("Finished in 42s").assertIsDisplayed()
 
         command = command.copy(durationMs = 372_000)
@@ -139,7 +141,7 @@ class TimesInPlaceUiTest {
         composeRule.onNodeWithText("Running…").assertIsDisplayed()
         composeRule.onNodeWithText("6:12", substring = true).assertDoesNotExist()
 
-        command = command.copy(exitCode = 0, durationMs = null, isRunning = false)
+        command = command.copy(sentence = "", exitCode = 0, durationMs = null, isRunning = false)
         composeRule.waitForIdle()
         composeRule.onNodeWithText("6m", substring = true).assertDoesNotExist()
         composeRule.onNodeWithText("0s", substring = true).assertDoesNotExist()

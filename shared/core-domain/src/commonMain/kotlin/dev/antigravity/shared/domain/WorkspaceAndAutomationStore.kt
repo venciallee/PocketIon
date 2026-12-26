@@ -119,6 +119,10 @@ public data class WorkspaceAndAutomationState(
     public val hasCompleteAutomationList: Boolean
         get() = hasLoadedAutomations && automationsLoadError == null && unavailableAutomationHosts.isEmpty()
 
+    /** Why the last action on an automation failed. Any other error is a toast. */
+    public val anyAutomationActionError: String?
+        get() = lastCapabilityError.takeIf { capabilityErrorAutomationId != null }
+
     /** Why the last action on this automation failed. */
     public fun automationActionError(automationId: String): String? =
         lastCapabilityError.takeIf { capabilityErrorAutomationId == automationId }
@@ -1780,6 +1784,11 @@ public class WorkspaceAndAutomationStore(
         _state.update { it.copy(lastCapabilityError = null) }
     }
 
+    /** After a toast has said it. What is about one automation was never in a toast: it stays until the next try. */
+    internal fun clearToldCapabilityError() {
+        _state.update { if (it.capabilityErrorAutomationId == null) it.copy(lastCapabilityError = null) else it }
+    }
+
     /** Clears stale auxiliary capability and repo-branch errors automatically upon host recovery. */
     public fun clearStaleErrorsOnRecovery() {
         _state.update { prev ->
@@ -2169,9 +2178,10 @@ public class WorkspaceAndAutomationStore(
 
     private fun recordCapabilityError(message: String) = recordCapabilityError(message, automationId = null)
 
+    /** What is about one automation is said on its page and in the list, not in a toast as well. */
     private fun recordCapabilityError(message: String, automationId: String?) {
         _state.update { it.copy(lastCapabilityError = message, capabilityErrorAutomationId = automationId) }
-        onCapabilityError(message)
+        if (automationId == null) onCapabilityError(message)
     }
 
     private fun MutableMap<String, ComposerAttachmentChip>.putIfAbsentCompat(

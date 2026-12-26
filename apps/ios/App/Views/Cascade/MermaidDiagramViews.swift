@@ -1090,6 +1090,9 @@ internal struct MermaidFullScreenModalView: View {
     @State private var runtimeUserScript: WKUserScript?
     @State private var renderError: String? = nil
     @State private var isPreparingShare = false
+    @State private var isOpen = true
+    /// Its Retry shares from this page, so it goes with the page.
+    @State private var failedShareToast: String?
     @State private var shared: SharedPicture?
 
     private struct SharedPicture: Identifiable {
@@ -1145,6 +1148,10 @@ internal struct MermaidFullScreenModalView: View {
                 .ignoresSafeArea()
                 .onDisappear { try? FileManager.default.removeItem(at: shown.directory) }
         }
+        .onDisappear {
+            isOpen = false
+            if let failedShareToast { toastStore?.dismissActionFeedback(id: failedShareToast) }
+        }
         .antigravityDuoSheetBehavior(disableVerticalBar: true, placement: .centered)
     }
 
@@ -1164,17 +1171,22 @@ internal struct MermaidFullScreenModalView: View {
             defer { isPreparingShare = false }
             guard let png = await MermaidPicture.png(of: diagram, source: source, isDarkMode: isDarkMode),
                   let prepared = await Self.write(png, named: name) else {
-                toastStore?.postActionFeedback(
-                    .failed(
-                        en: "Couldn’t share the diagram",
-                        zh: "无法分享这张图表",
-                        retryActionId: "retry_share_diagram"
-                    )
-                ) { share(diagram) }
+                sayThatShareFailed(of: diagram)
                 return
             }
             shared = prepared
         }
+    }
+
+    private func sayThatShareFailed(of diagram: CachedMermaidDiagram) {
+        guard isOpen else { return }
+        let toast = ActionFeedback.failed(
+            en: "Couldn’t share the diagram",
+            zh: "无法分享这张图表",
+            retryActionId: "retry_share_diagram"
+        )
+        failedShareToast = toast.id
+        toastStore?.postActionFeedback(toast) { share(diagram) }
     }
 
     private nonisolated static func write(_ png: Data, named name: String) async -> SharedPicture? {
@@ -1199,8 +1211,8 @@ internal struct MermaidFullScreenModalView: View {
         if renderError == nil {
             AntigravityGlassIconButton(
                 systemImage: showCode ? "eye" : "chevron.left.forwardslash.chevron.right",
-                diameter: 44,
-                iconSize: 16,
+                diameter: PocketIonSpec.Button.bar,
+                iconSize: PocketIonSpec.Icon.bar,
                 accessibilityLabel: showCode ? lang.t("View diagram", "查看图表") : lang.t("View source", "查看源码"),
                 accessibilityIdentifier: "mermaid-fullscreen-code-toggle"
             ) {
@@ -1212,8 +1224,8 @@ internal struct MermaidFullScreenModalView: View {
         if showCode || renderError != nil {
             AntigravityGlassIconButton(
                 systemImage: didCopy ? "checkmark" : "doc.on.doc",
-                diameter: 44,
-                iconSize: 16,
+                diameter: PocketIonSpec.Button.bar,
+                iconSize: PocketIonSpec.Icon.bar,
                 accessibilityLabel: lang.t("Copy source", "拷贝源码"),
                 accessibilityIdentifier: "mermaid-fullscreen-copy"
             ) {

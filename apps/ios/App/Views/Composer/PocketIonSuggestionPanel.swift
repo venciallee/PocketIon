@@ -55,6 +55,8 @@ struct PocketIonSuggestionPanel<Rows: View>: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
                 if height > 1, abs(measuredChromeHeight - height) > 1 { measuredChromeHeight = height }
             }
+            // Retry reaches a little over the first row.
+            .zIndex(1)
 
             if rowCount == 0 {
                 Text(emptyLine.text)
@@ -123,7 +125,7 @@ struct PocketIonSuggestionPanel<Rows: View>: View {
         HStack(spacing: PocketIonSpec.Distance.inline) {
             Circle()
                 .fill(PocketIonAccentSlot.amber.glyphColor)
-                .frame(width: 7, height: 7)
+                .frame(width: PocketIonSpec.Row.dot, height: PocketIonSpec.Row.dot)
                 .accessibilityHidden(true)
             Text(notice.message)
                 .pocketIonFont(.footnote)
@@ -147,13 +149,16 @@ struct PocketIonSuggestionPanel<Rows: View>: View {
         .accessibilityIdentifier(notice.identifier)
     }
 
+    /// As big as a finger, without making its line higher.
     private func retryButton(identifier: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(PocketIonWords.retry(language))
                 .pocketIonFont(.footnoteSemibold)
                 .foregroundStyle(AntigravityTheme.inkReading)
                 .fixedSize()
-                .contentShape(Rectangle().inset(by: -PocketIonSpacing.s12))
+                .frame(minWidth: PocketIonSpec.Button.bar, minHeight: PocketIonSpec.Button.bar)
+                .contentShape(Rectangle())
+                .padding(.vertical, -PocketIonSpacing.s14)
         }
         .buttonStyle(AntigravityTactileButtonStyle())
         .accessibilityIdentifier(identifier)

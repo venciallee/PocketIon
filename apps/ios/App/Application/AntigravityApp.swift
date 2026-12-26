@@ -96,6 +96,10 @@ public struct AntigravityApp: App {
             initialStore = AntigravitySessionStore.makeLiveStore()
             Self.attachLiveWebKitCookieBridge(to: initialStore)
             initialStore.prepareFastLaunchSessionState()
+            // On a busy machine a test comes too late for the two seconds of a toast.
+            if ProcessInfo.processInfo.environment["ANTIGRAVITY_UITEST_KEEP_TOASTS"] == "1" {
+                initialStore.actionFeedbackAutoDismissEnabled = false
+            }
         }
         if let appearanceOverride {
             initialStore.appearancePreferences.appearanceMode = appearanceOverride

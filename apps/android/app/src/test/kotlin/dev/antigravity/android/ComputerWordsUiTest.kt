@@ -229,7 +229,6 @@ class ComputerWordsUiTest {
                 lang = AppLanguage.ZH_HANS,
                 onOpenGuide = {},
                 onRetry = {},
-                onCopyDiagnostics = {},
                 onDismiss = {},
             )
         }
@@ -337,7 +336,6 @@ class ComputerWordsUiTest {
         lang = language,
         onOpenGuide = {},
         onRetry = {},
-        onCopyDiagnostics = {},
         onDismiss = {},
     )
 

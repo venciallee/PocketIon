@@ -25,6 +25,7 @@ import androidx.test.espresso.Espresso
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.ui.automations.AutomationLiveHost
 import dev.antigravity.android.ui.review.openSampleConversation
+import dev.antigravity.shared.model.ActionFeedbackKind
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.BackgroundTaskItem
 import dev.antigravity.shared.model.CascadeSummary
@@ -199,7 +200,9 @@ class ActivitySheetTest {
         composeRule.onNodeWithTag("btn-activity-back").performClick()
         composeRule.waitForIdle()
         asked.complete(Unit)
-        composeRule.waitUntil("nobody is told", WAIT_MS) { host.coordinator.capabilityErrorBanner.value != null }
+        composeRule.waitUntil("nobody is told", WAIT_MS) {
+            host.coordinator.currentActionFeedback.value?.kind == ActionFeedbackKind.NOTICE
+        }
         assertEquals(CortexStepStatus.IN_PROGRESS, statusOfTheRaceTest())
     }
 

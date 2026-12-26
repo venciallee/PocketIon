@@ -129,6 +129,29 @@ extension AntigravityInteractiveUITests {
         attachScreenshot(named: "Popup_Toast_Above_High_Composer")
     }
 
+    func testAToastOnHomeKeepsClearOfTheComposer() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+        let app = launchLiveApp(serverPort: server.port)
+        let row = app.buttons["home-unread-cid-sample-review"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 45), "Home must list the conversation")
+        _ = app.buttons["home-running-cid-arch-research"].firstMatch.waitForExistence(timeout: 10)
+        _ = waitUntilCondition(timeout: 2) { row.isHittable }
+        row.press(forDuration: 1.2)
+        let pin = app.buttons["Pin"].firstMatch
+        XCTAssertTrue(pin.waitForExistence(timeout: 5))
+        settle()
+        pin.tap()
+
+        let toast = app.descendants(matching: .any)["pocketion-action-toast"].firstMatch
+        XCTAssertTrue(toast.waitForExistence(timeout: 5))
+        settle()
+        let box = app.descendants(matching: .any)[PocketIonAccessibilityID.Composer.box].firstMatch
+        XCTAssertTrue(box.exists)
+        XCTAssertLessThan(toast.frame.maxY, box.frame.minY, "The toast must not cover the composer")
+        attachScreenshot(named: "Popup_Toast_On_Home")
+    }
+
     // MARK: Banner
 
     func testABannerHasOneButtonAndAWayToCloseIt() {
@@ -151,16 +174,26 @@ extension AntigravityInteractiveUITests {
         attachScreenshot(named: "Popup_Banners")
     }
 
-    func testTheDiagnosticsAreInTheMenuOfTheVersionBanner() {
+    func testATapOnTheVersionBannerLeadsToTheDiagnostics() {
         let app = launchPopup("banners")
         let banner = app.descendants(matching: .any)["banner-desktop-version-compat"].firstMatch
         XCTAssertTrue(banner.waitForExistence(timeout: 8))
         XCTAssertEqual(banner.buttons["btn-compat-banner-action"].firstMatch.label, "Retry")
-        XCTAssertEqual(banner.buttons["btn-compat-banner-dismiss"].firstMatch.label, "Close version notice")
+        XCTAssertEqual(banner.buttons["btn-compat-banner-dismiss"].firstMatch.label, "Close")
         XCTAssertFalse(app.buttons["Copy diagnostics"].exists, "A banner has one button")
         settle()
-        banner.staticTexts.firstMatch.press(forDuration: 1.2)
-        XCTAssertTrue(app.buttons["Copy diagnostics"].firstMatch.waitForExistence(timeout: 5))
+        banner.buttons["banner-desktop-version-compat-open"].firstMatch.tap()
+
+        let copy = app.buttons["btn-compat-sheet-copy-diagnostics"].firstMatch
+        XCTAssertTrue(copy.waitForExistence(timeout: 5), "The words of the banner open the versions")
+        XCTAssertEqual(app.buttons["btn-sheet-action"].firstMatch.label, "Check again")
+        settle()
+        attachScreenshot(named: "Popup_Banner_Versions")
+        copy.tap()
+        XCTAssertTrue(waitForNonExistence(copy, timeout: 5), "The sheet closes, so that the toast is seen")
+        let toast = app.descendants(matching: .any)["pocketion-action-toast"].firstMatch
+        XCTAssertTrue(toast.waitForExistence(timeout: 5))
+        XCTAssertTrue(toast.label.contains("Copied") || toast.staticTexts["Copied"].exists)
     }
 
     // MARK: Suggestions
@@ -286,6 +319,62 @@ extension AntigravityInteractiveUITests {
             "The app's toast must show over a full-screen view"
         )
         XCTAssertTrue(app.buttons["image-preview-close"].firstMatch.exists)
+    }
+
+    /// In a sheet the toast would wait until the sheet is closed.
+    func testAPictureOpenedFromALinkShowsTheToastOverIt() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+        let folder = "file:///Users/dev/sample_app_ai/"
+        server.addFile(
+            UIGraphicsImageRenderer(size: CGSize(width: 300, height: 200)).pngData { context in
+                UIColor.systemTeal.setFill()
+                context.fill(CGRect(x: 0, y: 0, width: 300, height: 200))
+            },
+            uri: folder + "Chart.png"
+        )
+        server.injectPCMessage(
+            cascadeId: "cid-sample-review",
+            userText: "Where is the chart?",
+            assistantReply: "[Sample.xcodeproj](\(folder)Sample.xcodeproj)\n\n[Chart.png](\(folder)Chart.png)"
+        )
+        let app = launchLiveApp(serverPort: server.port, environment: ["ANTIGRAVITY_UITEST_KEEP_TOASTS": "1"])
+        XCTAssertTrue(openSampleReviewFromHome(in: app))
+
+        // What can't be shown is copied, and the app's one toast says so.
+        let project = link("Sample.xcodeproj", in: app)
+        XCTAssertTrue(project.waitForExistence(timeout: 15))
+        XCTAssertTrue(waitUntilResting(project))
+        tapStart(of: project)
+        XCTAssertTrue(toast("Sample.xcodeproj", in: app).waitForExistence(timeout: 4), "Copying a path must say so")
+
+        tapStart(of: link("Chart.png", in: app))
+        let more = app.buttons["image-preview-more"].firstMatch
+        XCTAssertTrue(more.waitForExistence(timeout: 20), "The link must open the picture")
+        settle()
+        more.tap()
+        let copy = app.buttons["Copy Path"].firstMatch
+        XCTAssertTrue(copy.waitForExistence(timeout: 5))
+        settle()
+        copy.tap()
+        XCTAssertTrue(toast("Path copied", in: app).waitForExistence(timeout: 4), "The toast must show over the picture")
+        attachScreenshot(named: "Popup_Linked_Picture_Toast")
+        app.buttons["image-preview-close"].firstMatch.tap()
+        XCTAssertTrue(waitUntilCondition(timeout: 6) { project.isHittable }, "Close must lead back to the conversation")
+    }
+
+    private func link(_ name: String, in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", name)).firstMatch
+    }
+
+    private func toast(_ words: String, in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any)["pocketion-action-toast"].firstMatch
+            .staticTexts.matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
+    }
+
+    /// The text around a link can be as wide as the screen.
+    private func tapStart(of element: XCUIElement) {
+        element.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: 24, dy: 0)).tap()
     }
 
     // MARK: Helpers

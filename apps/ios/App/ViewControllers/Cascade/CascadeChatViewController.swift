@@ -153,7 +153,7 @@ public struct CascadeChatViewController: View {
     @State private var scrollOverlayState = ChatScrollOverlayState()
     @State private var scrollBookkeeping = ChatScrollBookkeeping()
     @Namespace private var longTextTransitionNamespace
-    @State private var pendingRevertStep: CascadeStep? = nil
+    @State private var revertQuestion: RevertQuestion? = nil
     @State private var inspectedArtifactURI: String? = nil
     @State private var imagePreviewPresentation: ImagePreviewPresentation? = nil
     @State private var mermaidFullScreenPresentation: MermaidFullScreenPresentation? = nil
@@ -2005,9 +2005,7 @@ public struct CascadeChatViewController: View {
                 precomputedIsLastUserStep: isLastUserStepForFailedMatch,
                 showAssistantFooter: showAssistantFooter,
                 isLatestAssistantReply: isLatestAssistantReply,
-                onRequestRevert: {
-                    pendingRevertStep = step
-                },
+                onRequestRevert: { askToRevert(step) },
                 onEditFailedSend: { editFailedSend(for: step.cascadeId) }
             )
             Group {
@@ -2045,7 +2043,7 @@ public struct CascadeChatViewController: View {
                                     isCloudConversation: isCloudConversation
                                 ) {
                                     Button(role: .destructive) {
-                                        pendingRevertStep = step
+                                        askToRevert(step)
                                     } label: {
                                         Label(lang.t("Rewind", "回退"), systemImage: "arrow.uturn.backward")
                                     }
@@ -3372,8 +3370,8 @@ public struct CascadeChatViewController: View {
                             .antigravityReadableContentWidth()
                         }
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { newHeight in
-                            guard let toastGround, abs(toastGround.height - newHeight) > 1 else { return }
-                            toastGround.height = newHeight
+                            guard let toastGround, abs(toastGround.chat - newHeight) > 1 else { return }
+                            toastGround.chat = newHeight
                         }
                     }
 
@@ -3552,7 +3550,7 @@ public struct CascadeChatViewController: View {
             isTurnStopped = false
             isHostInfoPopoverPresented = false
             draftState.isMentionPopupDismissed = false
-            pendingRevertStep = nil
+            revertQuestion = nil
             scrollBookkeeping.cancelAllTasks()
             isLoadingOlderMessages = false
             isPullRefreshing = false
@@ -3629,7 +3627,7 @@ public struct CascadeChatViewController: View {
     }
 
     private func handleChatDisappear() {
-        pendingRevertStep = nil
+        revertQuestion = nil
         isRenameAlertPresented = false
         store.isUiBusyForPreload = false
         scrollBookkeeping.cancelAllTasks()
@@ -3668,41 +3666,44 @@ public struct CascadeChatViewController: View {
         scrollBookkeeping.latestScrollLayoutSnapshot = .empty
     }
 
+    private struct RevertQuestion {
+        let step: CascadeStep
+        let preview: RevertPreviewResult
+    }
+
+    private func askToRevert(_ step: CascadeStep) {
+        let conversationId = store.activeCascadeId
+        Task {
+            let preview = await store.quickRevertPreview(forUserStepIndex: step.stepIndex)
+            guard store.activeCascadeId == conversationId else { return }
+            revertQuestion = RevertQuestion(step: step, preview: preview)
+        }
+    }
+
+    private func revert(to step: CascadeStep, keepingFiles: Bool) {
+        store.revertUserMessage(step, conversationOnly: keepingFiles, longTextLimit: LongTextDeviceThreshold.lineLimit)
+    }
+
     private func applyChatSheetModifiers<Content: View>(_ content: Content) -> some View {
         content
-            .sheet(item: $pendingRevertStep) { target in
-                RevertConfirmationSheetView(
-                    store: store,
-                    targetStep: target,
-                    onCancel: {
-                        pendingRevertStep = nil
-                    },
-                    onConfirm: { conversationOnly in
-                        store.revertUserMessage(
-                            target,
-                            conversationOnly: conversationOnly,
-                            longTextLimit: LongTextDeviceThreshold.lineLimit
-                        )
-                        pendingRevertStep = nil
+            .pocketIonAlert(
+                $revertQuestion,
+                language: lang,
+                words: { .revertConversation(lang, files: $0.preview.changedFileNames) },
+                alternative: { asked in
+                    guard asked.preview.canKeepFiles else { return nil }
+                    return PocketIonAlertAlternative(title: AlertWords.revertConversationOnly(lang)) {
+                        revert(to: asked.step, keepingFiles: true)
                     }
-                )
-                .pocketIonShortSheetHeight()
-            }
+                },
+                onConfirm: { revert(to: $0.step, keepingFiles: false) }
+            )
             .background {
                 // Dedicated sibling anchors for hoisted artifact & full-screen image preview modals
                 // (eliminates per-cell `.sheet` / `.fullScreenCover` hosts inside `LazyVStack`, CLI-IOS-008).
                 Color.clear
                     .frame(width: 0, height: 0)
-                    .sheet(
-                        isPresented: Binding(
-                            get: { inspectedArtifactURI != nil },
-                            set: { if !$0 { inspectedArtifactURI = nil } }
-                        )
-                    ) {
-                        if let uri = inspectedArtifactURI {
-                            RemoteArtifactPreviewSheet(uri: uri, store: store)
-                        }
-                    }
+                    .remoteArtifactCover(uri: $inspectedArtifactURI, store: store)
             }
             .background {
                 #if os(iOS)
@@ -4660,243 +4661,6 @@ public struct CascadeChatViewController: View {
         }
         .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.985))
         .accessibilityIdentifier("card-docked-question-\(waitingStep.stepIndex)")
-    }
-}
-
-/// Asks before a conversation goes back to a message, in the words of `AlertWords`. A sheet, because it also
-/// displays affected workspace files (`GetRevertPreview` on Desktop, local step derivation on Cloud),
-/// offers a persistent "Revert file changes" (`!conversationOnly`) toggle, and clarifies that the
-/// message returns to the composer for edit-and-resend.
-private struct RevertConfirmationSheetView: View {
-    @Bindable var store: AntigravitySessionStore
-    let targetStep: CascadeStep
-    let onCancel: () -> Void
-    let onConfirm: (Bool) -> Void
-
-    @Environment(\.appLanguage) private var lang
-    @AppStorage("antigravity.revertConversationOnly.v1") private var savedConversationOnly: Bool = false
-    @State private var preview: RevertPreviewResult? = nil
-    @State private var isLoadingPreview: Bool = true
-
-    private var words: AlertWords { .revertConversation(lang) }
-
-    private var supportsConversationOnly: Bool {
-        preview?.supportsConversationOnly ?? true
-    }
-
-    private var effectiveConversationOnly: Bool {
-        supportsConversationOnly ? savedConversationOnly : false
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .center, spacing: 10) {
-                Image(systemName: "arrow.uturn.backward.circle.fill")
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(AntigravityTheme.statusError)
-                Text(words.title)
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-            }
-
-            Text(words.message)
-                .font(.system(size: 13.5, weight: .regular))
-                .foregroundStyle(AntigravityTheme.inkSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            VStack(alignment: .leading, spacing: 6) {
-                Toggle(
-                    isOn: Binding(
-                        get: { !effectiveConversationOnly },
-                        set: { revertFiles in
-                            guard supportsConversationOnly else { return }
-                            AntigravityHaptics.selection()
-                            savedConversationOnly = !revertFiles
-                        }
-                    )
-                ) {
-                    Text(lang.t("Revert file changes", "同时还原文件改动"))
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                }
-                .disabled(!supportsConversationOnly)
-                .tint(AntigravityTheme.accentPeriwinkle)
-                .accessibilityIdentifier("toggle-revert-files")
-
-                if !supportsConversationOnly {
-                    Text(
-                        lang.t(
-                            "Conversation-only undo requires Antigravity Desktop 2.15+.",
-                            "仅回退对话需要 Antigravity Desktop 2.15 及以上版本。"
-                        )
-                    )
-                    .font(.system(size: 12, weight: .regular))
-                    .foregroundStyle(AntigravityTheme.inkMuted)
-                }
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(AntigravityTheme.surfaceCard)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .stroke(AntigravityTheme.cardBorder, lineWidth: 1)
-                    )
-            )
-
-            previewSection
-                .opacity(effectiveConversationOnly ? 0.45 : 1.0)
-
-            Spacer(minLength: 0)
-
-            HStack(spacing: 12) {
-                Button {
-                    onCancel()
-                } label: {
-                    Text(lang.t("Cancel", "取消"))
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .frame(maxWidth: .infinity, minHeight: 42)
-                        .background(
-                            Capsule()
-                                .fill(AntigravityTheme.surfaceCard)
-                                .overlay(
-                                    Capsule()
-                                        .stroke(AntigravityTheme.cardBorder, lineWidth: 1)
-                                )
-                        )
-                }
-                .buttonStyle(AntigravityTactileButtonStyle())
-                .accessibilityIdentifier("btn-cancel-user-revert")
-
-                Button {
-                    AntigravityHaptics.lightImpact()
-                    onConfirm(effectiveConversationOnly)
-                } label: {
-                    Text(words.action)
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity, minHeight: 42)
-                        .background(Capsule().fill(AntigravityTheme.statusError))
-                }
-                .buttonStyle(AntigravityTactileButtonStyle())
-                .accessibilityIdentifier("btn-confirm-user-revert")
-            }
-        }
-        .padding(.horizontal, 20)
-        .padding(.top, 18)
-        .padding(.bottom, 14)
-        .antigravitySheetContentBackground(isPresentedAsNativeSheet: true)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("dialog-confirm-user-revert")
-        .task(id: targetStep.id) {
-            isLoadingPreview = true
-            let result = await store.fetchRevertPreview(forUserStepIndex: targetStep.stepIndex)
-            guard !Task.isCancelled else { return }
-            preview = result
-            isLoadingPreview = false
-        }
-    }
-
-    @ViewBuilder
-    private var previewSection: some View {
-        if isLoadingPreview {
-            HStack(spacing: 8) {
-                ProgressView()
-                    .controlSize(.small)
-                Text(lang.t("Checking affected files…", "正在检查受影响的文件…"))
-                    .font(.system(size: 13, weight: .regular))
-                    .foregroundStyle(AntigravityTheme.inkMuted)
-            }
-            .padding(.horizontal, 4)
-        } else if let preview {
-            let hasPreviewError = !(preview.errorMessage?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-            VStack(alignment: .leading, spacing: 8) {
-                if let errMsg = preview.errorMessage?.trimmingCharacters(in: .whitespacesAndNewlines),
-                   !errMsg.isEmpty {
-                    Text(errMsg)
-                        .font(.system(size: 12.5, weight: .regular))
-                        .foregroundStyle(AntigravityTheme.statusWaiting)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                if preview.files.isEmpty {
-                    if !hasPreviewError {
-                        Text(
-                            lang.t(
-                                "No workspace file changes to revert.",
-                                "本次回退不涉及工作区文件改动。"
-                            )
-                        )
-                        .font(.system(size: 12.5, weight: .regular))
-                        .foregroundStyle(AntigravityTheme.inkMuted)
-                    }
-                } else {
-                    Text(
-                        lang.t(
-                            "Affected files (\(preview.files.count))",
-                            "受影响的文件（\(preview.files.count)）"
-                        )
-                    )
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 6) {
-                            ForEach(preview.files) { file in
-                                HStack(spacing: 8) {
-                                    AntigravityFileIconView(path: file.displayPath, size: 18)
-                                    Text(file.displayPath)
-                                        .font(.system(size: 13, weight: .medium, design: .monospaced))
-                                        .foregroundStyle(AntigravityTheme.inkReading)
-                                        .lineLimit(1)
-                                        .truncationMode(.middle)
-                                    Spacer(minLength: 4)
-                                    if file.additions > 0 || file.deletions > 0 {
-                                        HStack(spacing: 4) {
-                                            if file.additions > 0 {
-                                                Text("+\(file.additions)")
-                                                    .foregroundStyle(AntigravityTheme.statusDone)
-                                            }
-                                            if file.deletions > 0 {
-                                                Text("-\(file.deletions)")
-                                                    .foregroundStyle(AntigravityTheme.statusError)
-                                            }
-                                        }
-                                        .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
-                                    }
-                                    Text(file.actionType.localizedBadge(language: lang))
-                                        .font(.system(size: 11, weight: .semibold))
-                                        .foregroundStyle(badgeColor(for: file.actionType))
-                                        .padding(.horizontal, 7)
-                                        .padding(.vertical, 2)
-                                        .background(
-                                            Capsule().fill(badgeColor(for: file.actionType).opacity(0.14))
-                                        )
-                                }
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .fill(AntigravityTheme.surfaceCard)
-                                )
-                            }
-                        }
-                    }
-                    .frame(maxHeight: 110)
-                }
-            }
-        }
-    }
-
-    private func badgeColor(for action: RevertCodeActionType) -> Color {
-        switch action {
-        case .create: return AntigravityTheme.statusDone
-        case .delete: return AntigravityTheme.statusError
-        case .modify, .unspecified: return AntigravityTheme.accentPeriwinkle
-        }
     }
 }
 

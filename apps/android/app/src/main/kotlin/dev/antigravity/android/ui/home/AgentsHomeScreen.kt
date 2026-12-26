@@ -178,6 +178,7 @@ import dev.antigravity.android.core.ui.components.ComposedOnItsOwn
 import dev.antigravity.android.core.ui.components.KeyboardFriendlyBox
 import dev.antigravity.android.core.ui.components.PocketIonHostMark
 import dev.antigravity.android.core.ui.components.PocketIonHostPill
+import dev.antigravity.android.core.ui.components.toastGround
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.icons.toMaterialIcon
@@ -2093,6 +2094,7 @@ fun AgentsHomeScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = HomeGreetingMetrics.Edge)
+                                .toastGround()
                                 .padding(bottom = 8.dp)
                                 .onSizeChanged { size ->
                                     if (size.height > 0 && homeComposerHeightPx != size.height) {

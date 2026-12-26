@@ -4,6 +4,9 @@ import android.app.Application
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
@@ -36,6 +39,7 @@ import io.ktor.client.engine.mock.respondError
 import io.ktor.http.HttpStatusCode
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -58,6 +62,9 @@ class FailureToastUiTest {
         enableForegroundHeartbeatLoop = false,
         enablePostConnectHydration = false,
     )
+
+    @Before
+    fun attachProvider() = attachArtifactPreviewProvider()
 
     private fun show(language: AppLanguage = AppLanguage.ENGLISH, content: @Composable () -> Unit) {
         composeRule.setContent {
@@ -82,6 +89,8 @@ class FailureToastUiTest {
 
     // region About
 
+    private var isAboutOpen by mutableStateOf(true)
+
     private fun openAbout(language: AppLanguage = AppLanguage.ENGLISH): AtomicInteger {
         val asked = AtomicInteger()
         val offline = MockEngine {
@@ -92,7 +101,7 @@ class FailureToastUiTest {
         AntigravityCoreCoordinator::class.java.getDeclaredField("appReleaseUpdateCheckerOverride")
             .apply { isAccessible = true }
             .set(coordinator, AppReleaseUpdateChecker(httpClientOverride = HttpClient(offline)))
-        show(language) { AboutPocketIonScreen(coordinator = coordinator, onBack = {}) }
+        show(language) { if (isAboutOpen) AboutPocketIonScreen(coordinator = coordinator, onBack = {}) }
         return asked
     }
 
@@ -100,12 +109,22 @@ class FailureToastUiTest {
     fun `an update check that fails says so with Retry, and Retry asks again`() {
         val asked = openAbout()
         composeRule.onNodeWithTag("row-about-check-update").performScrollTo().performClick()
-        awaitToast("Couldn’t check for updates. Check your connection.")
+        awaitToast(CHECK_FAILED)
         val first = asked.get()
         assertTrue(first > 0)
 
         composeRule.onNodeWithTag(ACTION).assertTextEquals("Retry").performClick()
         composeRule.waitUntil(WAIT_MS) { asked.get() > first }
+    }
+
+    @Test
+    fun `it says so in Chinese, and leaves with the page`() {
+        openAbout(AppLanguage.ZH_HANS)
+        composeRule.onNodeWithTag("row-about-check-update").performScrollTo().performClick()
+        awaitToast("无法检查更新，请检查网络连接。")
+        composeRule.runOnIdle { isAboutOpen = false }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(TOAST).assertDoesNotExist()
     }
 
     @Test
@@ -138,6 +157,16 @@ class FailureToastUiTest {
     }
 
     @Test
+    fun `a copied picture says so`() {
+        show { PocketIonMarkdownContentView(markdown = "![Load test](data:image/png;base64,$PIXEL)") }
+        composeRule.waitUntil(WAIT_MS) { composeRule.onAllNodes(picture).fetchSemanticsNodes().isNotEmpty() }
+        composeRule.onNode(picture).performTouchInput { longClick() }
+        composeRule.onNodeWithText("Copy picture").performClick()
+        awaitToast("Image copied")
+        composeRule.onNodeWithTag(ACTION).assertDoesNotExist()
+    }
+
+    @Test
     fun `a picture that cannot be copied or shared says so`() {
         refuseEveryShare()
         // No file can have a name this long, so the copy for other apps can't be written.
@@ -159,6 +188,7 @@ class FailureToastUiTest {
         const val TOAST = "action-feedback-snackbar"
         const val ACTION = "action-feedback-snackbar-action"
         const val WAIT_MS = 5_000L
+        const val CHECK_FAILED = "Couldn’t check for updates. Check your connection."
         const val PIXEL =
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
         val WIDE_TABLE = """

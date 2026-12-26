@@ -33,6 +33,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.Role
 import dev.antigravity.android.core.ui.components.PocketIonComposerChrome
 import dev.antigravity.android.core.ui.components.PocketIonSwitch
+import dev.antigravity.android.core.ui.components.toastGround
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
@@ -151,7 +152,6 @@ import dev.antigravity.android.core.ui.components.LocalEmbedResourceMoreLoader
 import dev.antigravity.android.core.ui.components.LocalEmbedResourceResolver
 import dev.antigravity.android.core.ui.components.LocalIsParentListScrolling
 import dev.antigravity.android.core.ui.components.LocalOpenSwarmBoardHandler
-import dev.antigravity.android.core.ui.components.LocalPocketIonToast
 import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
 import dev.antigravity.android.core.ui.components.PocketIonModalDialog
 import dev.antigravity.android.core.ui.components.RemoteArtifactPreviewDialog
@@ -1993,7 +1993,8 @@ fun CascadeChatScreen(
                     .fillMaxWidth()
                     .background(colors.canvasObsidian)
                     .navigationBarsPadding()
-                    .imePadding(),
+                    .imePadding()
+                    .toastGround(),
             ) {
                 val activeFailedSend = chatState.lastFailedSendByCascadeId[activeCascadeId]
                 val lastUserStepIdxForBanner = chatState.activeSteps.lastOrNull {
@@ -2072,8 +2073,6 @@ fun CascadeChatScreen(
                 if (!coordinator.isVerificationMode &&
                     DesktopVersionCompatibilityEvaluator.shouldPresent(compatAssessment, dismissedCompatKeys)
                 ) {
-                    val clipboardManager = LocalClipboardManager.current
-                    val toast = LocalPocketIonToast.current
                     DesktopCompatBanner(
                         assessment = compatAssessment,
                         hostName = connectionState.activeHost?.hostname?.takeIf { it.isNotBlank() } ?: tr("Desktop", "桌面端"),
@@ -2081,11 +2080,6 @@ fun CascadeChatScreen(
                         onOpenGuide = { showCompatGuideSheet = true },
                         onRetry = {
                             scope.launch { coordinator.reconnectNow() }
-                        },
-                        onCopyDiagnostics = {
-                            val diag = "PocketIon Android ${BuildConfig.VERSION_NAME} | Host ${connectionState.activeHost?.hostname ?: "PC"} (${compatAssessment.serverVersion ?: "unknown"}) | Error: ${compatAssessment.activeProtocolError ?: "none"}"
-                            clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(diag))
-                            toast.showCopied()
                         },
                         onDismiss = {
                             compatAssessment.dismissKey?.let { key ->
@@ -5676,17 +5670,20 @@ fun CascadeChatScreen(
                                         scope.launch {
                                             val rpc = if (coordinator.isVerificationMode) null else coordinator.connectionStore.activeClient()
                                             coordinator.workspaceStore.resumeAutomation(client = rpc, automationId = autoItem.id)
+                                            coordinator.presentAutomationActionError(autoItem.id)
                                         }
                                     },
                                     onPauseAutomation = { autoItem ->
                                         scope.launch {
                                             val rpc = if (coordinator.isVerificationMode) null else coordinator.connectionStore.activeClient()
                                             coordinator.workspaceStore.pauseAutomation(client = rpc, automationId = autoItem.id)
+                                            coordinator.presentAutomationActionError(autoItem.id)
                                         }
                                     },
                                     onRunAutomationNow = { autoItem ->
                                         scope.launch {
                                             coordinator.runAutomationNow(automationId = autoItem.id)
+                                            coordinator.presentAutomationActionError(autoItem.id)
                                         }
                                     },
                                     onOpenAutomationRun = { autoItem ->

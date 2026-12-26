@@ -6,10 +6,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import dev.antigravity.shared.model.ActionFeedback
 import dev.antigravity.shared.model.ActionFeedbackAction
@@ -17,11 +20,15 @@ import dev.antigravity.shared.model.ActionFeedbackKind
 import dev.antigravity.shared.model.ActionFeedbackTone
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.UeWords
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.launch
 
 private const val RETRY_ACTION_ID = "retry"
+
+/** Counts on when the activity is recreated: the toast before that may still be there. */
+private val toastCount = AtomicInteger()
 
 /**
  * The app's one toast. The app says what to show and keeps the time; [PocketIonSnackbarHost] draws it, on the page or on
@@ -29,8 +36,8 @@ private const val RETRY_ACTION_ID = "retry"
  */
 @Stable
 class PocketIonToast(
-    /** Outlives the page a toast was started from, so its Retry still does something there. */
-    val scope: CoroutineScope,
+    /** Outlives the page and the activity a toast was started from, or its Retry would do nothing after a rotation. */
+    private val scope: CoroutineScope,
     private val onPost: (ActionFeedback, (() -> Unit)?) -> Unit,
     private val onAction: () -> Unit,
     private val onDismiss: (id: String) -> Unit,
@@ -41,7 +48,11 @@ class PocketIonToast(
 
     /** The page, and the windows over it in their order: what is full screen draws the toast itself, a sheet covers it. */
     private var layers: List<Any> by mutableStateOf(emptyList())
-    private var nextId = 0
+
+    private val grounds = mutableStateMapOf<Any, Int>()
+
+    /** In pixels, how much the page needs at its bottom for itself: see [toastGround]. */
+    val groundHeight: Int get() = grounds.values.maxOrNull() ?: 0
 
     /** With a sheet in front the toast waits until it is closed, and then has its whole time (`v2-ds-sheets`). */
     private val isCovered: Boolean get() = layers.lastOrNull() is Sheet
@@ -56,30 +67,34 @@ class PocketIonToast(
     fun showCopied() = showDone(textEn = "Copied", textZh = "已复制", kind = ActionFeedbackKind.COPY_ID)
 
     /** Says what didn't work ([whatEn]: "share this table"), with Retry where it can be done again. */
-    fun showFailed(whatEn: String, whatZh: String, onRetry: (() -> Unit)? = null) = showError(
+    fun showFailed(whatEn: String, whatZh: String, onRetry: (() -> Unit)? = null): String = showError(
         textEn = UeWords.couldnt(whatEn, AppLanguage.ENGLISH),
         textZh = UeWords.couldnt(whatZh, AppLanguage.ZH_HANS),
         onRetry = onRetry,
     )
 
-    /** For the sentences that don't start with "Couldn’t". */
-    fun showError(textEn: String, textZh: String, onRetry: (() -> Unit)? = null) = show(
-        ActionFeedback(
-            id = newId(),
-            kind = ActionFeedbackKind.GENERAL,
-            textEn = textEn,
-            textZh = textZh,
-            action = onRetry?.let {
-                ActionFeedbackAction(
-                    id = RETRY_ACTION_ID,
-                    labelEn = UeWords.retry(AppLanguage.ENGLISH),
-                    labelZh = UeWords.retry(AppLanguage.ZH_HANS),
-                )
-            },
-            tone = ActionFeedbackTone.ERROR,
-        ),
-        onAction = onRetry,
-    )
+    /** For more than the bare "Couldn’t …". Returns the toast's id, for a page that takes it away when it closes. */
+    fun showError(textEn: String, textZh: String, onRetry: (() -> Unit)? = null): String {
+        val id = newId()
+        show(
+            ActionFeedback(
+                id = id,
+                kind = ActionFeedbackKind.GENERAL,
+                textEn = textEn,
+                textZh = textZh,
+                action = onRetry?.let {
+                    ActionFeedbackAction(
+                        id = RETRY_ACTION_ID,
+                        labelEn = UeWords.retry(AppLanguage.ENGLISH),
+                        labelZh = UeWords.retry(AppLanguage.ZH_HANS),
+                    )
+                },
+                tone = ActionFeedbackTone.ERROR,
+            ),
+            onAction = onRetry,
+        )
+        return id
+    }
 
     /** Does [action], and when it returns false says so with Retry. */
     fun attempt(whatEn: String, whatZh: String, action: suspend () -> Boolean) {
@@ -116,10 +131,15 @@ class PocketIonToast(
         if (isCovered != wasCovered) onHold(isCovered)
     }
 
-    private fun newId(): String {
-        nextId += 1
-        return "toast-$nextId"
+    internal fun groundMeasured(ground: Any, height: Int) {
+        grounds[ground] = height
     }
+
+    internal fun groundGone(ground: Any) {
+        grounds.remove(ground)
+    }
+
+    private fun newId(): String = "toast-${toastCount.incrementAndGet()}"
 
     /** One open sheet. */
     internal class Sheet
@@ -139,6 +159,17 @@ internal fun PocketIonToastCover() {
         toast.sheetOpened(sheet)
         onDispose { toast.layerClosed(sheet) }
     }
+}
+
+/** What a toast must not cover: the composer of a page and what stands on it, down to the bottom of the page. */
+@Composable
+fun Modifier.toastGround(): Modifier {
+    val toast = LocalPocketIonToast.current
+    val ground = remember { Any() }
+    DisposableEffect(toast, ground) {
+        onDispose { toast.groundGone(ground) }
+    }
+    return onSizeChanged { toast.groundMeasured(ground, it.height) }
 }
 
 /** Whether TalkBack, or another reader that explores by touch, is on. */

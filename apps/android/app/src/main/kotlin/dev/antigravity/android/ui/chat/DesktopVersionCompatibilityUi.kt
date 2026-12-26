@@ -11,7 +11,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.antigravity.android.core.ui.components.PocketIonBannerAction
 import dev.antigravity.android.core.ui.components.PocketIonBannerTone
 import dev.antigravity.android.core.ui.components.PocketIonStatusBanner
 import dev.antigravity.shared.model.AppLanguage
@@ -35,7 +34,6 @@ fun DesktopCompatBanner(
     lang: AppLanguage,
     onOpenGuide: () -> Unit,
     onRetry: () -> Unit,
-    onCopyDiagnostics: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -101,6 +99,7 @@ fun DesktopCompatBanner(
         is DesktopCompatibilityAction.Compatible -> null
     }
 
+    val isRetry = assessment.action is DesktopCompatibilityAction.VerifyBothSides
     PocketIonStatusBanner(
         title = headline,
         subtitle = subtitle,
@@ -114,15 +113,12 @@ fun DesktopCompatBanner(
             is DesktopCompatibilityAction.Compatible -> null
         },
         actionTestTag = "btn-compat-banner-action",
-        onActionClick = if (assessment.action is DesktopCompatibilityAction.VerifyBothSides) onRetry else onOpenGuide,
+        onActionClick = if (isRetry) onRetry else onOpenGuide,
+        // Its one button is Retry then, so the words lead to the sheet with the versions and the diagnostics.
+        onOpen = if (isRetry) onOpenGuide else null,
+        openTestTag = "banner-desktop-version-compat-open",
         onDismiss = onDismiss,
         dismissTestTag = "btn-compat-banner-dismiss",
-        dismissLabel = tr("Close version notice", "关闭版本提示"),
-        holdAction = PocketIonBannerAction(
-            label = tr("Copy diagnostics", "复制诊断信息"),
-            testTag = "btn-compat-banner-copy-diagnostics",
-            onClick = onCopyDiagnostics,
-        ),
         modifier = modifier.testTag("banner-desktop-version-compat"),
     )
 }
@@ -133,10 +129,10 @@ private fun desktopCompatTone(assessment: DesktopCompatibilityAssessment): Pocke
         is DesktopCompatibilityAction.RecommendDesktopUpgrade -> PocketIonBannerTone.WARNING
         is DesktopCompatibilityAction.RequireDesktopUpgrade ->
             if (assessment.activeProtocolError != null) PocketIonBannerTone.ERROR else PocketIonBannerTone.WARNING
-        is DesktopCompatibilityAction.RecommendMobileUpgrade -> PocketIonBannerTone.INFO
+        is DesktopCompatibilityAction.RecommendMobileUpgrade,
         is DesktopCompatibilityAction.VerifyBothSides,
         is DesktopCompatibilityAction.Compatible,
-        -> PocketIonBannerTone.OFFLINE
+        -> PocketIonBannerTone.INFO
     }
 
 @Composable

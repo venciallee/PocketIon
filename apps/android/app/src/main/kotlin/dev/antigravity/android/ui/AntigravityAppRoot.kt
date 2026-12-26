@@ -18,9 +18,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -65,7 +62,6 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.platform.CloudRelayCookieBridge
 import dev.antigravity.android.core.ui.components.LocalPocketIonToast
-import dev.antigravity.android.core.ui.components.PocketIonSnackbarHost
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.motion.rememberInteractiveImeScrubber
 import dev.antigravity.android.core.ui.theme.AntigravityDesignProfile
@@ -127,7 +123,6 @@ import dev.antigravity.shared.model.ProjectRuntimeTarget
 import dev.antigravity.shared.model.ProjectWorkspace
 import dev.antigravity.shared.model.RemoteHostInstance
 import dev.antigravity.shared.model.RepoBranchesSnapshot
-import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.protocol.SapisidHashGenerator
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -220,9 +215,6 @@ enum class AndroidShowcaseScene(val rawValue: String) {
     PICK_MODEL("UE21_MODEL"),
     PICK_MODEL_LOCKED("UE21_MODEL_LOCKED"),
 }
-
-/** How far up a toast stands in a conversation, so the composer stays free. */
-private val ToastOverComposer = 84.dp
 
 /**
  * Root Jetpack Compose application shell routing across all 20 aligned UE states (`UE01`..`UE15`),
@@ -2054,14 +2046,7 @@ private fun AntigravityAppShell(
                     }
                 }
 
-                PocketIonSnackbarHost(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .navigationBarsPadding()
-                        .imePadding()
-                        .padding(horizontal = UeSpec.Distance.EDGE.dp)
-                        .padding(bottom = if (currentRoute is AppRoute.CascadeChat) ToastOverComposer else UeSpec.Distance.EDGE.dp),
-                )
+                AppToastHost(modifier = Modifier.align(Alignment.BottomCenter))
 
                 if (showRemoteLinkDialog) {
                     // After signing out nothing watches the network any more, and the scanner has to know.

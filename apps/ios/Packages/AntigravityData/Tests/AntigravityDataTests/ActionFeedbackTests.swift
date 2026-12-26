@@ -19,6 +19,8 @@ final class ActionFeedbackTests: XCTestCase {
         var lastPinnedValue: Bool?
         var unreadValues: [Bool] = []
         var unreadError: Error?
+        var deletedIds: [String] = []
+        var deleteError: Error?
 
         func connectDirectLan(endpointURLString: String, csrfToken: String, certSHA256: String?, hostName: String, isRestoringSavedSession: Bool) async throws -> BackendHandshakeResult { fatalError() }
         func connectCloudRelay(relayURLString: String, sessionCookie: String, authUser: String?, resolvedInstanceUuid: String?, relayApiKey: String?, hostName: String, isRestoringSavedSession: Bool, strictTargetMatch: Bool) async throws -> BackendHandshakeResult { fatalError() }
@@ -77,6 +79,14 @@ final class ActionFeedbackTests: XCTestCase {
             let error: Error? = lock.withLock {
                 unreadValues.append(isUnread)
                 return unreadError
+            }
+            if let error { throw error }
+        }
+
+        func deleteConversation(cascadeId: String, instanceUuidOverride: String?) async throws {
+            let error: Error? = lock.withLock {
+                deletedIds.append(cascadeId)
+                return deleteError
             }
             if let error { throw error }
         }
@@ -462,10 +472,10 @@ final class ActionFeedbackTests: XCTestCase {
         let store = makeLiveStore(engine: engine, with: conversation(isUnread: true))
 
         store.toggleUnreadCascade("chat-001")
-        let failed = try await toast(store, says: "Couldn’t mark as read \u{00B7} Retry")
+        let failed = try await toast(store, says: "Couldn’t mark as read \u{00B7} Google sign-in expired")
         XCTAssertTrue(failed)
         XCTAssertEqual(store.summaries.first?.isUnread, true)
-        XCTAssertEqual(store.currentActionFeedback?.textZh, "无法标为已读 \u{00B7} 重试")
+        XCTAssertEqual(store.currentActionFeedback?.textZh, "无法标为已读 \u{00B7} Google 登录已过期")
         XCTAssertEqual(store.currentActionFeedback?.action?.labelEn, "Retry")
         XCTAssertNil(store.compatibilityNoticeText)
 
@@ -473,6 +483,59 @@ final class ActionFeedbackTests: XCTestCase {
         store.invokeCurrentActionFeedbackAction()
         XCTAssertEqual(store.summaries.first?.isUnread, false)
         XCTAssertEqual(store.currentActionFeedback?.textEn, "Marked as read")
+    }
+
+    func testWithoutTheComputerWhatWasDoneIsPutBackAndOffersRetry() async throws {
+        let store = makeLiveStore(engine: DeferredPinArchiveKmpEngine(), with: conversation(isUnread: true))
+        store.kmpEngine = nil
+        store.rpcClient = nil
+
+        store.toggleUnreadCascade("chat-001")
+        let notRead = try await toast(store, says: "Couldn’t mark as read \u{00B7} MacBook is offline")
+        XCTAssertTrue(notRead, "\(store.currentActionFeedback?.textEn ?? "-")")
+        XCTAssertEqual(store.summaries.first?.isUnread, true)
+
+        store.renameCascade("chat-001", newTitle: "Another name")
+        let notRenamed = try await toast(store, says: "Couldn’t rename the conversation \u{00B7} MacBook is offline")
+        XCTAssertTrue(notRenamed, "\(store.currentActionFeedback?.textEn ?? "-")")
+        XCTAssertEqual(store.summaries.first?.title, "Test conversation")
+        XCTAssertEqual(store.currentActionFeedback?.action?.labelEn, "Retry")
+
+        store.deleteCascade("chat-001")
+        let notDeleted = try await toast(store, says: "Couldn’t delete the conversation \u{00B7} MacBook is offline")
+        XCTAssertTrue(notDeleted, "\(store.currentActionFeedback?.textEn ?? "-")")
+        XCTAssertEqual(store.summaries.map(\.cascadeId), ["chat-001"])
+    }
+
+    func testAFailedWriteSaysWhatAndWhyInBothLanguagesAndRetryDoesItAgain() async throws {
+        let engine = DeferredPinArchiveKmpEngine()
+        engine.deleteError = AntigravityRPCError.httpError(statusCode: 500, body: "internal")
+        let store = makeLiveStore(engine: engine, with: conversation())
+
+        store.deleteCascade("chat-001")
+        let failed = try await toast(store, says: "Couldn’t delete the conversation \u{00B7} MacBook answered with an error.")
+        XCTAssertTrue(failed, "\(store.currentActionFeedback?.textEn ?? "-")")
+        XCTAssertEqual(
+            store.currentActionFeedback?.textZh,
+            "无法删除对话 \u{00B7} " + PocketIonWords.answeredWithError("MacBook", .zhHans)
+        )
+        XCTAssertEqual(store.currentActionFeedback?.autoDismissMilliseconds, PocketIonSpec.Toast.withAction)
+        XCTAssertEqual(store.summaries.count, 1)
+
+        engine.deleteError = nil
+        store.invokeCurrentActionFeedbackAction()
+        let deleted = try await waitUntil { store.summaries.isEmpty && engine.deletedIds.count == 2 }
+        XCTAssertTrue(deleted)
+    }
+
+    func testAFailedWriteAfterTheSignInExpiredSaysSo() async throws {
+        let engine = DeferredPinArchiveKmpEngine()
+        engine.deleteError = AntigravityRPCError.httpError(statusCode: 401, body: "")
+        let store = makeLiveStore(engine: engine, with: conversation())
+        store.deleteCascade("chat-001")
+        let failed = try await toast(store, says: "Couldn’t delete the conversation \u{00B7} Google sign-in expired")
+        XCTAssertTrue(failed, "\(store.currentActionFeedback?.textEn ?? "-")")
+        XCTAssertEqual(store.summaries.count, 1)
     }
 
     func testUndoOfMarkAllAsReadWorksAfterARefresh() async throws {
@@ -609,6 +672,11 @@ final class ActionFeedbackTests: XCTestCase {
         XCTAssertEqual(failed.action?.localizedLabel(isChinese: false), "Retry")
         XCTAssertEqual(failed.action?.localizedLabel(isChinese: true), "重试")
         XCTAssertEqual(failed.autoDismissMilliseconds, PocketIonSpec.Toast.withAction)
+
+        // Where the button is on the page there is none in the toast, and more time to read.
+        let withoutButton = ActionFeedback.failed(en: "Couldn’t share", zh: "无法分享", retryActionId: nil)
+        XCTAssertNil(withoutButton.action)
+        XCTAssertEqual(withoutButton.autoDismissMilliseconds, PocketIonSpec.Toast.notice)
     }
 
     func testWithAScreenReaderAToastWithAButtonStays() async throws {

@@ -92,6 +92,7 @@ import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.markdown.MarkdownEmbedKind
+import dev.antigravity.shared.model.ActionFeedbackKind
 import dev.antigravity.shared.model.ComposerAttachmentChip
 import dev.antigravity.shared.model.EmbedFileCategory
 import dev.antigravity.shared.model.EmbedResourceSource
@@ -985,7 +986,9 @@ internal fun MarkdownInlineImageCard(
             val holdActions = listOf(
                 ReplyHoldAction(tr("Copy picture", "复制图片")) {
                     toast.attempt(whatEn = "copy this picture", whatZh = "复制这张图片") {
-                        copyPicture(context, previewItem, bitmap, name, resolveEmbed)
+                        copyPicture(context, previewItem, bitmap, name, resolveEmbed).also { isCopied ->
+                            if (isCopied) toast.showDone("Image copied", "已复制图片", ActionFeedbackKind.COPY_ID)
+                        }
                     }
                 },
                 ReplyHoldAction(tr("Share", "分享")) {
@@ -1204,6 +1207,7 @@ fun FullScreenImagePreviewDialog(
 @Composable
 private fun PictureMenu(item: ImagePreviewItem, onResetZoom: () -> Unit, onReload: () -> Unit) {
     val context = LocalContext.current
+    val toast = LocalPocketIonToast.current
     var isOpen by remember { mutableStateOf(false) }
     Box {
         PocketIonFrameButton(
@@ -1228,6 +1232,7 @@ private fun PictureMenu(item: ImagePreviewItem, onResetZoom: () -> Unit, onReloa
                     isOpen = false
                     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                     clipboard?.setPrimaryClip(ClipData.newPlainText("Image", item.title.ifBlank { item.uri.orEmpty() }))
+                    toast.showDone("Filename copied", "已复制文件名", ActionFeedbackKind.COPY_ID)
                 },
             )
             if (!item.uri.isNullOrBlank()) {

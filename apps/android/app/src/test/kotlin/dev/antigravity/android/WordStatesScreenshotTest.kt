@@ -147,7 +147,7 @@ class WordStatesScreenshotTest(private val case: String) {
                     DesktopCompatibilityAction.RecommendMobileUpgrade("9.0.0", "0.2.0", "unknown field in response"),
                     DesktopCompatibilityAction.VerifyBothSides(null, UeWords.didntAnswer(named, lang)),
                 ).forEach {
-                    DesktopCompatBanner(assessment(it), named, lang, onOpenGuide = {}, onRetry = {}, onCopyDiagnostics = {}, onDismiss = {})
+                    DesktopCompatBanner(assessment(it), named, lang, onOpenGuide = {}, onRetry = {}, onDismiss = {})
                 }
                 DesktopCompatBanner(
                     assessment(DesktopCompatibilityAction.RecommendDesktopUpgrade("2.30.0", emptyList())),
@@ -155,7 +155,6 @@ class WordStatesScreenshotTest(private val case: String) {
                     lang,
                     onOpenGuide = {},
                     onRetry = {},
-                    onCopyDiagnostics = {},
                     onDismiss = {},
                 )
                 AutomationActionFeedback(error = null, isAwaitingRunReport = true, computerName = named)

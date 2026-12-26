@@ -599,12 +599,12 @@ public class ReviewAndVcsStore(
         }
     }
 
-    /** `false` when the computer didn't do it: the file is back in the list, and the notice says why. */
+    /** @return why the computer didn't do it, or `null`. It isn't reported here: who asked for it says it, with Retry. */
     public suspend fun discardFile(
         client: AntigravityKmpRpcClient?,
         cascadeId: String,
         filePath: String,
-    ): Boolean {
+    ): Throwable? {
         val previousDiffs = _state.value.diffs
         val previousIndex = _state.value.selectedDiffFileIndex
         _state.update { prev ->
@@ -616,22 +616,15 @@ public class ReviewAndVcsStore(
                 lastCapabilityError = null,
             )
         }
-        var isDiscarded = true
-        performLiveCapabilityWrite(
-            client = client,
-            capability = HostCapability.GIT_VCS,
-            onUnsupported = ::recordCapabilityError,
-            failed = failedWrite(cascadeId) { lang -> lang.t("revert the file", "还原文件") },
-            rollback = {
-                isDiscarded = false
-                _state.update {
-                    it.copy(diffs = previousDiffs, selectedDiffFileIndex = previousIndex)
-                }
-            },
-        ) { rpc ->
-            rpc.gitDiscardFile(cascadeId = cascadeId, filePath = filePath)
+        return try {
+            client?.gitDiscardFile(cascadeId = cascadeId, filePath = filePath)
+            null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            _state.update { it.copy(diffs = previousDiffs, selectedDiffFileIndex = previousIndex) }
+            e
         }
-        return isDiscarded
     }
 
     public suspend fun commitChanges(

@@ -11,7 +11,6 @@ struct DesktopCompatBannerView: View {
     let lang: AppLanguage
     let onOpenGuide: () -> Void
     let onRetry: () -> Void
-    let onCopyDiagnostics: () -> Void
     let onDismiss: () -> Void
 
     var body: some View {
@@ -24,10 +23,9 @@ struct DesktopCompatBannerView: View {
             actionTitle: actionTitle,
             actionIdentifier: "btn-compat-banner-action",
             onAction: action,
-            dismissLabel: lang.t("Close version notice", "关闭版本提示"),
             dismissIdentifier: "btn-compat-banner-dismiss",
             onDismiss: onDismiss,
-            extra: diagnostics
+            onOpen: opensOnWords ? onOpenGuide : nil
         )
         .monospacedDigit()
     }
@@ -58,14 +56,9 @@ struct DesktopCompatBannerView: View {
         }
     }
 
-    /// The banner has one button, so this is in the menu of a long press.
-    private var diagnostics: PocketIonBannerExtra? {
-        guard case .verifyBothSides = assessment.action else { return nil }
-        return PocketIonBannerExtra(
-            title: lang.t("Copy diagnostics", "复制诊断信息"),
-            systemImage: "doc.on.doc",
-            action: onCopyDiagnostics
-        )
+    /// Its one button is Retry. The versions and the diagnostics are in the sheet, which the button opens in the other cases.
+    private var opensOnWords: Bool {
+        if case .verifyBothSides = assessment.action { true } else { false }
     }
 
     private func named(_ sentence: String) -> String {
@@ -132,13 +125,15 @@ struct DesktopCompatBannerView: View {
 }
 
 /// "How to update" and "Versions": which versions talk to each other, and what to do when they don't. Check again asks the
-/// computer once more and closes; closing alone asks nothing.
+/// computer once more and closes; closing alone asks nothing. When nobody knows which side is too old, the diagnostics for a
+/// bug report can be copied.
 struct DesktopCompatUpdateGuideSheet: View {
     let assessment: DesktopCompatibilityAssessment
     let hostName: String
     let appVersion: String
     let lang: AppLanguage
     let onRetryCheck: () -> Void
+    let onCopied: () -> Void
     @Environment(\.dismiss) private var dismiss
 
     private var updateSteps: [String] {
@@ -156,7 +151,7 @@ struct DesktopCompatUpdateGuideSheet: View {
     var body: some View {
         PocketIonModalSheet(
             .short,
-            header: .title(sheetTitle, subtitle: assessment.settingsStatus == .updatePC ? resolvedHost : nil),
+            header: .title(sheetTitle, subtitle: assessment.settingsStatus == .updatePC ? PocketIonComputerWords.label(hostName, lang) : nil),
             action: checkAgain,
             identifiers: .init(close: "btn-compat-sheet-done")
         ) {
@@ -166,6 +161,9 @@ struct DesktopCompatUpdateGuideSheet: View {
                 PocketIonSheetSection(lang.t("Turns on", "更新后可用")) {
                     ForEach(missing, id: \.self) { PocketIonListRow(title: $0.title(lang), titleLines: 2, titleWeight: .regular) }
                 }
+            }
+            if assessment.settingsStatus == .checkVersions {
+                PocketIonSheetSection { copyDiagnostics }
             }
         }
         .accessibilityIdentifier("sheet-desktop-version-compat")
@@ -259,6 +257,25 @@ struct DesktopCompatUpdateGuideSheet: View {
             .accessibilityIdentifier("compat-sheet-advice")
     }
 
+    private var copyDiagnostics: some View {
+        Button {
+            UIPasteboard.general.string = diagnostics
+            onCopied()
+            // The toast that says so waits behind a sheet.
+            dismiss()
+        } label: {
+            PocketIonListRow(title: lang.t("Copy diagnostics", "复制诊断信息"), titleWeight: .regular)
+        }
+        .buttonStyle(.pocketIonRow)
+        .accessibilityIdentifier("btn-compat-sheet-copy-diagnostics")
+    }
+
+    /// For a bug report, so it is English in every language.
+    private var diagnostics: String {
+        let host = "\(PocketIonComputerWords.label(hostName, .english)) (\(assessment.serverVersion ?? "unknown"))"
+        return "PocketIon iOS \(appVersion) | Host \(host) | Error: \(assessment.activeProtocolError ?? "none")"
+    }
+
     private var latestAvailableAppVersion: String? {
         if case let .recommendMobileUpgrade(_, latest, _) = assessment.action {
             return latest
@@ -321,12 +338,6 @@ struct ChatDesktopCompatBannerSection: View {
                     onRetry: {
                         Task { await store.refreshHostCapabilitiesFromClient() }
                     },
-                    onCopyDiagnostics: {
-                        let appVer = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
-                        let diag = "PocketIon iOS \(appVer) | Host \(store.activeHost.hostname) (\(assessment.serverVersion ?? "unknown")) | Error: \(assessment.activeProtocolError ?? "none")"
-                        UIPasteboard.general.string = diag
-                        store.postActionFeedback(.copied())
-                    },
                     onDismiss: {
                         withAnimation(PocketIonRise.animation) {
                             store.dismissCurrentCompatibilityBanner()
@@ -340,16 +351,20 @@ struct ChatDesktopCompatBannerSection: View {
         }
         .animation(PocketIonRise.animation, value: shouldShow)
         .sheet(isPresented: $showCompatUpdateGuide) {
-            let appVer = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
             DesktopCompatUpdateGuideSheet(
                 assessment: store.desktopVersionCompatibility,
                 hostName: store.activeHost.hostname,
-                appVersion: appVer,
+                appVersion: Self.appVersion,
                 lang: lang,
                 onRetryCheck: {
                     Task { await store.refreshHostCapabilitiesFromClient() }
-                }
+                },
+                onCopied: { store.postActionFeedback(.copied()) }
             )
         }
+    }
+
+    private static var appVersion: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
     }
 }

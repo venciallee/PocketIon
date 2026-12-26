@@ -10,8 +10,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import dev.antigravity.android.core.ui.components.LocalPocketIonToast
 import dev.antigravity.android.core.ui.components.PocketIonListRow
 import dev.antigravity.android.core.ui.components.PocketIonModalSheet
 import dev.antigravity.android.core.ui.components.SheetAction
@@ -29,7 +32,8 @@ import dev.antigravity.shared.protocol.DesktopVersionSettingsStatus
 
 /**
  * "How to update" and "Versions": which versions talk to each other, and what to do when they don't. Check again asks the
- * computer once more and closes; closing alone asks nothing.
+ * computer once more and closes; closing alone asks nothing. When nobody knows which side is too old, the diagnostics for a
+ * bug report can be copied.
  */
 @Composable
 fun DesktopCompatUpdateGuideSheet(
@@ -41,6 +45,8 @@ fun DesktopCompatUpdateGuideSheet(
     onDismiss: () -> Unit,
 ) {
     val versionColor = serverVersionColor(assessment.settingsStatus)
+    val clipboard = LocalClipboardManager.current
+    val toast = LocalPocketIonToast.current
     PocketIonModalSheet(
         kind = SheetKind.Short,
         header = SheetHeader.Title(
@@ -60,11 +66,33 @@ fun DesktopCompatUpdateGuideSheet(
     ) {
         versions(assessment, hostName, appVersion, versionColor, lang)
         advice(assessment, hostName, lang)
+        if (assessment.settingsStatus == DesktopVersionSettingsStatus.CHECK_VERSIONS) {
+            section(key = "diagnostics") {
+                item(key = "copy") {
+                    PocketIonListRow(
+                        title = lang.t("Copy diagnostics", "复制诊断信息"),
+                        modifier = Modifier.testTag("btn-compat-sheet-copy-diagnostics"),
+                        onClick = {
+                            clipboard.setText(AnnotatedString(assessment.diagnostics(hostName, appVersion)))
+                            toast.showCopied()
+                            // The toast waits behind a sheet.
+                            onDismiss()
+                        },
+                    )
+                }
+            }
+        }
         val missing = (assessment.action as? DesktopCompatibilityAction.RecommendDesktopUpgrade)?.missingCapabilities.orEmpty()
         section(title = lang.t("Turns on", "更新后可用")) {
             items(missing) { capability -> PocketIonListRow(title = capability.title(lang)) }
         }
     }
+}
+
+/** For a bug report, so it is English in every language. */
+private fun DesktopCompatibilityAssessment.diagnostics(hostName: String, appVersion: String): String {
+    val host = "${ComputerWords.label(hostName, AppLanguage.ENGLISH)} (${serverVersion ?: "unknown"})"
+    return "PocketIon Android $appVersion | Host $host | Error: ${activeProtocolError ?: "none"}"
 }
 
 private fun guideTitle(status: DesktopVersionSettingsStatus, lang: AppLanguage): String = when (status) {

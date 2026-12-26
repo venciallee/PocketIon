@@ -1,10 +1,17 @@
 package dev.antigravity.android
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -19,18 +26,24 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.test.espresso.Espresso
+import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.ui.AntigravityAppRoot
+import dev.antigravity.android.ui.chat.PocketIonSuggestionPanel
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.EsddVerifySceneCase
+import dev.antigravity.shared.model.UeSpec
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -130,6 +143,61 @@ class SuggestionPanelUiTest {
         row.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
         composeRule.onNode(hasTestTag("composer-slash-item-plan") and hasContentDescription("/plan, Command, ", substring = true))
             .assertIsDisplayed()
+    }
+
+    @Test
+    fun `at 200 percent no word of a row is cut, and the kind stands below the others`() {
+        RuntimeEnvironment.setFontScale(2f)
+        open(EsddVerifySceneCase.CHAT_AND_COMPOSER)
+        type(CHAT_INPUT, "/pl")
+        val texts = composeRule.onAllNodes(
+            hasAnyAncestor(hasTestTag("composer-slash-item-plan")) and SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult),
+            useUnmergedTree = true,
+        ).fetchSemanticsNodes()
+        texts.forEach { node ->
+            val drawn = mutableListOf<TextLayoutResult>()
+            node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(drawn)
+            val layout = drawn.single()
+            assertFalse("Cut: ${layout.layoutInput.text}", layout.multiParagraph.didExceedMaxLines)
+        }
+        val (kind, words) = texts.partition { node -> node.config[SemanticsProperties.Text].any { it.text == "Command" } }
+        assertTrue(words.size >= 2)
+        assertTrue(words.all { it.boundsInRoot.bottom <= kind.single().boundsInRoot.top })
+    }
+
+    @Test
+    fun `TalkBack hears how many there are, once the typing pauses`() {
+        var rowCount by mutableIntStateOf(12)
+        var language by mutableStateOf(AppLanguage.ENGLISH)
+        composeRule.setContent {
+            AntigravityTheme(language = language) {
+                PocketIonSuggestionPanel(
+                    hint = "Commands",
+                    hintTag = "hint",
+                    tag = "panel",
+                    maxHeight = 300.dp,
+                    rowCount = rowCount,
+                    onDismiss = {},
+                ) {}
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.runOnIdle { rowCount = 3 }
+        composeRule.waitForIdle()
+        composeRule.onNode(hasStateDescription("12 suggestions")).assertDoesNotExist()
+
+        fun assertHears(count: String) {
+            composeRule.waitForIdle()
+            composeRule.mainClock.advanceTimeBy(UeSpec.Wait.HOLD + 100)
+            composeRule.waitForIdle()
+            composeRule.onNode(hasText("Commands") and hasStateDescription(count))
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        }
+        assertHears("3 suggestions")
+        composeRule.runOnIdle { rowCount = 1 }
+        assertHears("1 suggestion")
+        composeRule.runOnIdle { language = AppLanguage.ZH_HANS }
+        assertHears("1 条建议")
     }
 
     @Test

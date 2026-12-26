@@ -5,6 +5,7 @@ import android.view.accessibility.AccessibilityManager
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -16,6 +17,7 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -64,8 +66,11 @@ class AppToastUiTest {
     private var isSheetOpen by mutableStateOf(false)
     private var isAlertOpen by mutableStateOf(false)
 
-    private fun show(language: AppLanguage = AppLanguage.ENGLISH) {
-        composeRule.setContent {
+    private fun show(
+        language: AppLanguage = AppLanguage.ENGLISH,
+        setContent: (@Composable () -> Unit) -> Unit = composeRule::setContent,
+    ) {
+        setContent {
             AntigravityTheme(language = language) {
                 AppToastTestHost(coordinator) {
                     toast = LocalPocketIonToast.current
@@ -159,6 +164,25 @@ class AppToastUiTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Couldn’t share this table").assertIsDisplayed()
         composeRule.onNodeWithTag(ACTION).assertTextContains("Retry").performClick()
+        composeRule.waitForIdle()
+        assertEquals(2, tries)
+        composeRule.onNodeWithTag(TOAST).assertDoesNotExist()
+    }
+
+    @Test
+    fun `Retry still does it again after the phone was turned`() {
+        val phone = StateRestorationTester(composeRule)
+        show(setContent = phone::setContent)
+        var tries = 0
+        composeRule.runOnIdle {
+            toast.attempt(whatEn = "share this table", whatZh = "分享这个表格") {
+                tries += 1
+                tries > 1
+            }
+        }
+        composeRule.waitForIdle()
+        phone.emulateSavedInstanceStateRestore()
+        composeRule.onNodeWithTag(ACTION).performClick()
         composeRule.waitForIdle()
         assertEquals(2, tries)
         composeRule.onNodeWithTag(TOAST).assertDoesNotExist()

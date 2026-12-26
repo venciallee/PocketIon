@@ -1450,7 +1450,7 @@ public struct FullScreenImagePreviewSheet: View {
             }
         } label: {
             Image(systemName: "ellipsis")
-                .font(.system(size: 17, weight: .semibold))
+                .font(.system(size: PocketIonSpec.Icon.bar, weight: .semibold))
                 .foregroundStyle(Color.white)
                 .frame(width: PocketIonSpec.Button.bar, height: PocketIonSpec.Button.bar)
                 .antigravityLiquidGlass(in: Circle(), isInteractive: true)

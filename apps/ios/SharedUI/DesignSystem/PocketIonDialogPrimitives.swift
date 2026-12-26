@@ -3,6 +3,17 @@ import SwiftUI
 
 // MARK: - 1. The system's alert
 
+/// A second way to do what an alert asks about, on its own button under the first.
+public struct PocketIonAlertAlternative {
+    public let title: String
+    public let action: () -> Void
+
+    public init(title: String, action: @escaping () -> Void) {
+        self.title = title
+        self.action = action
+    }
+}
+
 public extension View {
     /// Asks before something that can't be undone. `item` is what it asks about, and its words come from `AlertWords`,
     /// so every place that starts the same act asks the same.
@@ -10,6 +21,7 @@ public extension View {
         _ item: Binding<Item?>,
         language: AppLanguage,
         words: @escaping (Item) -> AlertWords,
+        alternative: @escaping (Item) -> PocketIonAlertAlternative? = { _ in nil },
         onConfirm: @escaping (Item) -> Void
     ) -> some View {
         alert(
@@ -22,6 +34,13 @@ public extension View {
                 onConfirm(asked)
             }
             .accessibilityIdentifier("btn-dialog-confirm")
+            if let other = alternative(asked) {
+                Button(other.title, role: .destructive) {
+                    item.wrappedValue = nil
+                    other.action()
+                }
+                .accessibilityIdentifier("btn-dialog-alternative")
+            }
             Button(PocketIonWords.cancel(language), role: .cancel) {
                 item.wrappedValue = nil
             }
