@@ -10,6 +10,7 @@ class ConversationStateTest {
         isUnread: Boolean = false,
         backgroundTaskCount: Int = 0,
         hasRunningSubagents: Boolean = false,
+        pendingInteractionTitle: String? = null,
     ): CascadeSummary = CascadeSummary(
         cascadeId = "cascade-001",
         title = "Rate limiter for transfers",
@@ -20,6 +21,7 @@ class ConversationStateTest {
         isUnread = isUnread,
         backgroundTaskCount = backgroundTaskCount,
         hasRunningSubagents = hasRunningSubagents,
+        pendingInteractionTitle = pendingInteractionTitle,
     )
 
     @Test
@@ -71,6 +73,48 @@ class ConversationStateTest {
         val opened = summary(CortexStepStatus.ERROR)
         assertEquals(UeConversationState.READ, opened.conversationState())
         assertEquals(null, SidebarTaskStatusHelper.classifyConversation(status = opened.status, isUnread = opened.isUnread))
+    }
+
+    @Test
+    fun aHelperThatStillAsksOrWorksCountsAfterAFailure() {
+        for (status in listOf(CortexStepStatus.ERROR, CortexStepStatus.CANCELLED)) {
+            val asks = summary(status, isUnread = true, pendingInteractionTitle = "Run the tests")
+            assertEquals(UeConversationState.NEEDS_YOU, asks.conversationState())
+            assertEquals(UeConversationState.RUNNING, summary(status, hasRunningSubagents = true).conversationState())
+        }
+        assertEquals(UeConversationState.FAILED, summary(CortexStepStatus.ERROR, isUnread = true, pendingInteractionTitle = " ").conversationState())
+    }
+
+    @Test
+    fun theListsAndTheWidgetsSayTheSame() {
+        fun CascadeSummary.inTheLists(isConnected: Boolean) = SidebarTaskStatusHelper.classifyConversation(
+            status = status,
+            pendingInteractionTitle = pendingInteractionTitle,
+            isUnread = isUnread,
+            isBackgroundWorking = isBackgroundWorking,
+            hasRunningSubagents = hasRunningSubagents,
+            isConnected = isConnected,
+        )
+        val filters = mapOf(
+            UeConversationState.NEEDS_YOU to SidebarQuickStatusFilter.WAITING,
+            UeConversationState.RUNNING to SidebarQuickStatusFilter.RUNNING,
+            UeConversationState.FAILED to SidebarQuickStatusFilter.FAILED,
+            UeConversationState.UNREAD to SidebarQuickStatusFilter.UNREAD_DONE,
+        )
+        val flags = listOf(true, false)
+        for (status in CortexStepStatus.entries) for (isUnread in flags) for (hasHelpers in flags) for (asks in flags) for (isConnected in flags) {
+            val summary = summary(
+                status = status,
+                isUnread = isUnread,
+                hasRunningSubagents = hasHelpers,
+                pendingInteractionTitle = "Run the tests".takeIf { asks },
+            )
+            assertEquals(
+                filters[summary.conversationState(isConnected)],
+                summary.inTheLists(isConnected),
+                "$status, unread $isUnread, helpers $hasHelpers, asks $asks, connected $isConnected",
+            )
+        }
     }
 
     @Test
