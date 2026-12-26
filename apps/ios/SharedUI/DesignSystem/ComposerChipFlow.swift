@@ -74,15 +74,28 @@ internal struct ComposerChipLines<Chips: View>: View {
                         .id(ComposerChipLinesSize.allChips)
                 }
                 .scrollDisabled(!isTooHigh)
+                // Many files come faster than they are laid out. The end stays in view while the lines grow, and where the
+                // reader had scrolled up, the scroll view goes there as soon as it knows its new height.
+                .defaultScrollAnchor(.bottom, for: .sizeChanges)
+                .onScrollGeometryChange(for: CGFloat.self, of: \.contentSize.height) { before, now in
+                    if now > before { showNewest(scroll) }
+                }
                 .scrollDismissesKeyboard(.never)
             }
             .padding(-ComposerChipLinesSize.touchMargin)
             .onChange(of: count) { before, now in
                 guard now > before else { return }
-                // The new one has its place only after this update.
-                Task { @MainActor in scroll.scrollTo(ComposerChipLinesSize.allChips, anchor: .bottom) }
+                // One that finds room on the last line changes no height. It has its place only after this update.
+                Task { @MainActor in showNewest(scroll) }
             }
         }
+    }
+
+    /// At once: the next file would stop an animation halfway.
+    private func showNewest(_ scroll: ScrollViewProxy) {
+        var atOnce = Transaction()
+        atOnce.disablesAnimations = true
+        withTransaction(atOnce) { scroll.scrollTo(ComposerChipLinesSize.allChips, anchor: .bottom) }
     }
 }
 

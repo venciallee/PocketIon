@@ -176,11 +176,16 @@ extension AntigravityInteractiveUITests {
             accuracy: 1.5,
             "Three lines and a half, then the text"
         )
-        XCTAssertGreaterThan(newest.frame.minY, box.minY, "The newest file is in view")
+        XCTAssertGreaterThan(newest.frame.midY, box.minY, "The newest file is in view")
+        XCTAssertLessThan(newest.frame.midY, input.frame.minY, "The newest file is in view and not below it")
         XCTAssertLessThan(oldest.frame.maxY, box.minY, "The oldest is scrolled away")
 
-        let from = newest.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0)).withOffset(CGVector(dx: -40, dy: -60))
-        from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: 400)))
+        // The finger stays on the screen, so it needs more than one drag back to the oldest.
+        let from = app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: newest.frame.minX - 40, dy: box.minY + 40))
+        for _ in 0..<5 where oldest.frame.midY <= box.minY {
+            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: 160)))
+        }
         XCTAssertTrue(waitUntilCondition(timeout: 4) { oldest.frame.midY > box.minY }, "The oldest can be scrolled to")
         XCTAssertEqual(textInput(in: app).frame.minY, input.frame.minY, accuracy: 1, "The text stays where it is")
     }
