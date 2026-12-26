@@ -74,6 +74,7 @@ struct WidgetReloadPlanTests {
         let offline = content(row("a", .running), isHostOnline: false)
         #expect(isDue(offline, after: running, at: soon))
         #expect(isDue(running, after: offline, at: soon), "The mark has its colours again")
+        #expect(isDue(content(row("a", .running, step: 3), isHostOnline: false), after: offline, at: soon))
     }
 
     @Test("The first one is always drawn, the same one again only once a minute")
