@@ -99,6 +99,18 @@ class SheetListStateTest {
     }
 
     @Test
+    fun theReasonAfterWhatWentWrong() {
+        assertEquals("MacBook Pro didn’t answer.", noAnswer.why("MacBook Pro", isOffline = false, AppLanguage.ENGLISH))
+        assertEquals("MacBook Pro is offline", noAnswer.why("MacBook Pro", isOffline = true, AppLanguage.ENGLISH))
+        assertEquals("The computer is offline", noAnswer.why("", isOffline = true, AppLanguage.ENGLISH))
+        assertEquals(
+            signIn.message("MacBook Pro", AppLanguage.ENGLISH),
+            signIn.why("MacBook Pro", isOffline = true, AppLanguage.ENGLISH),
+            "Signing in again is what helps",
+        )
+    }
+
+    @Test
     fun aComputerWithoutAName() {
         assertEquals("The computer didn’t answer.", noAnswer.message(" ", AppLanguage.ENGLISH))
         assertEquals("Sign in again on the computer, then retry.", signIn.message(" ", AppLanguage.ENGLISH))

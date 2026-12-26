@@ -6,6 +6,7 @@ import dev.antigravity.shared.model.SheetListState.Body
 import dev.antigravity.shared.model.SheetListState.LastRow
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -143,6 +144,20 @@ class BranchSheetTest {
         assertEquals(waits, list(isRetrying = true, failure = noAnswer).list, "Retry shows the ring")
         assertEquals(waits, list(isAsking = true, failure = noAnswer).list, "An old failure doesn't hide a new question")
         assertEquals(SheetListState(Body.Empty), sheet(needsNoComputer = true, query = "payroll", failure = noAnswer).list, "Cloud asks nobody")
+    }
+
+    @Test
+    fun aListThatHasJustComeAnswersTheQuery() {
+        val now = 1_790_000_000_000L
+        fun asks(fits: Boolean, ageMs: Long?, hasFailed: Boolean = false) =
+            BranchSheet.asksForQuery(fits, ageMs?.let { now - it }, hasFailed, now)
+        assertFalse(asks(fits = true, ageMs = 29_999))
+        assertTrue(asks(fits = true, ageMs = 30_000))
+        assertFalse(asks(fits = false, ageMs = 4_999))
+        assertTrue(asks(fits = false, ageMs = 5_000), "A branch that nobody has seen may be new")
+        assertTrue(asks(fits = true, ageMs = null))
+        assertTrue(asks(fits = true, ageMs = now), "0 is no time")
+        assertFalse(asks(fits = false, ageMs = null, hasFailed = true), "There is Retry")
     }
 
     @Test

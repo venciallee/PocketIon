@@ -93,6 +93,19 @@ public data class BranchSheet(
         }
 
         /**
+         * Whether what was typed is worth a question. The computer sends its whole list, so one that has just come already
+         * has the answer. After a load that failed there is Retry.
+         *
+         * @param fetchedAtEpochMs when the stored list came, `null` or 0 without one.
+         */
+        public fun asksForQuery(fitsSomething: Boolean, fetchedAtEpochMs: Long?, hasFailed: Boolean, nowMs: Long): Boolean {
+            if (hasFailed) return false
+            val fetchedAt = fetchedAtEpochMs?.takeIf { it > 0 } ?: return true
+            val fresh = if (fitsSomething) RepoBranchesSnapshot.DEFAULT_CACHE_FRESH_TTL_MS else RepoBranchesSnapshot.NO_MATCH_FRESH_TTL_MS
+            return nowMs - fetchedAt >= fresh
+        }
+
+        /**
          * How many rows to show once row [lastVisible] (from 0) is on screen: one page more, ten rows before the end.
          * The answer counts from what is shown now, so a fast scroll can't ask for a page twice.
          */

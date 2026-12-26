@@ -956,6 +956,9 @@ public data class RepoBranchesSnapshot(
 
     public companion object {
         public const val DEFAULT_CACHE_FRESH_TTL_MS: Long = 30_000L
+
+        /** For a search that finds nothing in the list: the branch may be this new. */
+        public const val NO_MATCH_FRESH_TTL_MS: Long = 5_000L
         public const val DEFAULT_PERIODIC_REFRESH_INTERVAL_MS: Long = 90_000L
         public const val DEFAULT_SHEET_REFRESH_INTERVAL_MS: Long = 45_000L
         public const val CLIENT_PAGE_SIZE: Int = 50

@@ -36,6 +36,15 @@ public data class ProjectSheet(
             return ProjectSheet(showsNoProject = tokens.isEmpty(), local = local, cloud = cloud, total = all.size)
         }
 
+        /**
+         * The projects of a sheet that is open: a row never moves under a finger, so what syncs in goes to the end of its
+         * section, and nothing leaves.
+         */
+        public fun adding(projects: List<ProjectWorkspace>, shown: List<ProjectWorkspace>): List<ProjectWorkspace> {
+            val known = shown.mapTo(mutableSetOf()) { it.id }
+            return shown + projects.filter { it.id !in known }
+        }
+
         private fun nameKey(project: ProjectWorkspace): String = project.name.trim().lowercase()
 
         private fun path(project: ProjectWorkspace): String =
