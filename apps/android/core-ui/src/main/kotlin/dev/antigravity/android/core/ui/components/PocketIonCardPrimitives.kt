@@ -762,79 +762,102 @@ fun <T> PocketIonSegmentedControl(
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
     optionTestTag: ((T) -> String)? = null,
+    /** With large text every option gets a line of its own, so that no word is cut. */
+    stacksLargeText: Boolean = false,
 ) {
     val style = LocalPocketIonStyle.current
-    val colors = style.colors
     val metrics = style.metrics
-    val spacing = style.spacing
-    val colorSpec = AntigravityMotion.Springs.fastEffects<Color>(reducedMotion = style.reducedMotion)
+    val lineColor = style.colors.outlineControl
     val shape = RoundedCornerShape(style.radii.buttonSmall)
     // Four words and a check only just fit a phone.
     val isTight = options.size > 3 && options.any { labelFor(it).length > 9 }
-    val labelGap = if (isTight) spacing.s2 else spacing.s6
+    val frame = modifier.fillMaxWidth()
+    val outline = Modifier.clip(shape).border(metrics.dividerThickness, lineColor, shape)
+    val segment: @Composable (T, Boolean, Modifier) -> Unit = { option, hasLittleRoom, place ->
+        PocketIonSegment(
+            label = labelFor(option),
+            isSelected = option == selectedOption,
+            isTight = hasLittleRoom,
+            onClick = { onSelect(option) },
+            testTag = optionTestTag?.invoke(option),
+            modifier = place,
+        )
+    }
 
+    if (stacksLargeText && isLargeText()) {
+        Column(modifier = frame.then(outline)) {
+            options.forEachIndexed { index, option ->
+                if (index > 0) Box(Modifier.fillMaxWidth().height(metrics.dividerThickness).background(lineColor))
+                segment(option, false, Modifier.fillMaxWidth().defaultMinSize(minHeight = metrics.minTouchTarget))
+            }
+        }
+        return
+    }
     Row(
-        modifier = modifier
-            .fillMaxWidth()
+        modifier = frame
             .height(metrics.buttonSmallHeight + metrics.dividerThickness * 2)
-            .clip(shape)
-            .border(metrics.dividerThickness, colors.outlineControl, shape),
+            .then(outline),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         options.forEachIndexed { index, option ->
-            val isSelected = option == selectedOption
-            val segmentBg by animateColorAsState(
-                targetValue = if (isSelected) colors.surfaceSegmentSelected else Color.Transparent,
-                animationSpec = colorSpec,
-                label = "segmentedControlBg",
-            )
-            val segmentFg by animateColorAsState(
-                targetValue = if (isSelected) colors.inkSelected else colors.inkReading,
-                animationSpec = colorSpec,
-                label = "segmentedControlFg",
-            )
-
-            if (index > 0) {
-                Box(
-                    modifier = Modifier
-                        .width(metrics.dividerThickness)
-                        .fillMaxHeight()
-                        .background(colors.outlineControl),
-                )
-            }
-
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .background(segmentBg)
-                    .clickable(role = Role.RadioButton, onClick = { onSelect(option) })
-                    .semantics { selected = isSelected }
-                    .then(optionTestTag?.let { Modifier.testTag(it(option)) } ?: Modifier)
-                    .padding(horizontal = if (isTight) 0.dp else spacing.s2),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(labelGap, Alignment.CenterHorizontally),
-            ) {
-                if (isSelected) {
-                    Icon(
-                        imageVector = LineGlyphs.Tick,
-                        contentDescription = null,
-                        tint = segmentFg,
-                        modifier = Modifier.size(spacing.s16),
-                    )
-                }
-                Text(
-                    text = labelFor(option),
-                    style = style.typography.labelLarge.copy(
-                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                    ),
-                    color = segmentFg,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            if (index > 0) Box(Modifier.width(metrics.dividerThickness).fillMaxHeight().background(lineColor))
+            segment(option, isTight, Modifier.weight(1f).fillMaxHeight())
         }
+    }
+}
+
+/** One option of a [PocketIonSegmentedControl], with a check while it is the chosen one. */
+@Composable
+private fun PocketIonSegment(
+    label: String,
+    isSelected: Boolean,
+    isTight: Boolean,
+    onClick: () -> Unit,
+    testTag: String?,
+    modifier: Modifier,
+) {
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
+    val colorSpec = AntigravityMotion.Springs.fastEffects<Color>(reducedMotion = style.reducedMotion)
+    val background by animateColorAsState(
+        targetValue = if (isSelected) colors.surfaceSegmentSelected else Color.Transparent,
+        animationSpec = colorSpec,
+        label = "segmentedControlBg",
+    )
+    val foreground by animateColorAsState(
+        targetValue = if (isSelected) colors.inkSelected else colors.inkReading,
+        animationSpec = colorSpec,
+        label = "segmentedControlFg",
+    )
+    Row(
+        modifier = modifier
+            .background(background)
+            .clickable(role = Role.RadioButton, onClick = onClick)
+            .semantics { selected = isSelected }
+            .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
+            .padding(horizontal = if (isTight) 0.dp else spacing.s2),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(if (isTight) spacing.s2 else spacing.s6, Alignment.CenterHorizontally),
+    ) {
+        if (isSelected) {
+            Icon(
+                imageVector = LineGlyphs.Tick,
+                contentDescription = null,
+                tint = foreground,
+                modifier = Modifier.size(spacing.s16),
+            )
+        }
+        Text(
+            text = label,
+            style = style.typography.labelLarge.copy(
+                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+            ),
+            color = foreground,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

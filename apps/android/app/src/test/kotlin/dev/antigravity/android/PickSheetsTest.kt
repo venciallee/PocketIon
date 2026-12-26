@@ -206,20 +206,31 @@ class PickSheetsTest {
                 if (scene == AndroidShowcaseScene.GLOBAL_SEARCH) SampleSearchSheet(onDismiss = {}) else PickSheetShowcase(scene, coordinator)
             }
         }
-        listOf(
+        val cut = listOf(
             AndroidShowcaseScene.GLOBAL_SEARCH,
             AndroidShowcaseScene.PICK_BRANCH,
             AndroidShowcaseScene.PICK_PROJECT,
             AndroidShowcaseScene.PICK_MODEL,
-        ).forEach { next ->
+        ).flatMap { next ->
             composeRule.runOnIdle { scene = next }
             composeRule.waitForIdle()
             val texts = textsIn("sheet-section-box")
             assertTrue("$next has no text", texts.isNotEmpty())
-            texts.forEach { node ->
-                assertFalse("$next: “${node.config.getOrNull(SemanticsProperties.Text)}” is cut", node.layout().isCut())
-            }
+            texts.filter { it.layout().isCut() }.map { "$next: ${it.config.getOrNull(SemanticsProperties.Text)}" }
         }
+        assertEquals(emptyList<String>(), cut)
+    }
+
+    @Test
+    fun `at 200 percent every effort has a line of its own`() {
+        showScene(AndroidShowcaseScene.PICK_MODEL, fontScale = 2f)
+        composeRule.pullSheetToFull()
+        composeRule.scrollSheetTo("effort-chip-high")
+        val low = bounds("effort-chip-low")
+        val medium = bounds("effort-chip-medium")
+        assertEquals(low.left.value, medium.left.value, 0.6f)
+        assertTrue("Medium is at ${medium.top}, Low ends at ${low.bottom}", medium.top >= low.bottom)
+        assertTrue("Low is ${low.bottom - low.top} high", low.bottom - low.top >= 47.5.dp)
     }
 
     @Test

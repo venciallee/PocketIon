@@ -96,6 +96,7 @@ internal fun OrchestratorRow(
                 onSelect = { preset -> onSelectPreset(preset.modelId) },
                 optionTestTag = { preset -> "orchestrator-chip-${preset.shortOrchestratorRoleLabel.lowercase()}" },
                 modifier = Modifier.padding(start = spacing.s16, end = spacing.s16, bottom = spacing.s12),
+                stacksLargeText = true,
             )
         }
     }
@@ -133,6 +134,7 @@ internal fun ChosenModelCard(
                 labelFor = { level -> effortDisplayLabel(level, lang) },
                 onSelect = onSelectEffort,
                 optionTestTag = { level -> "effort-chip-${level.name.lowercase()}" },
+                stacksLargeText = true,
             )
         }
     }

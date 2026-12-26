@@ -230,6 +230,7 @@ internal fun NewProjectFields(form: NewProjectForm, modifier: Modifier = Modifie
                         if (target == ProjectRuntimeTarget.CLOUD) "runtime-cloud" else "runtime-local"
                     },
                     modifier = Modifier.testTag("runtime-segmented-row"),
+                    stacksLargeText = true,
                 )
             }
         }
