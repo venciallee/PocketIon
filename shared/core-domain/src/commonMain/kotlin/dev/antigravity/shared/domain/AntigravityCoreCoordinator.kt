@@ -2014,20 +2014,6 @@ public class AntigravityCoreCoordinator(
     }
 
     /**
-     * True when the `/` popup must stay open with a loading row, because a typed query has no match yet
-     * and skills are still loading. See [SlashCommandCatalog.isAwaitingMatches].
-     */
-    public fun isAwaitingSlashMatches(
-        draft: String,
-        hasMatches: Boolean,
-        isRemoteAgent: Boolean,
-    ): Boolean = !isRemoteAgent && !isVerificationMode && SlashCommandCatalog.isAwaitingMatches(
-        draft = draft,
-        hasMatches = hasMatches,
-        isRefreshing = settingsStore.state.value.isRefreshingSlashCommands,
-    )
-
-    /**
      * Refreshes live Desktop slash commands from upstream `GetSlashCommands`, `GetAllSkills`,
      * `GetAllWorkflows`, and `ListMcpPrompts` (throttled per host/workspace unless [force] is `true`).
      *
