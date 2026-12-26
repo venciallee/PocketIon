@@ -171,6 +171,8 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
         public var activeToolActionIsMonospaced: Bool?
         /// The answer that is on its way to the computer. Set from the tap until the computer has replied.
         public var processingAction: UserActionKind?
+        /// `LiveQueueState.noticeCount`. When it changes, the mark in the Dynamic Island goes round once.
+        public var noticeCount: Int?
 
         public init(
             statusRaw: String,
@@ -209,7 +211,8 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
             frontCurrentStepIndex: Int? = nil,
             frontTotalSteps: Int? = nil,
             activeToolActionIsMonospaced: Bool? = nil,
-            processingAction: UserActionKind? = nil
+            processingAction: UserActionKind? = nil,
+            noticeCount: Int? = nil
         ) {
             self.statusRaw = statusRaw
             self.currentStepIndex = currentStepIndex
@@ -248,6 +251,7 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
             self.frontTotalSteps = frontTotalSteps
             self.activeToolActionIsMonospaced = activeToolActionIsMonospaced
             self.processingAction = processingAction
+            self.noticeCount = noticeCount
         }
 
         public var phase: Phase {
