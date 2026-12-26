@@ -1631,7 +1631,8 @@ public struct AntigravityRootContainerView: View {
         case .liveActivityLive:
             LiveActivityShowcaseScene(store: store)
         case .richMediaStress, .markdownPreviewStress, .stepsRailRunning, .stepsRailDone, .stepsRailOpen, .stepsRailWaiting,
-             .tableGroups, .tableWide, .tableNames:
+             .tableGroups, .tableWide, .tableNames,
+             .newAutomation, .newAutomationOffline, .newAutomationNoInternet, .newConversation:
             CascadeChatViewController(store: store)
         }
     }
