@@ -148,12 +148,16 @@ import dev.antigravity.android.core.ui.components.AntigravityScrollToBottomOverl
 import dev.antigravity.android.core.ui.components.AntigravitySurfaceCard
 import androidx.compose.runtime.CompositionLocalProvider
 import dev.antigravity.android.core.ui.components.AndroidInlineWebViewPool
+import dev.antigravity.android.core.ui.components.DesignCanvasOpenRequest
 import dev.antigravity.android.core.ui.components.EmbedHost
 import dev.antigravity.android.core.ui.components.LocalEmbedHost
 import dev.antigravity.android.core.ui.components.LocalEmbedResourceMoreLoader
 import dev.antigravity.android.core.ui.components.LocalEmbedResourceResolver
 import dev.antigravity.android.core.ui.components.LocalIsParentListScrolling
+import dev.antigravity.android.core.ui.components.LocalOpenDesignCanvas
 import dev.antigravity.android.core.ui.components.LocalOpenSwarmBoardHandler
+import dev.antigravity.android.ui.design.DesignCanvasModalScreen
+import dev.antigravity.shared.model.DesignArtifactDetector
 import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
 import dev.antigravity.android.core.ui.components.PocketIonDestructiveButton
@@ -981,6 +985,9 @@ fun CascadeChatScreen(
     }
     var inspectedArtifactUri by remember(activeCascadeId) {
         mutableStateOf<String?>(null)
+    }
+    var activeDesignCanvas by remember(activeCascadeId) {
+        mutableStateOf<DesignCanvasOpenRequest?>(null)
     }
     var isFeedbackSheetOpen by remember { mutableStateOf(false) }
     var feedbackInitialTitle by remember { mutableStateOf<String?>(null) }
@@ -5393,6 +5400,10 @@ fun CascadeChatScreen(
                     LocalEmbedResourceMoreLoader provides embedResourceMoreLoader,
                     LocalEmbedHost provides embedHost,
                     LocalOpenSwarmBoardHandler provides onOpenSwarmBoard,
+                    LocalOpenDesignCanvas provides { req ->
+                        inspectedArtifactUri = null
+                        activeDesignCanvas = req
+                    },
                     LocalIsParentListScrolling provides isChatListScrollingForMedia,
                 ) {
                 val allowTailRowFadeIn = !coordinator.isVerificationMode &&
@@ -6134,9 +6145,39 @@ fun CascadeChatScreen(
                     }
                 }
                 inspectedArtifactUri?.let { uri ->
-                    RemoteArtifactPreviewDialog(
-                        uri = uri,
-                        onDismiss = { inspectedArtifactUri = null },
+                    val detectedDesign = remember(uri) {
+                        DesignArtifactDetector.detectFromPath(rawPath = uri)
+                    }
+                    if (detectedDesign != null) {
+                        LaunchedEffect(uri) {
+                            activeDesignCanvas = DesignCanvasOpenRequest(detectedDesign)
+                            inspectedArtifactUri = null
+                        }
+                    } else {
+                        RemoteArtifactPreviewDialog(
+                            uri = uri,
+                            onDismiss = { inspectedArtifactUri = null },
+                        )
+                    }
+                }
+                activeDesignCanvas?.let { designRequest ->
+                    DesignCanvasModalScreen(
+                        request = designRequest,
+                        hostScopeKey = embedHostName?.takeIf { it.isNotBlank() } ?: "default",
+                        onDismiss = { activeDesignCanvas = null },
+                        onSendFeedbackToChat = { feedback ->
+                            val trimmed = feedback.trim()
+                            if (trimmed.isNotEmpty()) {
+                                val merged = if (localDraftText.trim().isEmpty()) {
+                                    trimmed
+                                } else {
+                                    "${localDraftText.trimEnd()}\n\n$trimmed"
+                                }
+                                localDraftText = merged
+                                hasPendingLocalDraftEdit = true
+                                coordinator.chatStore.setDraftInputText(merged)
+                            }
+                        },
                     )
                 }
                 }

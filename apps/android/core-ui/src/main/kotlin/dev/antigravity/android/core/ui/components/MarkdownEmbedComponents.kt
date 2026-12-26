@@ -76,6 +76,7 @@ import dev.antigravity.shared.markdown.MarkdownBlock
 import dev.antigravity.shared.markdown.MarkdownDesktopOnlyLinkKind
 import dev.antigravity.shared.markdown.MarkdownEmbedKind
 import dev.antigravity.shared.model.AppLanguage
+import dev.antigravity.shared.model.DesignArtifactDetector
 import dev.antigravity.shared.model.EmbedFileCategory
 import dev.antigravity.shared.model.EmbedResourceSource
 import dev.antigravity.shared.model.EmbedSignInException
@@ -546,6 +547,22 @@ fun MarkdownAgentEmbedCard(
     isStreamingIncomplete: Boolean,
     modifier: Modifier = Modifier,
 ) {
+    val openDesignCanvas = LocalOpenDesignCanvas.current
+    val detectedDesign = remember(src, explicitTitle, isStreamingIncomplete) {
+        if (isStreamingIncomplete || src.trimStart().startsWith("data:", ignoreCase = true)) {
+            null
+        } else {
+            DesignArtifactDetector.detectFromPath(rawPath = src, title = explicitTitle)
+        }
+    }
+    if (detectedDesign != null && openDesignCanvas != null) {
+        DesignCanvasArtifactCard(
+            detection = detectedDesign,
+            onOpen = { openDesignCanvas(DesignCanvasOpenRequest(detectedDesign, initialResolved = null)) },
+            modifier = modifier,
+        )
+        return
+    }
     val title = remember(src, explicitTitle) { AntigravityMarkdownParser.humanReadableEmbedTitle(src, explicitTitle) }
     Box(modifier = modifier.fillMaxWidth()) {
         when {
@@ -599,6 +616,21 @@ private fun EmbedContent(src: String, explicitTitle: String?, kind: MarkdownEmbe
     val isOnWeb = resource.source == EmbedResourceSource.DIRECT_NETWORK
     val bytes = resource.binaryData?.takeIf { it.isNotEmpty() }
     val text = resource.textContent?.takeIf { it.isNotEmpty() }
+    val openDesignCanvas = LocalOpenDesignCanvas.current
+    val detectedFromContent = remember(src, explicitTitle, text) {
+        if (text != null && !src.trimStart().startsWith("data:", ignoreCase = true)) {
+            DesignArtifactDetector.detectFromPath(rawPath = src, title = explicitTitle, contentHint = text)
+        } else {
+            null
+        }
+    }
+    if (detectedFromContent != null && openDesignCanvas != null) {
+        DesignCanvasArtifactCard(
+            detection = detectedFromContent,
+            onOpen = { openDesignCanvas(DesignCanvasOpenRequest(detectedFromContent, initialResolved = resource)) },
+        )
+        return
+    }
     when {
         (resource.isHtml || resource.isSvg) && text != null ->
             EmbedPage(src = src, name = name, resource = resource, onExpand = { showsFullScreen = true })
@@ -930,6 +962,21 @@ fun RemoteArtifactPreviewDialog(
     initialResolved: ResolvedEmbedResource? = null,
     onDismiss: () -> Unit,
 ) {
+    val openDesignCanvas = LocalOpenDesignCanvas.current
+    val detectedDesign = remember(uri, explicitTitle, initialResolved?.textContent) {
+        DesignArtifactDetector.detectFromPath(
+            rawPath = uri,
+            title = explicitTitle,
+            contentHint = initialResolved?.textContent,
+        )
+    }
+    if (detectedDesign != null && openDesignCanvas != null) {
+        LaunchedEffect(detectedDesign.entryPath) {
+            openDesignCanvas(DesignCanvasOpenRequest(detectedDesign, initialResolved))
+            onDismiss()
+        }
+        return
+    }
     EmbedFullScreen(
         load = rememberEmbedLoad(src = uri, initial = initialResolved),
         uri = uri,

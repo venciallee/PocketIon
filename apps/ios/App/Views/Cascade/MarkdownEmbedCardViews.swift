@@ -178,8 +178,17 @@ internal struct MarkdownAgentEmbedCardView: View {
 
     private static let fullScreenZoomSourceID = "embed-fullscreen-card"
 
+    private var detectedDesignArtifact: DesignCanvasArtifactDescriptor? {
+        guard !isRow, !src.isDataAddress else { return nil }
+        return DesignCanvasSessionController.detect(
+            path: src,
+            title: explicitTitle,
+            contentHint: known?.resource.textContent
+        )
+    }
+
     private var usesZoomTransition: Bool {
-        presentation != .picture && known?.resource.isImage != true
+        detectedDesignArtifact != nil || (presentation != .picture && known?.resource.isImage != true)
     }
 
     enum Presentation {
@@ -339,15 +348,22 @@ internal struct MarkdownAgentEmbedCardView: View {
                 await readDetail()
             }
             .fullScreenCover(isPresented: $showsFullScreen) {
-                let modal = EmbedFullScreenModalView(title: name, src: src, resolved: known?.resource, store: store)
-                if usesZoomTransition {
-                    modal.pocketIonZoomTransitionDestination(
-                        sourceID: Self.fullScreenZoomSourceID,
-                        in: fullScreenZoomNamespace
-                    )
-                } else {
-                    modal
+                Group {
+                    if let designArtifact = detectedDesignArtifact {
+                        DesignCanvasModalView(
+                            descriptor: designArtifact,
+                            store: store,
+                            initialResolved: known?.resource
+                        )
+                    } else {
+                        EmbedFullScreenModalView(title: name, src: src, resolved: known?.resource, store: store)
+                    }
                 }
+                .modifier(OptionalZoomDestinationModifier(
+                    enabled: usesZoomTransition,
+                    sourceID: Self.fullScreenZoomSourceID,
+                    namespace: fullScreenZoomNamespace
+                ))
             }
     }
 
@@ -369,6 +385,13 @@ internal struct MarkdownAgentEmbedCardView: View {
 
     @ViewBuilder
     private var content: some View {
+        if let designArtifact = detectedDesignArtifact {
+            DesignCanvasArtifactCardView(
+                descriptor: designArtifact,
+                store: store,
+                onOpen: { showsFullScreen = true }
+            )
+        } else {
         switch presentation {
         case .file:
             if isRow { fileRow } else { fileRow.markdownSurface() }
@@ -394,6 +417,7 @@ internal struct MarkdownAgentEmbedCardView: View {
                     onRetry: store == nil ? nil : { retry() }
                 )
             }
+        }
         }
     }
 
@@ -1146,6 +1170,21 @@ internal struct InlineAudioPlayerCardView: View {
         if let url = tempFileURL {
             try? FileManager.default.removeItem(at: url)
             tempFileURL = nil
+        }
+    }
+}
+
+private struct OptionalZoomDestinationModifier<SourceID: Hashable>: ViewModifier {
+    let enabled: Bool
+    let sourceID: SourceID
+    let namespace: Namespace.ID
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if enabled {
+            content.pocketIonZoomTransitionDestination(sourceID: sourceID, in: namespace)
+        } else {
+            content
         }
     }
 }

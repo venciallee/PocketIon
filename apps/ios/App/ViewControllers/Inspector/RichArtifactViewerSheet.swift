@@ -580,6 +580,25 @@ public struct RichArtifactViewerSheet: View {
     }
 
     public var body: some View {
+        if let art = artifact,
+           let designArtifact = DesignCanvasSessionController.detect(
+               path: art.artifactPath,
+               title: art.title,
+               contentHint: art.content.isEmpty ? resolvedResource?.textContent : art.content
+           ) {
+            DesignCanvasModalView(
+                descriptor: designArtifact,
+                store: store,
+                initialResolved: resolvedResource,
+                onClose: {
+                    AntigravityHaptics.selection()
+                    if !isEmbeddedInNavigationStack {
+                        store.presentedSheet = nil
+                    }
+                    dismiss()
+                }
+            )
+        } else {
         PocketIonDocumentViewerFrame(
             title: headerTitle,
             subtitle: headerSubtitle,
@@ -619,6 +638,7 @@ public struct RichArtifactViewerSheet: View {
             isLoadingResource = true
             defer { isLoadingResource = false }
             resolvedResource = await store.resolveEmbedResource(uri: art.artifactPath)
+        }
         }
     }
 
