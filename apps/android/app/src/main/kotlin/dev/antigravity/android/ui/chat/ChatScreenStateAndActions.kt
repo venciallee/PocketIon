@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.TextRange
+import dev.antigravity.android.core.ui.components.DesignCanvasOpenRequest
 import dev.antigravity.android.core.ui.haptics.AntigravityHaptics
 import dev.antigravity.android.core.ui.haptics.ended
 import dev.antigravity.android.ui.answerWaitingStep
@@ -106,6 +107,7 @@ internal class ChatDialogUiState {
     var fullScreenCommandOutputPreview by mutableStateOf<CommandOutputFullScreenPreview?>(null)
     var toolDetailsStep by mutableStateOf<CascadeStep?>(null)
     var inspectedArtifactUri by mutableStateOf<String?>(null)
+    var activeDesignCanvas by mutableStateOf<DesignCanvasOpenRequest?>(null)
     var isFeedbackSheetOpen by mutableStateOf(false)
     var feedbackInitialTitle by mutableStateOf<String?>(null)
     var activeLongTextPresentation by mutableStateOf<LongTextViewerPresentation?>(null)

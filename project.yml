@@ -41,6 +41,8 @@ targets:
           - "**/*.lproj"
       - path: assets/vendor/mermaid.min.js
         buildPhase: resources
+      - path: assets/vendor/agy-design-canvas.html
+        buildPhase: resources
     dependencies:
       - package: AntigravityData
       - framework: shared/umbrella/build/XCFrameworks/debug/AntigravityShared.xcframework

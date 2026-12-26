@@ -46,11 +46,13 @@ import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.ui.components.AndroidInlineWebViewPool
 import dev.antigravity.android.core.ui.components.AntigravityScrollOcclusionMetrics
 import dev.antigravity.android.core.ui.components.AntigravityScrollToBottomOverlay
+import dev.antigravity.android.core.ui.components.DesignCanvasOpenRequest
 import dev.antigravity.android.core.ui.components.EmbedHost
 import dev.antigravity.android.core.ui.components.LocalEmbedHost
 import dev.antigravity.android.core.ui.components.LocalEmbedResourceMoreLoader
 import dev.antigravity.android.core.ui.components.LocalEmbedResourceResolver
 import dev.antigravity.android.core.ui.components.LocalIsParentListScrolling
+import dev.antigravity.android.core.ui.components.LocalOpenDesignCanvas
 import dev.antigravity.android.core.ui.components.LocalOpenSwarmBoardHandler
 import dev.antigravity.android.core.ui.components.RemoteArtifactPreviewDialog
 import dev.antigravity.android.core.ui.components.animateScrollToBottom
@@ -61,6 +63,7 @@ import dev.antigravity.android.core.ui.motion.antigravityInteractiveScrollDismis
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.android.ui.design.DesignCanvasModalScreen
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.CascadeChatState
 import dev.antigravity.shared.domain.ChatHistoryPagingConstants
@@ -74,8 +77,11 @@ import dev.antigravity.shared.model.CascadeDisplayItem
 import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.CascadeTimelineRow
+import dev.antigravity.shared.model.ComposerDraft
+import dev.antigravity.shared.model.ComposerDraftPart
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
+import dev.antigravity.shared.model.DesignArtifactDetector
 import dev.antigravity.shared.model.ForkConversationTarget
 import dev.antigravity.shared.model.InteractionDecision
 import dev.antigravity.shared.model.PendingDraftConversation
@@ -632,6 +638,10 @@ internal fun ChatTimelineListContent(
             LocalEmbedResourceMoreLoader provides embedResourceMoreLoader,
             LocalEmbedHost provides embedHost,
             LocalOpenSwarmBoardHandler provides onOpenSwarmBoard,
+            LocalOpenDesignCanvas provides { req ->
+                dialogState.inspectedArtifactUri = null
+                dialogState.activeDesignCanvas = req
+            },
             LocalIsParentListScrolling provides isChatListScrollingForMedia,
         ) {
             val allowTailRowFadeIn = !coordinator.isPictureMode &&
@@ -911,9 +921,38 @@ internal fun ChatTimelineListContent(
             }
 
             dialogState.inspectedArtifactUri?.let { uri ->
-                RemoteArtifactPreviewDialog(
-                    uri = uri,
-                    onDismiss = { dialogState.inspectedArtifactUri = null },
+                val detectedDesign = remember(uri) {
+                    DesignArtifactDetector.detectFromPath(rawPath = uri)
+                }
+                if (detectedDesign != null) {
+                    LaunchedEffect(uri) {
+                        dialogState.activeDesignCanvas = DesignCanvasOpenRequest(detectedDesign)
+                        dialogState.inspectedArtifactUri = null
+                    }
+                } else {
+                    RemoteArtifactPreviewDialog(
+                        uri = uri,
+                        onDismiss = { dialogState.inspectedArtifactUri = null },
+                    )
+                }
+            }
+            dialogState.activeDesignCanvas?.let { designRequest ->
+                DesignCanvasModalScreen(
+                    request = designRequest,
+                    hostScopeKey = embedHostName?.takeIf { it.isNotBlank() } ?: "default",
+                    onDismiss = { dialogState.activeDesignCanvas = null },
+                    onSendFeedbackToChat = { feedback ->
+                        val trimmed = feedback.trim()
+                        if (trimmed.isNotEmpty()) {
+                            val merged = if (draftState.draft.isBlank) {
+                                ComposerDraft.plain(trimmed)
+                            } else {
+                                ComposerDraft.of(draftState.draft.parts + ComposerDraftPart.Text("\n\n$trimmed"))
+                            }
+                            draftState.updateDraft(merged)
+                            coordinator.chatStore.setDraft(merged)
+                        }
+                    },
                 )
             }
         }

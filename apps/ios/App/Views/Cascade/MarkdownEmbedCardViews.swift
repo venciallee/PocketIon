@@ -184,8 +184,17 @@ internal struct MarkdownAgentEmbedCardView: View {
 
     private static let fullScreenZoomSourceID = "embed-fullscreen-card"
 
+    private var detectedDesignArtifact: DesignCanvasArtifactDescriptor? {
+        guard !isRow, !src.isDataAddress else { return nil }
+        return DesignCanvasSessionController.detect(
+            path: src,
+            title: explicitTitle,
+            contentHint: known?.resource.textContent
+        )
+    }
+
     private var usesZoomTransition: Bool {
-        presentation != .picture && known?.resource.isImage != true
+        detectedDesignArtifact != nil || (presentation != .picture && known?.resource.isImage != true)
     }
 
     private func isParentScrollingActive() -> Bool {
@@ -377,20 +386,27 @@ internal struct MarkdownAgentEmbedCardView: View {
             }
         }
 
-        if parentOpenEmbedFullScreen != nil {
+        if parentOpenEmbedFullScreen != nil && detectedDesignArtifact == nil {
             withMenu
         } else {
             withMenu
                 .fullScreenCover(isPresented: $showsFullScreen) {
-                    let modal = EmbedFullScreenModalView(title: name, src: src, resolved: known?.resource, store: store)
-                    if usesZoomTransition {
-                        modal.pocketIonZoomTransitionDestination(
-                            sourceID: Self.fullScreenZoomSourceID,
-                            in: fullScreenZoomNamespace
-                        )
-                    } else {
-                        modal
+                    Group {
+                        if let designArtifact = detectedDesignArtifact {
+                            DesignCanvasModalView(
+                                descriptor: designArtifact,
+                                store: store,
+                                initialResolved: known?.resource
+                            )
+                        } else {
+                            EmbedFullScreenModalView(title: name, src: src, resolved: known?.resource, store: store)
+                        }
                     }
+                    .modifier(OptionalZoomDestinationModifier(
+                        enabled: usesZoomTransition,
+                        sourceID: Self.fullScreenZoomSourceID,
+                        namespace: fullScreenZoomNamespace
+                    ))
                 }
         }
     }
@@ -413,30 +429,38 @@ internal struct MarkdownAgentEmbedCardView: View {
 
     @ViewBuilder
     private var content: some View {
-        switch presentation {
-        case .file:
-            if isRow { fileRow } else { fileRow.markdownSurface() }
-        case .onComputerOnly:
-            MarkdownUnavailableRow(
-                name: AntigravityMarkdownParser.humanReadableEmbedTitle(src: src, explicitTitle: explicitTitle),
-                reason: lang.t("Opens on your computer only", "只能在电脑上打开"),
-                onRetry: nil
+        if let designArtifact = detectedDesignArtifact {
+            DesignCanvasArtifactCardView(
+                descriptor: designArtifact,
+                store: store,
+                onOpen: { showsFullScreen = true }
             )
-        case .page, .picture, .video, .sound, .diagram:
-            if let known {
-                loaded(known.resource)
-            } else if isWaiting, presentation == .video, let ratio = InlineVideoRatioCache.ratio(for: src) {
-                InlineVideoLayout(ratio: ratio, maxInlineHeight: maxInlineHeight, below: Self.captionHeight) {
-                    GeometryReader { MarkdownLoadingSurface(name: name, height: $0.size.height) }
-                }
-            } else if isWaiting {
-                MarkdownLoadingSurface(name: name, height: loadingHeight)
-            } else {
+        } else {
+            switch presentation {
+            case .file:
+                if isRow { fileRow } else { fileRow.markdownSurface() }
+            case .onComputerOnly:
                 MarkdownUnavailableRow(
-                    name: name,
-                    reason: MarkdownHostNotice.reason(store: store, language: lang, refusal: refusal),
-                    onRetry: store == nil ? nil : { retry() }
+                    name: AntigravityMarkdownParser.humanReadableEmbedTitle(src: src, explicitTitle: explicitTitle),
+                    reason: lang.t("Opens on your computer only", "只能在电脑上打开"),
+                    onRetry: nil
                 )
+            case .page, .picture, .video, .sound, .diagram:
+                if let known {
+                    loaded(known.resource)
+                } else if isWaiting, presentation == .video, let ratio = InlineVideoRatioCache.ratio(for: src) {
+                    InlineVideoLayout(ratio: ratio, maxInlineHeight: maxInlineHeight, below: Self.captionHeight) {
+                        GeometryReader { MarkdownLoadingSurface(name: name, height: $0.size.height) }
+                    }
+                } else if isWaiting {
+                    MarkdownLoadingSurface(name: name, height: loadingHeight)
+                } else {
+                    MarkdownUnavailableRow(
+                        name: name,
+                        reason: MarkdownHostNotice.reason(store: store, language: lang, refusal: refusal),
+                        onRetry: store == nil ? nil : { retry() }
+                    )
+                }
             }
         }
     }
@@ -1226,6 +1250,21 @@ internal struct InlineAudioPlayerCardView: View {
         if let url = tempFileURL {
             try? FileManager.default.removeItem(at: url)
             tempFileURL = nil
+        }
+    }
+}
+
+private struct OptionalZoomDestinationModifier<SourceID: Hashable>: ViewModifier {
+    let enabled: Bool
+    let sourceID: SourceID
+    let namespace: Namespace.ID
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if enabled {
+            content.pocketIonZoomTransitionDestination(sourceID: sourceID, in: namespace)
+        } else {
+            content
         }
     }
 }
