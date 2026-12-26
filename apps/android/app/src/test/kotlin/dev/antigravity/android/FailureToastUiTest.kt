@@ -39,6 +39,7 @@ import io.ktor.client.engine.mock.respondError
 import io.ktor.http.HttpStatusCode
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -61,6 +62,9 @@ class FailureToastUiTest {
         enableForegroundHeartbeatLoop = false,
         enablePostConnectHydration = false,
     )
+
+    @Before
+    fun attachProvider() = attachArtifactPreviewProvider()
 
     private fun show(language: AppLanguage = AppLanguage.ENGLISH, content: @Composable () -> Unit) {
         composeRule.setContent {
