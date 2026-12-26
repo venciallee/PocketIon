@@ -33,8 +33,9 @@ struct IslandNoticeMark: View {
                         notice: notice,
                         arrival: .linear(duration: Island.piece).delay(Island.leave + Double(index) * Island.step)
                     ) {
-                        // One pixel thinner than the ring, or its soft edges would be harder with a piece below.
-                        IslandRingPiece(index: index, thinner: 1 / displayScale)
+                        // Thinner than the ring by less than a pixel on each side: with a piece below its soft edges, they
+                        // would be hard.
+                        IslandRingPiece(index: index, thinner: 1.5 / displayScale)
                             .fill(grey ?? Self.pieceColors[index])
                     }
                 }
@@ -47,7 +48,8 @@ struct IslandNoticeMark: View {
                         response: PocketIonSpec.Motion.Spring.dotResponse,
                         dampingFraction: PocketIonSpec.Motion.Spring.dotDamping
                     ).delay(Island.dot),
-                    insertion: .scale(scale: Island.dotScale, anchor: Self.dotCenter).combined(with: .opacity)
+                    scale: Island.dotScale,
+                    anchor: Self.dotCenter
                 ) {
                     dot
                 }
@@ -68,10 +70,11 @@ struct IslandNoticeMark: View {
             .mask(AntigravityBrandRing().stroke(Color.black, style: AntigravityBrandRing.style(size: size)))
     }
 
-    /// Always there, also without a colour: a dot that comes or goes with the next card must not wait for the ring.
+    /// Always there, black on the black island where the state has no dot. The system leaves a clear one out of its
+    /// picture, and would then fade the next dot in at once instead of at its time.
     private var dot: some View {
         Circle()
-            .fill(dotColor ?? .clear)
+            .fill(dotColor ?? .black)
             .frame(width: size * Self.dotSize, height: size * Self.dotSize)
             .position(x: size * Self.dotCenter.x, y: size * Self.dotCenter.y)
     }
@@ -153,31 +156,33 @@ struct IslandNoticeSide<Content: View>: View {
 
 /// A part of the picture that goes and comes again, at its own time, when `notice` changes.
 ///
-/// A Live Activity runs no code: the system compares the picture before with the one after and fades what is new. It
-/// ignores the time given to a transition (`.transition(.opacity.animation(…))`) and takes that of the
-/// `.animation(_:value:)` around it, one for what goes and what comes. So the part has several places and takes the next
-/// one with each notice: the place it leaves has the time to go, the place it takes the time to come.
+/// A Live Activity runs no code: the system compares the picture before with the one after and animates what differs. It
+/// takes the time from the `.animation(_:value:)` around a part, never from a transition, and what wasn't in the picture
+/// before it fades in at once. So the part is there several times, all but one unseen, and each notice shows the next
+/// one: the one that was seen has the time to go, the one that is seen now the time to come.
 private struct IslandNoticePart<Content: View>: View {
-    /// Three, so that the part also changes its place when the island never showed the notice in between.
-    private static var places: Int { 3 }
+    /// Three, so that another one is seen also when the island missed a notice in between.
+    private static var copies: Int { 3 }
 
     @Environment(\.isLuminanceReduced) private var isLuminanceReduced
 
     let notice: Int
     let arrival: Animation
-    var insertion: AnyTransition = .opacity
+    /// The size it comes from. It only fades when it goes.
+    var scale: CGFloat = 1
+    var anchor: UnitPoint = .center
     @ViewBuilder let content: Content
 
     var body: some View {
         ZStack {
-            ForEach(0..<Self.places, id: \.self) { place in
-                let isHere = notice % Self.places == place
-                ZStack {
-                    if isHere {
-                        content.transition(.asymmetric(insertion: insertion, removal: .opacity))
-                    }
-                }
-                .animation(isLuminanceReduced ? nil : isHere ? arrival : Self.leave, value: notice)
+            ForEach(0..<Self.copies, id: \.self) { copy in
+                let isSeen = notice % Self.copies == copy
+                let isNext = (notice + 1) % Self.copies == copy
+                content
+                    .scaleEffect(isNext ? scale : 1, anchor: anchor)
+                    .opacity(isSeen ? 1 : 0)
+                    .animation(isLuminanceReduced ? nil : isSeen ? arrival : Self.leave, value: notice)
+                    .accessibilityHidden(!isSeen)
             }
         }
     }

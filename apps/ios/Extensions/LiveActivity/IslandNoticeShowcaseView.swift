@@ -67,6 +67,7 @@ struct IslandNoticeShowcaseView: View {
 
 /// A real Live Activity in which one thing after the other happens, through the same queue and the same
 /// `buildContentState` as in the app. The ring goes round five times and never in between.
+/// All of it in less than 30 seconds: then the system stops an app that isn't on the screen.
 @MainActor
 private enum IslandNoticeStory {
     private struct Scene {
@@ -127,7 +128,7 @@ private enum IslandNoticeStory {
             )
             report("notice \(queue.noticeCount)")
         }
-        try? await Task.sleep(for: .seconds(4))
+        try? await Task.sleep(for: .seconds(3))
         await activity.end(nil, dismissalPolicy: .immediate)
     }
 
@@ -137,13 +138,13 @@ private enum IslandNoticeStory {
         let second = limiter(.unread, step: 12, at: start.addingTimeInterval(20))
         return steps + [
             Scene(items: [limiter(.running, step: 11)], seconds: 1, isStale: true),
-            Scene(items: [reply], seconds: 2),                                                // 1: a reply
-            Scene(items: [second]),                                                           // 2: another one
-            Scene(items: [settings(.running), second]),
-            Scene(items: [settings(.running)], seconds: 2),                                   // Marked as read
-            Scene(items: [settings(.needsYou, request: 4)], alerts: true),                    // 3: a request
-            Scene(items: [settings(.needsYou, request: 6)], seconds: 5),                      // 4: another one
-            Scene(items: [settings(.running)], seconds: 2.5),                                 // Allowed
+            Scene(items: [reply], seconds: 2.5),                                              // 1: a reply
+            Scene(items: [second], seconds: 2),                                               // 2: another one
+            Scene(items: [settings(.running), second], seconds: 2),
+            Scene(items: [settings(.running)], seconds: 1),                                   // Marked as read
+            Scene(items: [settings(.needsYou, request: 4)], seconds: 2, alerts: true),        // 3: a request
+            Scene(items: [settings(.needsYou, request: 6)], seconds: 4),                      // 4: another one
+            Scene(items: [settings(.running)], seconds: 2),                                   // Allowed
             Scene(items: [settings(.failed, at: start.addingTimeInterval(30))], seconds: 2),  // 5: a failure
         ]
     }
