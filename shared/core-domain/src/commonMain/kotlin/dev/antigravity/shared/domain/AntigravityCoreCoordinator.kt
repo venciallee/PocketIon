@@ -40,11 +40,13 @@ import dev.antigravity.shared.model.LiveProgressSnapshot
 import dev.antigravity.shared.model.MarkReadOutcome
 import dev.antigravity.shared.model.MessageDeliveryStrategy
 import dev.antigravity.shared.model.MessageFeedbackKind
+import dev.antigravity.shared.model.MissingSkill
 import dev.antigravity.shared.model.NotificationTransitionPolicy
 import dev.antigravity.shared.model.PendingDraftConversation
 import dev.antigravity.shared.model.PermissionPresetWriteResult
 import dev.antigravity.shared.model.ProjectRuntimeTarget
 import dev.antigravity.shared.model.ProjectWorkspace
+import dev.antigravity.shared.model.PromptCapsule
 import dev.antigravity.shared.model.QueuedMessageEditOutcome
 import dev.antigravity.shared.model.QueuedMessageItem
 import dev.antigravity.shared.model.QueuedMessageSlot
@@ -1921,6 +1923,8 @@ public class AntigravityCoreCoordinator(
         val commands: List<SlashCommandItem>,
         val syncedAtMs: Long,
         val isIncomplete: Boolean,
+        /** Skills the phone knew here and the computer doesn't have any more. A message in the box may still ask for one. */
+        val goneSkills: List<SlashCommandItem>,
     )
 
     private class SlashRefreshFlight(
@@ -2047,24 +2051,17 @@ public class AntigravityCoreCoordinator(
         ) {
             return settingsStore.state.value.liveSlashCommands
         }
-        val flight = slashRefreshMutex.withLock {
-            slashRefreshFlights.value.firstOrNull {
-                it.scopeKey == scopeKey &&
-                    it.hostGeneration == capturedGen &&
-                    it.result.isActive &&
-                    (it.force || !force)
-            } ?: startSlashRefresh(
-                client = client,
-                scopeKey = scopeKey,
-                hostGeneration = capturedGen,
-                workspaceUris = cleanedUris,
-                cascadeId = cascadeId,
-                instanceUuidOverride = instanceUuidOverride,
-                force = force,
-                userInitiated = userInitiated,
-                lastKnown = lastKnown,
-            )
-        }
+        val flight = joinOrStartSlashRefresh(
+            client = client,
+            scopeKey = scopeKey,
+            hostGeneration = capturedGen,
+            workspaceUris = cleanedUris,
+            cascadeId = cascadeId,
+            instanceUuidOverride = instanceUuidOverride,
+            force = force,
+            userInitiated = userInitiated,
+            lastKnown = lastKnown,
+        )
         syncSlashRefreshingFlag()
         return try {
             coroutineScope {
@@ -2082,6 +2079,35 @@ public class AntigravityCoreCoordinator(
             currentCoroutineContext().ensureActive()
             settingsStore.state.value.liveSlashCommands
         }
+    }
+
+    private suspend fun joinOrStartSlashRefresh(
+        client: AntigravityKmpRpcClient,
+        scopeKey: String,
+        hostGeneration: Long,
+        workspaceUris: List<String>,
+        cascadeId: String?,
+        instanceUuidOverride: String?,
+        force: Boolean,
+        userInitiated: Boolean,
+        lastKnown: List<SlashCommandItem>?,
+    ): SlashRefreshFlight = slashRefreshMutex.withLock {
+        slashRefreshFlights.value.firstOrNull {
+            it.scopeKey == scopeKey &&
+                it.hostGeneration == hostGeneration &&
+                it.result.isActive &&
+                (it.force || !force)
+        } ?: startSlashRefresh(
+            client = client,
+            scopeKey = scopeKey,
+            hostGeneration = hostGeneration,
+            workspaceUris = workspaceUris,
+            cascadeId = cascadeId,
+            instanceUuidOverride = instanceUuidOverride,
+            force = force,
+            userInitiated = userInitiated,
+            lastKnown = lastKnown,
+        )
     }
 
     private fun startSlashRefresh(
@@ -2132,6 +2158,7 @@ public class AntigravityCoreCoordinator(
             val completedAt = currentTimeMillis()
             val commands = if (isComplete) usable else usable?.let { SlashCommandCatalog.mergePartial(base, it) }
             if (commands != null) {
+                val goneBefore = slashCatalogByScopeKey.value[scopeKey]?.goneSkills.orEmpty()
                 rememberSlashCatalog(
                     scopeKey = scopeKey,
                     entry = SlashCatalogEntry(
@@ -2139,6 +2166,11 @@ public class AntigravityCoreCoordinator(
                         commands = commands,
                         syncedAtMs = completedAt,
                         isIncomplete = !isComplete,
+                        goneSkills = if (isComplete) {
+                            MissingSkill.goneFrom(before = lastKnown.orEmpty() + goneBefore, now = commands)
+                        } else {
+                            goneBefore
+                        },
                     ),
                 )
             }
@@ -2384,6 +2416,57 @@ public class AntigravityCoreCoordinator(
             liveCommands = liveCommands,
         )
         return combined + SlashCommandItem.allCommands
+    }
+
+    /**
+     * The first skill of a message that the computer doesn't know any more. Null when it knows them all, and when it
+     * can't say in time: then the message goes out as it is.
+     */
+    private suspend fun findMissingSkill(
+        message: String,
+        attachments: List<ComposerAttachmentChip>,
+        workspaceUri: String,
+        cascadeId: String,
+        instanceUuidOverride: String?,
+    ): String? {
+        val client = connectionStore.activeClient()
+        if (isVerificationMode || client == null) return null
+        val (scopeKey, workspaceUris) = resolvedSlashCommandsScopeKey(
+            workspaceUris = listOf(workspaceUri),
+            instanceUuidOverride = instanceUuidOverride,
+        )
+        val lastKnown = lastKnownSlashCommands(scopeKey, workspaceUris)
+        val goneSkills = slashCatalogByScopeKey.value[scopeKey]?.goneSkills.orEmpty()
+        val names = MissingSkill.namesIn(message, attachments, known = lastKnown.orEmpty() + goneSkills)
+        fun firstMissing(commands: List<SlashCommandItem>) =
+            names.firstOrNull { !MissingSkill.isKnown(it, commands + SlashCommandItem.allCommands) }
+        if (names.isEmpty()) return null
+        val recent = slashCatalogByScopeKey.value[scopeKey]
+            ?.takeIf { currentTimeMillis() - it.syncedAtMs < SLASH_CATALOG_FRESH_MS }
+        // Skills can be several MB: a computer that couldn't say a moment ago isn't asked again for every message.
+        if (recent != null && (recent.isIncomplete || firstMissing(recent.commands) == null)) return null
+
+        val flight = joinOrStartSlashRefresh(
+            client = client,
+            scopeKey = scopeKey,
+            hostGeneration = hostSwitchGeneration,
+            workspaceUris = workspaceUris,
+            cascadeId = cascadeId,
+            instanceUuidOverride = instanceUuidOverride,
+            force = true,
+            userInitiated = true,
+            lastKnown = lastKnown,
+        )
+        withTimeoutOrNull(SKILL_CHECK_TIMEOUT_MS) {
+            try {
+                flight.result.await()
+            } catch (_: Throwable) {
+                currentCoroutineContext().ensureActive()
+                // The message itself meets the same error and shows it.
+            }
+        }
+        val answer = freshSlashCatalog(scopeKey)?.takeIf { it !== recent && it.commands.isNotEmpty() }
+        return answer?.let { firstMissing(it.commands) }
     }
 
     public fun filteredMentionCandidates(
@@ -3753,7 +3836,7 @@ public class AntigravityCoreCoordinator(
         val messageBody = when {
             assembledPrompt.hasPastedTexts -> assembledPrompt.fullPromptText
             combinedText.isNotEmpty() -> combinedText
-            else -> "Inspect attached context: ${attachments.joinToString(", ") { it.label }}"
+            else -> attachmentsOnlyPrompt(attachments)
         }
         val isDefaultGuided = trimmed == draft.defaultGuidedPrompt
         val effectiveTitle = if (trimmed.isNotEmpty() && !isDefaultGuided && draft.title == "New Automation") {
@@ -9109,6 +9192,19 @@ public class AntigravityCoreCoordinator(
                 }
             },
             draftPermissionOverrideToSync = pendingDraftPermissionOverride,
+            findMissingSkill = if (effectiveIsCloud) {
+                null
+            } else {
+                {
+                    findMissingSkill(
+                        message = message,
+                        attachments = attachments,
+                        workspaceUri = effectiveWorkspaceUriForSend,
+                        cascadeId = cascadeId,
+                        instanceUuidOverride = pinnedLocalInstanceUuid,
+                    )
+                }
+            },
             resolveClient = if (shouldAwaitClient) ({ awaitActiveClientIfConnecting() }) else null,
             isDeviceNetworkReachableProvider = { connectionStore.state.value.isDeviceNetworkReachable },
             onBeforeNetworkDispatch = {
@@ -9401,6 +9497,19 @@ public class AntigravityCoreCoordinator(
                     )
                 }
             },
+            findMissingSkill = { request ->
+                if (request.isCloud) {
+                    null
+                } else {
+                    findMissingSkill(
+                        message = request.message,
+                        attachments = request.attachments,
+                        workspaceUri = request.workspaceUri,
+                        cascadeId = request.cascadeId,
+                        instanceUuidOverride = request.instanceUuidOverride,
+                    )
+                }
+            },
         ) ?: return null
         applySendMessageOutcome(
             originalCascadeId = effectiveCid,
@@ -9418,6 +9527,23 @@ public class AntigravityCoreCoordinator(
     @Throws(Throwable::class)
     public suspend fun dismissFailedSend(cascadeId: String): Boolean = withContext(workDispatcher) {
         dismissFailedSendInternal(cascadeId)
+    }
+
+    /** Takes the message that wasn't sent out of the conversation and puts its words and chips back into the box. */
+    @Throws(Throwable::class)
+    public suspend fun editFailedSend(cascadeId: String): EditedFailedSend? = withContext(workDispatcher) {
+        val failed = chatStore.state.value.lastFailedSendByCascadeId[cascadeId] ?: return@withContext null
+        val (command, words) = PromptCapsule.splitPickedCommand(failed.typedText)
+        val isConversationGone = dismissFailedSendInternal(cascadeId)
+        val chat = chatStore.state.value
+        val text = UnsentQueuedTombstone.mergeIntoDraft(
+            existingDraft = if (isConversationGone) chat.homeDraftInputText else chat.draftInputText,
+            restoredText = words,
+        )
+        if (isConversationGone) chatStore.setHomeDraftInputText(text) else chatStore.setDraftInputText(text)
+        if (command != null) chatStore.setComposerWorkflowCommand(command)
+        failed.attachments.forEach(workspaceStore::addComposerChip)
+        EditedFailedSend(text = text, isConversationGone = isConversationGone)
     }
 
     private suspend fun dismissFailedSendInternal(cascadeId: String): Boolean {
@@ -11576,6 +11702,19 @@ public class AntigravityCoreCoordinator(
             maxAutoRetries = maxRetries,
             backoffDelaysMs = effectiveDelays,
             knownSlashCommands = knownSlashCommandsForReplay,
+            findMissingSkill = { entry ->
+                if (entry.isCloud) {
+                    null
+                } else {
+                    findMissingSkill(
+                        message = entry.messageText.orEmpty(),
+                        attachments = entry.attachments,
+                        workspaceUri = entry.workspaceUri,
+                        cascadeId = entry.cascadeId,
+                        instanceUuidOverride = entry.instanceUuidOverride,
+                    )
+                }
+            },
             shouldReplayEntry = { entry ->
                 val liveConn = connectionStore.state.value
                 if (!liveConn.isDeviceNetworkReachable) {
@@ -17119,6 +17258,7 @@ public class AntigravityCoreCoordinator(
         private const val PRELOAD_RETRY_COOLDOWN_MS: Long = 30_000L
         private const val MAX_SLASH_CATALOG_SCOPES: Int = 12
         private const val SLASH_CATALOG_FRESH_MS: Long = 60_000L
+        private const val SKILL_CHECK_TIMEOUT_MS: Long = 2_000L
         private const val SLASH_FAILURE_COOLDOWN_MS: Long = 1_500L
         private const val OFFLINE_HOST_RECHECK_MIN_INTERVAL_MS: Long = 5_000L
         private const val PEER_SYNC_RETRY_DELAY_MS: Long = 10_000L

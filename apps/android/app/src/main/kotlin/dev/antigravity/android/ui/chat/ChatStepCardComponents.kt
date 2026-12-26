@@ -21,6 +21,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -134,6 +136,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
+import dev.antigravity.shared.model.MissingSkill
+import dev.antigravity.shared.model.PromptCapsule
+import dev.antigravity.shared.model.PromptCapsuleKind
+import dev.antigravity.shared.model.UeSpec
+import dev.antigravity.shared.model.UeWords
 import kotlin.math.roundToInt
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -252,6 +259,7 @@ internal fun CascadeStepItemView(
     failedSend: FailedSendRequest? = null,
     retryingStatus: OutboxRetryStatus? = null,
     onRetryFailedSend: () -> Unit = {},
+    onEditFailedSend: () -> Unit = {},
     onDismissFailedSend: () -> Unit = {},
     isSupersededWaiting: Boolean = false,
     onOpenCommandDetail: ((ApprovalCommandDetailPreview) -> Unit)? = null,
@@ -644,6 +652,7 @@ internal fun CascadeStepItemView(
                 failedSend = failedSend,
                 retryingStatus = retryingStatus,
                 onRetryFailedSend = onRetryFailedSend,
+                onEditFailedSend = onEditFailedSend,
                 onDismissFailedSend = onDismissFailedSend,
             )
         }
@@ -654,7 +663,7 @@ internal fun CascadeStepItemView(
 // Board 090 — User Prompt Bubble (asymmetric r20/20/4/20, queued & failed states)
 // ---------------------------------------------------------------------------
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun UserInputStepView(
     step: CascadeStep,
@@ -666,6 +675,7 @@ internal fun UserInputStepView(
     failedSend: FailedSendRequest? = null,
     retryingStatus: OutboxRetryStatus? = null,
     onRetryFailedSend: () -> Unit = {},
+    onEditFailedSend: () -> Unit = {},
     onDismissFailedSend: () -> Unit = {},
 ) {
     val style = LocalPocketIonStyle.current
@@ -751,6 +761,7 @@ internal fun UserInputStepView(
         }
     }
     val isFailed = failedSend != null
+    val missingSkill = MissingSkill.nameIn(failedSend?.errorMessage)
     val isQueued = step.isQueuedInOutbox && !isFailed
     val bubbleAlpha = if (isFailed || isQueued) 0.72f else 1f
     val bubbleBorder = if (isFailed) {
@@ -777,12 +788,16 @@ internal fun UserInputStepView(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             if (isFailed) {
-                val retryDesc = tr("Retry sending message", "重试发送消息")
+                val retryDesc = if (missingSkill != null) {
+                    UeWords.edit(LocalAppLanguage.current)
+                } else {
+                    tr("Retry sending message", "重试发送消息")
+                }
                 Box(
                     modifier = Modifier
                         .size(40.dp)
                         .clip(CircleShape)
-                        .clickable(onClick = onRetryFailedSend)
+                        .clickable(onClick = if (missingSkill != null) onEditFailedSend else onRetryFailedSend)
                         .semantics { contentDescription = retryDesc }
                         .testTag("btn-user-failed-exclamation"),
                     contentAlignment = Alignment.Center,
@@ -842,37 +857,18 @@ internal fun UserInputStepView(
 
                 // Non-image attachment chips positioned cleanly above bubble (Board 090)
                 if (nonImageMedia.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(UeSpec.Distance.INLINE.dp, Alignment.End),
+                        verticalArrangement = Arrangement.spacedBy(UeSpec.Distance.INLINE.dp),
                     ) {
                         nonImageMedia.forEach { media ->
                             val targetUri = media.uri ?: return@forEach
-                            Surface(
-                                shape = CircleShape,
-                                color = colors.surfaceElevated,
-                                border = BorderStroke(1.dp, colors.cardBorder),
-                                shadowElevation = 0.dp,
-                                modifier = Modifier.clickable { previewArtifactUri = targetUri },
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    AntigravityFileIcon(
-                                        path = targetUri,
-                                        size = 14.dp,
-                                        container = AntigravityFileIconContainer.BARE,
-                                    )
-                                    Text(
-                                        text = media.label,
-                                        style = style.typography.bodySmall,
-                                        color = colors.inkReading,
-                                        maxLines = 1,
-                                    )
-                                }
-                            }
+                            PromptCapsuleChip(
+                                capsule = PromptCapsule(kind = PromptCapsuleKind.FILE, label = media.label),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(style.radii.chip))
+                                    .clickable(role = Role.Button) { previewArtifactUri = targetUri },
+                            )
                         }
                     }
                 }
@@ -961,16 +957,10 @@ internal fun UserInputStepView(
                                         }
 
                             if (parsedPrompt.remainingChips.isNotEmpty()) {
-                                Row(
-                                    modifier = Modifier
-                                        .alpha(bubbleAlpha)
-                                        .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    parsedPrompt.remainingChips.forEach { chip ->
-                                        PromptCapsuleChip(capsule = chip)
-                                    }
-                                }
+                                PromptCapsuleWords(
+                                    capsules = parsedPrompt.remainingChips,
+                                    textColor = effectiveTextColor,
+                                )
                             }
 
                             if (isQueued) {
@@ -1147,7 +1137,9 @@ internal fun UserInputStepView(
             } else {
                 ""
             }
-            val summaryText = if (trimmedReason.isEmpty()) {
+            val summaryText = if (missingSkill != null) {
+                UeWords.couldntFind(missingSkill, LocalAppLanguage.current)
+            } else if (trimmedReason.isEmpty()) {
                 tr("Couldn’t send$retrySuffix", "发送失败$retrySuffix")
             } else {
                 tr("Couldn’t send · $trimmedReason$retrySuffix", "发送失败 · $trimmedReason$retrySuffix")
@@ -1186,13 +1178,13 @@ internal fun UserInputStepView(
                         )
                     }
                     Surface(
-                        onClick = onRetryFailedSend,
+                        onClick = if (missingSkill != null) onEditFailedSend else onRetryFailedSend,
                         shape = CircleShape,
                         color = colors.statusError,
                         shadowElevation = 0.dp,
                         modifier = Modifier
                             .defaultMinSize(minHeight = 32.dp)
-                            .testTag("btn-user-failed-retry"),
+                            .testTag(if (missingSkill != null) "btn-user-failed-edit" else "btn-user-failed-retry"),
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -1200,13 +1192,17 @@ internal fun UserInputStepView(
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Refresh,
+                                imageVector = if (missingSkill != null) LineGlyphs.Edit else Icons.Rounded.Refresh,
                                 contentDescription = null,
                                 tint = colors.canvasObsidian,
                                 modifier = Modifier.size(13.dp),
                             )
                             Text(
-                                text = tr("Retry", "重试发送"),
+                                text = if (missingSkill != null) {
+                                    UeWords.edit(LocalAppLanguage.current)
+                                } else {
+                                    tr("Retry", "重试发送")
+                                },
                                 style = style.typography.labelMedium,
                                 color = colors.canvasObsidian,
                             )

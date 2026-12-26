@@ -226,7 +226,7 @@ public enum PocketIonGlassNestingRole: Sendable, Equatable {
     case sheetNestedGroup
     /// Interactive circular or capsule control inside a Liquid Glass sheet (`white 8%` dark / `#0C0D10 6%` light).
     case sheetNestedControl
-    /// Glass-on-glass attachment chip inside the floating glass composer (`white 10%` dark / `#0C0D10 6%` light).
+    /// What is added to a message, inside the glass composer (`white 10%` dark / `#0C0D10 6%` light, no border).
     case composerNestedChip
     /// Solid content card on the page canvas (`#131416` dark / `#FFFFFF` light, `1pt` hairline, zero shadow).
     case solidContentCard
@@ -294,12 +294,6 @@ public struct PocketIonGlassNestedSurfaceModifier<SurfaceShape: InsettableShape>
                         reduceTransparency
                             ? AntigravityTheme.surfaceWell
                             : AntigravityTheme.attachmentChipFill
-                    )
-                )
-                .overlay(
-                    shape.strokeBorder(
-                        AntigravityTheme.attachmentChipBorder,
-                        lineWidth: 1
                     )
                 )
 

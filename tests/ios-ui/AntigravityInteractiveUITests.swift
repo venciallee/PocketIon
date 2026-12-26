@@ -245,6 +245,14 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
         lock.unlock()
     }
 
+    /// The skills of the user on this computer. nil: it answers like a computer that can't list them.
+    private var userSkills: [String]?
+    func setUserSkills(_ names: [String]) {
+        lock.lock()
+        userSkills = names
+        lock.unlock()
+    }
+
     func setRefusingMessages(_ isRefusing: Bool) {
         lock.lock()
         isRefusingMessages = isRefusing
@@ -1135,6 +1143,19 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
         } else if path.hasSuffix("/GetAllPlugins") {
             let errData = Data("{\"code\":\"unimplemented\",\"message\":\"GetAllPlugins not implemented\"}".utf8)
             return (404, "application/json", errData)
+        } else if userSkills != nil, path.hasSuffix("/GetSlashCommands") {
+            responseDict = ["commands": []]
+        } else if let userSkills, path.hasSuffix("/GetAllSkills") {
+            responseDict = [
+                "skills": userSkills.map { name in
+                    [
+                        "name": name,
+                        "description": "A skill of the user",
+                        "path": "/Users/dev/.gemini/config/skills/\(name)/SKILL.md",
+                        "customizationScope": "CUSTOMIZATION_SCOPE_GLOBAL"
+                    ]
+                }
+            ]
         } else if path.hasSuffix("/GetCustomizationsCatalog") {
             responseDict = [
                 "skills": [

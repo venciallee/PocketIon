@@ -1035,13 +1035,8 @@ public struct ChatComposerView: View {
                     )
                     .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
                 }
-                if (!store.composerAttachments.isEmpty || !attachedChipLabels.isEmpty || isImportingMedia) && !isVoiceActive {
-                    attachmentStrip
-                }
-                if !isVoiceActive,
-                   let rawWorkflow = store.composerWorkflowCommand?.trimmingCharacters(in: .whitespacesAndNewlines),
-                   !rawWorkflow.isEmpty {
-                    workflowPill(rawWorkflow)
+                if hasAttachmentsOrWorkflow && !isVoiceActive {
+                    addedThings
                 }
                 composerErrors
                     .padding(.top, expanded ? 0 : PocketIonMetrics.Composer.topPadding)
@@ -1058,39 +1053,30 @@ public struct ChatComposerView: View {
         }
     }
 
-    private var attachmentStrip: some View {
+    /// The command for the whole message and everything that was added to it, on as many lines as it needs.
+    private var addedThings: some View {
         let legacyLabels = attachedChipLabels.filter { label in
             !store.composerAttachments.contains(where: { $0.label == label })
         }
-        return ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: PocketIonSpacing.s8) {
-                ForEach(store.composerAttachments) { chip in
-                    attachmentChipView(for: chip)
-                        .transition(
-                            reduceMotion
-                                ? .opacity
-                                : .scale(scale: chip.isPastedText ? 0.92 : 0.86).combined(with: .opacity)
-                        )
-                }
-                ForEach(legacyLabels, id: \.self) { label in
-                    attachmentChipView(for: label)
-                        .transition(
-                            reduceMotion
-                                ? .opacity
-                                : .scale(scale: 0.86).combined(with: .opacity)
-                        )
-                }
-                if isImportingMedia {
-                    HStack(spacing: PocketIonSpacing.s6) {
-                        PocketIonRingSpinner(size: 13)
-                        Text(lang.t("Adding photo…", "正在添加图片…"))
-                            .pocketIonFont(.footnote, maxPointSize: 15)
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
+        return ComposerChipFlow {
+            if let command = PromptCapsule.ofCommand(store.composerWorkflowCommand) {
+                PromptCapsulePillView(capsule: command, identifier: "composer-workflow-chip") {
+                    withAnimation(AntigravityMotion.composerChipInsert(reduceMotion: reduceMotion)) {
+                        store.composerWorkflowCommand = nil
                     }
-                    .padding(.horizontal, PocketIonSpacing.s12)
-                    .frame(height: PocketIonMetrics.AttachmentChip.height)
-                    .pocketIonGlassNestedSurface(.composerNestedChip, in: Capsule())
                 }
+                .transition(chipTransition)
+            }
+            ForEach(store.composerAttachments) { chip in
+                attachmentChipView(for: chip)
+                    .transition(chipTransition)
+            }
+            ForEach(legacyLabels, id: \.self) { label in
+                attachmentChipView(for: label)
+                    .transition(chipTransition)
+            }
+            if isImportingMedia {
+                importingPhotoChip
             }
         }
         .contentShape(Rectangle())
@@ -1098,57 +1084,26 @@ public struct ChatComposerView: View {
             focusComposerInput()
         }
         .animation(
-            reduceMotion
-                ? AntigravityMotion.reduceMotionCrossfade()
-                : .spring(response: 0.35, dampingFraction: 0.86),
-            value: store.composerAttachments.map(\.id)
+            AntigravityMotion.composerChipInsert(reduceMotion: reduceMotion),
+            value: store.composerAttachments.map(\.id) + attachedChipLabels
         )
-        .animation(AntigravityMotion.composerChipInsert(reduceMotion: reduceMotion), value: attachedChipLabels)
     }
 
-    private func workflowPill(_ rawWorkflow: String) -> some View {
-        let workflowName = rawWorkflow.hasPrefix("/") ? String(rawWorkflow.dropFirst()) : rawWorkflow
-        let workflowDisplay = "/\(workflowName)"
-        let workflowIcon: String = {
-            switch workflowName.lowercased() {
-            case "automation": return "clock.fill"
-            case "browser": return "globe"
-            default: return "sparkles"
-            }
-        }()
-        return HStack(spacing: PocketIonSpacing.s6) {
-            Button {
-                withAnimation(AntigravityMotion.composerChipInsert(reduceMotion: reduceMotion)) {
-                    store.composerWorkflowCommand = nil
-                }
-            } label: {
-                HStack(spacing: PocketIonSpacing.s6) {
-                    Image(systemName: workflowIcon)
-                        .font(.system(size: PocketIonMetrics.IconSize.inline - 0.5, weight: .semibold))
-                        .foregroundStyle(PromptCapsuleColors.slashForeground)
-                    Text(workflowDisplay)
-                        .pocketIonFont(.monoSmall, maxPointSize: 15)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(PromptCapsuleColors.slashForeground)
-                    Image(systemName: "xmark")
-                        .font(.system(size: PocketIonMetrics.AttachmentChip.removeGlyphSize, weight: .bold))
-                        .foregroundStyle(PromptCapsuleColors.slashForeground.opacity(0.75))
-                }
-                .padding(.horizontal, PocketIonSpacing.s10)
-                .frame(height: PocketIonMetrics.AttachmentChip.height)
-                .background(PromptCapsuleColors.slashFill, in: Capsule())
-                .overlay(
-                    Capsule()
-                        .strokeBorder(PromptCapsuleColors.slashBorder, lineWidth: 1)
-                )
-                .contentShape(Capsule())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(lang.t("Workflow \(workflowName). Tap to remove.", "工作流 \(workflowName)，点击移除"))
-            .accessibilityIdentifier("composer-workflow-chip")
+    /// A chip only fades with Reduce Motion.
+    private var chipTransition: AnyTransition {
+        reduceMotion ? .opacity : .scale(scale: 0.86).combined(with: .opacity)
+    }
 
-            Spacer(minLength: 0)
+    private var importingPhotoChip: some View {
+        HStack(spacing: PocketIonSpec.Chip.between) {
+            PocketIonRingSpinner(size: PocketIonSpec.Chip.remove)
+            Text(lang.t("Adding photo…", "正在添加图片…"))
+                .pocketIonFont(.subhead)
+                .foregroundStyle(AntigravityTheme.inkSecondary)
         }
+        .padding(.horizontal, PocketIonSpec.Chip.before)
+        .frame(minHeight: PocketIonSpec.Button.chip)
+        .pocketIonGlassNestedSurface(.composerNestedChip, in: Capsule())
     }
 
     @ViewBuilder
@@ -1251,6 +1206,9 @@ public struct ChatComposerView: View {
         .lineLimit(1...PocketIonMetrics.Composer.maxVisibleLines)
         .pocketIonFont(.callout)
         .foregroundStyle(AntigravityTheme.inkReading)
+        #if canImport(UIKit)
+        .background(TypedTokenColor(text: currentDraftText).accessibilityHidden(true))
+        #endif
         .focused($isInputFocused)
         .onChange(of: currentDraftText) { _, newValue in
             voiceManager.handleDraftTextChanged(newValue)
@@ -1613,7 +1571,7 @@ public struct ChatComposerView: View {
             }
             .buttonStyle(.plain)
             .offset(x: 4, y: -4)
-            .accessibilityLabel(lang.t("Remove \(chip.label)", "移除 \(chip.label)"))
+            .accessibilityLabel(PocketIonWords.removeWhat(chip.label, lang))
             .accessibilityIdentifier("composer-pasted-text-remove-\(chip.id)")
         }
         .padding(.top, 4)
@@ -1671,10 +1629,10 @@ public struct ChatComposerView: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("composer-image-chip-\(label)")
         } else {
-            textAttachmentChipButton(label: label, chip: chip, isMedia: chip?.inlineBase64Data != nil)
+            textAttachmentChip(label: label, chip: chip)
         }
         #else
-        textAttachmentChipButton(label: label, chip: chip, isMedia: chip?.inlineBase64Data != nil)
+        textAttachmentChip(label: label, chip: chip)
         #endif
     }
 
@@ -1690,41 +1648,17 @@ public struct ChatComposerView: View {
         imagePreviewPresentation = ImagePreviewPresentation(items: items, initialIndex: startIndex)
     }
 
-    private func textAttachmentChipButton(
-        label: String,
-        chip: ComposerAttachmentChip?,
-        isMedia: Bool
-    ) -> some View {
-        let parsedCapsule = chip.map { UserPromptCapsuleParser.fromComposerChip($0) }
-            ?? UserPromptCapsuleParser.classifyChip(label)
-        let removeChip: () -> Void = {
+    private func textAttachmentChip(label: String, chip: ComposerAttachmentChip?) -> some View {
+        PromptCapsulePillView(
+            capsule: chip.map { UserPromptCapsuleParser.fromComposerChip($0) }
+                ?? UserPromptCapsuleParser.classifyChip(label),
+            identifier: label.contains("ratelimit") ? "composer-chip-ratelimit" : "composer-chip-\(label)"
+        ) {
             withAnimation(AntigravityMotion.composerChipInsert(reduceMotion: reduceMotion)) {
                 attachedChipLabels.removeAll { $0 == label }
                 store.composerAttachments.removeAll { $0.label == label }
             }
         }
-        return Group {
-            if isMedia {
-                PocketIonAttachmentChip(
-                    label: parsedCapsule.label,
-                    systemImage: "paperclip",
-                    isMonospaced: false,
-                    removeAccessibilityLabel: lang.t("Remove \(parsedCapsule.label)", "移除 \(parsedCapsule.label)"),
-                    onRemove: removeChip
-                )
-            } else {
-                Button(action: removeChip) {
-                    PromptCapsulePillView(capsule: parsedCapsule, showRemoveIcon: true)
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .accessibilityLabel(label)
-        .accessibilityIdentifier(
-            label.contains("ratelimit")
-                ? "composer-chip-ratelimit"
-                : "composer-chip-\(label)"
-        )
     }
 
     // MARK: - The Two Buttons of the Row

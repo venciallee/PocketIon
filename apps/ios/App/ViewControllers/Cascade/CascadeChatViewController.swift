@@ -4117,7 +4117,9 @@ public struct CascadeChatViewController: View {
             // The floating top loading pill owns the loading indicator; never render an inline duplicate.
             EmptyView()
         } else if let failed = store.activeFailedSend {
-            let trimmedReason = failed.errorMessage.trimmingCharacters(in: .whitespacesAndNewlines)
+            let missingSkill = MissingSkill.name(in: failed.errorMessage)
+            let trimmedReason = missingSkill.map { PocketIonWords.couldntFind($0, lang) }
+                ?? failed.errorMessage.trimmingCharacters(in: .whitespacesAndNewlines)
             let retrySuffix = failed.attemptCount > 0
                 ? lang.t(" (retried \(failed.attemptCount)×)", "（已重试 \(failed.attemptCount) 次）")
                 : ""
@@ -4152,12 +4154,16 @@ public struct CascadeChatViewController: View {
                 }
                 HStack(spacing: 10) {
                     Button {
-                        store.retryLastFailedSend(for: failed.cascadeId)
+                        if missingSkill == nil {
+                            store.retryLastFailedSend(for: failed.cascadeId)
+                        } else {
+                            store.editFailedSend(for: failed.cascadeId)
+                        }
                     } label: {
                         HStack(spacing: 5) {
-                            Image(systemName: "arrow.clockwise")
+                            Image(systemName: missingSkill == nil ? "arrow.clockwise" : "pencil")
                                 .font(.system(size: 11.5, weight: .semibold))
-                            Text(lang.t("Retry Send", "重试发送"))
+                            Text(missingSkill == nil ? lang.t("Retry Send", "重试发送") : PocketIonWords.edit(lang))
                                 .font(.system(size: 13.5, weight: .semibold))
                         }
                         .foregroundStyle(.white)
@@ -4166,7 +4172,7 @@ public struct CascadeChatViewController: View {
                         .background(Capsule().fill(AntigravityTheme.statusError))
                     }
                     .buttonStyle(.plain)
-                    .accessibilityIdentifier("btn-empty-failed-retry")
+                    .accessibilityIdentifier(missingSkill == nil ? "btn-empty-failed-retry" : "btn-empty-failed-edit")
 
                     Button {
                         store.dismissFailedSend(for: failed.cascadeId)

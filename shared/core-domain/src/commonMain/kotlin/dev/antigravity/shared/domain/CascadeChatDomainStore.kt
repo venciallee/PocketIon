@@ -4874,6 +4874,7 @@ public class CascadeChatDomainStore(
         resolveClient: (suspend () -> AntigravityKmpRpcClient?)? = null,
         isDeviceNetworkReachableProvider: (() -> Boolean)? = null,
         onBeforeNetworkDispatch: (suspend () -> Unit)? = null,
+        findMissingSkill: (suspend () -> String?)? = null,
         retryOf: FailedSendRequest? = null,
     ): SendMessageOutcome {
         val trimmed = message.trim()
@@ -4885,7 +4886,7 @@ public class CascadeChatDomainStore(
         val effectiveMessage = when {
             assembledPrompt.hasPastedTexts -> assembledPrompt.fullPromptText
             trimmed.isNotEmpty() -> trimmed
-            else -> "Inspect attached context: ${attachments.joinToString(", ") { it.label }}"
+            else -> attachmentsOnlyPrompt(attachments)
         }
         val wireMessageText = if (assembledPrompt.hasPastedTexts) assembledPrompt.typedText else effectiveMessage
         val optimisticUserInputItems = if (assembledPrompt.hasPastedTexts) assembledPrompt.orderedTextItems else emptyList()
@@ -5294,6 +5295,7 @@ public class CascadeChatDomainStore(
             var didAllocateServerCascade = false
             var directCloudAtomicSent = false
             try {
+            findMissingSkill?.invoke()?.let { throw MissingSkillException(it) }
             if (targetCascadeId.isEmpty() || effectiveIsOptimisticDraft) {
                 val draftKey = targetCascadeId.takeIf { it.isNotEmpty() && (isOptimisticLocalDraftId(it) || effectiveIsOptimisticDraft) }
                 var ownedStartDeferred: CompletableDeferred<String?>? = null
@@ -5632,7 +5634,8 @@ public class CascadeChatDomainStore(
                 return@coroutineScope SendMessageOutcome(targetCascadeId, dispatchedLive = true, queuedInOutbox = false)
             }
             val isInstanceUnregistered = ProtocolCompatibilityEngine.isInstanceNotRegisteredError(e)
-            val isConfirmedLocalPreExecutionOffline = isInstanceUnregistered || isRefusedBeforeSending(e)
+            val isConfirmedLocalPreExecutionOffline = isInstanceUnregistered || isRefusedBeforeSending(e) ||
+                e is MissingSkillException
             // P0-D: If the phone transitioned offline AFTER the request was already dispatched online
             // (`attemptingOnlineNow == true`), current offline status CANNOT prove the remote host
             // did not receive/execute the write. Treat post-dispatch network loss as Unknown rather
@@ -5789,6 +5792,7 @@ public class CascadeChatDomainStore(
         isDeviceNetworkReachable: Boolean = true,
         isVerificationMode: Boolean = this.isVerificationMode,
         onInFlightSendReadyForStream: ((String) -> Unit)? = null,
+        findMissingSkill: (suspend (FailedSendRequest) -> String?)? = null,
     ): SendMessageOutcome? {
         val targetCascadeId = cascadeId.ifBlank { _state.value.activeCascadeId }
         val failed = _state.value.lastFailedSendByCascadeId[targetCascadeId] ?: return null
@@ -5810,6 +5814,7 @@ public class CascadeChatDomainStore(
                 isDeviceNetworkReachable = isDeviceNetworkReachable,
                 isVerificationMode = isVerificationMode,
                 onInFlightSendReadyForStream = onInFlightSendReadyForStream,
+                findMissingSkill = findMissingSkill,
             )
         } finally {
             retriesInProgress.update { it - targetCascadeId }
@@ -5823,6 +5828,7 @@ public class CascadeChatDomainStore(
         isDeviceNetworkReachable: Boolean,
         isVerificationMode: Boolean,
         onInFlightSendReadyForStream: ((String) -> Unit)?,
+        findMissingSkill: (suspend (FailedSendRequest) -> String?)?,
     ): SendMessageOutcome {
         // Reconcile ambiguous UNKNOWN sends before re-dispatching so we never duplicate an instruction
         // that Desktop already received and executed before the response dropped.
@@ -5878,6 +5884,7 @@ public class CascadeChatDomainStore(
             deliveryStrategy = failed.deliveryStrategy,
             onInFlightSendReadyForStream = onInFlightSendReadyForStream,
             clientMessageId = failed.clientMessageId,
+            findMissingSkill = findMissingSkill?.let { find -> { find(failed) } },
             retryOf = if (isKnownAbsent) failed.copy(deliveryStateCode = SendDeliveryState.FAILED.wireValue) else failed,
         )
     }
@@ -6443,6 +6450,7 @@ public class CascadeChatDomainStore(
         onEntryReplayed: ((cascadeId: String, isCloud: Boolean) -> Unit)? = null,
         onEntryFailedPermanently: (suspend (FailedSendRequest) -> Unit)? = null,
         knownSlashCommands: List<SlashCommandItem> = emptyList(),
+        findMissingSkill: (suspend (DurableOutboxEntry) -> String?)? = null,
     ): Int {
         val pending = projectionStorage.loadPendingOutbox()
         if (pending.isEmpty()) {
@@ -6746,6 +6754,7 @@ public class CascadeChatDomainStore(
             try {
                 val activeClient = requireNotNull(client) { "A reachable target needs a client" }
                 if (needsStartCascade) {
+                    findMissingSkill?.invoke(entry)?.let { throw MissingSkillException(it) }
                     try {
                         didCallStartCascade = true
                         val atomicCreatedId = if (entry.isCloud) {
@@ -6922,6 +6931,7 @@ public class CascadeChatDomainStore(
                         )
                     }
                     if (!alreadyCommittedOnServer) {
+                        if (!needsStartCascade) findMissingSkill?.invoke(entry)?.let { throw MissingSkillException(it) }
                         // Recorded before sending: if the app is killed now, the next start checks before it resends.
                         persistedEntry = persistedEntry.copy(
                             wasDispatchedOnline = true,
@@ -7684,7 +7694,7 @@ public class CascadeChatDomainStore(
         e: Throwable,
         isDeviceNetworkReachable: Boolean,
     ): Boolean {
-        if (!isDeviceNetworkReachable) return false
+        if (!isDeviceNetworkReachable || e is MissingSkillException) return false
         if (e is AntigravityRpcError.HttpError && e.isNotSent) return false
         if (isAmbiguousMidFlightTunnelDrop(e)) return true
         if (ProtocolCompatibilityEngine.isInstanceNotRegisteredError(e)) return false
@@ -7720,6 +7730,7 @@ public class CascadeChatDomainStore(
         e: Throwable,
         isDeviceNetworkReachable: Boolean,
     ): Boolean {
+        if (e is MissingSkillException) return false
         if (!isDeviceNetworkReachable) return true
         if (isAmbiguousMidFlightTunnelDrop(e)) return false
         return when (e) {
