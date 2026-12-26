@@ -13,7 +13,7 @@ public struct AntigravityTactileButtonStyle: ButtonStyle {
         self.init(pressedScale: PocketIonSpec.Press.buttonScale, pressedOpacity: PocketIonSpec.Press.buttonOpacity)
     }
 
-    /// Only for the buttons inside the composer: it goes with their rebuild in UE pull requests 02, 06 and 07.
+    /// For `.pocketIonRow`. Besides it only the buttons inside the composer bring numbers of their own.
     public init(pressedScale: CGFloat, pressedOpacity: Double) {
         self.pressedScale = pressedScale
         self.pressedOpacity = pressedOpacity

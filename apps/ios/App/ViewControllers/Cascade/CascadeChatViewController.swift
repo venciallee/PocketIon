@@ -3951,26 +3951,19 @@ public struct CascadeChatViewController: View {
                         .foregroundStyle(AntigravityTheme.statusError)
                 }
                 HStack(spacing: 10) {
-                    Button {
+                    PocketIonCapsuleButton(
+                        missingSkill == nil ? lang.t("Retry Send", "重试发送") : PocketIonWords.edit(lang),
+                        systemImage: missingSkill == nil ? "arrow.clockwise" : "pencil",
+                        role: .secondary,
+                        size: .compact,
+                        accessibilityIdentifier: missingSkill == nil ? "btn-empty-failed-retry" : "btn-empty-failed-edit"
+                    ) {
                         if missingSkill == nil {
                             store.retryLastFailedSend(for: failed.cascadeId)
                         } else {
                             editFailedSend(for: failed.cascadeId)
                         }
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: missingSkill == nil ? "arrow.clockwise" : "pencil")
-                                .font(.system(size: 11.5, weight: .semibold))
-                            Text(missingSkill == nil ? lang.t("Retry Send", "重试发送") : PocketIonWords.edit(lang))
-                                .font(.system(size: 13.5, weight: .semibold))
-                        }
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 14)
-                        .frame(minHeight: 36)
-                        .background(Capsule().fill(AntigravityTheme.statusError))
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier(missingSkill == nil ? "btn-empty-failed-retry" : "btn-empty-failed-edit")
 
                     Button {
                         store.dismissFailedSend(for: failed.cascadeId)
@@ -3981,7 +3974,7 @@ public struct CascadeChatViewController: View {
                             .padding(.horizontal, 12)
                             .frame(minHeight: 36)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(AntigravityTactileButtonStyle())
                     .accessibilityIdentifier("btn-empty-failed-dismiss")
                 }
             }
