@@ -6,6 +6,7 @@ import dev.antigravity.shared.model.ActionFeedbackTone
 import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.RemoteConnectionChannel
+import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.platform.InMemorySecretStore
 import dev.antigravity.shared.platform.SavedBackendCredentials
 import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
@@ -19,6 +20,10 @@ import io.ktor.http.headersOf
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlin.test.Test
@@ -283,5 +288,74 @@ class ActionFeedbackCoordinatorTest {
             coordinator.invokeCurrentActionFeedbackAction()
             assertEquals(1, undone, "Undo works after the sheet too")
         }
+    }
+
+    @Test
+    fun withAScreenReaderAToastWithAButtonStays() = runTest {
+        withContext(Dispatchers.Default) {
+            val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
+            val withButton = ActionFeedback.confirmedArchive("archive", isArchived = true).copy(autoDismissMs = 40L)
+
+            coordinator.setScreenReaderOn(true)
+            coordinator.postActionFeedback(withButton)
+            delay(200L)
+            assertEquals("archive", coordinator.currentActionFeedback.value?.id)
+
+            // One without a button goes by itself all the same.
+            coordinator.postActionFeedback(ActionFeedback.idCopied("copy").copy(autoDismissMs = 40L))
+            assertTrue(waitUntil { coordinator.currentActionFeedback.value == null })
+
+            // Switched off while the toast shows: its time starts now.
+            coordinator.postActionFeedback(withButton)
+            coordinator.setScreenReaderOn(false)
+            assertTrue(waitUntil { coordinator.currentActionFeedback.value == null })
+        }
+    }
+
+    /** Everything on the clock of the test, and nothing on the network. */
+    private fun TestScope.coordinatorOnTheTestClock() = AntigravityCoreCoordinator(
+        secretStore = InMemorySecretStore(),
+        scope = backgroundScope,
+        autoPreloadConversations = false,
+        enableForegroundHeartbeatLoop = false,
+    )
+
+    private fun TestScope.pass(ms: Long) {
+        advanceTimeBy(ms)
+        runCurrent()
+    }
+
+    @Test
+    fun whatIsOverQuicklyShowsNoRing() = runTest {
+        val coordinator = coordinatorOnTheTestClock()
+        coordinator.schedulePendingActionFeedback("pin", ActionFeedback.pendingPin("ring", isPinning = true))
+        pass(UeSpec.Wait.SHOW - 1L)
+        assertNull(coordinator.currentActionFeedback.value)
+
+        coordinator.cancelPendingActionFeedback("pin")
+        coordinator.postActionResult(ActionFeedback.confirmedPin("done", isPinned = true))
+        assertEquals("done", coordinator.currentActionFeedback.value?.id)
+        pass(UeSpec.Toast.PLAIN - 1L)
+        assertEquals("done", coordinator.currentActionFeedback.value?.id)
+        pass(1L)
+        assertNull(coordinator.currentActionFeedback.value)
+    }
+
+    @Test
+    fun aRingThatShowsStaysForHalfASecond() = runTest {
+        val coordinator = coordinatorOnTheTestClock()
+        coordinator.schedulePendingActionFeedback("pin", ActionFeedback.pendingPin("ring", isPinning = true))
+        pass(UeSpec.Wait.SHOW)
+        assertEquals("ring", coordinator.currentActionFeedback.value?.id)
+
+        pass(100L)
+        backgroundScope.launch {
+            coordinator.cancelPendingActionFeedback("pin")
+            coordinator.postActionResult(ActionFeedback.confirmedPin("done", isPinned = true))
+        }
+        pass(UeSpec.Wait.HOLD - 101L)
+        assertEquals("ring", coordinator.currentActionFeedback.value?.id)
+        pass(1L)
+        assertEquals("done", coordinator.currentActionFeedback.value?.id)
     }
 }

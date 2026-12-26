@@ -3,6 +3,7 @@ package dev.antigravity.shared.domain
 import dev.antigravity.shared.markdown.AntigravityMarkdownParser
 import dev.antigravity.shared.markdown.MarkdownBlock
 import dev.antigravity.shared.model.ActionFeedback
+import dev.antigravity.shared.model.ActionFeedbackTone
 import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.AgentsQuickFilter
@@ -259,9 +260,11 @@ public class AntigravityCoreCoordinator(
     public val currentActionFeedback: StateFlow<ActionFeedback?> = _currentActionFeedback.asStateFlow()
     private var currentActionFeedbackHandler: (() -> Unit)? = null
     private var actionFeedbackDismissJob: Job? = null
+    private var isScreenReaderOn: Boolean = false
     private var isActionFeedbackHeld: Boolean = false
     private val pendingActionFeedbackJobs = mutableMapOf<String, Job>()
     internal var actionFeedbackPendingDelayMs: Long = ActionFeedback.PENDING_SPINNER_DELAY_MS
+    private var pendingActionFeedbackHold: Job? = null
     internal var actionFeedbackAutoDismissEnabled: Boolean = true
     private var hostSwitchJob: Job? = null
     @kotlin.concurrent.Volatile
@@ -2777,6 +2780,13 @@ public class AntigravityCoreCoordinator(
         restartActionFeedbackTimer()
     }
 
+    /** TalkBack or VoiceOver. While it is on, a toast with a button stays until it is closed. */
+    public fun setScreenReaderOn(isOn: Boolean) {
+        if (isScreenReaderOn == isOn) return
+        isScreenReaderOn = isOn
+        restartActionFeedbackTimer()
+    }
+
     /** A sheet covers the toast: it waits, and has its whole time once the sheet is closed. */
     public fun setActionFeedbackHeld(isHeld: Boolean) {
         if (isActionFeedbackHeld == isHeld) return
@@ -2788,7 +2798,7 @@ public class AntigravityCoreCoordinator(
         actionFeedbackDismissJob?.cancel()
         actionFeedbackDismissJob = null
         val feedback = _currentActionFeedback.value ?: return
-        val dismissMs = feedback.autoDismissMs
+        val dismissMs = feedback.dismissAfterMs(isScreenReaderOn)
         if (!actionFeedbackAutoDismissEnabled || isActionFeedbackHeld || dismissMs == null) return
         actionFeedbackDismissJob = scope.launch {
             try {
@@ -2826,7 +2836,7 @@ public class AntigravityCoreCoordinator(
         return "$prefix-$rev"
     }
 
-    private fun schedulePendingActionFeedback(operationKey: String, feedback: ActionFeedback) {
+    internal fun schedulePendingActionFeedback(operationKey: String, feedback: ActionFeedback) {
         cancelPendingActionFeedback(operationKey)
         val delayMs = actionFeedbackPendingDelayMs
         pendingActionFeedbackJobs[operationKey] = scope.launch {
@@ -2836,6 +2846,7 @@ public class AntigravityCoreCoordinator(
                 }
                 pendingActionFeedbackJobs.remove(operationKey)
                 postActionFeedback(feedback)
+                pendingActionFeedbackHold = scope.launch { kotlinx.coroutines.delay(ActionFeedback.PENDING_SPINNER_HOLD_MS) }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (_: Throwable) {
@@ -2844,8 +2855,14 @@ public class AntigravityCoreCoordinator(
         }
     }
 
-    private fun cancelPendingActionFeedback(operationKey: String) {
+    internal fun cancelPendingActionFeedback(operationKey: String) {
         pendingActionFeedbackJobs.remove(operationKey)?.cancel()
+    }
+
+    /** What came of an operation. It takes the place of the ring once that was there long enough to be seen. */
+    internal suspend fun postActionResult(feedback: ActionFeedback, onAction: (() -> Unit)? = null) {
+        if (_currentActionFeedback.value?.tone == ActionFeedbackTone.PROGRESS) pendingActionFeedbackHold?.join()
+        postActionFeedback(feedback, onAction)
     }
 
     private fun resolveActionFailureReason(error: Throwable?): Pair<String, String> {
@@ -13039,7 +13056,7 @@ public class AntigravityCoreCoordinator(
                     conversationSyncStore.clearPendingPinOverride(cascadeId)
                     conversationSyncStore.setPinned(cascadeId, isPinned = previousPinned, recordOverride = false)
                     val (reasonEn, reasonZh) = resolveActionFailureReason(null)
-                    postActionFeedback(
+                    postActionResult(
                         ActionFeedback.failedPin(
                             id = nextActionFeedbackId("pin-fail"),
                             isPinning = nextPinned,
@@ -13056,7 +13073,7 @@ public class AntigravityCoreCoordinator(
                     instanceUuidOverride = existing?.originInstanceUuid,
                 )
                 cancelPendingActionFeedback(opKey)
-                postActionFeedback(
+                postActionResult(
                     ActionFeedback.confirmedPin(
                         id = nextActionFeedbackId("pin"),
                         isPinned = nextPinned,
@@ -13070,7 +13087,7 @@ public class AntigravityCoreCoordinator(
                 conversationSyncStore.clearPendingPinOverride(cascadeId)
                 conversationSyncStore.setPinned(cascadeId, isPinned = previousPinned, recordOverride = false)
                 val (reasonEn, reasonZh) = resolveActionFailureReason(e)
-                postActionFeedback(
+                postActionResult(
                     ActionFeedback.failedPin(
                         id = nextActionFeedbackId("pin-fail"),
                         isPinning = nextPinned,
@@ -13471,7 +13488,7 @@ public class AntigravityCoreCoordinator(
                     cancelPendingActionFeedback(opKey)
                     conversationSyncStore.upsertSummary(existing)
                     val (reasonEn, reasonZh) = resolveActionFailureReason(null)
-                    postActionFeedback(
+                    postActionResult(
                         ActionFeedback.failedArchive(
                             id = nextActionFeedbackId("archive-fail"),
                             isArchiving = isArchived,
@@ -13488,7 +13505,7 @@ public class AntigravityCoreCoordinator(
                     instanceUuidOverride = existing.originInstanceUuid,
                 )
                 cancelPendingActionFeedback(opKey)
-                postActionFeedback(
+                postActionResult(
                     ActionFeedback.confirmedArchive(
                         id = nextActionFeedbackId("archive"),
                         isArchived = isArchived,
@@ -13506,7 +13523,7 @@ public class AntigravityCoreCoordinator(
                 cancelPendingActionFeedback(opKey)
                 conversationSyncStore.upsertSummary(existing)
                 val (reasonEn, reasonZh) = resolveActionFailureReason(e)
-                postActionFeedback(
+                postActionResult(
                     ActionFeedback.failedArchive(
                         id = nextActionFeedbackId("archive-fail"),
                         isArchiving = isArchived,
