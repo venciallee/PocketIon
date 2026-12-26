@@ -14,10 +14,14 @@ import dev.antigravity.android.ui.chat.activityTaskLeadBadge
 import dev.antigravity.shared.model.ActivityTaskKind
 import dev.antigravity.shared.model.ConversationActivityTask
 import dev.antigravity.shared.model.CortexStepStatus
+import dev.antigravity.shared.model.mark
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class ConversationActivityTaskIconsTest {
+
+    private fun badge(task: ConversationActivityTask, isOffline: Boolean = false) =
+        activityTaskLeadBadge(task.kind, task.mark(isOffline))
 
     @Test
     fun taskLeadBadgeMapsAllKindsAcrossWaitingRunningDoneAndErrorStates() {
@@ -42,7 +46,7 @@ class ConversationActivityTaskIconsTest {
                 )
                 assertEquals(
                     ActivityTaskLeadBadge(icon = expectedIcon, slot = PocketIonAccentSlot.AMBER),
-                    activityTaskLeadBadge(waitingTask),
+                    badge(waitingTask),
                 )
             }
 
@@ -55,7 +59,12 @@ class ConversationActivityTaskIconsTest {
                 )
                 assertEquals(
                     ActivityTaskLeadBadge(icon = expectedIcon, slot = PocketIonAccentSlot.ION_BLUE),
-                    activityTaskLeadBadge(runningTask),
+                    badge(runningTask),
+                )
+                assertEquals(
+                    "nobody knows whether it still runs",
+                    ActivityTaskLeadBadge(icon = expectedIcon, slot = PocketIonAccentSlot.NEUTRAL),
+                    badge(runningTask, isOffline = true),
                 )
             }
 
@@ -66,8 +75,8 @@ class ConversationActivityTaskIconsTest {
                 status = CortexStepStatus.DONE,
             )
             assertEquals(
-                ActivityTaskLeadBadge(icon = Icons.Rounded.Check, slot = PocketIonAccentSlot.EMERALD),
-                activityTaskLeadBadge(doneTask),
+                ActivityTaskLeadBadge(icon = Icons.Rounded.Check, slot = PocketIonAccentSlot.NEUTRAL),
+                badge(doneTask),
             )
 
             val cancelledTask = ConversationActivityTask(
@@ -77,8 +86,8 @@ class ConversationActivityTaskIconsTest {
                 status = CortexStepStatus.CANCELLED,
             )
             assertEquals(
-                ActivityTaskLeadBadge(icon = Icons.Rounded.Check, slot = PocketIonAccentSlot.EMERALD),
-                activityTaskLeadBadge(cancelledTask),
+                ActivityTaskLeadBadge(icon = Icons.Rounded.Check, slot = PocketIonAccentSlot.NEUTRAL),
+                badge(cancelledTask),
             )
 
             val errorTask = ConversationActivityTask(
@@ -89,7 +98,14 @@ class ConversationActivityTaskIconsTest {
             )
             assertEquals(
                 ActivityTaskLeadBadge(icon = Icons.Rounded.Close, slot = PocketIonAccentSlot.CORAL),
-                activityTaskLeadBadge(errorTask),
+                badge(errorTask),
+            )
+
+            val exitedTask = doneTask.copy(id = "exit-${kind.name}", exitCode = 1)
+            assertEquals(
+                "a command finishes either way, its exit code tells",
+                ActivityTaskLeadBadge(icon = Icons.Rounded.Close, slot = PocketIonAccentSlot.CORAL),
+                badge(exitedTask),
             )
         }
     }

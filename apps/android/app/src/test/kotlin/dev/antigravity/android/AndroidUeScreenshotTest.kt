@@ -184,7 +184,7 @@ class AndroidUeScreenshotTest {
         capturePortraitScreen(
             scene = EsddVerifySceneCase.CREATE_PROJECT,
             fileName = "UE05_CREATE_PROJECT",
-            touchTargetTags = listOf("btn-cancel-create-project", "btn-create-project-submit"),
+            touchTargetTags = listOf("btn-create-project-submit"),
         )
     }
 

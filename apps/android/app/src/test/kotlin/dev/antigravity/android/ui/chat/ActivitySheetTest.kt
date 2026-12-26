@@ -1,0 +1,268 @@
+package dev.antigravity.android.ui.chat
+
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
+import androidx.test.espresso.Espresso
+import dev.antigravity.android.core.ui.theme.AntigravityTheme
+import dev.antigravity.android.ui.automations.AutomationLiveHost
+import dev.antigravity.android.ui.review.openSampleConversation
+import dev.antigravity.shared.model.AppLanguage
+import dev.antigravity.shared.model.BackgroundTaskItem
+import dev.antigravity.shared.model.CascadeSummary
+import dev.antigravity.shared.model.ConversationActivityTab
+import dev.antigravity.shared.model.ConversationOverviewSnapshot
+import dev.antigravity.shared.model.CortexStepStatus
+import dev.antigravity.shared.model.SwarmBoardPayload
+import dev.antigravity.shared.model.SwarmMemberItem
+import dev.antigravity.shared.platform.NetworkReachabilityStatus
+import io.ktor.http.HttpStatusCode
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/** Background tasks: their sections and rows, and what the sheet says when the computer doesn't answer. */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w412dp-h915dp-xhdpi")
+class ActivitySheetTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private val host = AutomationLiveHost(name = "MacBook Pro").apply { openSampleConversation() }
+    private var dismissed = 0
+
+    @After
+    fun close() = host.close()
+
+    private val tasks = listOf(
+        BackgroundTaskItem("deploy", "Deploy to staging", "make deploy", CortexStepStatus.WAITING),
+        BackgroundTaskItem("race", "Race test", "go test -race ./...", CortexStepStatus.IN_PROGRESS, elapsedLabel = "2m 41s"),
+        BackgroundTaskItem("lint", "Lint", "make lint", CortexStepStatus.DONE),
+        BackgroundTaskItem("bench", "Benchmark", "make bench", CortexStepStatus.ERROR),
+    )
+
+    private fun seed(items: List<BackgroundTaskItem> = tasks, board: SwarmBoardPayload? = null) {
+        host.coordinator.orchestrationStore.seedFixture(
+            overview = ConversationOverviewSnapshot(backgroundTasks = items),
+            swarmBoard = board,
+        )
+        host.coordinator.conversationSyncStore.updateSummaries {
+            listOf(
+                CascadeSummary(
+                    cascadeId = "cas-ledger-outbox",
+                    title = "Move transfers to the outbox",
+                    workspaceUri = "",
+                    status = CortexStepStatus.IN_PROGRESS,
+                    stepCount = 1,
+                    originInstanceUuid = AutomationLiveHost.HOST_UUID,
+                    originHostName = "MacBook Pro",
+                ),
+            )
+        }
+    }
+
+    private fun open(language: AppLanguage = AppLanguage.ENGLISH, tab: ConversationActivityTab? = null) {
+        composeRule.setContent {
+            AntigravityTheme(darkTheme = true, language = language) {
+                ConversationActivitySheet(coordinator = host.coordinator, onDismiss = { dismissed += 1 }, initialTab = tab)
+            }
+        }
+    }
+
+    private fun node(tag: String) = composeRule.onNodeWithTag(tag, useUnmergedTree = true)
+
+    private fun exists(tag: String) =
+        composeRule.onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+
+    private fun waitFor(tag: String) = composeRule.waitUntil("no $tag", WAIT_MS) { exists(tag) }
+
+    private fun showLastRow() {
+        composeRule.onNodeWithTag("sheet-list").performTouchInput { swipeUp() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sheet-list").performScrollToNode(hasTestTag("sheet-last-row"))
+    }
+
+    private fun failTheTasks() {
+        host.failingMethods["ListBackgroundTasks"] = HttpStatusCode.GatewayTimeout
+    }
+
+    @Test
+    fun `three sections with their numbers, and one row for every task`() {
+        failTheTasks()
+        seed()
+        open()
+        composeRule.onNodeWithText("Background tasks").assertIsDisplayed()
+        listOf("Needs you · 1", "Running · 1", "Finished · 2").forEach { composeRule.onNodeWithText(it).assertExists() }
+        node("activity-task-line-bg-deploy").assertTextEquals("Needs you")
+        node("activity-task-line-bg-race").assertTextEquals("go test -race ./...")
+        node("activity-task-time-bg-race").assertTextEquals("2m 41s")
+        node("activity-task-line-bg-bench").assertTextEquals("Failed")
+        assertEquals("nobody told the time it ended", false, exists("activity-task-time-bg-lint"))
+        assertEquals("no way out but Back, a swipe and a tap outside", false, exists("btn-activity-close"))
+    }
+
+    @Test
+    fun `there are never grey rows, not even at first`() {
+        seed()
+        composeRule.mainClock.autoAdvance = false
+        open()
+        repeat(40) {
+            composeRule.mainClock.advanceTimeByFrame()
+            assertEquals("frame $it", false, exists("sheet-skeleton"))
+        }
+        composeRule.mainClock.autoAdvance = true
+    }
+
+    @Test
+    fun `Review is as high as a button in a row, and an action of the row for TalkBack`() {
+        failTheTasks()
+        seed()
+        open()
+        val button = node("btn-activity-review-bg-deploy").getUnclippedBoundsInRoot()
+        assertTrue("$button", (button.bottom - button.top).value in 39.4f..48.6f)
+        val actions = composeRule.onNodeWithTag("activity-task-row-bg-deploy").fetchSemanticsNode()
+            .config.getOrNull(SemanticsActions.CustomActions).orEmpty()
+        assertEquals(listOf("Review"), actions.map { it.label })
+
+        composeRule.runOnUiThread { actions.single().action() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sheet-activity-task-detail").assertIsDisplayed()
+        Espresso.pressBack()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("activity-task-row-bg-deploy").assertIsDisplayed()
+        assertEquals("Back went to the list, not out", 0, dismissed)
+    }
+
+    @Test
+    fun `Finished closes and opens, and says which it is`() {
+        failTheTasks()
+        seed()
+        open()
+        fun state() = composeRule.onNodeWithTag("activity-section-finished").fetchSemanticsNode()
+            .config.getOrNull(SemanticsProperties.StateDescription)
+        composeRule.onNodeWithTag("sheet-list").performScrollToNode(hasTestTag("activity-section-finished"))
+        assertEquals("Expanded", state())
+        composeRule.onNodeWithTag("activity-section-finished").performClick()
+        composeRule.waitForIdle()
+        assertEquals("Collapsed", state())
+        assertEquals(false, exists("activity-task-row-bg-lint"))
+        composeRule.onNodeWithTag("activity-section-finished").performClick()
+        composeRule.waitForIdle()
+        assertEquals("Expanded", state())
+        assertEquals(true, exists("activity-task-row-bg-lint"))
+    }
+
+    @Test
+    fun `without the computer nobody says that a task runs`() {
+        seed()
+        host.failsWith = HttpStatusCode.GatewayTimeout
+        host.coordinator.connectionStore.onNetworkStatusChanged(NetworkReachabilityStatus.Unsatisfied)
+        open()
+        composeRule.waitForIdle()
+        node("activity-task-line-bg-race").assertTextEquals("Not live")
+        node("activity-task-line-bg-deploy").assertTextEquals("Not live")
+        assertEquals(false, exists("activity-task-time-bg-race"))
+        assertEquals("it can still be read", true, exists("btn-activity-review-bg-deploy"))
+        node("activity-task-line-bg-bench").assertTextEquals("Failed")
+        showLastRow()
+        composeRule.onNodeWithText("MacBook Pro is offline").assertIsDisplayed()
+    }
+
+    @Test
+    fun `tasks that don't come are said in the last row, and Retry brings them`() {
+        failTheTasks()
+        seed()
+        open()
+        waitFor("sheet-last-row")
+        showLastRow()
+        composeRule.onNodeWithText("Couldn’t load background tasks").assertIsDisplayed()
+
+        host.failingMethods.clear()
+        node("btn-sheet-last-row-retry").performClick()
+        composeRule.waitUntil("the last row stays", WAIT_MS) { !exists("sheet-last-row") }
+    }
+
+    @Test
+    fun `a rejected sign-in is said, not hidden behind the computer`() {
+        host.failingMethods["ListBackgroundTasks"] = HttpStatusCode.Unauthorized
+        seed()
+        open()
+        waitFor("sheet-last-row")
+        showLastRow()
+        composeRule.onNodeWithText("Your Google sign-in has expired. Sign in again, then retry.").assertIsDisplayed()
+    }
+
+    @Test
+    fun `it speaks Chinese`() {
+        failTheTasks()
+        seed()
+        open(AppLanguage.ZH_HANS)
+        composeRule.onNodeWithText("后台任务").assertIsDisplayed()
+        listOf("需要确认 · 1", "运行中 · 1", "已完成 · 2").forEach { composeRule.onNodeWithText(it).assertExists() }
+        waitFor("sheet-last-row")
+        showLastRow()
+        composeRule.onNodeWithText("无法加载后台任务").assertIsDisplayed()
+    }
+
+    @Test
+    fun `with a swarm there are two tabs, and its refresh is only at the swarm`() {
+        failTheTasks()
+        seed(
+            board = SwarmBoardPayload(
+                swarmId = "cas-ledger-outbox",
+                title = "Ledger Swarm",
+                members = listOf(SwarmMemberItem(name = "Lead", role = "Architect", status = CortexStepStatus.DONE)),
+            ),
+        )
+        open()
+        composeRule.onNodeWithText("Activity").assertIsDisplayed()
+        composeRule.onNodeWithTag("tab-activity-tasks").assertIsSelected()
+        composeRule.onNodeWithText("Tasks 4").assertIsDisplayed()
+        assertEquals(false, exists("btn-swarm-refresh"))
+
+        composeRule.onNodeWithTag("tab-activity-swarm").performClick()
+        composeRule.waitForIdle()
+        assertEquals(true, exists("btn-swarm-refresh"))
+        composeRule.onNodeWithTag("swarm-member-Lead").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sheet-swarm-worker-detail").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-activity-back").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("tab-activity-swarm").assertIsSelected()
+    }
+
+    @Test
+    fun `nothing in the background is said, not shown as an error`() {
+        seed(items = emptyList())
+        open()
+        waitFor("activity-empty-state")
+        composeRule.onNodeWithText("No background tasks yet").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithText("Couldn’t", substring = true).fetchSemanticsNodes().size)
+    }
+
+    private companion object {
+        const val WAIT_MS = 20_000L
+    }
+}

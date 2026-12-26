@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
+import androidx.test.espresso.Espresso
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.ui.AndroidShowcaseScene
 import dev.antigravity.android.ui.AntigravityAppRoot
@@ -509,8 +510,9 @@ class AndroidUeV5BehaviorTest {
         composeRule.onNodeWithTag("home-unread-sheet").assertIsDisplayed()
         composeRule.onNodeWithTag("action-feedback-snackbar").assertDoesNotExist()
 
-        composeRule.onNodeWithTag("btn-close-unread-sheet").performClick()
+        Espresso.pressBack()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("home-unread-sheet").assertDoesNotExist()
         composeRule.onNodeWithTag("action-feedback-snackbar").assertIsDisplayed()
         composeRule.onNodeWithTag("action-feedback-snackbar-action").performClick()
         composeRule.waitForIdle()
@@ -536,8 +538,9 @@ class AndroidUeV5BehaviorTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("banner-compatibility-notice").assertDoesNotExist()
 
-        composeRule.onNodeWithTag("btn-close-unread-sheet").performClick()
+        Espresso.pressBack()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("home-unread-sheet").assertDoesNotExist()
         composeRule.onNodeWithTag("banner-compatibility-notice").assertIsDisplayed()
     }
 
@@ -554,8 +557,7 @@ class AndroidUeV5BehaviorTest {
         composeRule.onNodeWithText("LOCAL", substring = true).assertDoesNotExist()
         composeRule.onNodeWithTag("btn-host-popover-copy-path").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("btn-host-popover-copy-path")
-            .assert(hasStateDescription("Copied"))
+        composeRule.onNodeWithTag("btn-host-popover-copy-path").assertTextContains("Path copied")
     }
 
     // endregion
