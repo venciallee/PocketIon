@@ -292,6 +292,15 @@ public final class LiveActivityCoordinator {
         }
     }
 
+    /// `sync(with:)`, but not in the middle of a launch: the widgets' file is written on the main thread, and Home and its
+    /// marks would stand still for as long as the disk takes.
+    func sync(with store: AntigravitySessionStore, after launch: LaunchMotion) {
+        launch.whenDone { [weak store] in
+            guard let store else { return }
+            LiveActivityCoordinator.shared.sync(with: store)
+        }
+    }
+
     // MARK: - BGAppRefreshTask Registration & 30-Minute Unread Expiry
 
     /// Registers the `BGAppRefreshTask` identifier (`com.thousandtimes.pocketion.live-queue-expiry`)

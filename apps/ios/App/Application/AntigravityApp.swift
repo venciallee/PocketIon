@@ -182,8 +182,8 @@ public struct AntigravityApp: App {
                     store.startHostStatusUpdates()
                     await performInitialLaunchTask()
                 }
-                .modifier(WatchCompanionSyncModifier(store: store, isVerifyMode: activeVerifyCase != nil || activeShowcaseCase != nil))
-                .modifier(WatchHostConnectivitySyncModifier(store: store, isVerifyMode: activeVerifyCase != nil || activeShowcaseCase != nil))
+                .modifier(WatchCompanionSyncModifier(store: store, launch: launch, isVerifyMode: activeVerifyCase != nil || activeShowcaseCase != nil))
+                .modifier(WatchHostConnectivitySyncModifier(store: store, launch: launch, isVerifyMode: activeVerifyCase != nil || activeShowcaseCase != nil))
                 .onChange(of: store.hasPairedBackend) { _, isPaired in
                     if isPaired { takePendingShares() }
                 }
@@ -673,13 +673,14 @@ public struct AntigravityApp: App {
 
 private struct WatchCompanionSyncModifier: ViewModifier {
     let store: AntigravitySessionStore
+    let launch: LaunchMotion
     let isVerifyMode: Bool
 
     func body(content: Content) -> some View {
         content
             .onChange(of: store.summaries) { _, _ in
                 guard !isVerifyMode else { return }
-                LiveActivityCoordinator.shared.sync(with: store)
+                LiveActivityCoordinator.shared.sync(with: store, after: launch)
                 WatchConnectivityBridge.shared.sync(with: store)
             }
             .onChange(of: store.activeHost) { _, _ in
@@ -719,18 +720,19 @@ private struct WatchCompanionSyncModifier: ViewModifier {
 /// to keep Swift 6 type-checking fast).
 private struct WatchHostConnectivitySyncModifier: ViewModifier {
     let store: AntigravitySessionStore
+    let launch: LaunchMotion
     let isVerifyMode: Bool
 
     func body(content: Content) -> some View {
         content
             .onChange(of: store.hosts) { _, _ in
                 guard !isVerifyMode else { return }
-                LiveActivityCoordinator.shared.sync(with: store)
+                LiveActivityCoordinator.shared.sync(with: store, after: launch)
                 WatchConnectivityBridge.shared.sync(with: store)
             }
             .onChange(of: store.availableRelayInstances) { _, _ in
                 guard !isVerifyMode else { return }
-                LiveActivityCoordinator.shared.sync(with: store)
+                LiveActivityCoordinator.shared.sync(with: store, after: launch)
                 WatchConnectivityBridge.shared.sync(with: store)
             }
             .onChange(of: store.isLiveBackendConnected) { _, isOnline in
@@ -747,27 +749,27 @@ private struct WatchHostConnectivitySyncModifier: ViewModifier {
                         )
                     }
                 }
-                LiveActivityCoordinator.shared.sync(with: store)
+                LiveActivityCoordinator.shared.sync(with: store, after: launch)
                 WatchConnectivityBridge.shared.sync(with: store)
             }
             .onChange(of: store.isCloudOnline) { _, _ in
                 guard !isVerifyMode else { return }
-                LiveActivityCoordinator.shared.sync(with: store)
+                LiveActivityCoordinator.shared.sync(with: store, after: launch)
                 WatchConnectivityBridge.shared.sync(with: store)
             }
             .onChange(of: store.isCloudReauthRequired) { _, _ in
                 guard !isVerifyMode else { return }
-                LiveActivityCoordinator.shared.sync(with: store)
+                LiveActivityCoordinator.shared.sync(with: store, after: launch)
                 WatchConnectivityBridge.shared.sync(with: store)
             }
             .onChange(of: store.isDeviceNetworkReachable) { _, _ in
                 guard !isVerifyMode else { return }
-                LiveActivityCoordinator.shared.sync(with: store)
+                LiveActivityCoordinator.shared.sync(with: store, after: launch)
                 WatchConnectivityBridge.shared.sync(with: store, immediate: true)
             }
             .onChange(of: store.hasPairedBackend) { _, _ in
                 guard !isVerifyMode else { return }
-                LiveActivityCoordinator.shared.sync(with: store)
+                LiveActivityCoordinator.shared.sync(with: store, after: launch)
                 WatchConnectivityBridge.shared.sync(with: store)
             }
             .onChange(of: store.retryingOutboxByCascadeId.count) { _, _ in

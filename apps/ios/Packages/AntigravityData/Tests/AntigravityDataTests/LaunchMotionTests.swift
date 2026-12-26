@@ -477,6 +477,56 @@ struct LaunchMotionTests {
         await idle.value
     }
 
+    /// The widgets' file is written with the state of the moment, so the last one is enough.
+    @Test(arguments: End.allCases)
+    private func ofTheWorkThatIsHeldTheLastIsDoneOnceAtTheEnd(end: End) {
+        let launch = clock.motion()
+        launch.measured(screen: screen, origin: .zero, startRadius: 24.6, startLine: 6.6)
+        launch.start(page: .home, startedInBackground: false, reduceMotion: false)
+        var done: [String] = []
+        launch.whenDone { done.append("first") }
+        if end != .neverAPicture {
+            launch.firstPicture()
+            launch.dataReady()
+        }
+        clock.move(to: 0.5)
+        launch.whenDone { done.append("last") }
+        #expect(done.isEmpty)
+        switch end {
+        case .byItself:
+            clock.move(to: 1.05)
+            #expect(done.isEmpty)
+        case .anotherPage:
+            launch.pageChanged(to: .other)
+            #expect(done.isEmpty)
+        case .anotherPageAfterTheOverlay:
+            clock.move(to: 1.05)
+            launch.pageChanged(to: .other)
+        case .background:
+            launch.wentToBackground()
+            #expect(done == ["last"])
+        case .neverAPicture:
+            clock.move(to: 1.59)
+            #expect(done.isEmpty)
+        }
+        clock.move(to: 3)
+        #expect(done == ["last"])
+        launch.whenDone { done.append("later") }
+        #expect(done == ["last", "later"])
+    }
+
+    @Test
+    func nothingIsHeldWhenNoLaunchIsShown() {
+        var done = 0
+        // Before the first picture is even asked for, in a staged scene, and after a start in the background.
+        clock.motion().whenDone { done += 1 }
+        #expect(done == 1)
+        started(isStaged: true).whenDone { done += 1 }
+        #expect(done == 2)
+        started(startedInBackground: true).whenDone { done += 1 }
+        #expect(done == 3)
+    }
+
     @Test
     func nothingWaitsForALaunchThatShowsNothingOrIsOver() async {
         await clock.motion(isStaged: true).untilDone()

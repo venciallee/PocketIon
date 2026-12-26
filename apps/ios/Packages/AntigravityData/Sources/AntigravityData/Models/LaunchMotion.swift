@@ -106,6 +106,7 @@ public final class LaunchMotion {
     @ObservationIgnored private var reported: [UUID: Reported] = [:]
     @ObservationIgnored private var settlers: [CheckedContinuation<Void, Never>] = []
     @ObservationIgnored private var idlers: [CheckedContinuation<Void, Never>] = []
+    @ObservationIgnored private var held: (@MainActor () -> Void)?
 
     /// `isStaged`: verify and showcase scenes and UI tests. They never see it.
     public init(
@@ -172,6 +173,16 @@ public final class LaunchMotion {
     public func untilDone() async {
         guard !isDone else { return }
         await withCheckedContinuation { idlers.append($0) }
+    }
+
+    /// Does `work` now, or as soon as everything stands still while a launch is on the screen. Of several pieces of work
+    /// only the last one is done, so this is for work that writes down how things are now.
+    public func whenDone(_ work: @escaping @MainActor () -> Void) {
+        guard startedAt != nil, !isDone else {
+            work()
+            return
+        }
+        held = work
     }
 
     private var isDone: Bool { cover == .gone && flight == nil }
@@ -359,10 +370,13 @@ public final class LaunchMotion {
     }
 
     private func letIdle() {
-        guard isDone, !idlers.isEmpty else { return }
+        guard isDone else { return }
         let waiting = idlers
         idlers = []
         waiting.forEach { $0.resume() }
+        let work = held
+        held = nil
+        work?()
     }
 
     private func letSettle() {
