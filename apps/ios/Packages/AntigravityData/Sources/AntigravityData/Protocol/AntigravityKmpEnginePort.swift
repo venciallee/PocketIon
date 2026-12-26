@@ -630,6 +630,10 @@ public protocol AntigravityKmpEnginePort: Sendable {
 
     func summaryUpdatesStream() -> AsyncStream<[CascadeSummary]>
 
+    /// Real-time stream of KMP `ConversationSyncState.workspaces` changes (including background
+    /// `ListProjects`/`ReadProject` local project rename enrichment).
+    func workspaceUpdatesStream() -> AsyncStream<[WorkspaceInfo]>
+
     /// Real-time stream of KMP `ConnectionState` changes (`isConnected`, `activeHost`, `availableRelayInstances`).
     func connectionStateUpdatesStream() -> AsyncStream<KmpConnectionStateSnapshot>
 
@@ -1549,6 +1553,10 @@ public extension AntigravityKmpEnginePort {
             localProjectId: localProjectId,
             deliveryStrategy: .unspecified
         )
+    }
+
+    func workspaceUpdatesStream() -> AsyncStream<[WorkspaceInfo]> {
+        AsyncStream { $0.finish() }
     }
 
     func connectionStateUpdatesStream() -> AsyncStream<KmpConnectionStateSnapshot> {
