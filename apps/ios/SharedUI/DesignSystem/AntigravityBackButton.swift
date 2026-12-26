@@ -51,7 +51,7 @@ public struct AntigravityBackButton: View {
     public init(
         title: String? = nil,
         diameter: CGFloat = PocketIonMetrics.GlassControl.iconButtonSize,
-        iconSize: CGFloat = 14,
+        iconSize: CGFloat = PocketIonMetrics.GlassControl.iconGlyphSize,
         iconWeight: Font.Weight = .semibold,
         iconTint: Color = AntigravityTheme.inkReading,
         accessibilityLabel: String = "Back",
@@ -112,113 +112,6 @@ public struct AntigravityBackButton: View {
         .buttonStyle(AntigravityLiquidGlassPressButtonStyle())
         .accessibilityLabel(accessibilityLabel)
         .accessibilityIdentifier(accessibilityIdentifier)
-    }
-}
-
-/// Reusable floating top navigation bar for large-title scrolling secondary screens.
-///
-/// Mount inside `.safeAreaInset(edge: .top, spacing: 0)` on a `ScrollView` so initial content sits
-/// cleanly below the bar at rest while scrolling content glides underneath the Liquid Glass controls.
-public struct AntigravityFloatingBackBar<Trailing: View>: View {
-    @Environment(\.antigravityDuoLayoutProfile) private var duoLayout
-    public var backTitle: String?
-    public var backAccessibilityLabel: String
-    public var backAccessibilityIdentifier: String
-    public var horizontalPadding: CGFloat
-    public var onBack: () -> Void
-    private let trailing: Trailing
-
-    public init(
-        backTitle: String? = nil,
-        backAccessibilityLabel: String = "Back",
-        backAccessibilityIdentifier: String = "btn-back",
-        horizontalPadding: CGFloat = 16,
-        onBack: @escaping () -> Void,
-        @ViewBuilder trailing: () -> Trailing
-    ) {
-        self.backTitle = backTitle
-        self.backAccessibilityLabel = backAccessibilityLabel
-        self.backAccessibilityIdentifier = backAccessibilityIdentifier
-        self.horizontalPadding = horizontalPadding
-        self.onBack = onBack
-        self.trailing = trailing()
-    }
-
-    public var body: some View {
-        if !duoLayout.usesVerticalSystemBar {
-            HStack(spacing: 12) {
-                AntigravityBackButton(
-                    title: backTitle,
-                    accessibilityLabel: backAccessibilityLabel,
-                    accessibilityIdentifier: backAccessibilityIdentifier,
-                    action: onBack
-                )
-
-                Spacer(minLength: 8)
-
-                trailing
-            }
-            .padding(.horizontal, horizontalPadding)
-            .padding(.top, 4)
-            .padding(.bottom, 6)
-            .background {
-                topLegibilityScrim
-                    .ignoresSafeArea(edges: .top)
-                    .allowsHitTesting(false)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var topLegibilityScrim: some View {
-        #if compiler(>=6.2)
-        if #available(iOS 26.0, *) {
-            // Subtle status-bar fade while allowing scrolling content to refract through Liquid Glass.
-            LinearGradient(
-                stops: [
-                    .init(color: AntigravityTheme.canvasObsidian.opacity(0.65), location: 0.0),
-                    .init(color: AntigravityTheme.canvasObsidian.opacity(0.0), location: 1.0)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-        } else {
-            legacyTopScrim
-        }
-        #else
-        legacyTopScrim
-        #endif
-    }
-
-    private var legacyTopScrim: some View {
-        LinearGradient(
-            stops: [
-                .init(color: AntigravityTheme.canvasObsidian.opacity(0.94), location: 0.0),
-                .init(color: AntigravityTheme.canvasObsidian.opacity(0.72), location: 0.65),
-                .init(color: AntigravityTheme.canvasObsidian.opacity(0.0), location: 1.0)
-            ],
-            startPoint: .top,
-            endPoint: .bottom
-        )
-    }
-}
-
-public extension AntigravityFloatingBackBar where Trailing == EmptyView {
-    init(
-        backTitle: String? = nil,
-        backAccessibilityLabel: String = "Back",
-        backAccessibilityIdentifier: String = "btn-back",
-        horizontalPadding: CGFloat = 16,
-        onBack: @escaping () -> Void
-    ) {
-        self.init(
-            backTitle: backTitle,
-            backAccessibilityLabel: backAccessibilityLabel,
-            backAccessibilityIdentifier: backAccessibilityIdentifier,
-            horizontalPadding: horizontalPadding,
-            onBack: onBack,
-            trailing: { EmptyView() }
-        )
     }
 }
 

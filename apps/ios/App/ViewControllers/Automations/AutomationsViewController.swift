@@ -199,7 +199,7 @@ public struct AutomationsViewController: View {
                 }
             }
             .padding(.horizontal, PocketIonSpacing.s16)
-            .padding(.top, PocketIonSpacing.s10)
+            .padding(.top, TopBarPolicy.contentTop())
             .padding(.bottom, PocketIonSpacing.s28)
             .antigravityPullToRefreshStyle()
         }
@@ -312,7 +312,7 @@ public struct AutomationsViewController: View {
             AntigravityGlassIconButton(
                 systemImage: "sidebar.left",
                 diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                iconSize: PocketIonMetrics.IconSize.toolbar,
+                iconSize: PocketIonMetrics.GlassControl.iconGlyphSize,
                 accessibilityLabel: lang.t("Open sidebar", "打开侧边栏"),
                 accessibilityIdentifier: PocketIonAccessibilityID.Home.sidebarButton
             ) {
@@ -326,7 +326,7 @@ public struct AutomationsViewController: View {
             AntigravityGlassIconButton(
                 systemImage: "plus",
                 diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                iconSize: PocketIonMetrics.IconSize.toolbar - 1,
+                iconSize: PocketIonMetrics.GlassControl.iconGlyphSize,
                 accessibilityLabel: lang.t("New Automation", "新建自动化"),
                 accessibilityIdentifier: "btn-automations-new"
             ) {

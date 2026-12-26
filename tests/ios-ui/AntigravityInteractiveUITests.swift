@@ -5232,6 +5232,222 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
     }
 
+    /// Domain: Turn Diff Review (`UE12`) — the file picked under Go to file stops under the bar, not behind it.
+    func testGoToFileStopsUnderTheBar() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-verify", "UE12_TURN_DIFF_REVIEW"]
+        app.launchEnvironment["ANTIGRAVITY_UITEST_SKIP_TCC_PROMPT"] = "1"
+        app.launch()
+
+        let goToFile = app.buttons["diff-summary-pill"].firstMatch
+        XCTAssertTrue(goToFile.waitForExistence(timeout: 10), "Changes in several files must offer Go to file")
+        let firstHead = app.descendants(matching: .any)["diff-file-header-0"].firstMatch
+        XCTAssertTrue(waitUntilResting(firstHead, for: 1), "The list must come to rest")
+        XCTAssertGreaterThanOrEqual(
+            firstHead.frame.minY,
+            goToFile.frame.maxY + 16,
+            "The page must open at the top of the list, not with its first rows under the bar"
+        )
+
+        // The files below have to be open, or the list is too short to bring the second one up to the bar.
+        for index in [3, 2] {
+            let head = app.descendants(matching: .any)["diff-file-header-\(index)"].firstMatch
+            XCTAssertTrue(head.exists, "The list must show file \(index)")
+            head.tap()
+        }
+        goToFile.tap()
+        let row = app.descendants(matching: .any)["diff-file-row-1"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5), "Go to file must list the second file")
+        row.tap()
+        XCTAssertTrue(
+            waitForNonExistence(app.descendants(matching: .any)["diff-file-switcher"].firstMatch, timeout: 5),
+            "Picking a file must close the list"
+        )
+
+        let head = app.descendants(matching: .any)["diff-file-header-1"].firstMatch
+        XCTAssertTrue(waitUntilResting(head, for: 1), "The picked file must come to rest")
+        XCTAssertEqual(
+            head.frame.minY,
+            goToFile.frame.maxY + 16,
+            accuracy: 2,
+            "The head of the picked file must stop right under the bar, fully visible"
+        )
+    }
+
+    // MARK: - The one top bar (`UE18_TOP_BAR`)
+
+    private static let topBarEdge: CGFloat = 16
+    private static let topBarGap: CGFloat = 12
+    private static let topBarButton: CGFloat = 44
+    private static let topBarUnderButtons: CGFloat = 16
+
+    /// Domain: Top bar (`UE18`) — every kind of bar, light and dark, at the usual and at very large text.
+    func testTopBarLooksRightAtNormalAndLargeText() throws {
+        for appearance in ["light", "dark"] {
+            for (category, percent) in [
+                ("UICTContentSizeCategoryL", 100),
+                ("UICTContentSizeCategoryAccessibilityL", 200),
+            ] {
+                let app = XCUIApplication()
+                app.launchArguments = [
+                    "--ui-showcase", "UE18_TOP_BAR",
+                    "--ui-appearance", appearance,
+                    "-UIPreferredContentSizeCategoryName", category,
+                ]
+                app.launchEnvironment["ANTIGRAVITY_UITEST_SKIP_TCC_PROMPT"] = "1"
+                app.launch()
+
+                let first = app.descendants(matching: .any)["top-bar-sample-1"].firstMatch
+                XCTAssertTrue(first.waitForExistence(timeout: 10), "The scene must show its bars")
+                attachScreenshot(named: "UE18_TOP_BAR_\(appearance.uppercased())_\(percent)")
+
+                for number in 1...8 {
+                    checkTopBarSample(number, isLargeText: percent == 200, in: app)
+                }
+                if percent == 100 {
+                    checkTopBarTitleGetsSmallerBeforeItIsCut(in: app)
+                } else {
+                    // The bars of the conversation are below the first screen.
+                    let last = app.descendants(matching: .any)["top-bar-sample-8"].firstMatch
+                    for _ in 0..<6 where last.frame.maxY > app.frame.maxY { app.swipeUp() }
+                    XCTAssertTrue(waitUntilResting(last, for: 0.6), "The scene must come to rest")
+                    XCTAssertLessThanOrEqual(last.frame.maxY, app.frame.maxY, "The scene must show its last bar")
+                    attachScreenshot(named: "UE18_TOP_BAR_\(appearance.uppercased())_\(percent)_END")
+                }
+                app.terminate()
+            }
+        }
+    }
+
+    /// Bar 1 has room for its title. That of bar 2 is too long even at the smallest size.
+    private func checkTopBarTitleGetsSmallerBeforeItIsCut(in app: XCUIApplication) {
+        let heights = [1, 2].map { number in
+            app.descendants(matching: .any)["top-bar-sample-\(number)"].firstMatch
+                .staticTexts["page-bar-title"].firstMatch.frame.height
+        }
+        XCTAssertGreaterThan(heights[0], 0)
+        XCTAssertEqual(heights[1] / heights[0], 0.8, accuracy: 0.03, "A long title is 80% of a short one: \(heights)")
+    }
+
+    private func checkTopBarSample(_ number: Int, isLargeText: Bool, in app: XCUIApplication) {
+        let sample = app.descendants(matching: .any)["top-bar-sample-\(number)"].firstMatch
+        let name = "Bar \(number), \(isLargeText ? "large" : "usual") text"
+        XCTAssertTrue(sample.exists, "\(name) must be there")
+        let buttons = sample.buttons.allElementsBoundByIndex.map(\.frame).sorted { $0.minX < $1.minX }
+        guard let left = buttons.first, let right = buttons.last else {
+            return XCTFail("\(name) must have a button")
+        }
+        for button in buttons {
+            XCTAssertEqual(button.width, Self.topBarButton, accuracy: 1, "\(name): width of a button")
+            XCTAssertEqual(button.height, Self.topBarButton, accuracy: 1, "\(name): height of a button")
+        }
+        XCTAssertEqual(left.minX, Self.topBarEdge, accuracy: 1, "\(name): the first button's edge")
+        if buttons.count > 1 {
+            XCTAssertEqual(right.maxX, app.frame.maxX - Self.topBarEdge, accuracy: 1, "\(name): the last button's edge")
+        }
+
+        let titles = sample.staticTexts.matching(identifier: "page-bar-title")
+        // Bar 5 has no title, bar 6 the computer's capsule in its place.
+        guard number != 5, number != 6 else {
+            return XCTAssertEqual(titles.count, 0, "\(name) has no title")
+        }
+        XCTAssertEqual(titles.count, 1, "\(name) must have its title once")
+        let title = titles.firstMatch.frame
+        if isLargeText {
+            XCTAssertGreaterThanOrEqual(title.minY, left.maxY, "\(name): the title goes under the buttons")
+            XCTAssertEqual(title.minX, Self.topBarEdge, accuracy: 1, "\(name): the title's edge")
+            XCTAssertLessThanOrEqual(title.maxX, app.frame.maxX - Self.topBarEdge + 1, "\(name): the title stays on the page")
+        } else {
+            XCTAssertEqual(title.minX, left.maxX + Self.topBarGap, accuracy: 1, "\(name): the title starts beside the button")
+            if buttons.count > 1 {
+                XCTAssertLessThanOrEqual(title.maxX, buttons[1].minX, "\(name): the title ends before the buttons")
+            }
+        }
+    }
+
+    /// Domain: Top bar (`UE18`) — going from page to page, the button at the left never moves, and what a page shows
+    /// first is always as far under it.
+    func testEveryPageHasTheSameTopBar() throws {
+        let app = XCUIApplication()
+        app.launchEnvironment["ANTIGRAVITY_UITEST_SKIP_TCC_PROMPT"] = "1"
+        var places: [(page: String, frame: CGRect)] = []
+
+        func open(_ scene: String, as kind: String = "--ui-verify") {
+            app.terminate()
+            app.launchArguments = [kind, scene, "--ui-appearance", "light"]
+            app.launch()
+        }
+        func checkStart(of first: XCUIElement, on page: String) throws {
+            XCTAssertTrue(first.waitForExistence(timeout: 10), "\(page) must show what comes first")
+            XCTAssertTrue(waitUntilResting(first, for: 0.6), "\(page) must come to rest")
+            let button = try XCTUnwrap(places.last).frame
+            XCTAssertEqual(first.frame.minY - button.maxY, Self.topBarUnderButtons, accuracy: 1, "\(page): its first thing")
+        }
+        func note(_ page: String, _ identifier: String) {
+            let button = app.buttons[identifier].firstMatch
+            XCTAssertTrue(button.waitForExistence(timeout: 10), "\(page) must have \(identifier)")
+            XCTAssertTrue(waitUntilResting(button, for: 0.6), "\(page) must come to rest")
+            places.append((page, button.frame))
+        }
+
+        open("settings")
+        note("Settings", "btn-settings-back")
+        let appearanceRow = app.buttons["row-settings-appearance"].firstMatch
+        scrollUntilHittable(appearanceRow, in: app)
+        appearanceRow.tap()
+        note("Appearance", "btn-settings-subpage-back")
+        app.buttons["btn-settings-subpage-back"].tap()
+
+        let aboutRow = app.buttons["row-settings-about"].firstMatch
+        XCTAssertTrue(aboutRow.waitForExistence(timeout: 5))
+        scrollUntilHittable(aboutRow, in: app)
+        aboutRow.tap()
+        note("About", "btn-about-back")
+        for (page, row, back) in [
+            ("Features & What's New", "row-about-features", "btn-features-back"),
+            ("Acknowledgements", "row-about-acknowledgements", "btn-licenses-back"),
+        ] {
+            let element = app.buttons[row].firstMatch
+            XCTAssertTrue(element.waitForExistence(timeout: 5), "About must have \(row)")
+            scrollUntilHittable(element, in: app)
+            element.tap()
+            note(page, back)
+            app.buttons[back].tap()
+        }
+
+        for (page, scene, back) in [
+            ("Home", "agents-home", "btn-sidebar"),
+            ("Automations", "automations", "btn-sidebar"),
+            ("One automation", "automation-detail", "btn-back-automations"),
+            ("Plugins", "rules-and-skills", "btn-back"),
+            ("Plan", "plan-review", "btn-back-from-plan"),
+            ("Changes", "turn-diff-review", "btn-back-from-diff"),
+            ("Conversation", "chat-and-composer", "btn-back-sessions"),
+        ] {
+            open(scene)
+            note(page, back)
+            if page == "Home" {
+                // The lists make the greeting small. Its text is as high as the mark beside it.
+                try checkStart(of: app.staticTexts[PocketIonAccessibilityID.Home.heroSubtitle].firstMatch, on: page)
+            }
+        }
+
+        open("UE18B_ARTIFACT_PAGE", as: "--ui-showcase")
+        note("Artifact", "btn-artifact-viewer-close")
+        try checkStart(of: app.webViews.firstMatch, on: "Artifact")
+
+        let first = try XCTUnwrap(places.first).frame
+        XCTAssertEqual(first.width, Self.topBarButton, accuracy: 1)
+        XCTAssertEqual(first.height, Self.topBarButton, accuracy: 1)
+        XCTAssertEqual(first.minX, Self.topBarEdge, accuracy: 1)
+        for (page, frame) in places {
+            XCTAssertEqual(frame.minX, first.minX, accuracy: 1, "\(page): left edge")
+            XCTAssertEqual(frame.minY, first.minY, accuracy: 1, "\(page): top edge")
+            XCTAssertEqual(frame.width, first.width, accuracy: 1, "\(page): width")
+            XCTAssertEqual(frame.height, first.height, accuracy: 1, "\(page): height")
+        }
+    }
+
     /// Domain: Steps v4 Rail (`UE07E`..`UE07H`) — Verifies the hairline rail across running (collapsed by default),
     /// folded done, expanded inline command detail, and waiting (standalone amber ask + expandable skipped row + single docked approval) states.
     func testStepsV4RailRunningDoneOpenAndWaiting() throws {

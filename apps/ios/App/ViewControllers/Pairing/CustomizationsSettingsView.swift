@@ -184,7 +184,7 @@ public struct CustomizationsSettingsView: View {
                 }
             }
             .padding(.horizontal, PocketIonSpacing.s16)
-            .padding(.top, PocketIonSpacing.s10)
+            .padding(.top, TopBarPolicy.contentTop())
             .padding(.bottom, PocketIonSpacing.s28)
         }
         .antigravitySoftTopScrollEdge()
@@ -286,7 +286,7 @@ public struct CustomizationsSettingsView: View {
                 AntigravityGlassIconButton(
                     systemImage: "arrow.clockwise",
                     diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                    iconSize: PocketIonMetrics.IconSize.badge,
+                    iconSize: PocketIonMetrics.GlassControl.iconGlyphSize,
                     isLoading: store.isRefreshingCustomizations,
                     accessibilityLabel: lang.t("Refresh plugins", "刷新插件列表"),
                     accessibilityIdentifier: "btn-refresh-customizations"

@@ -1658,6 +1658,10 @@ public struct AntigravityRootContainerView: View {
             CascadeChatViewController(store: store)
         case .topOfList:
             EarlierMessagesShowcase(language: store.appearancePreferences.language)
+        case .topBar:
+            TopBarShowcaseView(store: store)
+        case .artifactPage:
+            RichArtifactViewerSheet(store: store, artifactPath: ShowcaseSceneCase.webPage.artifactPath)
         }
     }
 }

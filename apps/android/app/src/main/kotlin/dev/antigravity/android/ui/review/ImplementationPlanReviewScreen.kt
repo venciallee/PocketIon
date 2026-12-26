@@ -41,6 +41,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.core.ui.components.LocalEmbedResourceResolver
 import dev.antigravity.android.core.ui.components.PocketIonBannerTone
@@ -63,6 +64,7 @@ import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.ArtifactKind
 import dev.antigravity.shared.model.FilePatchDiff
 import dev.antigravity.shared.model.InteractionDecision
+import dev.antigravity.shared.model.TopBarPolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -237,7 +239,6 @@ fun ImplementationPlanReviewScreen(
                         icon = Icons.Rounded.Close,
                         contentDescription = tr("Close", "关闭"),
                         onClick = onBack,
-                        iconSize = style.iconSizes.androidBar,
                         modifier = Modifier.testTag("btn-back-from-plan"),
                     )
                 },
@@ -432,7 +433,12 @@ fun ImplementationPlanReviewScreen(
         if (effectiveMarkdown.isNotBlank()) {
             PocketIonMarkdownDocumentLazyList(
                 markdown = effectiveMarkdown,
-                contentPadding = PaddingValues(horizontal = spacing.s20, vertical = spacing.s12),
+                contentPadding = PaddingValues(
+                    start = spacing.s20,
+                    end = spacing.s20,
+                    top = TopBarPolicy.contentTop().dp,
+                    bottom = spacing.s12,
+                ),
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding),
@@ -473,7 +479,8 @@ fun ImplementationPlanReviewScreen(
                     .fillMaxSize()
                     .padding(innerPadding)
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = spacing.s20, vertical = spacing.s12),
+                    .padding(horizontal = spacing.s20)
+                    .padding(top = TopBarPolicy.contentTop().dp, bottom = spacing.s12),
                 verticalArrangement = Arrangement.spacedBy(spacing.s10),
             ) {
                 approvalError?.let { errorText ->

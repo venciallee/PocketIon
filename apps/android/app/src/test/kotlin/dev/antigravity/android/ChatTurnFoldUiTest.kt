@@ -29,6 +29,7 @@ import dev.antigravity.shared.model.RunCommandPayload
 import dev.antigravity.shared.model.StepPlanItem
 import dev.antigravity.shared.model.StepPlanPayload
 import dev.antigravity.shared.model.StepPlanStatus
+import dev.antigravity.shared.model.TopBarPolicy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -217,7 +218,7 @@ class ChatTurnFoldUiTest {
         val coordinator = open(work + answer, isRunning = false)
         val list = composeRule.onNodeWithTag("chat-steps-list").getUnclippedBoundsInRoot()
         val slot = composeRule.onNodeWithTag(CHAT_TOP_STATUS_SLOT_KEY).getUnclippedBoundsInRoot()
-        assertNear(list.top + 6.dp, slot.top)
+        assertNear(list.top + TopBarPolicy.contentTop().dp, slot.top)
         assertTrue("the messages are not at the input box", top("Fix the race") > slot.bottom + 100.dp)
         kotlinx.coroutines.runBlocking { coordinator.close() }
     }

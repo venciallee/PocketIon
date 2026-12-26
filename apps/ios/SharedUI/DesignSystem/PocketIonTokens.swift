@@ -656,9 +656,10 @@ public enum PocketIonMetrics {
     /// Floating glass top-bar & chrome controls (Board 002 & `v2-ds-standard`).
     public enum GlassControl {
         public static let iconButtonSize: CGFloat = 44
+        /// Every glyph in a page's bar. SF Symbols fill their point size, the boards' `20` box holds a shape of about `15`.
+        public static let iconGlyphSize: CGFloat = 15
         /// Toolbar glass pill (`36pt` per `v2-ds-standard`, e.g. `+128 −14`).
         public static let toolbarPillHeight: CGFloat = 36
-        public static let donePillHeight: CGFloat = 38
         public static let diffPillHeight: CGFloat = toolbarPillHeight
         public static let pillHorizontalPadding: CGFloat = 14
         public static let pillContentGap: CGFloat = 7

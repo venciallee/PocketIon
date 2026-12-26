@@ -435,7 +435,7 @@ internal fun ReplyBarButton(
     label: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    iconSize: Dp = 22.dp,
+    iconSize: Dp = LocalPocketIonStyle.current.iconSizes.androidBar,
 ) {
     Box(
         modifier = modifier

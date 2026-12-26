@@ -22,11 +22,20 @@ extension ShowcaseSceneCase {
         url: "https://github.com/example/ledger-svc/pull/42"
     )
 
+    static let webPage = ArtifactSnapshot(
+        artifactPath: "/brain/latency_report.html",
+        title: "Latency report",
+        summary: "p99 per endpoint",
+        kind: .generativeUIHTML,
+        content: "<h1>Latency report</h1><p>p99 of POST /transfers went from 48 ms to 41 ms.</p>"
+    )
+
     /// Adds a pull request to the made-up artifacts, and takes all of them away again where the picture is about having
     /// none.
     @MainActor
     func setUpArtifacts(in store: AntigravitySessionStore) {
         if self == .conversationOverview { store.conversationOverview.pullRequests = [Self.pullRequest] }
+        if self == .artifactPage { store.activeArtifacts = [Self.webPage] }
         guard self == .artifactsLoading || self == .artifactsEmpty || self == .artifactsFailed else { return }
         store.activeArtifacts = []
         store.activeTurnDiffs = []

@@ -118,7 +118,7 @@ public struct DisplayOptionsSheetView: View {
                             .frame(width: 36, height: 5)
                             .padding(.top, PocketIonSpacing.s10)
 
-                        sheetHeaderBar
+                        sheetHead
 
                         sheetSectionsContent
                             .padding(.horizontal, PocketIonSpacing.s16)
@@ -158,7 +158,7 @@ public struct DisplayOptionsSheetView: View {
 
     private var nativeLiquidGlassSheetBody: some View {
         VStack(spacing: 0) {
-            sheetHeaderBar
+            sheetHead
                 .padding(.top, PocketIonSpacing.s14)
                 .padding(.bottom, PocketIonSpacing.s10)
 
@@ -176,7 +176,7 @@ public struct DisplayOptionsSheetView: View {
 
     // MARK: - Header Bar (Board 022: neutral 40pt glass-nested Reset & Done pills)
 
-    private var sheetHeaderBar: some View {
+    private var sheetHead: some View {
         PocketIonSheetHeaderBar(
             title: lang.t("Display options", "显示选项"),
             horizontalPadding: PocketIonSpacing.s16,

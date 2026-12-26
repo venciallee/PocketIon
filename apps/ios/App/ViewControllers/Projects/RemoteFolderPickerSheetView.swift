@@ -78,7 +78,7 @@ public struct RemoteFolderPickerSheetView: View {
 
     public var body: some View {
         VStack(spacing: 0) {
-            headerBar
+            sheetHead
                 .padding(.top, PocketIonSpacing.s14)
                 .padding(.bottom, PocketIonSpacing.s10)
 
@@ -157,7 +157,7 @@ public struct RemoteFolderPickerSheetView: View {
 
     // MARK: - Header Bar (Board 025: 40×40 circular Back + "Choose folder" + 40×40 circular Close)
 
-    private var headerBar: some View {
+    private var sheetHead: some View {
         PocketIonSheetHeaderBar(
             title: lang.t("Choose folder", "选择目录"),
             horizontalPadding: PocketIonSpacing.s16,

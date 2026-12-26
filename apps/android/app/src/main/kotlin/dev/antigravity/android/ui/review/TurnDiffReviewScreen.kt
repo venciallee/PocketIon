@@ -107,6 +107,7 @@ import dev.antigravity.shared.model.DiffLine
 import dev.antigravity.shared.model.FilePatchDiff
 import dev.antigravity.shared.model.JupyterCellKind
 import dev.antigravity.shared.model.JupyterNotebookDocument
+import dev.antigravity.shared.model.TopBarPolicy
 import dev.antigravity.shared.protocol.CapabilitySupportState
 import dev.antigravity.shared.protocol.HostCapability
 import kotlinx.coroutines.CancellationException
@@ -789,7 +790,7 @@ private fun DiffSummaryProportionalHeader(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = spacing.s12, end = spacing.s12, top = spacing.s8, bottom = spacing.s6),
+            .padding(start = spacing.s12, end = spacing.s12, top = TopBarPolicy.contentTop().dp, bottom = spacing.s6),
         verticalArrangement = Arrangement.spacedBy(spacing.s10),
     ) {
         Text(
@@ -1261,7 +1262,12 @@ fun RichArtifactViewerSheet(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding),
-                contentPadding = PaddingValues(horizontal = spacing.s20, vertical = spacing.s12),
+                contentPadding = PaddingValues(
+                    start = spacing.s20,
+                    end = spacing.s20,
+                    top = TopBarPolicy.contentTop().dp,
+                    bottom = spacing.s12,
+                ),
                 header = {
                     item(key = "artifact-meta", contentType = "chrome") {
                         ArtifactVersionCaption(
@@ -1280,7 +1286,8 @@ fun RichArtifactViewerSheet(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = spacing.s20, vertical = spacing.s12),
+                .padding(horizontal = spacing.s20)
+                .padding(top = TopBarPolicy.contentTop().dp, bottom = spacing.s12),
             verticalArrangement = Arrangement.spacedBy(spacing.s12),
         ) {
             ArtifactVersionCaption(

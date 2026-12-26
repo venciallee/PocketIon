@@ -65,6 +65,25 @@ public object UeSpec {
         public const val CHIP: Int = 32
     }
 
+    public object Bar {
+        /** The bar with its buttons is at least as high as */
+        public const val HEIGHT: Int = 64
+        /** From a button to the title */
+        public const val GAP: Int = 4
+        /** From its buttons to the first thing on the page */
+        public const val UNDER: Int = 16
+        /** Its title gets smaller, down to this many % of its size, before it is cut */
+        public const val TITLE_LEAST: Int = 80
+        /** From a text size of this many % on, its title goes under it. On iPhone these are the accessibility sizes */
+        public const val TITLE_UNDER: Int = 150
+        /** Under the bar its title has at most this many lines */
+        public const val TITLE_LINES: Int = 3
+        /** Under the bar a conversation’s name has at most this many lines */
+        public const val NAME_LINES: Int = 2
+        /** Under the bar the second line has at most this many lines. On iPhone its size is limited instead */
+        public const val SUBTITLE_LINES: Int = 2
+    }
+
     public object Icon {
         /** In a line of text */
         public const val INLINE: Int = 16

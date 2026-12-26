@@ -4,13 +4,11 @@ import android.os.SystemClock
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -34,7 +32,6 @@ import androidx.compose.ui.semantics.Role
 import dev.antigravity.android.core.ui.components.PocketIonComposerChrome
 import dev.antigravity.android.core.ui.components.PocketIonSwitch
 import dev.antigravity.android.core.ui.icons.LineGlyphs
-import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -125,12 +122,9 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -160,6 +154,7 @@ import dev.antigravity.android.core.ui.components.PocketIonDestructiveButton
 import dev.antigravity.android.core.ui.components.PocketIonModalDialog
 import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
+import dev.antigravity.android.core.ui.components.PocketIonTopAppBar
 import dev.antigravity.android.core.ui.components.RemoteArtifactPreviewDialog
 import dev.antigravity.android.core.ui.components.animateScrollToBottom
 import dev.antigravity.android.core.ui.components.antigravityDismissKeyboardOnTap
@@ -221,6 +216,7 @@ import dev.antigravity.shared.model.SlashCommandExecutionKind
 import dev.antigravity.shared.model.StepInterval
 import dev.antigravity.shared.model.SlashCommandItem
 import dev.antigravity.shared.model.StepDisplayPathFormatter
+import dev.antigravity.shared.model.TopBarPolicy
 import dev.antigravity.shared.model.UeTime
 import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.model.availableForkTargets
@@ -812,19 +808,20 @@ fun CascadeChatScreen(
         originHostName = activePendingDraft?.originHostName ?: activeSummary?.originHostName,
         language = LocalAppLanguage.current,
     )
-    val effectiveHeaderHostLabel = when {
-        resolvedIsCloud -> {
-            val base = if (connectionState.hasPairedBackend || connectionState.isConnected) "Antigravity" else "Cloud"
-            if (!coordinator.isVerificationMode && connectionState.hasPairedBackend && !isActiveSessionHostOnline) {
-                if (connectionState.isConnecting) "Connecting · $base" else "Offline · $base"
-            } else {
-                base
-            }
-        }
-        !coordinator.isVerificationMode && connectionState.hasPairedBackend && !isActiveSessionHostOnline ->
-            if (connectionState.isConnecting) "Connecting · $cleanHostLabel" else "Offline · $cleanHostLabel"
-        else -> cleanHostLabel
+    // Only if the computer of this conversation can't be reached.
+    val headerHostState = when {
+        coordinator.isVerificationMode || !connectionState.hasPairedBackend || isActiveSessionHostOnline -> null
+        connectionState.isConnecting -> UeWords.connecting(LocalAppLanguage.current)
+        else -> UeWords.offline(LocalAppLanguage.current)
     }
+    val effectiveHeaderHostLabel = listOfNotNull(
+        headerHostState,
+        when {
+            !resolvedIsCloud -> cleanHostLabel
+            connectionState.hasPairedBackend || connectionState.isConnected -> "Antigravity"
+            else -> "Cloud"
+        },
+    ).joinToString(" · ")
     val fallbackProjectSlug = workspaceState.projects.firstOrNull { it.id == workspaceState.selectedProjectId }?.id
         ?: syncProjects.firstOrNull { it.id == workspaceState.selectedProjectId }?.id
         ?: if (coordinator.isVerificationMode) "ledger-svc" else dev.antigravity.shared.model.AntigravityCloudDetector.NO_PROJECT_DISPLAY_NAME
@@ -1689,346 +1686,232 @@ fun CascadeChatScreen(
                     .background(colors.canvasObsidian)
                     .antigravityDismissKeyboardOnTap(),
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                        .heightIn(min = 64.dp)
-                        .padding(horizontal = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    AntigravityBackButton(
-                        onClick = onBack,
-                        modifier = Modifier.testTag("btn-chat-back"),
-                    )
-
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(end = 4.dp),
-                    ) {
-                        Text(
-                            text = headerTitle,
-                            style = style.typography.titleLarge.copy(
-                                lineHeight = 30.sp,
-                                lineHeightStyle = ChatWholeLines,
-                                fontWeight = FontWeight.Medium,
-                            ),
-                            color = colors.inkReading,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                PocketIonTopAppBar(
+                    title = "",
+                    modifier = Modifier.statusBarsPadding(),
+                    navigationIcon = {
+                        AntigravityBackButton(
+                            onClick = onBack,
+                            modifier = Modifier.testTag("btn-chat-back"),
                         )
+                    },
+                    titleContent = {
                         val isHeaderOfflineTappable = !coordinator.isVerificationMode &&
                             connectionState.hasPairedBackend &&
                             !isActiveSessionHostOnline
-                        val envBadgeDescription = if (resolvedIsCloud) {
-                            tr("Cloud environment", "云端环境")
-                        } else {
-                            tr("Local environment", "本地环境")
-                        }
-                        val envBadgeState = if (resolvedIsCloud) "cloud" else "local"
-                        val fullHostNameForPopover = if (resolvedIsCloud) {
-                            tr("Antigravity Cloud", "Antigravity 云端")
-                        } else {
-                            matchedHostForPopover?.hostname?.takeIf { it.isNotBlank() }
-                                ?: cleanHostLabel
-                        }
-                        val popoverYOffsetPx = with(LocalDensity.current) { 28.dp.roundToPx() }
-                        val popoverXOffsetPx = with(LocalDensity.current) { 8.dp.roundToPx() }
-                        val chevronRotation by animateFloatAsState(
-                            targetValue = if (isHostInfoPopoverVisible) 180f else 0f,
-                            animationSpec = AntigravityMotion.Disclosure.chevronSpec(style.reducedMotion),
-                            label = "chat-subtitle-chevron",
-                        )
-                        val subtitleActiveHighlight = colors.inkReading.copy(
-                            alpha = if (colors.isDark) 0.12f else 0.08f,
-                        )
-
-                        val subtitleStyle = style.typography.bodyMedium.copy(lineHeightStyle = ChatWholeLines)
-
-                        // Nothing stands under the name until it was sent.
-                        if (unsentPage == null) {
-                        // Its highlight reaches 8dp out on both sides; the words stand under the title.
-                        Box(modifier = Modifier.offset(x = (-8).dp)) {
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (isHostInfoPopoverVisible) subtitleActiveHighlight else Color.Transparent)
-                                    .clickable {
-                                        headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        isHostInfoPopoverVisible = !isHostInfoPopoverVisible
-                                    }
-                                    .padding(horizontal = 8.dp, vertical = 2.dp)
-                                    .semantics(mergeDescendants = true) {
-                                        contentDescription = envBadgeDescription
-                                        stateDescription = envBadgeState
-                                    }
-                                    .testTag(if (isHeaderOfflineTappable) "btn-chat-header-reconnect" else "btn-chat-header-host-info"),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            ) {
-                                if (isHeaderOfflineTappable) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(7.dp)
-                                            .clip(CircleShape)
-                                            .background(colors.slotCoral)
-                                            .testTag("chat-env-badge"),
-                                    )
-                                } else if (resolvedIsCloud) {
-                                    Icon(
-                                        imageVector = SolidGlyphs.Cloud,
-                                        contentDescription = null,
-                                        tint = colors.slotIonBlue,
-                                        modifier = Modifier
-                                            .size(13.dp)
-                                            .testTag("chat-env-badge"),
-                                    )
-                                }
-
-                                if (!isHeaderOfflineTappable && branchForPopover.isNotBlank()) {
-                                    Text(
-                                        text = displayHeaderProject,
-                                        style = subtitleStyle,
-                                        color = if (isHeaderOfflineTappable) colors.slotCoralText else colors.inkSecondary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = "·",
-                                        style = subtitleStyle,
-                                        color = colors.inkMuted,
-                                    )
-                                    Icon(
-                                        imageVector = ChatGlyphs.TitleBranch,
-                                        contentDescription = null,
-                                        tint = colors.inkSecondary,
-                                        modifier = Modifier.size(13.dp),
-                                    )
-                                    Text(
-                                        text = branchForPopover,
-                                        style = subtitleStyle,
-                                        color = colors.inkSecondary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false),
-                                    )
-                                } else {
-                                    Text(
-                                        text = headerSubtitle,
-                                        style = subtitleStyle,
-                                        color = if (isHeaderOfflineTappable) colors.slotCoralText else colors.inkSecondary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false),
-                                    )
-                                }
-
-                                Icon(
-                                    imageVector = ChatGlyphs.ChevronDown,
-                                    contentDescription = tr("Session location details", "会话运行位置详情"),
-                                    tint = colors.inkSecondary,
-                                    modifier = Modifier
-                                        .size(14.dp)
-                                        .rotate(chevronRotation),
+                        ConversationBarTitle(
+                            name = headerTitle,
+                            place = if (unsentPage == null) {
+                                ConversationBarPlace(
+                                    label = headerSubtitle,
+                                    project = displayHeaderProject,
+                                    computer = computerName,
+                                    branch = branchForPopover,
+                                    isCloud = resolvedIsCloud,
+                                    state = headerHostState,
                                 )
-                            }
-
-                            // Where this conversation runs
-                            if (isHostInfoPopoverVisible) {
-                                Popup(
-                                    alignment = Alignment.TopStart,
-                                    offset = IntOffset(popoverXOffsetPx, popoverYOffsetPx),
-                                    onDismissRequest = { isHostInfoPopoverVisible = false },
-                                    properties = PopupProperties(
-                                        focusable = true,
-                                        dismissOnBackPress = true,
-                                        dismissOnClickOutside = true,
-                                    ),
-                                ) {
-                                    val hostSlot = when {
-                                        isHeaderOfflineTappable -> PocketIonAccentSlot.CORAL
-                                        resolvedIsCloud -> PocketIonAccentSlot.ION_BLUE
-                                        else -> PocketIonAccentSlot.EMERALD
+                            } else {
+                                null
+                            },
+                            isPopoverOpen = isHostInfoPopoverVisible,
+                            onPlaceClick = {
+                                headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                isHostInfoPopoverVisible = !isHostInfoPopoverVisible
+                            },
+                        ) {
+                            Popup(
+                                popupPositionProvider = rememberUnderPlaceLine(),
+                                onDismissRequest = { isHostInfoPopoverVisible = false },
+                                properties = PopupProperties(
+                                    focusable = true,
+                                    dismissOnBackPress = true,
+                                    dismissOnClickOutside = true,
+                                ),
+                            ) {
+                                val hostSlot = when {
+                                    isHeaderOfflineTappable -> PocketIonAccentSlot.CORAL
+                                    resolvedIsCloud -> PocketIonAccentSlot.ION_BLUE
+                                    else -> PocketIonAccentSlot.EMERALD
+                                }
+                                val statusSubtitle = when {
+                                    isHeaderOfflineTappable -> if (connectionState.isConnecting) {
+                                        tr("Connecting to host…", "正在连接主机…")
+                                    } else {
+                                        tr("Host offline", "主机已离线")
                                     }
-                                    val statusSubtitle = when {
-                                        isHeaderOfflineTappable -> if (connectionState.isConnecting) {
-                                            tr("Connecting to host…", "正在连接主机…")
+                                    resolvedIsCloud -> tr("Online · Managed Cloud VM", "在线 · 云端托管环境")
+                                    else -> tr("Online · This computer", "在线 · 此电脑")
+                                }
+                                ChatLocationPopover(
+                                    location = ChatLocation(
+                                        hostName = if (resolvedIsCloud) {
+                                            tr("Antigravity Cloud", "Antigravity 云端")
                                         } else {
-                                            tr("Host offline", "主机已离线")
-                                        }
-                                        resolvedIsCloud -> tr("Online · Managed Cloud VM", "在线 · 云端托管环境")
-                                        else -> tr("Online · This computer", "在线 · 此电脑")
-                                    }
-
-                                    ChatLocationPopover(
-                                        location = ChatLocation(
-                                            hostName = fullHostNameForPopover,
-                                            hostStatus = statusSubtitle,
-                                            hostSlot = hostSlot,
-                                            isCloud = resolvedIsCloud,
-                                            projectLabel = displayHeaderProject,
-                                            workspacePath = workspacePathForPopover,
-                                            branchLabel = branchForPopover,
-                                        ),
-                                        onReconnect = if (isHeaderOfflineTappable) {
-                                            {
-                                                isHostInfoPopoverVisible = false
-                                                onRetryLoadSteps()
-                                            }
-                                        } else {
-                                            null
+                                            matchedHostForPopover?.hostname?.takeIf { it.isNotBlank() } ?: cleanHostLabel
                                         },
+                                        hostStatus = statusSubtitle,
+                                        hostSlot = hostSlot,
+                                        isCloud = resolvedIsCloud,
+                                        projectLabel = displayHeaderProject,
+                                        workspacePath = workspacePathForPopover,
+                                        branchLabel = branchForPopover,
+                                    ),
+                                    onReconnect = if (isHeaderOfflineTappable) {
+                                        {
+                                            isHostInfoPopoverVisible = false
+                                            onRetryLoadSteps()
+                                        }
+                                    } else {
+                                        null
+                                    },
+                                )
+                            }
+                        }
+                    },
+                    actions = {
+                        val hasPersistedConversation = activePendingDraft == null && activeCascadeId.isNotBlank()
+                        val isPinned = activeSummary?.isPinned == true
+                        val isArchived = activeSummary?.isArchived == true
+                        val latestForkableStep = remember(
+                            chatState.activeSteps,
+                            resolvedIsCloud,
+                            isCascadeStreaming,
+                            isForkUnsupported,
+                            coordinator.isVerificationMode,
+                        ) {
+                            if (coordinator.isVerificationMode || isForkUnsupported) {
+                                null
+                            } else {
+                                chatState.activeSteps.lastOrNull { step ->
+                                    canForkAssistantStep(
+                                        step = step,
+                                        isCloudConversation = resolvedIsCloud,
+                                        isStepActivelyStreaming = isCascadeStreaming &&
+                                            (step.status == CortexStepStatus.IN_PROGRESS || step.status == CortexStepStatus.PENDING),
                                     )
                                 }
                             }
                         }
-                        }
-                    }
-
-                    val hasPersistedConversation = activePendingDraft == null && activeCascadeId.isNotBlank()
-                    val isPinned = activeSummary?.isPinned == true
-                    val isArchived = activeSummary?.isArchived == true
-                    val latestForkableStep = remember(
-                        chatState.activeSteps,
-                        resolvedIsCloud,
-                        isCascadeStreaming,
-                        isForkUnsupported,
-                        coordinator.isVerificationMode,
-                    ) {
-                        if (coordinator.isVerificationMode || isForkUnsupported) {
-                            null
-                        } else {
-                            chatState.activeSteps.lastOrNull { step ->
-                                canForkAssistantStep(
-                                    step = step,
-                                    isCloudConversation = resolvedIsCloud,
-                                    isStepActivelyStreaming = isCascadeStreaming &&
-                                        (step.status == CortexStepStatus.IN_PROGRESS || step.status == CortexStepStatus.PENDING),
-                                )
+                        val sessionForkTargets = remember(activeSummary?.workspaceUri, latestForkableStep) {
+                            if (latestForkableStep == null) {
+                                emptyList()
+                            } else {
+                                availableForkTargets(hasWorkspace = !activeSummary?.workspaceUri.isNullOrBlank())
                             }
                         }
-                    }
-                    val sessionForkTargets = remember(activeSummary?.workspaceUri, latestForkableStep) {
-                        if (latestForkableStep == null) {
-                            emptyList()
-                        } else {
-                            availableForkTargets(hasWorkspace = !activeSummary?.workspaceUri.isNullOrBlank())
-                        }
-                    }
 
-                    if (activePendingDraft == null || hasPersistedConversation) {
-                        val moreHighlight = colors.inkReading.copy(alpha = if (colors.isDark) 0.12f else 0.08f)
-                        Box {
-                            IconButton(
-                                onClick = { isHeaderMoreMenuExpanded = true },
-                                modifier = Modifier
-                                    .defaultMinSize(
-                                        minWidth = style.metrics.minTouchTarget,
-                                        minHeight = style.metrics.minTouchTarget,
+                        if (activePendingDraft == null || hasPersistedConversation) {
+                            val moreHighlight = colors.inkReading.copy(alpha = if (colors.isDark) 0.12f else 0.08f)
+                            Box {
+                                IconButton(
+                                    onClick = { isHeaderMoreMenuExpanded = true },
+                                    modifier = Modifier
+                                        .defaultMinSize(
+                                            minWidth = style.metrics.minTouchTarget,
+                                            minHeight = style.metrics.minTouchTarget,
+                                        )
+                                        .clip(CircleShape)
+                                        .background(if (isHeaderMoreMenuExpanded) moreHighlight else Color.Transparent)
+                                        .testTag("btn-chat-more"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.MoreVert,
+                                        contentDescription = tr("More options", "更多操作"),
+                                        tint = colors.inkReading,
+                                        modifier = Modifier.size(style.iconSizes.androidBar),
                                     )
-                                    .clip(CircleShape)
-                                    .background(if (isHeaderMoreMenuExpanded) moreHighlight else Color.Transparent)
-                                    .testTag("btn-chat-more"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.MoreVert,
-                                    contentDescription = tr("More options", "更多操作"),
-                                    tint = colors.inkReading,
-                                    modifier = Modifier.size(style.iconSizes.androidBar),
-                                )
-                            }
+                                }
 
-                            val isChinese = LocalAppLanguage.current.isChinese
-                            val chatMenuGroups = remember(
-                                activeSummary,
-                                activeCascadeId,
-                                totalAdditions,
-                                totalDeletions,
-                                latestForkableStep?.stepIndex,
-                                sessionForkTargets,
-                                hasPersistedConversation,
-                                activePendingDraft,
-                                connectionState.activeHost,
-                                isCascadeStreamingForDisplay,
-                            ) {
-                                ConversationMenuModel.build(
-                                    surface = ConversationMenuSurface.CHAT,
-                                    conversation = activeSummary,
-                                    host = connectionState.activeHost,
-                                    isRunningOverride = isCascadeStreamingForDisplay,
-                                    additionsOverride = totalAdditions,
-                                    deletionsOverride = totalDeletions,
-                                    hasForkableStep = latestForkableStep != null && sessionForkTargets.isNotEmpty(),
-                                    forkTargets = sessionForkTargets,
-                                    isPersistedOverride = hasPersistedConversation,
-                                    showOverview = activePendingDraft == null,
+                                val isChinese = LocalAppLanguage.current.isChinese
+                                val chatMenuGroups = remember(
+                                    activeSummary,
+                                    activeCascadeId,
+                                    totalAdditions,
+                                    totalDeletions,
+                                    latestForkableStep?.stepIndex,
+                                    sessionForkTargets,
+                                    hasPersistedConversation,
+                                    activePendingDraft,
+                                    connectionState.activeHost,
+                                    isCascadeStreamingForDisplay,
+                                ) {
+                                    ConversationMenuModel.build(
+                                        surface = ConversationMenuSurface.CHAT,
+                                        conversation = activeSummary,
+                                        host = connectionState.activeHost,
+                                        isRunningOverride = isCascadeStreamingForDisplay,
+                                        additionsOverride = totalAdditions,
+                                        deletionsOverride = totalDeletions,
+                                        hasForkableStep = latestForkableStep != null && sessionForkTargets.isNotEmpty(),
+                                        forkTargets = sessionForkTargets,
+                                        isPersistedOverride = hasPersistedConversation,
+                                        showOverview = activePendingDraft == null,
+                                    )
+                                }
+                                ConversationMenuDropdown(
+                                    expanded = isHeaderMoreMenuExpanded,
+                                    groups = chatMenuGroups,
+                                    isChinese = isChinese,
+                                    onDismissRequest = {
+                                        isHeaderMoreMenuExpanded = false
+                                        isHeaderForkSubmenuExpanded = false
+                                    },
+                                    menuTestTag = "chat-more-menu",
+                                    offset = DpOffset(x = (-8).dp, y = 0.dp),
+                                    onOverview = {
+                                        headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onOpenOverview()
+                                    },
+                                    onPinToggle = {
+                                        headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        coordinator.toggleConversationPinned(activeCascadeId)
+                                    },
+                                    onRename = {
+                                        renameDraftTitle = rawTitle
+                                        isRenameDialogVisible = true
+                                    },
+                                    onFork = { target ->
+                                        val forkStep = latestForkableStep ?: return@ConversationMenuDropdown
+                                        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                            try {
+                                                val result = coordinator.forkConversation(
+                                                    cascadeId = activeCascadeId,
+                                                    forkAtStepIndex = forkStep.stepIndex,
+                                                    target = target,
+                                                    isCloudOverride = resolvedIsCloud,
+                                                    instanceUuidOverride = activeSummary?.originInstanceUuid,
+                                                )
+                                                if (result != null && result.newCascadeId.isNotBlank()) {
+                                                    onOpenConversation(result.newCascadeId)
+                                                }
+                                            } catch (e: CancellationException) {
+                                                throw e
+                                            } catch (_: Throwable) {
+                                                // Surfaced via chatStore.stepLoadErrorText
+                                            }
+                                        }
+                                    },
+                                    onBackgroundTasks = {
+                                        headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onOpenActivityCenter()
+                                    },
+                                    onCopyId = {
+                                        clipboardManager.setText(AnnotatedString(activeCascadeId))
+                                        headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        coordinator.notifyConversationIdCopied(activeCascadeId)
+                                    },
+                                    onArchiveToggle = {
+                                        headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        coordinator.setConversationArchived(activeCascadeId, isArchived = !isArchived)
+                                    },
+                                    onDelete = {
+                                        isDeleteDialogVisible = true
+                                    },
                                 )
                             }
-                            ConversationMenuDropdown(
-                                expanded = isHeaderMoreMenuExpanded,
-                                groups = chatMenuGroups,
-                                isChinese = isChinese,
-                                onDismissRequest = {
-                                    isHeaderMoreMenuExpanded = false
-                                    isHeaderForkSubmenuExpanded = false
-                                },
-                                menuTestTag = "chat-more-menu",
-                                offset = DpOffset(x = (-8).dp, y = 0.dp),
-                                onOverview = {
-                                    headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onOpenOverview()
-                                },
-                                onPinToggle = {
-                                    headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    coordinator.toggleConversationPinned(activeCascadeId)
-                                },
-                                onRename = {
-                                    renameDraftTitle = rawTitle
-                                    isRenameDialogVisible = true
-                                },
-                                onFork = { target ->
-                                    val forkStep = latestForkableStep ?: return@ConversationMenuDropdown
-                                    scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                        try {
-                                            val result = coordinator.forkConversation(
-                                                cascadeId = activeCascadeId,
-                                                forkAtStepIndex = forkStep.stepIndex,
-                                                target = target,
-                                                isCloudOverride = resolvedIsCloud,
-                                                instanceUuidOverride = activeSummary?.originInstanceUuid,
-                                            )
-                                            if (result != null && result.newCascadeId.isNotBlank()) {
-                                                onOpenConversation(result.newCascadeId)
-                                            }
-                                        } catch (e: CancellationException) {
-                                            throw e
-                                        } catch (_: Throwable) {
-                                            // Surfaced via chatStore.stepLoadErrorText
-                                        }
-                                    }
-                                },
-                                onBackgroundTasks = {
-                                    headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onOpenActivityCenter()
-                                },
-                                onCopyId = {
-                                    clipboardManager.setText(AnnotatedString(activeCascadeId))
-                                    headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    coordinator.notifyConversationIdCopied(activeCascadeId)
-                                },
-                                onArchiveToggle = {
-                                    headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    coordinator.setConversationArchived(activeCascadeId, isArchived = !isArchived)
-                                },
-                                onDelete = {
-                                    isDeleteDialogVisible = true
-                                },
-                            )
                         }
-                    }
-                }
+                    },
+                )
 
                 HorizontalDivider(
                     thickness = if (resolvedIsCloud) 1.dp else 0.5.dp,
@@ -2038,11 +1921,7 @@ fun CascadeChatScreen(
                         // The design has no line here; only a cloud session tints its edge.
                         Color.Transparent
                     },
-                    modifier = Modifier
-                        .semantics {
-                            stateDescription = if (resolvedIsCloud) "cloud" else "local"
-                        }
-                        .testTag("chat-header-divider"),
+                    modifier = Modifier.testTag("chat-header-divider"),
                 )
             }
         },
@@ -5421,7 +5300,7 @@ fun CascadeChatScreen(
                     contentPadding = PaddingValues(
                         start = style.spacing.screenHorizontal,
                         end = style.spacing.screenHorizontal,
-                        top = 6.dp,
+                        top = TopBarPolicy.contentTop().dp,
                         bottom = 20.dp,
                     ),
                     verticalArrangement = if (renderedRows.isEmpty()) Arrangement.Bottom else ChatShortListArrangement,

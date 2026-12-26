@@ -76,7 +76,6 @@ public struct AboutPocketIonView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openURL) private var openURL
-    @Environment(\.antigravityDuoLayoutProfile) private var duoLayout
     @State private var isShowingFeaturesLocal: Bool = false
     @State private var isShowingLicensesLocal: Bool = false
     @State private var activeModalSheet: AboutModalSheet? = nil
@@ -117,7 +116,7 @@ public struct AboutPocketIonView: View {
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(spacing: PocketIonSpacing.s14) {
                     brandHeroSection
-                        .padding(.top, PocketIonSpacing.s8)
+                        .padding(.top, TopBarPolicy.contentTop())
                         .padding(.bottom, PocketIonSpacing.s6)
 
                     // Primary v2 About Card (Board 129 1:1)
@@ -159,7 +158,7 @@ public struct AboutPocketIonView: View {
         }
         .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
         .safeAreaInset(edge: .top, spacing: 0) {
-            aboutCenteredTopBar
+            aboutBar
         }
         .toolbar(.hidden, for: .navigationBar)
         .navigationBarBackButtonHidden(true)
@@ -189,36 +188,20 @@ public struct AboutPocketIonView: View {
         .accessibilityIdentifier("screen-about-pocketion")
     }
 
-    @ViewBuilder
-    private var aboutCenteredTopBar: some View {
-        if !duoLayout.usesVerticalSystemBar {
-            ZStack {
-                Text(lang.t("About", "关于"))
-                    .pocketIonFont(.headline, maxPointSize: 20)
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                    .lineLimit(1)
-                    .padding(.horizontal, 56)
-                    .accessibilityAddTraits(.isHeader)
-
-                HStack {
-                    AntigravityBackButton(
-                        diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                        accessibilityLabel: lang.t("Back", "返回"),
-                        accessibilityIdentifier: "btn-about-back"
-                    ) {
-                        if let onBack {
-                            onBack()
-                        } else {
-                            dismiss()
-                        }
-                    }
-                    Spacer()
+    /// About and its pages hide the system's bar, also the vertical one, so Back is always here.
+    private var aboutBar: some View {
+        PocketIonPageBar(title: lang.t("About", "关于"), keepsButtonsBesideSystemBar: true) {
+            AntigravityBackButton(
+                diameter: PocketIonMetrics.GlassControl.iconButtonSize,
+                accessibilityLabel: lang.t("Back", "返回"),
+                accessibilityIdentifier: "btn-about-back"
+            ) {
+                if let onBack {
+                    onBack()
+                } else {
+                    dismiss()
                 }
             }
-            .padding(.horizontal, PocketIonSpacing.s16)
-            .padding(.top, PocketIonSpacing.s6)
-            .padding(.bottom, PocketIonSpacing.s6)
-            .antigravityTopChromeBackdrop(fadeHeight: 6)
         }
     }
 
@@ -555,7 +538,6 @@ public struct AboutFeaturesView: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
-    @Environment(\.antigravityDuoLayoutProfile) private var duoLayout
 
     public init(store: AntigravitySessionStore, onBack: (() -> Void)? = nil) {
         self.store = store
@@ -630,40 +612,24 @@ public struct AboutFeaturesView: View {
                 }
             }
             .padding(.horizontal, PocketIonSpacing.s16)
-            .padding(.top, PocketIonSpacing.s4)
+            .padding(.top, TopBarPolicy.contentTop())
             .padding(.bottom, PocketIonSpacing.s28)
         }
         .antigravitySoftTopScrollEdge()
         .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
         .safeAreaInset(edge: .top, spacing: 0) {
-            if !duoLayout.usesVerticalSystemBar {
-                ZStack {
-                    Text(lang.t("Features & What's New", "功能介绍"))
-                        .pocketIonFont(.headline, maxPointSize: 20)
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .lineLimit(1)
-                        .padding(.horizontal, 56)
-                        .accessibilityAddTraits(.isHeader)
-
-                    HStack {
-                        AntigravityBackButton(
-                            diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                            accessibilityLabel: lang.t("Back", "返回"),
-                            accessibilityIdentifier: "btn-features-back"
-                        ) {
-                            if let onBack {
-                                onBack()
-                            } else {
-                                dismiss()
-                            }
-                        }
-                        Spacer()
+            PocketIonPageBar(title: lang.t("Features & What's New", "功能介绍"), keepsButtonsBesideSystemBar: true) {
+                AntigravityBackButton(
+                    diameter: PocketIonMetrics.GlassControl.iconButtonSize,
+                    accessibilityLabel: lang.t("Back", "返回"),
+                    accessibilityIdentifier: "btn-features-back"
+                ) {
+                    if let onBack {
+                        onBack()
+                    } else {
+                        dismiss()
                     }
                 }
-                .padding(.horizontal, PocketIonSpacing.s16)
-                .padding(.top, PocketIonSpacing.s6)
-                .padding(.bottom, PocketIonSpacing.s6)
-                .antigravityTopChromeBackdrop(fadeHeight: 6)
             }
         }
         .toolbar(.hidden, for: .navigationBar)
@@ -681,7 +647,6 @@ public struct OpenSourceLicensesView: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
-    @Environment(\.antigravityDuoLayoutProfile) private var duoLayout
     @State private var selectedNotice: OpenSourceLicenseNotice? = nil
 
     public init(store: AntigravitySessionStore, onBack: (() -> Void)? = nil) {
@@ -753,40 +718,24 @@ public struct OpenSourceLicensesView: View {
                 .padding(.top, PocketIonSpacing.s4)
             }
             .padding(.horizontal, PocketIonSpacing.s16)
-            .padding(.top, PocketIonSpacing.s4)
+            .padding(.top, TopBarPolicy.contentTop())
             .padding(.bottom, PocketIonSpacing.s28)
         }
         .antigravitySoftTopScrollEdge()
         .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
         .safeAreaInset(edge: .top, spacing: 0) {
-            if !duoLayout.usesVerticalSystemBar {
-                ZStack {
-                    Text(lang.t("Acknowledgements", "开源许可与致谢"))
-                        .pocketIonFont(.headline, maxPointSize: 20)
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .lineLimit(1)
-                        .padding(.horizontal, 56)
-                        .accessibilityAddTraits(.isHeader)
-
-                    HStack {
-                        AntigravityBackButton(
-                            diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                            accessibilityLabel: lang.t("Back", "返回"),
-                            accessibilityIdentifier: "btn-licenses-back"
-                        ) {
-                            if let onBack {
-                                onBack()
-                            } else {
-                                dismiss()
-                            }
-                        }
-                        Spacer()
+            PocketIonPageBar(title: lang.t("Acknowledgements", "开源许可与致谢"), keepsButtonsBesideSystemBar: true) {
+                AntigravityBackButton(
+                    diameter: PocketIonMetrics.GlassControl.iconButtonSize,
+                    accessibilityLabel: lang.t("Back", "返回"),
+                    accessibilityIdentifier: "btn-licenses-back"
+                ) {
+                    if let onBack {
+                        onBack()
+                    } else {
+                        dismiss()
                     }
                 }
-                .padding(.horizontal, PocketIonSpacing.s16)
-                .padding(.top, PocketIonSpacing.s6)
-                .padding(.bottom, PocketIonSpacing.s6)
-                .antigravityTopChromeBackdrop(fadeHeight: 6)
             }
         }
         .sheet(item: $selectedNotice) { notice in

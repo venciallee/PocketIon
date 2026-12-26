@@ -87,6 +87,7 @@ import dev.antigravity.shared.markdown.MermaidDiagramMetadata
 import dev.antigravity.shared.markdown.MermaidDocumentBuilder
 import dev.antigravity.shared.markdown.MermaidRenderMode
 import dev.antigravity.shared.model.AppLanguage
+import dev.antigravity.shared.model.TopBarPolicy
 import java.io.ByteArrayInputStream
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -1004,7 +1005,8 @@ private fun MermaidFullScreenDialog(
                                     .fillMaxSize()
                                     .verticalScroll(rememberScrollState())
                                     .horizontalScroll(rememberScrollState())
-                                    .padding(spacing.s16),
+                                    .padding(horizontal = spacing.s16)
+                                    .padding(top = TopBarPolicy.contentTop().dp, bottom = spacing.s16),
                             ) {
                                 Text(
                                     text = source,

@@ -70,6 +70,7 @@ import dev.antigravity.android.core.ui.components.PocketIonFullScreenZoomContain
 import dev.antigravity.shared.model.LongText
 import dev.antigravity.shared.model.LongTextCard
 import dev.antigravity.shared.model.LongTextLayout
+import dev.antigravity.shared.model.TopBarPolicy
 import kotlin.math.max
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -421,7 +422,12 @@ fun LongTextViewerOverlay(
                         .fillMaxSize()
                         .padding(innerPadding)
                         .testTag("long-text-viewer-list"),
-                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+                    contentPadding = PaddingValues(
+                        start = 20.dp,
+                        end = 20.dp,
+                        top = TopBarPolicy.contentTop().dp,
+                        bottom = 12.dp,
+                    ),
                     verticalArrangement = Arrangement.spacedBy(
                         if (card.layout == LongTextLayout.MARKDOWN) 12.dp else 0.dp,
                     ),

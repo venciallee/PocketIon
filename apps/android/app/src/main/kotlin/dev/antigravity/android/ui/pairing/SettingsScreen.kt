@@ -141,6 +141,7 @@ import dev.antigravity.shared.model.MessageDeliveryStrategy
 import dev.antigravity.shared.model.PocketIonAppMetadata
 import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.RemoteHostInstance
+import dev.antigravity.shared.model.TopBarPolicy
 import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.model.localizedSummaryDescription
 import dev.antigravity.shared.model.localizedTitle
@@ -479,7 +480,7 @@ fun SettingsAndCustomizationsScreen(
                             .navigationBarsPadding()
                             .verticalScroll(rememberScrollState())
                             .padding(horizontal = spacing.s16)
-                            .padding(top = spacing.s8, bottom = spacing.s24),
+                            .padding(top = TopBarPolicy.contentTop().dp, bottom = spacing.s24),
                         verticalArrangement = Arrangement.spacedBy(spacing.sectionGap),
                     ) {
                         if (showRecoveryBanner) {
@@ -852,7 +853,7 @@ fun SettingsAndCustomizationsScreen(
                                 .fillMaxSize()
                                 .verticalScroll(rememberScrollState())
                                 .padding(horizontal = spacing.s16)
-                                .padding(top = spacing.s8, bottom = spacing.s28),
+                                .padding(top = TopBarPolicy.contentTop().dp, bottom = spacing.s28),
                             verticalArrangement = Arrangement.spacedBy(spacing.s8),
                         ) {
                             // The page keeps a title 8 from its box; between two sections this comes on top.
@@ -1675,7 +1676,7 @@ private fun SettingsSubpageScaffold(
                 .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = spacing.s16)
-                .padding(top = spacing.s8, bottom = spacing.s28),
+                .padding(top = TopBarPolicy.contentTop().dp, bottom = spacing.s28),
             verticalArrangement = Arrangement.spacedBy(spacing.s14),
             content = content,
         )

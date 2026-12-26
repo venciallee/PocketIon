@@ -2,6 +2,7 @@ package dev.antigravity.android
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
@@ -239,6 +240,36 @@ class AndroidEmulatorE2eTest {
             composeRule.onNodeWithTag("diff-line-29").assertIsDisplayed()
         }
     }
+
+    /** One bar on every page: the way back at the left, beside it what the page is, on one line. */
+    @Test
+    fun emulatorEveryPageHasTheSameTopBar() {
+        listOf(
+            Triple("UE07_CHAT_AND_COMPOSER", "btn-chat-back", "chat-nav-title"),
+            Triple("UE11_PLAN_REVIEW", "btn-back-from-plan", "page-bar-title"),
+            Triple("UE12_TURN_DIFF_REVIEW", "btn-back-diff-review", "page-bar-title"),
+            Triple("UE15_SETTINGS", "btn-settings-back", "page-bar-title"),
+        ).forEach { (scene, backTag, titleTag) ->
+            launchVerifyScene(scene).use {
+                composeRule.onNodeWithTag(titleTag, useUnmergedTree = true).assertIsDisplayed()
+                val back = boundsOf(backTag)
+                val title = boundsOf(titleTag)
+                assertTrue("$scene: the title is beside the way back", title.left >= back.right)
+                assertTrue("$scene: the title is in the bar", title.top < back.bottom && title.bottom > back.top)
+            }
+        }
+        // The name of an automation can be long, so it stands below the bar. The bar stays when the page scrolls.
+        launchVerifyScene("UE06B_AUTOMATION_DETAIL").use {
+            val back = boundsOf("btn-back")
+            assertTrue("the name is below the bar", boundsOf("automation-detail-title").top >= back.bottom)
+            composeRule.onNodeWithTag("btn-retry-run-3").performScrollTo()
+            composeRule.onNodeWithTag("btn-back").assertIsDisplayed()
+            assertEquals("the bar stays", back, boundsOf("btn-back"))
+        }
+    }
+
+    private fun boundsOf(tag: String): Rect =
+        composeRule.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInWindow
 
     @Test
     fun emulatorLiveUpdatesNotificationShade() {

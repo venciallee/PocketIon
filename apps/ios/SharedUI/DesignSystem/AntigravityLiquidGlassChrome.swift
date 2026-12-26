@@ -236,60 +236,6 @@ public struct AntigravityGlassIconButton: View {
     }
 }
 
-/// Reusable capsule Liquid Glass action pill button for top bars & sheet headers (`Done`, `Reset`, `< Model`)
-/// with native iOS 26 Liquid Glass optics and guaranteed `44pt` touch height.
-public struct AntigravityGlassCapsuleButton: View {
-    public var title: String
-    public var leadingSystemImage: String?
-    public var foregroundColor: Color
-    public var glassTint: Color?
-    public var height: CGFloat
-    public var accessibilityIdentifier: String
-    public var action: () -> Void
-
-    public init(
-        title: String,
-        leadingSystemImage: String? = nil,
-        foregroundColor: Color = AntigravityTheme.inkReading,
-        glassTint: Color? = nil,
-        height: CGFloat = PocketIonMetrics.GlassControl.diffPillHeight,
-        accessibilityIdentifier: String,
-        action: @escaping () -> Void
-    ) {
-        self.title = title
-        self.leadingSystemImage = leadingSystemImage
-        self.foregroundColor = foregroundColor
-        self.glassTint = glassTint
-        self.height = height
-        self.accessibilityIdentifier = accessibilityIdentifier
-        self.action = action
-    }
-
-    public var body: some View {
-        Button(action: action) {
-            HStack(spacing: PocketIonSpacing.xxs) {
-                if let leadingSystemImage {
-                    Image(systemName: leadingSystemImage)
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .flipsForRightToLeftLayoutDirection(true)
-                }
-                Text(title)
-                    .pocketIonFont(.subheadSemibold, maxPointSize: 17)
-                    .lineLimit(1)
-            }
-            .foregroundStyle(foregroundColor)
-            .padding(.leading, leadingSystemImage != nil ? 11 : PocketIonMetrics.GlassControl.pillHorizontalPadding)
-            .padding(.trailing, PocketIonMetrics.GlassControl.pillHorizontalPadding)
-            .frame(height: height)
-            .antigravityLiquidGlass(in: Capsule(), isInteractive: true, tint: glassTint)
-            .frame(minHeight: PocketIonMetrics.minTouchTargetPt)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier(accessibilityIdentifier)
-    }
-}
-
 // MARK: - Board 002 Floating Glass Top-Bar Pills (Host Selector & Diff Counter)
 
 /// `● MacBook Pro · Syncing ⌄` on Liquid Glass: which computer, and how it is. Name and word are two texts: the

@@ -153,7 +153,7 @@ public struct CreateProjectSheetView: View {
         Group {
             if isPresentedAsNativeSheet {
                 VStack(spacing: 0) {
-                    headerBar
+                    sheetHead
                         .padding(.top, PocketIonSpacing.s14)
                         .padding(.bottom, PocketIonSpacing.s10)
 
@@ -181,7 +181,7 @@ public struct CreateProjectSheetView: View {
                             .frame(width: 36, height: 5)
                             .padding(.top, PocketIonSpacing.s10)
 
-                        headerBar
+                        sheetHead
                             .padding(.top, PocketIonSpacing.s6)
                             .padding(.bottom, PocketIonSpacing.s8)
 
@@ -297,7 +297,7 @@ public struct CreateProjectSheetView: View {
 
     // MARK: - 1. Header Bar (Board 024: neutral 40pt Cancel pill + centered "New project")
 
-    private var headerBar: some View {
+    private var sheetHead: some View {
         PocketIonSheetHeaderBar(
             title: lang.t("New project", "新建项目"),
             horizontalPadding: PocketIonSpacing.s16,

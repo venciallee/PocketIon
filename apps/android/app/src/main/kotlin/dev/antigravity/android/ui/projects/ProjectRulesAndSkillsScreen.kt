@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.core.ui.components.AntigravityBackButton
 import dev.antigravity.android.core.ui.components.AntigravityMaterialSearchBarPill
@@ -69,6 +70,7 @@ import dev.antigravity.android.core.ui.theme.wholeLines
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.CustomizationsLoadPhase
 import dev.antigravity.shared.model.PluginCatalogItem
+import dev.antigravity.shared.model.TopBarPolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
@@ -266,7 +268,7 @@ fun ProjectRulesAndSkillsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(start = spacing.s16, end = spacing.s16, top = spacing.s8, bottom = spacing.s24),
+                .padding(start = spacing.s16, end = spacing.s16, top = TopBarPolicy.contentTop().dp, bottom = spacing.s24),
             verticalArrangement = Arrangement.spacedBy(spacing.sectionGap),
         ) {
             if (!isGlobalCustomizations) {

@@ -66,6 +66,25 @@ public enum PocketIonSpec {
         public static let chip: CGFloat = 32
     }
 
+    public enum Bar {
+        /// The bar with its buttons is at least as high as
+        public static let height: CGFloat = 56
+        /// From a button to the title
+        public static let gap: CGFloat = 12
+        /// From its buttons to the first thing on the page
+        public static let under: CGFloat = 16
+        /// Its title gets smaller, down to this many % of its size, before it is cut
+        public static let titleLeast: CGFloat = 80
+        /// From a text size of this many % on, its title goes under it. On iPhone these are the accessibility sizes
+        public static let titleUnder: CGFloat = 165
+        /// Under the bar its title has at most this many lines
+        public static let titleLines: CGFloat = 3
+        /// Under the bar a conversation’s name has at most this many lines
+        public static let nameLines: CGFloat = 2
+        /// Under the bar the second line has at most this many lines. On iPhone its size is limited instead
+        public static let subtitleLines: CGFloat = 1
+    }
+
     public enum Icon {
         /// In a line of text
         public static let inline: CGFloat = 13
