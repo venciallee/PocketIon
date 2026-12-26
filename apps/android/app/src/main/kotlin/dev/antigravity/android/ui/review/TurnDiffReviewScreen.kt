@@ -3,7 +3,6 @@ package dev.antigravity.android.ui.review
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.util.Log
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -111,7 +110,6 @@ import dev.antigravity.shared.model.JupyterNotebookDocument
 import dev.antigravity.shared.protocol.CapabilitySupportState
 import dev.antigravity.shared.protocol.HostCapability
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -612,24 +610,11 @@ fun TurnDiffReviewScreen(
                 confirmTestTag = "btn-revert-confirm",
                 onConfirm = {
                     revertTarget = null
-                    toast.attempt(whatEn = "revert $cleanPath", whatZh = "还原 $cleanPath") {
-                        coordinator.discardFileChanges(cascadeId = activeCascadeId, filePath = target.filePath).also { isDone ->
-                            if (isDone) toast.showDone(textEn = "Reverted $cleanPath", textZh = "已还原 $cleanPath")
-                        }
-                    }
+                    coordinator.revertFileChanges(cascadeId = activeCascadeId, filePath = target.filePath)
                 },
             )
         }
     }
-}
-
-/** False when the computer didn't do it. The store doesn't throw that, it has it in its state. */
-private suspend fun AntigravityCoreCoordinator.discardFileChanges(cascadeId: String, filePath: String): Boolean {
-    val client = connectionStore.activeClient() ?: return false
-    reviewStore.discardFile(client = client, cascadeId = cascadeId, filePath = filePath)
-    val refusal = reviewStore.state.value.lastCapabilityError ?: return true
-    Log.w("TurnDiffReview", "Reverting a file failed: $refusal")
-    return false
 }
 
 private sealed interface DiffListItem {
@@ -1084,13 +1069,11 @@ fun RichArtifactViewerSheet(
     val colors = style.colors
     val spacing = style.spacing
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val toast = LocalPocketIonToast.current
     val embedResolver = LocalEmbedResourceResolver.current
 
     var showRawNotebook by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
-    var didCopy by remember(artifact.artifactPath) { mutableStateOf(false) }
     var resolvedResource by remember(artifact.artifactPath) {
         mutableStateOf<dev.antigravity.shared.model.ResolvedEmbedResource?>(null)
     }
@@ -1126,11 +1109,6 @@ fun RichArtifactViewerSheet(
     fun copyPayload(text: String) {
         val mgr = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         mgr?.setPrimaryClip(ClipData.newPlainText(artifact.title, text))
-        didCopy = true
-        scope.launch {
-            delay(1500L)
-            didCopy = false
-        }
     }
 
     val subtitle = conversationTitle?.takeIf { it.isNotBlank() } ?: cleanPath
@@ -1160,6 +1138,7 @@ fun RichArtifactViewerSheet(
                             onClick = {
                                 showOverflowMenu = false
                                 copyPayload(cleanPath)
+                                toast.showCopied()
                             },
                         )
                     }
@@ -1168,6 +1147,7 @@ fun RichArtifactViewerSheet(
                         onClick = {
                             showOverflowMenu = false
                             copyPayload(effectiveTextPayload)
+                            toast.showCopied()
                         },
                     )
                 }
@@ -1175,8 +1155,7 @@ fun RichArtifactViewerSheet(
         },
         bottomBar = {
             PocketIonFrameCopyButton(
-                didCopy = didCopy,
-                onClick = { copyPayload(effectiveTextPayload) },
+                onCopy = { copyPayload(effectiveTextPayload) },
                 modifier = Modifier.testTag("btn-artifact-viewer-copy"),
             )
         },

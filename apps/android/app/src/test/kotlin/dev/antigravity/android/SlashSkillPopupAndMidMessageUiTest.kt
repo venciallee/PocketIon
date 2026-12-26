@@ -251,7 +251,7 @@ class SlashSkillPopupAndMidMessageUiTest {
 
         composeRule.onNodeWithTag("composer-slash-popup").assertIsDisplayed()
         composeRule.onNodeWithTag("composer-slash-awaiting").assertIsDisplayed()
-        composeRule.onNodeWithText("Loading skills…").assertIsDisplayed()
+        composeRule.onNodeWithText("Looking for skills…").assertIsDisplayed()
         composeRule.onNodeWithTag("composer-slash-empty").assertDoesNotExist()
 
         composeRule.runOnIdle { isLoading = false }

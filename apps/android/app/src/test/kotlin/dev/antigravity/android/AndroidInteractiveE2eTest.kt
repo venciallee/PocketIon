@@ -27,6 +27,7 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyChild
 import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.hasTestTag
@@ -7637,7 +7638,7 @@ class AndroidInteractiveE2eTest {
         )
 
         // 3. It goes by itself, and the notice with it
-        composeRule.waitUntil(timeoutMillis = UeSpec.Toast.NOTICE + 5_000L) { coordinator.capabilityNotice.value == null }
+        composeRule.waitUntil(timeoutMillis = UeSpec.Toast.NOTICE + 5_000L) { coordinator.currentActionFeedback.value == null }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("action-feedback-snackbar").assertDoesNotExist()
 
@@ -7649,7 +7650,7 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("action-feedback-snackbar").assertIsDisplayed().performTouchInput { swipeRight() }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("action-feedback-snackbar").assertDoesNotExist()
-        assertNull(coordinator.capabilityNotice.value)
+        assertNull(coordinator.currentActionFeedback.value)
 
         kotlinx.coroutines.runBlocking { coordinator.close() }
     }
@@ -12932,6 +12933,9 @@ class AndroidInteractiveE2eTest {
             // Full screen opens read-only Command Detail sheet (wrapped command, output, Copy, Close; no Wrap toggle)
             composeRule.onNodeWithText("Full screen", useUnmergedTree = true).performClick()
             composeRule.waitForIdle()
+            composeRule.onNode(
+                hasText("Ran go test", substring = true) and hasAnyAncestor(hasTestTag("approval-command-detail-sheet")),
+            ).assertIsDisplayed()
             composeRule.onNodeWithTag("command-detail-code-well").assertIsDisplayed()
             composeRule.onNodeWithTag("btn-command-detail-copy").assertIsDisplayed()
             composeRule.onNodeWithTag("btn-command-detail-close").performClick()

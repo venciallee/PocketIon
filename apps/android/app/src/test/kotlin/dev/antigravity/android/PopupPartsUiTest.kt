@@ -1,8 +1,12 @@
 package dev.antigravity.android
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -10,9 +14,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertContentDescriptionEquals
@@ -21,27 +24,31 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
 import androidx.test.espresso.Espresso
-import dev.antigravity.android.core.ui.components.PocketIonBannerAction
 import dev.antigravity.android.core.ui.components.PocketIonBannerTone
 import dev.antigravity.android.core.ui.components.PocketIonConfirmDialog
+import dev.antigravity.android.core.ui.components.PocketIonFrameCopyButton
 import dev.antigravity.android.core.ui.components.PocketIonFullScreenFrame
 import dev.antigravity.android.core.ui.components.PocketIonStatusBanner
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.shared.model.AlertWords
 import dev.antigravity.shared.model.AppLanguage
+import dev.antigravity.shared.model.UeSpec
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -138,9 +145,13 @@ class PopupPartsUiTest {
     // region Banner
 
     private var actions = 0
-    private var copies = 0
+    private var opened = 0
 
-    private fun showBanner(isWorking: Boolean = false, onDismiss: (() -> Unit)? = null) = show {
+    private fun showBanner(
+        isWorking: Boolean = false,
+        onDismiss: (() -> Unit)? = null,
+        onOpen: (() -> Unit)? = null,
+    ) = show {
         PocketIonStatusBanner(
             title = "Update Antigravity on your computer",
             subtitle = "This version can’t read your conversations.",
@@ -151,7 +162,8 @@ class PopupPartsUiTest {
             isActionWorking = isWorking,
             onDismiss = onDismiss,
             dismissTestTag = "banner-close",
-            holdAction = PocketIonBannerAction("Copy diagnostics", "banner-copy") { copies += 1 },
+            onOpen = onOpen,
+            openTestTag = "banner-words",
             modifier = Modifier.padding(horizontal = 16.dp).testTag("banner"),
         )
     }
@@ -196,16 +208,20 @@ class PopupPartsUiTest {
     }
 
     @Test
-    fun `the rare action is behind a long press and one of TalkBack's`() {
-        showBanner()
-        val text = composeRule.onNode(hasText("Update Antigravity on your computer"))
-        val spoken = text.fetchSemanticsNode().config.getOrNull(SemanticsActions.CustomActions).orEmpty()
-        assertEquals(listOf("Copy diagnostics"), spoken.map { it.label })
+    fun `where there is more to see its words are a button of their own`() {
+        showBanner(onOpen = { opened += 1 })
+        composeRule.onNodeWithTag("banner-words")
+            .assert(hasText("Update Antigravity on your computer"))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .performClick()
+        assertEquals(1, opened)
+        assertEquals(0, actions)
+    }
 
-        text.performTouchInput { longClick() }
-        composeRule.onNodeWithTag("banner-copy").performClick()
-        composeRule.waitForIdle()
-        assertEquals(1, copies)
+    @Test
+    fun `where there is not a tap on its words does nothing`() {
+        showBanner()
+        composeRule.onNodeWithTag("banner-words").assert(hasClickAction().not())
     }
 
     // endregion
@@ -215,7 +231,10 @@ class PopupPartsUiTest {
     private var closes = 0
     private var shares = 0
 
-    private fun showFrame(language: AppLanguage = AppLanguage.ENGLISH) = show(language) {
+    private fun showFrame(
+        language: AppLanguage = AppLanguage.ENGLISH,
+        page: @Composable (PaddingValues) -> Unit = { bars -> Box(Modifier.fillMaxSize().padding(bars)) { Text("The page") } },
+    ) = show(language) {
         PocketIonFullScreenFrame(
             title = "limits.csv",
             subtitle = "4 columns, 12 rows",
@@ -225,9 +244,13 @@ class PopupPartsUiTest {
             containerTag = "frame",
             onShare = { shares += 1 },
             shareTag = "frame-share",
-        ) { innerPadding ->
-            Box(Modifier.fillMaxSize().padding(innerPadding)) { Text("The page") }
-        }
+            content = page,
+        )
+    }
+
+    private fun swipeOn(tag: String, startY: Float, endY: Float) {
+        composeRule.onNodeWithTag(tag).performTouchInput { swipeDown(startY = startY, endY = endY) }
+        composeRule.waitForIdle()
     }
 
     @Test
@@ -261,14 +284,45 @@ class PopupPartsUiTest {
     }
 
     @Test
-    fun `pulling its bar down closes the frame, a drag on the page does not`() {
+    fun `a page that moves on its own is only closed by its bar`() {
         showFrame()
         composeRule.onNodeWithText("The page").performTouchInput { swipeDown(startY = centerY, endY = centerY + 900f) }
         composeRule.waitForIdle()
         assertEquals(0, closes)
-        composeRule.onNodeWithTag("frame-title").performTouchInput { swipeDown(startY = centerY, endY = centerY + 900f) }
-        composeRule.waitForIdle()
+        swipeOn("frame-title", startY = 0f, endY = 900f)
         assertEquals(1, closes)
+    }
+
+    @Test
+    fun `a page that scrolls is closed by a pull from its top, not by scrolling back to it`() {
+        showFrame { bars ->
+            Column(Modifier.fillMaxSize().testTag("page").verticalScroll(rememberScrollState()).padding(bars)) {
+                repeat(80) { Text("Line $it") }
+            }
+        }
+        composeRule.onNodeWithTag("page").performTouchInput { swipeUp(startY = 900f, endY = 700f) }
+        composeRule.waitForIdle()
+        swipeOn("page", startY = 300f, endY = 1_500f)
+        assertEquals(0, closes)
+
+        composeRule.onNodeWithText("Line 0").performScrollTo()
+        swipeOn("page", startY = 300f, endY = 340f)
+        assertEquals("A little is not meant", 0, closes)
+        swipeOn("page", startY = 300f, endY = 1_200f)
+        assertEquals(1, closes)
+    }
+
+    @Test
+    fun `its Copy is a tick for as long as a toast`() {
+        var copied = 0
+        show { PocketIonFrameCopyButton(onCopy = { copied += 1 }) }
+        composeRule.onNodeWithContentDescription("Copy").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, copied)
+        composeRule.onNodeWithContentDescription("Copied").assertIsDisplayed()
+        composeRule.mainClock.advanceTimeBy(UeSpec.Toast.PLAIN + 500)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Copy").assertIsDisplayed()
     }
 
     @Test

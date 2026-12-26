@@ -263,6 +263,7 @@ fun AutomationEditScreen(
                                 } catch (_: Throwable) {
                                     // Rollback & error surfaced via coordinator.workspaceStore
                                 }
+                                coordinator.presentAutomationActionError(automationId)
                             }
                             onDeleted()
                         },

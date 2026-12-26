@@ -53,7 +53,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -88,7 +87,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
@@ -472,10 +470,7 @@ private suspend fun shareMermaidPicture(context: Context, png: ByteArray?, name:
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         // The share sheet shows the picture itself.
         send.clipData = ClipData.newUri(context.contentResolver, name, uri)
-        val chooser = Intent.createChooser(send, name)
-        val activity = context.findActivity()
-        if (activity == null) chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        (activity ?: context).startActivity(chooser)
+        context.startFromPage(Intent.createChooser(send, name))
         true
     } catch (cancelled: CancellationException) {
         throw cancelled
@@ -878,14 +873,12 @@ private fun MermaidFullScreenDialog(
     val isDarkMode = colors.isDark
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val picture = remember { MermaidPicture() }
     val kindLabel = metadata.kind.localizedLabel(isChinese = LocalAppLanguage.current == AppLanguage.ZH_HANS)
     val toast = LocalPocketIonToast.current
 
     var isSharing by remember { mutableStateOf(false) }
     var showCode by remember { mutableStateOf(showsSource) }
-    var didCopy by remember { mutableStateOf(false) }
     var currentZoom by remember { mutableDoubleStateOf(1.0) }
     var zoomCommand by remember { mutableStateOf<AndroidMermaidZoomCommand?>(null) }
     var commandSeq by remember { mutableLongStateOf(0L) }
@@ -932,17 +925,7 @@ private fun MermaidFullScreenDialog(
                 )
             }
             if (showCode || renderError != null) {
-                PocketIonFrameCopyButton(
-                    didCopy = didCopy,
-                    onClick = {
-                        clipboard.setText(AnnotatedString(source))
-                        didCopy = true
-                        scope.launch {
-                            delay(1500L)
-                            didCopy = false
-                        }
-                    },
-                )
+                PocketIonFrameCopyButton(onCopy = { clipboard.setText(AnnotatedString(source)) })
             }
         },
     ) { innerPadding ->

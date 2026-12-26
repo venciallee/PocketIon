@@ -508,10 +508,7 @@ private suspend fun sendEmbed(context: Context, resource: ResolvedEmbedResource,
                 .putExtra(Intent.EXTRA_STREAM, uri)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        val chooser = Intent.createChooser(send, title)
-        val activity = context.findActivity()
-        if (activity == null) chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        (activity ?: context).startActivity(chooser)
+        context.startFromPage(Intent.createChooser(send, title))
         true
     } catch (cancelled: CancellationException) {
         throw cancelled

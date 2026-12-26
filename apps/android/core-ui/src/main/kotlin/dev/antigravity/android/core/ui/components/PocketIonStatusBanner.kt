@@ -3,7 +3,7 @@ package dev.antigravity.android.core.ui.components
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,13 +34,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -70,12 +66,10 @@ enum class PocketIonBannerTone {
     ERROR,
 }
 
-/** What else a banner can do. It is behind a long press, and one of TalkBack's actions. */
-class PocketIonBannerAction(val label: String, val testTag: String, val onClick: () -> Unit)
-
 /**
  * A state of the page, in the page: an icon, what is the case, and one button. With [onDismiss] it has a ×, and then the
- * button stands below the text, as it does with large text.
+ * button stands below the text, as it does with large text. With [onOpen] a tap on its words opens more, and an arrow
+ * behind the title shows it.
  */
 @Composable
 fun PocketIonStatusBanner(
@@ -90,8 +84,8 @@ fun PocketIonStatusBanner(
     isActionWorking: Boolean = false,
     onDismiss: (() -> Unit)? = null,
     dismissTestTag: String? = null,
-    dismissLabel: String = UeWords.close(LocalAppLanguage.current),
-    holdAction: PocketIonBannerAction? = null,
+    onOpen: (() -> Unit)? = null,
+    openTestTag: String? = null,
     animated: Boolean = true,
 ) {
     val style = LocalPocketIonStyle.current
@@ -110,7 +104,7 @@ fun PocketIonStatusBanner(
     }
     val isActionBelow = isAccessibilityTextSize() || onDismiss != null
 
-    BannerSurface(tone = tone, animated = animated, holdAction = holdAction, modifier = modifier) {
+    BannerSurface(tone = tone, animated = animated, modifier = modifier) {
         Row(
             verticalAlignment = if (isActionBelow || action == null) Alignment.Top else Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(style.spacing.s12),
@@ -120,14 +114,15 @@ fun PocketIonStatusBanner(
                 title = title,
                 subtitle = subtitle,
                 isUrgent = tone == PocketIonBannerTone.ERROR,
-                holdAction = holdAction,
-                modifier = Modifier.weight(1f),
+                onOpen = onOpen,
+                modifier = Modifier
+                    .weight(1f)
+                    .then(if (openTestTag != null) Modifier.testTag(openTestTag) else Modifier),
             )
             if (!isActionBelow) action?.invoke()
             if (onDismiss != null) {
                 BannerCloseButton(
                     onClick = onDismiss,
-                    label = dismissLabel,
                     modifier = if (dismissTestTag != null) Modifier.testTag(dismissTestTag) else Modifier,
                 )
             }
@@ -143,7 +138,6 @@ fun PocketIonStatusBanner(
 private fun BannerSurface(
     tone: PocketIonBannerTone,
     animated: Boolean,
-    holdAction: PocketIonBannerAction?,
     modifier: Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -168,21 +162,6 @@ private fun BannerSurface(
         hasAppeared = true
         shown.animateTo(1f, tween(UeSpec.Motion.Base.FADE))
     }
-    val haptics = LocalHapticFeedback.current
-    var isMenuOpen by remember { mutableStateOf(false) }
-    val hold = if (holdAction != null) {
-        Modifier.pointerInput(Unit) {
-            detectTapGestures(
-                onLongPress = {
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    isMenuOpen = true
-                },
-            )
-        }
-    } else {
-        Modifier
-    }
-
     Surface(
         modifier = modifier
             .fillMaxWidth()
@@ -191,28 +170,13 @@ private fun BannerSurface(
         color = background,
         border = BorderStroke(style.metrics.dividerThickness, outline),
     ) {
-        Box(modifier = hold) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(UeSpec.Distance.INSET.dp),
-                verticalArrangement = Arrangement.spacedBy(style.spacing.s12),
-                content = content,
-            )
-            if (holdAction != null) {
-                PocketIonDropdownMenu(expanded = isMenuOpen, onDismissRequest = { isMenuOpen = false }) {
-                    PocketIonMenuItem(
-                        label = holdAction.label,
-                        icon = LineGlyphs.Copy,
-                        onClick = {
-                            isMenuOpen = false
-                            holdAction.onClick()
-                        },
-                        modifier = Modifier.testTag(holdAction.testTag),
-                    )
-                }
-            }
-        }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(UeSpec.Distance.INSET.dp),
+            verticalArrangement = Arrangement.spacedBy(style.spacing.s12),
+            content = content,
+        )
     }
 }
 
@@ -241,26 +205,35 @@ private fun BannerText(
     title: String,
     subtitle: String?,
     isUrgent: Boolean,
-    holdAction: PocketIonBannerAction?,
+    onOpen: (() -> Unit)?,
     modifier: Modifier,
 ) {
     val style = LocalPocketIonStyle.current
     Column(
         modifier = modifier
             .heightIn(min = UeSpec.Icon.BADGE.dp)
-            .semantics(mergeDescendants = true) {
-                if (isUrgent) liveRegion = LiveRegionMode.Polite
-                if (holdAction != null) {
-                    customActions = listOf(
-                        CustomAccessibilityAction(holdAction.label) {
-                            holdAction.onClick()
-                            true
-                        },
-                    )
-                }
-            },
+            .then(if (onOpen != null) Modifier.clickable(role = Role.Button, onClick = onOpen) else Modifier)
+            .semantics(mergeDescendants = true) { if (isUrgent) liveRegion = LiveRegionMode.Polite },
     ) {
-        Text(text = title, style = style.typography.titleSmall, color = style.colors.inkReading)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(style.spacing.s4),
+        ) {
+            Text(
+                text = title,
+                style = style.typography.titleSmall,
+                color = style.colors.inkReading,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            if (onOpen != null) {
+                Icon(
+                    imageVector = LineGlyphs.ChevronRight,
+                    contentDescription = null,
+                    tint = style.colors.inkMuted,
+                    modifier = Modifier.size(UeSpec.Icon.INLINE.dp),
+                )
+            }
+        }
         if (!subtitle.isNullOrBlank()) {
             Text(text = subtitle, style = style.typography.bodyMedium, color = style.colors.inkSecondary)
         }
@@ -269,13 +242,13 @@ private fun BannerText(
 
 /** × in the corner: as big as the icon to look at, 48 to touch. */
 @Composable
-private fun BannerCloseButton(onClick: () -> Unit, label: String, modifier: Modifier) {
+private fun BannerCloseButton(onClick: () -> Unit, modifier: Modifier) {
     val style = LocalPocketIonStyle.current
     Box(modifier = Modifier.size(UeSpec.Icon.BADGE.dp), contentAlignment = Alignment.Center) {
         IconButton(onClick = onClick, modifier = modifier.requiredSize(style.metrics.minTouchTarget)) {
             Icon(
                 imageVector = LineGlyphs.Close,
-                contentDescription = label,
+                contentDescription = UeWords.close(LocalAppLanguage.current),
                 tint = style.colors.inkSecondary,
                 modifier = Modifier.size(UeSpec.Icon.BADGE.dp),
             )

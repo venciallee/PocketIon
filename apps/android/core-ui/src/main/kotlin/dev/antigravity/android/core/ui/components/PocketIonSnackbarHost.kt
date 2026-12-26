@@ -16,8 +16,8 @@ import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -214,7 +214,7 @@ private fun SwipeAwayBox(onSwipedAway: () -> Unit, content: @Composable () -> Un
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .offset { IntOffset(offsetX.value.roundToInt(), 0) }
+            .absoluteOffset { IntOffset(offsetX.value.roundToInt(), 0) }
             .draggable(
                 orientation = Orientation.Horizontal,
                 state = rememberDraggableState { delta -> scope.launch { offsetX.snapTo(offsetX.value + delta) } },

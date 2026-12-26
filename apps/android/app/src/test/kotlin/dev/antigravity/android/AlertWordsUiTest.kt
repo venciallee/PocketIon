@@ -241,7 +241,7 @@ class AlertWordsUiTest(private val language: AppLanguage) {
         assertEquals(1, host.coordinator.reviewStore.state.value.diffs.size)
     }
 
-    /** That it didn't work is a toast with Retry, never a second alert. */
+    /** That it didn't work, and why, is a toast with Retry, never a second alert. */
     @Test
     fun fileThatCannotBeReverted() = withOneChangedFile { host ->
         tap("btn-revert-confirm")
@@ -249,8 +249,13 @@ class AlertWordsUiTest(private val language: AppLanguage) {
             composeRule.onAllNodesWithTag("action-feedback-snackbar").fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.onNode(isDialog()).assertDoesNotExist()
-        val what = if (language.isChinese) "还原 internal/limiter.go" else "revert internal/limiter.go"
-        composeRule.onNode(hasText(UeWords.couldnt(what, language))).assertIsDisplayed()
+        val computer = checkNotNull(host.coordinator.connectionStore.state.value.activeHost).hostname
+        val said = if (language.isChinese) {
+            "无法还原 limiter.go · $computer 返回了错误。"
+        } else {
+            "Couldn’t revert limiter.go · $computer answered with an error."
+        }
+        composeRule.onNode(hasText(said)).assertIsDisplayed()
         composeRule.onNodeWithTag("action-feedback-snackbar-action").assertTextEquals(UeWords.retry(language))
         assertEquals(1, host.coordinator.reviewStore.state.value.diffs.size)
     }

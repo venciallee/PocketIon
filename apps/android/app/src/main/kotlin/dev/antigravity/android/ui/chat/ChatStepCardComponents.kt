@@ -34,11 +34,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -68,7 +64,6 @@ import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.rounded.WarningAmber
-import androidx.compose.material.icons.rounded.WrapText
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -104,7 +99,6 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
@@ -117,16 +111,13 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.testTag as semanticsTestTag
 import androidx.compose.ui.semantics.text as semanticsText
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -136,18 +127,14 @@ import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.shared.model.MissingSkill
 import dev.antigravity.shared.model.PromptCapsule
 import dev.antigravity.shared.model.PromptCapsuleKind
-import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeWords
 import kotlin.math.roundToInt
 import dev.antigravity.android.core.ui.components.AntigravityFileIcon
 import dev.antigravity.android.core.ui.components.AntigravityFileIconContainer
 import dev.antigravity.android.core.ui.components.FullScreenImagePreviewDialog
 import dev.antigravity.android.core.ui.components.ImagePreviewItem
-import dev.antigravity.android.core.ui.components.LocalPocketIonToast
 import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
-import dev.antigravity.android.core.ui.components.PocketIonFrameCopyButton
-import dev.antigravity.android.core.ui.components.PocketIonFullScreenFrame
 import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
 import dev.antigravity.android.core.ui.components.PocketIonMarkdownContentView
 import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
@@ -156,7 +143,6 @@ import dev.antigravity.android.core.ui.components.RemoteArtifactPreviewDialog
 import dev.antigravity.android.core.ui.components.SevenSegmentProgressBar
 import dev.antigravity.android.core.ui.components.StatusDot
 import dev.antigravity.android.core.ui.components.StepMediaThumbnailTile
-import dev.antigravity.android.core.ui.components.shareText
 import dev.antigravity.android.core.ui.components.TimedLine
 import dev.antigravity.android.core.ui.components.spokenAs
 import dev.antigravity.android.core.ui.components.statusColorFor
@@ -329,6 +315,7 @@ internal fun CascadeStepItemView(
                             {
                                 openFullScreen(
                                     CommandOutputFullScreenPreview(
+                                        sentence = cmdSentence.text,
                                         commandLine = executedCmd.commandLine,
                                         output = executedCmd.outputPreview.orEmpty(),
                                         exitCode = executedCmd.exitCode,
@@ -1721,6 +1708,8 @@ internal fun StepsRailWaitingRow(
 }
 
 internal data class CommandOutputFullScreenPreview(
+    /** What the step says of itself, "Ran the load test". */
+    val sentence: String = "",
     val commandLine: String,
     val output: String,
     val exitCode: Int?,
@@ -2178,207 +2167,6 @@ private fun ExpandableCommandRowContent(
     }
 }
 
-/** A command and all of its output, full screen. It opens at the end, where the result stands. */
-@Composable
-internal fun CommandOutputFullScreenDialog(
-    preview: CommandOutputFullScreenPreview,
-    onDismiss: () -> Unit,
-) {
-    val style = LocalPocketIonStyle.current
-    val clipboard = LocalClipboardManager.current
-    val context = LocalContext.current
-    val toast = LocalPocketIonToast.current
-    val title = tr("Command output", "命令输出")
-    val lines = remember(preview.output) { RunCommandPayload.splitOutputLines(preview.output) }
-    val text = preview.output.ifEmpty { preview.commandLine }
-    var isWrapped by remember(preview.commandLine, preview.output) { mutableStateOf(true) }
-    var didCopyOutput by remember(preview.commandLine, preview.output) { mutableStateOf(false) }
-
-    LaunchedEffect(didCopyOutput) {
-        if (didCopyOutput) {
-            delay(1_500L)
-            didCopyOutput = false
-        }
-    }
-
-    PocketIonFullScreenFrame(
-        title = title,
-        onClose = onDismiss,
-        closeTag = "btn-command-output-close",
-        containerTag = "dialog-command-output-fullscreen",
-        onShare = {
-            toast.attempt(whatEn = "share this output", whatZh = "分享这段输出") {
-                shareText(context, text, chooserTitle = title)
-            }
-        },
-        shareTag = "btn-command-output-share",
-        bottomBar = {
-            WrapLinesChip(isOn = isWrapped, onToggle = { isWrapped = !isWrapped })
-            PocketIonFrameCopyButton(
-                didCopy = didCopyOutput,
-                onClick = {
-                    clipboard.setText(AnnotatedString(text))
-                    didCopyOutput = true
-                },
-                modifier = Modifier.testTag("btn-command-output-copy"),
-            )
-        },
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .padding(horizontal = style.spacing.s16),
-            verticalArrangement = Arrangement.spacedBy(style.spacing.s12),
-        ) {
-            CommandSummaryBox(preview = preview, lineCount = lines.size)
-            CommandOutputLines(lines = lines, isWrapped = isWrapped, modifier = Modifier.weight(1f).fillMaxWidth())
-        }
-    }
-}
-
-@Composable
-private fun WrapLinesChip(isOn: Boolean, onToggle: () -> Unit) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val ink = if (isOn) colors.inkReading else colors.inkSecondary
-    Surface(
-        shape = CircleShape,
-        color = if (isOn) colors.surfaceWell else colors.surfaceCard,
-        border = BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
-        modifier = Modifier
-            .defaultMinSize(minHeight = UeSpec.Button.ROW.dp)
-            .testTag("btn-command-output-wrap")
-            .toggleable(value = isOn, role = Role.Switch) { onToggle() },
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = style.spacing.s16, vertical = style.spacing.s8),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(style.spacing.s6),
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.WrapText,
-                contentDescription = null,
-                tint = ink,
-                modifier = Modifier.size(UeSpec.Icon.INLINE.dp),
-            )
-            Text(text = tr("Wrap", "自动换行"), style = style.typography.labelLarge, color = ink)
-        }
-    }
-}
-
-/** The command, and where, how long and how it ended. */
-@Composable
-private fun CommandSummaryBox(preview: CommandOutputFullScreenPreview, lineCount: Int) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        color = colors.surfaceCodeBlock,
-        border = BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Text(
-                text = "$ ${preview.commandLine}",
-                style = style.typography.mono.copy(fontSize = 12.sp, lineHeight = 18.sp),
-                color = colors.inkReading,
-            )
-            Text(
-                text = commandSummary(preview, lineCount),
-                style = style.typography.bodySmall.copy(fontSize = 11.5.sp, fontFeatureSettings = "tnum"),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
-
-@Composable
-private fun commandSummary(preview: CommandOutputFullScreenPreview, lineCount: Int): AnnotatedString {
-    val colors = LocalPocketIonStyle.current.colors
-    val quiet = SpanStyle(color = colors.inkSecondary)
-    val exitCode = preview.exitCode
-    val parts = listOfNotNull(
-        preview.hostLabel?.trim()?.takeIf { it.isNotEmpty() }?.let { it to quiet },
-        when {
-            exitCode != null -> "exit $exitCode" to SpanStyle(
-                color = if (exitCode == 0) colors.statusDone else colors.statusError,
-                fontWeight = FontWeight.SemiBold,
-                fontFamily = FontFamily.Monospace,
-            )
-            preview.isRunning -> tr("running", "运行中") to quiet.copy(fontFamily = FontFamily.Monospace)
-            else -> null
-        },
-        // The page shows the command as it was when it opened, so a length would stand still while it runs.
-        preview.durationMs?.takeUnless { preview.isRunning }
-            ?.let { UeTime.tookOrNull(it.toLong(), LocalAppLanguage.current) }
-            ?.let { it to quiet },
-        (if (lineCount == 1) tr("1 line", "1 行") else tr("$lineCount lines", "$lineCount 行")) to quiet,
-    )
-    return buildAnnotatedString {
-        parts.forEachIndexed { index, (text, span) ->
-            if (index > 0) withStyle(SpanStyle(color = colors.inkMuted)) { append(" · ") }
-            withStyle(span) { append(text) }
-        }
-    }
-}
-
-@Composable
-private fun CommandOutputLines(lines: List<String>, isWrapped: Boolean, modifier: Modifier) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    if (lines.isEmpty()) {
-        Box(modifier = modifier, contentAlignment = Alignment.Center) {
-            Text(text = tr("No command output", "无命令输出"), style = style.typography.secondary, color = colors.inkMuted)
-        }
-        return
-    }
-    val listState = rememberLazyListState()
-    LaunchedEffect(lines.size) { listState.scrollToItem(lines.lastIndex) }
-    // In sp: it has to hold the numbers at large text too.
-    val gutterWidth = with(LocalDensity.current) { (lines.size.toString().length.coerceAtLeast(2) * 8 + 8).sp.toDp() }
-    val horizontalScroll = rememberScrollState()
-    LazyColumn(
-        state = listState,
-        modifier = if (isWrapped) modifier else modifier.horizontalScroll(horizontalScroll),
-        contentPadding = PaddingValues(vertical = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        itemsIndexed(items = lines, key = { index, _ -> index }) { index, line ->
-            Row(
-                modifier = if (isWrapped) Modifier.fillMaxWidth() else Modifier,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.Top,
-            ) {
-                Text(
-                    text = "${index + 1}",
-                    style = style.typography.mono.copy(
-                        fontSize = 11.sp,
-                        lineHeight = 16.sp,
-                        fontFeatureSettings = "tnum",
-                    ),
-                    color = colors.inkMuted,
-                    textAlign = TextAlign.End,
-                    modifier = Modifier.width(gutterWidth),
-                )
-                Text(
-                    text = line.ifEmpty { " " },
-                    style = style.typography.mono.copy(fontSize = 11.5.sp, lineHeight = 16.sp),
-                    color = colors.inkBody,
-                    softWrap = isWrapped,
-                    maxLines = if (isWrapped) Int.MAX_VALUE else 1,
-                )
-            }
-        }
-    }
-}
-
 @Composable
 internal fun EvidenceGroupHeaderRow(
     item: CascadeDisplayItem.EvidenceGroup,
@@ -2728,6 +2516,7 @@ internal fun EvidenceStepVirtualizedRow(
                         if (onOpenFullScreenCommand != null) {
                             onOpenFullScreenCommand(
                                 CommandOutputFullScreenPreview(
+                                    sentence = sentence.text,
                                     commandLine = cmd.commandLine,
                                     output = cmd.outputPreview.orEmpty(),
                                     exitCode = cmd.exitCode,

@@ -199,6 +199,7 @@ fun SlashMenuOverlayScreen(
             hintTag = "composer-slash-hint",
             tag = "slash-menu-card",
             maxHeight = 460.dp,
+            rowCount = actionItems.size + skillItems.size,
             onDismiss = onDismiss,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -277,6 +278,7 @@ fun SlashCommandAutocompletePopup(
         hintTag = "composer-slash-hint",
         tag = "composer-slash-popup",
         maxHeight = maxHeight,
+        rowCount = orderedCommands.size,
         onDismiss = onDismiss,
         modifier = modifier,
         trailing = when {
@@ -286,7 +288,7 @@ fun SlashCommandAutocompletePopup(
         },
         emptyLine = when {
             firstCommand != null -> null
-            isLoading -> SuggestionEmptyLine(tr("Loading skills…", "正在加载技能…"), "composer-slash-awaiting")
+            isLoading -> SuggestionEmptyLine(tr("Looking for skills…", "正在查找技能…"), "composer-slash-awaiting")
             else -> SuggestionEmptyLine(UeWords.noMatches(query, language), "composer-slash-empty")
         },
         topRowKey = query to firstCommand?.id,
@@ -421,6 +423,7 @@ fun MentionAutocompletePopup(
         hintTag = "composer-mention-hint",
         tag = "composer-mention-popup",
         maxHeight = maxHeight,
+        rowCount = orderedCandidates.size + if (driveRowAction != null) 1 else 0,
         onDismiss = onDismiss,
         modifier = modifier,
         trailing = if (isSearchingHostFiles) SuggestionTrailing.Working("composer-mention-loading") else null,

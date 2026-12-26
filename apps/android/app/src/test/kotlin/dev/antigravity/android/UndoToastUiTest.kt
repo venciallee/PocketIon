@@ -32,20 +32,23 @@ class UndoToastUiTest {
 
     private val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
 
-    private fun showList() {
+    /** The list as the computer has it, once it knows what was done to [conversation]. */
+    private fun showList(change: (CascadeSummary) -> CascadeSummary = { it }) {
         coordinator.conversationSyncStore.seedFixtureData(
             workspaces = emptyList(),
             projects = emptyList(),
             summaries = listOf(
-                CascadeSummary(
-                    cascadeId = CONVERSATION,
-                    title = "Conversation 1",
-                    projectSlug = "ledger-svc",
-                    workspaceUri = "file:///Users/dev/code/ledger-svc",
-                    status = CortexStepStatus.DONE,
-                    stepCount = 1,
-                    isUnread = true,
-                    updatedAtEpochMs = 1_000L,
+                change(
+                    CascadeSummary(
+                        cascadeId = CONVERSATION,
+                        title = "Conversation 1",
+                        projectSlug = "ledger-svc",
+                        workspaceUri = "file:///Users/dev/code/ledger-svc",
+                        status = CortexStepStatus.DONE,
+                        stepCount = 1,
+                        isUnread = true,
+                        updatedAtEpochMs = 1_000L,
+                    ),
                 ),
             ),
         )
@@ -88,7 +91,8 @@ class UndoToastUiTest {
         choose("chat-menu-pin")
         assertToast("Pinned to the top", action = "Undo")
         assertEquals(true, conversation().isPinned)
-        showList()
+        showList { it.copy(isPinned = true) }
+        assertEquals(true, conversation().isPinned)
         undo()
         assertEquals(false, conversation().isPinned)
     }
@@ -99,7 +103,8 @@ class UndoToastUiTest {
         choose("chat-menu-archive")
         assertToast("Archived", action = "Undo")
         assertEquals(true, conversation().isArchived)
-        showList()
+        showList { it.copy(isArchived = true) }
+        assertEquals(true, conversation().isArchived)
         undo()
         assertEquals(false, conversation().isArchived)
     }
@@ -110,7 +115,8 @@ class UndoToastUiTest {
         choose("chat-menu-unread")
         assertToast("Marked as read", action = "Undo")
         composeRule.onNodeWithTag("home-unread-item-$CONVERSATION").assertDoesNotExist()
-        showList()
+        showList { it.copy(isUnread = false) }
+        composeRule.onNodeWithTag("home-unread-item-$CONVERSATION").assertDoesNotExist()
         undo()
         composeRule.onNodeWithTag("home-unread-item-$CONVERSATION").assertIsDisplayed()
         assertEquals(true, conversation().isUnread)

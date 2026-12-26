@@ -863,10 +863,7 @@ internal fun ReplyTableFullScreen(
 fun shareText(context: Context, text: String, chooserTitle: String, subject: String? = null): Boolean {
     val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
     if (subject != null) send.putExtra(Intent.EXTRA_SUBJECT, subject)
-    val chooser = Intent.createChooser(send, chooserTitle)
-    val activity = context.findActivity()
-    if (activity == null) chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    return runCatching { (activity ?: context).startActivity(chooser) }.isSuccess
+    return runCatching { context.startFromPage(Intent.createChooser(send, chooserTitle)) }.isSuccess
 }
 
 @Composable

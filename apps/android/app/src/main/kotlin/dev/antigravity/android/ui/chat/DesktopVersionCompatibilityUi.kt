@@ -24,16 +24,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.antigravity.android.core.ui.components.PocketIonBannerAction
+import dev.antigravity.android.core.ui.components.LocalPocketIonToast
 import dev.antigravity.android.core.ui.components.PocketIonBannerTone
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
 import dev.antigravity.android.core.ui.components.PocketIonModalSheet
 import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
+import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
 import dev.antigravity.android.core.ui.components.PocketIonStatusBanner
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.shared.model.AppLanguage
@@ -56,7 +59,6 @@ fun DesktopCompatBanner(
     lang: AppLanguage,
     onOpenGuide: () -> Unit,
     onRetry: () -> Unit,
-    onCopyDiagnostics: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -117,6 +119,7 @@ fun DesktopCompatBanner(
         is DesktopCompatibilityAction.Compatible -> null
     }
 
+    val isRetry = assessment.action is DesktopCompatibilityAction.VerifyBothSides
     PocketIonStatusBanner(
         title = headline,
         subtitle = subtitle,
@@ -130,15 +133,12 @@ fun DesktopCompatBanner(
             is DesktopCompatibilityAction.Compatible -> null
         },
         actionTestTag = "btn-compat-banner-action",
-        onActionClick = if (assessment.action is DesktopCompatibilityAction.VerifyBothSides) onRetry else onOpenGuide,
+        onActionClick = if (isRetry) onRetry else onOpenGuide,
+        // Its one button is Retry then, so the words lead to the sheet with the versions and the diagnostics.
+        onOpen = if (isRetry) onOpenGuide else null,
+        openTestTag = "banner-desktop-version-compat-open",
         onDismiss = onDismiss,
         dismissTestTag = "btn-compat-banner-dismiss",
-        dismissLabel = tr("Dismiss version notice", "关闭版本提示"),
-        holdAction = PocketIonBannerAction(
-            label = tr("Copy diagnostics", "复制诊断信息"),
-            testTag = "btn-compat-banner-copy-diagnostics",
-            onClick = onCopyDiagnostics,
-        ),
         modifier = modifier.testTag("banner-desktop-version-compat"),
     )
 }
@@ -149,15 +149,16 @@ private fun desktopCompatTone(assessment: DesktopCompatibilityAssessment): Pocke
         is DesktopCompatibilityAction.RecommendDesktopUpgrade -> PocketIonBannerTone.WARNING
         is DesktopCompatibilityAction.RequireDesktopUpgrade ->
             if (assessment.activeProtocolError != null) PocketIonBannerTone.ERROR else PocketIonBannerTone.WARNING
-        is DesktopCompatibilityAction.RecommendMobileUpgrade -> PocketIonBannerTone.INFO
+        is DesktopCompatibilityAction.RecommendMobileUpgrade,
         is DesktopCompatibilityAction.VerifyBothSides,
         is DesktopCompatibilityAction.Compatible,
-        -> PocketIonBannerTone.OFFLINE
+        -> PocketIonBannerTone.INFO
     }
 
 /**
  * Compact "How to update" / "Versions" sheet built on [PocketIonModalSheet]
- * (standardized header with `48×48dp` Close button, `28dp` M3 surface, and single primary CTA).
+ * (standardized header with `48×48dp` Close button and `28dp` M3 surface). When nobody knows which side is too old it
+ * offers Retry and the diagnostics, else one button.
  */
 @Composable
 fun DesktopCompatUpdateGuideSheet(
@@ -174,6 +175,7 @@ fun DesktopCompatUpdateGuideSheet(
     val isZh = lang == AppLanguage.ZH_HANS
     fun tr(en: String, zh: String): String = if (isZh) zh else en
     val resolvedHost = hostName.trim().ifEmpty { tr("Desktop", "桌面端") }
+    val isUnknown = assessment.settingsStatus == DesktopVersionSettingsStatus.CHECK_VERSIONS
 
     val steps = listOf(
         tr("On $resolvedHost, open Antigravity.", "在 $resolvedHost 上打开 Antigravity。"),
@@ -379,7 +381,7 @@ fun DesktopCompatUpdateGuideSheet(
         }
 
         PocketIonPrimaryButton(
-            text = tr("Done", "完成"),
+            text = if (isUnknown) UeWords.retry(lang) else UeWords.done(lang),
             onClick = {
                 onRetryCheck()
                 onDismiss()
@@ -389,8 +391,29 @@ fun DesktopCompatUpdateGuideSheet(
                 .fillMaxWidth()
                 .testTag("btn-compat-sheet-done"),
         )
+        if (isUnknown) {
+            val clipboard = LocalClipboardManager.current
+            val toast = LocalPocketIonToast.current
+            PocketIonSecondaryButton(
+                text = tr("Copy diagnostics", "复制诊断信息"),
+                onClick = {
+                    clipboard.setText(AnnotatedString(assessment.diagnostics(hostName = resolvedHost, appVersion = appVersion)))
+                    toast.showCopied()
+                    // The toast waits behind a sheet.
+                    onDismiss()
+                },
+                size = PocketIonButtonSize.REGULAR_48,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("btn-compat-sheet-copy-diagnostics"),
+            )
+        }
     }
 }
+
+/** For a bug report, so it is English in every language. */
+private fun DesktopCompatibilityAssessment.diagnostics(hostName: String, appVersion: String): String =
+    "PocketIon Android $appVersion | Host $hostName (${serverVersion ?: "unknown"}) | Error: ${activeProtocolError ?: "none"}"
 
 @Composable
 private fun VersionSummaryLine(

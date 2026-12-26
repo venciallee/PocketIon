@@ -717,7 +717,7 @@ fun ModelAndModeSheetScreen(
                     iconSlot = PocketIonAccentSlot.NEUTRAL,
                     actions = {
                         PocketIonDialogButton(
-                            text = UeWords.close(lang),
+                            text = UeWords.done(lang),
                             onClick = { selectedLockedModelForNotice = null },
                         )
                         PocketIonDialogButton(
